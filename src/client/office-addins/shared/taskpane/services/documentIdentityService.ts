@@ -2,7 +2,7 @@ import { apiClient, ApiClientError } from '@shared/services';
 import type { IHostAdapter } from '@shared/adapters/IHostAdapter';
 import { cleanGuid } from '@spaarke/ui-components/guid';
 import { ACCESS_SYSTEM_FAILURE_REASON_CODE } from '../utils/errorMessages';
-import type { SavedAttachmentCounts } from './savedEmailAttachments';
+import type { SavedAttachmentCounts, SavedAttachmentFile } from './savedEmailAttachments';
 
 /**
  * documentIdentityService.ts
@@ -78,6 +78,11 @@ export type DocumentIdentityOutcome =
        */
       relatedRecordKnown?: boolean;
       /**
+       * Task 164: kept from an earlier answer because the latest re-check of this email failed. It is still the best the
+       * pane knows, but it is NOT a fresh read: nothing that waits for the server's current state may take it as one.
+       */
+      lastReadFailed?: true;
+      /**
        * Task 141: on the email route only, the names of the saved email's child documents (its saved attachments) the caller
        * may read. An attachment is saved when its file name is one of these, case-insensitive. Absent when nothing can be
        * said (the Word routes, an older server, or a failed read): the pane then shows no saved/unsaved marks.
@@ -88,6 +93,22 @@ export type DocumentIdentityOutcome =
        * keys). Sent with `savedAttachmentNames`; absent from an older server, which leaves the name marks as they were.
        */
       savedAttachmentCounts?: SavedAttachmentCounts;
+      /**
+       * Task 157c: on the email route, the saved attachment documents behind `savedAttachmentNames`, each with its size
+       * when the server knows it (S17: the skip is by name AND size). Absent from an older server.
+       */
+      savedAttachmentFiles?: SavedAttachmentFile[];
+      /**
+       * Task 157c: on the email route, the email's Communication (C) id — present only when the caller may read C (157a).
+       * With it the pane can offer Change (`PATCH /api/communications/{id}/filing`); without it, no Change.
+       */
+      communicationId?: string;
+      /**
+       * Task 157 fix round 1 (D-R1): with `communicationId`, the record C ITSELF is filed to, when the caller may read it
+       * (157a's checks). Change and Clear act on this record, never on `relatedRecord` (the .eml's own slot, which can
+       * differ). Absent → C is unfiled, or its record is not readable: no Change.
+       */
+      communicationRecord?: ResolvedRelatedRecord;
     }
   | {
       /**
@@ -157,6 +178,12 @@ interface BffDocumentIdentityResponse {
   savedAttachmentNames?: string[] | null;
   /** Task 145: email route only — saved attachment documents per name (a number each). Omitted with `savedAttachmentNames`. */
   savedAttachmentCounts?: Record<string, unknown> | null;
+  /** Task 157c (157a): the saved attachment documents with their sizes. Omitted with `savedAttachmentNames`. */
+  savedAttachmentFiles?: unknown;
+  /** Task 157c (157a): C's id — on a resolved answer when the caller may read C; on `not_saved` only with the record. */
+  communicationId?: string | null;
+  /** Task 157c (157a): the record C is filed to, when C and the record are readable (S16); fix round 1 (D-R1): on a resolved answer too. */
+  communicationRecord?: BffRelatedRecord | null;
 }
 
 /** @internal The one ProblemDetails extension this service reads off a 403 (not in the shared `ApiError` type). */
@@ -184,20 +211,16 @@ const identityByIdEndpoint = (documentId: string): string =>
  */
 function toResolvedOutcome(response: BffDocumentIdentityResponse): DocumentIdentityOutcome {
   const recordWithheld = response.relatedRecordWithheld === true && !response.relatedRecord;
+  const files = Array.isArray(response.savedAttachmentNames) ? savedAttachmentFilesOf(response) : undefined;
+  const communicationId = communicationIdOf(response);
+  // Fix round 1 (D-R1): C's own record only beside C's id (both valid, as on the C-only answer).
+  const communicationRecord = communicationOnlyOf(response)?.communicationRecord;
   return {
     kind: 'resolved',
     documentId: cleanGuid(response.documentId),
     documentName: response.documentName ?? '',
     fileName: response.fileName ?? '',
-    relatedRecord: response.relatedRecord
-      ? {
-          entityType: response.relatedRecord.entityType,
-          id: cleanGuid(response.relatedRecord.id),
-          name: response.relatedRecord.name ?? null,
-          displayName: response.relatedRecord.displayName ?? null,
-          number: response.relatedRecord.number ?? null,
-        }
-      : null,
+    relatedRecord: response.relatedRecord ? relatedRecordOf(response.relatedRecord) : null,
     ...(recordWithheld ? { relatedRecordKnown: false } : {}),
     // Task 141: only a list is kept; anything else is "not determined" (no marks), never "none saved".
     ...(Array.isArray(response.savedAttachmentNames)
@@ -207,7 +230,61 @@ function toResolvedOutcome(response: BffDocumentIdentityResponse): DocumentIdent
     ...(Array.isArray(response.savedAttachmentNames) && savedAttachmentCountsOf(response)
       ? { savedAttachmentCounts: savedAttachmentCountsOf(response) as SavedAttachmentCounts }
       : {}),
+    // Task 157c: only beside the names (both from the same read); absent from an older server.
+    ...(files ? { savedAttachmentFiles: files } : {}),
+    ...(communicationId ? { communicationId } : {}),
+    ...(communicationRecord ? { communicationRecord } : {}),
   };
+}
+
+/** A BFF record as the pane's record, its id canonical (ADR-044). */
+function relatedRecordOf(record: BffRelatedRecord): ResolvedRelatedRecord {
+  return {
+    entityType: record.entityType,
+    id: cleanGuid(record.id),
+    name: record.name ?? null,
+    displayName: record.displayName ?? null,
+    number: record.number ?? null,
+  };
+}
+
+const GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Task 157c: the answer's `communicationId`, canonical; `undefined` when absent or not a GUID (nothing to PATCH). */
+function communicationIdOf(response: BffDocumentIdentityResponse): string | undefined {
+  const id = typeof response.communicationId === 'string' ? cleanGuid(response.communicationId) : '';
+  return GUID_PATTERN.test(id) ? id : undefined;
+}
+
+/**
+ * Task 157c: the answer's `savedAttachmentFiles` — entries with a non-blank name; a size only when it is a non-negative
+ * finite number (otherwise "no size", and the pane keeps the name rule for that name). `undefined` when absent / not a list.
+ */
+function savedAttachmentFilesOf(response: BffDocumentIdentityResponse): SavedAttachmentFile[] | undefined {
+  const raw = response.savedAttachmentFiles;
+  if (!Array.isArray(raw)) return undefined;
+  const files: SavedAttachmentFile[] = [];
+  for (const entry of raw as unknown[]) {
+    const { name, size } = (entry ?? {}) as { name?: unknown; size?: unknown };
+    if (typeof name !== 'string' || name.trim() === '') continue;
+    files.push(
+      typeof size === 'number' && Number.isFinite(size) && size >= 0 ? { name, size: Math.floor(size) } : { name }
+    );
+  }
+  return files;
+}
+
+/**
+ * Task 157c: the C-only answer of a `not_saved` response — C's id AND the record it is filed to, or `undefined` unless
+ * both came (157a sends both or neither; the byte-identical refusal sends neither).
+ */
+function communicationOnlyOf(
+  response: BffDocumentIdentityResponse
+): { communicationId: string; communicationRecord: ResolvedRelatedRecord } | undefined {
+  const communicationId = communicationIdOf(response);
+  const record = response.communicationRecord;
+  if (!communicationId || !record || typeof record.entityType !== 'string' || !cleanGuid(record.id)) return undefined;
+  return { communicationId, communicationRecord: relatedRecordOf(record) };
 }
 
 function isAbsoluteUrl(url: string): boolean {
@@ -355,6 +432,15 @@ export async function completeStampIdentity(outcome: DocumentIdentityOutcome): P
   }
 }
 
+/**
+ * Task 164: the saved-email lookup was not answered. NOT "not saved" (`null`): only a real `not_saved` answer says the
+ * email is not saved, so a caller must handle this case apart.
+ */
+export const EMAIL_LOOKUP_FAILED = 'failed';
+
+/** The saved email's identity, `null` when it is not saved, or {@link EMAIL_LOOKUP_FAILED}. */
+export type EmailLookupResult = DocumentIdentityOutcome | null | typeof EMAIL_LOOKUP_FAILED;
+
 /** Task 120: the saved-email lookup (`POST /api/documents/resolve-email-identity`). */
 const RESOLVE_EMAIL_IDENTITY_ENDPOINT = '/api/documents/resolve-email-identity';
 
@@ -364,10 +450,12 @@ const RESOLVE_EMAIL_IDENTITY_ENDPOINT = '/api/documents/resolve-email-identity';
  * saved `.eml` document's identity — the SAME resolved outcome resolve-identity produces, so the Save tab's green box,
  * the "Filed to" card and the filing picker (task 111) work on it unchanged.
  *
- * Returns `null` for EVERY other answer — not saved (200 `not_saved`), 403 (the newest saved copy is not the caller's
- * to read), 503, 400, network: the pane then shows its ordinary save form, exactly as before this lookup existed. An
- * email has no duplicate-row hazard to guard (saving it again is allowed), so unlike a Word document an undetermined
- * answer never blocks Save. Never throws. Keys are sent in the body, never in a URL.
+ * Returns `null` for a real "not saved" answer (200 `not_saved`, which is also how the server answers for a saved copy
+ * the caller may not read) and when there is no Message-ID to look up. Returns {@link EMAIL_LOOKUP_FAILED} when the
+ * question was not answered — 403, 503, 400, network, a malformed answer — which says nothing about whether the email is
+ * saved (task 164): the pane keeps what it already knows about that email. Knowing nothing yet, it shows the ordinary
+ * save form: unlike a Word document, an unanswered lookup does not block the first Save. Never throws. Keys are sent in
+ * the body, never in a URL.
  */
 export async function resolveEmailIdentity(
   keys: { internetMessageId: string; exchangeItemId: string | null } | null | undefined,
@@ -376,17 +464,41 @@ export async function resolveEmailIdentity(
    * attachments saved on their own — only when the email is not saved and the server sent the field. Task 145: the second
    * argument is their per-name counts, present only when the server sent those too.
    */
-  onUnsavedEmailSavedAttachmentNames?: (names: string[], counts?: SavedAttachmentCounts) => void
-): Promise<DocumentIdentityOutcome | null> {
+  onUnsavedEmailSavedAttachmentNames?: (
+    names: string[] | undefined,
+    counts?: SavedAttachmentCounts,
+    extras?: UnsavedEmailAnswerExtras
+  ) => void
+): Promise<EmailLookupResult> {
   const answer = await resolveEmailIdentityAnswer(keys);
-  if (!answer.identity && answer.savedAttachmentNames) {
-    if (answer.savedAttachmentCounts) {
+  // Task 157c: the third argument carries what 157a added (sizes, the C-only answer); it is passed only when there is
+  // any, so an older server's answer reaches the callback exactly as before. A C-only answer with no saved attachment
+  // names also calls it, with the names `undefined` ("not determined" — never an empty "none saved").
+  const extras: UnsavedEmailAnswerExtras = {
+    ...(answer.savedAttachmentFiles ? { savedAttachmentFiles: answer.savedAttachmentFiles } : {}),
+    ...(answer.communicationId && answer.communicationRecord
+      ? { communicationId: answer.communicationId, communicationRecord: answer.communicationRecord }
+      : {}),
+  };
+  const hasExtras = Object.keys(extras).length > 0;
+  if (!answer.identity && (answer.savedAttachmentNames || extras.communicationRecord)) {
+    if (hasExtras) {
+      onUnsavedEmailSavedAttachmentNames?.(answer.savedAttachmentNames, answer.savedAttachmentCounts, extras);
+    } else if (answer.savedAttachmentCounts) {
       onUnsavedEmailSavedAttachmentNames?.(answer.savedAttachmentNames, answer.savedAttachmentCounts);
     } else {
       onUnsavedEmailSavedAttachmentNames?.(answer.savedAttachmentNames);
     }
   }
   return answer.identity;
+}
+
+/** Task 157c: what a `not_saved` answer adds beyond the standalone names and counts (see {@link EmailIdentityAnswer}). */
+export interface UnsavedEmailAnswerExtras {
+  savedAttachmentFiles?: SavedAttachmentFile[];
+  /** With `communicationRecord`: the C-only answer ("This email is in Spaarke, filed to {record}"). */
+  communicationId?: string;
+  communicationRecord?: ResolvedRelatedRecord;
 }
 
 /**
@@ -396,10 +508,18 @@ export async function resolveEmailIdentity(
  * a read fault, a failed lookup): the pane then marks no attachment saved or unsaved (task 141's rule). Never throws.
  */
 export interface EmailIdentityAnswer {
-  identity: DocumentIdentityOutcome | null;
+  identity: EmailLookupResult;
   savedAttachmentNames?: string[];
   /** Task 145: the per-name counts of those attachments, when the server sent them with the names. */
   savedAttachmentCounts?: SavedAttachmentCounts;
+  /** Task 157c: those attachments with their sizes, when the server sent them with the names. */
+  savedAttachmentFiles?: SavedAttachmentFile[];
+  /**
+   * Task 157c (157a, R11): the C-only answer — the email has no readable `.eml`, but its Communication exists, is filed, and
+   * the caller may read it and its record. Both or neither; never with an identity.
+   */
+  communicationId?: string;
+  communicationRecord?: ResolvedRelatedRecord;
 }
 
 /** The `savedAttachmentNames` list of a response, the same filter as {@link toResolvedOutcome}; undefined when absent. */
@@ -438,17 +558,27 @@ export async function resolveEmailIdentityAnswer(
       internetMessageId,
       ...(keys?.exchangeItemId ? { exchangeItemId: keys.exchangeItemId } : {}),
     });
-    if (!response.resolved || !cleanGuid(response.documentId)) {
-      const names = response.resolved ? undefined : savedAttachmentNamesOf(response);
+    // A saved answer naming no document is no answer at all.
+    if (response.resolved && !cleanGuid(response.documentId)) {
+      return { identity: EMAIL_LOOKUP_FAILED };
+    }
+    if (!response.resolved) {
+      const names = savedAttachmentNamesOf(response);
       const counts = names ? savedAttachmentCountsOf(response) : undefined;
-      return names
-        ? { identity: null, savedAttachmentNames: names, ...(counts ? { savedAttachmentCounts: counts } : {}) }
-        : { identity: null };
+      const files = names ? savedAttachmentFilesOf(response) : undefined;
+      const communication = communicationOnlyOf(response);
+      return {
+        identity: null,
+        ...(names ? { savedAttachmentNames: names } : {}),
+        ...(counts ? { savedAttachmentCounts: counts } : {}),
+        ...(files ? { savedAttachmentFiles: files } : {}),
+        ...(communication ?? {}),
+      };
     }
     return { identity: toResolvedOutcome(response) };
   } catch (err) {
-    console.warn('[Spaarke] Email identity lookup failed; showing the save form', err);
-    return { identity: null };
+    console.warn('[Spaarke] Email identity lookup failed', err);
+    return { identity: EMAIL_LOOKUP_FAILED };
   }
 }
 

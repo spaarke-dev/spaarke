@@ -119,13 +119,17 @@ public class EmailAttachmentAddPlanner
         /// </summary>
         public IReadOnlyList<string> NotStored { get; init; } = Array.Empty<string>();
 
+        /// <summary>Task 171: the add was accepted only because Spaarke itself keeps the <c>.eml</c> in the shared email archive
+        /// (set by the save; <c>UploadFinalizationPayload.BesideArchivedEml</c>).</summary>
+        public bool BesideArchivedEml { get; init; }
+
         /// <summary>
         /// Task 141 review: the names the selection asked for that the stored <c>.eml</c> DOES hold but an email save never
         /// creates a document for: the noise filter drops them (<see cref="AttachmentFilterService"/>: a calendar file, a
         /// blocked extension, an inline or signature image, a tiny image, an oversized file) or they have no content
         /// (<see cref="CanBeCreated"/>), and no child saves them. They can never be added, by this save or a new one, so they
         /// are reported (never answered as "nothing to add", which the pane would show as saved). Kept apart from
-        /// <see cref="NotStored"/> because the advice differs: saving the email again as a new document does not help here.
+        /// <see cref="NotStored"/> because the reason differs: these are in the stored <c>.eml</c>, but no save creates them.
         /// </summary>
         public IReadOnlyList<string> NotSaveable { get; init; } = Array.Empty<string>();
 

@@ -38,6 +38,7 @@ import {
 } from "@fluentui/react-icons";
 import { WidgetErrorBoundary } from "@spaarke/ui-components";
 import type { WorkspaceTab } from "./WorkspaceTabManager";
+import { withSearchHitOpener } from "./searchHitOpener";
 import type { WorkspaceWidgetProps } from "@spaarke/ai-widgets";
 
 // NOTE (task 098 — 2026-05-22): the per-tab pin button was removed from
@@ -371,6 +372,11 @@ function ActiveWidgetContent({
 
   const Widget = tab.Component as React.ComponentType<WorkspaceWidgetProps>;
 
+  // #4237: a Search Results hit's title opens its document record, but the opener is a function: it is never serialized,
+  // so a restored tab has none. Adding it here, where every tab render passes (live, refreshed or restored), is the one
+  // place that covers all three. Unchanged data (same reference) when the host has no Xrm to open a record in.
+  const widgetData = tab.widgetType === "SearchResults" ? withSearchHitOpener(tab.widgetData) : tab.widgetData;
+
   // Task 025 (FR-09): a stable per-tab callback so a widget's live edit-state patch (e.g.
   // AnalysisEditorWidget's in-progress draft) reaches WorkspaceTabManager.updateTab and rides
   // the existing tab-persistence write-through. Undefined when the host didn't wire
@@ -393,7 +399,7 @@ function ActiveWidgetContent({
         surface="SpaarkeAi"
       >
         <Widget
-          data={tab.widgetData}
+          data={widgetData}
           widgetType={tab.widgetType}
           isLoading={false}
           tabId={tab.id}

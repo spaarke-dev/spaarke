@@ -234,14 +234,155 @@ public class CoreUserWizardLinkingGuardTests
         Assert.True(found.Select(x => x.Set).Distinct().Count() >= 12,
             $"The scan found only {found.Select(x => x.Set).Distinct().Count()} bound entity sets; it is probably broken.");
 
-        var declared = config.BindTargets.Select(t => t.EntitySet).ToHashSet(StringComparer.Ordinal);
-        var undeclared = found.Where(x => !declared.Contains(x.Set))
-            .Select(x => $"{x.Set}  ({Path.GetRelativePath(SourceScan.RepoRoot, x.File)})").Distinct().ToList();
+        var undeclared = UndeclaredSets(found.Select(x => x.Set), config)
+            .Select(set => $"{set}  ({Path.GetRelativePath(SourceScan.RepoRoot, found.First(x => x.Set == set).File)})").ToList();
 
         Assert.True(undeclared.Count == 0,
             "A create wizard binds an entity set that config/core-user-wizard-linking-role.json does not list. Add it to "
-            + "'bindTargets' and give Spaarke Core User AppendTo on it at its Read depth:\n  " + string.Join("\n  ", undeclared));
+            + "'bindTargets' and give Spaarke Core User AppendTo on it at its Read depth (only the closed list of IP entity sets, "
+            + "IpClosedEntitySets, is covered by the Spaarke IP User role instead):\n  " + string.Join("\n  ", undeclared));
     }
+
+    // ── The IP role (spaarke-ip-module-r1 task 046; option b, owner and uac-r2, 2026-12-11) ───────────────────────────
+
+    /// <summary>
+    /// The entity sets the Create IP Right wizard binds that <b>Spaarke IP User</b> covers instead of Spaarke Core User. A closed list in
+    /// code: the config's <c>ipRole.bindTargets</c> must equal it exactly, and a set outside it never counts as declared by the IP role,
+    /// so every other wizard-bound set still needs Core User.
+    /// </summary>
+    internal static readonly string[] IpClosedEntitySets =
+        ["sprk_countryregion_refs", "sprk_ipfamilies", "sprk_ipfilingtype_refs", "sprk_ipstage_refs", "sprk_iprights"];
+
+    /// <summary>The roles that hold the IP wizard-linking grant: the IP User role and the administrator role, which holds everything IP User does.</summary>
+    internal static readonly string[] IpRoleNames = ["Spaarke IP User", "Spaarke IP Administrator"];
+
+    [Fact(DisplayName = "IP role linking guard: the config's IP bind targets are exactly the closed list of five entity sets, mapped to Spaarke IP User")]
+    public void IpRoleBindTargetsAreTheClosedList()
+    {
+        var config = LoadConfig();
+        Assert.NotNull(config.IpRole);
+        Assert.Equal("Spaarke IP User", config.IpRole!.RoleName);
+        Assert.Equal(IpClosedEntitySets.OrderBy(s => s, StringComparer.Ordinal), config.IpRole.BindTargets.Select(t => t.EntitySet).OrderBy(s => s, StringComparer.Ordinal));
+        // The two lists are disjoint: a set Core User covers is never also an IP set.
+        Assert.Empty(config.BindTargets.Select(t => t.EntitySet).Intersect(IpClosedEntitySets, StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP role linking guard: Spaarke IP User and Spaarke IP Administrator hold AppendTo on the five IP bind targets at the Read depth, and no Delete, Assign or Share")]
+    public void IpRolesCanLinkEveryIpWizardLookup()
+    {
+        var config = LoadConfig();
+        foreach (var roleName in IpRoleNames)
+        {
+            var gaps = IpGaps(File.ReadAllText(RolePath(roleName)), config.IpRole!, roleName);
+            Assert.True(gaps.Count == 0,
+                $"{roleName} does not hold the IP wizard-linking grant (spaarke-ip-module-r1 task 046). Fix it in "
+                + "src/dataverse/solutions/SpaarkeMaster/Roles and on the live role (scripts/Set-IpPartySchema.ps1 -ApplyRoles):\n  "
+                + string.Join("\n  ", gaps));
+        }
+    }
+
+    [Fact(DisplayName = "IP role linking guard control (must fire): a missing or lowered AppendTo, one above Read, and a Delete, Assign, Share, Create or Write are reported")]
+    public void IpGuardFiresOnEachBreach()
+    {
+        var config = LoadConfig();
+        var user = File.ReadAllText(RolePath("Spaarke IP User"));
+        Assert.Empty(IpGaps(user, config.IpRole!, "Spaarke IP User")); // the real file is clean
+
+        string Mutate(Action<XDocument> change) { var d = XDocument.Parse(user); change(d); return d.ToString(); }
+        void AddPrivilege(XDocument d, string name, string level) =>
+            RolePrivileges(d).Add(new XElement("RolePrivilege", new XAttribute("name", name), new XAttribute("level", level)));
+
+        Assert.Contains("prvAppendTosprk_ipstage_ref", Assert.Single(IpGaps(Mutate(d => Privilege(d, "prvAppendTosprk_ipstage_ref").Remove()), config.IpRole!, "Spaarke IP User")), StringComparison.Ordinal);
+        Assert.Contains("prvAppendTosprk_CountryRegion_Ref", Assert.Single(IpGaps(Mutate(d => Privilege(d, "prvAppendTosprk_CountryRegion_Ref").SetAttributeValue("level", "Deep")), config.IpRole!, "Spaarke IP User")), StringComparison.Ordinal);
+        Assert.Contains("above Read", Assert.Single(IpGaps(Mutate(d => Privilege(d, "prvAppendTosprk_ipfamily").SetAttributeValue("level", "Global")), config.IpRole!, "Spaarke IP User")), StringComparison.Ordinal);
+        foreach (var (verb, table) in new[] { ("Delete", "sprk_ipright"), ("Assign", "sprk_ipfamily"), ("Share", "sprk_ipstage_ref"), ("Create", "sprk_ipfilingtype_ref"), ("Write", "sprk_ipstage_ref") })
+            Assert.Contains($"prv{verb}{table}", Assert.Single(IpGaps(Mutate(d => AddPrivilege(d, $"prv{verb}{table}", "Basic")), config.IpRole!, "Spaarke IP User")), StringComparison.Ordinal);
+
+        // Must fire: the roles hold Read themselves (self-contained); a missing or lowered Read on any bind target, the office included, is reported.
+        Assert.Contains("prvReadsprk_CountryRegion_Ref", Assert.Single(IpGaps(Mutate(d => Privilege(d, "prvReadsprk_CountryRegion_Ref").SetAttributeValue("level", "Deep")), config.IpRole!, "Spaarke IP User"), g => g.StartsWith("prvReadsprk_CountryRegion_Ref", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains(IpGaps(Mutate(d => Privilege(d, "prvReadsprk_CountryRegion_Ref").Remove()), config.IpRole!, "Spaarke IP User"), g => g.StartsWith("prvReadsprk_CountryRegion_Ref is None", StringComparison.Ordinal));
+        Assert.Contains(IpGaps(Mutate(d => Privilege(d, "prvReadsprk_ipfamily").Remove()), config.IpRole!, "Spaarke IP User"), g => g.StartsWith("prvReadsprk_ipfamily is None", StringComparison.Ordinal));
+
+        // Must not fire: the administrator holds Write on the filing type (the one reference-table Write the design allows), the user does not.
+        var admin = File.ReadAllText(RolePath("Spaarke IP Administrator"));
+        Assert.Empty(IpGaps(admin, config.IpRole!, "Spaarke IP Administrator"));
+        Assert.Contains("prvWritesprk_ipfilingtype_ref", Assert.Single(IpGaps(Mutate(d => AddPrivilege(d, "prvWritesprk_ipfilingtype_ref", "Global")), config.IpRole!, "Spaarke IP User")), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "IP role ratchet control: the five IP entity sets pass through the IP role (must not fire); any other set covered only by the IP role fails (must fire)")]
+    public void IpRoleCoversOnlyTheClosedFiveSets()
+    {
+        var config = LoadConfig();
+
+        // Must not fire: the five IP sets are declared by the IP role, though Core User does not list them.
+        Assert.Empty(config.BindTargets.Select(t => t.EntitySet).Intersect(IpClosedEntitySets));
+        Assert.Empty(UndeclaredSets(IpClosedEntitySets, config));
+
+        // Must fire: sprk_projects is Core User's today. Moved into the IP role's list only, it is not declared by it (not in the closed list).
+        var project = config.BindTargets.Single(t => t.EntitySet == "sprk_projects");
+        var ipOnly = config with
+        {
+            BindTargets = config.BindTargets.Where(t => t != project).ToList(),
+            IpRole = config.IpRole! with { BindTargets = config.IpRole.BindTargets.Append(project).ToList() },
+        };
+        Assert.Equal(["sprk_projects"], UndeclaredSets(["sprk_projects", "sprk_ipfamilies"], ipOnly));
+
+        // Must fire: an IP set missing from the IP role's list is not declared either.
+        var withoutFamily = config with { IpRole = config.IpRole! with { BindTargets = config.IpRole.BindTargets.Where(t => t.EntitySet != "sprk_ipfamilies").ToList() } };
+        Assert.Equal(["sprk_ipfamilies"], UndeclaredSets(["sprk_ipfamilies", "sprk_matters"], withoutFamily));
+    }
+
+    /// <summary>The wizard-bound entity sets nothing declares: not in Core User's <c>bindTargets</c>, and not in the IP role's list AND the closed list.</summary>
+    internal static List<string> UndeclaredSets(IEnumerable<string> found, LinkingConfig config)
+    {
+        var declared = config.BindTargets.Select(t => t.EntitySet).ToHashSet(StringComparer.Ordinal);
+        if (config.IpRole is not null)
+            declared.UnionWith(config.IpRole.BindTargets.Select(t => t.EntitySet).Where(s => IpClosedEntitySets.Contains(s, StringComparer.Ordinal)));
+        return found.Where(s => !declared.Contains(s)).Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// What an IP role lacks or holds wrongly on the IP bind targets: the role's OWN Read at the target's declared depth (no dependence on
+    /// Spaarke Core User being assigned), AppendTo equal to that Read and the declared depth, never above it; and no Delete, Assign or Share
+    /// on any target, no Create or Write on a reference table (Write on the filing type is the administrator's one).
+    /// </summary>
+    internal static List<string> IpGaps(string roleXml, IpRoleConfig ip, string roleName)
+    {
+        var held = HeldLevels(roleXml);
+        string Level(Dictionary<string, string> map, string name) => map.TryGetValue(name, out var l) ? l : "None";
+
+        var gaps = DuplicatePrivileges(roleXml);
+        foreach (var t in ip.BindTargets)
+        {
+            var read = Level(held, t.ReadPrivilege);
+            var appendTo = Level(held, t.AppendToPrivilege);
+
+            if (!string.Equals(read, t.AppendToDepth, StringComparison.OrdinalIgnoreCase))
+                gaps.Add($"{t.ReadPrivilege} is {read}; {roleName} must hold Read itself at {t.AppendToDepth} (it must not depend on Spaarke Core User)");
+            if (Rank(appendTo) > Rank(read))
+                gaps.Add($"{t.AppendToPrivilege} is {appendTo}, above Read ({t.ReadPrivilege}) {read}");
+            else if (Rank(appendTo) < Rank(read))
+                gaps.Add($"{t.AppendToPrivilege} is {appendTo}; Read ({t.ReadPrivilege}) is {read}");
+            else if (!string.Equals(appendTo, t.AppendToDepth, StringComparison.OrdinalIgnoreCase))
+                gaps.Add($"{t.AppendToPrivilege} is {appendTo}; the config declares {t.AppendToDepth}");
+
+            var schema = SchemaNameOf(t.ReadPrivilege, "prvRead");
+            var isReference = t.LogicalName.EndsWith("_ref", StringComparison.Ordinal);
+            var never = new List<string> { "Delete", "Assign", "Share" };
+            if (isReference) never.Add("Create");
+            if (isReference && !(roleName == "Spaarke IP Administrator" && t.LogicalName == "sprk_ipfilingtype_ref")) never.Add("Write");
+            foreach (var verb in never.Where(v => Level(held, "prv" + v + schema) != "None"))
+                gaps.Add($"prv{verb}{schema} is {Level(held, "prv" + verb + schema)}; {roleName} never holds it");
+        }
+
+        return gaps;
+    }
+
+    private static Dictionary<string, string> HeldLevels(string roleXml) =>
+        XDocument.Parse(roleXml).Descendants()
+            .Where(e => e.Name.LocalName == "RolePrivilege")
+            .GroupBy(e => (string?)e.Attribute("name") ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Select(e => (string?)e.Attribute("level") ?? "None").MaxBy(Rank)!, StringComparer.OrdinalIgnoreCase);
 
     [Fact(DisplayName = "Core User linking ratchet control: new bind shapes are found; comments and non-bind strings are not")]
     public void RatchetScanFindsBindShapesOnly()
@@ -497,7 +638,19 @@ public class CoreUserWizardLinkingGuardTests
             .ToList();
 
         Assert.Equal(targets.Count, targets.Select(t => t.EntitySet).Distinct(StringComparer.Ordinal).Count());
-        return new LinkingConfig(S(root, "roleName"), targets, created);
+
+        IpRoleConfig? ipRole = null;
+        if (root.TryGetProperty("ipRole", out var ip))
+        {
+            var ipTargets = ip.GetProperty("bindTargets").EnumerateArray()
+                .Select(t => new BindTarget(S(t, "logicalName"), S(t, "entitySet"), S(t, "readPrivilege"), S(t, "appendToPrivilege"),
+                    Depth(t, "appendToDepth"), null))
+                .ToList();
+            Assert.Equal(ipTargets.Count, ipTargets.Select(t => t.EntitySet).Distinct(StringComparer.Ordinal).Count());
+            ipRole = new IpRoleConfig(S(ip, "roleName"), ipTargets);
+        }
+
+        return new LinkingConfig(S(root, "roleName"), targets, created, ipRole);
     }
 
     internal sealed record BindTarget(string LogicalName, string EntitySet, string ReadPrivilege, string AppendToPrivilege,
@@ -508,5 +661,8 @@ public class CoreUserWizardLinkingGuardTests
 
     internal sealed record CreatedTable(string LogicalName, string CreatePrivilege, string AppendPrivilege);
 
-    internal sealed record LinkingConfig(string RoleName, IReadOnlyList<BindTarget> BindTargets, IReadOnlyList<CreatedTable> CreatedTables);
+    internal sealed record LinkingConfig(string RoleName, IReadOnlyList<BindTarget> BindTargets, IReadOnlyList<CreatedTable> CreatedTables, IpRoleConfig? IpRole = null);
+
+    /// <summary>The IP role's bind targets (<c>ipRole</c> in the config): covered by Spaarke IP User, held closed by <see cref="IpClosedEntitySets"/>.</summary>
+    internal sealed record IpRoleConfig(string RoleName, IReadOnlyList<BindTarget> BindTargets);
 }

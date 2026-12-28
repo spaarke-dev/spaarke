@@ -166,7 +166,7 @@ public class BudgetInquiryEmailFilingTests
             harness.Service, harness.Entities.Object, Mock.Of<ICommunicationEnrichmentService>(),
             new CommunicationPostSendTests.InMemoryIdempotency(),
             new Sprk.Bff.Api.Services.NotificationService(harness.Entities.Object, NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance),
-            new UnansweredProbe(), log);
+            new UnansweredProbe(), CommunicationPostSendTests.Associations(harness.Entities.Object), log);
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().NotBe(JobStatus.Completed, "the archive failed");
         // K5: the failure is the ARCHIVE's (its final Error), not a fault in another step that would also leave the job not completed.
         log.Entries.Where(e => e.Level == LogLevel.Error).Should().ContainSingle()

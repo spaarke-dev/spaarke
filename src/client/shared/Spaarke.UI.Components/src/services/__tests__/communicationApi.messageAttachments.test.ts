@@ -76,10 +76,10 @@ describe('sendCommunication — Message attachments', () => {
     const withFiles = clientFor({
       communicationId: null,
       attachmentCount: 0,
-      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'MESSAGE_NOT_RECORDED' }],
+      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'ATTACHMENT_NOT_STORED' }],
     });
     await expect(sendCommunication(opts, { authenticatedFetch: withFiles.authenticatedFetch })).resolves.toEqual({
-      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'MESSAGE_NOT_RECORDED' }],
+      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'ATTACHMENT_NOT_STORED' }],
     });
     const bare = clientFor({ communicationId: null });
     const result = await sendCommunication(
@@ -109,7 +109,7 @@ describe('sendCommunication — Message attachments', () => {
     });
     const pascal = clientFor({
       CommunicationId: 'c2',
-      AttachmentsNotAttached: [{ DocumentId: 'd3', FileName: 'B.md', Reason: 'MESSAGE_NOT_RECORDED' }],
+      AttachmentsNotAttached: [{ DocumentId: 'd3', FileName: 'B.md', Reason: 'ATTACHMENT_NOT_STORED' }],
     });
     const opts = { communicationType: 'message' as const, threadId: 't1', body: 'x', attachmentDocumentIds: ['d1'] };
 
@@ -122,7 +122,40 @@ describe('sendCommunication — Message attachments', () => {
     });
     await expect(sendCommunication(opts, { authenticatedFetch: pascal.authenticatedFetch })).resolves.toEqual({
       communicationId: 'c2',
-      attachmentsNotAttached: [{ documentId: 'd3', fileName: 'B.md', reason: 'MESSAGE_NOT_RECORDED' }],
+      attachmentsNotAttached: [{ documentId: 'd3', fileName: 'B.md', reason: 'ATTACHMENT_NOT_STORED' }],
+    });
+  });
+
+  it('returns recipientsNotReached from the response (camelCase or PascalCase), skipping malformed entries (#4502)', async () => {
+    const camel = clientFor({
+      communicationId: 'c1',
+      recipientsNotReached: [
+        { address: 'a@b.co', reason: 'NOT_A_SPAARKE_USER', detail: 'Not an active Spaarke user.' },
+        { reason: 'no address' },
+        null,
+        { address: 'c@d.co' },
+      ],
+    });
+    const pascal = clientFor({
+      CommunicationId: 'c2',
+      RecipientsNotReached: [{ Address: 'e@f.co', Reason: 'DELIVERY_FAILED', Detail: 'Try again.' }],
+    });
+    const empty = clientFor({ communicationId: 'c3', recipientsNotReached: [] });
+    const opts = { communicationType: 'message' as const, to: ['a@b.co'], body: 'x' };
+
+    await expect(sendCommunication(opts, { authenticatedFetch: camel.authenticatedFetch })).resolves.toEqual({
+      communicationId: 'c1',
+      recipientsNotReached: [
+        { address: 'a@b.co', reason: 'NOT_A_SPAARKE_USER', detail: 'Not an active Spaarke user.' },
+        { address: 'c@d.co', reason: '', detail: '' },
+      ],
+    });
+    await expect(sendCommunication(opts, { authenticatedFetch: pascal.authenticatedFetch })).resolves.toEqual({
+      communicationId: 'c2',
+      recipientsNotReached: [{ address: 'e@f.co', reason: 'DELIVERY_FAILED', detail: 'Try again.' }],
+    });
+    await expect(sendCommunication(opts, { authenticatedFetch: empty.authenticatedFetch })).resolves.toEqual({
+      communicationId: 'c3',
     });
   });
 

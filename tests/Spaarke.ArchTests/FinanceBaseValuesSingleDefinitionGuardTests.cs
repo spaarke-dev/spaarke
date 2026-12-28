@@ -210,6 +210,12 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
             "tests of H7b S26 (task 268): seed and break the lock on named columns; no amount, no sum",
         ["../../services/Sprk.Provisioning.ControlPlane.Tests/Handlers/SecureRecordSetup/H7bSecureRecordSetupHandlerTests.cs"] =
             "test of H7b S26 (task 268): unsecures a named column; no amount, no sum",
+        // spaarke-SPA-external-access-platform-r4 D-25 (#2960): H12b seeds the external record Invoices grid configuration, whose Total
+        // column displays each invoice's own sprk_totalamount. It writes a configuration row; it reads no amount and sums nothing.
+        ["../../services/Sprk.Provisioning.ControlPlane.Core/Handlers/AppConfigSeed/ExternalRecordInvoicesGridConfiguration.cs"] =
+            "D-25: the external Invoices grid configuration's Total column (each invoice's own total, displayed); no read, no sum",
+        ["../../services/Sprk.Provisioning.ControlPlane.Tests/Handlers/ExternalRecordInvoicesGridConfigurationTests.cs"] =
+            "tests of the D-25 Invoices grid configuration: assert the configured column list; no amount read, no sum",
     };
 
     private static string RelativeToBff(string file) =>

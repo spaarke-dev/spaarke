@@ -112,9 +112,9 @@ public sealed class CommunicationParticipantIndexer
                     return;
                 }
 
-                // 3. Resolve identity. Prefer a caller-supplied typed reference (e.g. the ACS message sender
+                // 3. Resolve identity. Prefer a caller-supplied typed reference (e.g. the Message sender
                 //    already resolved to a systemuser); otherwise REUSE the email→contact resolver. An address
-                //    with no '@' (e.g. an ACS MRI) cannot match a contact by email — skip the lookup and write
+                //    with no '@' (e.g. a channel identifier) cannot match a contact by email — skip the lookup and write
                 //    an unresolved row (Q-D).
                 var resolved = preResolved;
                 if (resolved is null && LooksLikeEmail(address))

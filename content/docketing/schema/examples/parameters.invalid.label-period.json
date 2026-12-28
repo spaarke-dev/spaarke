@@ -67,12 +67,12 @@
         {
           "before": "P1M",
           "delivery": "inApp",
-          "recipientRole": "RESPONSIBLE_ATTORNEY"
+          "recipientRole": "assignedAttorney1"
         },
         {
           "before": "P14D",
           "delivery": "email",
-          "recipientRole": "RESPONSIBLE_ATTORNEY"
+          "recipientRole": "assignedAttorney1"
         },
         {
           "before": "P7D",

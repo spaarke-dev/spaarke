@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using Spaarke.Core.Auth;
-using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Errors;
@@ -24,7 +22,7 @@ namespace Sprk.Bff.Api.Api.Records;
 ///
 /// <para><b>The gate is in the handler, not a route filter.</b> <c>RecordRouteAccessAuthorizationFilter</c>'s fixed-entity-set
 /// form cannot take a table supplied by the route, and its declared-target form denies with a 403, the wrong shape. So the
-/// handler asks the caller's Read on the anchor itself, through <see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync"/>
+/// handler asks the caller's Read on the anchor itself, through <see cref="MappingSourceReadProbe.CheckCallerReadOnSetAsync"/>
 /// (#2137: an unknown id and a denied one take the same work), before the reader reads anything.</para>
 ///
 /// <para><b>Order</b> (each step is fixed so that no answer depends on whether a record exists): (1) the query is parsed — a
@@ -146,26 +144,19 @@ public static class RecordFamilyEndpoints
         // (4) The caller's Read on the anchor, on the equalised schedule: an unknown id and one the caller may not read take the
         // same work, and anything but Read is the same 404. The entity set is the reader's own (every family table has one),
         // not EntityAccessFilter's smaller map, which would refuse every anchor but a core, an event or a todo.
-        AccessRights rights;
-        try
+        // The decision itself is the shared one; it throws only when the request is cancelled.
+        var access = await MappingSourceReadProbe.CheckCallerReadOnSetAsync(probe, token, entitySet, id, ct).ConfigureAwait(false);
+        if (access.Decision == CallerReadDecision.ProbeFailed)
         {
-            rights = await probe.GetCallerRightsForAuthorizationGateAsync(token, entitySet, id, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "{Marker} {Table} {RecordId}: the caller-rights probe threw. Answered 404.", LogMarker, anchorTable, id);
+            logger.LogWarning(access.Failure, "{Marker} {Table} {RecordId}: the caller-rights probe threw. Answered 404.", LogMarker, anchorTable, id);
             return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
         }
 
-        if (!OperationAccessPolicy.HasRequiredRights(rights, MappingSourceReadProbe.ReadOperation))
+        if (!access.IsAllowed)
         {
             logger.LogInformation(
                 "{Marker} {Table} {RecordId}: caller holds {Rights}; Read required. Answered 404 (unknown and unreadable are one answer).",
-                LogMarker, anchorTable, id, rights);
+                LogMarker, anchorTable, id, access.Rights);
             return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
         }
 

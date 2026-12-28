@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="051" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Weekly capacity report and tool-drift check</title>
+    <phase>6 Operate and hand over</phase>
+    <gate>blocked until 043 is complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new script and extends a scheduled workflow</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Small, well-specified additions to existing scheduled reporting</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>file-overlap with task 043 (report-workflow-health.yml) and 034 (ci-standalone-checks.yml script-test step)</parallel-reason>
+    <deps>002, 034, 043</deps>
+    <tags>ci-cd, devops, testing</tags>
+  </metadata>
+
+  <prompt>Extend the weekly CI health report with the capacity numbers the coordinator needs, and add the weekly check that the runner VM's tool versions match the repo pins and the current hosted image.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions reporting workflows and Python.</role>
+  <goal>The weekly CI Health Report shows self-hosted and hosted runner-minutes, hosted cost estimate, queue time, Router duration against the 15-minute target and week-on-week job changes; a weekly job on a self-hosted runner compares tool versions and reports drift through quality-alert.</goal>
+
+  <context>
+    <background>Capacity and cost need a number every week, and a persistent runner drifts from `ubuntu-latest` unless something compares them. Spec FR-17; design sections 2.4 and 6.5.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/report-workflow-health.yml</file>
+      <file role="modify">scripts/ci/runner-minutes.py</file>
+      <file role="modify">scripts/ci/tests/test_runner_minutes.py</file>
+      <file role="new">scripts/ci-runners/tool-drift.sh</file>
+      <file role="new">scripts/ci-runners/tests/test_tool_drift.sh</file>
+      <file role="modify">.github/workflows/runner-health.yml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Runner-minutes script and baseline</dependency>
+      <dependency task="034" status="pending">Runner health check, canary workflow, alerts and budget</dependency>
+      <dependency task="043" status="pending">Wave 3: scheduled workflows; reservation recommendation</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The report flags: hosted minutes above the plan's included amount; any job whose average rose 50% or more week on week; median Router duration above 15 minutes; queue median above 2 minutes or p90 above 10. Each flag is one line with the number.</constraint>
+    <constraint source="project">The drift check runs on the light label through the runner expression (when the variable is not `true` it runs on a hosted runner and compares pins only). It compares: installed .NET SDKs against global.json; Node against .nvmrc and the versions workflows request; PowerShell and Pester against workflow pins; and the Ubuntu release and a short list of system tools (git, docker, jq, zstd) against the versions in the published `ubuntu-24.04` runner image readme.</constraint>
+    <constraint source="project">A difference in a pinned tool is `failing`; a difference in an unpinned system tool is reported as information in the issue body and does not fail the check.</constraint>
+    <constraint source="ADR-038">Tests cover the comparison logic with fixture version listings; no network call in tests.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/guides/CI-SELF-HOSTED-RUNNERS.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+      <pattern name="quality alert" location=".github/actions/quality-alert/action.yml">One issue per check; ok closes it</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add a `--weekly` mode to scripts/ci/runner-minutes.py that produces the flagged summary from two consecutive weeks; extend its tests for each flag and the no-flag case.</step>
+    <step order="2">Update report-workflow-health.yml to use it.</step>
+    <step order="3">Write scripts/ci-runners/tool-drift.sh and its fixture test; add a weekly job to runner-health.yml that runs it and reports check `runner-tool-drift`.</step>
+    <step order="4">Add the test to the script-test job in ci-standalone-checks.yml if task 031's container step does not already pick it up.</step>
+    <step order="5">Run the tests, actionlint and the ArchTests and verify all pass.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <justification>
+    <existing>scripts/ci/runner-minutes.py (task 002) and .github/workflows/report-workflow-health.yml:61 are extended. For drift: Grep `ubuntu-24.04|runner-images` under scripts/ and .github/: no hit; notes/reuse-scan.md row 3. CAPABILITY-INDEX: no row.</existing>
+    <extension>Yes for the report (extended in place). No for the drift script: nothing compares installed tools with pins.</extension>
+    <cost-of-doing-nothing>Without the drift check a runner that falls behind a pin or the hosted image fails tests for reasons unrelated to the commit, and nobody is told until a PR is red (design section 2.4).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/ci/runner-minutes.py</output>
+    <output type="code">.github/workflows/report-workflow-health.yml</output>
+    <output type="code">scripts/ci-runners/tool-drift.sh</output>
+    <output type="test">scripts/ci-runners/tests/test_tool_drift.sh</output>
+    <output type="test">scripts/ci/tests/test_runner_minutes.py</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given two weeks of fixture data where one job's average rose 60%, the weekly summary flags that job with both numbers; with a 20% rise it does not.</criterion>
+    <criterion testable="true">Given a fixture where the installed SDK does not satisfy global.json, the drift check reports `failing` naming the tool, the pin and the installed version.</criterion>
+    <criterion testable="true">Negative: a differing unpinned system tool appears in the report body and the check stays `ok`.</criterion>
+    <criterion testable="true">Negative: with CI_SELF_HOSTED not `true`, the drift job runs on a hosted runner and reports `ok` without comparing the VM.</criterion>
+    <criterion testable="true">The weekly CI Health Report issue shows the capacity section with self-hosted and hosted minutes separated.</criterion>
+    <criterion testable="true">All tests, actionlint and ArchTests pass. Test scope: each flag, the drift comparison, and the negative cases above.</criterion>
+  </acceptance-criteria>
+
+  <notes>The hosted image readme is at github.com/actions/runner-images (images/ubuntu/Ubuntu2404-Readme.md); fetch it at run time, not at test time.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

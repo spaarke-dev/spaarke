@@ -24,6 +24,7 @@ export type PcfShellNotice =
   | { kind: 'error'; message: React.ReactNode }
   | { kind: 'info'; message: React.ReactNode }
   | { kind: 'success'; message: React.ReactNode }
+  | { kind: 'warning'; message: React.ReactNode }
   | { kind: 'loading'; label: string };
 
 export interface IPcfShellFrameProps {

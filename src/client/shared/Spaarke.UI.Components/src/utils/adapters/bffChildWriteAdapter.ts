@@ -38,7 +38,7 @@ import { isApiError, problemOf } from '../thrownFetchError';
  * same route: the server decides the owner, applies field mapping (fill-only) and, for a project filed under a secure
  * record, creates it secure. The Matter and Project wizards move onto it in tasks 021 and 022.
  * Pinned to the server's `ChildRecordEndpoints.CreateTables` by `ChildRecordCreateTablesAgreementTests` (the server also
- * creates two ribbon-only tables this client set does not hold).
+ * creates ribbon-only tables this client set does not hold).
  * ebilling-r1 task 096b (EB-D-201): `sprk_invoice` is not a create table; invoices are created only by submission (the Create
  * Invoice wizard and the Outlook Submit Invoice). Re-filing an invoice is unchanged (`REFILE_ROUTES`).
  */
@@ -52,6 +52,9 @@ export const BFF_CHILD_CREATE_TABLES: ReadonlySet<string> = new Set([
   'sprk_workassignment',
   'sprk_matter',
   'sprk_project',
+  // spaarke-ip-module-r1 task 042: the IP create wizard posts the right through the same route (FR-07: the BFF writes, the
+  // wizard previews). Only `sprk_ipright`: the other IP data tables stay server-only until a wizard of theirs needs them.
+  'sprk_ipright',
 ]);
 
 /**
@@ -137,8 +140,8 @@ export function splitFilingPayload(payload: Record<string, unknown>): {
 
 /**
  * Every CHILD table whose owner follows what it is filed under — the server's ownership parents
- * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the four roots (project, matter, work assignment, service
- * request). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
+ * (`RecordOwnershipResolver.OwnershipParentEntities`) minus the roots (project, matter, work assignment, service
+ * request, and the IP family from spaarke-ip-module-r1 task 030). Task 147 r1c: a host control that re-files a row of one of these tables must go through the BFF; one with no
  * BFF re-file route is REFUSED rather than written through `Xrm.WebApi` (its owner would not follow the move). Pinned to
  * the C# list by `Spaarke.ArchTests.SecureChildNewCommandAgreementTests`.
  */
@@ -151,6 +154,8 @@ export const OWNERSHIP_CHILD_TABLES: ReadonlySet<string> = new Set([
   'sprk_document',
   'sprk_event',
   'sprk_invoice',
+  // spaarke-ip-module-r1 task 030: a right is filed under its family (RecordOwnershipResolver.OwnershipParentEntities).
+  'sprk_ipright',
   'sprk_kpiassessment',
   'sprk_memo',
   'sprk_policy',
@@ -474,6 +479,48 @@ export async function fileProjectUnderMatter(
     throw failure;
   }
   return 'filed';
+}
+
+/**
+ * Links an existing project and an existing matter — the Project ↔ Matter N:N (`sprk_Project_Matter_nn`) — through the BFF,
+ * as the caller: `PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}` (spaarkeai-mcp-bff-api-r3 task 028,
+ * FR-16; owner 2026-12-13, ADR-002 path C). The wizards wrote this `$ref` to Dataverse from the browser; no Create wizard writes
+ * Dataverse directly now. The server checks Read + Append on both the project and the matter before it writes; a pair
+ * that is already linked answers 204 (idempotent). The link confers nothing: {@link fileProjectUnderMatter} files the project.
+ *
+ * Resolves when the server answered 2xx; rejects with the server's words otherwise ({@link ChildRecordWriteError}, whether the
+ * injected fetch returns the non-2xx or throws it as an `ApiError`) — the caller shows them in its association warning. With no
+ * `authenticatedFetch` / `bffBaseUrl` nothing is sent (never an unauthenticated request) and it rejects.
+ */
+export async function linkProjectToMatter(
+  authenticatedFetch: ResponseFetchFn | undefined,
+  bffBaseUrl: string | undefined,
+  projectId: string,
+  matterId: string
+): Promise<void> {
+  if (!authenticatedFetch || typeof bffBaseUrl !== 'string') {
+    throw new ChildRecordWriteError(
+      'this screen is not connected to the Spaarke service, which must save the link.',
+      0,
+      'child_record.bff_not_configured'
+    );
+  }
+
+  let response: Response;
+  try {
+    response = await authenticatedFetch(
+      joinUrl(bffBaseUrl, `/api/v1/child-records/sprk_project/${cleanId(projectId)}/matters/${cleanId(matterId)}`),
+      { method: 'PUT' }
+    );
+  } catch (err) {
+    if (isApiError(err)) {
+      throw new ChildRecordWriteError(err.message, err.status, reasonCodeOf(problemOf(err)));
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    throw await failureOf(response, 'The project and the matter could not be linked');
+  }
 }
 
 /** The server's code for "the project is already filed under another matter and no move was asked" (409, nothing written). */

@@ -111,7 +111,7 @@ public sealed class RecordNameMatchRung : IAssociationRung
         // These drive an EXACT server-side `referenceNumbers` filter so a number that appears ONLY in the body
         // or an attachment resolves its record regardless of keyword ranking — closing the email-r4 UAT #7
         // recall gap where a body-only reference never ranked into the whole-text retrieval window.
-        var refCandidates = ExtractReferenceCandidates(message, opts);
+        var refCandidates = ExtractReferenceCandidates(message, opts, context.ReportFailedLookup);
 
         var startTs = Stopwatch.GetTimestamp();
 
@@ -157,11 +157,15 @@ public sealed class RecordNameMatchRung : IAssociationRung
                 }, ct);
                 foreach (var r in filtered.Results)
                     byId[r.RecordId] = r;
+
+                // More records carry one of the numbers than were asked for.
+                if (filtered.Metadata.TotalCount > opts.Limit)
+                    context.ReportFailedLookup?.Invoke();
             }
         }
 
         var candidateRecords = byId.Values.ToList();
-        var matches = VerifyAndMap(candidateRecords, corpora, opts);
+        var matches = VerifyAndMap(candidateRecords, corpora, opts, context.ReportFailedLookup);
         var elapsed = Stopwatch.GetElapsedTime(startTs);
 
         _logger.LogInformation(
@@ -198,18 +202,20 @@ public sealed class RecordNameMatchRung : IAssociationRung
     /// Extracts distinct reference-number candidate tokens from subject + body + attachment for the EXACT
     /// <c>referenceNumbers</c> filter (email-r4 UAT #7). Both the as-authored token and its upper-case form are
     /// emitted because the Azure AI Search <c>eq</c> filter is case-sensitive and record numbers are stored
-    /// upper-cased. Bounded by <see cref="RecordNameMatchOptions.MaxReferenceCandidates"/>; a token whose
+    /// upper-cased. Bounded by <see cref="RecordNameMatchOptions.MaxReferenceCandidates"/> (one left out is reported); a token whose
     /// alphanumeric-collapsed length is below <see cref="RecordNameMatchOptions.MinNumberLength"/> is dropped as
     /// too weak. Best-effort (NFR-06): a regex timeout yields no candidates for that section.
     /// </summary>
-    private static IReadOnlyList<string> ExtractReferenceCandidates(NormalizedMessage message, RecordNameMatchOptions opts)
+    private static IReadOnlyList<string> ExtractReferenceCandidates(
+        NormalizedMessage message, RecordNameMatchOptions opts, Action? reportFailedLookup)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var candidates = new List<string>();
+        var cut = false;
 
         void Scan(string? text)
         {
-            if (string.IsNullOrWhiteSpace(text) || candidates.Count >= opts.MaxReferenceCandidates)
+            if (string.IsNullOrWhiteSpace(text) || cut)
                 return;
 
             try
@@ -222,16 +228,22 @@ public sealed class RecordNameMatchRung : IAssociationRung
 
                     foreach (var variant in new[] { token, token.ToUpperInvariant() })
                     {
+                        if (!seen.Add(variant))
+                            continue;
                         if (candidates.Count >= opts.MaxReferenceCandidates)
+                        {
+                            cut = true;
+                            reportFailedLookup?.Invoke();
                             return;
-                        if (seen.Add(variant))
-                            candidates.Add(variant);
+                        }
+                        candidates.Add(variant);
                     }
                 }
             }
             catch (RegexMatchTimeoutException)
             {
                 // Defensive: treat a pathological input as yielding no candidates for this section (NFR-06).
+                reportFailedLookup?.Invoke();
             }
         }
 
@@ -247,10 +259,11 @@ public sealed class RecordNameMatchRung : IAssociationRung
     /// the length/token guards) OR a reference NUMBER (normalized alphanumeric) appears — with confidence tiered
     /// by WHERE it matched (number &gt; subject &gt; body &gt; attachment). Provenance carries a parseable
     /// where/matched/reason payload for the review UI (ids, not display values). Dedups by (field, target) keeping the highest
-    /// confidence; returns the top N by confidence (so subject matches survive the cap over attachment noise).
+    /// confidence; returns the top N by confidence (so subject matches survive the cap over attachment noise); a match worth a review that
+    /// is left out is reported.
     /// </summary>
     private IReadOnlyList<RungMatch> VerifyAndMap(
-        IReadOnlyList<RecordSearchResult> results, MatchCorpora corpora, RecordNameMatchOptions opts)
+        IReadOnlyList<RecordSearchResult> results, MatchCorpora corpora, RecordNameMatchOptions opts, Action? reportFailedLookup)
     {
         var best = new Dictionary<(string Field, Guid Id), RungMatch>();
 
@@ -293,10 +306,10 @@ public sealed class RecordNameMatchRung : IAssociationRung
                 best[key] = match;
         }
 
-        return best.Values
-            .OrderByDescending(m => m.Confidence)
-            .Take(opts.MaxCandidates)
-            .ToArray();
+        var ranked = best.Values.OrderByDescending(m => m.Confidence).ToArray();
+        if (ranked.Skip(opts.MaxCandidates).Any(m => m.Confidence >= AssociationStatusMapper.SuggestFloor))
+            reportFailedLookup?.Invoke();
+        return ranked.Take(opts.MaxCandidates).ToArray();
     }
 
     /// <summary>

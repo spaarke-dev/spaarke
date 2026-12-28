@@ -1,6 +1,6 @@
 # Finance Intelligence Architecture
 
-> **Last Updated**: December 6, 2026 (ebilling-r1 task 198: finance summary reads counted spend)
+> **Last Updated**: December 15, 2026 (ebilling-r1 task 201: spend and budget alerts read as the caller)
 > **Last Reviewed**: 2026-11-22
 > **Reviewed By**: ai-procedure-refactoring-r2
 > **Status**: Current
@@ -21,7 +21,7 @@ The core design decision is a **sequential pipeline with a human review gate**: 
 | Component | Path | Responsibility |
 |-----------|------|---------------|
 | InvoiceReviewService | `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceReviewService.cs` | Human review confirmation/rejection workflow; on confirm it creates an Internal invoice submission and enqueues `InvoiceSubmissionProcessing` (ebilling-r1 050a, D-134); it creates no invoice itself |
-| FinanceSummaryService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs` | A matter's Redis-cached summary: counted spend from `FinanceBaseValues.ReadCountedInvoicesAsync` (D-103 statuses with the approve record, EB-D-208), budget, variance and velocity with the rollup's own reads and formulas (so they equal the rollup's), and the last 5 invoices. No counted invoice and no Budget row = no financial data; a budget with no counted invoice gives spend 0 and variance = budget (owner decision 2026-12-07, EB-D-275). Active signals are always empty: spend and budget alerts are not available here (owner decision 2026-12-07, EB-D-277; task 201 adds a read). The Copilot tool says so and the matter-summary workflow passes no alert list. Task 198, ISS-063 (#3832) |
+| FinanceSummaryService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceSummaryService.cs` | A matter's Redis-cached summary: counted spend from `FinanceBaseValues.ReadCountedInvoicesAsync` (D-103 statuses with the approve record, EB-D-208), budget, variance and velocity with the rollup's own reads and formulas (so they equal the rollup's), and the last 5 invoices. No counted invoice and no Budget row = no financial data; a budget with no counted invoice gives spend 0 and variance = budget (owner decision 2026-12-07, EB-D-275). Active signals are always empty: the cached summary holds no alerts (owner decision 2026-12-07, EB-D-277). Only the Copilot tool reads them, as the caller, per request (task 201; see "Spend and Budget Alerts"); the matter-summary workflow never does. Task 198, ISS-063 (#3832) |
 | FinanceRollupService | `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs` | Denormalizes financial fields onto Matter/Project entities for VisualHost |
 | InvoiceSearchService | `src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceSearchService.cs` | Hybrid semantic search (vector + keyword + reranking) via Azure AI Search |
 | FinancialCalculationToolHandler | `src/server/api/Sprk.Bff.Api/Services/Finance/Tools/FinancialCalculationToolHandler.cs` | AI tool handler for finance calculations (ADR-013) |
@@ -72,6 +72,16 @@ Finance visualization uses **denormalized fields** on `sprk_matter` / `sprk_proj
 ## Spend Snapshots and Spend Signals (retired)
 
 ebilling-r1 task 197 (#2641, #1923) retired the `SpendSnapshotGeneration` job, `SpendSnapshotService` (Month + ToDate snapshots of `sprk_billingevent` sums) and `SignalEvaluationService` (BudgetExceeded / BudgetWarning / VelocitySpike spend signals). Nothing enqueued the job, and its sums did not apply the approve-record rule (165b-4) that counted spend now follows. A message of that type left on a queue dead-letters as having no handler. The `sprk_spendsnapshot` and `sprk_spendsignal` tables stay, and no code reads them: task 198 (ISS-063, #3832) moved `FinanceSummaryService` to the shared counted-spend reader and the rollup's figures, and its `ActiveSignals` is empty.
+
+## Spend and Budget Alerts (read as the caller)
+
+ebilling-r1 task 201 (ontology-r1 conditions 1–7 and C1–C3). Design rules: narrowing only narrows (it adds conditions to the configuration's filters, never widens); the finance policies are resolved at read time by `FinanceSignalPolicies`, with no hard-coded ids; the Signals are read as the caller, per request (a fault or no signed-in user is "not available", never an app-only fallback); and alerts are never cached. A matter's open spend, budget and utilization alerts are the Ontology Threshold Signals that `SignalReevaluationJob` raises on the matter. They are read per request, as the caller, outside the cached summary:
+
+- `MatterFinanceAlertReader` (`Services/Finance`, `IMatterFinanceAlertReader`, scoped in `FinanceModule`) calls `SignalReadService.ReadAsync` for the Lanes set with a `SignalReadNarrowing`: the core record (the `sprk_recordtype_ref` id of `sprk_matter` and the matter id, `sprk_corerecordid` written as lowercase "D" text) and the finance policy ids. The narrowing only adds conditions, AND-ed with the configuration's filters, so every hide rule of the read still applies; closed and suppressed Signals are not in the Lanes set.
+- The finance policies are found at read time by `FinanceSignalPolicies` (`Services/Signals`): enabled Threshold policies whose current version compares a `FinanceBaseValues` column (`ThresholdComparison.BaseDerived`) on a matter or project. `SignalReevaluationJob` uses the same definition for its rollup subjects.
+- The answer is `Ok` (the alerts, possibly none), `NotAvailable` (a fault, an incomplete policy read, or no catalog row) or `NoUser` (no signed-in caller; never an app-only fallback). No finance policy answers `Ok` with none, without a Signal read, and only after the caller step.
+- `spaarke_get_matter_finance` attaches the alerts to a copy of the cached summary (the cache never holds them): "Spend and budget alerts: n" with one line per alert (type, severity, date raised, its sentence, clipped to 200 characters), "none", or "not available here." with no `activeSignals` list. **The matter summary never carries alerts** (owner decision 2026-12-15): `MatterSummaryWorkflow` has no alert reader, reads no alerts and does not read the summary's `ActiveSignals`, so the narrator's facts have no alert member and the narrator says nothing about alerts (never "no alerts"). The narrative is saved onto the matter as the card's summary, a store every reader of the matter shares, and alerts are per caller.
+- Logs carry counts and exception types only, never the core id or policy ids (ADR-015).
 
 ---
 

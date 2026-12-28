@@ -437,7 +437,7 @@ public sealed class DocumentSearchHandler : IToolHandler
                 "DocumentSearchHandler ({Correlation}) SearchDocuments empty in {Duration}ms",
                 correlationLogId, stopwatch.ElapsedMilliseconds);
 
-            return ToolResult.Ok(
+            var emptyResult = ToolResult.Ok(
                 HandlerId, tool.Id, tool.Name,
                 data: new DocumentSearchPayload
                 {
@@ -448,6 +448,20 @@ public sealed class DocumentSearchHandler : IToolHandler
                 summary: "No relevant documents found.",
                 confidence: 0.0,
                 execution: new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
+
+            // Emit the widget with no rows too, so the Search Results tab replaces the previous search's hits with its empty state.
+            return emitWidget
+                ? emptyResult with
+                {
+                    Metadata = new Dictionary<string, object?>
+                    {
+                        [ToolResultMetadataKeys.Widget] = new ToolResultWidget(
+                            PaneType: "output_pane",
+                            WidgetType: "SearchResults",
+                            Data: new { query, results = Array.Empty<object>() })
+                    }
+                }
+                : emptyResult;
         }
 
         var formatted = FormatSearchDocumentsText(query, response);
@@ -622,7 +636,7 @@ public sealed class DocumentSearchHandler : IToolHandler
                 "DocumentSearchHandler ({Correlation}) SearchDiscovery empty partial={Partial} in {Duration}ms",
                 correlationLogId, partial, stopwatch.ElapsedMilliseconds);
 
-            return ToolResult.Ok(
+            var emptyResult = ToolResult.Ok(
                 HandlerId, tool.Id, tool.Name,
                 data: new DocumentSearchPayload
                 {
@@ -635,6 +649,22 @@ public sealed class DocumentSearchHandler : IToolHandler
                 summary: "No documents discovered.",
                 confidence: 0.0,
                 execution: new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
+
+            // Emit the widget with no rows too (same shape as the non-empty path), so the Search Results tab shows its empty state.
+            return emitWidget
+                ? emptyResult with
+                {
+                    Metadata = new Dictionary<string, object?>
+                    {
+                        [ToolResultMetadataKeys.Widget] = new ToolResultWidget(
+                            PaneType: "output_pane",
+                            WidgetType: "SearchResults",
+                            Data: warnings is { Length: > 0 }
+                                ? new { query = text, results = Array.Empty<object>(), isDiscovery = true, warnings }
+                                : new { query = text, results = Array.Empty<object>(), isDiscovery = true })
+                    }
+                }
+                : emptyResult;
         }
 
         var previews = results.Select(DiscoveryPreview).ToArray();

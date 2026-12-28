@@ -135,6 +135,13 @@ public class FieldMappingPushDocumentSourceTests
                         Row(("ReferencingAttribute", "sprk_jsondocument"), ("ReferencedEntity", "sprk_document"),
                             ("ReferencingEntityNavigationPropertyName", "sprk_JsonDocument")),
                     ],
+                    "EntityDefinitions(LogicalName='sprk_document')/ManyToOneRelationships" =>
+                    [
+                        Row(("ReferencingAttribute", "sprk_canonicaldocument"), ("ReferencedEntity", "sprk_document"),
+                            ("ReferencingEntityNavigationPropertyName", "sprk_CanonicalDocument")),
+                        Row(("ReferencingAttribute", "sprk_parentdocument"), ("ReferencedEntity", "sprk_document"),
+                            ("ReferencingEntityNavigationPropertyName", "sprk_ParentDocument")),
+                    ],
                     _ => new List<Dictionary<string, JsonElement>>(),
                 };
             });
@@ -191,10 +198,13 @@ public class FieldMappingPushDocumentSourceTests
     /// <summary>
     /// Review round 2 (F1, iii): a document source whose target has several lookups to <c>sprk_document</c> and no primary order
     /// that names one of them (<c>sprk_billingexport</c> is not in <c>SecureChildLineage</c>) is still the existing 409, with the
-    /// same reason code and wording, and no child is read or written.
+    /// same reason code and wording, and no child is read or written. So is a document target, whose two lookups are both named:
+    /// Document to Analysis is the only document rule.
     /// </summary>
-    [Fact]
-    public async Task Push_FromADocument_ToATargetWithSeveralDocumentLookupsAndNoDefinedParent_IsTheExisting409()
+    [Theory]
+    [InlineData("sprk_billingexport")]
+    [InlineData("sprk_document")]
+    public async Task Push_FromADocument_ToATargetWithSeveralDocumentLookupsAndNoDefinedParent_IsTheExisting409(string target)
     {
         var (host, world) = await StartAsync(NarrowingCallerMode.Internal);
         await using var _ = host;
@@ -202,26 +212,27 @@ public class FieldMappingPushDocumentSourceTests
         host.Probe.Rights = AccessRights.Read;
         ArrangeDocumentPush(host);
         host.FieldMappings
-            .Setup(f => f.GetFieldMappingProfileWithRulesAsync("sprk_document", "sprk_billingexport", true, It.IsAny<CancellationToken>()))
+            .Setup(f => f.GetFieldMappingProfileWithRulesAsync("sprk_document", target, true, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new FieldMappingProfileEntity
             {
                 Id = Guid.NewGuid(),
-                Name = "Document to Billing Export",
+                Name = "From a document",
                 SourceEntity = "sprk_document",
-                TargetEntity = "sprk_billingexport",
+                TargetEntity = target,
                 IsActive = true,
                 Rules = [PushHost.Rule("sprk_documentdescription", 0, "sprk_description", 0)],
             });
 
-        var response = await host.SendAsync(Push(targetEntity: "sprk_billingexport"));
+        var response = await host.SendAsync(Push(targetEntity: target));
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, body);
         var problem = JsonNode.Parse(body)!;
         problem["reasonCode"]!.GetValue<string>().Should().Be(FieldMappingEndpoints.ParentLookupAmbiguousReasonCode);
         problem["detail"]!.GetValue<string>().Should().Be(
-            "'sprk_billingexport' has 2 lookups to 'sprk_document', so which one names the parent is ambiguous. Nothing was updated.");
+            $"'{target}' has 2 lookups to 'sprk_document', so which one names the parent is ambiguous. Nothing was updated.");
         host.ChildQueries.Should().BeEmpty("the route never guesses which lookup names the parent");
+        host.SourceReads.Should().BeEmpty();
         host.Writes.Should().BeEmpty();
     }
 
@@ -260,6 +271,23 @@ public class FieldMappingPushDocumentSourceTests
 
         FieldMappingEndpoints.ResolveParentLookup(relationships, "sprk_policy", "sprk_procedureassignment")
             .Should().Be((expected, expectedMatches));
+    }
+
+    /// <summary>
+    /// A lookup that counts for the Secure decision only (<c>RecordOwnershipResolver.IsSecureOnlyParent</c>) is never the parent lookup
+    /// and is not counted, so a right has no parent lookup to a right, and a right link's one is its from-right. A document target keeps
+    /// both of its lookups in the count (the existing 409).
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_ipright", "sprk_ipright", "sprk_parentrightid", null, 0)]
+    [InlineData("sprk_ipright", "sprk_iprightlink", "sprk_fromrightid,sprk_torightid", "sprk_fromrightid", 1)]
+    [InlineData("sprk_document", "sprk_document", "sprk_canonicaldocument,sprk_parentdocument", null, 2)]
+    public void ResolveParentLookup_LeavesSecureOnlyLookupsOut_BeforeCounting_ButADocumentTargetIsRefused(
+        string source, string target, string lookups, string? expected, int expectedMatches)
+    {
+        var relationships = lookups.Split(',').Select(column => Row(("ReferencingAttribute", column), ("ReferencedEntity", source))).ToList();
+
+        FieldMappingEndpoints.ResolveParentLookup(relationships, source, target).Should().Be((expected, expectedMatches));
     }
 
     public static TheoryData<string> RefusedDocumentShapes => new() { "no-read", "external-hidden", "external-narrowing-faults" };

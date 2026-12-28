@@ -58,10 +58,12 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
     {
         // The person-token writers (uac-r2 U1, option A): they write AS the person, so they ask the writer-only COLUMN check alone, never the full
         // RefuseAppOnlyWrite (its document, owner and creator refusals are not a person's edit's).
-        ["Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler.ValidateChat"] =
-            "The chat update tool's validation (before the confirm dialog): a person's write, the column check alone.",
-        ["Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler.ExecuteChatAsync"] =
-            "The chat update tool writes AS the person after they confirm: the column check alone.",
+        // spaarkeai-mcp-bff-api-r3 task 041 (FR-13): the chat update tool's checks moved, unchanged, into RecordUpdateService, the one
+        // owner of a caller's update for the chat tool and the Copilot record tools.
+        ["Sprk.Bff.Api.Services.Records.RecordUpdateService.CheckColumns"] =
+            "The update's column checks, asked by the chat update tool's validation (before the confirm dialog): a person's write, the column check alone.",
+        ["Sprk.Bff.Api.Services.Records.RecordUpdateService.ApplyAsync"] =
+            "The update writes AS the person (chat after they confirm; Copilot after they press Save): the column check alone.",
         ["Sprk.Bff.Api.Api.ChildRecordEndpoints.UpdateAsync"] =
             "The browser child-record update writes AS the caller (IDataverseUserClient): the column check alone.",
         ["Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.RefileAsync"] =
@@ -155,7 +157,8 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
     [Fact(DisplayName = "165d U4: only the reviewed types name the AP export claim's column (a new writer must be reviewed first)")]
     public void OnlyTheReviewedTypesNameTheColumn()
     {
-        var naming = TypesNamingTheColumn(typeof(Program).Assembly.GetTypes().Concat(typeof(IGenericEntityService).Assembly.GetTypes()));
+        var naming = TypesNamingTheColumn(typeof(Program).Assembly.GetTypes().Concat(typeof(IGenericEntityService).Assembly.GetTypes())
+            .Concat(OnboardingJobHostAssembly.Value.GetTypes()));
 
         var unreviewed = naming.Except(Reviewed).Select(t => t.FullName).Order(StringComparer.Ordinal).ToList();
         var stale = Reviewed.Except(naming).Select(t => t.FullName).Order(StringComparer.Ordinal).ToList();
@@ -182,7 +185,6 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
         typeof(ApExportDeliveryService), // the batch table (Sent to AP date, owner); READS the invoices where the lookup equals the batch (a condition, no write)
         typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), // the COMMUNICATION's own lookup to the batch (sprk_communication.sprk_billingexport) and the batch table, not the invoice's
         typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileSchema), // the Stored File parent kind: the batch table name
-        typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileReconcileJob), // the batch table name in the parent-table list of the reconcile sweep
     ];
 
     private static IEnumerable<Type> Reviewed => Writers.Concat(Others);

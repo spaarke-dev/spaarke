@@ -23,6 +23,11 @@ internal sealed partial class RuleChecker
             {
                 var keyPointer = Child(Item("/members", i), "key");
                 Matches(members[i].Key, ContentPatterns.MemberKey, keyPointer, "member key");
+                if (_doc.RuleType != RuleType.Watch && string.Equals(members[i].Key, Evaluation.RuleTypes.WatchEvaluator.MemberKey, StringComparison.Ordinal))
+                {
+                    Error(DiagnosticCodes.MemberKeyReserved, keyPointer, "member key '" + members[i].Key + "' is the key of a watch item; the miss sweep would treat this deadline member as one and record no missed-date Action for it", members[i].Key);
+                }
+
                 if (!_memberKeys.Add(members[i].Key))
                 {
                     Error(DiagnosticCodes.DuplicateValue, keyPointer, "member key '" + members[i].Key + "' is used by more than one member", members[i].Key);
@@ -122,6 +127,20 @@ internal sealed partial class RuleChecker
         if (member.Reminders is not null)
         {
             ReminderSet(member.Reminders, Child(pointer, "reminders"));
+        }
+
+        CheckAssignees(member.Assignees, Child(pointer, "assignees"));
+    }
+
+    /// <summary>
+    /// Task 421: an assignee map names at least one slot (schema minProperties). The role codes themselves are a closed set the loader
+    /// already enforces (an unknown code, or a law-firm role, does not load: RV001). The cycle's map is checked by its loader.
+    /// </summary>
+    private void CheckAssignees(RuleTaskAssignees? assignees, string pointer)
+    {
+        if (assignees is { IsEmpty: true })
+        {
+            Error(DiagnosticCodes.LimitViolation, pointer, "an assignee map names at least one slot (assignedTo, assignedTo1, assignedTo2); leave it out to map none");
         }
     }
 
@@ -245,6 +264,8 @@ internal sealed partial class RuleChecker
         {
             ReminderSet(watch.Reminders, "/watch/reminders");
         }
+
+        CheckAssignees(watch.Assignees, "/watch/assignees");
     }
 
     /// <summary>
@@ -255,6 +276,30 @@ internal sealed partial class RuleChecker
     private void CheckCycle(ParametersCycleSchedule cycle)
     {
         CheckCycleDueDays(cycle);
+        if (RuleValidator.ServiceStartRefusal(cycle) is { } refusal)
+        {
+            Error(DiagnosticCodes.CycleServiceStartRefused, RuleValidator.ServiceStartPointer, refusal);
+        }
+
+        if (cycle.FirstTermOnOrAfter is not null && cycle.InheritPaidTermsFromParent)
+        {
+            Error(
+                DiagnosticCodes.CycleFirstTermWithParentPaid,
+                "/cycle/inheritPaidTermsFromParent",
+                "the cycle decides its first term by " + cycle.FirstTermOnOrAfter + " and counts the parent's paid terms too; only one of the two can say where the series starts");
+        }
+
+        if (cycle.FirstTermOnOrAfter is not null && cycle.AccumulatedAtGrant is not null)
+        {
+            Error(
+                DiagnosticCodes.CycleFirstTermWithParentPaid,
+                "/cycle/accumulatedAtGrant",
+                "the cycle starts with the first term on or after " + cycle.FirstTermOnOrAfter + " and gathers the terms before the grant too; only one of the two can say which terms the right owes");
+        }
+
+        CheckCycleBound(cycle.FirstTermOnOrAfter, "/cycle/firstTermOnOrAfter", "starts");
+        CheckCycleBound(cycle.Until.Fact, "/cycle/until/fact", "stops");
+
         TaskCode(cycle.DueTaskType, "/cycle/dueTaskType", "dueTaskType");
         if (cycle.InstructionTaskType is not null)
         {
@@ -269,6 +314,22 @@ internal sealed partial class RuleChecker
         if (cycle.Reminders is not null)
         {
             ReminderSet(cycle.Reminders, "/cycle/reminders");
+        }
+    }
+
+    /// <summary>
+    /// RV081 (task 405al): the dates that bound a series are recorded ones. The dates a derivation writes are the allow-list of the context, when the caller has one,
+    /// and always the two the engine is known to write, so a rule is refused at save too.
+    /// </summary>
+    private void CheckCycleBound(string? fact, string pointer, string what)
+    {
+        if (fact is not null && (fact is "asset.dates.expiry" or "asset.dates.nextRenewal" || _ctx.UpdatableFields?.Contains(fact, StringComparer.Ordinal) == true))
+        {
+            Error(
+                DiagnosticCodes.CycleBoundIsDerived,
+                pointer,
+                "the series " + what + " by " + fact + ", a date the engine itself writes; name the recorded date it is counted from (an assetDate stop takes a 'period' after its fact)",
+                fact);
         }
     }
 

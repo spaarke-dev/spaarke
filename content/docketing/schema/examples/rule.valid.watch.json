@@ -6,6 +6,7 @@
   "title": "Hague designation of the US: refusal window",
   "description": "Schema example only. Draft - not counsel-verified. A Watch whose period is a per-Contracting-Party parameter; it closes silently on the statement of grant, or lapses.",
   "ruleType": "Watch",
+  "stage": "PROSECUTION",
   "assurance": "authored-draft",
   "effective": { "from": "2015-05-13" },
   "governingDate": { "kind": "actionBaseDate" },

@@ -693,6 +693,9 @@ If the job cannot be queued within 2 seconds, the request runs the same work inl
 and `archivalWarning` as before. Message sends, the bulk send route, the MCP send tool, system mail and server sends with in-memory
 attachments keep their post-send work inline.
 
+An email saved from Outlook uses the same job for its enrichment only (triage, proposals, suggested tasks): the save answers first and
+the results appear shortly after. If that job cannot be queued within 2 seconds, the save runs the enrichment itself, as before.
+
 ---
 
 ## Phase 6: Server-Side Sync Retirement

@@ -69,6 +69,16 @@ public sealed class IncomingAssociationResolver
     /// <summary>AI rungs (Kind 4–5), evaluated only when the deterministic pass did not auto-file.</summary>
     private readonly IReadOnlyList<IAssociationRung> _aiRungs;
 
+    /// <summary>Rung 5 of <see cref="_aiRungs"/> and the rest of them (<see cref="AssociationContext.DeferClassification"/>).</summary>
+    private readonly IReadOnlyList<IAssociationRung> _classificationRungs;
+    private readonly IReadOnlyList<IAssociationRung> _aiRungsWithoutClassification;
+
+    /// <summary>How many times <see cref="AddDeferredClassificationAsync"/> reads and writes a row that keeps changing.</summary>
+    private const int DeferredClassificationAttempts = 3;
+
+    private const string ProvenanceColumn = "sprk_associationprovenance";
+    private const string VersionNumberColumn = "versionnumber";
+
     /// <summary>Max length of the <c>sprk_associationprovenance</c> column (data-model doc).</summary>
     private const int ProvenanceMaxLength = 10000;
 
@@ -111,6 +121,8 @@ public sealed class IncomingAssociationResolver
         var ordered = rungs.OrderBy(r => r.Order).ToArray();
         _deterministicRungs = ordered.Where(r => IsDeterministic(r.Kind)).ToArray();
         _aiRungs = ordered.Where(r => !IsDeterministic(r.Kind)).ToArray();
+        _classificationRungs = _aiRungs.Where(r => r.Kind == RungKind.AiClassification).ToArray();
+        _aiRungsWithoutClassification = _aiRungs.Where(r => r.Kind != RungKind.AiClassification).ToArray();
     }
 
     /// <summary>
@@ -159,10 +171,14 @@ public sealed class IncomingAssociationResolver
     /// from the new primary record, and <c>SecureChildReconciler.AfterRefileAsync</c> runs after it. A refused owner move throws
     /// <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException"/>; the caller logs it at Error.
     /// </summary>
-    public Task ApplyToNewRecordAsync(Guid communicationId, AssociationDecision decision, CancellationToken ct)
+    /// <param name="onlyIfRowVersion">#2625: set by a resumed capture whose row was never judged. The decision is written only while
+    /// the row still has this version; a changed row was decided by somebody else, and is left as it is (no second try).</param>
+    public Task ApplyToNewRecordAsync(
+        Guid communicationId, AssociationDecision decision, CancellationToken ct, string? onlyIfRowVersion = null)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        return ApplyDecisionAsync(communicationId, decision, ownerAlreadyResolved: true, secureExitCaller: null, ct);
+        return ApplyDecisionAsync(
+            communicationId, decision, ownerAlreadyResolved: true, secureExitCaller: null, ct, onlyIfRowVersion: onlyIfRowVersion);
     }
 
     /// <summary>
@@ -187,8 +203,155 @@ public sealed class IncomingAssociationResolver
         if (NarrowToRecord(decision, onlyRecordId) is not { } narrowed)
             return false;
 
-        await ApplyDecisionAsync(communicationId, narrowed, ownerAlreadyResolved: false, secureExitCaller, ct).ConfigureAwait(false);
+        await ApplyDecisionAsync(communicationId, narrowed, ownerAlreadyResolved: false, secureExitCaller, ct, keepStoredLabels: true)
+            .ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 167: runs rung 5 (AI classification) for a communication whose evaluation left it out
+    /// (<see cref="AssociationContext.DeferClassification"/>) and adds its labels to the row's stored trail, where triage, the
+    /// proposals and the review panel read them. Does nothing when the trail already holds labels.
+    /// </summary>
+    /// <remarks>
+    /// <para>Writes one column, <c>sprk_associationprovenance</c>, and in it only <c>signals</c> and <c>rungsFired</c>: never the
+    /// status, a regarding lookup, the pair or the owner, so it is no filing (no reparent, no email-document mirror). The write is
+    /// conditional on the version read with the trail; a row that changed meanwhile is read again, without a second AI call.</para>
+    /// <para>Best-effort, as the rung is inside an evaluation: a fault is one Warning and the row keeps no labels. Only the
+    /// cancellation of <paramref name="ct"/> propagates, so a job whose host stops is redelivered.</para>
+    /// </remarks>
+    public async Task AddDeferredClassificationAsync(Guid communicationId, NormalizedMessage message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        try
+        {
+            IReadOnlyList<System.Text.Json.Nodes.JsonNode>? labels = null;
+            for (var attempt = 1; attempt <= DeferredClassificationAttempts; attempt++)
+            {
+                var row = await _genericEntityService
+                    .RetrieveAsync(CommunicationEntity, communicationId, [ProvenanceColumn, VersionNumberColumn], ct)
+                    .ConfigureAwait(false);
+                if (row?.GetAttributeValue<string>(ProvenanceColumn) is not { } stored || string.IsNullOrWhiteSpace(stored))
+                {
+                    _logger.LogInformation(
+                        "Deferred classification of communication {CommunicationId}: it holds no association trail to add labels to.",
+                        communicationId);
+                    return;
+                }
+
+                if (AssociationProvenanceJson.TryParse(stored) is not { } trail)
+                {
+                    _logger.LogWarning(
+                        "Deferred classification of communication {CommunicationId}: its association trail is not readable JSON; left as it is.",
+                        communicationId);
+                    return;
+                }
+
+                if (AssociationProvenanceJson.HasClassification(trail))
+                    return;
+
+                var version = row.GetAttributeValue<long?>(VersionNumberColumn)?.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    ?? row.RowVersion;
+                if (string.IsNullOrWhiteSpace(version))
+                {
+                    _logger.LogWarning(
+                        "Deferred classification of communication {CommunicationId}: its row version could not be read; no labels were stored.",
+                        communicationId);
+                    return;
+                }
+
+                labels ??= await ClassifyAsync(communicationId, message, ct).ConfigureAwait(false);
+                if (labels.Count == 0)
+                    return; // the rung is off, found nothing, or failed (EvaluateRungsAsync logged it)
+
+                var added = AssociationProvenanceJson.AddClassification(trail, labels, ProvenanceJsonOptions, ProvenanceMaxLength);
+                if (added < labels.Count)
+                {
+                    _logger.LogWarning(
+                        "Deferred classification of communication {CommunicationId}: {Added} of {Labels} label signals fit its association trail.",
+                        communicationId, added, labels.Count);
+                }
+
+                if (added == 0)
+                    return;
+
+                try
+                {
+                    await _genericEntityService.UpdateIfRowVersionMatchesAsync(
+                        CommunicationEntity, communicationId, version,
+                        new Dictionary<string, object> { [ProvenanceColumn] = trail.ToJsonString(ProvenanceJsonOptions) }, ct)
+                        .ConfigureAwait(false);
+                    return;
+                }
+                catch (System.Data.DBConcurrencyException)
+                {
+                    // The row changed since the read above: read it again.
+                }
+            }
+
+            _logger.LogWarning(
+                "Deferred classification of communication {CommunicationId}: the row changed during each of {Attempts} attempts; no labels were stored.",
+                communicationId, DeferredClassificationAttempts);
+        }
+        catch (Exception ex) when (Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            _logger.LogInformation(
+                "Deferred classification of communication {CommunicationId}: the row no longer exists.", communicationId);
+        }
+        catch (Exception ex)
+        {
+            // By the token, not the exception type: the Dataverse client wraps a cancelled write in another exception.
+            ct.ThrowIfCancellationRequested();
+            _logger.LogWarning(
+                ex, "Deferred classification of communication {CommunicationId} failed (non-fatal); no labels were stored.", communicationId);
+        }
+    }
+
+    /// <summary>Rung 5's signals for <paramref name="message"/>, as the trail stores them; empty when it is off, finds nothing or
+    /// fails. A stopping host throws: <see cref="EvaluateRungsAsync"/> takes any fault of a rung as "no match", a cancellation
+    /// included, which here would mark an email that was never classified as done.</summary>
+    private async Task<IReadOnlyList<System.Text.Json.Nodes.JsonNode>> ClassifyAsync(
+        Guid communicationId, NormalizedMessage message, CancellationToken ct)
+    {
+        var matches = new List<RungMatch>();
+        await EvaluateRungsAsync(_classificationRungs, message, new AssociationContext(), communicationId, matches, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return AssociationStatusMapper.SignalsOf(matches)
+            .Select(signal => JsonSerializer.SerializeToNode(signal, ProvenanceJsonOptions)!)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Task 167: filing an existing communication overwrites its trail with the new decision's, which holds no labels when the save
+    /// deferred them. The row's stored labels (and a reviewer's override reason) are kept. A trail that cannot be read never stops
+    /// the filing: the new one is written alone.
+    /// </summary>
+    /// <returns>The stored trail, <c>null</c> when there is none to keep anything of; and whether it was, or may have been, incomplete, which
+    /// the new one then says too.</returns>
+    private async Task<(System.Text.Json.Nodes.JsonObject? Trail, bool Incomplete)> ReadStoredTrailAsync(Guid communicationId, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _genericEntityService
+                .RetrieveAsync(CommunicationEntity, communicationId, [ProvenanceColumn], ct).ConfigureAwait(false);
+            var stored = row?.GetAttributeValue<string>(ProvenanceColumn);
+            if (string.IsNullOrWhiteSpace(stored))
+                return (null, false);
+
+            if (AssociationProvenanceJson.TryParse(stored) is { } trail)
+                return (trail, AssociationProvenanceJson.Read(stored) is not { Incomplete: false });
+
+            _logger.LogWarning(
+                "Filing communication {CommunicationId}: its stored association trail is not readable JSON and is replaced.", communicationId);
+        }
+        catch (Exception ex)
+        {
+            ct.ThrowIfCancellationRequested();
+            _logger.LogWarning(
+                ex, "Filing communication {CommunicationId}: its stored association trail could not be read and is replaced.", communicationId);
+        }
+
+        return (null, true);
     }
 
     /// <summary>
@@ -353,6 +516,10 @@ public sealed class IncomingAssociationResolver
         Func<IReadOnlyList<EntityReference>, CancellationToken, Task<IReadOnlyCollection<EntityReference>>>? admitTargets,
         CancellationToken ct)
     {
+        // Task 040 (intake): whether part of the message is missing, or a rung that proposes records failed or left something out.
+        var incomplete = message.MatchSurfaceIncomplete;
+        context = context with { ReportFailedLookup = () => incomplete = true };
+
         // Deterministic pass: run every deterministic rung and collect all matches (writable + signals).
         var matches = new List<RungMatch>();
         await EvaluateRungsAsync(_deterministicRungs, message, context, communicationId, matches, ct);
@@ -365,9 +532,11 @@ public sealed class IncomingAssociationResolver
         // short-circuit finding the matter the email is actually about. AI matches join the aggregation and
         // can raise Pending Review → Suggested / surface create-suggestions, but never auto-file
         // (mapper-enforced). Cost is bounded by the per-rung kill-switches + ADR-016 budget + ADR-014 cache.
-        if (_aiRungs.Count > 0)
+        // Task 167: an Outlook save leaves rung 5 to its background job (it names no record, so the decision is the same).
+        var aiRungs = context.DeferClassification ? _aiRungsWithoutClassification : _aiRungs;
+        if (aiRungs.Count > 0)
         {
-            await EvaluateRungsAsync(_aiRungs, message, context, communicationId, matches, ct);
+            await EvaluateRungsAsync(aiRungs, message, context, communicationId, matches, ct);
             decision = _statusMapper.Decide(matches, message.Direction, context.TenantKey);
         }
 
@@ -393,6 +562,9 @@ public sealed class IncomingAssociationResolver
 
             decision = _statusMapper.Decide(kept, message.Direction, context.TenantKey);
         }
+
+        if (incomplete)
+            decision = decision with { Provenance = decision.Provenance with { Incomplete = true } };
 
         // Per-envelope "resolving rung" telemetry (DEC-8 / NFR-05): a single dashboard-able signal showing
         // which rung(s) produced the winning tier, emitted for EVERY envelope regardless of outcome.
@@ -437,6 +609,8 @@ public sealed class IncomingAssociationResolver
                 _logger.LogWarning(ex,
                     "Association rung {Rung} (order {Order}) failed for communication {CommunicationId}; skipping",
                     rung.Kind, rung.Order, communicationId);
+                if (rung.Kind != RungKind.AiClassification) // names no record
+                    context.ReportFailedLookup?.Invoke();
             }
         }
     }
@@ -516,7 +690,10 @@ public sealed class IncomingAssociationResolver
              // AI cost), so it runs in the deterministic pass to surface a learned suggestion — even though the
              // mapper keeps it OUT of auto-file AND deterministic-write eligibility (SUGGEST-ONLY, never
              // auto-file), exactly like RecordNameMatch / ContactNameMatch.
-             or RungKind.Affinity;
+             or RungKind.Affinity
+             // IpOfficeNumber (spaarke-ip-module-r1 task 033, FR-18) is an exact office + normalised-number match to an existing right
+             // (a Dataverse equality query, no AI cost), an explicit-identifier-tier signal that the mapper lists as auto-file eligible.
+             or RungKind.IpOfficeNumber;
 
     // ═════════════════════════════════════════════════════════════════════════════
     // Apply the ladder decision to the communication record
@@ -533,9 +710,20 @@ public sealed class IncomingAssociationResolver
         AssociationDecision decision,
         bool ownerAlreadyResolved,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool keepStoredLabels = false,
+        string? onlyIfRowVersion = null)
     {
+        var stored = keepStoredLabels ? await ReadStoredTrailAsync(communicationId, ct).ConfigureAwait(false) : default;
+        if (stored.Incomplete)
+            decision = decision with { Provenance = decision.Provenance with { Incomplete = true } };
+
         var fields = await BuildDecisionFieldsAsync(communicationId, decision, ct);
+        if (stored.Trail is { } storedTrail)
+        {
+            fields[ProvenanceColumn] = AssociationProvenanceJson.CarryOver(
+                (string)fields[ProvenanceColumn], storedTrail, ProvenanceJsonOptions, ProvenanceMaxLength);
+        }
 
         var refiled = false;
         var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesIn(fields);
@@ -551,7 +739,8 @@ public sealed class IncomingAssociationResolver
                 throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused("sprk_communication", privateRefusal);
             }
 
-            await WriteWithEmailDocumentMirrorAsync(communicationId, fields, parentChanges, decision.Status, secureExitCaller, ct)
+            await WriteWithEmailDocumentMirrorAsync(
+                    communicationId, fields, parentChanges, decision.Status, secureExitCaller, onlyIfRowVersion, ct)
                 .ConfigureAwait(false);
         }
         else
@@ -595,6 +784,14 @@ public sealed class IncomingAssociationResolver
             }
         }
 
+        // #4311: the communication's Access Permission after the write, by the one decision (max(own, inherited), its record in
+        // the same update): its own narrowing is never lowered by a filing. Never throws (the reconcile job corrects a failure).
+        if (decision.RegardingWrites.Count > 0)
+        {
+            await _coreAncestors.RefreshInheritedAccessPermissionAsync(CommunicationEntity, communicationId, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+
         _logger.LogDebug(
             "Applied association to communication {CommunicationId} | Status: {Status}, AutoFiled: {AutoFiled}, FieldCount: {FieldCount}",
             communicationId, AssociationStatusCodes.Name(decision.Status), decision.AutoFiled, fields.Count);
@@ -617,11 +814,36 @@ public sealed class IncomingAssociationResolver
         IReadOnlyDictionary<string, EntityReference?> parentChanges,
         int status,
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        string? onlyIfRowVersion,
         CancellationToken ct)
     {
+        // #2625: false when the row changed since it was read as never judged: nothing was written, and the other writer's filing stands.
+        async Task<bool> WriteAsync(CancellationToken token)
+        {
+            if (onlyIfRowVersion is null)
+            {
+                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
+                return true;
+            }
+
+            try
+            {
+                await _genericEntityService.UpdateIfRowVersionMatchesAsync(
+                    "sprk_communication", communicationId, onlyIfRowVersion, fields, token);
+                return true;
+            }
+            catch (System.Data.DBConcurrencyException)
+            {
+                _logger.LogInformation(
+                    "Communication {CommunicationId} changed since it was read; the resumed capture leaves its filing as it is.",
+                    communicationId);
+                return false;
+            }
+        }
+
         if (_scopes is null)
         {
-            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            await WriteAsync(ct);
             return;
         }
 
@@ -641,11 +863,7 @@ public sealed class IncomingAssociationResolver
                 SecureExitCaller = secureExitCaller,
             },
             current: null,
-            async token =>
-            {
-                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
-                return true;
-            },
+            WriteAsync,
             ct).ConfigureAwait(false);
 
         if (answer.IsRefused)
@@ -721,7 +939,7 @@ public sealed class IncomingAssociationResolver
                     .ToList(),
             }
             : decision.Provenance;
-        fields["sprk_associationprovenance"] = SerializeProvenance(provenance);
+        fields[ProvenanceColumn] = SerializeProvenance(provenance);
 
         // FR-26 core-ancestor stamps (task 052) - LAST, so nothing above can overwrite them, and only for
         // CHILD-class targets: a rung that wrote a core lookup directly has already written its own stamp.
@@ -777,15 +995,27 @@ public sealed class IncomingAssociationResolver
             fields[lookupAttribute] = stamp;
         }
 
-        // Task 173 (owner round 81): the Access Permission the communication takes from everything it is filed under after
-        // this write (the regarding this decision adds, its stamps, and the filing it already had), in the same update.
-        // Nothing when it is parentless or the parents cannot be read (never fails the association; the reconcile job
-        // corrects it within its cycle).
-        if (decision.RegardingWrites.Count > 0
-            && await _coreAncestors.ResolveInheritedAccessPermissionAsync(CommunicationEntity, fields, communicationId, ct)
-                .ConfigureAwait(false) is { } accessPermission)
+        // Task 173 (owner round 81) / #4311: a communication records its own narrowing, so it never takes a bare parents' value
+        // here (an existing row's own narrowing would be lowered). It gets the one decision (InheritedAccessPermission.DecideDocument,
+        // max(own, inherited)), value and record, in the same write as its filing: a row NOT yet created in its create; an
+        // existing row (#4311 F4-1) over the parents it holds after this update, with its stored value and record, so a fault
+        // after the filing never leaves it lower than its parents (ApplyDecisionAsync still refreshes it after the write, as a
+        // backstop). Nothing when it is parentless or cannot be decided (never fails the association; the refresh and the
+        // reconcile job look at it again).
+        if (decision.RegardingWrites.Count > 0)
         {
-            fields[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(accessPermission);
+            var own = fields.TryGetValue(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column, out var stored)
+                ? (stored as OptionSetValue)?.Value
+                : null;
+            var decided = communicationId == Guid.Empty
+                ? await _coreAncestors.DecideNewDocumentAccessPermissionAsync(CommunicationEntity, fields, own, ct)
+                    .ConfigureAwait(false)
+                : await _coreAncestors.DecideUpdatedDocumentAccessPermissionAsync(CommunicationEntity, communicationId, fields, ct)
+                    .ConfigureAwait(false);
+            if (decided.Write is { } accessPermission)
+                fields[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(accessPermission);
+            if (decided.Record is { } record)
+                fields[Sprk.Bff.Api.Services.Access.AccessInheritance.Column] = record;
         }
     }
 
@@ -903,6 +1133,7 @@ public sealed class IncomingAssociationResolver
         {
             Candidates = Array.Empty<CandidateTrace>(),
             Signals = Array.Empty<SignalTrace>(),
+            Incomplete = true, // its room is kept; taken back below when every candidate fits
         };
 
         // Task 140 review: the trace alone can run past the column (a very long reason, a long list of rungs). Cutting the
@@ -938,7 +1169,11 @@ public sealed class IncomingAssociationResolver
                 .ThenBy(c => c.index)
                 .Select(c => c.index),
             kept => compact with { Candidates = kept });
-        var withCandidates = compact with { Candidates = keptCandidates };
+        var withCandidates = compact with
+        {
+            Candidates = keptCandidates,
+            Incomplete = provenance.Incomplete || keptCandidates.Count < provenance.Candidates.Count,
+        };
         var keptSignals = KeepWhatFits(
             provenance.Signals,
             Enumerable.Range(0, provenance.Signals.Count),
@@ -1002,6 +1237,21 @@ public sealed class IncomingAssociationResolver
         "sprk_regardingorganization", // organization
         "sprk_regardingaccount",      // account
     };
+
+    /// <summary>
+    /// The regarding lookups the INBOUND write can name beyond <see cref="RegardingFieldMap.All"/>: the IP right (spaarke-ip-module-r1
+    /// task 033). Appended last, so no existing primary changes: a matter, project or other target written beside a right still headlines.
+    /// This is the one place the IP right is known to the pair; task 032b (DEF-21, #4023) puts the IP targets in
+    /// <see cref="RegardingFieldMap.All"/> after the reader audit and the SpaarkeMaster columns land, and this list is then deleted.
+    /// </summary>
+    private static readonly IReadOnlyList<(string EntityLogicalName, string RegardingField)> IpRegardingEntries =
+    [
+        ("sprk_ipright", "sprk_regardingipright"),
+    ];
+
+    /// <summary>The order the primary regarding is chosen in: <see cref="RegardingFieldMap.All"/>, then <see cref="IpRegardingEntries"/>.</summary>
+    private static readonly IReadOnlyList<(string EntityLogicalName, string RegardingField)> PrimaryRegardingEntries =
+        RegardingFieldMap.All.Concat(IpRegardingEntries).ToArray();
 
     private async Task PopulateResolverFieldsAsync(
         Dictionary<string, object> fields,
@@ -1076,9 +1326,10 @@ public sealed class IncomingAssociationResolver
                 };
             }
 
+            // ADR-015: no record name in a log (for an IP right it is the invention's title); the entity and the id say which record.
             _logger.LogDebug(
-                "Populated resolver fields: Entity={Entity}, Name={Name}, RecordType={RecordType}",
-                primaryEntityLogicalName, recordName ?? "(unknown)",
+                "Populated resolver fields: Entity={Entity}, RecordId={RecordId}, RecordType={RecordType}",
+                primaryEntityLogicalName, cleanId,
                 recordTypeRef?.DisplayName ?? "(not found)");
         }
         catch (Exception ex)
@@ -1101,13 +1352,13 @@ public sealed class IncomingAssociationResolver
         if (preferredField is not null
             && !FallbackRegardingFields.Contains(preferredField)
             && fields.TryGetValue(preferredField, out var preferredValue) && preferredValue is EntityReference preferredRef
-            && RegardingFieldMap.All.FirstOrDefault(m => string.Equals(m.RegardingField, preferredField, StringComparison.OrdinalIgnoreCase))
+            && PrimaryRegardingEntries.FirstOrDefault(m => string.Equals(m.RegardingField, preferredField, StringComparison.OrdinalIgnoreCase))
                 is { EntityLogicalName: { } preferredEntity })
         {
             return (preferredRef, preferredEntity);
         }
 
-        foreach (var (entityLogicalName, fieldName) in RegardingFieldMap.All)
+        foreach (var (entityLogicalName, fieldName) in PrimaryRegardingEntries)
         {
             if (FallbackRegardingFields.Contains(fieldName))
                 continue;

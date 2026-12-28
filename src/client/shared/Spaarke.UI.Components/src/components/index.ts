@@ -110,6 +110,12 @@ export * from './InvoiceSubmission';
 // CreateReportCardWizard - Create New Report Card wizard (IDataService abstraction, task 040)
 export * from './CreateReportCardWizard';
 
+// CreateIpRightWizard - Create IP Right wizard (BFF lookups + BFF create; spaarke-ip-module-r1 task 042)
+export * from './CreateIpRightWizard';
+
+// IpRightActions - the "Right actions" dialog of an IP right (stage, base dates, key fields through their typed BFF routes)
+export * from './IpRightActions';
+
 // CreateTodoWizard - Extracted todo creation wizard (IDataService, todoflag=true)
 export * from './CreateTodoWizard';
 
@@ -378,3 +384,11 @@ export * from './RecordDecisions';
 // inline warning and optional reason for a file not recognised as the request type. Generic over the request type; hosts pass
 // rows and callbacks. spaarke-intake-pipeline-r1 task 021c-6. Main barrel only: not pcf-safe.
 export * from './DocumentSubjectPicker';
+
+// DocketClosing - quick close, bulk quick close and confirm for rules-engine Tasks, over the task 409 closure routes
+// (spaarke-rules-engine-r1 task 602, FR-19). Main barrel only: not pcf-safe.
+export * from './DocketClosing';
+
+// RuleProvenancePanel - where a rules-engine Task came from (side panel), and the timeline/provenance read client
+// (spaarke-rules-engine-r1 task 601, FR-27, FR-37). Main barrel only: not pcf-safe.
+export * from './RuleProvenancePanel';

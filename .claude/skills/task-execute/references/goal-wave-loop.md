@@ -15,7 +15,7 @@ Read this when the operator (or `project-pipeline` Step 5) has run `/goal` for t
 
 **Three exit states:**
 1. **Condition met** → proceed to the normal completion flow. Goal achievement is *necessary but not sufficient*: the orchestrator's accept / patch / escalate / block decision + Step 9.5 remain the actual gate for marking tasks `complete`. **Do NOT auto-mark tasks complete because the goal cleared.**
-2. **`BLOCKED.md` written** (an `<escalation>` trigger fired, or a genuine blocker) → the wave's affected task moves to `blocked`; `BLOCKED.md` contents flow to the orchestrator per root CLAUDE.md §6 / §6.5. Writing `BLOCKED.md` is the *correct* behavior inside a loop, not a failure. `BLOCKED.md` (under `projects/{name}/`) states: task id, blocking condition, what was attempted, what decision is needed.
-3. **Turn/time cap hit** → treated as an implicit block: write `BLOCKED.md` summarizing state + why the cap was reached, then the same escalation path applies.
+2. **A task is blocked** (an `<escalation>` trigger fired, or something only the owner can supply) → that task and the tasks that depend on it move to `blocked`, and the loop continues with every other task; it ends when each task is complete or blocked. The question goes to the owner as 🔔 per root CLAUDE.md §6 / §6.5 when it arises, not when the wave ends. `BLOCKED.md` (under `projects/{name}/`) has one section per blocked task: task id, the approval or input needed, what was done so far, options and recommendation.
+3. **Turn/time cap hit** → write a `BLOCKED.md` section summarizing state and why the cap was reached, and report it.
 
 **Non-negotiable:** the evaluator's judgment is a stopping-condition check, not a verdict on quality. Do not weaken, skip, or reorder Step 9.5 on the grounds that the goal was achieved.

@@ -57,6 +57,7 @@ public static class TelemetryModule
                 metrics.AddMeter("Sprk.Bff.Api.Cache");
                 metrics.AddMeter("Sprk.Bff.Api.CircuitBreaker");
                 metrics.AddMeter("Sprk.Bff.Api.Finance");
+                metrics.AddMeter(Sprk.Bff.Api.Services.Intake.IntakeEmailMetrics.MeterName); // task 040: the email door's sender cap
                 metrics.AddMeter(Sprk.Bff.Api.Api.Events.EventEndpoints.MeterName); // task 097: event audit-log write failures
                 // AI Safety meter (AIPU2-020): Prompt Shield blocked_total + latency_ms
                 metrics.AddMeter(Sprk.Bff.Api.Telemetry.PromptShieldTelemetry.MeterName);
@@ -96,6 +97,10 @@ public static class TelemetryModule
                 // instruments (this one and the older communication.* counters) were dropped from the App Insights export.
                 // MUST stay registered: an unregistered meter is silently dropped (the trap the registrations above record).
                 metrics.AddMeter(Sprk.Bff.Api.Telemetry.CommunicationTelemetry.MeterName);
+                // #4177: notification.owner_refused{producer,reason}, a notice not written because its recipient cannot own the outbox
+                // row. The producers swallow failures by design (NFR-05), so without it a lost notice is not observable. MUST stay
+                // registered: an unregistered meter is silently dropped (the trap the registrations above record).
+                metrics.AddMeter(Sprk.Bff.Api.Telemetry.NotificationOwnerTelemetry.MeterName);
             })
             .WithTracing(tracing =>
             {

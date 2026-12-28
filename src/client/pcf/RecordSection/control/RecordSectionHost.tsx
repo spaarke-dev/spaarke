@@ -16,8 +16,8 @@ import { FluentProvider, teamsHighContrastTheme, type Theme } from '@fluentui/re
 import {
   getColorSchemeClassName,
   resolveThemeWithUserPreference,
-  setupThemeListener,
 } from '@spaarke/ui-components/dist/utils/themeStorage';
+import { useResolvedPcfTheme } from '@spaarke/ui-components/dist/hooks/useResolvedPcfTheme';
 import { RecordSectionView } from './RecordSectionView';
 import { useReloadOnChange, useSectionCollapse, useSectionRefresh } from './useRecordSection';
 import { layoutTitle, nonBlank, parseSubgridNames } from './sectionOptions';
@@ -104,22 +104,8 @@ export const RecordSectionHost: React.FC<IRecordSectionHostProps> = ({
   // reload counter as a successful Refresh; nothing else fetches.
   useReloadOnChange(section?.reloadOnChange, recordId, onReloaded);
 
-  const [theme, setTheme] = React.useState<Theme>(() => resolveTheme(context));
-  React.useEffect(() => {
-    const cleanupShared = setupThemeListener(() => setTheme(resolveTheme(context)), context);
-    let hcQuery: MediaQueryList | null = null;
-    const handleHc = (): void => setTheme(resolveTheme(context));
-    try {
-      hcQuery = window.matchMedia('(forced-colors: active)');
-      hcQuery.addEventListener('change', handleHc);
-    } catch {
-      // matchMedia unavailable
-    }
-    return () => {
-      cleanupShared();
-      if (hcQuery) hcQuery.removeEventListener('change', handleHc);
-    };
-  }, [context]);
+  // Live theme: re-resolved on a stored theme change and on a forced-colors change (shared hook, #2866).
+  const theme = useResolvedPcfTheme(resolveTheme, context);
 
   return (
     <FluentProvider theme={theme} className={getColorSchemeClassName()} style={{ width: '100%' }}>

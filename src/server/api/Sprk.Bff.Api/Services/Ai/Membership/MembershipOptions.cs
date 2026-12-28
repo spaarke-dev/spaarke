@@ -271,100 +271,17 @@ public sealed class MembershipOptionsDefaults : Microsoft.Extensions.Options.IPo
     };
 
     /// <summary>
-    /// The migration-seed access-conferring registry (ADR-034 Amendment A1 / spec FR-24,
-    /// unified-access-control-r2 task 041, 2026-09-04). Reproduces TODAY's effective conferring set —
-    /// the retired <c>ConventionPrefix="sprk_assigned"</c> convention's contact-typed output — exactly,
-    /// PLUS the org-typed <c>sprk_assignedlawfirm1/2</c> columns per ADR-034 M4. Enumerated against LIVE
-    /// Dataverse metadata (not inherited from any prior doc), scoped to this project's core+child
-    /// entity model (root-project CLAUDE.md § "The model" — Records row: project / matter /
-    /// workassignment / servicerequest core; invoice / communication / document / event / todo /
-    /// analysis child).
-    /// <para>
-    /// <c>sprk_servicerequest</c>, <c>sprk_document</c>, and <c>sprk_communication</c> have ZERO
-    /// <c>sprk_assigned*</c>-prefixed lookups today (verified live) and therefore have NO seed entries
-    /// here — a byte-identical reproduction of today's (accidental) zero-conferring behavior on those
-    /// three entities, not an endorsement of it. <c>sprk_servicerequest</c> in particular carries
-    /// plausible candidates the convention already silently denied (<c>sprk_requestedby</c>,
-    /// <c>sprk_regardingcontact</c>) — exactly the "a naming convention silently denies a plausible
-    /// conferring column" defect FR-24 exists to make a reviewable registry edit instead of a silent
-    /// rename. Left OUT of the seed deliberately (the cutover MUST show zero behavior change) and
-    /// flagged in <c>projects/unified-access-control-r2/notes/task-041-access-conferring-registry-seed.md</c>
-    /// for owner follow-up — NOT resolved here.
-    /// </para>
-    /// <para>
-    /// <c>sprk_workassignment.sprk_assignedlawfirmattorney1</c> has no numbered "2" sibling (a live
-    /// naming irregularity, not a transcription error) — included as-is because it is a real
-    /// <c>sprk_assigned*</c>-prefixed Contact lookup today.
-    /// </para>
+    /// The migration-seed access-conferring registry (ADR-034 Amendment A1 / spec FR-24): per table, the columns whose contact or
+    /// organization gets access to the row. Its data, and the notes on what is listed and what is not, are
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.AccessConferringColumns"/>; this is that list in the options' own
+    /// type, built once. Change the list there, with uac-r2, who owns it.
     /// </summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<AccessConferringColumn>> CanonicalAccessConferringRegistry { get; } =
-        new Dictionary<string, IReadOnlyList<AccessConferringColumn>>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["sprk_matter"] = new[]
-            {
-                new AccessConferringColumn { Field = "sprk_assignedattorney1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedattorney2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtoexternal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtointernal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm1", IdentityType = "Organization" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm2", IdentityType = "Organization" },
-            },
-            ["sprk_project"] = new[]
-            {
-                new AccessConferringColumn { Field = "sprk_assignedattorney1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedattorney2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtoexternal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtointernal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm1", IdentityType = "Organization" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm2", IdentityType = "Organization" },
-            },
-            ["sprk_workassignment"] = new[]
-            {
-                new AccessConferringColumn { Field = "sprk_assignedattorney1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedattorney2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirmattorney1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedto", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtoexternal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtointernal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm1", IdentityType = "Organization" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm2", IdentityType = "Organization" },
-            },
-            ["sprk_event"] = new[]
-            {
-                new AccessConferringColumn { Field = "sprk_assignedattorney1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedattorney2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedto", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedto1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedto2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtoexternal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedtointernal", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm1", IdentityType = "Organization" },
-                new AccessConferringColumn { Field = "sprk_assignedlawfirm2", IdentityType = "Organization" },
-            },
-            // No sprk_invoice entry (field-mapping-server-write-path-r1 task 032b-1; UAC-r2 U3 (c), owner-approved 2026-11-08):
-            // its attorney and paralegal columns are display copies of the core record's (DisplayCopyColumns) and confer no
-            // access; no membership caller resolved invoice access from them. InvoiceDisplayCopyRegistryGuardTests fails on a
-            // re-added entry.
-            ["sprk_todo"] = new[]
-            {
-                new AccessConferringColumn { Field = "sprk_assignedto", IdentityType = "Contact" },
-            },
-            ["sprk_analysis"] = new[]
-            {
-                new AccessConferringColumn { Field = "sprk_assignedattorney1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedattorney2", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal1", IdentityType = "Contact" },
-                new AccessConferringColumn { Field = "sprk_assignedparalegal2", IdentityType = "Contact" },
-            },
-        };
+        Spaarke.Dataverse.Invariants.RecordColumnSets.AccessConferringColumns.ToDictionary(
+            table => table.Key,
+            IReadOnlyList<AccessConferringColumn> (table) =>
+                [.. table.Value.Select(c => new AccessConferringColumn { Field = c.Column, IdentityType = c.IdentityType })],
+            StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// DISPLAY COPIES (field-mapping-server-write-path-r1 task 032b-1; UAC-r2 U3 (c), owner-approved 2026-11-08): columns that
@@ -381,14 +298,8 @@ public sealed class MembershipOptionsDefaults : Microsoft.Extensions.Options.IPo
     /// so it is listed in <see cref="TargetingOnlyColumns"/>, outside the registry (task 032b-1b).
     /// </para>
     /// </summary>
-    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> DisplayCopyColumns { get; } =
-        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["sprk_invoice"] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "sprk_assignedtoattorney1", "sprk_assignedtoattorney2", "sprk_assignedtoparalegal1", "sprk_assignedtoparalegal2",
-            },
-        };
+    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> DisplayCopyColumns =>
+        Spaarke.Dataverse.Invariants.RecordColumnSets.DisplayCopyColumns;
 
     /// <summary>
     /// TARGETING-ONLY COLUMNS (field-mapping-server-write-path-r1 task 032b-1b; owner decision 2026-11-08): Contact-typed lookups

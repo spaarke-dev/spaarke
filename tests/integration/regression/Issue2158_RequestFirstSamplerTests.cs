@@ -126,6 +126,29 @@ public sealed class Issue2158_RequestFirstSamplerTests
         root!.Recorded.Should().BeFalse($"a parentless {kind} span from {sourcePrefix} is library noise; BackgroundRatio 0 keeps none");
     }
 
+    [Theory]
+    [InlineData("Azure.Identity")]
+    [InlineData("Azure.Messaging.ServiceBus")]
+    public void HarnessSource_IsNotHeardByAProviderListeningToAllAzureSources(string sourcePrefix)
+    {
+        // Issue #4631: the Azure Monitor distro listens to "Azure.*". A test host running at the same time with the distro
+        // wired must not vote on the harness's spans: two votes add the sample-rate tag twice, which throws.
+        var heard = new ConcurrentQueue<Activity>();
+        using var distro = Sdk.CreateTracerProviderBuilder()
+            .AddSource("Azure.*")
+            .SetSampler(new RequestFirstSampler(1.0, 1.0))
+            .AddProcessor(new EndedProcessor(heard))
+            .Build();
+        using var otel = new SamplerHarness(requestRatio: 1.0, backgroundRatio: 0.0, sourcePrefix: sourcePrefix);
+
+        using (var root = otel.StartRoot(ActivityKind.Consumer))
+        {
+            root!.GetTagItem(SampleRate).Should().Be(100.0);
+        }
+
+        heard.Should().NotContain(a => a.Source.Name == otel.Source.Name);
+    }
+
     [Fact]
     public void OwnSourceSpan_UnderAnUnsampledLocalParent_FollowsTheParent()
     {
@@ -418,10 +441,13 @@ public sealed class Issue2158_RequestFirstSamplerTests
 
         /// <summary>The production pair TelemetryModule installs — RequestFirstSampler plus
         /// RequestFirstOwnSourceProcessor — over a private source named "{sourcePrefix}.Issue2158.{guid}" (a unique
-        /// suffix, so the app's exact-name AddSource registrations in other test hosts never listen to it).</summary>
+        /// suffix, so the app's exact-name AddSource registrations in other test hosts never listen to it). A name in
+        /// "Azure." is put behind "Lib.", because the Azure Monitor distro listens to "Azure.*" (issue #4631); the code under
+        /// test tells our own sources ("Sprk.", "Spaarke.") from all others, so the rule that applies is the same.</summary>
         public SamplerHarness(double requestRatio, double backgroundRatio, string sourcePrefix = "Lib")
         {
-            Source = new ActivitySource($"{sourcePrefix}.Issue2158.{Guid.NewGuid():N}");
+            var prefix = sourcePrefix.StartsWith("Azure.", StringComparison.Ordinal) ? $"Lib.{sourcePrefix}" : sourcePrefix;
+            Source = new ActivitySource($"{prefix}.Issue2158.{Guid.NewGuid():N}");
             _ownedProvider = Sdk.CreateTracerProviderBuilder()
                 .AddSource(Source.Name)
                 .SetSampler(new RequestFirstSampler(requestRatio, backgroundRatio))

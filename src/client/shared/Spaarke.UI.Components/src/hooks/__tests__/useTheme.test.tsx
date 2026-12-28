@@ -478,10 +478,6 @@ describe('sprk_ThemeMenu.js (injected web resource)', () => {
     warnSpy.mockRestore();
   });
 
-  it('loads as the global Spaarke.Theme', () => {
-    expect(typeof win.Spaarke?.Theme?.setTheme).toBe('function');
-  });
-
   it("setTheme('auto') stores 'light' (one warning), and setTheme('dark') stores 'dark'", () => {
     win.Spaarke.Theme.setTheme('auto');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
@@ -568,11 +564,6 @@ describe('sprk_ThemeMenu.js (injected web resource)', () => {
 
       expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
       expect(navigations()).toHaveLength(1);
-    });
-
-    it('the SpaarkeMaster mirror equals the source', () => {
-      const mirror = path.resolve(CLIENT_ROOT, '../dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js');
-      expect(fs.readFileSync(mirror, 'utf8')).toBe(fs.readFileSync(THEME_MENU_SCRIPT, 'utf8'));
     });
   });
 

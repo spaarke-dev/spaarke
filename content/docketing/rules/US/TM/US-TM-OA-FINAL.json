@@ -6,6 +6,7 @@
   "title": "US trademark final Office action (Section 1 or 44 application): response or appeal block",
   "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rule 607 (notice of appeal, 6 months), corrected to the regime for final actions issued on or after 2022-12-03: the response (request for reconsideration) and the notice of appeal to the TTAB are due within 3 months, extendable once by 3 months on request and fee (37 CFR 2.62(a), 2.63(b), 2.142(a)). A request for reconsideration does not stay the time to appeal (TMEP 715.03): the RESPONSE group closes on a response only after a person confirms it (G207-02). Periods come from parameters/US-TM.json.",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [607],
   "migrationConfidence": "medium",

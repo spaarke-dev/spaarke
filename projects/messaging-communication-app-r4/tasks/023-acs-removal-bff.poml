@@ -4,7 +4,7 @@
     <title>Remove ACS from the BFF: services, packages, Event Grid ingress, job, config, DI, tests (FR-16 BFF)</title>
     <phase>3 Transport (ACS retirement)</phase>
     <gate>after 022</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; deletes production .cs files, packages and DI registrations; modifies tests (code-review + adr-check regardless, root CLAUDE.md §8).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -125,4 +125,6 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <completion-notes>2026-12-11: ACS removed from the BFF (32 production + 11 test files deleted, both Azure.Communication packages removed, Event Grid route and IncomingMessaging/reconcile jobs retired, retirement test added). Evidence and A3 orphan list: notes/task-023-notes.md. Main-session verification: format clean, build 0 errors, src grep for Azure.Communication / Acs* types = 0, ArchTests 3386/0, unit 60435 passed with 9 load/LFS failures re-run green (targeted 6330/0), no vulnerable packages, publish size in the PR. Five extra inbound KEEP-path twins deleted under A3 (main-session approval). Adversarial review (Opus, 1 pass): no F1; F2 stale membership comments fixed; K items in notes. Gate met: 022 verified on dev by an owner send 2026-12-11.
+rework: fix-round-1 task 023</completion-notes>
 </task>

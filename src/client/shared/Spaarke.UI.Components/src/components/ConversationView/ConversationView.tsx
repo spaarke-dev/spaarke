@@ -16,7 +16,7 @@
  *
  * IN-CONVERSATION COMPOSE (task 013 / FR-06): a Teams-style single chat input
  * sits at the bottom of this view. It sends through the EXISTING send path
- * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the ACS Message
+ * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the Spaarke-native Message
  * branch (`communicationType: 'message'`, ADR-046), stamped onto the active
  * `threadId` — NO new send implementation and no 6th send path. The full
  * `<TimelineComposeBox/>` (To/Cc/Bcc/Subject/attachments email composer) does
@@ -26,7 +26,7 @@
  * waiting for the ~5s tick); the ~5s interval polling is retained, and a
  * manual refresh control also forces a poll.
  *
- * Reads persisted records ONLY — no client-side ACS SDK (NFR-04). All
+ * Reads persisted records ONLY — no client-side chat SDK (NFR-04). All
  * network I/O flows through the injected `authenticatedFetch` prop via
  * `communicationTimelineApi.ts` (through the core's `useThreadPoll` for reads
  * and `sendTimelineMessage` for the send); this component never imports
@@ -44,11 +44,6 @@ import {
   DialogTitle,
   Input,
   Link,
-  Menu,
-  MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
   Popover,
   PopoverSurface,
   PopoverTrigger,
@@ -65,7 +60,6 @@ import {
   ArrowCircleDownRegular,
   ArrowClockwiseRegular,
   ArrowForwardRegular,
-  Attach20Regular,
   ChatRegular,
   DeleteRegular,
   EditRegular,
@@ -85,13 +79,9 @@ import { privateSendRefusalMessage, SendCommunicationError } from '../../service
 import { renameThread } from '../../services/communicationThreadListApi';
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import { InternalOnlySwitch } from '../EmailComposer/subcomponents/InternalOnlySwitch';
-import { AttachmentList } from '../EmailComposer/subcomponents/AttachmentList';
-import { ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_TOTAL_BYTES } from '../EmailComposer/EmailComposer.reducer';
-import { DOCUMENT_LOGICAL_NAME, useComposerAttachments } from '../EmailComposer/useComposerAttachments';
-import type { IAttachmentItem, IUploadedLocalAttachment } from '../EmailComposer/EmailComposer.types';
-import { holdUploads, keepUploads } from '../EmailComposer/uploadDiscard';
-import { useFocusReturn } from '../../utils/focusReturn';
-import { cleanGuid } from '../../utils/guid';
+import { AttachmentDraftSection } from '../EmailComposer/subcomponents/AttachmentDraftSection';
+import { describeNotAttached, useAttachmentDraft, type INotAttachedFile } from '../EmailComposer/useAttachmentDraft';
+import type { IUploadedLocalAttachment } from '../EmailComposer/EmailComposer.types';
 import { MessageBubble } from './subcomponents/MessageBubble';
 import { EmailInFlowBlock } from './subcomponents/EmailInFlowBlock';
 import type { ConversationRenderItem, ConversationViewHandle, ConversationViewProps } from './ConversationView.types';
@@ -464,8 +454,14 @@ const useListStyles = makeStyles({
 // 'partial': the message was sent but the server reported some files as not attached (FR-07).
 type ComposeStatus = 'idle' | 'sending' | 'sent' | 'partial' | 'failed';
 
-/** How many not-attached file names the notice spells out before it says "and N more". */
-const MAX_NAMES_IN_NOT_ATTACHED_NOTICE = 5;
+/**
+ * The BFF's codes for a Message that was not sent and left nothing behind: its record could not be saved (503, one more Send
+ * retries), or the conversation refused it (409, a retry gets the same answer).
+ */
+const MESSAGE_NOT_SENT_CODES: readonly string[] = [
+  'sdap.communication.message_not_saved',
+  'sdap.communication.thread_refused_message',
+];
 
 /**
  * The sentence for a failed send. A refusal the server makes about an attachment BEFORE anything is sent (any
@@ -480,6 +476,8 @@ function describeSendError(err: unknown, privateContext: { entityType: string; i
   ) {
     return `${err.detail.replace(/[.\s]+$/, '')}. Nothing was sent.`;
   }
+  // Nothing was sent: the server's own wording is the answer, and the draft and every file stay on the bar (the catch below keeps them).
+  if (err instanceof SendCommunicationError && MESSAGE_NOT_SENT_CODES.includes(err.code)) return err.detail;
   if (privateContext) return privateSendRefusalMessage(err);
   return err instanceof Error ? err.message : 'Failed to send message.';
 }
@@ -509,9 +507,9 @@ interface ConversationComposeBarProps {
 
 /**
  * Minimal Teams-style chat input. Sends via the EXISTING send path
- * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the ACS Message
+ * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the Spaarke-native Message
  * branch (`communicationType: 'message'`, ADR-046), stamped onto `threadId`.
- * Message sends need only a body — ACS Chat addresses by thread, so no
+ * Message sends need only a body — a Message addresses by thread, so no
  * recipient/subject fields are surfaced here (see `SendCommunicationOptions`).
  * Local `useState` (a small single-purpose form, not the multi-mode
  * `<EmailComposer/>` reducer — root CLAUDE.md §11).
@@ -534,76 +532,20 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
   // thread's message to internal-only whatever this says.
   const [internalOnly, setInternalOnly] = React.useState(false);
 
-  // Attachments (messaging-communication-app-r4 task 010). The list is local state here (the email composer keeps its
-  // own in a reducer); the picker, file gate, upload and discard pipeline is the SAME `useComposerAttachments` hook
-  // the email composer runs. "Not attached" marks the items a send reported as not attached: they stay on the bar,
-  // with their uploads, so the user can send them again.
-  const [attachments, setAttachments] = React.useState<IAttachmentItem[]>([]);
-  const [notAttachedIds, setNotAttachedIds] = React.useState<ReadonlySet<string>>(() => new Set());
-  const [notAttachedNames, setNotAttachedNames] = React.useState<string[]>([]);
-  const attachmentsRef = React.useRef(attachments);
-  attachmentsRef.current = attachments;
-
-  const addItem = React.useCallback(
-    // The same item twice (the same document picked again) is one attachment.
-    (item: IAttachmentItem) => setAttachments(prev => (prev.some(a => a.id === item.id) ? prev : [...prev, item])),
-    []
-  );
-  const removeItem = React.useCallback((id: string) => {
-    setAttachments(prev => prev.filter(a => a.id !== id));
-    setNotAttachedIds(prev => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }, []);
-  const resolveItem = React.useCallback(
-    (id: string, res: IUploadedLocalAttachment) =>
-      setAttachments(prev =>
-        prev.map(a =>
-          a.id === id
-            ? {
-                ...a,
-                documentId: res.documentId,
-                driveItemId: res.driveItemId ?? a.driveItemId,
-                linkUrl: res.linkUrl ?? a.linkUrl,
-                discard: res.discard ?? a.discard,
-              }
-            : a
-        )
-      ),
-    []
-  );
-  const {
-    fileInputRef,
-    resolvingIds,
-    uploadError,
-    pickErrors,
-    handleFilesPicked,
-    openFilePicker,
-    addPickedDocument,
-    removeAttachment,
-    discardAttachmentUpload,
-  } = useComposerAttachments({
-    items: attachments,
-    addItem,
-    removeItem,
-    resolveItem,
-    onUploadLocalAttachment,
-    limits: { maxCount: ATTACHMENT_MAX_COUNT, maxTotalBytes: ATTACHMENT_MAX_TOTAL_BYTES },
-  });
-
-  // The attach control exists only for what the host wired: no handler, no option; neither, no control (FR-11 gate).
-  const canAttachLocal = !!onUploadLocalAttachment;
-  const canAttachDocument = !!onLookupRecord;
-  const canAttach = canAttachLocal || canAttachDocument;
-
-  // Focus return after the host's document picker (the platform lookup pane hands focus elsewhere when it closes):
-  // the same helper the email composer uses.
+  // Attachments (messaging-communication-app-r4 task 010): the list, the shared pick/upload/discard pipeline and what a
+  // settled send does to the files come from `useAttachmentDraft`, which the timeline compose box uses too. The server
+  // stores its own copy of a message's files, so a temporary upload is discarded once attached (FR-08). "Not attached"
+  // files stay on the bar, with their uploads, so the user can send them again.
   const rootRef = React.useRef<HTMLDivElement>(null);
-  const attachButtonRef = React.useRef<HTMLButtonElement>(null);
-  const returnFocus = useFocusReturn({ getRoot: () => rootRef.current, getFallback: () => rootRef.current });
+  const attachmentDraft = useAttachmentDraft({
+    onUploadLocalAttachment,
+    onLookupRecord,
+    uploadsAfterSend: 'discard',
+    getRoot: () => rootRef.current,
+    logTag: 'ConversationView',
+  });
+  const { getReadyItems, uploading, send: sendWithAttachments } = attachmentDraft;
+  const [notAttached, setNotAttached] = React.useState<INotAttachedFile[]>([]);
 
   // Concurrency guard, independent of the DISPLAY `status`. The textarea stays
   // enabled during a send (Teams-style — the user can start their next line),
@@ -612,6 +554,9 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
   // setState-after-unmount from the async continuation on the React-16.14 PCF
   // target (ADR-022).
   const inFlightRef = React.useRef(false);
+  // The text in the box now, for a send that settles after the user typed on (its closure holds the text it sent).
+  const draftRef = React.useRef(draft);
+  draftRef.current = draft;
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
     mountedRef.current = true;
@@ -620,98 +565,53 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
     };
   }, []);
 
-  // Leaving the conversation with files still on the bar: their temporary uploads will never be sent, so remove them
-  // (an existing Spaarke document has no `discard` and is never touched). Each upload is discarded at most once.
-  React.useEffect(
-    () => () => {
-      for (const a of attachmentsRef.current) discardAttachmentUpload(a.documentId, a.discard);
-    },
-    [discardAttachmentUpload]
-  );
-
-  const runDocumentPick = React.useCallback(() => {
-    if (!onLookupRecord) return;
-    onLookupRecord(DOCUMENT_LOGICAL_NAME).then(
-      picked => {
-        returnFocus(attachButtonRef.current);
-        if (picked && picked.entityType === DOCUMENT_LOGICAL_NAME && picked.id && mountedRef.current) {
-          addPickedDocument(picked);
-        }
-      },
-      (err: unknown) => {
-        returnFocus(attachButtonRef.current);
-        console.warn('[ConversationView] document lookup failed:', err);
-      }
-    );
-  }, [onLookupRecord, returnFocus, addPickedDocument]);
-
-  const readyAttachments = attachments.filter(a => !!a.documentId);
-  const uploading = resolvingIds.size > 0;
   // Text or at least one ready attachment; never while an upload is in flight.
   const canSend =
-    (draft.trim().length > 0 || readyAttachments.length > 0) && status !== 'sending' && !uploading && !!threadId;
+    (draft.trim().length > 0 || attachmentDraft.readyItems.length > 0) &&
+    status !== 'sending' &&
+    !uploading &&
+    !!threadId;
 
   const submit = React.useCallback(async () => {
     const text = draft.trim();
-    const sending = attachmentsRef.current.filter(a => !!a.documentId);
-    if ((!text && sending.length === 0) || uploading || inFlightRef.current || !threadId) return;
+    if ((!text && getReadyItems().length === 0) || uploading || inFlightRef.current || !threadId) return;
     inFlightRef.current = true;
     setStatus('sending');
     setErrorMessage(undefined);
-    // Hold the uploads this send carries until it settles: the server is reading them. If the bar unmounts meanwhile
-    // (the user left the thread), its cleanup asks for them to be discarded; the hold defers that until the outcome is
-    // known (`uploadDiscard`: a deferred delete runs at release unless the uploads were kept).
-    const hold = holdUploads(sending.map(a => a.discard));
     try {
-      const result = await sendTimelineMessage(
-        {
-          communicationType: 'message',
-          threadId,
-          body: text,
-          bodyFormat: 'text',
-          // A private message is always internal-only server-side; the tags are hidden there, so send no flag.
-          isInternalOnly: privateContext ? undefined : internalOnly,
-          privateContext,
-          attachmentDocumentIds: sending.length > 0 ? sending.map(a => a.documentId as string) : undefined,
-        },
-        { authenticatedFetch, bffBaseUrl }
-      );
-      // The files the server attached are now its own copies: a temporary local upload is discarded (FR-08). A file it
-      // reported as not attached keeps its upload so the user can send it again. A document the user picked from
-      // Spaarke has no `discard` and is never touched. This runs even if the bar unmounted meanwhile.
-      const notAttached = result.attachmentsNotAttached ?? [];
-      const notAttachedKeys = new Set(notAttached.map(n => cleanGuid(n.documentId)));
-      const isNotAttached = (a: IAttachmentItem) => notAttachedKeys.has(cleanGuid(a.documentId));
-      for (const a of sending) if (!isNotAttached(a)) discardAttachmentUpload(a.documentId, a.discard);
-      if (!mountedRef.current) return;
-      const attachedIds = new Set(sending.filter(a => !isNotAttached(a)).map(a => a.id));
-      setAttachments(prev => prev.filter(a => !attachedIds.has(a.id)));
-      setNotAttachedIds(new Set(sending.filter(isNotAttached).map(a => a.id)));
-      setNotAttachedNames(
-        notAttached.map(
-          n =>
-            n.fileName || sending.find(a => cleanGuid(a.documentId) === cleanGuid(n.documentId))?.fileName || 'A file'
+      const reported = await sendWithAttachments(documentIds =>
+        sendTimelineMessage(
+          {
+            communicationType: 'message',
+            threadId,
+            body: text,
+            bodyFormat: 'text',
+            // A private message is always internal-only server-side; the tags are hidden there, so send no flag.
+            isInternalOnly: privateContext ? undefined : internalOnly,
+            privateContext,
+            attachmentDocumentIds: documentIds.length > 0 ? documentIds : undefined,
+          },
+          { authenticatedFetch, bffBaseUrl }
         )
       );
-      setDraft('');
-      setInternalOnly(false);
-      setStatus(notAttached.length > 0 ? 'partial' : 'sent');
+      if (!mountedRef.current) return;
+      setNotAttached(reported);
+      // The box stays editable during a send: remove only the text that was sent and keep what was typed since. The
+      // visibility tag was locked during the send, so text typed under "Internal Only" must keep it (never flip it to
+      // External under an unsent draft).
+      const current = draftRef.current;
+      const remainder = current.startsWith(draft) ? current.slice(draft.length).trimStart() : current;
+      setDraft(remainder);
+      if (!remainder.trim()) setInternalOnly(false);
+      setStatus(reported.length > 0 ? 'partial' : 'sent');
       onRefresh(); // optimistic refresh — see onRefresh doc
     } catch (err) {
-      if (!mountedRef.current) {
-        // The bar is gone, so nobody can resend these files. When the send provably did not go out (the server refused
-        // it: a 4xx) the deferred discard may run at release; when it may have (no response, 5xx), the server may have
-        // attached them, so they are kept (an attached document must not be deleted from under its message).
-        const refused = err instanceof SendCommunicationError && err.status >= 400 && err.status < 500;
-        if (!refused) keepUploads(sending.map(a => a.discard));
-        return;
-      }
+      if (!mountedRef.current) return;
       setStatus('failed');
       setErrorMessage(describeSendError(err, privateContext));
       // draft and every file intentionally retained so the user can retry with one more Send.
     } finally {
       inFlightRef.current = false;
-      hold.release();
     }
   }, [
     draft,
@@ -722,7 +622,8 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
     authenticatedFetch,
     bffBaseUrl,
     onRefresh,
-    discardAttachmentUpload,
+    getReadyItems,
+    sendWithAttachments,
   ]);
 
   const handleKeyDown = React.useCallback(
@@ -735,13 +636,6 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
     },
     [submit]
   );
-
-  const notAttachedSummary =
-    notAttachedNames.length > MAX_NAMES_IN_NOT_ATTACHED_NOTICE
-      ? `${notAttachedNames.slice(0, MAX_NAMES_IN_NOT_ATTACHED_NOTICE).join(', ')} and ${
-          notAttachedNames.length - MAX_NAMES_IN_NOT_ATTACHED_NOTICE
-        } more`
-      : notAttachedNames.join(', ');
 
   return (
     <div className={styles.wrapper} role="region" aria-label="Compose message" ref={rootRef} tabIndex={-1}>
@@ -757,54 +651,8 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
           />
         </div>
       )}
-      {/* Attachments (task 010): the email composer's AttachmentList, fed by the shared attach hook. Rendered only when
-          the host wired an attach handler. Errors (a refused file, a failed upload) render as one role="alert". */}
-      {canAttach && (
-        <>
-          {canAttachLocal && (
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              hidden
-              onChange={handleFilesPicked}
-              aria-label="Choose files from your computer"
-            />
-          )}
-          <AttachmentList
-            items={attachments}
-            onRemove={removeAttachment}
-            onToggleSelected={() => undefined}
-            resolvingIds={resolvingIds}
-            notAttachedIds={notAttachedIds}
-            hideIncludeToggles
-            defaultExpanded
-            readOnly={status === 'sending'}
-            errorMessage={[uploadError, ...pickErrors].filter(Boolean).join(' ') || undefined}
-            headerAction={
-              <Menu positioning="above-start">
-                <MenuTrigger disableButtonEnhancement>
-                  <Button
-                    ref={attachButtonRef}
-                    appearance="subtle"
-                    size="small"
-                    icon={<Attach20Regular />}
-                    disabled={status === 'sending'}
-                  >
-                    Attach
-                  </Button>
-                </MenuTrigger>
-                <MenuPopover>
-                  <MenuList>
-                    {canAttachLocal && <MenuItem onClick={openFilePicker}>From this computer</MenuItem>}
-                    {canAttachDocument && <MenuItem onClick={runDocumentPick}>Spaarke document</MenuItem>}
-                  </MenuList>
-                </MenuPopover>
-              </Menu>
-            }
-          />
-        </>
-      )}
+      {/* Attachments (task 010). Rendered only when the host wired an attach handler. */}
+      <AttachmentDraftSection draft={attachmentDraft} disabled={status === 'sending'} />
       <div className={styles.inputRow}>
         <Textarea
           className={styles.input}
@@ -851,7 +699,7 @@ const ConversationComposeBar: React.FC<ConversationComposeBarProps> = ({
           )}
           {status === 'partial' && (
             <Text role="alert" size={200} className={styles.failedText}>
-              Sent, but not attached: {notAttachedSummary}. The files are kept so you can send them again.
+              {describeNotAttached(notAttached)}
             </Text>
           )}
           {status === 'failed' && (
@@ -1088,11 +936,8 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
 
   // ConversationView renders no unread badge of its own — that affordance belongs to the
   // thread-list host (task 012's `ConversationWorkspace`/`ThreadList`), which polls the
-  // unread-count endpoint independently. `useThreadPoll` requires an `onUnread` callback
-  // (it fetches both endpoints in one tick); this is an intentional no-op, not a gap.
-  const handleUnread = React.useCallback(() => {
-    /* intentionally no-op — see comment above */
-  }, []);
+  // unread-count endpoint independently. So no `onUnread` is passed to `useThreadPoll`, and it
+  // does not call that endpoint for this view (#1906).
 
   const handlePollError = React.useCallback(
     (err: unknown) => {
@@ -1112,7 +957,6 @@ export const ConversationView = React.forwardRef<ConversationViewHandle, Convers
     sinceCursorRef,
     unreadSinceRef,
     onMessages: handleMessages,
-    onUnread: handleUnread,
     onError: handlePollError,
   });
 

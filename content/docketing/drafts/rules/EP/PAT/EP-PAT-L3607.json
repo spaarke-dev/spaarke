@@ -6,6 +6,7 @@
   "title": "File Response to Communication regarding Drawings Pursuant to Rule 43(1) (migrated legacy rule 3607)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [
     3607

@@ -1,7 +1,9 @@
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Api.FieldMappings;
 
@@ -30,6 +32,9 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// <see cref="Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.WriteIdentity.AppOnly"/>): the push writes as its caller, but the
 /// rule is configuration, not the caller's own edit. Each such rule is counted with the skipped rules and named, by its target
 /// column, in a warning with fixed text (<see cref="TypedWriterTargetWarning"/>); the rest of the push proceeds.</para>
+/// <para><b>A right's value record</b> (spaarke-ip-module-r1; <see cref="IpFamilyValues"/>): a rule that reads it is never pushed, whatever
+/// its type and sync mode. It is counted with the skipped rules and named, by its target column, in a warning. So is a rule that reads a
+/// column that is never copied from the source table (<see cref="AccessModelSourceColumns.NeverCopied"/>).</para>
 /// <para><b>One-time Copy rules</b> (#2181): a plain-data Copy rule (not an Assigned-To column, not a display copy, not a
 /// typed-writer target, not a filing column (<see cref="IsFilingColumn"/>)) whose Sync Mode is not Manual Refresh is skipped and counted, and also named, by its target column, in a
 /// warning with fixed text (<see cref="OneTimeRuleWarning"/>) and in <see cref="Selected.OneTimeRuleColumns"/>, so an
@@ -41,7 +46,9 @@ internal static class PushRuleSelection
     internal sealed record Selected(IReadOnlyList<FieldMappingRuleEntity> Rules, int SkippedCount)
     {
         /// <summary>One warning per rule named as not applied, in rule order: a rule whose target is a typed-writer column
-        /// (DI-053, <see cref="TypedWriterTargetWarning"/>), and a plain-data Copy rule whose Sync Mode is not Manual Refresh
+        /// (DI-053, <see cref="TypedWriterTargetWarning"/>), one that reads a right's value record
+        /// (<see cref="IpFamilyValues.RuleSkippedWarning"/>), one that reads a column that is never copied from the source table
+        /// (<see cref="AccessModelSourceColumns.NotCopiedWarning"/>), and a plain-data Copy rule whose Sync Mode is not Manual Refresh
         /// (<see cref="OneTimeRuleWarning"/>). Each is counted in <see cref="SkippedCount"/>.</summary>
         public IReadOnlyList<string> Warnings { get; init; } = [];
 
@@ -54,11 +61,13 @@ internal static class PushRuleSelection
     /// Selects the rules a push applies.
     /// </summary>
     /// <param name="rules">The profile's active rules.</param>
+    /// <param name="sourceEntity">The table the push reads from.</param>
     /// <param name="targetEntity">The table the push writes to.</param>
     /// <param name="includeAssignedTo">True when the request asked for the Assigned-To rules too.</param>
     /// <param name="isAssignedToColumn">Whether (table, column) is an Assigned-To column: <see cref="AssignedToColumnsOf"/>.</param>
     internal static Selected Select(
         IEnumerable<FieldMappingRuleEntity> rules,
+        string sourceEntity,
         string targetEntity,
         bool includeAssignedTo,
         Func<string, string, bool> isAssignedToColumn)
@@ -76,6 +85,20 @@ internal static class PushRuleSelection
                 // DI-053: a typed-writer column is never a mapping target (asked first, so every such rule is named).
                 skipped++;
                 warnings.Add(TypedWriterTargetWarning(rule.TargetField!, refusalCode));
+                continue;
+            }
+
+            if (IpFamilyValues.IsReadBy(rule))
+            {
+                skipped++;
+                warnings.Add(IpFamilyValues.RuleSkippedWarning(rule.TargetField));
+                continue;
+            }
+
+            if (AccessModelSourceColumns.SplitNeverCopied(sourceEntity, [rule]).NotApplied.Count > 0)
+            {
+                skipped++;
+                warnings.AddRange(AccessModelSourceColumns.TargetsOf([rule]).Select(AccessModelSourceColumns.NotCopiedWarning));
                 continue;
             }
 
@@ -132,9 +155,13 @@ internal static class PushRuleSelection
 
     /// <summary>DI-053: the warning naming a rule skipped for its typed-writer target: the target column and the refusal code,
     /// never a value. The create's wording for the same skip.</summary>
+    /// <remarks>Task 015 slice 4b commit 3: a target refused as malformed is not "managed by the server"; it gets its own words
+    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MalformedMappingTargetSkipped"/>).</remarks>
     internal static string TypedWriterTargetWarning(string targetField, string refusalCode) =>
-        $"Field-mapping rule targeting \"{targetField}\" was skipped: that field is managed by the server and cannot be " +
-        $"set by a field-mapping rule ({refusalCode}).";
+        refusalCode == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.ColumnKeyMalformedReasonCode
+            ? Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MalformedMappingTargetSkipped(targetField)
+            : $"Field-mapping rule targeting \"{targetField}\" was skipped: that field is managed by the server and cannot be " +
+              $"set by a field-mapping rule ({refusalCode}).";
 
     /// <summary>The warning naming a Copy rule skipped because its Sync Mode is not Manual Refresh: the target column only,
     /// never a value, with fixed text.</summary>

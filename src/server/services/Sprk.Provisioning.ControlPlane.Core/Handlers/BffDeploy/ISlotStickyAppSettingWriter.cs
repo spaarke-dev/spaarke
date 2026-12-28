@@ -57,6 +57,23 @@ public interface ISlotStickyAppSettingWriter
     Task<SlotStickyAppSettingResult> EnsureAsync(SlotStickyAppSettingRequest request, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Marks app-setting names slot-sticky on the parent site and touches no value on any slot (#4203, H9b).
+/// <see cref="ISlotStickyAppSettingWriter.EnsureAsync"/> also rebuilds the slot from production's settings, which is right
+/// before a deploy and wrong after one: it drops a non-sticky setting only the slot holds. Same implementation,
+/// <see cref="ArmSlotStickyAppSettingWriter"/>.
+/// </summary>
+public interface ISlotStickyNameWriter
+{
+    /// <summary>
+    /// Ensures every one of <paramref name="settingNames"/> is slot-sticky; existing sticky names are kept, and nothing is
+    /// written when all are already there. ARM refusals do NOT throw (a <see cref="SlotStickyAppSettingResult.Failure"/>).
+    /// </summary>
+    Task<SlotStickyAppSettingResult> EnsureStickyNamesAsync(
+        string subscriptionId, string resourceGroupName, string appServiceName, IReadOnlyList<string> settingNames,
+        CancellationToken cancellationToken);
+}
+
 /// <summary>Inputs to a single slot-sticky app-setting write.</summary>
 /// <param name="SubscriptionId">Subscription hosting the App Service (ADR-027 D4).</param>
 /// <param name="ResourceGroupName">Resource group hosting the App Service.</param>

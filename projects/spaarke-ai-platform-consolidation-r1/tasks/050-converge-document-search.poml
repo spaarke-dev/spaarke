@@ -4,7 +4,7 @@
     <title>Converge document search on one component</title>
     <phase>5 Pairs</phase>
     <gate>after 021</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; refactors a live Assistant tool handler (.cs).</rigor-reason>
     <model-tier>opus</model-tier>

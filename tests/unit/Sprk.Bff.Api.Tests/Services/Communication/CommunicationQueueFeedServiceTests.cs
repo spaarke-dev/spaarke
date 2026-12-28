@@ -70,10 +70,11 @@ public class CommunicationQueueFeedServiceTests
     private const int PrivacyOpen = 100000000;
     private const int PrivacyPrivate = 100000001;
     private string _lastCandidateSelect = string.Empty;
+    private string _lastCandidateQuery = string.Empty;
 
     private void SetupCandidates(params Dictionary<string, JsonElement>[] rows) =>
         _query.Setup(q => q.QueryAsync(CommunicationSet, It.IsAny<string>(), CallerSystemUserId, It.IsAny<CancellationToken>()))
-              .Callback<string, string, Guid, CancellationToken>((_, odata, _, _) => _lastCandidateSelect = odata.Split('&')[0])
+              .Callback<string, string, Guid, CancellationToken>((_, odata, _, _) => (_lastCandidateSelect, _lastCandidateQuery) = (odata.Split('&')[0], odata))
               .ReturnsAsync(rows);
 
     /// <summary>Answers the impersonated batched thread-privacy read for the listed threads (a null privacy = no value).</summary>
@@ -404,6 +405,101 @@ public class CommunicationQueueFeedServiceTests
         var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
 
         result.Items.Should().BeEmpty("the create-task proposal was applied (closed) — it is no longer open");
+    }
+
+    // ─────────────────────────── (f) "Submit as request" (intake-pipeline-r1 task 041) ──────────────────────
+
+    private const string SubmitRequestSuggestion = """{"kind":"submit-as-request","requireConfirm":true}""";
+
+    [Fact]
+    public async Task GetQueueFeedAsync_OpenSubmitAsRequestSuggestion_EmitsItsOwnKindWithoutTheMarker()
+    {
+        // The email is filed to no record, so its association is an item of its own beside the suggestion.
+        var commId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Please review", AssociationStatusCodes.Unresolved, priority: 100000001, riConfidence: 0.6));
+        var row = SubmitRequestRow(commId);
+        SetupReviewLog(row);
+
+        var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Select(i => i.Kind).Should().BeEquivalentTo("association-exception", "submit-as-request");
+        var item = result.Items.Single(i => i.Kind == "submit-as-request");
+        item.CommunicationId.Should().Be(commId);
+        item.ReviewLogId.Should().Be(row.Id);
+        item.TargetEntity.Should().Be("sprk_servicerequest");
+        item.RequireConfirm.Should().BeTrue();
+        item.TriagePriority.Should().Be(100000001);
+        new object?[] { item.TargetField, item.TargetRecordId, item.NewValue, item.ProposalConfidence, item.CitationQuotedText, item.Reason }
+            .Should().OnlyContain(v => v == null, "the marker is an internal key and the suggestion names no value, source or record");
+    }
+
+    [Theory]
+    [InlineData(ActionDismissed)]
+    [InlineData(ActionApplied)]
+    public async Task GetQueueFeedAsync_ResolvedSubmitAsRequestSuggestion_IsExcluded(int action)
+    {
+        var commId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Please review", AssociationStatusCodes.Resolved, priority: 100000001, riConfidence: 0.6));
+        SetupReviewLog(
+            SubmitRequestRow(commId),
+            TerminalRow(commId, "sprk_servicerequest", "__submit_request__:email", action, new DateTime(2026, 7, 21, 0, 0, 0, DateTimeKind.Utc)));
+
+        var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Should().BeEmpty();
+    }
+
+    private static Entity SubmitRequestRow(Guid communicationId)
+    {
+        var row = ProposedRow(communicationId, "sprk_servicerequest", "__submit_request__:email", confidence: 0m, SubmitRequestSuggestion);
+        row.Attributes.Remove("sprk_confidence");
+        row["sprk_targetrecordid"] = string.Empty;
+        return row;
+    }
+
+    // ─────────────────────────── (g) the feed of one communication ────────────────────────────────────────
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ForOneCommunication_NarrowsTheCallersOwnRead()
+    {
+        // The read stays the one run AS the caller: _query is strict and answers for the caller's id only.
+        var commId = Guid.NewGuid();
+        var matterId = Guid.NewGuid();
+        SetupCandidates(CandidateRow(commId, "Please review", AssociationStatusCodes.Resolved, priority: 100000001, riConfidence: 0.6));
+        SetupReviewLog(SubmitRequestRow(commId));
+
+        var result = await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: commId);
+
+        result.Items.Should().ContainSingle().Which.CommunicationId.Should().Be(commId);
+        _lastCandidateQuery.Split('&').Should().Contain($"$filter=sprk_communicationid eq {commId}");
+
+        await Sut().GetQueueFeedAsync($"sprk_matter:{matterId}", top: null, Caller(), CancellationToken.None, communicationId: commId);
+
+        _lastCandidateQuery.Split('&').Should().Contain($"$filter=_sprk_regardingmatter_value eq {matterId} and sprk_communicationid eq {commId}");
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ForOneCommunicationTheCallerMaySeeNothingOf_IsEmptyAndReadsNoProposal()
+    {
+        // No row comes back from the caller's own read, and an internal-only row is dropped by the shared filter for an external caller.
+        var commId = Guid.NewGuid();
+        SetupCandidates();
+        (await Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: commId))
+            .Items.Should().BeEmpty();
+
+        SetupCandidates(CandidateRow(commId, "Internal", AssociationStatusCodes.Suggested, 100000001, 0.5, internalOnly: true, threadId: OpenThread));
+        SetupThreadPrivacy((OpenThread, PrivacyOpen));
+        (await Sut(isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: commId))
+            .Items.Should().BeEmpty();
+        // _entityService is strict: a read of the review log would have thrown.
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ForAnEmptyCommunicationId_IsRefused()
+    {
+        var act = () => Sut().GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None, communicationId: Guid.Empty);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(400);
     }
 
     // ─────────────────────────── row builders ──────────────────────────────────────────────────────────

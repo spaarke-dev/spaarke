@@ -61,6 +61,8 @@ export const ActionStepView: React.FC<ActionStepViewProps> = ({ kind, code }) =>
   const decided = resolution?.steps?.find(s => s.code === code);
   const followOn = resolution?.followOns?.filter(f => f.code === code) ?? [];
   const rows = describeValues(action, decided?.values ?? null, nameOf);
+  // #4478: a taken step's record always holds its values, `{}` when none were sent. Null means they were not given to this reader.
+  const valuesNotShown = decided?.taken === true && decided.values == null && action.parameters.length > 0;
 
   return (
     <div className={styles.root} data-testid={`step-${kind}-${code}`}>
@@ -113,7 +115,9 @@ export const ActionStepView: React.FC<ActionStepViewProps> = ({ kind, code }) =>
               ))}
             </dl>
           ) : (
-            <Caption1 className={styles.meta}>No values were sent for this step.</Caption1>
+            <Caption1 className={styles.meta}>
+              {valuesNotShown ? 'The values are not shown here.' : 'No values were sent for this step.'}
+            </Caption1>
           )}
         </>
       ) : (

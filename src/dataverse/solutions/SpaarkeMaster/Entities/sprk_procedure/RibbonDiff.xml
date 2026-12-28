@@ -1,14 +1,52 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.sprk_procedure.Form.ManageProcedures.CustomAction" Location="Mscrm.Form.sprk_procedure.MainTab.Actions.Controls._children" Sequence="100">
+      <CommandUIDefinition>
+        <Button Id="sprk.sprk_procedure.Form.ManageProcedures.Button" Command="sprk.sprk_procedure.Form.ManageProcedures.Command" LabelText="$LocLabels:sprk.sprk_procedure.ManageProcedures.LabelText" Alt="$LocLabels:sprk.sprk_procedure.ManageProcedures.LabelText" ToolTipTitle="$LocLabels:sprk.sprk_procedure.ManageProcedures.LabelText" ToolTipDescription="$LocLabels:sprk.sprk_procedure.ManageProcedures.ToolTipDescription" Image16by16="$webresource:sprk_/icons/cmd/document-viewer.svg" Image32by32="$webresource:sprk_/icons/cmd/document-viewer.svg" ModernImage="$webresource:sprk_/icons/cmd/document-viewer.svg" Sequence="100" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_procedure.NewRecord.Hide" Location="Mscrm.Form.sprk_procedure.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_procedure.SaveAndNew.Hide" Location="Mscrm.Form.sprk_procedure.SaveAndNew" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_procedure.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_procedure.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_procedure.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_procedure.AddNewStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_procedure.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_procedure.NewRecord" />
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.sprk_procedure.Form.ManageProcedures.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.sprk_procedure.FormExisting.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/apexport_ribbon.js" FunctionName="Spaarke.ApExport.Ribbon.openProceduresPage">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
-    <DisplayRules />
+    <DisplayRules>
+      <DisplayRule Id="sprk.sprk_procedure.FormExisting.DisplayRule">
+        <FormStateRule State="Create" InvertResult="true" />
+      </DisplayRule>
+    </DisplayRules>
     <EnableRules />
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.sprk_procedure.ManageProcedures.LabelText">
+      <Titles>
+        <Title description="Manage in Procedures page" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.sprk_procedure.ManageProcedures.ToolTipDescription">
+      <Titles>
+        <Title description="Open the Procedures page on this procedure" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

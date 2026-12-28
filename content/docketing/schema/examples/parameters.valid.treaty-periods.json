@@ -32,8 +32,8 @@
     {
       "code": "STD-PATENT-RESPONSE",
       "reminders": [
-        { "before": "P1M", "delivery": "inApp", "recipientRole": "RESPONSIBLE_ATTORNEY" },
-        { "before": "P14D", "delivery": "email", "recipientRole": "RESPONSIBLE_ATTORNEY" },
+        { "before": "P1M", "delivery": "inApp", "recipientRole": "assignedAttorney1" },
+        { "before": "P14D", "delivery": "email", "recipientRole": "assignedAttorney1" },
         { "before": "P7D", "delivery": "email", "recipientRole": "DOCKETING_TEAM" }
       ]
     },

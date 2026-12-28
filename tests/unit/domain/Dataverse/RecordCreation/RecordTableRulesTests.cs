@@ -227,7 +227,18 @@ public class RecordTableRulesTests
                 // Task 017 (coordinator item 8): the other four invoice-family tables protect their core lookups too.
                 "sprk_invoicesubmission", "sprk_invoiceapproval", "sprk_externalidentifier", "sprk_invoicecorrection",
                 // ebilling-r1 DEF-061: the Procedure Version's publish stamp, written only by ProcedureService.
-                "sprk_procedureversion");
+                "sprk_procedureversion",
+                // spaarke-ip-module-r1 task 021 (reference numbers, the derived identity) and 030 (the family stamp, the
+                // family's owner and access columns): the IP tables' own protected columns.
+                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns, the import writer's on every IP record table.
+                "sprk_ipinventor",
+                // task 051: the class rows and design items (the family stamp, and the same landing columns).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // task 063b: the renewal period (the family stamp, the landing columns, who decided).
+                "sprk_iprenewal",
+                // #4311: a communication's access record, as a document's.
+                "sprk_communication");
     }
 
     // ── Task 017 (coordinator item 8): every invoice-family table's core lookups are mapping-protected ───────────────
@@ -282,7 +293,10 @@ public class RecordTableRulesTests
     public void Kind_TheThreeSecureRootsAreRoots_EveryOtherTableIsAChild()
     {
         RecordTableRules.All.Where(r => r.Kind == RecordTableKind.Root).Select(r => r.Table)
-            .Should().BeEquivalentTo(RecordCreatorPerson.StampedTables);
+            .Should().BeEquivalentTo(RecordCreatorPerson.StampedTables.Append("sprk_ipfamily"),
+                // spaarke-ip-module-r1 task 030: the IP family is a secure root (SecureChildLineage.NonGrantRoots) that carries
+                // no creator person column (docs/data-model/sprk_ipfamily.md); the three external-grant roots carry it.
+                "the roots are the creator-stamped roots and the IP family");
     }
 
     [Theory]
@@ -308,10 +322,29 @@ public class RecordTableRulesTests
     }
 
     [Fact]
-    public void CreatedOnlyByItsWriter_IsTheThreeOntologyWriterTables_AndTheInvoiceCorrection()
+    public void CreatedOnlyByItsWriter_IsTheThreeOntologyWriterTables_TheInvoiceCorrection_TheImportBatch_TheProcessingJob_AndTheOutbox()
     {
+        // spaarke-data-onboarding-r1 task 036b (uac-r2 gate review): an import batch is created and moved only by its writers.
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob",
+                // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
+                "sprk_ipwizardrun",
+                "sprk_rulesimulation", "sprk_docketreminder", "sprk_notificationoutbox");
+    }
+
+    [Fact]
+    public void NotificationOutbox_IsWriterOnly_SoEveryGenericCreateUpdateAndDeleteIsRefused()
+    {
+        // See #4168: OutboxService is the table's one writer (app-only, through IGenericEntityService). Unregistered, the chat create tool
+        // posted a caller's row as the caller (the table is per-user), and the delivery drain pushed it to its owner.
+        var rule = RecordTableRules.Get("sprk_notificationoutbox");
+        rule.CreatedOnlyByItsWriter.Should().BeTrue();
+        rule.GenericCreateRefused.Should().BeTrue();
+
+        RecordTableRules.RefuseWriterOnlyTableUpdate(" SPRK_NotificationOutbox ")!.RefusalCode
+            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        RecordTableRules.RefuseWriterOnlyTableDelete("sprk_notificationoutbox")!.RefusalCode
+            .Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
     }
 
     [Fact]
@@ -331,17 +364,60 @@ public class RecordTableRulesTests
     }
 
     [Fact]
+    public void RuleSimulation_IsWriterOnly_SoEveryGenericCreateUpdateAndDeleteIsRefused()
+    {
+        // spaarke-rules-engine-r1 task 413a-2 (design escalation D4): a recalculation change set's counts, status and report lookup are what is
+        // approved and what rollback reads; the generic paths run app-only as the only identity with Write on the table. Must fire: create, update
+        // (any column, sprk_name included) and delete are refused for the table, however it is spelled.
+        var rule = RecordTableRules.Get("sprk_rulesimulation");
+        rule.CreatedOnlyByItsWriter.Should().BeTrue();
+        rule.GenericCreateRefused.Should().BeTrue();
+        RecordTableRules.RefuseWriterOnlyTableUpdate(" SPRK_RuleSimulation ")!.RefusalCode
+            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        RecordTableRules.RefuseWriterOnlyTableDelete("sprk_rulesimulation")!.RefusalCode
+            .Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
+
+        // Nothing else is declared: not mapped into, no owner exception, no "for" person, no defaults, no column sets, not search-indexed.
+        rule.Kind.Should().Be(RecordTableKind.Child);
+        rule.GenericCreateOnlyRefused.Should().BeFalse("the whole table is writer-only, not only its create");
+        rule.WriterOnlyColumns.Should().BeEmpty("the table-level refusal already covers every column");
+        rule.MappingProtectedColumns.Should().BeEmpty();
+        rule.TableServerOwnedColumns.Should().BeEmpty();
+        rule.FixedAfterCreateColumns.Should().BeEmpty();
+        rule.ServerDefaults.Should().BeEmpty();
+        rule.PreWriteRules.Should().BeEmpty();
+        rule.ForPerson.Should().BeNull();
+        rule.OwnershipException.Should().BeNull();
+        rule.AutonumberColumn.Should().BeNull();
+        rule.SearchIndexed.Should().BeFalse();
+
+        // Must not fire: the neighbouring rules tables the registration does not name keep every generic path (a rule set and a Stored File,
+        // which holds the change set's report, are written through their own services but are not registered writer-only tables).
+        foreach (var neighbour in new[] { "sprk_ruleset", "sprk_storedfile", "sprk_rulesimulations", "sprk_rulesimulation_x" })
+        {
+            RecordTableRules.RefuseWriterOnlyTableUpdate(neighbour).Should().BeNull(neighbour);
+            RecordTableRules.RefuseWriterOnlyTableDelete(neighbour).Should().BeNull(neighbour);
+            RecordTableRules.Find(neighbour).Should().BeNull(neighbour);
+        }
+    }
+
+    [Fact]
     public void GenericCreateRefused_IsTheWriterOnlyTables_PlusTheInvoiceLine_WhoseCreateAloneIsRefused()
     {
         // ebilling-r1 task 164a-1 (uac-r2 Q6): an invoice line's generic create is refused; its update and delete are not.
         // ebilling-r1 DEF-061: and a Procedure Version, which only ProcedureService creates (registered for its writer-only publish stamp).
         // Consolidation task 062 (uac-r2 review): and the playbook run row, which only PlaybookRunRecordStore writes (registered for its two
-        // writer-only person columns).
+        // writer-only person columns). Task 418 (uac-r2 pass 1 item 2): and the policy and policy version (their rule columns).
+        // spaarke-ip-module-r1 task 063b: and the renewal period, created only by its app-only writers (W3, the import).
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
-            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun");
+            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_billingevent",
-                "sprk_procedureversion", "sprk_playbookrun");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
+                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
+                // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
+                "sprk_ipwizardrun",
+                // task 063b: the renewal period.
+                "sprk_iprenewal");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");
@@ -379,7 +455,11 @@ public class RecordTableRulesTests
     public void MappingApplies_EveryOtherTable_IsTrue()
     {
         RecordTableRules.All.Where(r => !r.MappingApplies).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account",
+                // data-onboarding task 015 (Q-F5): registered unmapped (OrganizationIsNotMapped).
+                "sprk_organization",
+                // spaarke-ip-module-r1 task 037b (b1): IpWizardRunIsNotMapped.
+                "sprk_ipwizardrun");
     }
 
     [Fact]
@@ -770,8 +850,52 @@ public class RecordTableRulesTests
     public void RefuseFixedAfterCreateColumns_AnotherColumn_OrAnotherTable_IsNotRefused(string? table, string key) =>
         RecordTableRules.RefuseFixedAfterCreateColumns(table, [key]).Should().BeNull();
 
+    /// <summary>
+    /// The record number (<see cref="RecordTableRule.AutonumberColumn"/>), filled by the platform at create, is fixed after create
+    /// on every generic update path, in any key form (must fire). MUTATION: dropping the AutonumberColumn arm lets each through.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matternumber")]
+    [InlineData("sprk_project", "SPRK_ProjectNumber")]
+    [InlineData("sprk_event", " sprk_eventnumber ")]
+    [InlineData("sprk_budget", "sprk_budgetnumber")]
+    [InlineData(" SPRK_Matter ", "_sprk_matternumber_value")]
+    public void RefuseFixedAfterCreateColumns_TheRecordNumber_IsRefused(string table, string key)
+    {
+        var refusal = RecordTableRules.RefuseFixedAfterCreateColumns(table, ["sprk_description", key]);
+
+        refusal.Should().NotBeNull();
+        refusal!.RefusalCode.Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
+        refusal.Reason.Should().EndWith("cannot be changed");
+    }
+
+    /// <summary>Every table with a record number refuses it after create: the set is the registry's, not a list here.</summary>
+    [Fact]
+    public void RefuseFixedAfterCreateColumns_EveryAutonumberColumn_IsRefused() =>
+        RecordTableRules.All.Where(r => r.AutonumberColumn is not null)
+            .Where(r => RecordTableRules.RefuseFixedAfterCreateColumns(r.Table, [r.AutonumberColumn!]) is null)
+            .Select(r => r.Table).Should().BeEmpty();
+
+    /// <summary>Must not fire: another table's number column, and the number's own table with other columns only.</summary>
+    [Theory]
+    [InlineData("sprk_todo", "sprk_matternumber")]
+    [InlineData("sprk_matter", "sprk_projectnumber")]
+    [InlineData("sprk_matter", "sprk_mattername")]
+    public void RefuseFixedAfterCreateColumns_NotTheTablesNumber_IsNotRefused(string table, string key) =>
+        RecordTableRules.RefuseFixedAfterCreateColumns(table, [key]).Should().BeNull();
+
     [Fact]
     public void FixedAfterCreateColumns_NoOtherTable_DeclaresAny() =>
         RecordTableRules.All.Where(r => r.FixedAfterCreateColumns.Count > 0).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_event"); // sprk_event: its origin (spaarke-rules-engine-r1 task 305)
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord",
+                // sprk_event: its origin (spaarke-rules-engine-r1 task 305).
+                "sprk_event",
+                // spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1: the key fields; FR-04: the reference tables) and 030 (the
+                // family stamp, and the family lookup of a row that sits on the family).
+                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+                // task 051: the class rows and design items fix the right, the number and (a class row) the filing basis.
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
+                // task 063b: the renewal period fixes its right (and the family stamp).
+                "sprk_iprenewal",
+                "sprk_ipfilingtype_ref", "sprk_iplinktype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref");
 }

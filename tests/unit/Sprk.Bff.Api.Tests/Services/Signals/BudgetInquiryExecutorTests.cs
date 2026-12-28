@@ -905,14 +905,14 @@ public sealed class BudgetInquiryExecutorTests
         first.Status.Should().Be(DecisionActionStatus.Failed);
         first.SendFailure.Should().Be(definitelyNotSent ? DecisionSendFailure.NotSent : DecisionSendFailure.Unknown);
         var serviceRequest = rig.Writes.Should().ContainSingle().Subject.Id;
-        first.Written.Should().Equal(new DecisionRecordRef(BudgetInquiryExecutor.Table, serviceRequest));
+        first.Written.Should().Equal(new DecisionRecordRef(BudgetInquiryExecutor.Table, serviceRequest) { Writer = DecisionRefWriter.Application });
 
         var retried = await action.ExecuteAsync(request with { Landed = first.Written }, default);
 
         retried.Status.Should().Be(DecisionActionStatus.Done);
         rig.Writes.Should().ContainSingle("the retry never creates a second service request");
         sender.ServiceRequestsSeen.Should().Equal(serviceRequest, serviceRequest);
-        retried.Written[0].Should().Be(new DecisionRecordRef(BudgetInquiryExecutor.Table, serviceRequest));
+        retried.Written[0].Should().Be(new DecisionRecordRef(BudgetInquiryExecutor.Table, serviceRequest) { Writer = DecisionRefWriter.Application });
     }
 
     // ---------------------------------------------------------------------------------------------------------------

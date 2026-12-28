@@ -53,6 +53,7 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
         writer.WriteEndObject();
 
         writer.WriteNumber("firstTermNumber", value.FirstTermNumber);
+        WriteOptional(writer, "firstTermOnOrAfter", value.FirstTermOnOrAfter);
         writer.WriteString("firstPeriod", value.FirstPeriod.Text);
         WriteOptional(writer, "period", value.Period);
 
@@ -74,6 +75,7 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
         writer.WriteString("kind", ContentEnumNames.ToSchemaName(value.Until.Kind));
         WriteOptional(writer, "count", value.Until.Count);
         WriteOptional(writer, "fact", value.Until.Fact);
+        WriteOptional(writer, "period", value.Until.Period);
         writer.WriteEndObject();
 
         if (value.Grace is { } grace)
@@ -170,7 +172,24 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
         writer.WriteString("closeMode", ContentEnumNames.ToSchemaName(value.CloseMode));
         WriteOptional(writer, "decisionFlow", value.DecisionFlow);
         WriteOptional(writer, "reminders", value.Reminders);
+        if (value.Assignees is { } assignees)
+        {
+            writer.WriteStartObject("assignees");
+            WriteOptional(writer, "assignedTo", assignees.AssignedTo);
+            WriteOptional(writer, "assignedTo1", assignees.AssignedTo1);
+            WriteOptional(writer, "assignedTo2", assignees.AssignedTo2);
+            writer.WriteEndObject();
+        }
+
         writer.WriteEndObject();
+    }
+
+    private static void WriteOptional(Utf8JsonWriter writer, string name, RuleAssigneeRole? value)
+    {
+        if (value is { } role)
+        {
+            writer.WriteString(name, ContentEnumNames.ToSchemaName(role));
+        }
     }
 
     private static void WriteOptional(Utf8JsonWriter writer, string name, string? value)

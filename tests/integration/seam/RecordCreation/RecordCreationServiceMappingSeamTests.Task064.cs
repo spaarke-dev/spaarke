@@ -129,6 +129,23 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         log.Messages.Should().NotContain(m => m.Contains("From the matter"), "a log line never carries the value");
     }
 
+    /// <summary>#4673: a value the row's column cannot take is not written, so the copy log does not name its rule.</summary>
+    [Fact]
+    public async Task CreateAsync_AMappedValueThatIsNotWritten_IsNotLoggedAsCopied()
+    {
+        MatterEventTypeToEventProfile(Rule("sprk_matterdescription", "sprk_nosuchcolumn", Memo));
+        var log = new Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.CapturingLog<RecordCreationService>();
+        _logger = log;
+
+        var outcome = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        outcome.MappingWarnings.Should().ContainSingle().Which.Column.Should().Be("sprk_nosuchcolumn");
+        var copies = log.Messages.Where(m => m.Contains("create: rule")).ToList();
+        copies.Should().Contain(m => m.Contains("into sprk_description"));
+        copies.Should().NotContain(m => m.Contains("sprk_nosuchcolumn"));
+    }
+
     /// <summary>Task 067 C2, must not fire: from a source that is not the filing parent, a column the caller cannot read (not
     /// field-secured in metadata) is still masked (#2188), with one caller column read.</summary>
     [Fact]
@@ -152,14 +169,19 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     /// </summary>
     [Theory]
     [InlineData("sprk_externalobjectid")]
+    [InlineData("sprk_externalobjectidkey")] // #4409: the identity uniqueness mirror
+    [InlineData("azureactivedirectoryobjectid")] // #4409 review: a user's Entra object id
     [InlineData("sprk_identitycollisionnote")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact
+    [InlineData("sprk_isinternalonly")]
     public async Task CreateAsync_FromTheFilingParent_ARuleReadingAnAccessModelColumn_KeepsTheCallersView_AndIsNamed(string accessColumn)
     {
         _sources[("sprk_matter", OrdinaryMatter)][accessColumn] = "not-to-be-copied";
         MatterEventTypeToEventProfile(Rule(accessColumn, "sprk_location", Text));
         _callerRead.Secured.Add(accessColumn);
+        _scripted.SecuredColumns.Add("sprk_matterdescription"); // a field-secured business column the caller cannot read either
+        _callerRead.Secured.Add("sprk_matterdescription");
 
         var outcome = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
 
@@ -171,7 +193,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         _callerRead.Paths.Should().Equal($"sprk_matters({OrdinaryMatter:D})");
         outcome.MappingWarnings.Should().ContainSingle().Which.Should().Be(new RecordCreationWarning(
             RecordCreationWarning.MappingRuleSkippedCode, "sprk_location",
-            Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_location")));
+            Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns.ReadAsTheCallerWarning("sprk_location")));
     }
 
     /// <summary>

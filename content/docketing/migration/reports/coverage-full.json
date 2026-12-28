@@ -426,7 +426,7 @@
     {
       "id": "all.automatic.converted",
       "target": 1734,
-      "measured": 1540,
+      "measured": 1539,
       "status": "escalated",
       "reason": "Task 005 classified these rules as automatic (verdict A, review Q10) and set no per-office conversion target; the tool leaves some of them unconverted for the reasons in automaticNotConvertedReasons (mostly IP contract gaps: no utility-model filing type outside AP/CN/DE/FR/JP/KR/OA, no filing kind for the legacy 'Priority' subtype, OR across fields G13). Escalated to the owner: not lowered, not guessed."
     }
@@ -460,8 +460,8 @@
       },
       "ACT-TASK": {
         "deferred": 14,
-        "not-converted": 117,
-        "rule": 663,
+        "not-converted": 118,
+        "rule": 662,
         "spike": 9,
         "u14-listed": 41
       },
@@ -499,8 +499,8 @@
         "u14-listed": 7
       },
       "IP-TASK": {
-        "not-converted": 204,
-        "rule": 398,
+        "not-converted": 203,
+        "rule": 399,
         "spike": 1,
         "u14-listed": 1
       },
@@ -541,14 +541,14 @@
     }
   },
   "drafts": {
-    "deadlineFamilies": 1421,
+    "deadlineFamilies": 1485,
     "cycleSchedules": 45,
     "fieldDerivations": 16,
     "deferredFiles": 16,
     "signalEntries": 300,
     "signalConflictsRemoved": 5,
     "actionTypes": 893,
-    "taskTypes": 651,
+    "taskTypes": 653,
     "removedByValidator": {},
     "filingTypeReference": "IP sprk_ipfilingtype_ref.json at commit 6d782a301d (50 codes)"
   },
@@ -748,16 +748,16 @@
       "active": 287,
       "u14": 8,
       "inScope": 279,
-      "converted": 246,
-      "notConverted": 33,
-      "convertedPercent": 88.2,
+      "converted": 245,
+      "notConverted": 34,
+      "convertedPercent": 87.8,
       "automaticInScope": 243,
       "automaticNotConverted": 12,
       "byDisposition": {
         "action-type": 121,
-        "not-converted": 33,
+        "not-converted": 34,
         "recurrence": 2,
-        "rule": 123
+        "rule": 122
       }
     },
     {
@@ -1095,17 +1095,17 @@
       "active": 325,
       "u14": 24,
       "inScope": 301,
-      "converted": 262,
-      "notConverted": 39,
-      "convertedPercent": 87,
+      "converted": 263,
+      "notConverted": 38,
+      "convertedPercent": 87.4,
       "automaticInScope": 257,
       "automaticNotConverted": 10,
       "byDisposition": {
         "action-type": 131,
         "closing": 1,
-        "not-converted": 39,
+        "not-converted": 38,
         "recurrence": 1,
-        "rule": 129
+        "rule": 130
       }
     },
     {
@@ -2344,16 +2344,16 @@
       "active": 221,
       "u14": 4,
       "inScope": 217,
-      "converted": 188,
-      "notConverted": 29,
-      "convertedPercent": 86.6,
+      "converted": 187,
+      "notConverted": 30,
+      "convertedPercent": 86.2,
       "automaticInScope": 188,
-      "automaticNotConverted": 10,
+      "automaticNotConverted": 11,
       "byDisposition": {
         "action-type": 91,
-        "not-converted": 29,
+        "not-converted": 30,
         "recurrence": 1,
-        "rule": 96
+        "rule": 95
       }
     },
     {
@@ -2516,17 +2516,17 @@
       "active": 265,
       "u14": 24,
       "inScope": 241,
-      "converted": 207,
-      "notConverted": 34,
-      "convertedPercent": 85.9,
+      "converted": 208,
+      "notConverted": 33,
+      "convertedPercent": 86.3,
       "automaticInScope": 198,
       "automaticNotConverted": 10,
       "byDisposition": {
         "action-type": 95,
         "closing": 1,
-        "not-converted": 34,
+        "not-converted": 33,
         "recurrence": 1,
-        "rule": 110
+        "rule": 111
       }
     },
     {
@@ -2742,19 +2742,19 @@
     },
     {
       "office": "KI",
-      "active": 219,
+      "active": 218,
       "u14": 14,
-      "inScope": 205,
-      "converted": 181,
+      "inScope": 204,
+      "converted": 180,
       "notConverted": 24,
-      "convertedPercent": 88.3,
-      "automaticInScope": 181,
+      "convertedPercent": 88.2,
+      "automaticInScope": 180,
       "automaticNotConverted": 7,
       "byDisposition": {
         "action-type": 91,
         "not-converted": 24,
         "recurrence": 1,
-        "rule": 89
+        "rule": 88
       }
     },
     {
@@ -2916,18 +2916,18 @@
     },
     {
       "office": "LB",
-      "active": 214,
+      "active": 213,
       "u14": 1,
-      "inScope": 213,
-      "converted": 183,
+      "inScope": 212,
+      "converted": 182,
       "notConverted": 30,
-      "convertedPercent": 85.9,
+      "convertedPercent": 85.8,
       "automaticInScope": 183,
       "automaticNotConverted": 9,
       "byDisposition": {
         "action-type": 90,
         "not-converted": 30,
-        "rule": 93
+        "rule": 92
       }
     },
     {
@@ -3620,19 +3620,19 @@
     },
     {
       "office": "NR",
-      "active": 202,
+      "active": 201,
       "u14": 1,
-      "inScope": 201,
-      "converted": 181,
+      "inScope": 200,
+      "converted": 180,
       "notConverted": 20,
       "convertedPercent": 90,
-      "automaticInScope": 179,
+      "automaticInScope": 178,
       "automaticNotConverted": 5,
       "byDisposition": {
         "action-type": 90,
         "not-converted": 20,
         "recurrence": 1,
-        "rule": 90
+        "rule": 89
       }
     },
     {
@@ -4065,19 +4065,19 @@
     },
     {
       "office": "SB",
-      "active": 197,
+      "active": 196,
       "u14": 1,
-      "inScope": 196,
-      "converted": 178,
+      "inScope": 195,
+      "converted": 177,
       "notConverted": 18,
       "convertedPercent": 90.8,
-      "automaticInScope": 177,
+      "automaticInScope": 176,
       "automaticNotConverted": 4,
       "byDisposition": {
         "action-type": 89,
         "not-converted": 18,
         "recurrence": 1,
-        "rule": 88
+        "rule": 87
       }
     },
     {
@@ -4651,19 +4651,19 @@
     },
     {
       "office": "TV",
-      "active": 199,
+      "active": 198,
       "u14": 1,
-      "inScope": 198,
-      "converted": 178,
+      "inScope": 197,
+      "converted": 177,
       "notConverted": 20,
-      "convertedPercent": 89.9,
-      "automaticInScope": 178,
+      "convertedPercent": 89.8,
+      "automaticInScope": 177,
       "automaticNotConverted": 5,
       "byDisposition": {
         "action-type": 89,
         "not-converted": 20,
         "recurrence": 1,
-        "rule": 88
+        "rule": 87
       }
     },
     {
@@ -5155,19 +5155,19 @@
     },
     {
       "office": "ZN",
-      "active": 264,
+      "active": 263,
       "u14": 1,
-      "inScope": 263,
-      "converted": 235,
+      "inScope": 262,
+      "converted": 234,
       "notConverted": 28,
-      "convertedPercent": 89.4,
-      "automaticInScope": 236,
+      "convertedPercent": 89.3,
+      "automaticInScope": 235,
       "automaticNotConverted": 11,
       "byDisposition": {
         "action-type": 118,
         "not-converted": 28,
         "recurrence": 2,
-        "rule": 115
+        "rule": 114
       }
     },
     {
@@ -5250,6 +5250,7 @@
   },
   "automaticNotConvertedReasons": {
     "Action type test EqualTo": 1,
+    "covers PCT phase rights only, and none of its offices has a national phase": 1,
     "field derivation tests a Task or a document": 1,
     "kind ACT-ACTION is not migrated as a rule": 3,
     "kind IP-ACTION is not migrated as a rule": 5,
@@ -5321,6 +5322,7 @@
     ["FI", 270, 11],
     ["GR", 254, 11],
     ["GT", 242, 11],
+    ["HK", 188, 11],
     ["IE", 199, 11],
     ["JP", 280, 11],
     ["KH", 257, 11],
@@ -5337,14 +5339,13 @@
     ["VC", 239, 11],
     ["VE", 241, 11],
     ["VN", 256, 11],
-    ["ZN", 236, 11],
+    ["ZN", 235, 11],
     ["BH", 188, 10],
     ["BR", 257, 10],
     ["BW", 249, 10],
     ["CH", 207, 10],
     ["CV", 246, 10],
     ["DJ", 185, 10],
-    ["HK", 188, 10],
     ["HN", 240, 10],
     ["HU", 261, 10],
     ["IN", 198, 10],
@@ -5441,7 +5442,7 @@
     ["GQ", 233, 7],
     ["GW", 233, 7],
     ["GY", 178, 7],
-    ["KI", 181, 7],
+    ["KI", 180, 7],
     ["KM", 233, 7],
     ["LR", 188, 7],
     ["ML", 237, 7],
@@ -5482,11 +5483,11 @@
     ["IO", 174, 5],
     ["KY", 174, 5],
     ["MM", 179, 5],
-    ["NR", 179, 5],
+    ["NR", 178, 5],
     ["SX", 141, 5],
     ["TA", 171, 5],
     ["TF", 174, 5],
-    ["TV", 178, 5],
+    ["TV", 177, 5],
     ["VA", 115, 5],
     ["BQ", 140, 4],
     ["CT", 136, 4],
@@ -5509,7 +5510,7 @@
     ["PR", 173, 4],
     ["PW", 116, 4],
     ["RE", 173, 4],
-    ["SB", 177, 4],
+    ["SB", 176, 4],
     ["SH", 174, 4],
     ["SJ", 173, 4],
     ["SO", 113, 4],
@@ -5541,6 +5542,7 @@
     "closing rule has conditions beyond its trigger": 4,
     "closing rule sets no closing status or has no trigger": 1,
     "condition format not an AND of OR groups over its conditions": 2,
+    "covers PCT phase rights only, and none of its offices has a national phase": 2,
     "cycle first period not triggered by an asset date": 5,
     "dated from an unsupported base": 4,
     "derives a field with no asset fact": 9,
@@ -5555,7 +5557,7 @@
     "kind T-DONE-ACTION is not migrated as a rule": 1,
     "kind T-DONE-CLOSE is not migrated as a rule": 6,
     "kind T-DONE-TASK is not migrated as a rule": 12,
-    "local filing date with no single asset fact": 3,
+    "local filing date with no single asset fact": 1,
     "no IP filing-type code for its legacy subtypes": 251,
     "no ST.3 office among its jurisdictions": 5,
     "no due date offset": 2,
@@ -5909,7 +5911,6 @@
     [2593, "IP-CYCLE1", "procedure test with no filing-type code: european community trademark"],
     [2594, "T-RECUR", "recurrence with no drafted first period"],
     [2609, "IP-TASK", "no IP filing-type code for its legacy subtypes: divisional|spc/pte / PATENT"],
-    [2624, "IP-TASK", "local filing date with no single asset fact: IPRight.Local Filing Date"],
     [2635, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
     [2636, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
     [2637, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
@@ -6652,7 +6653,6 @@
     [3338, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
     [3339, "IP-DERIVE", "no trigger: no Action type or asset date to start the derivation"],
     [3340, "IP-DERIVE", "untranslated condition: IPRight.SPC/PTE Eligible"],
-    [3344, "IP-TASK", "local filing date with no single asset fact: IPRight.Local Filing Date"],
     [3346, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
     [3347, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
     [3348, "IP-TASK", "no IP filing-type code for its legacy subtypes: priority|spc/pte / PATENT"],
@@ -6781,6 +6781,7 @@
     [3747, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
     [3748, "IP-CYCLE1", "no trigger: no Action type, document or asset date to start the block"],
     [3755, "IP-DERIVE", "provisional flag outside the US"],
+    [3758, "ACT-TASK", "covers PCT phase rights only, and none of its offices has a national phase"],
     [3760, "IP-TASK", "OR across fields or operators (G13)"],
     [3769, "T-MISS", "its Task label is created by no drafted block in its offices"],
     [3776, "DOC-ACTION", "OR across fields or operators (G13)"],
@@ -6796,6 +6797,7 @@
     [3917, "DOC-ACTION", "OR across fields or operators (G13)"],
     [3923, "DOC-ACTION", "OR across fields or operators (G13)"],
     [3953, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
+    [3958, "IP-TASK", "covers PCT phase rights only, and none of its offices has a national phase"],
     [3968, "ACT-TASK", "no IP filing-type code for its legacy subtypes: madrid agreement|madrid protocol / TRADEMARK"],
     [3989, "DOC-ACTION", "OR across fields or operators (G13)"],
     [3994, "DOC-ACTION", "OR across fields or operators (G13)"],
@@ -7228,6 +7230,9 @@
     "MG-14": "The legacy final due date falls before the due date and was not drafted.",
     "MG-15": "One signal value maps to several Action types in one office; the conflicting entries were removed for review.",
     "MG-16": "A legacy procedure or relationship with no IP filing-type code is tested on the filing route or kind code (review Q6.2; contract 1.2 illustrative values NATIONAL, PCT_NATIONAL_PHASE, REGIONAL_PCT_PHASE, HAGUE_DESIGNATION, MADRID_DESIGNATION, MADRID_IR, DIVISIONAL, CONTINUATION, CIP); procedure 'National or Divisional' is read as the national route, which a divisional takes.",
-    "MG-17": "Legacy 'Filing Date' (or the filing-date fallback of 'Priority Else Filing Date') may be a deemed date on a right with a parent; the draft anchors on the right's own filing date (asset.dates.filing) - review whether the deadline counts from parent.dates.filing, a right ancestor in parentChain, or earliestPriority."
+    "MG-17": "Legacy 'Filing Date' (or the filing-date fallback of 'Priority Else Filing Date') may be a deemed date on a right with a parent; the draft anchors on the right's own filing date (asset.dates.filing) - review whether the deadline counts from parent.dates.filing, a right ancestor in parentChain, or earliestPriority. On a right in the national or regional phase of a PCT application this is settled: asset.dates.filing is the international filing date, as the legacy 'Filing Date' was.",
+    "MG-18": "The legacy rule is dated from 'Filing Date', but on a right in the national or regional phase of a PCT application the law of the office counts this period from the day of entry: this draft covers those rights only and is dated from asset.dates.nationalPhaseEntry.",
+    "MG-19": "The period has two readings, mostly on a right in the national or regional phase of a PCT application. Until a patent attorney has answered, the draft gives the earlier date: no later than the time limit for the entry (earliestOf), or the legacy date but no day before the entry (latestOf).",
+    "MG-20": "The legacy rule dates this fee for a direct filing and leaves a right with a PCT application as its parent out. This draft is new and covers those rights: due within the time limit for the entry, by the office's national chapter of the PCT Applicant's Guide."
   }
 }

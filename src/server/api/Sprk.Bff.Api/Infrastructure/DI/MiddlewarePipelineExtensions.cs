@@ -56,6 +56,17 @@ public static class MiddlewarePipelineExtensions
                         gs.Error?.Message ?? gs.Message
                     ),
 
+                    // A request the server itself refused while reading it: Kestrel's 413 (body over a route's [RequestSizeLimit] or
+                    // MaxRequestBodySize), 408 (slow body), 400 (malformed). A route that reads the body itself and does not catch it lets it
+                    // escape to here (the MCP SDK transport does not); without this arm it was a 500 server_error
+                    // (spaarkeai-mcp-bff-api-r3 task 020 fix 1). The status is the framework's; the detail is fixed text, not the exception's.
+                    Microsoft.AspNetCore.Http.BadHttpRequestException br => (
+                        br.StatusCode, "request_rejected", "Request Rejected",
+                        br.StatusCode == StatusCodes.Status413PayloadTooLarge
+                            ? "The request body is larger than this endpoint accepts."
+                            : "The request could not be read."
+                    ),
+
                     _ => (
                         500, "server_error", "Internal Server Error",
                         $"An unexpected error occurred ({exception?.GetType().Name}). Please check correlation ID in logs."
@@ -69,6 +80,14 @@ public static class MiddlewarePipelineExtensions
                     logger.LogWarning(
                         "Request refused: AI spend limit reached | Status: {StatusCode} | Path: {Path} | CorrelationId: {CorrelationId}",
                         status, ctx.Request.Path, traceId);
+                }
+                else if (exception is Microsoft.AspNetCore.Http.BadHttpRequestException)
+                {
+                    // The client's error (oversized or malformed body), not a server fault: Warning, no stack trace. (The framework's own
+                    // ExceptionHandlerMiddleware still writes its one "unhandled exception" Error line before this handler runs.)
+                    logger.LogWarning(
+                        "Request rejected | Status: {StatusCode} | Code: {Code} | ExceptionType: {ExceptionType} | Path: {Path} | CorrelationId: {CorrelationId}",
+                        status, code, exception.GetType().FullName, ctx.Request.Path, traceId);
                 }
                 else
                 {

@@ -56,7 +56,7 @@ also replaces the ACS transport with a Spaarke-native message channel and remove
 1. **FR-01 Attach from the computer**: the conversation composer offers "From this computer"; each pick passes
    `validateLocalAttachmentFile` (25 MB, communication allow-list), uploads through the host's existing upload factory (same
    contract as `onUploadLocalAttachment`), and shows a chip with progress and remove. - Acceptance: a valid file shows a ready chip;
-   a 26 MB file and a disallowed type are rejected with a visible `role="alert"` message and never added or sent; a 6th file is refused.
+   a 26 MB file and a disallowed type are rejected with a visible `role="alert"` message and never added or sent; a file past the 150-file or 35 MB total cap (FR-05) is refused.
 2. **FR-02 Attach existing Spaarke documents**: the composer offers "Spaarke document" through the email composer's document
    sources (the same pickers the host gives the email composer). - Acceptance: a picked document appears as a chip and its id is
    sent in `attachmentDocumentIds`; a host that supplies no document picker shows no such option.
@@ -234,14 +234,14 @@ ADR-045 (one send path, channel seams) applies without exception.
 
 ## Success Criteria
 
-1. [ ] A user attaches a local file and an existing document to a message in each of the three hosts, and a recipient opens both - Verify by: UAT on dev after uac-r2's deploy
-2. [ ] #3881 closed: a Message send never drops a named attachment without saying so - Verify by: FR-05/FR-07 seam tests; issue closed with the PR
-3. [ ] A non-participant of a Direct thread and a contact cannot open a message attachment; a record-thread reader can - Verify by: access tests (FR-09, NFR-01) and uac-r2 review
-4. [ ] Message attachments are filed like their message (with word-add-in-r1's #3880 change) - Verify by: a Resolved message's attachment appears on its record's document list on dev
-5. [ ] png, jpeg, gif, xlsx and pptx attach in email and message compose; SprkChat unchanged - Verify by: gate tests + the list-equality test
-6. [ ] Messages send with no ACS configured, and no `Azure.Communication` reference remains - Verify by: FR-15/16 tests, grep, publish-size report
-7. [ ] The dev ACS resource is deleted and Messages still work on dev - Verify by: owner-approved removal + smoke send
-8. [ ] ADR-046 amended - Verify by: merged amendment in `.claude/adr/` and `docs/adr/`
+1. [x] A user attaches a local file and an existing document to a message in each of the three hosts, and a recipient opens both - Verify by: UAT on dev after uac-r2's deploy
+2. [x] #3881 closed: a Message send never drops a named attachment without saying so - Verify by: FR-05/FR-07 seam tests; issue closed with the PR
+3. [x] A non-participant of a Direct thread and a contact cannot open a message attachment; a record-thread reader can - Verify by: access tests (FR-09, NFR-01) and uac-r2 review
+4. [x] Message attachments are filed like their message (with word-add-in-r1's #3880 change) - Verify by: a Resolved message's attachment appears on its record's document list on dev
+5. [x] png, jpeg, gif, xlsx and pptx attach in email and message compose; SprkChat unchanged - Verify by: gate tests + the list-equality test
+6. [x] Messages send with no ACS configured, and no `Azure.Communication` reference remains - Verify by: FR-15/16 tests, grep, publish-size report
+7. [x] The dev ACS resource is deleted and Messages still work on dev - Verify by: owner-approved removal + smoke send
+8. [x] ADR-046 amended - Verify by: merged amendment in `.claude/adr/` and `docs/adr/`
 
 ## Dependencies
 
@@ -280,7 +280,7 @@ ADR-045 (one send path, channel seams) applies without exception.
 - **Attach button gating**: hidden until the BFF caller is live in that environment - affects FR-11 and client merge order.
 - **Secure-source rule wording**: drafted here, signed off by unified-access-control-r2 - affects FR-09.
 - **Body for attachment-only messages**: generated "Attached: {file names}" - affects FR-04.
-- **Up to 5 attachments per message**, 25 MB each (policy caps unchanged) - affects FR-01/05.
+- **Attachment caps**: 150 files and 35 MB in total per message, 25 MB per file (decided 2026-12-07; replaces "up to 5") - affects FR-01/05.
 
 ## Unresolved Questions
 

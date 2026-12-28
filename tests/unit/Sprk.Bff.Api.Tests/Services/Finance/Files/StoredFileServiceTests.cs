@@ -280,6 +280,106 @@ public sealed class StoredFileServiceTests
         StoredFileSchema.DocumentEntitySet.Should().Be("sprk_documents");
     }
 
+    [Fact(DisplayName = "Import batch (data-onboarding task 011): its entity set is the one the create script verifies live; confirm after the DEV apply")]
+    public void ImportBatch_EntitySet_IsThePinnedOne()
+    {
+        new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid()).EntitySet.Should().Be("sprk_importbatches");
+    }
+
+    [Fact(DisplayName = "Every parent kind is a registered parent lookup of the row: the reconcile reads exactly these, so an unregistered kind would make its files orphans")]
+    public void EveryParentKind_IsARegisteredLookup_AndRoundTrips()
+    {
+        foreach (var kind in Enum.GetValues<StoredFileParentKind>())
+        {
+            var table = StoredFileSchema.TableOf(kind);
+            StoredFileSchema.ParentLookups.Should().Contain(table, $"{kind} must be in ParentLookups or the reconcile treats its files as parentless");
+            StoredFileSchema.ReadColumns.Should().Contain(table);
+            StoredFileSchema.TryKindOfTable(table, out var back).Should().BeTrue();
+            back.Should().Be(kind);
+            StoredFileSchema.EntitySetOf(kind).Should().NotBeNullOrEmpty();
+        }
+
+        StoredFileSchema.ParentLookups.Should().HaveCount(Enum.GetValues<StoredFileParentKind>().Length);
+        foreach (var purpose in Enum.GetValues<StoredFilePurpose>())
+        {
+            StoredFileSchema.Containers.Should().Contain(StoredFileSchema.ContainerOf(purpose));
+            Enum.IsDefined(StoredFileSchema.ParentKindOf(purpose)).Should().BeTrue();
+        }
+
+        StoredFileSchema.ContainerOf(StoredFilePurpose.ImportReport).Should().Be("onboarding-reports");
+        ((int)StoredFilePurpose.ImportReport).Should().Be(100000004);
+    }
+
+    // =============================================================================================================================
+    // The import batch lookup, which an environment may not have yet
+    // =============================================================================================================================
+
+    /// <summary>Every read of the store that returns whole rows, over one invoice file and one Procedure source.</summary>
+    private static async Task<List<StoredFileRow>> EveryRowReadAsync(StoredFileRig rig, StoredFileParent version, Guid pdf, Guid source)
+    {
+        rig.Dataverse.ApplyQueryFilters = true;
+        return
+        [
+            (await rig.Service.ReadRowAsync(pdf, CancellationToken.None))!,
+            (await rig.Service.ReadRowAsync(source, CancellationToken.None))!,
+            .. await rig.Service.ReadRowsForInvoiceAsync(InvoiceId, 10, CancellationToken.None),
+            .. await rig.Service.ReadFirmVisibleRowsForInvoiceAsync(InvoiceId, 10, CancellationToken.None),
+            .. await rig.Service.ReadRowsForProcedureVersionAsync(version.Id, StoredFilePurpose.ProcedureSource, CancellationToken.None),
+        ];
+    }
+
+    private static (StoredFileRig Rig, StoredFileParent Version, Guid Pdf, Guid Source) TwoFiles()
+    {
+        var rig = new StoredFileRig();
+        var version = new StoredFileParent(StoredFileParentKind.ProcedureVersion, Guid.NewGuid());
+        var (pdf, source) = (Guid.NewGuid(), Guid.NewGuid());
+        rig.SeedFile(pdf, Invoice, Pdf)[StoredFileSchema.FirmVisible] = true;
+        rig.SeedFile(source, version, Pdf, purpose: StoredFilePurpose.ProcedureSource);
+        return (rig, version, pdf, source);
+    }
+
+    [Fact(DisplayName = "Batch lookup absent in the environment: every row read works, asks every other column, and finds every other parent")]
+    public async Task BatchLookupAbsent_EveryReadWorks_AndFindsTheOtherParents()
+    {
+        var (rig, version, pdf, source) = TwoFiles();
+        rig.Dataverse.AbsentColumns.Add(StoredFileSchema.ImportBatchTable);
+
+        var rows = await EveryRowReadAsync(rig, version, pdf, source);
+
+        rows.Select(r => (r.FileId, r.Parent)).Should().Equal((pdf, Invoice), (source, version), (pdf, Invoice), (pdf, Invoice), (source, version));
+        rig.Dataverse.StoredFileColumnsRead.Should().HaveCount(5).And.AllSatisfy(
+            columns => columns.Should().Equal(StoredFileSchema.ReadColumns.Where(c => c != StoredFileSchema.ImportBatchTable)));
+    }
+
+    [Fact(DisplayName = "Batch lookup present: it is asked on every row read, and an onboarding report's parent is its batch")]
+    public async Task BatchLookupPresent_IsAsked_AndTheBatchIsTheParent()
+    {
+        var (rig, version, pdf, source) = TwoFiles();
+        var batch = new StoredFileParent(StoredFileParentKind.ImportBatch, Guid.NewGuid());
+        var report = Guid.NewGuid();
+        rig.SeedFile(report, batch, Pdf, purpose: StoredFilePurpose.ImportReport);
+
+        await EveryRowReadAsync(rig, version, pdf, source);
+        var row = await rig.Service.ReadRowAsync(report, CancellationToken.None);
+
+        row!.Parent.Should().Be(batch);
+        rig.Dataverse.StoredFileColumnsRead.Should().HaveCount(6).And.AllSatisfy(columns => columns.Should().Equal(StoredFileSchema.ReadColumns));
+    }
+
+    [Fact(DisplayName = "The metadata read faults: the batch lookup is asked, so where it is absent the read fails and never reports a file without a parent")]
+    public async Task BatchLookup_ProbeFault_FailsTheRead()
+    {
+        var (rig, _, pdf, _) = TwoFiles();
+        rig.Dataverse.AbsentColumns.Add(StoredFileSchema.ImportBatchTable);
+        rig.Dataverse.MetadataFault = new TimeoutException("metadata read timed out");
+
+        var one = () => rig.Service.ReadRowAsync(pdf, CancellationToken.None);
+        var many = () => rig.Service.ReadRowsForInvoiceAsync(InvoiceId, 10, CancellationToken.None);
+
+        await one.Should().ThrowAsync<System.ServiceModel.FaultException<OrganizationServiceFault>>().WithMessage("*sprk_importbatch*");
+        await many.Should().ThrowAsync<System.ServiceModel.FaultException<OrganizationServiceFault>>().WithMessage("*sprk_importbatch*");
+    }
+
     // =============================================================================================================================
     // Stage
     // =============================================================================================================================
@@ -289,6 +389,7 @@ public sealed class StoredFileServiceTests
     [InlineData(StoredFilePurpose.InvoicePdf, StoredFileParentKind.Invoice, "invoice-files", "sprk_invoice")]
     [InlineData(StoredFilePurpose.InvoiceSupportingFile, StoredFileParentKind.Invoice, "invoice-files", "sprk_invoice")]
     [InlineData(StoredFilePurpose.ExportFile, StoredFileParentKind.BillingExport, "billing-exports", "sprk_billingexport")]
+    [InlineData(StoredFilePurpose.ImportReport, StoredFileParentKind.ImportBatch, "onboarding-reports", "sprk_importbatch")]
     public async Task Stage_WritesTheStatedName(StoredFilePurpose purpose, StoredFileParentKind kind, string container, string table)
     {
         var rig = new StoredFileRig();
@@ -1053,6 +1154,39 @@ public sealed class StoredFileServiceTests
         rig.Gateway.Calls.Should().NotContain(c => c.StartsWith("delete", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "Must-fire (#4484): a timeout of that re-read (a cancellation the caller did not ask for) is 'not known': the create's own fault is thrown and the blob is kept")]
+    public async Task CreateFails_RereadTimesOut_TheCreateFaultIsThrown_BlobKept()
+    {
+        var rig = new StoredFileRig();
+        rig.Dataverse.CreateFault = new InvalidOperationException("Dataverse refused the create");
+        rig.Dataverse.RetrieveFault = new TaskCanceledException("simulated Dataverse timeout");
+        var spec = Spec(purpose: StoredFilePurpose.InvoiceSupportingFile);
+
+        var act = () => rig.Service.CreateForAppAsync(spec, new MemoryStream(Pdf), requestedBy: null, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        rig.Gateway.Get("invoice-files", StoredFileBlobName.Build(StoredFileRig.Tenant, Invoice, spec.FileId)).Should().NotBeNull();
+        rig.Gateway.Calls.Should().NotContain(c => c.StartsWith("delete", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Must-not-fire (#4484): the caller's own cancellation during that re-read is a cancellation")]
+    public async Task CreateFails_CallerCancelsDuringTheReread_IsThrown()
+    {
+        var rig = new StoredFileRig();
+        using var cts = new CancellationTokenSource();
+        rig.Dataverse.CreateFault = new InvalidOperationException("Dataverse refused the create");
+        rig.Dataverse.Mock.Setup(e => e.RetrieveAsync("sprk_storedfile", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromException<Entity>(new OperationCanceledException(cts.Token));
+            });
+
+        var act = () => rig.Service.CreateForAppAsync(Spec(purpose: StoredFilePurpose.InvoiceSupportingFile), new MemoryStream(Pdf), requestedBy: null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Fact(DisplayName = "Must-fire (review F3): a failed create over a REUSED blob (another attempt's) never deletes it")]
     public async Task CreateFails_ReusedBlob_Kept()
     {
@@ -1132,6 +1266,99 @@ public sealed class StoredFileServiceTests
         await rig.Service.CreateForAppAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
 
         rig.OwnerContexts.Should().ContainSingle().Which.OfficialRulesRelease.Should().BeFalse();
+    }
+
+    private static StoredFileRowSpec ChangeSetReportSpec() =>
+        Spec(purpose: StoredFilePurpose.RulesSimulationReport, parent: new StoredFileParent(StoredFileParentKind.RuleSimulation, Guid.NewGuid()))
+            with
+        { ContentType = "application/json", Name = "recalculation.json" };
+
+    [Fact(DisplayName = "413a-2b (D6): a change-set report is asked the change-set question (no parent, no caller), never its own; the requester is only recorded")]
+    public async Task CreateRulesChangeSetReportFile_AsksTheChangeSetQuestion()
+    {
+        var rig = new StoredFileRig();
+        var requester = Guid.NewGuid();
+
+        var result = await rig.Service.CreateRulesChangeSetReportFileAsync(ChangeSetReportSpec(), new MemoryStream(Pdf), requester, CancellationToken.None);
+
+        result.IsCreated.Should().BeTrue();
+        var question = rig.OwnerContexts.Should().ContainSingle().Subject;
+        question.RulesChangeSet.Should().BeTrue();
+        question.OfficialRulesRelease.Should().BeFalse();
+        question.ChildEntityLogicalName.Should().Be("sprk_storedfile");
+        question.Parents.Should().BeEmpty();
+        question.CallerSystemUserId.Should().BeNull("the requester's business unit decides nothing (D6)");
+        question.CallerObjectId.Should().BeNull();
+        question.RequestedBy!.SystemUserId.Should().Be(requester);
+    }
+
+    [Fact(DisplayName = "413a-2b (D6, must not fire): any other file is refused before any read or write")]
+    public async Task CreateRulesChangeSetReportFile_RefusesEveryOtherFile()
+    {
+        var report = ChangeSetReportSpec();
+        var others = new[]
+        {
+            Spec(purpose: StoredFilePurpose.InvoiceSupportingFile),
+            report with { Purpose = StoredFilePurpose.RulesReleaseBundle },
+            report with { Parent = new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid()) },
+            report with { FirmVisible = true },
+            report with { SourceDocumentId = Guid.NewGuid() },
+        };
+
+        foreach (var spec in others)
+        {
+            var rig = new StoredFileRig();
+            var result = await rig.Service.CreateRulesChangeSetReportFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+            result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+            rig.OwnerContexts.Should().BeEmpty();
+            rig.Gateway.StorageCalls.Should().Be(0);
+            rig.Dataverse.Writes.Should().Be(0);
+        }
+    }
+
+    // uac-r2 pass 1 F3: the remaining refusal clauses of CreateRulesChangeSetReportFileAsync, one case each. Every case is a report
+    // spec that passes StoredFileRowSpec.Invalid() and every other clause, so only its own clause can refuse it (the first case, an
+    // empty file id, is the Invalid() clause itself).
+    [Theory(DisplayName = "413a-2b (D6, must fire): each remaining refusal clause of the change-set report create refuses on its own, before any read or write")]
+    [InlineData("invalid spec (no file id)")]
+    [InlineData("source communication")]
+    [InlineData("source attachment identity")]
+    [InlineData("source version")]
+    [InlineData("source SHA-256")]
+    [InlineData("submission id")]
+    public async Task CreateRulesChangeSetReportFile_RefusesEachRemainingClause(string clause)
+    {
+        var report = ChangeSetReportSpec();
+        var spec = clause switch
+        {
+            "invalid spec (no file id)" => report with { FileId = Guid.Empty },
+            "source communication" => report with { SourceCommunicationId = Guid.NewGuid() },
+            "source attachment identity" => report with { SourceAttachmentIdentity = "attachment-1" },
+            "source version" => report with { SourceVersion = 1 },
+            "source SHA-256" => report with { SourceSha256 = new string('a', 64) },
+            "submission id" => report with { SubmissionId = Guid.NewGuid() },
+            _ => throw new ArgumentOutOfRangeException(nameof(clause), clause, null),
+        };
+        if (clause != "invalid spec (no file id)")
+            spec.Invalid().Should().BeNull("the case must reach its own clause, not the spec check");
+        var rig = new StoredFileRig();
+
+        var result = await rig.Service.CreateRulesChangeSetReportFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+        rig.OwnerContexts.Should().BeEmpty();
+        rig.Gateway.StorageCalls.Should().Be(0);
+        rig.Dataverse.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "413a-2b (D6, must not fire): a change-set report through the generic create keeps the row's own question")]
+    public async Task CreateForApp_RulesSimulationReport_KeepsItsOwnQuestion()
+    {
+        var rig = new StoredFileRig();
+
+        await rig.Service.CreateForAppAsync(ChangeSetReportSpec(), new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        rig.OwnerContexts.Should().ContainSingle().Which.RulesChangeSet.Should().BeFalse();
     }
 
     // =============================================================================================================================

@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "BR-PAT-L3344",
+  "description": "Draft - not counsel-verified. Designation of the inventor in the national phase: the earlier of two readings. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "BR",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "entry-near-the-limit",
+      "title": "The time limit for the entry, 30 months from the priority date, not 60 days from the entry (8 December 2025)",
+      "source": "WIPO PCT Applicant's Guide, national chapter BR",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.DEADLINE_TO_FILE_DESIGNATION_OF_INVENTOR_FOR_NEW_PCT_APPLICANT",
+            "class": "Mandatory",
+            "computed": "2025-09-15",
+            "due": "2025-09-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "early-entry",
+      "title": "Entry on request on 3 June 2024: 60 days from it is the earlier reading, 15 September 2025 the later one",
+      "source": "records the draft, not the law: rule BR-PAT-L3344 (legacy rule 3344); both readings are in phase-date-classes.json; the chapter BR (valid from 1 October 2026) has the time limit for the entry only",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2024-06-03"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2024-06-03"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.DEADLINE_TO_FILE_DESIGNATION_OF_INVENTOR_FOR_NEW_PCT_APPLICANT",
+            "class": "Mandatory",
+            "computed": "2024-08-02",
+            "due": "2024-08-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "no-priority",
+      "title": "No priority date: the limit counts from the international filing date",
+      "source": "WIPO PCT Applicant's Guide, national chapter BR",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2026-09-01"
+      },
+      "facts": {
+        "asset.dates.earliestPriority": null,
+        "asset.dates.nationalPhaseEntry": "2026-09-01"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.DEADLINE_TO_FILE_DESIGNATION_OF_INVENTOR_FOR_NEW_PCT_APPLICANT",
+            "class": "Mandatory",
+            "computed": "2026-09-14",
+            "due": "2026-09-14"
+          }
+        ]
+      }
+    }
+  ]
+}

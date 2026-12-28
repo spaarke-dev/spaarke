@@ -26,6 +26,8 @@ Violations of I1-I5 surface via ArchTests + are Critical findings in code-review
 
 ## KV credential lifecycle — BINDING per ADR-028 Amendment A4 + E-3 closure (§6.5 resolution 2026-08-25; supersedes the r3-handoff never-delete list)
 
+**In short (owner, 2026-12-23).** A new environment's app identity signs in with managed identity only (the stamp still gets its generated webhook secrets and an Application Insights connection string): provisioning writes neither `BFF-API-ClientSecret` nor `Dataverse-ClientSecret`, in any form (prong 1). The only copies of those two secrets are the old ones in vaults that existed before the migration; they are kept untouched as rollback copies until the sunset date in prong 2, and nothing in a secret-free environment reads them (prong 3's legacy chain can still read `BFF-API-ClientSecret` in an unmigrated environment). Do not copy them to a new vault, do not delete them, and do not add either name to a new environment's deployment or seed list. Both names stay in the secret catalog (`scripts/canonical-secret-catalog/manifest.yaml`) as `never_delete: true` entries: that is what blocks them (`FileKvSecretManifest` refuses to serve any entry without them), so do not remove them. If a provisioning step seems to need one of them, that is a defect in the step: stop and ask the owner (root `CLAUDE.md` §6).
+
 > **History**: the r3-handoff blanket rule "NEVER delete `Dataverse-ClientSecret` / `BFF-API-ClientSecret`" was
 > superseded on 2026-08-24 when auth-v4 task 033 closed ADR-028 Exception E-3 — exactly the supersession
 > pre-authorized by this project's spec.md FR-39. E-3 closure facts: app settings `API_CLIENT_SECRET` /
@@ -54,13 +56,13 @@ copy from deletion — it never required H4 to write a new one.
 `BFF-API-ClientSecret` or `Dataverse-ClientSecret` (no sentinel, no real value). Copies already in a platform vault stay
 untouched — never delete them.
 
-**2. NEVER purge or delete the rollback copies before 2026-11-23** (Path A, time-boxed): do not purge the
+**2. NEVER purge or delete the rollback copies before 2027-03-23** (Path A, time-boxed): do not purge the
 soft-deleted `BFF-API-ClientSecret` / `bff-api-client-secret` KV entries, and do not delete the still-live
 `Dataverse-ClientSecret` KV secret. Its old rationale is stale (the shared-lib consumer is migrated on master),
 but it is auth-v4's live rollback copy during the soak window (obligation 051-E; rollback proven config-only,
 decisions/031 §5.6 — NOTE: proven on a slot pair already carrying `keyVaultReferenceIdentity`; a fresh slot
 needs that site property re-asserted first). Retirement belongs to auth-v4's runbook — never a provisioning
-sweep, test cleanup, or "temporary" removal. **Sunset 2026-11-23**: auth-v4 retires it or the owner re-reviews;
+sweep, test cleanup, or "temporary" removal. **Sunset 2027-03-23** (extended by the owner on 2026-12-23 from 2026-11-23; the copies affect nothing while they sit unused): auth-v4 retires it or the owner re-reviews;
 do not silently extend.
 
 **3. Unmigrated environments — the original rule survives unchanged**: for any environment whose LIVE credential

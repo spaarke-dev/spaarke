@@ -34,7 +34,7 @@ namespace Sprk.Bff.Api.Services.Intake.Engine;
 /// outcome) stores <see cref="IntakeEngineResultKinds.RepairSkipped"/> with a closed token and continues; the harness keeps the first pass.</para>
 /// <para>ADR-015: run id, operation, attempt, closed codes and counts only. Never engine stderr, document text or a path from the message.</para>
 /// </remarks>
-public sealed class IntakeEngineCompletionJobHandler : IJobHandler
+public sealed class IntakeEngineCompletionJobHandler : IJobHandler, IEngineCompletionHandler
 {
     private readonly IntakeRunStore _store;
     private readonly JobSubmissionService _jobs;
@@ -50,6 +50,10 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
 
     public string JobType => IntakeEngineJobTypes.Completed;
 
+    /// <inheritdoc />
+    /// <remarks>The processor has already parsed the envelope to route it; this reads it again through <see cref="ProcessAsync"/>, which is unchanged.</remarks>
+    public Task<JobOutcome> HandleAsync(JobContract job, IntakeEngineCompletion completion, CancellationToken ct) => ProcessAsync(job, ct);
+
     public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -61,6 +65,15 @@ public sealed class IntakeEngineCompletionJobHandler : IJobHandler
 
         var completion = parsed;
         var dispatch = completion.Dispatch;
+
+        // Defence in depth: the routing map sends this handler only segment and redline, but the envelope accepts the whole operation union.
+        // Another kind of run's completion is refused before any run is read (a closed code; the operation is not logged as text from the message).
+        if (!IntakeEngineOperations.IsKnown(dispatch.Operation))
+        {
+            _logger.LogError("Engine completion {JobId}: the operation is not an intake operation ({Code}); it is dropped", job.JobId, IntakeEngineCodes.NotAnIntakeOperation);
+            return JobOutcome.Poisoned(job.JobId, JobType, IntakeEngineCodes.NotAnIntakeOperation, job.Attempt, stopwatch.Elapsed);
+        }
+
         var run = await _store.ReadRunAsync(dispatch.RunId, ct).ConfigureAwait(false);
 
         // The run's own correlation id is the one logged (the message's is untrusted text); the engine echoes the request's.

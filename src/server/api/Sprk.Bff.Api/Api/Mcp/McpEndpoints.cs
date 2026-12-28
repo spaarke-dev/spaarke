@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Search;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.DI;
@@ -23,10 +24,12 @@ namespace Sprk.Bff.Api.Api.Mcp;
 /// directory, Copilot audience, app-only) before the transport runs (per-tool <c>[Authorize]</c> policies are checked inside the
 /// transport by the SDK's authorization filters, <see cref="McpToolAuthorization"/>); then <see cref="McpOriginCheckFilter"/>
 /// (ISS-007: Host/Origin validation per the MCP transport rules; <c>Mcp:OriginCheck:Mode</c> LogOnly or Enforce; after auth, so an
-/// unauthenticated caller still gets 401); the <c>mcp</c> rate-limit policy per caller (ADR-016); a 256 KiB request-body limit (ADR-001;
-/// a Decision review is a few KB); response buffering off (the transport may answer with an SSE stream; SDK 2.3.1 also does this
+/// unauthenticated caller still gets 401); the <c>mcp</c> rate-limit policy per caller (ADR-016); a request-body limit of <see cref="MaxRequestBodyBytes"/> (ADR-001;
+/// sized for a 30 MiB file set base64-encoded in one call); response buffering off (the transport may answer with an SSE stream; SDK 2.3.1 also does this
 /// itself, and the route does not rely on that); then <see cref="McpEnabledFilter"/> (ADR-032 kill switch, after authorization: a
 /// switched-off server still answers an anonymous caller 401).</para>
+/// <para>An over-limit body is Kestrel's <c>BadHttpRequestException</c>; the MCP SDK does not catch it, so it reaches the global exception handler
+/// (<c>MiddlewarePipelineExtensions</c>), which answers 413 <c>request_rejected</c> (not a 500) and logs a Warning.</para>
 /// <para>The route is mapped unconditionally; its SDK services are registered unconditionally (ADR-032).</para>
 /// </remarks>
 public static class McpEndpoints
@@ -38,10 +41,17 @@ public static class McpEndpoints
     public const string LegalOperationsArea = "legal-operations";
 
     /// <summary>
-    /// The request-body ceiling on every MCP route: 256 KiB. The largest legitimate request is a Decision review (a few KB of
-    /// parameters); the rest are small JSON-RPC envelopes. Enforced by Kestrel through <see cref="RequestSizeLimitAttribute"/> metadata.
+    /// The request-body ceiling on every MCP route: 48 MiB (50,331,648 bytes), so one call can carry the largest file set a
+    /// Copilot create or update accepts (spaarkeai-mcp-bff-api-r3 FR-17, owner decision D-004; value set by the owner 2026-12-12 after spike 001).
+    /// <para>Arithmetic: 30 MiB of decoded files (FR-02) = 31,457,280 bytes; base64 inflates by 4/3 to 41,943,040 bytes (40 MiB); the JSON-RPC
+    /// envelope, field hints and file names need about 2 MiB, so 42 MiB; rounded up to 48 MiB because a host's JSON serializer may escape
+    /// characters of the base64 text (<c>+</c> and <c>/</c>), which adds up to about 4 MB.</para>
+    /// <para>Over this limit is Kestrel's 413, answered when the body is read (after the route's authorization, connector-token, Origin and
+    /// rate-limit filters) and before any tool runs: a known limit, not an <c>isError</c> tool result. The per-file (10 MB) and total (30 MB) file limits are enforced by the tools (FR-02), not by this
+    /// constant; a set between 30 MB decoded and this ceiling gets the tools' friendly <c>record.files_too_large</c>. Enforced by Kestrel through
+    /// <see cref="RequestSizeLimitAttribute"/> metadata, which overrides the server's global 30,000,000-byte default for this route only.</para>
     /// </summary>
-    public const int MaxRequestBodyBytes = 256 * 1024;
+    public const int MaxRequestBodyBytes = 48 * 1024 * 1024;
 
 
     public static void MapMcpEndpoints(this WebApplication app)
@@ -61,6 +71,8 @@ public static class McpEndpoints
         WarnIfWidgetMissing(startupLogger, mcpEnabled, SearchResultsWidgetResource.IsEmbedded, "search-results", SearchResultsWidgetResource.Uri, "spaarke-search-results");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, PlaybookRunWidgetResource.IsEmbedded, "playbook-run", PlaybookRunWidgetResource.Uri, "spaarke-playbook-run");
         WarnIfWidgetMissing(startupLogger, mcpEnabled, EmailComposeWidgetResource.IsEmbedded, "email-compose", EmailComposeWidgetResource.Uri, "spaarke-email-compose");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCardWidgetResource.IsEmbedded, "record-card", RecordCardWidgetResource.Uri, "spaarke-record-card");
+        WarnIfWidgetMissing(startupLogger, mcpEnabled, RecordCreateWidgetResource.IsEmbedded, "record-create", RecordCreateWidgetResource.Uri, "spaarke-record-create");
 
         // One startup warning per Mcp:OriginCheck setting that weakens the Host/Origin check (ISS-007: unknown Mode; Enforce with no allowed host).
         McpOriginCheckFilter.WarnIfMisconfigured(startupLogger, app.Configuration, mcpEnabled);

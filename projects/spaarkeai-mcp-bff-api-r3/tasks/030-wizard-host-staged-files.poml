@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Opt-in host-staged files + nav-prop discovery seam in the Create wizards (FR-04, FR-16)</title>
+    <phase>1 Create</phase>
+    <gate>startable — owner chose option A 2026-12-13 (notes/decisions.md "Task 029 — host-staged files")</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies shared .tsx wizards used by the Console; Console behaviour must stay byte-for-byte the same</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change to two shared wizard families (matter, project) and the shared file step, pre-fill hook and Finish upload chains, with several Console consumers</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Blocks 029, which consumes these props; touches the same wizard files as 027/028 (done)</parallel-reason>
+    <deps>027, 028</deps>
+    <tags>frontend, react, typescript, fluent-ui, refactoring</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add an opt-in way for a host (the Copilot record-create widget, task 029) to give the Create Matter and Create Project wizards files that the server already holds: shown read-only as added, fed to the AI pre-fill, never uploaded at Finish, with the drop zone hidden. Also let the host supply the fetch used for nav-prop discovery at Finish. With the new props omitted, every Console consumer behaves exactly as today.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React 18, Fluent UI v9 and the Spaarke shared wizard framework (CreateRecordWizard, useAiPrefill, matterService/projectService Finish chains).</role>
+  <goal>Two optional props on CreateMatterWizard and CreateProjectWizard (names chosen to fit the existing config, e.g. hostStagedFiles and navPropFetch) that let task 029 host the wizards with zero browser uploads and zero global fetch, proved by new tests; the pre-existing wizard jest files pass unchanged.</goal>
+
+  <context>
+    <background>Task 029 stopped on POML trigger 2 (notes/task-029-notes.md "Why the adapters stop here"). The wizards' Add file(s) list (config.initialFiles, CreateMatterWizard.tsx:390, CreateProjectWizard.tsx:424) drives both useAiPrefill (useAiPrefill.ts:171 runs only when files exist; POSTs FormData to {bff}/api/workspace/{matters|projects}/pre-fill) and the Finish upload chain (matterService.ts:295/367 → EntityCreationService.uploadAndCreateDocuments; CreateProjectWizard.tsx:787 PUT /api/obo/records/...). In Copilot the files are staged server-side (task 024) and saved by spaarke_commit_record_create (task 026), so the wizard must show and pre-fill from them but never upload them, and the user cannot add or remove files in the widget (to change files, tell Copilot). discoverNavProps (services/PolymorphicResolverService.ts:484-498) defaults fetchImpl to globalThis.fetch and is called with no fetchImpl at matterService.ts:190 and :374 and from CreateProjectWizard.tsx (import :41) / projectService.ts:252; the host must be able to pass its own fetch. Owner decision: notes/decisions.md "Task 029 — host-staged files" (option A).</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/types.ts (new optional config fields beside hideFilesStep / hideNextSteps)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/CreateRecordWizard.tsx and its Add file(s) step (read-only list, no drop zone, no add/remove when host-staged)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/useAiPrefill.ts (run from host-staged files; the host's authenticatedFetch answers the pre-fill POST)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx and matterService.ts (skip the Finish upload chain for host-staged files; pass the discovery fetch)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx and projectService.ts (same)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/__tests__/CreateRecordWizard.hideNextSteps.test.tsx (task 027's opt-in prop test)</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/notes/task-029-notes.md (what 029 needs: pre-fill response keys, lookup mapping, create response shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="027" status="complete">hideNextSteps prop and the CreateProjectStep seam</dependency>
+      <dependency task="028" status="complete">BFF link route; wizards no longer write Dataverse from the browser</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Console behaviour unchanged (spec MUST NOT, FR-16): every pre-existing jest file under CreateMatterWizard/__tests__, CreateProjectWizard/__tests__ and CreateRecordWizard/__tests__ passes without edits; with the new props omitted the steps, pre-fill, uploads and discovery are exactly today's. If an existing test must change, STOP and escalate.</constraint>
+    <constraint source="ADR-012">The wizards stay host-agnostic: the new props carry plain data (name, size, content type, an opaque host id per file) and a fetch function; no MCP, Copilot or widget type enters Spaarke.UI.Components.</constraint>
+    <constraint source="project">Host-staged files never become a File the wizard uploads: no call into EntityCreationService.uploadAndCreateDocuments, the OBO upload routes or sprk_document creation for them, in either wizard. They are shown as added, read-only; the drop zone and add/remove controls are hidden when the prop is set.</constraint>
+    <constraint source="project">The pre-fill still runs through useAiPrefill and the wizard's own merge (APPLY_AI_PREFILL, CreateRecordStep.tsx:130-150) so FR-04e holds; the request goes through the injected authenticatedFetch (the host answers it). No global fetch anywhere on the host-staged path.</constraint>
+    <constraint source="project">Every discoverNavProps call on the matter and project Finish paths uses the host's fetch when supplied; default stays globalThis.fetch for the Console. Do not change discoverNavProps' signature or CreateEventWizard.</constraint>
+    <constraint source="project">Do not edit src/solutions/SpaarkeAi/** or any consumer; consumers only rebuild. Build UIC (npm run build in src/client/shared/Spaarke.UI.Components) and typecheck src/solutions/LegalWorkspace, src/solutions/CreateMatterWizard, src/solutions/CreateProjectWizard, src/client/shared/Spaarke.AI.Widgets, src/solutions/SpaarkeAi. Node install: npm install --legacy-peer-deps --no-audit --no-fund.</constraint>
+    <constraint source="ADR-021">The read-only file list uses Fluent v9 semantic tokens and mirrors the existing Add file(s) list's look; no hard-coded colours.</constraint>
+    <constraint source="ADR-038">New tests sit beside the tests they mirror, mock only at the IDataService/fetch boundary and assert observable behaviour (rendered list, calls made, calls not made).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/task-029-notes.md</file>
+    </files>
+    <patterns>
+      <pattern name="Opt-in wizard prop" location="src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/types.ts">hideFilesStep and hideNextSteps (task 027): optional, JSDoc naming this project, default off</pattern>
+      <pattern name="Discovery test seam" location="src/client/shared/Spaarke.UI.Components/src/services/PolymorphicResolverService.ts">discoverNavProps' existing fetchImpl parameter (:486)</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run the existing wizard jest files and record the green baseline (count).</step>
+    <step order="2">Add the host-staged-files config field and render the read-only list with no drop zone; feed useAiPrefill from it through the injected fetch.</step>
+    <step order="3">Skip the Finish upload chain for host-staged files in matter and project.</step>
+    <step order="4">Thread the host's discovery fetch to every discoverNavProps call on the matter and project Finish paths.</step>
+    <step order="5">Expose both props on CreateMatterWizard and CreateProjectWizard; write the tests; run all wizard tests, the UIC build and the consumer typechecks.</step>
+    <step order="6">Update TASK-INDEX.md: this task's status cell to `✅ [done]`, POML &lt;status&gt; to completed, run pwsh scripts/check-task-status-drift.ps1 (main session does this in the shared worktree).</step>
+    <step order="7">Record deviations in projects/spaarkeai-mcp-bff-api-r3/notes/task-030-notes.md; decisions in notes/decisions.md.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any pre-existing wizard test needs an edit to pass, STOP and escalate (Console behaviour change).</trigger>
+    <trigger>If the pre-fill cannot run from host-staged files without sending file bytes from the browser, or another global fetch / Xrm / /api/data call is found on the host path, STOP and escalate with the list.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 21 (CreateRecordWizard) with its opt-in props hideFilesStep / hideNextSteps; discoverNavProps' fetchImpl parameter; notes/reuse-scan.md rows 11 and 13.</existing>
+    <extension>Yes, and this task is that extension: optional props on the existing wizards; no new component.</extension>
+    <cost-of-doing-nothing>Task 029 cannot host the wizards: every Create with files would report "File upload failed" although the server saved them, or the AI pre-fill would not run (FR-04, FR-04e fail), and Finish makes a direct Dataverse fetch from the Copilot iframe (FR-04g).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Console Create Matter unchanged">
+      <url>{console-url} (the Spaarke Console on {org}, built with this branch's UIC)</url>
+      <steps>
+        <step>Open Create Matter, drop two files, let the AI pre-fill run, finish</step>
+        <step>Verify the files upload and appear on the matter; check the console for errors</step>
+      </steps>
+      <expected>Same steps and outcome as before this task; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>In a test host with host-staged files set, switch to dark mode and open both wizards</step>
+      </steps>
+      <expected>The read-only file list uses semantic tokens; no white backgrounds or black text</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">jest and npm run build in src/client/shared/Spaarke.UI.Components; typecheck in the listed consumers</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/types.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/CreateRecordWizard/__tests__/CreateRecordWizard.hostStagedFiles.test.tsx</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/task-030-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every pre-existing jest file under the three wizards' __tests__ passes with zero edits (git diff shows none changed).</criterion>
+    <criterion testable="true">With host-staged files set, matter and project show them as added, read-only, with no drop zone and no add/remove control.</criterion>
+    <criterion testable="true">With host-staged files set, the AI pre-fill runs once through the injected authenticatedFetch and its values merge exactly as today (an AI value replaces a hint; an empty AI value keeps it).</criterion>
+    <criterion testable="true">Negative: with host-staged files set, Finish makes no upload call (no OBO upload route, no uploadAndCreateDocuments, no sprk_document create) in either wizard, and the create still completes.</criterion>
+    <criterion testable="true">Negative: with the discovery fetch supplied, globalThis.fetch is never called on the matter or project Finish path (spy on globalThis.fetch).</criterion>
+    <criterion testable="true">With both props omitted, steps, pre-fill, uploads and discovery are unchanged (the pre-existing tests prove it).</criterion>
+    <criterion testable="true">npm run build in Spaarke.UI.Components succeeds; the listed consumers typecheck with no edits.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Created 2026-12-13 after the owner chose option A for task 029's blocker. The shared-wizard owners review at PR time. Task 029 resumes after this task with the three planned adapters.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

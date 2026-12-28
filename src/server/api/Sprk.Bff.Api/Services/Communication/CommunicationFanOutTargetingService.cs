@@ -1,11 +1,26 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Membership;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Communication;
+
+/// <summary>
+/// What fan-out decided (#4177): the <see cref="Recipients"/> to notify, and how many distinct flagged-external systemusers were
+/// skipped (<see cref="ExternalSkipped"/>), so the producer's closing log counts them. No communication notices go to external users this
+/// release (owner decision), so an external systemuser is never in <see cref="Recipients"/>.
+/// </summary>
+public sealed record FanOutRecipients(IReadOnlyCollection<Guid> Recipients, int ExternalSkipped)
+{
+    /// <summary>Nobody eligible, nobody skipped.</summary>
+    public static FanOutRecipients None { get; } = new(Array.Empty<Guid>(), 0);
+}
 
 /// <summary>
 /// Fan-out targeting for a Layer-C notification ping (spec FR-08 / NFR-07): given a persisted
@@ -20,10 +35,11 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// EXISTING record-security primitive — this service invents no authorization model of its own:
 /// </para>
 /// <list type="number">
-///   <item><b>Candidate set = the message's junction participants ONLY</b> — the message-grain
-///     <c>sprk_communicationparticipant</c> index (ADR-048). The candidate set is NEVER widened to
-///     "everyone with access to the record" / a security-role query / "recent participants"; the junction
-///     already encodes exactly who was on the message.</item>
+///   <item><b>Candidate set = junction participants</b> — the message-grain <c>sprk_communicationparticipant</c>
+///     index (ADR-048), never "everyone with access to the record" or a security-role query. For an email and for the
+///     assessed notice it is the people on the message itself (<see cref="GetEligibleRecipientsAsync"/>). For a Message it is
+///     everyone who has written in its conversation or been addressed in it, except its sender (owner, 2026-12-25, #4644;
+///     <see cref="GetConversationRecipientsAsync"/>): a reply names no addressee, so its own rows hold only its sender.</item>
 ///   <item><b>Internal-only exclusion</b> — reuses <see cref="ICommunicationAccessFilter.EvaluateMessage"/>
 ///     (its fail-closed <c>IsInternalOnlyOrUnknown</c> rule): a candidate is eligible only if the filter says
 ///     the message is visible to a caller with that candidate's internal-user posture. An
@@ -74,6 +90,20 @@ public sealed class CommunicationFanOutTargetingService
     private const string ParticipantSystemUserField = "sprk_systemuser";
     private const string ParticipantContactField = "sprk_contact";
     private const string ParticipantIsResolvedField = "sprk_isresolved";
+    private const string ParticipantAddressField = "sprk_addresstext";
+
+    private const string MessageEntity = "sprk_communication";
+    private const string MessageThreadField = "sprk_communicationthread";
+    private const string MessageSentByField = "sprk_sentby";
+    private const string MessageFromField = "sprk_from";
+
+    /// <summary>The most distinct participant rows read for one conversation (#4644). Reaching it is logged.</summary>
+    internal const int MaxConversationParticipants = 1000;
+
+    /// <summary>The most addresses looked up for one Message, its own addressees first (#4644). Reaching it is logged.</summary>
+    internal const int MaxAddressLookups = 200;
+
+    private const int AddressLookupsAtOnce = 8;
 
     private const string ThreadPrivacyStateField = "sprk_privacystate";
     private const string MessageCreatedOnField = "createdon";
@@ -82,6 +112,7 @@ public sealed class CommunicationFanOutTargetingService
     private readonly ICommunicationAccessFilter _accessFilter;
     private readonly IThreadPrivateGrantProvider _grantProvider;
     private readonly ISystemUserIdentityResolver _identityResolver;
+    private readonly IContactIdentityStore _contactIdentities;
     private readonly ILogger<CommunicationFanOutTargetingService> _logger;
 
     public CommunicationFanOutTargetingService(
@@ -89,12 +120,14 @@ public sealed class CommunicationFanOutTargetingService
         ICommunicationAccessFilter accessFilter,
         IThreadPrivateGrantProvider grantProvider,
         ISystemUserIdentityResolver identityResolver,
+        IContactIdentityStore contactIdentities,
         ILogger<CommunicationFanOutTargetingService> logger)
     {
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
         _accessFilter = accessFilter ?? throw new ArgumentNullException(nameof(accessFilter));
         _grantProvider = grantProvider ?? throw new ArgumentNullException(nameof(grantProvider));
         _identityResolver = identityResolver ?? throw new ArgumentNullException(nameof(identityResolver));
+        _contactIdentities = contactIdentities ?? throw new ArgumentNullException(nameof(contactIdentities));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -113,19 +146,128 @@ public sealed class CommunicationFanOutTargetingService
     /// <c>sprk_privacystate</c>). A null thread — or one whose privacy is not confirmed Open — is treated as
     /// PRIVATE (fail closed) and, under the default deny-all grant provider, yields an EMPTY recipient set.
     /// </param>
-    public async Task<IReadOnlyCollection<Guid>> GetEligibleRecipientsAsync(
+    /// <param name="producer">The producer tag the external-skip line and count carry (#4240: the RI action reuses this candidate
+    /// set). Defaults to the communication-arrived producer.</param>
+    /// <param name="kind">The notice kind the external-skip line carries; defaults to <see cref="NotificationKind.CommunicationArrived"/>.</param>
+    public async Task<FanOutRecipients> GetEligibleRecipientsAsync(
         Entity message,
         Entity? thread,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string producer = NotificationOwnerRefusal.ProducerCommunicationArrived,
+        NotificationKind kind = NotificationKind.CommunicationArrived)
     {
         ArgumentNullException.ThrowIfNull(message);
 
         if (message.Id == Guid.Empty)
         {
             _logger.LogWarning("[FANOUT] Message has no id — no recipients (fail closed).");
-            return Array.Empty<Guid>();
+            return FanOutRecipients.None;
         }
 
+        // The message's own junction participants ONLY (ADR-048). App-only read; NOT the gate.
+        var candidates = (await LoadParticipantsAsync(message.Id, ct))
+            // Rule 4 — unresolved external (sprk_isresolved=false; both person lookups null) resolves to no
+            // deliverable systemuserid, so it contributes no recipient (natural exclusion).
+            .Where(p => p.GetAttributeValue<bool>(ParticipantIsResolvedField))
+            .Select(p => new Candidate(
+                p.GetAttributeValue<EntityReference>(ParticipantSystemUserField)?.Id,
+                p.GetAttributeValue<EntityReference>(ParticipantContactField)?.Id))
+            .Where(p => p.SystemUserId is not null || p.ContactId is not null)
+            .ToList();
+
+        return await NarrowAsync(message, thread, candidates, producer, kind, ct);
+    }
+
+    /// <summary>
+    /// #4644 (owner, 2026-12-25): the people to notify of a <b>Message</b>: everyone who has written in its conversation or been
+    /// addressed in it, except its sender (<c>sprk_sentby</c>, or <c>sprk_from</c> when the author is not a user). They pass the same gates as
+    /// <see cref="GetEligibleRecipientsAsync"/>, and the caller still asks whether each one can read the conversation and the message.
+    /// </summary>
+    /// <remarks>
+    /// <para>The junction holds an addressee as a contact or as a bare address, never as a systemuser, so an address is mapped to a
+    /// user the way a Direct send maps its recipient: <see cref="IContactIdentityStore.FindEnabledSystemUsersByEmailAsync"/>,
+    /// decided by <see cref="ContactBindingDecision.MatchingEnabledSystemUserIds"/>. Exactly one enabled user counts; none, several
+    /// or an unanswered read notifies nobody for that address.</para>
+    /// <para>Writers are read from the messages (<c>sprk_sentby</c>) as well as the junction: a post from the external site or the
+    /// Front Door has no junction rows, and a junction write is best-effort.</para>
+    /// <para>If the conversation cannot be read, the people on the message itself are still notified.</para>
+    /// <para>Component justification (root CLAUDE.md §11). <i>Existing:</i> <see cref="GetEligibleRecipientsAsync"/> answers for one
+    /// message. <i>Extension:</i> its gates are shared (<see cref="NarrowAsync"/>); it keeps its own set because emails and the
+    /// assessed notice use it. <i>Cost of doing nothing:</i> a reply notifies nobody but its sender.</para>
+    /// </remarks>
+    /// <param name="message">As <see cref="GetEligibleRecipientsAsync"/>, plus <c>sprk_sentby</c> and <c>sprk_from</c>.</param>
+    public async Task<FanOutRecipients> GetConversationRecipientsAsync(Entity message, Entity? thread, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+
+        if (message.Id == Guid.Empty)
+        {
+            _logger.LogWarning("[FANOUT] Message has no id — no recipients (fail closed).");
+            return FanOutRecipients.None;
+        }
+
+        // The message's own people first: they are looked up before anyone else in a very long conversation.
+        var rows = new List<Entity>(await LoadParticipantsAsync(message.Id, ct));
+        var users = new HashSet<Guid>();
+        if (thread is not null && thread.Id != Guid.Empty)
+        {
+            await ReadConversationAsync(async () => users.UnionWith(await LoadConversationWritersAsync(thread.Id, ct)));
+            await ReadConversationAsync(async () => rows.AddRange(await LoadConversationParticipantsAsync(thread.Id, ct)));
+        }
+
+        var addresses = new List<string>();
+        var seenAddresses = new HashSet<string>(StringComparer.Ordinal);
+        var sender = message.GetAttributeValue<EntityReference>(MessageSentByField);
+        // An author who is not a user is known only by address: they are not notified of their own post either.
+        if (sender is null && message.GetAttributeValue<string>(MessageFromField) is { Length: > 0 } from)
+            seenAddresses.Add(CommunicationParticipantIndexer.NormalizeAddress(from));
+
+        foreach (var row in rows)
+        {
+            if (row.GetAttributeValue<EntityReference>(ParticipantSystemUserField) is { } user && user.Id != Guid.Empty)
+            {
+                users.Add(user.Id);
+            }
+            else if (row.GetAttributeValue<string>(ParticipantAddressField) is { } address && address.Contains('@'))
+            {
+                var normalized = CommunicationParticipantIndexer.NormalizeAddress(address);
+                if (seenAddresses.Add(normalized))
+                    addresses.Add(normalized);
+            }
+        }
+
+        users.UnionWith(await FindUsersByAddressAsync(message.Id, addresses, ct));
+
+        if (sender is not null)
+            users.Remove(sender.Id);
+
+        return await NarrowAsync(
+            message, thread, users.Select(id => new Candidate(id, null)).ToList(),
+            NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationKind.CommunicationArrived, ct);
+
+        // One failed read loses only the people it would have named.
+        async Task ReadConversationAsync(Func<Task> read)
+        {
+            try
+            {
+                await read();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    ex, "[FANOUT] some of the people in thread {ThreadId} could not be read for message {MessageId}; the others are still considered.",
+                    thread!.Id, message.Id);
+            }
+        }
+    }
+
+    /// <summary>One person a notice may go to: a systemuser or a contact (who is external and never notified).</summary>
+    private readonly record struct Candidate(Guid? SystemUserId, Guid? ContactId);
+
+    /// <summary>The gates every candidate passes, whichever set they come from (rules 2 and 3 of the type remarks, then #4177).</summary>
+    private async Task<FanOutRecipients> NarrowAsync(
+        Entity message, Entity? thread, IReadOnlyCollection<Candidate> candidates, string producer, NotificationKind kind, CancellationToken ct)
+    {
         // Privacy posture — fail closed: only an EXPLICIT Open privacy state on a present thread avoids the
         // private-thread grant gate. A null thread, a missing/unreadable sprk_privacystate, or an explicit
         // Private state all route through the grant gate (mirrors CommunicationAccessFilter's fail-closed
@@ -134,23 +276,10 @@ public sealed class CommunicationFanOutTargetingService
         var threadId = thread?.Id ?? Guid.Empty;
         var messageCreatedOn = ReadCreatedOn(message);
 
-        // 1) Candidate set — the message's junction participants ONLY (ADR-048). App-only read; NOT the gate.
-        var participants = await LoadParticipantsAsync(message.Id, ct);
-
         var recipients = new HashSet<Guid>();
-        foreach (var participant in participants)
+        var externalSkipped = new HashSet<Guid>();
+        foreach (var candidate in candidates)
         {
-            // 2) Identity from the junction (ADR-048 rule 2 / ADR-034 path C): EXACTLY ONE of systemuser XOR
-            //    contact for a resolved person, or neither for an unresolved external address.
-            var isResolved = participant.GetAttributeValue<bool>(ParticipantIsResolvedField);
-            var systemUserRef = participant.GetAttributeValue<EntityReference>(ParticipantSystemUserField);
-            var contactRef = participant.GetAttributeValue<EntityReference>(ParticipantContactField);
-
-            // Rule 4 — unresolved external (sprk_isresolved=false; both person lookups null) resolves to no
-            // deliverable systemuserid, so it contributes no recipient (natural exclusion).
-            if (!isResolved || (systemUserRef is null && contactRef is null))
-                continue;
-
             // Candidate access context. INTERNAL is the AUTHORITATIVE systemuser.sprk_isexternal flag — NOT
             // "is a systemuser". An external party CAN be a licensed systemuser (owner confirmation
             // 2026-07-21), so inferring internal from record type would leak internal-only content to them.
@@ -158,12 +287,12 @@ public sealed class CommunicationFanOutTargetingService
             // owner round 67); an unresolvable systemuser is still external (fail closed).
             // (EvaluateMessage reads only the message flags + IsInternalUser, so a contact's Guid.Empty
             // systemuserid is never dereferenced.)
-            var isInternal = systemUserRef is not null
-                && !await _identityResolver.IsExternalAsync(systemUserRef.Id, ct);
+            var isInternal = candidate.SystemUserId is { } candidateUser
+                && !await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identityResolver, _logger, "FANOUT", candidateUser, ct);
             var callerContext = new CommunicationAccessContext(
-                CallerSystemUserId: systemUserRef?.Id ?? Guid.Empty,
+                CallerSystemUserId: candidate.SystemUserId ?? Guid.Empty,
                 IsInternalUser: isInternal,
-                CallerContactId: contactRef?.Id);
+                CallerContactId: candidate.ContactId);
 
             // Rule 2 — internal-only exclusion. REUSE the existing filter (fail-closed on an unreadable
             // sprk_isinternalonly via IsInternalOnlyOrUnknown). A candidate that could not READ the message is
@@ -184,15 +313,32 @@ public sealed class CommunicationFanOutTargetingService
             // Output grain — only a systemuser-typed candidate yields a pingable systemuserid (per-user
             // fan-out targets systemuserids; a contact is external and has none). A candidate that passed the
             // gates above but is a contact simply contributes no recipient.
-            if (systemUserRef is not null && systemUserRef.Id != Guid.Empty)
-                recipients.Add(systemUserRef.Id);
+            if (candidate.SystemUserId is not { } systemUserId || systemUserId == Guid.Empty)
+                continue;
+
+            // #4177 (owner decision "internal only"): no communication notices to external users this release. A flagged-external
+            // (or unresolvable, fail closed) systemuser that passed the gates above would have been notified, so the skip is coded and
+            // counted, once per user, and reaches the producer's closing log through FanOutRecipients.ExternalSkipped.
+            if (!isInternal)
+            {
+                if (externalSkipped.Add(systemUserId))
+                {
+                    NotificationOwnerRefusal.ReportRecipientSkipped(
+                        _logger, producer, systemUserId, kind, NotificationOwnerRefusal.ExternalRecipientCode,
+                        NotificationOwnerTelemetry.ReasonExternalRecipient);
+                }
+
+                continue;
+            }
+
+            recipients.Add(systemUserId);
         }
 
         _logger.LogDebug(
-            "[FANOUT] message={MessageId} thread={ThreadId} privateOrUnknown={Private} candidates={Candidates} recipients={Recipients}",
-            message.Id, threadId, threadIsPrivateOrUnknown, participants.Count, recipients.Count);
+            "[FANOUT] message={MessageId} thread={ThreadId} privateOrUnknown={Private} candidates={Candidates} recipients={Recipients} externalSkipped={ExternalSkipped}",
+            message.Id, threadId, threadIsPrivateOrUnknown, candidates.Count, recipients.Count, externalSkipped.Count);
 
-        return recipients;
+        return new FanOutRecipients(recipients, externalSkipped.Count);
     }
 
     /// <summary>
@@ -206,7 +352,7 @@ public sealed class CommunicationFanOutTargetingService
         var query = new QueryExpression(ParticipantEntity)
         {
             ColumnSet = new ColumnSet(
-                ParticipantSystemUserField, ParticipantContactField, ParticipantIsResolvedField),
+                ParticipantSystemUserField, ParticipantContactField, ParticipantIsResolvedField, ParticipantAddressField),
             Criteria =
             {
                 Conditions =
@@ -218,6 +364,101 @@ public sealed class CommunicationFanOutTargetingService
 
         var result = await _entityService.RetrieveMultipleAsync(query, ct);
         return result.Entities.ToList();
+    }
+
+    /// <summary>The distinct users who wrote the active messages of <paramref name="threadId"/> (#4644). App-only, not the gate.</summary>
+    private async Task<IReadOnlyList<Guid>> LoadConversationWritersAsync(Guid threadId, CancellationToken ct)
+    {
+        var query = new QueryExpression(MessageEntity)
+        {
+            ColumnSet = new ColumnSet(MessageSentByField),
+            Distinct = true,
+            TopCount = MaxConversationParticipants,
+            Criteria =
+            {
+                Conditions =
+                {
+                    new ConditionExpression(MessageThreadField, ConditionOperator.Equal, threadId),
+                    new ConditionExpression("statecode", ConditionOperator.Equal, 0),
+                    new ConditionExpression(MessageSentByField, ConditionOperator.NotNull),
+                },
+            },
+        };
+
+        var rows = (await _entityService.RetrieveMultipleAsync(query, ct)).Entities;
+        WarnAtLimit(rows.Count, threadId);
+        return rows.Select(r => r.GetAttributeValue<EntityReference>(MessageSentByField)?.Id ?? Guid.Empty).Where(id => id != Guid.Empty).ToList();
+    }
+
+    private void WarnAtLimit(int count, Guid threadId)
+    {
+        if (count >= MaxConversationParticipants)
+        {
+            _logger.LogWarning(
+                "[FANOUT] thread {ThreadId} has at least {Max} distinct people; those past the limit are not considered.",
+                threadId, MaxConversationParticipants);
+        }
+    }
+
+    /// <summary>The distinct people and addresses on the active messages of <paramref name="threadId"/> (#4644). App-only, not the gate.</summary>
+    private async Task<IReadOnlyList<Entity>> LoadConversationParticipantsAsync(Guid threadId, CancellationToken ct)
+    {
+        var query = new QueryExpression(ParticipantEntity)
+        {
+            ColumnSet = new ColumnSet(ParticipantSystemUserField, ParticipantAddressField),
+            Distinct = true,
+            TopCount = MaxConversationParticipants,
+        };
+        var message = query.AddLink(MessageEntity, ParticipantCommunicationField, "sprk_communicationid");
+        message.LinkCriteria.AddCondition(MessageThreadField, ConditionOperator.Equal, threadId);
+        message.LinkCriteria.AddCondition("statecode", ConditionOperator.Equal, 0); // a deleted message is an inactive row
+
+        var rows = (await _entityService.RetrieveMultipleAsync(query, ct)).Entities.ToList();
+        WarnAtLimit(rows.Count, threadId);
+        return rows;
+    }
+
+    /// <summary>
+    /// The one enabled systemuser each address belongs to (#4644). An address with none, several or no answer contributes nobody; a
+    /// fault never stops the others. Logs counts only, never an address.
+    /// </summary>
+    private async Task<IReadOnlyCollection<Guid>> FindUsersByAddressAsync(Guid messageId, IReadOnlyList<string> addresses, CancellationToken ct)
+    {
+        var found = new HashSet<Guid>();
+        var unanswered = 0;
+        foreach (var batch in addresses.Take(MaxAddressLookups).Chunk(AddressLookupsAtOnce))
+        {
+            foreach (var (answered, user) in await Task.WhenAll(batch.Select(FindOneAsync)))
+            {
+                if (!answered)
+                    unanswered++;
+                else if (user is { } id)
+                    found.Add(id);
+            }
+        }
+
+        if (unanswered > 0 || addresses.Count > MaxAddressLookups)
+        {
+            _logger.LogWarning(
+                "[FANOUT] message {MessageId}: {Unanswered} address(es) could not be looked up and {Skipped} were past the limit; nobody is notified for them.",
+                messageId, unanswered, Math.Max(0, addresses.Count - MaxAddressLookups));
+        }
+
+        return found;
+
+        async Task<(bool Answered, Guid? User)> FindOneAsync(string address)
+        {
+            try
+            {
+                var lookup = await _contactIdentities.FindEnabledSystemUsersByEmailAsync(address, ct);
+                var matches = ContactBindingDecision.MatchingEnabledSystemUserIds(lookup, address);
+                return (lookup.Status == LookupStatus.Read, matches.Count == 1 ? matches[0] : null);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return (false, null);
+            }
+        }
     }
 
     /// <summary>

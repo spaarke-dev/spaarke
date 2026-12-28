@@ -161,6 +161,25 @@ public sealed class ArmWhatIfDriftDetectorTests
         await act.Should().ThrowAsync<Azure.RequestFailedException>();
     }
 
+    [Fact]
+    public async Task DetectDriftAsync_PreviewsWithTheExistingAppSettings_AndNoValueReachesTheReport()
+    {
+        const string value = "a-setting-value-never-shown";
+        var request = NewRequest() with { ExistingAppSettings = new Dictionary<string, string> { ["Some__Name"] = value } };
+        string? sent = null;
+        var modified = NewDetector(http => RespondTemplateAndManifest(http, () =>
+        {
+            sent = http.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, ArmSdkTestFakes.WhatIfResultBody(
+                ("Modify", "/subscriptions/x/resourceGroups/rg/providers/Microsoft.Web/sites/app")));
+        }));
+
+        var drift = (await modified.DetectDriftAsync(request, CancellationToken.None))
+            .Should().BeOfType<UpgradeDriftDetectionResult.DriftDetected>().Subject;
+        sent.Should().Contain("existingAppSettings").And.Contain(value, "the preview must see what the deploy keeps, or it reports the settings as removed");
+        drift.DriftReport.Should().NotContain(value);
+    }
+
     // ---------- Task 249: the preview uses the same payload as the deploy ----------
 
     [Fact]

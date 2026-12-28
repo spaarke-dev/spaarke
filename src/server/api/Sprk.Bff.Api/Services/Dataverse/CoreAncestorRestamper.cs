@@ -396,6 +396,7 @@ public sealed class CoreAncestorRestamper
         }
 
         var carriable = CoreAncestorResolver.CarriableRootTypes(intermediate);
+        var listedBelow = 0;
 
         foreach (var (childTable, column) in childColumns)
         {
@@ -450,6 +451,7 @@ public sealed class CoreAncestorRestamper
                 foreach (var child in page.Entities)
                 {
                     listed++;
+                    listedBelow++;
                     report.Examined++;
 
                     var decision = CoreAncestorResolver.ClassifyStampSource(childTable, child, parties);
@@ -498,6 +500,9 @@ public sealed class CoreAncestorRestamper
                 query.PageInfo.PagingCookie = page.PagingCookie;
             }
         }
+
+        if (listedBelow == 0 && holdTables is null)
+            report.NothingListedUnder.Add((intermediate, intermediateId));
     }
 
     /// <summary>
@@ -564,6 +569,34 @@ public sealed class CoreAncestorRestamper
     {
         ArgumentNullException.ThrowIfNull(row);
         var entity = (entityLogicalName ?? string.Empty).Trim().ToLowerInvariant();
+
+        // spaarke-ip-module-r1 task 030: a row whose typed lookup names its core directly (a right's family) copies it, with no
+        // read: the core IS the root. Review (adversarial pass 1, F2): only when the row is filed under no intermediate — an
+        // inventor link or ownership row ON A RIGHT takes the right's family, as the restamper, the stamp job and the owner do;
+        // a family it also names must agree (checked below).
+        var copied = CoreAncestorResolver.CoreCopyColumns.TryGetValue(entity, out var copy)
+            && row.GetAttributeValue<EntityReference>(copy.Column) is { } named && named.Id != Guid.Empty
+            ? row.GetAttributeValue<EntityReference>(copy.Column)
+            : null;
+        var filedUnderASource = CoreAncestorResolver.StampSourceColumns.ContainsKey(entity)
+            && CoreAncestorResolver.ClassifyStampSource(entity, row, CoreAncestorResolver.PartyRegardingColumnNames(entity)).Kind
+                == StampSourceKind.Source;
+        if (copied is { } core && !filedUnderASource)
+        {
+            var copyHost = await _coreAncestors.ProbeColumnsAsync(entity, ct).ConfigureAwait(false);
+            var stampColumn = CoreAncestorResolver.StampColumnFor(copy.Core);
+            if (!copyHost.Contains(stampColumn))
+            {
+                // The schema carries the stamp (docs/data-model); a probe that does not list it is a schema gap, refused
+                // permanently rather than created without the family's access.
+                throw new CoreAncestorStampUnderivableException(
+                    $"{entity} has no '{stampColumn}' column to carry its {copy.Core}", true, null);
+            }
+
+            return PlanStamp(row, new HashSet<string>([copy.Core], StringComparer.OrdinalIgnoreCase),
+                [new CoreAncestorStamp(copy.Core, stampColumn, core.Id)], copyHost);
+        }
+
         if (!CoreAncestorResolver.StampSourceColumns.ContainsKey(entity))
         {
             return null;
@@ -589,7 +622,24 @@ public sealed class CoreAncestorRestamper
         if (!root.Succeeded)
         {
             throw new CoreAncestorStampUnderivableException(
-                $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}", root.IsPermanent, root.RefusalKind);
+                $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}", root.IsPermanent, root.RefusalKind,
+                root.Fault);
+        }
+
+        if (CoreAncestorResolver.RootRequiredIntermediates.Contains(decision.Source.Intermediate) && root.Stamps.Count == 0)
+        {
+            // task 030: a row filed under an IP right is never created without the right's family (fail closed, AC 5).
+            throw new CoreAncestorStampUnderivableException(
+                $"its {decision.Source.Intermediate} names no core record to stamp", true, null);
+        }
+
+        if (copied is { } namedCore
+            && root.Stamps.FirstOrDefault(s => string.Equals(s.EntityType, copy.Core, StringComparison.OrdinalIgnoreCase)) is { } stamp
+            && stamp.RecordId != namedCore.Id)
+        {
+            // task 030: the row names one family and sits on a right of another: a derivation error, never stamped (fail closed).
+            throw new CoreAncestorStampUnderivableException(
+                $"it names {copy.Core} {namedCore.Id:D} but its {decision.Source.Intermediate} is in {copy.Core} {stamp.RecordId:D}", true, null);
         }
 
         return PlanStamp(row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), root.Stamps, host);
@@ -940,6 +990,14 @@ public sealed class RestampReport
     /// <summary>Every (entity, id) whose stamp was written.</summary>
     public HashSet<(string Entity, Guid Id)> ChangedRecords { get; } = [];
 
+    /// <summary>Task 166: the records whose child tables were gone through and held no row filed under them. A record is not here
+    /// when nothing was read for it (its write moved no stamp); ask <see cref="FoundNothingUnder"/>, which also needs every read
+    /// to have succeeded.</summary>
+    internal HashSet<(string Entity, Guid Id)> NothingListedUnder { get; } = [];
+
+    /// <summary>Task 166: this re-stamp looked under the record, every read and write succeeded, and it found nothing there.</summary>
+    internal bool FoundNothingUnder(string entity, Guid id) => Complete && NothingListedUnder.Contains((entity, id));
+
     /// <summary>True when every child was seen and every write succeeded.</summary>
     public bool Complete => Failures.Count == 0 && !Truncated;
 
@@ -953,6 +1011,7 @@ public sealed class RestampReport
         Truncated |= other.Truncated;
         Failures.AddRange(other.Failures);
         ChangedRecords.UnionWith(other.ChangedRecords);
+        NothingListedUnder.UnionWith(other.NothingListedUnder);
     }
 }
 
@@ -996,8 +1055,9 @@ internal sealed record ClearedSource(ClearedSourceOutcome Outcome, string? Inter
 /// <remarks>Component justification (CLAUDE.md §11): Existing — the planner threw a bare <see cref="InvalidOperationException"/>;
 /// Extension — this derives from it, so every existing catch (Repair) is unchanged; Cost of doing nothing — the create could not
 /// tell a 400 (the data will not change) from a 503 (try again).</remarks>
-internal sealed class CoreAncestorStampUnderivableException(string message, bool isPermanent, CoreAncestorRefusalKind? refusalKind)
-    : InvalidOperationException(message)
+internal sealed class CoreAncestorStampUnderivableException(
+    string message, bool isPermanent, CoreAncestorRefusalKind? refusalKind, Exception? fault = null)
+    : InvalidOperationException(message, fault)
 {
     /// <summary>True for a data condition a retry does not change.</summary>
     public bool IsPermanent { get; } = isPermanent;

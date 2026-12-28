@@ -194,6 +194,78 @@ public class InvariantContractTypesTests
         row.GetMergedValue("sprk_name").Should().BeNull();
     }
 
+    // ---- What was read of the stored row (slice 4d-1) ----------------------------------------------------------------
+
+    [Fact]
+    public void ReadStored_AColumnTheStoredRowHolds_IsKnown_WhateverWasDeclared()
+    {
+        var stored = new Entity("sprk_matter") { ["sprk_name"] = "old" };
+
+        foreach (var operation in new[]
+                 {
+                     InvariantOperation.Update(stored),
+                     InvariantOperation.Update(stored, StoredColumns.All),
+                     InvariantOperation.Update(stored, StoredColumns.Of("sprk_other")),
+                 })
+        {
+            operation.ReadStored("sprk_name").Should().Be(new StoredValue(StoredValueState.Known, "old"));
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ReadStored_AColumnPresentWithANullOrBlankValue_IsKnownEmpty_EvenUndeclared(string? value)
+    {
+        var stored = new Entity("sprk_matter") { ["sprk_name"] = value };
+
+        InvariantOperation.Update(stored).ReadStored("sprk_name")
+            .Should().Be(new StoredValue(StoredValueState.KnownEmpty, null));
+    }
+
+    [Fact]
+    public void ReadStored_AnAbsentColumn_IsKnownEmptyOnlyWhenDeclaredRead()
+    {
+        var stored = new Entity("sprk_matter") { ["sprk_name"] = "old" };
+        const string column = "sprk_description";
+
+        InvariantOperation.Update(stored).ReadStored(column).State.Should().Be(StoredValueState.Unread, "not declared");
+        InvariantOperation.Update(stored, StoredColumns.Of("sprk_name")).ReadStored(column).State
+            .Should().Be(StoredValueState.Unread, "another column was declared");
+        InvariantOperation.Update(stored, StoredColumns.Of()).ReadStored(column).State.Should().Be(StoredValueState.Unread);
+        InvariantOperation.Update(stored, StoredColumns.All).ReadStored(column).State.Should().Be(StoredValueState.KnownEmpty);
+        InvariantOperation.Update(stored, StoredColumns.Of("sprk_name", " SPRK_Description ")).ReadStored(column).State
+            .Should().Be(StoredValueState.KnownEmpty, "names are trimmed and matched in any case");
+        default(StoredValue).State.Should().Be(StoredValueState.Unread);
+    }
+
+    [Fact]
+    public void ReadStored_OnACreate_EveryColumnIsKnownEmpty() =>
+        InvariantOperation.Create.ReadStored("sprk_name").State.Should().Be(StoredValueState.KnownEmpty);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void StoredColumnsOf_ABlankName_Throws(string? name) =>
+        FluentActions.Invoking(() => StoredColumns.Of("sprk_name", name!)).Should().Throw<ArgumentException>();
+
+    [Fact]
+    public void StoredColumns_IsNotChangedByItsCallersArray_AndRefusesNulls()
+    {
+        var names = new[] { "sprk_name" };
+        var read = StoredColumns.Of(names);
+        names[0] = "sprk_other";
+
+        read.Includes("sprk_name").Should().BeTrue();
+        read.Includes("sprk_other").Should().BeFalse();
+        FluentActions.Invoking(() => StoredColumns.Of(null!)).Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => InvariantOperation.Update(new Entity("sprk_matter"), null!))
+            .Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => InvariantOperation.Update(null!, StoredColumns.All)).Should().Throw<ArgumentNullException>();
+    }
+
     // ---- Check and derivation results (contract §2.2, §2.3) ----------------------------------------------------------
 
     [Fact]

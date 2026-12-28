@@ -81,6 +81,7 @@ public sealed class RunContextContractTests
         ["CustomerOwnerTeams"] = HandlerIds.H7c,   // #2429 (H7c)
         ["SpeContainer"] = HandlerIds.H8,
         ["BffDeploy"] = HandlerIds.H9,
+        ["DocumentPointerSettings"] = HandlerIds.H9b,   // #4203 (H9b)
         ["DataverseAppUserGraphParity"] = HandlerIds.H10,
         ["UserProvisioning"] = HandlerIds.H11,
         ["GuestExternalFlag"] = HandlerIds.H11b,   // P2 B (H11b)

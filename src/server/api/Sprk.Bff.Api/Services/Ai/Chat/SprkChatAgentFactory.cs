@@ -2328,6 +2328,23 @@ public class SprkChatAgentFactory
     }
 
     /// <summary>
+    /// The primary document followed by the non-blank additional documents. Task 055 (#4235): a session
+    /// with pinned documents but no primary document passes an empty primary id; it is left out so it is
+    /// neither looked up (Guid.Parse would throw) nor given a share of the token budget.
+    /// </summary>
+    internal static List<string> CombineDocumentIds(string documentId, IReadOnlyList<string> additionalDocumentIds)
+    {
+        var allDocumentIds = new List<string>();
+        if (!string.IsNullOrWhiteSpace(documentId))
+        {
+            allDocumentIds.Add(documentId);
+        }
+
+        allDocumentIds.AddRange(additionalDocumentIds.Where(id => !string.IsNullOrWhiteSpace(id)));
+        return allDocumentIds;
+    }
+
+    /// <summary>
     /// Enriches the <see cref="ChatContext"/> using multi-document aggregation (R2-012).
     /// Combines the primary document and additional documents into a single list and
     /// delegates to <see cref="DocumentContextService.InjectMultiDocumentContextAsync"/>.
@@ -2342,8 +2359,7 @@ public class SprkChatAgentFactory
         CancellationToken cancellationToken)
     {
         // Combine primary document + additional documents into a single list
-        var allDocumentIds = new List<string> { documentId };
-        allDocumentIds.AddRange(additionalDocumentIds.Where(id => !string.IsNullOrWhiteSpace(id)));
+        var allDocumentIds = CombineDocumentIds(documentId, additionalDocumentIds);
 
         _logger.LogInformation(
             "Multi-document context enrichment: {DocumentCount} documents (primary={PrimaryDocId})",

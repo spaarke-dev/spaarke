@@ -82,11 +82,12 @@ Describe 'the script''s table and solution wiring' {
         $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
         $homes | Should -Match '(?m)^\s+sprk_signal\s+= @\(''SpaarkeMaster'', ''OntologyPlatformSolution''\)'
         # exactly the three ontology tables, the four eBilling tables (ebilling-r1 task 013), the two Procedure tables and the two
-        # policy tables (task 081), the rule set and Procedure assignment (task 090) and the Stored File (task 086) have solution homes; every other child's
+        # policy tables (task 081), the rule set and Procedure assignment (task 090), the Stored File (task 086) and the IP wizard run
+        # and the IP right link (spaarke-ip-module-r1 037b), the IP renewal (063) and the import batch (spaarke-data-onboarding-r1 048) have solution homes; every other child's
         # column stays in SpaarkeCore
         @([regex]::Matches($homes, '(?m)^\s+(sprk_\w+)\s+=') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) |
-            Should -Be @('sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_externalidentifier', 'sprk_invoiceapproval',
-                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
+            Should -Be @('sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_externalidentifier', 'sprk_importbatch', 'sprk_invoiceapproval',
+                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_iprenewal', 'sprk_iprightlink', 'sprk_ipwizardrun', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
                 'sprk_procedureassignment', 'sprk_procedureversion', 'sprk_ruleset', 'sprk_signal', 'sprk_storedfile')
     }
 
@@ -121,6 +122,26 @@ Describe 'the script''s table and solution wiring' {
         $homes | Should -Match "(?m)^\s+sprk_storedfile\s+= @\('SpaarkeMaster'\)"
         # 088 created the column (canonical relationship name); a home means no mode of this script creates it (F3).
         $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_storedfile'"
+    }
+
+    It 'spaarke-ip-module-r1 037b: lists sprk_ipwizardrun in $Tables with SpaarkeMaster as its only home, outside the narrow profile' {
+        $text = Get-Content -Raw $script:ScriptPath
+        $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
+        $text | Should -Match "(?m)^\`$Tables = @\([^)]*'sprk_ipwizardrun'[^)]*\)"
+        $homes | Should -Match "(?m)^\s+sprk_ipwizardrun\s+= @\('SpaarkeMaster'\)"
+        # Set-IpWizardRunSchema.ps1 creates the column with the table (canonical relationship name); a home means no mode of this
+        # script creates it (F3).
+        $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_ipwizardrun'"
+    }
+
+    It 'spaarke-ip-module-r1 037b b3a: lists sprk_iprightlink in $Tables with SpaarkeMaster as its only home, outside the narrow profile' {
+        $text = Get-Content -Raw $script:ScriptPath
+        $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
+        $text | Should -Match "(?m)^\`$Tables = @\([^)]*'sprk_iprightlink'[^)]*\)"
+        $homes | Should -Match "(?m)^\s+sprk_iprightlink\s+= @\('SpaarkeMaster'\)"
+        # Set-IpLinkSchema.ps1 creates the column with the link table (canonical relationship name); a home means no mode of this
+        # script creates it (F3).
+        $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_iprightlink'"
     }
 
     It 'D-136: the narrow profile covers exactly sprk_budgetrevision, sprk_decisionrecord and sprk_signal' {
@@ -171,7 +192,7 @@ Describe 'a simulated run' {
         # the canonical relationship name).
         $global:SimCpMasterOnlyTables = @('sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection',
             'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment',
-            'sprk_storedfile')
+            'sprk_storedfile', 'sprk_importbatch', 'sprk_ipwizardrun', 'sprk_iprightlink', 'sprk_iprenewal')
         # Task 081: the tables a field-permission POST was sent for (the write list records only "POST fieldpermissions"), and no
         # real waiting: Ensure-FieldPermission's retry sleeps are shadowed so a refused grant fails fast instead of after two minutes.
         $global:SimCpPermissionPosts = [System.Collections.Generic.List[string]]::new()
@@ -310,7 +331,12 @@ Describe 'a simulated run' {
             if ($path -match '^EntityDefinitions\(LogicalName=''(\w+)''\)\?\$select=EntitySetName') { return @{ EntitySetName = "$($Matches[1])s" } }
             if ($path -like "solutions?*uniquename eq '*'") {
                 $n = $path -replace ".*uniquename eq '([^']+)'.*", '$1'
-                return @{ value = @(@{ solutionid = (SimCp-Guid "sol-$n"); uniquename = $n }) }
+                # 'customer*': SpaarkeMaster arrived managed and the development solution was never delivered. 'dev-no-ontology' is a
+                # development environment (unmanaged) that should have it.
+                if ($n -eq 'OntologyPlatformSolution' -and $global:SimCpScenario -in 'customer', 'customer-master-gap', 'dev-no-ontology') { return @{ value = @() } }
+                if ($n -eq 'SpaarkeMaster' -and $global:SimCpScenario -eq 'customer-no-master') { return @{ value = @() } }
+                if ($n -eq 'OntologyPlatformSolution' -and $global:SimCpScenario -eq 'customer-no-master') { return @{ value = @() } }
+                return @{ value = @(@{ solutionid = (SimCp-Guid "sol-$n"); uniquename = $n; ismanaged = ($global:SimCpScenario -like 'customer*') }) }
             }
             if ($path -like 'solutioncomponents?*') {
                 $sid = $path -replace '.*_solutionid_value eq ([0-9a-fA-F-]+).*', '$1'
@@ -329,7 +355,7 @@ Describe 'a simulated run' {
                 }
                 elseif ($sid -eq (SimCp-Guid 'sol-SpaarkeMaster')) {
                     # SpaarkeMaster holds the budget revision, decision record and signal tables AND the D-136 narrow profile.
-                    $rows += $budgetRevisionTable
+                    if ($global:SimCpScenario -ne 'customer-master-gap') { $rows += $budgetRevisionTable }
                     $rows += $decisionRecordTable
                     $rows += $signalTable
                     foreach ($t in $global:SimCpMasterOnlyTables) { $rows += @{ objectid = (SimCp-Guid "table-$t"); componenttype = 1; rootcomponentbehavior = 0 } }
@@ -428,6 +454,38 @@ Describe 'a simulated run' {
         SimCp-Reset; $global:SimCpScenario = 'not-in-ontology'
         $run = Invoke-SimulatedVerify
         $run.Text | Should -Match 'MISSING\s+sprk_budgetrevision\.sprk_createdbyperson in OntologyPlatformSolution'
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+    }
+
+    It 'customer: passes without the development solution when SpaarkeMaster is installed managed, and says so once' {
+        SimCp-Reset; $global:SimCpScenario = 'customer'
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Not -Match "FAIL\s+solution 'OntologyPlatformSolution'"
+        @([regex]::Matches($run.Text, "INFO\s+solution 'OntologyPlatformSolution' is not installed")).Count | Should -Be 1
+        $run.Text | Should -Match 'OK\s+sprk_budgetrevision\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'OK\s+sprk_decisionrecord\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'OK\s+sprk_signal\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'VERIFY PASS'
+        $run.ExitCode | Should -Be 0
+    }
+
+    It 'customer: still fails when the managed SpaarkeMaster does not carry a column' {
+        SimCp-Reset; $global:SimCpScenario = 'customer-master-gap'
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match 'MISSING\s+sprk_budgetrevision\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+    }
+
+    It 'still fails without the development solution where SpaarkeMaster is <State>' -ForEach @(
+        @{ State = 'unmanaged (a development environment)'; Scenario = 'dev-no-ontology' }
+        @{ State = 'not installed'; Scenario = 'customer-no-master' }
+    ) {
+        SimCp-Reset; $global:SimCpScenario = $Scenario
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match "FAIL\s+solution 'OntologyPlatformSolution' \(which carries sprk_signal\) not found"
+        $run.Text | Should -Not -Match 'is not expected here'
         $run.Text | Should -Match 'VERIFY FAIL'
         $run.ExitCode | Should -Be 1
     }

@@ -26,16 +26,12 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// (<see cref="IDataverseRecordShareService.GetPrincipalAccessOrThrowAsync"/>): a read that fails stamps nothing, it is never
 /// taken as "no shares". The list must be exactly two distinct, non-empty systemusers, one of them the sender, both enabled
 /// and neither an application user; otherwise no recipient is stamped.</para>
-/// <para><b>Why its own read.</b> The stamp decides a write from the shares, so it needs the strict read; the shared reader
-/// (<see cref="IDirectThreadAccessService.GetParticipantSystemUserIdsAsync"/>) uses the soft one. This read is a deliberate
-/// duplicate of that reader's rule and converges onto it once the shared reader filters by Read and reads strictly.</para>
+/// <para><b>One reader.</b> The shared reader (<see cref="IDirectThreadAccessService.GetParticipantSystemUserIdsAsync"/>) and the
+/// grant of a message call this read, so the stamp and the grant decide from the same rule.</para>
 /// <para><b>The thread's owner decides the pair.</b> Whoever owns the thread and whom it is shared to are what this reads;
 /// a thread whose owner changes its shares before a message is filed yields the pair as it stands at the filing.</para>
-/// <para><b>The sender</b> is the row's <c>sprk_sentby</c>, kept as it is when present. A row without one (an inbound chat
-/// message) takes the systemuser its chat identity maps to through the existing identity map
-/// (<c>systemuser.sprk_communicationuserid</c>, written by <c>AcsIdentityService</c>), and the sender is stamped with the
-/// recipient. When the sender cannot be mapped, nothing is stamped and one Error is logged with
-/// <see cref="RecipientUnmappedEventCode"/> and the message id.</para>
+/// <para><b>The sender</b> is the row's <c>sprk_sentby</c>. A row without one (the send paths always stamp it) has no sender
+/// to pair: nothing is stamped and one Error is logged with <see cref="RecipientUnmappedEventCode"/> and the message id.</para>
 /// <para><b>Never fails the message.</b> Any fault stamps nothing and is logged; the thread lookup is still written.</para>
 /// <para><b>Deploy order.</b> The schema script runs before a BFF built with this stamp deploys; when it has not, the thread
 /// lookup is still written and one Error names the script (<see cref="WriteThreadFilingAsync"/>).</para>
@@ -94,7 +90,6 @@ internal static class DirectMessageRecipient
     private const string SystemUserTable = "systemuser";
     private const string IsDisabledColumn = "isdisabled";
     private const string ApplicationIdColumn = "applicationid";
-    private const string ChatIdentityColumn = "sprk_communicationuserid";
 
     /// <summary>No column to write alongside the thread lookup.</summary>
     internal static readonly IReadOnlyDictionary<string, object> None = new Dictionary<string, object>();
@@ -118,20 +113,18 @@ internal static class DirectMessageRecipient
 
     /// <summary>
     /// <c>true</c> when <paramref name="row"/> is filed under a record: it carries a typed regarding lookup
-    /// (<see cref="RegardingFieldMap.AllRegardingFields"/>) with a non-empty id. A Message row that does not is the only kind
+    /// (<see cref="RegardingFieldMap.FilingRegardingFields"/>) with a non-empty id. A Message row that does not is the only kind
     /// that can be a Direct message — the filing stamp's test below, and the outbound send's pair routing
     /// (<c>CommunicationService.IsOutboundDirectSend</c>, task 054a piece 2b) on the row it prepared.
     /// </summary>
     internal static bool CarriesATypedRegarding(Entity row) =>
-        RegardingFieldMap.AllRegardingFields.Any(f => row.GetAttributeValue<EntityReference>(f) is { } er && er.Id != Guid.Empty);
+        RegardingFieldMap.FilingRegardingFields.Any(f => row.GetAttributeValue<EntityReference>(f) is { } er && er.Id != Guid.Empty);
 
     /// <summary>
     /// The columns the write that files <paramref name="communicationId"/> into the thread of <paramref name="assignment"/>
-    /// carries beside the thread lookup: the recipient, and the sender when the row has none. Empty for anything that is not
+    /// carries beside the thread lookup: the recipient. Empty for anything that is not
     /// a Direct message, and whenever the rule does not hold. Never throws, except on cancellation.
     /// </summary>
-    /// <param name="senderChatIdentity">The provider identity of an inbound message's sender (the ACS raw id); <c>null</c> on
-    /// the send paths, whose row already carries <c>sprk_sentby</c>.</param>
     /// <param name="expected">The routed send's pair (task 054a piece 2b), or <c>null</c>. When given, the participants are
     /// read under the strict-pair rule (the thread's user owner plus its only share, a systemuser with Read), and a recipient is
     /// stamped only when the row's sender is <see cref="ExpectedDirectPair.Sender"/> and the other participant is
@@ -142,7 +135,6 @@ internal static class DirectMessageRecipient
         IDataverseRecordShareService recordShares,
         Guid communicationId,
         ThreadAssignment assignment,
-        string? senderChatIdentity,
         ILogger logger,
         CancellationToken ct,
         ExpectedDirectPair? expected = null)
@@ -153,7 +145,7 @@ internal static class DirectMessageRecipient
         try
         {
             var columns = new List<string> { CommunicationTypeColumn, SenderColumn };
-            columns.AddRange(RegardingFieldMap.AllRegardingFields);
+            columns.AddRange(RegardingFieldMap.FilingRegardingFields);
             var row = await entities.RetrieveAsync(CommunicationTable, communicationId, columns.ToArray(), ct);
             if (row is null
                 || row.GetAttributeValue<OptionSetValue>(CommunicationTypeColumn)?.Value != (int)CommunicationType.Message
@@ -162,8 +154,7 @@ internal static class DirectMessageRecipient
                 return None; // not a Message, or filed under a record: not a Direct message
             }
 
-            var stampedSender = row.GetAttributeValue<EntityReference>(SenderColumn)?.Id is { } s && s != Guid.Empty ? s : (Guid?)null;
-            var sender = stampedSender ?? await MapChatIdentityAsync(entities, senderChatIdentity, ct);
+            var sender = row.GetAttributeValue<EntityReference>(SenderColumn)?.Id is { } s && s != Guid.Empty ? s : (Guid?)null;
             if (sender is not { } senderId)
             {
                 logger.LogError(
@@ -185,8 +176,6 @@ internal static class DirectMessageRecipient
             }
 
             var result = new Dictionary<string, object>();
-            if (stampedSender is null)
-                result[SenderColumn] = new EntityReference(SystemUserTable, senderId);
 
             var participants = expected is null
                 ? await ReadParticipantsAsync(entities, recordShares, assignment.ThreadId, ct)
@@ -288,7 +277,7 @@ internal static class DirectMessageRecipient
     /// a share). Empty when the thread is missing or not typed Direct. A team owner or a team share is never a participant.
     /// The share read is strict: a failed read throws, so the caller stamps nothing.
     /// </summary>
-    private static async Task<IReadOnlyList<Guid>> ReadParticipantsAsync(
+    internal static async Task<IReadOnlyList<Guid>> ReadParticipantsAsync(
         IGenericEntityService entities, IDataverseRecordShareService recordShares, Guid threadId, CancellationToken ct)
     {
         var thread = await entities.RetrieveAsync(ThreadTable, threadId, new[] { ThreadTypeColumn, OwnerColumn }, ct);
@@ -304,17 +293,12 @@ internal static class DirectMessageRecipient
     /// <summary>
     /// The two-party list of a Direct thread row already read (it must carry <c>ownerid</c>): its user owner first, then every
     /// systemuser holding a share on the thread that grants Read. The participant reader of <see cref="ReadParticipantsAsync"/>
-    /// (the stamp on every unrouted filing). The share read is strict: a failed read throws.
+    /// (the stamp on every unrouted filing) and of the message grant. The share read is strict: a failed read throws.
     /// </summary>
-    private static async Task<IReadOnlyList<Guid>> ParticipantsOfAsync(
+    internal static async Task<IReadOnlyList<Guid>> ParticipantsOfAsync(
         IDataverseRecordShareService recordShares, Entity thread, Guid threadId, CancellationToken ct)
     {
-        var participants = new List<Guid>();
-        if (thread.GetAttributeValue<EntityReference>(OwnerColumn) is { } owner
-            && string.Equals(owner.LogicalName, SystemUserTable, StringComparison.OrdinalIgnoreCase))
-        {
-            participants.Add(owner.Id);
-        }
+        var participants = UserOwnerOf(thread) is { } owner ? new List<Guid> { owner } : [];
 
         var shares = await recordShares.GetPrincipalAccessOrThrowAsync(ThreadTable, threadId, ct);
         foreach (var share in shares)
@@ -399,7 +383,7 @@ internal static class DirectMessageRecipient
     }
 
     /// <summary>The thread's owner when it is a systemuser with a non-empty id; otherwise <c>null</c>.</summary>
-    private static Guid? UserOwnerOf(Entity thread) =>
+    internal static Guid? UserOwnerOf(Entity thread) =>
         thread.GetAttributeValue<EntityReference>(OwnerColumn) is { } owner
         && string.Equals(owner.LogicalName, SystemUserTable, StringComparison.OrdinalIgnoreCase)
         && owner.Id != Guid.Empty
@@ -451,21 +435,6 @@ internal static class DirectMessageRecipient
 
         var shares = await recordShares.GetPrincipalAccessOrThrowAsync(ThreadTable, threadId, ct);
         return StrictOtherOf(owner, shares).Other is { } other ? new[] { owner, other } : Array.Empty<Guid>();
-    }
-
-    /// <summary>
-    /// The one systemuser whose chat identity (<c>sprk_communicationuserid</c>) is <paramref name="chatIdentity"/>; <c>null</c>
-    /// for a blank identity, none, or more than one.
-    /// </summary>
-    private static async Task<Guid?> MapChatIdentityAsync(IGenericEntityService entities, string? chatIdentity, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(chatIdentity))
-            return null;
-
-        var query = new QueryExpression(SystemUserTable) { ColumnSet = new ColumnSet(false), TopCount = 2, NoLock = true };
-        query.Criteria.AddCondition(ChatIdentityColumn, ConditionOperator.Equal, chatIdentity.Trim());
-        var rows = (await entities.RetrieveMultipleAsync(query, ct))?.Entities;
-        return rows is { Count: 1 } && rows[0].Id != Guid.Empty ? rows[0].Id : null;
     }
 
     /// <summary>
@@ -527,9 +496,8 @@ internal sealed record DirectPairShape(bool IsStrictPair, Guid? OwnerId, Guid? O
 
     /// <summary>
     /// fm task 054 piece 3a: a strict pair whose thread is the per-user master thread (<c>sprk_isdefaultthread</c>). Read in the same
-    /// thread read; it does not change <see cref="IsStrictPair"/>. The 1:1 pre-send check
-    /// (<see cref="DirectMessageOwnerStep.CheckBeforeSendAsync(Guid?, CancellationToken)"/>) treats such a thread as not 1:1, as the
-    /// Direct owner step and task 198 do.
+    /// thread read; it does not change <see cref="IsStrictPair"/>. The pair's thread reuse and the Messages list treat such a thread
+    /// as not 1:1, as the Direct owner step and task 198 do.
     /// </summary>
     public bool IsDefaultThread { get; init; }
 }

@@ -213,7 +213,7 @@ Compress-Archive -Path "infrastructure\dataverse\ribbon\temp\{SolutionName}_extr
 ### Step 5: Import Solution
 
 ```powershell
-pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl <url> -ZipPath "infrastructure\dataverse\ribbon\temp\{SolutionName}_modified.zip" -SolutionUniqueName {SolutionName}   # publishes the ribbon's entity only; the effective ribbon can lag the publish by up to about 75 s
+pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl <url> -ZipPath "infrastructure\dataverse\ribbon\temp\{SolutionName}_modified.zip" -SolutionUniqueName {SolutionName}   # publishes the ribbon's entity only; the effective ribbon lags the publish by up to about 7.5 hours; see "Ribbon not appearing after import"
 ```
 
 ### Step 6: Clean Up
@@ -374,7 +374,7 @@ Library="$webresource:prefix_ScriptName.js"
 | Icons show as placeholder (jigsaw) | Use SVG web resources with `.svg` extension in `ModernImage` |
 | **Icon not showing at all** | Remove `width`/`height` from SVG; use only `viewBox` |
 | **Icon wrong color in dark mode** | Use `fill="currentColor"` instead of hardcoded colors |
-| Ribbon not appearing after import | Re-run `scripts/Import-SolutionScoped.ps1` (publishes the ribbon's entity only), then wait up to about 75 s; never a tenant-wide publish |
+| Ribbon not appearing after import | Check the import job first. If it succeeded, never import or publish again. Dataverse keeps two copies that lag separately, by hours (measured on dev 2026-12-24): `RetrieveEntityRibbon`, which the deploy scripts' `-Verify` reads, and the copy the app serves, which `scripts/Test-RibbonAppFeed.ps1` reads. To refresh the app's copy, a person opens the app with `&ribbondebug=true`, then Command checker > Regenerate ribbon metadata (about 15 minutes), and then clears the browser's saved data. It is live only when the app-feed check passes and someone has seen the button |
 | XML parsing error | Validate `customizations.xml` structure; check for unclosed tags |
 | Changes not visible in app | Clear browser cache; try Ctrl+F5 hard refresh |
 | **Subgrid button not appearing** | Use `Mscrm.SubGrid.{entity}` location, not `Mscrm.HomepageGrid` |

@@ -80,7 +80,7 @@ flowchart LR
   SPE[("SharePoint Embedded")]
   GR[("Microsoft Graph")]
   AZ[("Azure data planes<br/>OpenAI · Search · Cosmos · Blob · Redis · SB · KV")]
-  ACS[("Azure Communication Services")]
+  ACS[("Azure Communication Services (removed, r4 task 023)")]
   L2["Provisioning control plane (L2)<br/>REST API + Worker"]
 
   U1 & U2 --> S1 & S2 & S3 & S4 & S6
@@ -151,7 +151,7 @@ Per stamp unless stated. Concrete dev ids are in the record §8.
 | **CIAM Graph provisioner** | Entra app in the CIAM tenant | Creates CIAM user accounts (`CiamUserProvisioningService`) | Certificate from Key Vault (`ciam-graph-provisioner-cert`) |
 | **Power BI service principal** | Entra app | Reporting App-Owns-Data embed tokens | Client secret (`PowerBi:ClientSecret`, allow-listed) |
 | **GitHub Actions deploy app** | Entra app | CI/CD deploys | OIDC FICs (`repo:spaarke-dev/spaarke:…`) |
-| **ACS identities** | ACS-native users (not Entra) | One BFF service chat user per process; per-participant users mapped from `systemuser`/`contact.sprk_communicationuserid` | ACS user access tokens minted server-side |
+| **ACS identities (removed, messaging-communication-app-r4 task 023)** | ACS-native users (not Entra) | One BFF service chat user per process; per-participant users mapped from `systemuser`/`contact.sprk_communicationuserid` | ACS user access tokens minted server-side |
 | **Webhook / API-key callers** | Shared-secret callers | Graph change notifications, Event Grid, consent callback, RAG bulk enqueue | HMAC or API key (§4.10) |
 
 ### 2.4 Token claims the BFF relies on
@@ -243,7 +243,7 @@ PCFs read the same four env vars through `getEnvironmentVariable(context.webAPI,
 | `DataverseImpersonation` | `DV/DataverseImpersonation.cs:64-124` | Adds `MSCRMCallerID = systemuserid` to an app-only request; `Guid.Empty` throws; one header per request | — |
 | `CiamGraphClientFactory` | `BFF/Infrastructure/Graph/CiamGraphClientFactory.cs:66-145` | App-only Graph in the CIAM tenant with the provisioner certificate | `Ciam:GraphProvisioner:*` |
 | `ReportingEmbedService` | `BFF/Api/Reporting/ReportingEmbedService.cs:33-191` | Power BI SP token (client secret), embed tokens cached per caller | `PowerBi:*` |
-| ACS identity | `BFF/Services/Communication/Acs/AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` | Creates ACS users through the UAMI; mints chat tokens server-side; never returned to clients | `Communication:Acs:*` |
+| ACS identity (code removed, r4 task 023; paths historical) | `BFF/Services/Communication/Acs/AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` | Creates ACS users through the UAMI; mints chat tokens server-side; never returned to clients | `Communication:Acs:*` |
 | `AgentTokenService` | `BFF/Api/Agent/AgentTokenService.cs` | OBO for the Copilot agent with a Redis cache — **registered, no caller** (dormant) | `AgentToken:*` |
 | Credential guard tests | `CredentialGuardTests.cs:66-169`; `CredentialCensusTests.cs:72-136` | No `.WithClientSecret(` outside an allow-list; confidential-client census | — |
 
@@ -351,7 +351,7 @@ sequenceDiagram
   B->>B: default scheme + OfficeAuthFilter (401 without oid)
 ```
 
-- The add-in client is a **single-tenant** registration in Spaarke's tenant. The tenant, the BFF audience and the BFF URL are **baked at build** (`deploy-office-addins.yml:66-69`).
+- The add-in client is a **single-tenant** registration in Spaarke's tenant. The tenant, the BFF audience and the BFF URL are **baked at build** (`deploy-office-addins.yml:108-111`).
 - The unified manifest carries **no `webApplicationInfo`** (`mergeUnifiedManifest.js:265-269,401-408`). Sign-in is MSAL (NAA or popup), not Office SSO.
 - `AuthService` builds the provider directly, so `getAuthProvider()`, `authenticatedFetch` and `useAuth()` are unavailable in the add-in; it uses `authenticatedJsonFetch` (one 401 retry).
 - The eager first acquire can open a popup without a user gesture on Office on the web; `OfficeNaaStrategy` takes `accounts[0]` with no tenant filter (→ Gap M-3).
@@ -567,7 +567,7 @@ Plus SPE Admin container-type operations (Graph refuses app-only for them). On t
 | Azure SignalR | **Shared access key** | `SignalRDeliveryService.cs:244-258` |
 | Bing Search | Key only | a06 Flow J |
 | Azure OpenAI | Key if `AzureOpenAI:ApiKey` is set (ADR-028 E-2: dev only), else UAMI | `AiModule.cs:124-138` |
-| ACS | UAMI for the identity client; ACS-native chat tokens per participant, minted server-side, never returned to a client | `AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` |
+| ACS (removed, r4 task 023) | UAMI for the identity client; ACS-native chat tokens per participant, minted server-side, never returned to a client | `AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` |
 
 #### 4.9.7 Per-user-type effects
 
@@ -848,7 +848,7 @@ The **solution-shipped defaults** of all four are Spaarke dev values. An environ
 
 | Client | Baked values | Source |
 |---|---|---|
-| Office add-ins | `ADDIN_CLIENT_ID`, `TENANT_ID`, `BFF_API_CLIENT_ID`, `BFF_API_BASE_URL` (webpack refuses a build without them) | `deploy-office-addins.yml:66-69`. One tenant and one BFF per build (→ Gap H-6) |
+| Office add-ins | `ADDIN_CLIENT_ID`, `TENANT_ID`, `BFF_API_CLIENT_ID`, `BFF_API_BASE_URL` (webpack refuses a build without them) | `deploy-office-addins.yml:108-111`. One tenant and one BFF per build (→ Gap H-6) |
 | External SPA / Teams | `VITE_MSAL_AUTHORITY`, `VITE_MSAL_CLIENT_ID`, `VITE_MSAL_BFF_SCOPE`, `VITE_BFF_API_URL`, `VITE_TEAMS_MSAL_CLIENT_ID`, `VITE_TEAMS_MSAL_BFF_SCOPE`; Teams manifest `webApplicationInfo` | `deploy-external-spa.yml:44-52`; `appPackage/manifest.json:41-44` |
 | Copilot agent | Server URL and OAuth tenant in the OpenAPI plugin | `spaarke-bff-openapi.yaml` |
 

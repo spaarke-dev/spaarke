@@ -528,7 +528,7 @@ task-execute loads task 010-deploy-pcf.poml
     ↓
     EXPLICIT CALL: dataverse-deploy
       ├─→ Detect PCF control type
-      ├─→ Run: pcf-deploy (solution-ZIP import — never pac pcf push for a release)
+      ├─→ Run: pcf-deploy (the only PCF deploy procedure; never pac pcf push)
       ├─→ Verify deployment
       └─→ Return: Success/Failure
   ↓
@@ -842,7 +842,7 @@ START: I'm about to write code
       │
       └─ Explicitly invoke domain skill
           ├─ /azure-deploy (Azure infrastructure, BFF API)
-          ├─ /dataverse-deploy (Dataverse, PCF, solutions)
+          ├─ /dataverse-deploy (Dataverse solutions, web resources; PCF is /pcf-deploy)
           └─ /ribbon-edit (ribbon customizations)
 ```
 

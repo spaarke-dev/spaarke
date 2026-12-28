@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="041" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Extract RecordUpdateService (FR-13)</title>
+    <phase>2 Update</phase>
+    <gate>startable when 040 is merged (frozen-bytes tests green on current code)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Refactor of the Console chat's update handler into a new service (tags bff-api, refactoring, tenant-isolation; "create service"; modifies .cs)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting extraction of a 1,000-line caller-path handler (ADR-002 one-owner, ADR-028 OBO) whose behaviour must stay byte-identical; new concurrency mode; tenant-isolation sensitive</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Only task in wave 2 touching Services/Ai/Handlers/DataverseUpdateRecordHandler.cs, Services/Records/RecordUpdateService.cs and Infrastructure/DI/AnalysisServicesModule.cs; 012/020/021/022 touch none of them</parallel-reason>
+    <deps>040</deps>
+    <tags>bff-api, refactoring, dataverse, tenant-isolation</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extract the record-update rules from DataverseUpdateRecordHandler into a new BFF service Services/Records/RecordUpdateService.cs — the column checks (ValidateChat), the read-needing pre-confirm refusal (ValidateChatBeforeConfirmAsync), the execute-time checks and the OBO PATCH — so the Console chat handler becomes a thin caller and the Copilot update tools (042, 043) call the same service. Add a concurrency mode: chat keeps If-Match: *, Copilot uses IDataverseUserClient.PatchAsync(path, body, expectedVersion, ct) and maps 412 to record.changed. Task 040's frozen-bytes tests must pass unchanged.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke Dataverse write path, OBO (IDataverseUserClient) and behaviour-preserving refactoring.</role>
+  <goal>RecordUpdateService is the one owner of record-update rules; DataverseUpdateRecordHandler delegates to it with byte-identical observable behaviour (040's tests unchanged and green); a versioned mode exists whose 412 yields a record.changed outcome and writes nothing; no copied check remains in the handler.</goal>
+
+  <context>
+    <background>Spec FR-13 (a–c), ADR Tensions rows "mcp-r1/r2 spec rule" (path A, owner D-003) and "ADR-002" (path C). Handler (src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs, ~1,000 lines): ValidateChat :195, ValidateChatBeforeConfirmAsync :232, refusals :341-348, re-ask after dialog :383, versioned application write :445, PATCH If-Match * :514; it also refiles (RefileIfFiledAsync :633, FileProjectAsync :659), checks inquiry to-do close (:272), invoice-family locks (:870), triggers filed-communication signals (:781). Versioned PATCH: Infrastructure/Dataverse/IDataverseUserClient.cs:128 (If-Match W/"v"; 412 on conflict; default member throws NotSupportedException). Column rules owner: Services/RecordCreation/RecordTableRules.cs. Task 040 pinned the handler's behaviour (location recorded in 040's notes: tests/integration/regression/** or beside tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseUpdateRecordHandlerTests.cs).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs (delegates to the service)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/AnalysisServicesModule.cs (register RecordUpdateService beside the chat handler's dependencies)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Records/RecordUpdateServiceTests.cs (versioned mode, 412 → record.changed, chat mode unchanged)</file>
+      <file role="new">tests/Spaarke.ArchTests/RecordUpdateRulesSingleOwnerGuardTests.cs (only if a mechanical guard is feasible; otherwise a review note — see constraints)</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseUpdateRecordHandlerTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/IDataverseUserClient.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ActionSeamUpdateRecordCallerGuardTests.cs (source-scan guard shape; also a naming hazard, see constraints)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Frozen-bytes characterization tests of the handler</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Behaviour unchanged (spec MUST NOT, FR-13a): every test 040 added and every existing test in DataverseUpdateRecordHandlerTests.cs passes with zero edits. If one needs an edit, STOP and escalate — that is a behaviour change, not a refactor.</constraint>
+    <constraint source="ADR-002">RecordUpdateService owns every update rule the handler applies today (column checks, read-needing refusals, execute-time checks, the PATCH and its error mapping); after this task the handler contains no copy of them — it builds the request, calls the service and maps the outcome to its ToolResult. Column-level rules stay owned by RecordTableRules (the service calls it; it does not re-encode them). Behaviours that are chat-specific (refile, inquiry to-do close, invoice lock messaging, signal trigger) either move into the service if they are update invariants, or stay in the handler if they are chat orchestration; the split is listed in the PR with one line per behaviour.</constraint>
+    <constraint source="project">Concurrency mode is an explicit parameter of the service's write (for example an enum ChatUnconditional / CopilotVersioned with the expected version): ChatUnconditional calls PatchAsync(path, body, ct) (If-Match: *, unchanged); CopilotVersioned calls PatchAsync(path, body, expectedVersion, ct) and maps HTTP 412 to a distinct outcome with reason code record.changed and writes nothing else (no refile, no signal). No mode defaults silently to unconditional for a Copilot caller.</constraint>
+    <constraint source="project">Naming hazard: do NOT name any RecordUpdateService member UpdateRecordAsync — tests/Spaarke.ArchTests/ActionSeamUpdateRecordCallerGuardTests.cs flags every .UpdateRecordAsync member access in src/server/** as an IActionSeam call. Use names such as ValidateAsync / ApplyAsync.</constraint>
+    <constraint source="ADR-028">The service runs only as the caller: it takes the caller's IDataverseUserClient (OBO) and never falls back to an app-only client; no user token is stored, logged or passed beyond the request.</constraint>
+    <constraint source="ADR-010">One concrete registration (no new interface unless a test seam is needed at a module boundary) in AnalysisServicesModule.cs beside the handler's dependencies, with the same lifetime as the IDataverseUserClient it holds (scoped).</constraint>
+    <constraint source="ADR-015">Service logs carry only table logical name, outcome/reason code, latency and correlation id; never field values (NFR-05).</constraint>
+    <constraint source="project">FR-13b "no copied checks": add an ArchTest source-scan guard if one can be made precise (for example: the refusal reason-code literals and the If-Match/PatchAsync calls for updates appear only in RecordUpdateService.cs), with must-fire and must-not-fire controls; if no precise guard is feasible, record a review note in the PR and the task notes saying so and why (root CLAUDE.md §16 enforcement ladder).</constraint>
+    <constraint source="project">ADR tension path A (owner D-003, "each MCP tool wraps its REST route's service"): cite it in the PR description; code review approves explicitly. uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link).</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (source: spec.md 'Placement &amp; New Components'); the PR records the publish-size delta against a fresh master build (+5 MB or more needs explicit justification; 55 MB total triggers an architecture review; 60 MB is a hard stop) and no new HIGH CVE (dotnet list package --vulnerable --include-transitive).</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path or in tests/unit/Sprk.Bff.Api.Tests/Services/Records/ (beside the area's tests), mocks only at module boundaries (IDataverseUserClient), and uses no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress. Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="One server-side owner per invariant" location="docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md">CAPABILITY-INDEX row 4: rules live in one service the callers share</pattern>
+      <pattern name="Versioned caller PATCH" location="src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/IDataverseUserClient.cs">PatchAsync(path, body, expectedVersion, ct) at :128</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; run 040's tests and DataverseUpdateRecordHandlerTests and record the green baseline; map every check in the handler to "service" or "chat orchestration" (list goes in the PR).</step>
+    <step order="2">Create RecordUpdateService with the moved checks and the PATCH, with the concurrency-mode parameter; register it in AnalysisServicesModule.cs.</step>
+    <step order="3">Make DataverseUpdateRecordHandler delegate; run the baseline tests unchanged.</step>
+    <step order="4">Write RecordUpdateServiceTests (versioned mode sends the expected version; 412 → record.changed and nothing else written; chat mode sends If-Match: *; refusals equal the handler's).</step>
+    <step order="5">Add the single-owner ArchTest guard with controls, or record why not; run ArchTests and the full BFF unit suite; measure publish-size delta and CVE check.</step>
+    <step order="6">Send the PR to uac-r2 for caller-path review; cite path A.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any frozen-bytes or existing handler test needs an edit to pass, STOP and escalate (behaviour change).</trigger>
+    <trigger>If a check cannot be moved without changing the handler's ToolResult text or reason codes, STOP and escalate with the specific check.</trigger>
+    <trigger>If the versioned PATCH path needs a read the handler does not do today (for example a second read to get the version), STOP and escalate: 042 is supposed to supply the version read as the caller.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>DataverseUpdateRecordHandler.cs (ValidateChat :195, ValidateChatBeforeConfirmAsync :232, PATCH :514) and IDataverseUserClient.PatchAsync(expectedVersion) :128; CAPABILITY-INDEX row 4 (write path, one server-side owner); notes/reuse-scan.md row 2 (verdict: extract RecordUpdateService from the handler; use the existing versioned PATCH).</existing>
+    <extension>No — the handler is an AI chat IToolHandler bound to ChatInvocationContext/AnalysisTool, so MCP tools cannot call it; the rules are moved out (extraction, not new logic) so both callers share one owner.</extension>
+    <cost-of-doing-nothing>042/043 would have to copy the handler's update checks into MCP tools, a second owner of the same invariant that the spec forbids (ADR-002 breach), and Copilot saves could not detect a concurrent change (FR-12a record.changed fails) because the handler always sends If-Match: *.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test (unit, ArchTests, regression)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/AnalysisServicesModule.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Records/RecordUpdateServiceTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">All of 040's frozen-bytes tests and DataverseUpdateRecordHandlerTests pass with zero edits to those files.</criterion>
+    <criterion testable="true">Chat mode: the PATCH sent carries If-Match: * with path and body byte-identical to before (proved by 040's tests).</criterion>
+    <criterion testable="true">Copilot versioned mode: the PATCH calls PatchAsync with the supplied expectedVersion (If-Match W/"v").</criterion>
+    <criterion testable="true">Negative: a 412 from Dataverse in versioned mode returns the record.changed outcome; no refile, signal or second write happens.</criterion>
+    <criterion testable="true">Negative: a writer-only, server-owned or fixed-after-create column is refused by the service with the same reason code and message the handler returns today; a missing caller client is refused, never served app-only.</criterion>
+    <criterion testable="true">The handler file contains no update-rule check or PATCH call of its own (single-owner ArchTest passes with must-fire/must-not-fire controls, or the PR carries the review note).</criterion>
+    <criterion testable="true">No member named UpdateRecordAsync is added; ActionSeamUpdateRecordCallerGuardTests and all ArchTests pass.</criterion>
+    <criterion testable="true">Publish-size delta recorded; no new HIGH CVE; PR cites ADR tension path A and records uac-r2's review.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Task 040 found no test that pins If-Match: * on the real DataverseUserClient.PatchAsync(path, body, ct); add one so the header survives the extraction (notes/task-040-notes.md). Spec FR-13, FR-12a, ADR Tensions. Two adversarial-verifier passes (tenant-isolation tag). The handler's :445 path already does a versioned application write for one case; reuse its mapping rather than adding a second 412 mapper.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

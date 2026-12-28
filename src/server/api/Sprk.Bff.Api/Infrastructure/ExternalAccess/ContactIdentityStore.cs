@@ -17,6 +17,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Azure.Core;
+using Spaarke.Dataverse;
 
 namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 

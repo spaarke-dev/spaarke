@@ -4,7 +4,7 @@
     <title>Right and family timeline with provenance panel</title>
     <phase>1 Official-rule spine</phase>
     <gate>host placement with IP 041</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New user-facing widget and shared component on a Console hot path; production code, so FULL.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -126,7 +126,10 @@
     <criterion testable="true">The build and tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Brief section 601. Shares src/index.ts of Spaarke.UI.Components with task 602 (one export line each); whichever lands second rebases.</notes>
+  <notes>Brief section 601. Shares src/index.ts of Spaarke.UI.Components with task 602 (one export line each); whichever lands second rebases.
+
+Completed 2026-12-21. Hosting agreed with spaarke-ip-module-r1: Console widget `docket-timeline` only (mount data { rightId } or { familyId }), no IP file changed; where IP opens it from is an IP follow-up. DocketTimelineWidget (+View, +Model) in Spaarke.AI.Widgets, one registration; RuleProvenancePanel (InlineDrawer side panel) and rulesReadService in Spaarke.UI.Components, one line in components/index.ts. Deviations, known limits and the review record: notes/task-601-timeline.md. Adversarial review (Opus, one pass): 2 F4 (FR-12 draft label on rows, FR-37 created-when), 2 minor F1 (unknown origin wording, panel landmark role), 1 F2 (test), all fixed; scoped re-check of the fix diff. No out-of-scope defect filed.
+rework: fix-round-1 task 601</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

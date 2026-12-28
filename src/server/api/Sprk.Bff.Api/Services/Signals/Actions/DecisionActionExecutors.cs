@@ -10,8 +10,8 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
-using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 
@@ -63,8 +63,28 @@ public enum DecisionSendFailure
     Unknown,
 }
 
+/// <summary>Whose identity wrote a record (#4478): a commit answer names a record to a narrowed caller (<see cref="NarrowedCaller"/>) only
+/// when that caller's own token wrote it (<see cref="DecisionCommitAnswer"/>). The numbers are stored with a commit's outcome; never reuse one.</summary>
+public enum DecisionRefWriter
+{
+    /// <summary>Not stated: withheld from a narrowed caller, as <see cref="Application"/> is. The default, so a new executor starts here.</summary>
+    Unknown = 0,
+
+    /// <summary>The signed-in caller's own token (<c>IDataverseUserClient</c>).</summary>
+    Caller = 1,
+
+    /// <summary>The BFF's application identity, whatever was checked as the caller first.</summary>
+    Application = 2,
+}
+
 /// <summary>A record an executor wrote.</summary>
-public sealed record DecisionRecordRef(string Entity, Guid Id);
+public sealed record DecisionRecordRef(string Entity, Guid Id)
+{
+    /// <summary>Who wrote it, stated where the ref is created and never derived from <see cref="Entity"/>. Not serialized: the commit's
+    /// stored outcome carries it on <see cref="DecisionCommitRef.Writer"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DecisionRefWriter Writer { get; init; }
+}
 
 /// <summary>The core record a Signal groups under, which Next steps are filed under.</summary>
 /// <param name="Entity">Its logical name; one of <c>CoreAncestorResolver.CoreRecordEntities</c>.</param>
@@ -399,7 +419,15 @@ public abstract class DecisionExecutorBase : IDecisionActionExecutor
 
     /// <summary>What a write that did not finish cleanly may have changed: the item acted on. A create names nothing (no id yet).</summary>
     protected virtual IReadOnlyList<DecisionRecordRef> PossiblyWritten(DecisionActionRequest request) =>
-        request.Subject is { } subject ? [subject] : [];
+        request.Subject is null ? [] : [WrittenSubject(request)];
+
+    /// <summary>Whose identity <see cref="WriteAsync"/> writes <paramref name="subject"/> with (#4478). An executor that writes its subject
+    /// overrides this with the client it uses; one that does not is <see cref="DecisionRefWriter.Unknown"/>.</summary>
+    protected virtual DecisionRefWriter SubjectWriter(DecisionRecordRef subject) => DecisionRefWriter.Unknown;
+
+    /// <summary>The request's subject as a record this executor writes, with its writer stated.</summary>
+    protected DecisionRecordRef WrittenSubject(DecisionActionRequest request) =>
+        request.Subject! with { Writer = SubjectWriter(request.Subject!) };
 
     public async Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct)
     {
@@ -532,8 +560,9 @@ public sealed class ReviseBudgetExecutor : IDecisionActionExecutor
         // named (the SDK honours a supplied primary id).
         var revisionId = Guid.NewGuid();
         revision.Id = revisionId;
-        var revisionRef = new DecisionRecordRef(RevisionEntity, revisionId);
-        var budgetRef = new DecisionRecordRef(BudgetEntity, plan.BudgetId);
+        // The writer creates the revision; the signed-in user writes the amount (D-55).
+        var revisionRef = new DecisionRecordRef(RevisionEntity, revisionId) { Writer = DecisionRefWriter.Application };
+        var budgetRef = new DecisionRecordRef(BudgetEntity, plan.BudgetId) { Writer = DecisionRefWriter.Caller };
         try
         {
             await _writer.CreateAsync(revision, ct).ConfigureAwait(false);
@@ -862,11 +891,14 @@ public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
 
     protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        var subject = request.Subject!;
+        var subject = WrittenSubject(request);
         var result = await TransitionAsync(_approvals, request, subject.Id, ct).ConfigureAwait(false);
         // The subject is the step's landed write: the commit route's follow-ups key complete-triage's re-evaluation on it (task 016 review).
         return result.IsDone ? DecisionActionOutcome.Done(Code, subject) : Map(result, subject);
     }
+
+    // IntakeRunStore writes the request with the application identity, for every one of these actions.
+    protected override DecisionRefWriter SubjectWriter(DecisionRecordRef subject) => DecisionRefWriter.Application;
 
     private DecisionActionOutcome Map(IntakeApprovalResult result, DecisionRecordRef subject) => result.Outcome switch
     {
@@ -1009,9 +1041,17 @@ public sealed class MarkCompleteExecutor : DoLaneExecutor
     public override Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct) =>
         CheckSubjectAsync(request, "completed", gateOpenEvents: true, ct);
 
+    // The events complete core writes the event with the application identity; a To Do is the caller's own PATCH.
+    protected override DecisionRefWriter SubjectWriter(DecisionRecordRef subject) => subject.Entity switch
+    {
+        "sprk_event" => DecisionRefWriter.Application,
+        "sprk_todo" => DecisionRefWriter.Caller,
+        _ => DecisionRefWriter.Unknown,
+    };
+
     protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        var subject = request.Subject!;
+        var subject = WrittenSubject(request);
         if (subject.Entity == "sprk_event")
             return DecisionExec.FromReply(Code, await Cores.CompleteEventAsync(request.Http, subject.Id, ct).ConfigureAwait(false), subject);
 
@@ -1038,6 +1078,9 @@ public sealed class RescheduleExecutor : DoLaneExecutor
 
     public override string Code => "reschedule";
 
+    // An event (EventDueAssigneeWrite) and a To Do (the child-records update core) are both the caller's own PATCH.
+    protected override DecisionRefWriter SubjectWriter(DecisionRecordRef subject) => DecisionRefWriter.Caller;
+
     public override async Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
     {
         if (!DecisionExec.TryDate(request.Param("dueDate"), out _))
@@ -1048,7 +1091,7 @@ public sealed class RescheduleExecutor : DoLaneExecutor
     protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
         DecisionExec.TryDate(request.Param("dueDate"), out var due);
-        var subject = request.Subject!;
+        var subject = WrittenSubject(request);
         if (subject.Entity == "sprk_event")
             return DecisionExec.FromEventWrite(Code,
                 await Cores.WriteEventDueAssigneeAsync(request.Http, subject.Id, new UpdateEventDueAssigneeRequest(due, null), ct).ConfigureAwait(false),
@@ -1073,6 +1116,9 @@ public sealed class ReassignExecutor : DoLaneExecutor
 
     public override string Code => "reassign";
 
+    // An event (EventDueAssigneeWrite) and a To Do (the child-records update core) are both the caller's own PATCH.
+    protected override DecisionRefWriter SubjectWriter(DecisionRecordRef subject) => DecisionRefWriter.Caller;
+
     public override async Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
     {
         if (!DecisionExec.TryGuid(request.Param("assignee"), out var contactId))
@@ -1087,7 +1133,7 @@ public sealed class ReassignExecutor : DoLaneExecutor
     protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
         DecisionExec.TryGuid(request.Param("assignee"), out var contactId);
-        var subject = request.Subject!;
+        var subject = WrittenSubject(request);
         if (subject.Entity == "sprk_event")
             return DecisionExec.FromEventWrite(Code,
                 await Cores.WriteEventDueAssigneeAsync(request.Http, subject.Id, new UpdateEventDueAssigneeRequest(null, contactId), ct).ConfigureAwait(false),
@@ -1111,6 +1157,9 @@ public sealed class ExtendResponseDateExecutor : DoLaneExecutor
 
     public override string Code => "extend-response-date";
 
+    // Dataverse is the caller-identity client.
+    protected override DecisionRefWriter SubjectWriter(DecisionRecordRef subject) => DecisionRefWriter.Caller;
+
     public override async Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
     {
         if (!DecisionExec.TryDate(request.Param("responseDate"), out _))
@@ -1121,7 +1170,7 @@ public sealed class ExtendResponseDateExecutor : DoLaneExecutor
     protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
         DecisionExec.TryDate(request.Param("responseDate"), out var date);
-        var subject = request.Subject!;
+        var subject = WrittenSubject(request);
         var patch = await Dataverse.PatchAsync(
             $"{DecisionExec.WorkAssignmentSet}({subject.Id:D})",
             JsonSerializer.Serialize(new Dictionary<string, object?> { ["sprk_responseduedate"] = DecisionExec.IsoDate(date) }),
@@ -1151,6 +1200,9 @@ public sealed class RecordTheResponseExecutor : DoLaneExecutor
 
     public override string Code => "record-the-response";
 
+    // Dataverse is the caller-identity client.
+    protected override DecisionRefWriter SubjectWriter(DecisionRecordRef subject) => DecisionRefWriter.Caller;
+
     public override async Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
     {
         if (request.Param("response") is not { } response || !OutcomeValues.ContainsKey(response))
@@ -1161,7 +1213,7 @@ public sealed class RecordTheResponseExecutor : DoLaneExecutor
     protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
         var outcome = OutcomeValues[request.Param("response")!];
-        var subject = request.Subject!;
+        var subject = WrittenSubject(request);
         DateOnly today;
         try
         {
@@ -1241,8 +1293,9 @@ public abstract class MessageExecutorBase : IDecisionActionExecutor
             if (!reply.IsSuccess)
                 return DecisionExec.FromReply(Code, reply);
 
+            // The communication core writes its row with the application identity.
             return communicationId is { } sent
-                ? DecisionActionOutcome.Done(Code, new DecisionRecordRef("sprk_communication", sent))
+                ? DecisionActionOutcome.Done(Code, new DecisionRecordRef("sprk_communication", sent) { Writer = DecisionRefWriter.Application })
                 : DecisionActionOutcome.Done(Code);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -1546,8 +1599,9 @@ public abstract class ChildCreateExecutorBase : DecisionExecutorBase
         if (!reply.IsSuccess)
             return DecisionExec.FromReply(Code, reply);
 
+        // The create core checks as the caller and creates with the application identity.
         return reply.CreatedId is { } created
-            ? DecisionActionOutcome.Done(Code, new DecisionRecordRef(Table, created))
+            ? DecisionActionOutcome.Done(Code, new DecisionRecordRef(Table, created) { Writer = DecisionRefWriter.Application })
             : DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed, "The record was created but its id was not returned.");
     }
 }
@@ -1889,8 +1943,8 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
         {
             case BudgetInquiryOutcome.Sent:
                 var written = new List<DecisionRecordRef>();
-                if (result.ServiceRequestId is { } request) written.Add(new DecisionRecordRef(BudgetInquiryExecutor.Table, request));
-                if (result.CommunicationId is { } communication) written.Add(new DecisionRecordRef("sprk_communication", communication));
+                if (result.ServiceRequestId is { } request) written.Add(InquiryRequest(request));
+                if (result.CommunicationId is { } communication) written.Add(new DecisionRecordRef("sprk_communication", communication) { Writer = DecisionRefWriter.Application });
                 // D-216: a sent inquiry whose .eml was not archived is still Done (the email is out), with a commit warning.
                 var done = DecisionActionOutcome.Done(code, [.. written]);
                 // DI-195 (#3617): every warning that applies, in this order; the first stays the step's Warning (so a step with only the
@@ -1911,14 +1965,14 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
             case BudgetInquiryOutcome.SendFailed:
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
                     Fixed("The service request was created but the email was not sent.", DecisionActionReasons.WriteFailed),
-                    written: result.ServiceRequestId is { } created ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, created)] : null)
+                    written: result.ServiceRequestId is { } created ? [InquiryRequest(created)] : null)
                     with
                 { SendFailure = DecisionSendFailure.NotSent };
             case BudgetInquiryOutcome.SendOutcomeUnknown:
                 // D-223: the email MAY have gone out. The person chooses (send again, or record without sending); never automatic.
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
                     Fixed("The service request was created; the email may have been sent.", DecisionActionReasons.WriteFailed),
-                    written: result.ServiceRequestId is { } maybe ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, maybe)] : null)
+                    written: result.ServiceRequestId is { } maybe ? [InquiryRequest(maybe)] : null)
                     with
                 { SendFailure = DecisionSendFailure.Unknown };
             case BudgetInquiryOutcome.CreateFailed:
@@ -1932,9 +1986,12 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                 // (a retry could create a second row).
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
                     Fixed("The service request may have been created; check before trying again. Nothing was sent.", DecisionActionReasons.WriteFailed),
-                    possiblyWritten: result.ServiceRequestId is { } unknown ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, unknown)] : null);
+                    possiblyWritten: result.ServiceRequestId is { } unknown ? [InquiryRequest(unknown)] : null);
         }
 
         static string Fixed(string message, string reasonCode) => $"{message} ({reasonCode})";
+
+        // The one server create (RecordCreationService) creates the service request with the application identity.
+        static DecisionRecordRef InquiryRequest(Guid id) => new(BudgetInquiryExecutor.Table, id) { Writer = DecisionRefWriter.Application };
     }
 }

@@ -295,6 +295,70 @@ public partial class SignalReevaluationJobTests
         h.Org.Rows[id].GetAttributeValue<string>("sprk_evidencerefs").Should().Be("[]");
     }
 
+    // ── GitHub #4156: a fill that loses a version race reads the Signal again and tries again ───────────────────────────────────────
+
+    private static bool IsEvidenceFill(Entity target) => target.Attributes.Contains("sprk_evidencerefs");
+
+    [Fact]
+    public async Task IntakeApprovalTrigger_FillThatLosesOneVersionRace_ReadsAgainAndFillsTheOpenSignal_4156()
+    {
+        var h = IntakeAwaitingApprovalHarness();
+        var id = await RaisedByTheNightlyPassAsync(h);
+        var touched = 0;
+        // Another writer changes the open Signal (its version moves, it stays open with empty evidence) once, between the read and the fill.
+        h.Org.TouchBeforeConditionalUpdateFor = target => IsEvidenceFill(target) && touched++ == 0;
+
+        var outcome = await TriggerHandler(h).ProcessAsync(await QueuedIntakeTriggerAsync(OutputLines()), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        touched.Should().Be(2, "the first fill lost the race and the second, on the version read again, was tried");
+        var fill = EvidenceFills(h).Should().ContainSingle("the retry landed, conditionally").Subject;
+        fill.Id.Should().Be(id);
+        JsonDocument.Parse(fill.Evidence).RootElement.EnumerateArray().Select(l => l.GetProperty("ref").GetString())
+            .Should().Equal($"sprk_document:{IntakeOutputDocumentId:D}");
+        h.Org.Updates.Should().BeEmpty("never written unconditionally");
+    }
+
+    [Fact]
+    public async Task IntakeApprovalTrigger_FillThatKeepsLosingTheRace_StopsAfterTheLastAttempt_AndNothingEscapes_4156()
+    {
+        var h = IntakeAwaitingApprovalHarness();
+        var id = await RaisedByTheNightlyPassAsync(h);
+        var tries = 0;
+        h.Org.TouchBeforeConditionalUpdateFor = target => IsEvidenceFill(target) && ++tries > 0;
+
+        var outcome = await TriggerHandler(h).ProcessAsync(await QueuedIntakeTriggerAsync(OutputLines()), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed, "a race still lost is left for the next trigger, never a failure");
+        tries.Should().Be(SignalReevaluationJob.EvidenceFillAttempts, "bounded: no more attempts than the limit");
+        h.Org.ConditionalUpdates.Should().BeEmpty();
+        h.Org.Updates.Should().BeEmpty("never retried unconditionally");
+        h.Org.Rows[id].GetAttributeValue<string>("sprk_evidencerefs").Should().Be("[]");
+    }
+
+    [Fact]
+    public async Task IntakeApprovalTrigger_FillRace_LostToAWriterThatStoredEvidence_NeverOverwritesIt_4156()
+    {
+        var h = IntakeAwaitingApprovalHarness();
+        var id = await RaisedByTheNightlyPassAsync(h);
+        const string stored = """[{"kind":"document","ref":"sprk_document:00000000-0000-4000-8000-0000000000bb","tier":"Fact","text":"Filled meanwhile"}]""";
+        var tries = 0;
+        h.Org.TouchBeforeConditionalUpdateFor = target =>
+        {
+            if (!IsEvidenceFill(target)) return false;
+            tries++;
+            h.Org.Rows[id]["sprk_evidencerefs"] = stored; // the other writer stores evidence as it moves the version
+            return true;
+        };
+
+        var outcome = await TriggerHandler(h).ProcessAsync(await QueuedIntakeTriggerAsync(OutputLines()), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        tries.Should().Be(1, "the re-read sees stored evidence, so no second fill is tried");
+        h.Org.ConditionalUpdates.Should().BeEmpty();
+        h.Org.Rows[id].GetAttributeValue<string>("sprk_evidencerefs").Should().Be(stored);
+    }
+
     [Fact]
     public async Task IntakeApprovalTrigger_AFailedEvidenceFill_NeverFailsOrRetriesTheTrigger_AndLeavesTheSignalAsItWas_2026_12_11()
     {

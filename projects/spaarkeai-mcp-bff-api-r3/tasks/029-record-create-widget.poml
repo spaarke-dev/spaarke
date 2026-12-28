@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="029" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Record-create widget hosting the Create wizards (FR-04)</title>
+    <phase>1 Create</phase>
+    <gate>startable when 024, 025 and 027 are merged</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New widget (.tsx) with MCP adapters for three seams, a new BFF widget resource, csproj/MCP registration and CI edits; depends on 3 tasks</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>FULL rigor and depends on 3+ tasks; novel adapter design mapping the wizards' IDataService, IUploadService and authenticatedFetch onto MCP tools without changing wizard behaviour; bundle-size risk on a large shared component</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Owns src/client/widgets/spaarke-record-create/**, RecordCreateWidgetResource.cs and this wave's only edits to Sprk.Bff.Api.csproj, McpModule.cs, McpEndpoints.cs, Deploy-BffApi.ps1 and the two workflows; 026 (CommitRecordCreateTool, .Mcp.RecordsCreate.cs) and 043 (SaveRecordChangesTool, .Mcp.RecordsUpdate.cs) touch none of them</parallel-reason>
+    <deps>024, 025, 026, 027, 028, 030</deps>
+    <tags>frontend, react, typescript, fluent-ui, ci-cd</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the MCP App widget src/client/widgets/spaarke-record-create/ that hosts the Console's own CreateMatterWizard / CreateProjectWizard from @spaarke/ui-components behind MCP adapters (IDataService over spaarke_search_record_lookup, IUploadService showing the already-staged files, an authenticatedFetch shim over createMcpFetch that maps the pre-fill read to spaarke_get_record_draft and Create to spaarke_commit_record_create), seeds initialFormValues from the draft's hints, passes hideNextSteps=true, and shows staged pre-fill progress by polling the draft about once a second. Add RecordCreateWidgetResource (ui://spaarke/record-create.html), embed it and add it to every widget list and CI.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in MCP Apps widgets, the Spaarke shared Create wizards and their service seams, and Vite single-file builds.</role>
+  <goal>In Copilot, spaarke_create_record opens the Console Create wizard pre-seeded from hints with the staged files listed; pre-fill progress shows "Reading your file → Finding details → Filling the form → Done"; fields fill when the job finishes while the form stays editable; Create calls spaarke_commit_record_create; the bundle passes the 3 MB gate and its size is recorded.</goal>
+
+  <context>
+    <background>Spec FR-04 (a–h), FR-05, FR-06, FR-16 (hideNextSteps from 027), NFR-01, NFR-09. 024 provides spaarke_create_record (opens "ui://spaarke/record-create.html" as a string literal) and app-only spaarke_get_record_draft (hints, staged file names/sizes, stage, pre-fill result); 025 provides spaarke_search_record_lookup; 026 provides spaarke_commit_record_create ({id, number, title, consoleLink, warnings}) — if 026 is not merged yet, code against its documented result shape in 026's POML and mark the commit path test as pending 026. Wizard seams: IDataService (types/serviceInterfaces.ts:56), IUploadService (:171), authenticatedFetch + bffBaseUrl props; pre-fill POSTs to /api/workspace/matters/pre-fill (CreateRecordStep.tsx:71) and /api/workspace/projects/pre-fill (CreateProjectStep.tsx:66) via hooks/useAiPrefill.ts; create goes to the BFF from matterService.ts / projectService.ts. Widget resources are listed in McpModule.cs ResourceCollection (:84-89) and McpEndpoints.cs WarnIfWidgetMissing (:59-63); scripts/Deploy-BffApi.ps1:210 $McpWidgetNames is the third list McpWidgetEmbedListGuardTests compares.</background>
+    <relevant-files>
+      <file role="new">src/client/widgets/spaarke-record-create/ (index.html, package.json, vite.config.ts, tsconfig.json, jest.config.cjs, jest.setup.cjs, scripts/check-bundle-size.mjs — copied from spaarke-email-compose)</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/main.tsx</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/App.tsx</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/adapters/mcpDataService.ts (IDataService: lookups via spaarke_search_record_lookup; writes refused)</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/adapters/mcpUploadService.ts (IUploadService: staged files shown as added; no upload)</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/adapters/recordCreateFetch.ts (createMcpFetch routes: pre-fill → spaarke_get_record_draft, create → spaarke_commit_record_create; anything else refused)</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/progress/usePrefillProgress.ts (poll ~1 s, bounded; copy useRunController)</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/progress/PrefillProgress.tsx</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/__tests__/widgetSurface.test.ts</file>
+      <file role="new">src/client/widgets/spaarke-record-create/src/__tests__/App.test.tsx</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordCreateWidgetResource.cs (Uri ui://spaarke/record-create.html; copy EmailComposeWidgetResource)</file>
+      <file role="new">tests/integration/contract/Api/Mcp/Records/RecordCreateWidgetResourceTests.cs (copy EmailComposeWidgetResourceTests)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/CreateRecordTool.cs (replace the resourceUri string literal with RecordCreateWidgetResource.Uri; no other change)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs (ResourceCollection :84-89)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs (WarnIfWidgetMissing beside :63)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj (EmbeddedResource Sprk.Bff.Api.Widgets.record-create.html, Condition=Exists)</file>
+      <file role="modify">scripts/Deploy-BffApi.ps1 ($McpWidgetNames :210 gains "record-create")</file>
+      <file role="modify">.github/workflows/publish-bff-artifact.yml (path filter, build step, embed check — copy the email-compose entries :84, :279-284, :339-340)</file>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml (path filter :225; build + jest steps :1275-1283)</file>
+      <file role="canonical-reference">src/client/widgets/spaarke-email-compose/ (a UIC component behind a seam in a widget; useMcpEmailHostProps)</file>
+      <file role="canonical-reference">src/client/widgets/spaarke-playbook-run/src/run/useRunController.ts (bounded status polling)</file>
+      <file role="canonical-reference">src/client/widgets/shared/mcp/mcpFetch.ts (createMcpFetch, McpRoute)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/EmailComposeWidgetResource.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="024" status="pending">spaarke_create_record, spaarke_get_record_draft result shape</dependency>
+      <dependency task="025" status="pending">spaarke_search_record_lookup</dependency>
+      <dependency task="027" status="pending">Wizards free of Xrm/direct fetch; hideNextSteps prop</dependency>
+      <dependency task="026" status="pending">spaarke_commit_record_create (same wave; code against its documented shape if not merged)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">FIRST step and escalation trigger: build a minimal widget that imports CreateMatterWizard and CreateProjectWizard (steps lazy-loaded where the wizard allows) and measure the single-file bundle; record the size in notes/decisions.md. If it exceeds 3 MB after lazy-loading, STOP and escalate with the size breakdown before writing adapters.</constraint>
+    <constraint source="project">mcp-r2 owns Api/Mcp/**, the MCP ledger and src/client/widgets/shared/mcp/ until its 090 wrap-up: before editing McpModule.cs, McpEndpoints.cs or creating Records/RecordCreateWidgetResource.cs, message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) naming the files, and record its answer in notes/decisions.md. Consume shared/mcp; do not edit it.</constraint>
+    <constraint source="ADR-012">The wizards are used unchanged from @spaarke/ui-components: no fork, no copy, no edit to UIC in this task. All host differences live in the three widget adapters. hideNextSteps=true is passed; nothing else alters wizard behaviour; the wizard's own merge rules decide hints vs AI values (FR-04e).</constraint>
+    <constraint source="project">Every network call goes through MCP tools via the shared transport (FR-04g): recordCreateFetch maps only the two wizard routes (pre-fill read, create) and answers every other URL with a refusal status (never a real fetch); mcpDataService implements lookups only and rejects create/update/delete; mcpUploadService performs no upload (files are staged; 026 saves them). _meta.ui.csp is an empty object on RecordCreateWidgetResource. No MSAL, Xrm or window.parent access.</constraint>
+    <constraint source="project">Progress (FR-04a–c): stages from spaarke_get_record_draft map to "Reading your file → Finding details → Filling the form → Done"; poll about every 1 s, stop on a terminal stage (done, nothing_found, not_configured, failed) or after a bounded attempt count; failed / nothing_found / not_configured each show one line and leave the form usable; the form is editable throughout. No polling when the draft has no files.</constraint>
+    <constraint source="ADR-021">Fluent v9 semantic tokens only; FluentProvider theme from themeFromHostContext (light, dark, high contrast); progress indicator is announced to screen readers (aria-live polite); every control keyboard-operable (NFR-09).</constraint>
+    <constraint source="ADR-044">Every id passed between the draft, the wizard and the tools is a bare lowercase GUID (cleanGuid).</constraint>
+    <constraint source="ADR-032">With Mcp:Enabled=false the resource is unreachable exactly as the other widgets; no separate flag.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (source: spec.md 'Placement &amp; New Components'); the PR records the publish-size delta against a fresh master build with the widget embedded (+5 MB or more needs explicit justification; 55 MB total triggers an architecture review; 60 MB is a hard stop) and no new HIGH CVE (dotnet list package --vulnerable --include-transitive; npm audit of the widget recorded).</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path (tests/integration/contract/**) or in the widget's own jest suite, mocks only at the transport boundary (fake callTool), and uses no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress. Merge origin/master into the branch before starting (merge, never rebase). Node install: npm install --legacy-peer-deps --no-audit --no-fund.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/widget-design/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/patterns/ui/embedded-widget-sizing.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Console component behind a seam in a widget" location="src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/useMcpEmailHostProps.ts">CAPABILITY-INDEX row 37: how the email widget hosts a UIC component over MCP</pattern>
+      <pattern name="Widget transport and fetch shim" location="src/client/widgets/shared/mcp/index.ts">CAPABILITY-INDEX row 39: callTool, createMcpFetch routes, host theme</pattern>
+      <pattern name="Bounded status polling" location="src/client/widgets/spaarke-playbook-run/src/run/useRunController.ts">CAPABILITY-INDEX row 57: poll a status tool on a bounded schedule</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; confirm 024, 025, 027 merged (026 status noted); message mcp-r2; scaffold from spaarke-email-compose, import both wizards, build and record the bundle size (escalate above 3 MB).</step>
+    <step order="2">Write mcpDataService, mcpUploadService and recordCreateFetch with their jest tests (fake callTool).</step>
+    <step order="3">Write App.tsx: read the draft (spaarke_get_record_draft), choose matter/project wizard, initialFormValues from hints, staged files as added, hideNextSteps=true; write usePrefillProgress + PrefillProgress.</step>
+    <step order="4">Write App.test.tsx covering the criteria; run npm run build (size gate) and jest.</step>
+    <step order="5">Write RecordCreateWidgetResource.cs; switch CreateRecordTool's literal to its Uri; register in McpModule/McpEndpoints; add csproj embed, $McpWidgetNames entry and both workflow entries; write RecordCreateWidgetResourceTests.</step>
+    <step order="6">Run dotnet build, ArchTests (McpWidgetEmbedListGuardTests), contract tests and the conformance host; measure the publish-size delta and CVE check.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the wizard bundle exceeds 3 MB after lazy-loading, STOP and escalate with the breakdown (FR-04h).</trigger>
+    <trigger>If a wizard needs a seam change in UIC to run in the widget (any call that the three adapters cannot serve), STOP and escalate: UIC changes belong to 027's scope, not this task.</trigger>
+    <trigger>If the wizard's pre-fill hook cannot consume the draft's pre-fill result through the fetch shim without changing useAiPrefill, STOP and escalate with the two options (shim shape vs a UIC change) rather than editing UIC.</trigger>
+    <trigger>If mcp-r2 does not agree to the Api/Mcp/** edits, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 21 (CreateRecordWizard and the Create wizards), row 37 (UIC component hosted in a widget via MCP), row 39 (widget transport, createMcpFetch), row 57 (polling widget); notes/reuse-scan.md row 10 (no BFF/MCP IDataService or IUploadService exists: new MCP adapters in the widget) and the spec's New Components row "Record-create widget + MCP adapters".</existing>
+    <extension>Yes — the widget wraps the existing wizards behind their existing seams and reuses the shared transport, fetch shim, polling pattern and scaffold; the only new code is three thin adapters, the progress view and the resource class, because no MCP implementation of these seams exists.</extension>
+    <cost-of-doing-nothing>spaarke_create_record (024) opens ui://spaarke/record-create.html and nothing renders, so Copilot cannot create a matter or project (owner requirement 1; FR-04 and success criteria 1–2 fail).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Create matter from Cowork with a file">
+      <steps>
+        <step>After deploy 039, in Cowork attach a DOCX and ask "Create a matter in Spaarke from this file"</step>
+        <step>Verify the Create Matter wizard opens with the file listed on Add file(s) and hint fields pre-set</step>
+        <step>Verify progress shows Reading your file → Finding details → Filling the form → Done, and fields fill while the form stays editable</step>
+        <step>Verify no Next Steps step; press Create; verify the success screen shows number and title; check the console for errors</step>
+      </steps>
+      <expected>Wizard pre-fills with progress and creates the matter; no console errors</expected>
+    </test>
+    <test name="Create project from Chat with text only">
+      <steps>
+        <step>In Copilot Chat ask "Create a project in Spaarke called {title} for practice area {area}"</step>
+        <step>Verify the Create Project wizard opens seeded from the hints, with no progress indicator</step>
+      </steps>
+      <expected>Wizard seeded from hints; no polling</expected>
+    </test>
+    <test name="Pre-fill outcomes">
+      <steps>
+        <step>Use a file with no extractable text, then a Binding with no Action (dev setup per 039)</step>
+      </steps>
+      <expected>One line each: nothing found / not configured; the form stays usable</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch the host to dark theme</step>
+        <step>Verify no white backgrounds or black text in the wizard and progress indicator</step>
+      </steps>
+      <expected>Fluent v9 semantic tokens only</expected>
+    </test>
+    <test name="High contrast and keyboard">
+      <steps>
+        <step>Enable high-contrast mode; complete a create using only the keyboard</step>
+      </steps>
+      <expected>All steps reachable; focus visible; progress announced</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">install, build, jest and check-bundle-size in src/client/widgets/spaarke-record-create</tool>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test ArchTests and contract tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/widgets/spaarke-record-create/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordCreateWidgetResource.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj</output>
+    <output type="code">scripts/Deploy-BffApi.ps1</output>
+    <output type="code">.github/workflows/publish-bff-artifact.yml</output>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+    <output type="test">src/client/widgets/spaarke-record-create/src/__tests__/App.test.tsx</output>
+    <output type="test">tests/integration/contract/Api/Mcp/Records/RecordCreateWidgetResourceTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The first-step bundle measurement is recorded in notes/decisions.md; the final build passes check-bundle-size.mjs (≤ 3 MB) and its size is recorded (warn above 1 MB is acceptable with a note).</criterion>
+    <criterion testable="true">Given a matter draft with hints and two staged files, the widget renders CreateMatterWizard with initialFormValues from the hints, both files listed as added, and no Next Steps step; a project draft renders CreateProjectWizard the same way.</criterion>
+    <criterion testable="true">Given stages queued → reading → extracting → done from successive spaarke_get_record_draft calls, the indicator walks the four labels and the pre-fill values reach the form; polling stops at done.</criterion>
+    <criterion testable="true">Given a terminal stage of failed, nothing_found or not_configured, one line states the outcome, polling stops and the form stays editable.</criterion>
+    <criterion testable="true">Given a draft with no files, no polling happens.</criterion>
+    <criterion testable="true">Pressing Create calls spaarke_commit_record_create once with the draft id and the form values, and the success screen shows the returned number, title and console link; returned warnings are shown.</criterion>
+    <criterion testable="true">Negative: a spaarke_commit_record_create isError (for example draft not found) shows the error and does not report success.</criterion>
+    <criterion testable="true">Negative: recordCreateFetch answers any URL other than the two mapped routes with a refusal and makes no network request; mcpDataService create/update/delete reject; mcpUploadService.uploadFile makes no tool call.</criterion>
+    <criterion testable="true">Widget jest asserts zero real fetch/XMLHttpRequest and no window.Xrm access; widgetSurface.test passes.</criterion>
+    <criterion testable="true">resources/list includes ui://spaarke/record-create.html with an empty _meta.ui.csp; CreateRecordTool's descriptor points at RecordCreateWidgetResource.Uri; McpWidgetEmbedListGuardTests passes with record-create in all three lists.</criterion>
+    <criterion testable="true">ArchTests and the conformance host pass; publish-size delta recorded; no new HIGH CVE.</criterion>
+    <criterion testable="true">The wizard's Cancel (or close) calls spaarke_commit_record_create with action "discard" once (026) and shows a cancelled state; no record is created.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-04, FR-05, FR-06, FR-16, NFR-01, NFR-09, NFR-10. Assumption to verify (spec Assumptions "Hints vs AI values"): the wizard's merge rules decide; record what they do in notes/decisions.md. 013 adds record-card to the same lists earlier; keep both entries. From task 025 review (2026-12-13): the lookup tool has no organization target and refuses attorney/paralegal fields, so the mcpDataService adapter must decline the wizards' pre-fill resolver searches for outside counsel (sprk_organization) and attorney/paralegal contacts deliberately; map LookupBody {id,name,email} to the row keys matterService.ts:534 / projectService.ts:110 read. From task 024 reviews (2026-12-13): poll spaarke_get_record_draft about every 2 s with a time bound (the MCP route allows 60 calls per caller per minute, sliding window; pre-fill can take up to 45 s while lookup searches also count); key the one-line pre-fill message on the terminal stage, since preFill.reasonCode values (timeout, no_text, files_missing, queue_unavailable, retries_exhausted, unknown_outcome) are bare; a draft can stay at queued if both the stage write and its failure mark fail, so the time bound is the backstop; pre-fill values are 4 keys (title, description, type, practiceArea) holding display names — remap per record type onto the wizard's IAiPrefillFields and resolve type/practice area through spaarke_search_record_lookup; the description is clipped at 8,000 bytes. The create tool's resourceUri ui://spaarke/record-create.html is served only once this task lands, so 024 must not deploy without 029. Blocked 2026-12-13 (trigger 2, notes/task-029-notes.md); owner chose option A: task 030 adds host-staged files and a discovery fetch seam to the wizards. Resume after 030 with the three adapters. Task 026 contract: arguments { draftId, action?: commit|discard, payload, idempotencyKey? } (discard refuses payload); result { id, number, title, consoleLink, warnings[] }; discard after a commit answers record.already_created; an unknown-outcome discard is isError (show as a warning); disable Cancel while a commit runs. From the task 030 review: hide or disable the Secure Project toggle in the widget (secure-from-creation is out of scope; in host mode the wizard cannot hold files back if provisioning fails); keep hostStagedFiles and navPropFetch referentially stable (memoize) or config rebuilds and resolveSpeContainerId re-runs each render; always set hideNextSteps (the Next Steps services still use global fetch); answer the discovery GET with {"value":[]}.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

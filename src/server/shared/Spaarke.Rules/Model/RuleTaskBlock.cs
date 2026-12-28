@@ -39,6 +39,9 @@ public sealed record RuleTaskMember
     public string? FinalDueMember { get; init; }
 
     public string? Reminders { get; init; }
+
+    /// <summary>Task 421: which role fills each of this Task's assignee slots. Absent: the rule maps no slot.</summary>
+    public RuleTaskAssignees? Assignees { get; init; }
 }
 
 /// <summary>When a member becomes live (FR-04). Discriminated by the schema's "on" property.</summary>

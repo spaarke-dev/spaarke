@@ -138,9 +138,6 @@ public sealed record RecipientNotReached
 /// </summary>
 public sealed record AttachmentNotAttached
 {
-    /// <summary>The message was sent but its record was not created, so no file could be attached to it. No longer emitted since the native Message sender (r4 task 022): a failed create now fails the send. Kept because clients still name it; task 023 removes it with the client wording.</summary>
-    public const string MessageNotRecorded = "MESSAGE_NOT_RECORDED";
-
     /// <summary>The file could not be stored for an unexpected reason (logged with the correlation id).</summary>
     public const string NotStored = "ATTACHMENT_NOT_STORED";
 
@@ -151,7 +148,7 @@ public sealed record AttachmentNotAttached
     public required string FileName { get; init; }
 
     /// <summary>
-    /// Why the file was not attached: <see cref="MessageNotRecorded"/>, <see cref="NotStored"/>, <c>ATTACHMENT_DOWNLOAD_FAILED</c>
+    /// Why the file was not attached: <see cref="NotStored"/>, <c>ATTACHMENT_DOWNLOAD_FAILED</c>
     /// (the source could not be read), or the code the attachment store refused it with (for example <c>ATTACHMENT_UPLOAD_FAILED</c>,
     /// <c>ATTACHMENT_TOO_LARGE</c>, an owner refusal code). Treat a code not listed here as "not attached".
     /// </summary>

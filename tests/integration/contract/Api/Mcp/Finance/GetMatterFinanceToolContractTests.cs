@@ -29,18 +29,21 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Tests.Api.Finance;
 using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Finance.FinanceEndpointsAuthorizationContractTests;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp.FinanceTool;
 
-public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinanceProgramHostFactory>
+public sealed class GetMatterFinanceToolContractTests : SharedHostTest<FinanceProgramHostFactory>, IClassFixture<FinanceProgramHostFactory>
 {
     private static readonly Guid Oid = Guid.Parse(FinanceAuthzTestAuthHandler.CallerObjectId);
 
     private readonly FinanceProgramHostFactory _factory;
 
-    public GetMatterFinanceToolContractTests(FinanceProgramHostFactory factory) => _factory = factory;
+    // bff-test-host-sharing-r1 task 036: ONE host for the class; the telemetry test reads the log the host captures from the start.
+    public GetMatterFinanceToolContractTests(FinanceProgramHostFactory factory)
+        : base(factory) => _factory = factory;
 
     // ---- tools/list -------------------------------------------------------------------------------------------------------------------
 
@@ -56,8 +59,10 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
         var description = tool.GetProperty("description").GetString()!;
         description.Length.Should().BeLessThanOrEqualTo(1024);
         description.Should().Contain("Use for:").And.Contain("Not for:");
-        // EB-D-277 (ebilling-r1 task 198): alerts are not read here yet (task 201), so the description does not promise them.
-        description.Should().Contain("Spend and budget alerts are not included in this answer.")
+        // ebilling-r1 task 201 (after EB-D-277, task 198): the alerts are read as the caller, and the description says when they are not.
+        description.Should().Contain("open spend, budget and utilization alerts the user can see")
+            .And.Contain("when the alerts cannot be read the answer says they are not available")
+            .And.NotContain("Spend and budget alerts are not included in this answer.")
             .And.NotContain("active spend signals").And.NotContain("velocity spike").And.NotContain("budget exceeded");
         var annotations = tool.GetProperty("annotations");
         annotations.GetProperty("readOnlyHint").GetBoolean().Should().BeTrue();
@@ -93,6 +98,10 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
             RecentInvoices = [new RecentInvoiceDto { InvoiceId = Guid.NewGuid(), InvoiceNumber = "INV-SECRET-0042", TotalAmount = 9999.99m }],
         };
         _factory.Summary.Setup(s => s.GetSummaryAsync(matterId, It.IsAny<CancellationToken>())).ReturnsAsync(dto);
+        // ebilling-r1 task 201: the caller's 300 alerts, each with a sentence at the column's 2,000-character limit.
+        _factory.Alerts.Setup(a => a.ReadAsync(matterId, It.IsAny<System.Security.Claims.ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok, Enumerable.Range(0, 300)
+                .Select(i => new SpendSignalDto { SignalType = "Spend", Severity = "Warning", Message = new string('語', 2000) + i }).ToList()));
 
         var tool = await McpCall.CallAsync(client, GetMatterFinanceTool.ToolName, new { matterId }, token);
         using var rest = await client.SendAsync(Rest(matterId, token));
@@ -108,10 +117,10 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
 
         structured.GetProperty("currentSpend").GetDecimal().Should().Be(81250.50m);
         var raw = tool.GetRawText();
-        raw.Should().NotContain("SECRET").And.NotContain("INV-SECRET-0042", "ADR-015: totals only");
-        Encoding.UTF8.GetByteCount(raw).Should().BeLessThan(64 * 1024, "NFR-02: 300 signals in, a bounded result out");
+        raw.Should().NotContain("SECRET").And.NotContain("INV-SECRET-0042", "ADR-015: totals and the caller's own alerts only, never the cached list");
+        Encoding.UTF8.GetByteCount(raw).Should().BeLessThan(64 * 1024, "NFR-02: 300 alerts of 2,000 characters in, a bounded result out");
         tool.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString().Should().Contain("81,250.50").And.Contain("100,000.00")
-            .And.Contain("Active spend signals: 300", "a non-empty list keeps its count (EB-D-277)").And.NotContain("not available here");
+            .And.Contain("Spend and budget alerts: 300", "a non-empty list keeps its count (EB-D-277)").And.NotContain("not available here");
     }
 
     // ---- review F1: the budget sentence says what the figures say -----------------------------------------------------------------------
@@ -148,7 +157,7 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
         var text = tool.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString()!;
         text.Should().Contain(expectedLine);
         text.Should().NotContainEquivalentOf(forbiddenText);
-        // EB-D-277: no signal list is "not available", never "0" alerts (the over-budget row is the case that matters most).
+        // EB-D-277 and task 201: alerts that could not be read are "not available", never "0" alerts (the over-budget row matters most).
         text.Should().Contain("Spend and budget alerts: not available here.").And.NotContain("Active spend signals");
         var structured = tool.GetProperty("structuredContent");
         foreach (var figure in new[] { "currentSpend", "budget", "budgetVariance" })
@@ -160,10 +169,10 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
             "the label is words for the text, not a field of the data");
     }
 
-    // ---- review F2: signal type, severity and time are the route's, per signal ------------------------------------------------------------
+    // ---- ebilling-r1 task 201 (was review F2): the alerts are the caller's read, per alert, on the wire --------------------------------------
 
     [Fact]
-    public async Task GetMatterFinance_ActiveSignals_CarryTheRoutesTypeSeverityAndTime_PerSignal()
+    public async Task GetMatterFinance_ActiveSignals_AreTheCallersRead_TypeSeverityTimeAndSentence_PerAlert()
     {
         using var client = _factory.CreateClient();
         var token = McpProgramHostFactory.MintToken(Oid);
@@ -176,32 +185,28 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
             CurrentSpend = 10m,
             Budget = 100m,
             BudgetVariance = 90m,
-            ActiveSignals =
-            [
-                new SpendSignalDto { SignalType = "BudgetWarning", Severity = "Warning", Message = "SECRET one", GeneratedAt = new DateTime(2026, 11, 19, 0, 0, 0, DateTimeKind.Utc) },
-                new SpendSignalDto { SignalType = "VelocitySpike", Severity = "Critical", Message = "SECRET two", GeneratedAt = new DateTime(2026, 11, 18, 13, 45, 10, DateTimeKind.Utc) },
-            ],
+            ActiveSignals = [new SpendSignalDto { SignalType = "BudgetWarning", Severity = "Warning", Message = "SECRET cached" }],
         });
+        string? askedAsOid = null;
+        _factory.Alerts.Setup(a => a.ReadAsync(matterId, It.IsAny<System.Security.Claims.ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, System.Security.Claims.ClaimsPrincipal?, CancellationToken>((_, user, _) => askedAsOid = user?.FindFirst("oid")?.Value
+                ?? user?.FindFirst("http://schemas.microsoft.com/identity/claims/objectidentifier")?.Value)
+            .ReturnsAsync(new MatterFinanceAlerts(MatterFinanceAlertOutcome.Ok,
+            [
+                new SpendSignalDto { SignalType = "Spend", Severity = "Critical", Message = "Spend to date is 1,250.00.", GeneratedAt = new DateTime(2026, 11, 18, 13, 45, 10, DateTimeKind.Utc) },
+                new SpendSignalDto { SignalType = "Budget", Severity = "Warning", Message = "", GeneratedAt = new DateTime(2026, 11, 19, 0, 0, 0, DateTimeKind.Utc) },
+            ]));
 
         var tool = await McpCall.CallAsync(client, GetMatterFinanceTool.ToolName, new { matterId }, token);
-        using var rest = await client.SendAsync(Rest(matterId, token));
-        var restBody = JsonDocument.Parse(await rest.Content.ReadAsStringAsync()).RootElement;
 
+        askedAsOid.Should().Be(Oid.ToString("D"), "the alerts are read as the token's caller");
         var toolSignals = tool.GetProperty("structuredContent").GetProperty("activeSignals").EnumerateArray().ToList();
-        var restSignals = restBody.GetProperty("activeSignals").EnumerateArray().ToList();
-        toolSignals.Should().HaveCount(2).And.HaveCount(restSignals.Count);
-        for (var i = 0; i < restSignals.Count; i++)
-        {
-            foreach (var field in new[] { "signalType", "severity", "generatedAt" })
-            {
-                toolSignals[i].GetProperty(field).GetRawText().Should().Be(restSignals[i].GetProperty(field).GetRawText(), $"signal {i}: '{field}' is the route's");
-            }
-        }
-
-        toolSignals[0].GetProperty("severity").GetString().Should().Be("Warning");
-        toolSignals[1].GetProperty("severity").GetString().Should().Be("Critical");
-        toolSignals[1].GetProperty("signalType").GetString().Should().Be("VelocitySpike");
-        tool.GetRawText().Should().NotContain("SECRET");
+        toolSignals.Select(s => s.GetRawText()).Should().Equal(
+            """{"signalType":"Spend","severity":"Critical","generatedAt":"2026-11-18T13:45:10Z","message":"Spend to date is 1,250.00."}""",
+            """{"signalType":"Budget","severity":"Warning","generatedAt":"2026-11-19T00:00:00Z"}""");
+        tool.GetProperty("content").EnumerateArray().Single().GetProperty("text").GetString().Should().Contain(
+            "Spend and budget alerts: 2\n- Spend, Critical, raised 2026-11-18: Spend to date is 1,250.00.\n- Budget, Warning, raised 2026-11-19");
+        tool.GetRawText().Should().NotContain("SECRET").And.NotContain("BudgetWarning", "the cached summary's list is never the answer");
     }
 
     // ---- refused: the tool's reasonCode is the route's, on the wire ---------------------------------------------------------------------
@@ -278,9 +283,8 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
     [Fact]
     public async Task GetMatterFinance_WritesOneTelemetryLine_WithToolOutcomeAndCorrelation_AndNoAmountOrIdentity()
     {
-        var logs = new PortfolioProgramHostFactory.CapturedLogs();
-        using var factory = _factory.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
-        using var client = factory.CreateClient();
+        var logs = _factory.Logs;
+        using var client = _factory.CreateClient();
         var token = McpProgramHostFactory.MintToken(Oid);
         var allowed = Guid.NewGuid();
         var refused = Guid.NewGuid();
@@ -342,19 +346,46 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
 
 /// <summary>
 /// TESTS ONLY (task 033). The real BFF host with the module-boundary doubles the finance route's decision reads: the caller's systemuser
-/// lookup (<see cref="StatedCaller"/>), the rights source, the privilege probe and the summary service. The step-0 resolvers, the
+/// lookup (<see cref="StatedCaller"/>), the rights source, the privilege probe and the summary service (and, task 201, the caller's alert reader). The step-0 resolvers, the
 /// <see cref="AuthorizationService"/>, <c>OperationAccessRule</c>, the route's filters and the tool are production code.
 /// </summary>
-public sealed class FinanceProgramHostFactory : McpProgramHostFactory
+public sealed class FinanceProgramHostFactory : McpProgramHostFactory, ISharedHostFixture
 {
-    // WithWebHostBuilder builds a second host from this factory's configuration, so ConfigureSeededServices can run more than once: the
-    // caller's state is one field every registered lookup reads, and the lookups are counted across all of them.
+    // The caller's state is one field every registered lookup reads, and the lookups are counted across every StatedCaller this factory
+    // registered (one per host it builds).
     private readonly List<StatedCaller> _callers = new();
     private StepZeroCallerKind _kind = StepZeroCallerKind.FlagFalse;
+
+    public FinanceProgramHostFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        // The class's one host serves every test, so what a test states is put back before the next: the summary double (a strict mock
+        // each test sets up for its own matter), the step-0 caller kind and the captured log. The rights table (Access) has no reset and
+        // needs none: every test grants on its own fresh matter id and reads the call list only as a before/after difference.
+        SharedHost.Register(() => Summary.Reset());
+        SharedHost.Register(ResetAlerts); // ebilling-r1 task 201: back to "not available" before each test
+        SharedHost.Register(() => _kind = StepZeroCallerKind.FlagFalse);
+        SharedHost.Register(Logs.Clear);
+    }
+
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Every log entry the host has written since the test began (task 036: the one host captures from the start).</summary>
+    internal PortfolioProgramHostFactory.CapturedLogs Logs { get; } = new();
 
     internal RecordingAccessDataSource Access { get; } = new();
 
     internal Mock<IFinanceSummaryService> Summary { get; } = new(MockBehavior.Strict);
+
+    /// <summary>ebilling-r1 task 201: the caller's alert read (a strict double; "not available" unless a test states otherwise).</summary>
+    internal Mock<IMatterFinanceAlertReader> Alerts { get; } = new(MockBehavior.Strict);
+
+    private void ResetAlerts()
+    {
+        Alerts.Reset();
+        Alerts.Setup(a => a.ReadAsync(It.IsAny<Guid>(), It.IsAny<System.Security.Claims.ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MatterFinanceAlerts.NotAvailable);
+    }
 
     /// <summary>How many step-0 lookups (the real resolvers' Dataverse seam) any host built from this factory has made.</summary>
     internal int Lookups
@@ -371,6 +402,12 @@ public sealed class FinanceProgramHostFactory : McpProgramHostFactory
     /// <summary>States the caller's systemuser row for the next requests. Tests in this class run one at a time.</summary>
     internal void Arrange(StepZeroCallerKind kind) => _kind = kind;
 
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(l => l.AddProvider(Logs));
+    }
+
     protected override void ConfigureSeededServices(IServiceCollection services)
     {
         var caller = StatedCaller.Register(services, kindSource: () => _kind);
@@ -385,5 +422,7 @@ public sealed class FinanceProgramHostFactory : McpProgramHostFactory
         services.AddSingleton<CallerRecordAccessProbe>(new RecordingPrivilegeProbe());
         services.RemoveAll<IFinanceSummaryService>();
         services.AddSingleton(Summary.Object);
+        services.RemoveAll<IMatterFinanceAlertReader>();
+        services.AddSingleton(Alerts.Object);
     }
 }

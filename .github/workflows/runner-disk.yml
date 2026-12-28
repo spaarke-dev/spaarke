@@ -1,0 +1,50 @@
+name: Runner disk
+
+# ci-self-hosting-r1 task 034: used space and inodes of / (OS disk) and /mnt (data disk) of a runner VM, failing above
+# 85% and when /mnt is not mounted. A job on the runner, because an Azure Monitor agent would need a VM identity, which
+# the project forbids. The logic is scripts/ci/runner-health.ps1 -Mode Disk.
+#
+# ONE VM only is covered per run: the one whose slot takes the job. With more than one VM (vmCount), another VM can
+# stay full unnoticed, and a later run on a healthy VM closes the alert.
+#
+# This workflow raises no alert itself. runner-health.yml (hosted) reads its latest completed run into
+# runner-health/runner-disk: failed, cancelled, skipped, missing or older than 3 hours is not ok while CI_SELF_HOSTED
+# is `true`.
+#
+# After setting CI_SELF_HOSTED to `true`, dispatch this workflow by hand at once: the last run from before is `skipped`,
+# so runner-health would report runner-disk as failing until the next hourly run.
+#
+# The label is a literal on purpose: the job measures a runner VM, so it has no hosted fallback. A public repository
+# never runs on these runners (NFR-04): CI_SELF_HOSTED is set only while it is private, and the job is skipped when the
+# event says it is public. A scheduled event may not say (null), and `private != false` would then skip the job for ever
+# (null equals false in an expression): hence toJSON.
+
+on:
+  schedule:
+    - cron: '53 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  disk:
+    name: Runner disk space
+    if: vars.CI_SELF_HOSTED == 'true' && toJSON(github.event.repository.private) != 'false'
+    runs-on: spaarke-ci-light
+    timeout-minutes: 5
+    permissions:
+      contents: read # checkout
+    # A run waiting for an offline runner is replaced by the next one instead of piling up.
+    concurrency:
+      group: runner-disk
+      cancel-in-progress: true
+    steps:
+      - name: Checkout (health script)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+
+      - name: Check the disks
+        shell: pwsh
+        run: ./scripts/ci/runner-health.ps1 -Mode Disk

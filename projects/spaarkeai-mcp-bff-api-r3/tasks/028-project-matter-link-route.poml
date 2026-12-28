@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="028" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>BFF route to link a project to a matter as the caller; move the wizards' $ref writes onto it (FR-16, ADR-002 WP-3)</title>
+    <phase>1 Create</phase>
+    <gate>startable after 027 (same wizard files) — owner approved the new route 2026-12-13</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF endpoint with authorization (bff-api, auth) plus a refactor of shared .tsx wizards</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive new caller-path route (authorization of an N:N write on two records) and a cross-consumer wizard change</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Touches CreateMatterWizard.tsx and CreateProjectWizard.tsx after task 027; and ChildRecordEndpoints / the route-authorization ledger</parallel-reason>
+    <deps>027</deps>
+    <tags>bff-api, api, endpoints, auth, frontend, react, typescript, refactoring</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add one BFF route that writes the sprk_Project_Matter_nn association between an existing project and an existing matter AS THE CALLER (OBO), refusing unless the caller may append to the project and append-to the matter, and move both wizards' raw client-side $ref writes onto it through the injected authenticatedFetch, so no Create wizard writes Dataverse directly (owner decision 2026-12-13, ADR-002 path C).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, Spaarke route authorization filters and the shared React wizard framework.</role>
+  <goal>A caller-identity associate route exists with an authorization filter and a route-authorization ledger entry; CreateProjectWizard and CreateMatterWizard link project and matter through it; grep of the three wizard folders finds no Xrm, getXrm, /api/data or bare global fetch( for Dataverse; the Console's user-visible behaviour (success and the existing "Association with … could not be created" warning) is unchanged.</goal>
+
+  <context>
+    <background>Task 027's first run (notes/task-027-notes.md) found both client sites: CreateProjectWizard.tsx:73-91 associateProjectWithMatter (call :725, window.location.origin + /api/data/v9.0/sprk_projects({id})/sprk_Project_Matter_nn/$ref) and CreateMatterWizard.tsx:103-160 associateToRecord sprk_project branch :116-140 (absolute @odata.id from getDataverseClientUrl :72-80). No BFF route writes this N:N: POST /api/v1/child-records/{table} (ChildRecordEndpoints.cs:265) takes single-valued binds only; PATCH (:287) is filing-only for sprk_project and ProjectMatterFiling.cs:31 says the N:N is never written there. Server-side capability exists only app-only: IGenericEntityService.AssociateAsync (src/server/shared/Spaarke.Dataverse/IGenericEntityService.cs:259, used by FlaggedUserPlacementJob.cs:417) — this route must NOT use the app-only path.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs (new route beside the child-records routes, e.g. POST /api/v1/child-records/sprk_project/{projectId:guid}/matters/{matterId:guid} — final shape decided in step 1 and recorded)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummarizeFilesDialog.tsx (:212 global-fetch fallback, found by the task 027 review)</file>
+      <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Ledger.cs (or the ledger partial the route's area uses)</file>
+      <file role="new">tests/integration/contract/Api/ChildRecords/ProjectMatterAssociateContractTests.cs</file>
+      <file role="new">tests/integration/auth/ChildRecords/ProjectMatterAssociateAuthTests.cs</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/__tests__/CreateProjectWizard.nonXrmHost.test.tsx</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/__tests__/CreateMatterWizard.nonXrmHost.test.tsx</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs (route shape, filters, ProblemDetails, caller client)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/ (the record route access filters used by child-records; RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="027" status="pending">Same wizard files; 027's hideNextSteps change lands first</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-028">The route writes as the caller through IDataverseUserClient (OBO); no app-only client, IGenericEntityService.AssociateAsync or managed-identity path is reachable from it; a missing caller is 401.</constraint>
+    <constraint source="ADR-008">The route has .RequireAuthorization() and an endpoint authorization filter that decides BOTH records as the caller before the write (Append on the project, AppendTo on the matter, or the closest existing access verbs — reuse the existing record route access filter/decision; never copy an authorization check); the route-authorization ledger entry lands in the same diff.</constraint>
+    <constraint source="ADR-002">One server-side owner for the write; the wizards only call the route. If an existing service already owns project↔matter linking rules, call it.</constraint>
+    <constraint source="ADR-019">Refusals return ProblemDetails with a reason code; an unreadable or missing record is 404 (no existence leak); Dataverse 403 on the write maps to 403; no raw exception text.</constraint>
+    <constraint source="project">Idempotent: linking an already-linked pair succeeds (Dataverse duplicate-association error mapped to success) so a retried wizard does not show a warning.</constraint>
+    <constraint source="project">Logs carry ids, status and correlation only (NFR-05).</constraint>
+    <constraint source="project">Console behaviour unchanged: the 43 existing wizard jest files pass unchanged except mocks that assert the old raw fetch URL — each such edit is listed with its reason in the task notes; the success path and the existing association-failure warning text are identical.</constraint>
+    <constraint source="project">BFF hygiene §10: placement stated in notes (in BFF: it is a caller-path Dataverse write beside child-records); §11 justification below; publish-size delta and CVE check recorded.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-008-authorization-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/task-027-notes.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Child-records caller routes" location="src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs">Route group, filters, caller client and ProblemDetails mapping to copy</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master. Read ChildRecordEndpoints and the record route access filter; choose the route shape and the access verbs; record both in notes/decisions.md.</step>
+    <step order="2">Add the route, filter wiring and ledger entry; write contract and auth tests first (401, 404 unreadable project, 404 unreadable matter, 403 no append, success, already linked = success, Dataverse fault = 503-class ProblemDetails).</step>
+    <step order="3">Move CreateProjectWizard.associateProjectWithMatter and CreateMatterWizard's sprk_project branch onto the route via the injected authenticatedFetch; remove getDataverseClientUrl if now unused.</step>
+    <step order="4">Write the two nonXrmHost tests; run all UIC wizard tests, npm run build in UIC and the consumer typechecks; grep the wizard folders for Xrm, /api/data and bare fetch(.</step>
+    <step order="5">Run BFF tests for the area, full ArchTests, format, publish-size delta, CVE check.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed token mandatory), POML status completed, run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">Document deviations in projects/spaarkeai-mcp-bff-api-r3/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no existing access filter/decision can express "caller may link these two records", STOP and escalate rather than writing a new authorization check.</trigger>
+    <trigger>If an existing wizard test fails for a reason other than a mock of the old raw fetch URL, STOP (Console behaviour change).</trigger>
+    <trigger>If Dataverse needs privileges on the N:N intersect entity that ordinary Console users may not have, STOP and escalate with the evidence.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 4 (write path owners); ChildRecordEndpoints.cs :265 POST (lookup binds only) and :287 PATCH (filing-only; ProjectMatterFiling.cs:31 excludes the N:N); IGenericEntityService.AssociateAsync (app-only, used by a job); notes/task-027-notes.md.</existing>
+    <extension>The route is added inside the existing ChildRecordEndpoints group and reuses its filters and caller client; extending POST/PATCH bodies with an N:N collection is not a supported shape and would change their contracts and the create's partial-failure outcome.</extension>
+    <cost-of-doing-nothing>The wizards keep writing Dataverse directly from the browser (ADR-002 WP-3, owner decision 2026-12-13), and in the Copilot record-create widget (029) — an MCP App iframe with no Dataverse cookies — creating a project linked to a matter fails.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Console Create Project associated to a matter">
+      <steps>
+        <step>In the Spaarke Console open Create Project, associate it to {test matter}, finish</step>
+        <step>Open the project and verify the matter association exists</step>
+      </steps>
+      <expected>Association written through the BFF route; same outcome as before</expected>
+    </test>
+    <test name="Console Create Matter linked to a project">
+      <steps>
+        <step>Open Create Matter, associate it to {test project}, finish; verify the link</step>
+      </steps>
+      <expected>Same outcome as before; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch to dark mode, open both wizards</step>
+      </steps>
+      <expected>No visual change (no styling edits in this task)</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="dotnet">Build and test the BFF and ArchTests</tool>
+    <tool name="npm">jest and build in Spaarke.UI.Components; consumer typechecks</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx</output>
+    <output type="test">tests/integration/contract/Api/ChildRecords/ProjectMatterAssociateContractTests.cs</output>
+    <output type="test">tests/integration/auth/ChildRecords/ProjectMatterAssociateAuthTests.cs</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/__tests__/CreateProjectWizard.nonXrmHost.test.tsx</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/__tests__/CreateMatterWizard.nonXrmHost.test.tsx</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/task-028-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a caller who can append to the project and append-to the matter, the route links them as the caller and returns 204; a second identical call also returns 204.</criterion>
+    <criterion testable="true">Negative: no caller → 401; project or matter not readable by the caller → 404 with no existence leak; caller lacks append/append-to → 403; Dataverse fault → ProblemDetails with a reason code; nothing is written in any negative case.</criterion>
+    <criterion testable="true">The route is in the route-authorization ledger and the full ArchTests pass; no app-only client is reachable from the handler (ledger/seam test).</criterion>
+    <criterion testable="true">With no window.Xrm, CreateProjectWizard associated to a matter and CreateMatterWizard linked to a project complete, and the link goes through the injected authenticatedFetch to the route; a global fetch spy records no /api/data request.</criterion>
+    <criterion testable="true">Negative: when the route call fails, the wizard shows the existing association warning text and the record stays created, as today.</criterion>
+    <criterion testable="true">grep of components/Create{Matter,Project,Record}Wizard (excluding __tests__) for Xrm, getXrm, /api/data, a bare global fetch( and fetch.bind( returns nothing. This includes the two global-fetch fallbacks the task 027 review found: CreateProjectWizard.tsx:664 (WorkAssignmentService built with `authFetch ?? fetch.bind(window)`) and SummarizeFilesWizard/SummarizeFilesDialog.tsx:212 (`authenticatedFetch ?? fetch`) — with no injected authenticatedFetch the action is not offered or not run, never sent unauthenticated.</criterion>
+    <criterion testable="true">Existing wizard jest files pass; any mock edited for the URL change is listed with its reason in task-028-notes.md.</criterion>
+    <criterion testable="true">No log line carries a record name or field value (sentinel test).</criterion>
+    <criterion testable="true">Publish-size delta against a fresh master build and the CVE check are recorded in the notes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Owner 2026-12-13: "yes" to adding this route as its own task and splitting 027. Two independent adversarial passes (auth). uac-r2 caller-path review at PR.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

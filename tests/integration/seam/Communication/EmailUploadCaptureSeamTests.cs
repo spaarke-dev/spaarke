@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Communication;
 /// Vertical-slice seam (ADR-038) for FR-B3 — the user-upload ("Save to Spaarke") capture path. Wires the REAL
 /// <see cref="EmailUploadCaptureService"/> → REAL <see cref="IncomingAssociationResolver"/> (real rungs, real
 /// <see cref="AssociationStatusMapper"/> + <see cref="AutoFileGate"/> over real <see cref="AutoFileOptions"/>),
-/// faking only the Dataverse boundary and the separately-tested enrichment step. Proves a user-saved email is
+/// faking only the Dataverse boundary and the job queue its enrichment goes to (task 165; tested in CommunicationPostSendTests). Proves a user-saved email is
 /// routed through the SAME association engine as mailbox capture (parity), deduped structurally on
 /// internet-message-id (FR-C1 / NFR-02), and that the whole capture is non-fatal (NFR-04) — a router-unit test
 /// alone would not exercise this slice.
@@ -31,14 +31,13 @@ public sealed class EmailUploadCaptureSeamTests
 
     /// <summary>
     /// Builds the real capture service over the real association spine, faking the Dataverse boundary and the
-    /// enrichment step. <paramref name="dv"/> doubles as BOTH the race-proof create seam
+    /// job queue. <paramref name="dv"/> doubles as BOTH the race-proof create seam
     /// (<see cref="ICommunicationDataverseService"/>) and the rung/resolver Dataverse boundary
     /// (<see cref="IGenericEntityService"/>) — the production composite implements both.
     /// </summary>
     private static EmailUploadCaptureService BuildCapture(
         Mock<IDataverseService> dv,
-        out List<(Guid Id, Dictionary<string, object> Fields)> writes,
-        Mock<ICommunicationEnrichmentService>? enrichment = null)
+        out List<(Guid Id, Dictionary<string, object> Fields)> writes)
     {
         var captured = new List<(Guid, Dictionary<string, object>)>();
         writes = captured;
@@ -61,10 +60,9 @@ public sealed class EmailUploadCaptureSeamTests
         var resolver = new IncomingAssociationResolver(
             rungs, dv.Object, dv.Object, mapper, Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(), new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<IncomingAssociationResolver>.Instance);
 
-        var enrich = enrichment ?? new Mock<ICommunicationEnrichmentService>();
-
         return new EmailUploadCaptureService(
-            dv.Object, resolver, enrich.Object, new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<EmailUploadCaptureService>.Instance);
+            dv.Object, resolver, Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.Accepting(), Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.NoScope,
+            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<EmailUploadCaptureService>.Instance);
     }
 
     private static SaveRequest EmailSave(string? internetMessageId, SaveEntityReference? target)
@@ -124,6 +122,52 @@ public sealed class EmailUploadCaptureSeamTests
             .Should().Contain("ExplicitReference");
     }
 
+    /// <summary>intake-pipeline-r1 task 040: the attachments' text is not read here and a reply can come without its headers, so the trail
+    /// of such an email says it is incomplete. The filing is the same.</summary>
+    [Theory]
+    [InlineData("Acme acquisition", "", false)]
+    [InlineData("Regarding: Acme", "", false)]
+    [InlineData("Acme re: the closing", "", false)]
+    [InlineData("Acme acquisition", "attachment", true)]
+    [InlineData("Acme acquisition", "attachment not sent", true)]
+    [InlineData("Acme acquisition", "attachment not sent, older add-in", true)]
+    [InlineData("Acme acquisition", "in-reply-to", true)]
+    [InlineData("Acme acquisition", "references", true)]
+    [InlineData("Re: Acme acquisition", "", true)]
+    [InlineData("[EXTERNAL] RE: Acme acquisition", "", true)]
+    [InlineData("AW: Acme acquisition", "", true)]
+    public async Task CaptureAsync_TheTrailSaysWhetherPartOfTheEmailWasNotRead(string subject, string has, bool incomplete)
+    {
+        var dv = new Mock<IDataverseService>();
+        var matterId = Guid.NewGuid();
+        DataverseEntity? created = null;
+        dv.Setup(d => d.CreateCommunicationRaceProofAsync(It.IsAny<DataverseEntity>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<DataverseEntity, string?, CancellationToken>((e, _, _) => created = e)
+            .ReturnsAsync((CommId, false));
+        var capture = BuildCapture(dv, out _);
+        var request = EmailSave("<m@x.com>", new SaveEntityReference { EntityType = "Matter", EntityId = matterId });
+        request = request with
+        {
+            Email = request.Email! with
+            {
+                Subject = subject,
+                Attachments = has == "attachment" ? [new AttachmentReference { AttachmentId = "a", FileName = "exhibit.pdf" }] : null,
+                SelectedAttachments = has == "attachment not sent" ? [] : null,
+                SelectedAttachmentFileNames = has == "attachment not sent, older add-in" ? [] : null,
+                InReplyTo = has == "in-reply-to" ? "<first@x.com>" : null,
+                References = has == "references" ? "<first@x.com>" : null,
+            },
+        };
+
+        await capture.CaptureAsync(request, "user-1", CancellationToken.None);
+
+        created.Should().NotBeNull();
+        created!.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("sprk_regardingmatter").Id.Should().Be(matterId);
+        var trail = AssociationProvenanceJson.Read(created.GetAttributeValue<string>("sprk_associationprovenance"));
+        trail.Should().NotBeNull();
+        trail!.Incomplete.Should().Be(incomplete);
+    }
+
     [Fact]
     public async Task CaptureAsync_SameEmailAlreadyCaptured_ReconcilesToCanonicalAndSkipsReassociation()
     {
@@ -157,8 +201,7 @@ public sealed class EmailUploadCaptureSeamTests
         dv.Setup(d => d.UpdateAsync("sprk_communication", It.IsAny<Guid>(),
                 It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("dataverse down"));
-        var enrichment = new Mock<ICommunicationEnrichmentService>();
-        var capture = BuildCapture(dv, out _, enrichment);
+        var capture = BuildCapture(dv, out _);
 
         var request = EmailSave("<err@x.com>",
             new SaveEntityReference { EntityType = "Matter", EntityId = Guid.NewGuid() });

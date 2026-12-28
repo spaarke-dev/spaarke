@@ -4,7 +4,7 @@
     <title>Project wrap-up</title>
     <phase>5 Wrap-up</phase>
     <gate>after 041</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Project-close gates (code-review, adr-check, test-diet) and documentation</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -84,4 +84,15 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Completed 2026-12-13. Steps 1-4 and 6 ran 2026-12-10: final review (notes/final-review.md, no open F-class finding),
+    /test-diet (notes/test-diet-report.md; addendum 2026-12-13 classifies task 023's three tests MAINTAIN in place),
+    follow-ups filed (#4064 nightly p95 alert, #4065 route traces, #4066 send with attachments), repo-cleanup, lessons.
+    2026-12-13: owner dropped the 7-day wait; NFR-03 met on per-form evidence plus a synthetic by-regarding run
+    (notes/results-2026-12.md). README and plan Complete with numbers; status drift check passes. Test matters
+    MAT-000122..125 kept (owner; their relationships are RemoveLink, a delete would not remove children).
+    Quality gates: no code changed in this task; task 023's code passed its own review and uac-r2 acceptance (#4166).
+    Out-of-scope defects found here: none.
+    rework: none task 090
+  </notes>
 </task>

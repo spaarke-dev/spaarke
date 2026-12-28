@@ -28,7 +28,9 @@ public class EmailDocumentFilingApplyCallerGuardTests
     private static readonly IReadOnlyList<Caller> ApprovedCallers = new[]
     {
         new Caller("src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs",
-            "Task 155b-2: the Office save's .eml create, with the targets the save decided (EmailFilingAtCreate) from the plan."),
+            "Task 155b-2: the Office save's .eml create, with the targets the save decided (EmailFilingAtCreate) from the plan. "
+            + "Task 162 gate F1: a copy stored in its canonical's secure container, linked to the secure record that claims it "
+            + "(server-derived, never from the request)."),
         new Caller("src/server/api/Sprk.Bff.Api/Workers/Office/UploadFinalizationWorker.cs",
             "Task 155c: the attachment children and the fallback create, with the decision the save carried on the payload."),
         new Caller("src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs",

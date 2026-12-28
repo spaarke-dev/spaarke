@@ -44,7 +44,8 @@ public class SecureChildLineageTests
             .Should().BeEquivalentTo(SecureChildLineage.Roots);
     }
 
-    /// <summary>Every lookup files a row under a root or another mirrored child — never an identity or a service request.</summary>
+    /// <summary>Every lookup files a row under a root or another mirrored child — never an identity or a non-secure core (a service
+    /// request; an import batch, spaarke-data-onboarding-r1 task 036a).</summary>
     [Fact]
     public void EveryLookupTargetsARootOrAMirroredChild()
     {
@@ -55,8 +56,9 @@ public class SecureChildLineageTests
             {
                 (SecureChildLineage.IsRoot(target) || SecureChildLineage.IsChild(target))
                     .Should().BeTrue($"{table.LogicalName}.{column} targets {target}");
-                target.Should().NotBe("sprk_servicerequest",
-                    "the ownership resolver never looks through a service request, so nothing under one is secure");
+                RecordOwnershipResolver.NonSecureCoreRoots.Should().NotContain(target,
+                    "the ownership resolver never looks through a non-secure core (a service request, an import batch), so nothing "
+                    + "under one is secure");
             }
         }
     }
@@ -90,17 +92,43 @@ public class SecureChildLineageTests
         // Nine since ebilling-r1 task 026 (FR-15, D-94): + sprk_regardinginvoiceline -> sprk_billingevent.
         signalSubjects.Should().HaveCount(9);
         signalSubjects.Should().Contain("sprk_regardinginvoiceline", "sprk_billingevent");
+        // Task 023 criterion 4 (2026-12-09): + the IP right subject and the IP family stamp, on the Decision Record only (uac-r2: no R1
+        // producer files a Signal under an IP right).
         decisionRecord.Where(l => l.Key.StartsWith("sprk_regarding", StringComparison.Ordinal))
             .ToDictionary(l => l.Key, l => l.Value)
-            .Should().BeEquivalentTo(signalSubjects);
+            .Should().BeEquivalentTo(new Dictionary<string, string>(signalSubjects)
+            {
+                ["sprk_regardingipright"] = "sprk_ipright",
+                ["sprk_regardingipfamily"] = "sprk_ipfamily",
+            });
+        signalSubjects.Keys.Should().NotContain(["sprk_regardingipright", "sprk_regardingipfamily"]);
         decisionRecord.Should().Contain(new Dictionary<string, string>
         {
             ["sprk_matter"] = "sprk_matter",
             ["sprk_project"] = "sprk_project",
             ["sprk_workassignment"] = "sprk_workassignment",
         });
-        decisionRecord.Should().HaveCount(12);
+        decisionRecord.Should().HaveCount(14);
         decisionRecord.Keys.Should().NotContain("sprk_regardingservicerequest");
+        decisionRecord.Keys.Should().NotContain("sprk_regardingimportbatch", "an import batch is a non-secure core (036a)");
+    }
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): an import batch is treated exactly like a service request — a
+    /// non-secure core of its own family. It is an ownership parent but not a reparentable child, neither a lineage root nor a lineage
+    /// child, no lineage lookup targets it, and its stage runs (sprk_processingjob) get no lineage row for it.
+    /// </summary>
+    [Fact]
+    public void AnImportBatch_IsANonSecureCore_LikeTheServiceRequest()
+    {
+        RecordOwnershipResolver.NonSecureCoreRoots.Should().BeEquivalentTo(["sprk_servicerequest", "sprk_importbatch"]);
+        RecordOwnershipResolver.IsOwnershipParent("sprk_importbatch").Should().BeTrue("a stage run or Decision Record under it is routed");
+        RecordOwnershipResolver.IsReparentableChild("sprk_importbatch").Should().BeFalse();
+        RecordOwnershipResolver.IsReparentableChild("sprk_servicerequest").Should().BeFalse();
+        SecureChildLineage.IsRoot("sprk_importbatch").Should().BeFalse();
+        SecureChildLineage.IsChild("sprk_importbatch").Should().BeFalse();
+        SecureChildLineage.Children.Keys.Should().NotContain("sprk_processingjob");
+        SecureChildLineage.Children.Values.SelectMany(c => c.Lookups.Values).Should().NotContain("sprk_importbatch");
     }
 
     /// <summary>
@@ -349,6 +377,56 @@ public class SecureChildLineageTests
         });
         RecordOwnershipResolver.IsOwnershipParent(table).Should().BeTrue();
         RecordOwnershipResolver.IsReparentableChild(table).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 051 (uac-r2 K2, 2026-12-10): a design item's representation document CITES a document and files
+    /// nothing. Must fire: the item's only ownership parent is its right, so an item under an ordinary right that cites a Secure
+    /// document is owned like its right and never pulled into the Secure Record Owners team by the document. Must not fire: the
+    /// right and the family stamp stay parents, and a trademark class row (no document lookup) is unchanged.
+    /// </summary>
+    [Fact]
+    public void ADesignItemsRepresentationDocument_IsACitation_NotAParent()
+    {
+        var (right, family, secureDocument) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var item = new Microsoft.Xrm.Sdk.Entity("sprk_ipdesignitem", Guid.NewGuid())
+        {
+            ["sprk_rightid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", right),
+            ["sprk_regardingipfamily"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipfamily", family),
+            ["sprk_representationdocumentid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_document", secureDocument),
+        };
+
+        RecordOwnershipResolver.IsCitation("sprk_ipdesignitem", "sprk_representationdocumentid").Should().BeTrue();
+        RecordOwnershipContext.ParentsOf(item).Select(p => p.EntityLogicalName).Should().BeEquivalentTo("sprk_ipright", "sprk_ipfamily");
+        RecordOwnershipContext.ParentsOf(item).Select(p => p.RecordId).Should().NotContain(secureDocument,
+            "a Secure document it cites must not decide the item's owner or isolation");
+        RecordOwnershipResolver.IsCitation("sprk_ipdesignitem", "sprk_rightid").Should().BeFalse("the right is the item's filing parent");
+    }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 060b (owner decision 2026-12-11): a renewal's invoice CITES an invoice and files nothing. Must fire:
+    /// the invoice is an ownership-parent table that many renewals share, so read as a parent it would file the renewal under the
+    /// invoice's matter and pull an ordinary right's renewal into a Secure invoice's isolation. Must not fire: the right and the family
+    /// stamp stay parents, the right's lookup is no citation, and the invoice is no lineage lookup of the renewal.
+    /// </summary>
+    [Fact]
+    public void ARenewalsInvoice_IsACitation_NotAParent()
+    {
+        var (right, family, secureInvoice) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var renewal = new Microsoft.Xrm.Sdk.Entity("sprk_iprenewal", Guid.NewGuid())
+        {
+            ["sprk_rightid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", right),
+            ["sprk_regardingipfamily"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipfamily", family),
+            ["sprk_invoiceid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_invoice", secureInvoice),
+        };
+
+        RecordOwnershipResolver.IsOwnershipParent("sprk_invoice").Should().BeTrue("the invoice is a parent table, which is why the lookup must be declared a citation");
+        RecordOwnershipResolver.IsCitation("sprk_iprenewal", "sprk_invoiceid").Should().BeTrue();
+        RecordOwnershipContext.ParentsOf(renewal).Select(p => p.EntityLogicalName).Should().BeEquivalentTo("sprk_ipright", "sprk_ipfamily");
+        RecordOwnershipContext.ParentsOf(renewal).Select(p => p.RecordId).Should().NotContain(secureInvoice,
+            "a Secure invoice it cites must not decide the renewal's owner or isolation");
+        RecordOwnershipResolver.IsCitation("sprk_iprenewal", "sprk_rightid").Should().BeFalse("the right is the renewal's filing parent");
+        SecureChildLineage.Children["sprk_iprenewal"].Lookups.Keys.Should().BeEquivalentTo("sprk_rightid", "sprk_regardingipfamily");
     }
 
     /// <summary>
@@ -662,6 +740,15 @@ public class SecureChildLineageTests
             ["sprk_procedureassignment"] = ExternalMarker.HardDeny,
             ["sprk_ruleset"] = ExternalMarker.HardDeny,
             ["sprk_storedfile"] = ExternalMarker.HardDeny,
+            // spaarke-ip-module-r1 task 030: never external until task 031 decides external grants on a family.
+            ["sprk_ipright"] = ExternalMarker.Never,
+            ["sprk_iprightlink"] = ExternalMarker.Never,
+            ["sprk_ipinventorlink"] = ExternalMarker.Never,
+            ["sprk_ipownership"] = ExternalMarker.Never,
+            ["sprk_iptrademarkclass"] = ExternalMarker.Never,
+            ["sprk_ipdesignitem"] = ExternalMarker.Never,
+            ["sprk_iprenewal"] = ExternalMarker.Never,
+            ["sprk_ipwizardrun"] = ExternalMarker.Never,
         };
 
         foreach (var table in SecureChildLineage.Children.Values)
@@ -703,7 +790,15 @@ public class SecureChildLineageTests
     public void NeverExternalTables_AreTheCommunicationContentTables()
     {
         SecureChildLineage.NeverExternalTables.Should().BeEquivalentTo(
-            "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity");
+            "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity",
+            // spaarke-ip-module-r1 task 030: the IP children are never external (no grant can name a family) until task 031.
+            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+            // spaarke-ip-module-r1 task 050: the right's class rows and design item rows.
+            "sprk_iptrademarkclass", "sprk_ipdesignitem",
+            // spaarke-ip-module-r1 task 060: the right's renewal period rows.
+            "sprk_iprenewal",
+            // spaarke-ip-module-r1 task 037b (b1): the family's wizard run rows.
+            "sprk_ipwizardrun");
         SecureChildLineage.ExternalMarkerOf("sprk_affinity").Should().Be(ExternalMarker.Never);
         SecureChildLineage.ExternalMarkerOf("sprk_matter").Should().BeNull("a root declares no marker: its own flags decide it");
         SecureChildLineage.ExternalMarkerOf("sprk_unknown").Should().BeNull();
@@ -744,6 +839,51 @@ public class SecureChildLineageTests
             SecureChildLineage.ExternalMarkerOf(table)!.Kind.Should().BeOneOf(
                 new[] { ExternalMarkerKind.HardDeny, ExternalMarkerKind.Never }, $"{table} is a hard-deny table");
         SecureChildLineage.NeverExternalTables.Should().NotIntersectWith(RecordOwnershipResolver.RestrictedContentTables);
+    }
+
+    /// <summary>
+    /// #1821, task 194b: a document filed under several records is owned through its parent document, then its core records, then
+    /// its <c>sprk_related*</c> links, whatever order Dataverse returns its columns in. The first one's business unit decides an
+    /// ordinary document's owner, so a reversed order would give the document to another unit's team.
+    /// </summary>
+    [Fact]
+    public void ADocumentsPrimary_IsItsParentDocument_ThenItsCoreRecord_ThenARelatedLink()
+    {
+        var parentDocument = new Microsoft.Xrm.Sdk.EntityReference("sprk_document", Guid.NewGuid());
+        var matter = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", Guid.NewGuid());
+        var communication = new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", Guid.NewGuid());
+        var row = new Microsoft.Xrm.Sdk.Entity("sprk_document", Guid.NewGuid())
+        {
+            ["sprk_relatedcommunication"] = communication,
+            ["sprk_matter"] = matter,
+            ["sprk_parentdocument"] = parentDocument,
+        };
+
+        Parents().Should().Equal(parentDocument.Id, matter.Id, communication.Id);
+        row.Attributes.Remove("sprk_parentdocument");
+        Parents().Should().Equal(matter.Id, communication.Id);
+
+        IEnumerable<Guid> Parents() => RecordOwnershipContext.OrderedParentsOf(row).Select(p => p.RecordId);
+    }
+
+    /// <summary>
+    /// #1821, task 194b: within each of those groups a document's lookups keep their declaration order, and the version link, added
+    /// to the shared filing definition here, comes last.
+    /// </summary>
+    [Fact]
+    public void ADocumentsLookupOrder_KeepsTheDeclarationOrderInEachGroup_AndTheVersionLinkLast()
+    {
+        string[] core = ["sprk_matter", "sprk_project", "sprk_workassignment"];
+        var declared = Spaarke.Dataverse.Invariants.RecordFilingLookups.ByTable["sprk_document"].Select(l => l.Column).ToList();
+        declared.Should().Contain(core).And.Contain("sprk_parentdocument");
+
+        SecureChildLineage.Children["sprk_document"].LookupOrder.Should().Equal(
+        [
+            "sprk_parentdocument",
+            .. declared.Where(core.Contains),
+            .. declared.Where(c => c != "sprk_parentdocument" && !core.Contains(c)),
+            "sprk_currentversionid",
+        ]);
     }
 
     /// <summary>Task 191b: the predicate's two document edges are registry lookups of the document (a renamed column would

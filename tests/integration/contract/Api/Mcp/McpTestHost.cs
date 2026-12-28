@@ -29,8 +29,8 @@ namespace Sprk.Bff.Api.Tests.Api.Mcp;
 /// <summary>
 /// TESTS ONLY (spaarkeai-mcp-bff-api-r1 task 020). An in-process host that boots the PRODUCTION <c>AddMcpModule</c>,
 /// <c>MapMcpEndpoints</c> and <c>RateLimitingModule</c> on a real Kestrel listener (loopback, ephemeral port) behind a real JwtBearer scheme
-/// that accepts the tokens <see cref="MintToken"/> signs. Kestrel, not TestServer, because only Kestrel enforces the 256 KiB request-body
-/// limit (TestServer's request has no <c>IHttpMaxRequestBodySizeFeature</c>). It scans THIS assembly for tool classes, so the probe tools
+/// that accepts the tokens <see cref="MintToken"/> signs. Kestrel, not TestServer, because only Kestrel enforces the request-body
+/// limit (<c>McpEndpoints.MaxRequestBodyBytes</c>, 48 MiB; TestServer's request has no <c>IHttpMaxRequestBodySizeFeature</c>). It scans THIS assembly for tool classes, so the probe tools
 /// below are the "tools" of the area; it registers no production tool and no Dataverse client.
 /// </summary>
 internal sealed class McpTestHost : IAsyncDisposable
@@ -65,12 +65,16 @@ internal sealed class McpTestHost : IAsyncDisposable
     /// <summary>
     /// Starts the host. <paramref name="extraConfig"/> is layered over the base configuration; <paramref name="logs"/>, when given, receives
     /// every log entry at Information and above (no provider otherwise); <paramref name="mapExtra"/> maps further routes after the MCP routes.
+    /// <paramref name="productionPipeline"/> true runs the production <c>UseSpaarkeMiddleware()</c> (CORS, security headers, the global exception
+    /// handler, authentication, authorization, audit enrichment, rate limiter) instead of the bare three-middleware stack, for a test whose answer
+    /// depends on what production does with an exception that escapes the route (an over-limit body's <c>BadHttpRequestException</c>).
     /// </summary>
     public static async Task<McpTestHost> StartAsync(
         bool mcpEnabled,
         IReadOnlyDictionary<string, string?>? extraConfig = null,
         ILoggerProvider? logs = null,
-        Action<WebApplication>? mapExtra = null)
+        Action<WebApplication>? mapExtra = null,
+        bool productionPipeline = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
@@ -113,6 +117,11 @@ internal sealed class McpTestHost : IAsyncDisposable
         // admin probe tool (tests/integration/auth/Mcp) is in this assembly too; here it admits nobody.
         builder.Services.AddAuthorization(o => o.AddPolicy("SystemAdmin", p => p.RequireAssertion(_ => false)));
         builder.Services.AddRateLimitingModule();
+        if (productionPipeline)
+        {
+            builder.Services.AddCors(); // UseSpaarkeMiddleware calls UseCors(); the production policy set (CorsModule) is not under test here
+        }
+
         builder.Services.AddMcpModule(builder.Configuration, McpProbeTools.Served);
 
         var app = builder.Build();
@@ -122,9 +131,17 @@ internal sealed class McpTestHost : IAsyncDisposable
             await next(context);
         });
         app.UseMiddleware<BufferingRecorder>(buffering);
-        app.UseAuthentication();
-        app.UseAuthorization();
-        app.UseRateLimiter();
+        if (productionPipeline)
+        {
+            app.UseSpaarkeMiddleware();
+        }
+        else
+        {
+            app.UseAuthentication();
+            app.UseAuthorization();
+            app.UseRateLimiter();
+        }
+
         app.MapMcpEndpoints();
         mapExtra?.Invoke(app);
         await app.StartAsync();
@@ -251,14 +268,20 @@ internal sealed class McpTestHost : IAsyncDisposable
 /// <summary>
 /// The tool scan set of every MCP test host in this assembly: all its types EXCEPT the tools in
 /// <see cref="StartupRefusalNamespace"/>, which break the per-tool rule on purpose (task 021 fix round 1) and are served only by
-/// the host that proves the app refuses to start on them.
+/// the host that proves the app refuses to start on them, and the tools in <see cref="ProfileNarrowingNamespace"/>
+/// (specialist-legal-agents-contracts-r2 task 011), whose visibility depends on the host's agent-profile service and which only the
+/// host that registers one serves.
 /// </summary>
 internal static class McpProbeTools
 {
     internal const string StartupRefusalNamespace = "Sprk.Bff.Api.Tests.Auth.Mcp.StartupRefusals";
 
+    internal const string ProfileNarrowingNamespace = "Sprk.Bff.Api.Tests.Auth.Mcp.ProfileNarrowing";
+
     public static IEnumerable<Type> Served =>
-        typeof(McpProbeTools).Assembly.GetTypes().Where(t => !string.Equals(t.Namespace, StartupRefusalNamespace, StringComparison.Ordinal));
+        typeof(McpProbeTools).Assembly.GetTypes().Where(t =>
+            !string.Equals(t.Namespace, StartupRefusalNamespace, StringComparison.Ordinal)
+            && !string.Equals(t.Namespace, ProfileNarrowingNamespace, StringComparison.Ordinal));
 }
 
 /// <summary>What the probe tools and the request pipeline saw in one <see cref="McpTestHost"/>.</summary>

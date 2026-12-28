@@ -31,9 +31,19 @@
 # increment `manifest_version` for content changes only.
 
 schema_version: 1
-manifest_version: 17
-last_updated: 2026-12-01
+manifest_version: 20
+last_updated: 2026-12-25
 author_task: customer-provisioning-orchestration-r1 / task 202
+# manifest_version 20 (2026-12-25, customer-provisioning-orchestration-r1, owner decision 2026-12-25): PRQ-C-15 ADDED - "Keep
+# deleted Dataverse records" is on, at 30 days, in every new customer environment before customer data goes in. Environments
+# created before 2026-12-25 are reported as not checked, never refused: turning it on there needs its own owner go.
+# manifest_version 19 (2026-12-23, customer-provisioning-orchestration-r1, owner directive 2026-12-23): PRQ-E-09 requires only
+# Sidecar-Shared-Secret, the one secret Seed-PlatformKeyVault.ps1 creates since T252. It still demanded the two retired client
+# secrets, which must never be created in a new environment, so no new environment could pass it. Copies kept in an existing
+# vault do not fail it. What a new environment contains: SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md section 6.0.
+# manifest_version 18 (2026-12-11, messaging-communication-app-r4 task 024): PRQ-S-03 no longer checks Microsoft.EventGrid or
+# Microsoft.Communication - the ACS module (the only user of both) is retired with the native message channel (ADR-046 amendment);
+# H1's default list dropped them too.
 # manifest_version 17 (2026-12-01, eBilling #2232 / #1915): PRQ-S-03 also checks Microsoft.Security - a prod eBilling stamp
 # deploys Microsoft.Security/defenderForStorageSettings (modules/ebilling-file-store.bicep); H1's default list gained it too.
 # manifest_version 16 (2026-11-23, customer-provisioning-orchestration-r1 ISS-030 / #2925): PRQ-C-03 no longer fails an upgrade
@@ -349,7 +359,7 @@ prereqs:
     scope: once_per_customer
     frequency: once per sub (fresh subs)
     owner: Spaarke platform admin
-    consequence_of_absence: F6 — `az deployment sub create` fails on unregistered provider even after `az provider register` reports success. The list is the namespaces infrastructure/bicep/customer.bicep and the modules it composes deploy (Microsoft.Cache is Azure Managed Redis, task 242; Microsoft.OperationalInsights is monitoring; Microsoft.EventGrid and Microsoft.Communication are the ACS chat module and Microsoft.SignalRService the SignalR module, both conditional; Microsoft.Security is the eBilling file store's Defender for Storage settings on a prod stamp) and mirrors H1's default RequiredResourceProviders (SubscriptionReadinessOptions.cs) except Microsoft.ManagedServices, which H1 registers for Model 2 Lighthouse only. No customer stamp deploys Microsoft.ContainerRegistry (the platform ACR is in the platform subscription).
+    consequence_of_absence: F6 — `az deployment sub create` fails on unregistered provider even after `az provider register` reports success. The list is the namespaces infrastructure/bicep/customer.bicep and the modules it composes deploy (Microsoft.Cache is Azure Managed Redis, task 242; Microsoft.OperationalInsights is monitoring; Microsoft.SignalRService is the SignalR module, conditional; Microsoft.Security is the eBilling file store's Defender for Storage settings on a prod stamp) and mirrors H1's default RequiredResourceProviders (SubscriptionReadinessOptions.cs) except Microsoft.ManagedServices, which H1 registers for Model 2 Lighthouse only. No customer stamp deploys Microsoft.ContainerRegistry (the platform ACR is in the platform subscription).
     check_recipe:
       cli: |
         set -o pipefail
@@ -357,7 +367,7 @@ prereqs:
         # Mirrors SubscriptionReadinessOptions.RequiredResourceProviders (H1) minus Microsoft.ManagedServices (Model 2 Lighthouse) - change both together.
         for ns in Microsoft.Web Microsoft.Storage Microsoft.KeyVault Microsoft.CognitiveServices Microsoft.Search \
                   Microsoft.ServiceBus Microsoft.Cache Microsoft.DocumentDB Microsoft.OperationalInsights \
-                  Microsoft.Insights Microsoft.ManagedIdentity Microsoft.EventGrid Microsoft.SignalRService Microsoft.Communication \
+                  Microsoft.Insights Microsoft.ManagedIdentity Microsoft.SignalRService \
                   Microsoft.Security; do
           st=$(az provider show --namespace "$ns" --subscription {stampSubscriptionId} --query registrationState -o tsv | tr -d '\r')
           if [ "$st" != "Registered" ]; then echo "NOT_REGISTERED: $ns='${st:-<none>}'"; failed=1; fi
@@ -607,7 +617,7 @@ prereqs:
     related_findings: [FR-38, DS-8-uami-dv-appuser-maturity, spec.md-MUST-path-x]
 
   - id: PRQ-E-09
-    name: Platform KV secrets pre-seeded (fresh envs)
+    name: Platform KV secret pre-seeded (fresh envs)
     scope: once_per_env
     frequency: once per env, on drift
     owner: Spaarke platform admin (via `scripts/provisioning/Seed-PlatformKeyVault.ps1`)
@@ -618,13 +628,13 @@ prereqs:
         vault="sprk-controlplane-{env}-kv"
         names=$(az keyvault secret list --vault-name "$vault" --query "[].name" -o tsv | tr -d '\r') || { echo "cannot list secrets in $vault (does it exist, and does the operator hold data-plane list rights?)"; exit 1; }
         failed=0
-        for s in Dataverse-ClientSecret BFF-API-ClientSecret Sidecar-Shared-Secret; do
+        for s in Sidecar-Shared-Secret; do
           echo "$names" | grep -qix "$s" || { echo "MISSING platform KV secret $s in $vault"; failed=1; }
         done
         [ "$failed" = 0 ] || exit 1
         echo ok
-      expect: '`ok` - the platform vault `sprk-controlplane-{env}-kv` holds the three secrets `Seed-PlatformKeyVault.ps1` seeds (`Dataverse-ClientSecret`, `BFF-API-ClientSecret`, `Sidecar-Shared-Secret`); names only - values are never read. (`scripts/canonical-secret-catalog/manifest.yaml` describes the customer vaults, not this one)'
-    remediation: Author + run `Seed-PlatformKeyVault.ps1` (audit-gap-09; task 084 canonical manifest already provides source-of-truth).
+      expect: '`ok` - the platform vault `sprk-controlplane-{env}-kv` holds the one secret `Seed-PlatformKeyVault.ps1` seeds, `Sidecar-Shared-Secret`; names only - values are never read. Older secrets kept in the vault are ignored. (`scripts/canonical-secret-catalog/manifest.yaml` describes the customer vaults, not this one)'
+    remediation: Run `scripts/provisioning/Seed-PlatformKeyVault.ps1 -Environment {env}`. Never add a client secret to the platform vault by hand to satisfy a check (deployment guide section 6.0).
     related_findings: [audit-gap-09-platform-kv-secrets-unseeded]
 
   - id: PRQ-E-10
@@ -1123,3 +1133,48 @@ prereqs:
          intake file, or answer the Step 1e-bis prompt) and keep the confirmation with the run record. Do NOT set it on
          the strength of a verbal "should be fine".
     related_findings: [C7, SPA-external-access-platform-r3 design 4.6 item 7]
+
+  - id: PRQ-C-15
+    name: Deleted Dataverse records are kept for 30 days in the customer's environment ("Keep deleted Dataverse records")
+    scope: once_per_customer
+    frequency: once per customer, right after the operator creates the environment (PRQ-C-09) and BEFORE the run - only records deleted after it is on can be restored. Checked again after the run (skill Step 6e), when the Spaarke tables exist
+    owner: Spaarke platform admin (Power Platform admin of the stamp's tenant)
+    consequence_of_absence: 'Nothing fails: a record someone deletes by mistake is gone, and turning the setting on afterwards does not bring it back. L2 does not turn it on - Microsoft documents the admin center as the only way to do that - so this check is the only gate.'
+    check_recipe:
+      cli: |
+        set -o pipefail
+        res=$(echo "{dvUrl}" | sed 's#/$##')
+        created=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/organizations?\$select=createdon" --query "value[0].createdon" -o tsv | tr -d '\r') || { echo "NOT CHECKED: cannot read the organization row on $res"; exit 1; }
+        case "$created" in 20[0-9][0-9]-*) ;; *) echo "NOT CHECKED: organization.createdon is '$created' on $res"; exit 1 ;; esac
+        # An environment that existed before the owner's decision is not changed or refused: it needs its own owner go.
+        if [[ "$created" < "2026-12-25" ]]; then echo "SKIP: NOT CHECKED - $res was created $created, before this setting became part of the setup; turning it on there needs its own owner go"; exit 0; fi
+        rows=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/recyclebinconfigs?\$select=name,cleanupintervalindays,statecode,isreadyforrecyclebin&\$filter=name%20eq%20%27organization%27%20or%20name%20eq%20%27contact%27%20or%20name%20eq%20%27sprk_matter%27" --query "value[].[name,cleanupintervalindays,statecode,isreadyforrecyclebin]" -o tsv | tr -d '\r') || { echo "NOT CHECKED: cannot read recyclebinconfig on $res"; exit 1; }
+        sol=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/solutions?\$select=uniquename&\$filter=uniquename%20eq%20%27SpaarkeMaster%27" --query "value[].uniquename" -o tsv | tr -d '\r') || { echo "NOT CHECKED: cannot read solutions on $res"; exit 1; }
+        tables="organization contact"
+        [ -z "$sol" ] || tables="$tables sprk_matter"
+        for t in $tables; do
+          row=$(printf '%s\n' "$rows" | awk -F'\t' -v t="$t" '$1 == t')
+          [ -n "$row" ] || { echo "deleted records are not kept for '$t' on $res (no recyclebinconfig row): turn the setting on, or wait for its background job"; exit 1; }
+          days=$(echo "$row" | cut -f2); state=$(echo "$row" | cut -f3); ready=$(echo "$row" | cut -f4)
+          [ "$state" = 0 ] || { echo "recyclebinconfig '$t' is not active on $res (statecode '$state')"; exit 1; }
+          case "$ready" in [Tt]rue) ;; *) echo "recyclebinconfig '$t' is not ready on $res (isreadyforrecyclebin '$ready'): the background job is still running or failed"; exit 1 ;; esac
+          # -1 on a table means "the organization's number"; the organization row itself must carry it.
+          if [ "$t" != organization ] && [ "$days" = -1 ]; then continue; fi
+          [ "$days" = 30 ] || { echo "recyclebinconfig '$t' keeps deleted records for '$days' days on $res (must be 30)"; exit 1; }
+        done
+        echo "ok: $tables"
+      expect: '`ok: organization contact` before the run, `ok: organization contact sprk_matter` after it - the setting is on, finished and at 30 days. `SKIP: NOT CHECKED` (exit 0) for an environment created before 2026-12-25. `NOT CHECKED` (exit 1) when it cannot be read'
+    remediation: |
+      1. Power Platform admin center -> Manage -> Environments -> the environment -> Settings -> Product -> Features ->
+         Deleted records: turn on "Keep deleted Dataverse records", enter 30 days, Save. Do it before any customer data goes in.
+      2. A background job ("Enable keeping deleted data for Organization") sets it up: allow 30 minutes, then re-run the check.
+         If it is still not ready: Settings -> Audit and logs -> System jobs. A failed job stays listed with its error; a
+         finished one disappears.
+      3. If the check reports another number of days for 'organization' (-1 = none set), set it on that row (Microsoft Learn,
+         "Restore deleted records with code": the organization row holds the number for every table):
+           res=$(echo "{dvUrl}" | sed 's#/$##')
+           id=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/recyclebinconfigs?\$select=recyclebinconfigid&\$filter=name%20eq%20%27organization%27" --query "value[0].recyclebinconfigid" -o tsv | tr -d '\r')
+           az rest --method patch --resource "$res" --url "$res/api/data/v9.2/recyclebinconfigs($id)" --body '{"cleanupintervalindays": 30}' --headers "Content-Type=application/json"
+      Never delete a recyclebinconfig row: deleting the organization row turns the setting off.
+      https://learn.microsoft.com/power-platform/admin/restore-deleted-table-records
+    related_findings: [owner decision 2026-12-25]

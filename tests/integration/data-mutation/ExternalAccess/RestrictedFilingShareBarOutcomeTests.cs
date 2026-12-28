@@ -55,8 +55,20 @@ public class RestrictedFilingShareBarOutcomeTests
 
     /// <summary>The bar as its callers compose it; each seam can be withheld as a caller without it does.</summary>
     private RestrictedFilingShareBar Bar(bool probe = true, bool shares = true, bool webApi = true) =>
-        new(_entities.Object, probe ? SecureChildShareWorld.ColumnProbe() : null, shares ? _shares : null,
-            webApi ? _users : null, _log);
+        new(_entities.Object, probe ? Probe() : null, shares ? _shares : null, webApi ? _users : null, _log);
+
+    /// <summary>The world's column probe, with #4311's record column on a communication when the world has it.</summary>
+    private Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.EntityColumnProbe Probe()
+    {
+        var inner = SecureChildShareWorld.ColumnProbe();
+        return async (table, ct) =>
+        {
+            var columns = new HashSet<string>(await inner(table, ct), StringComparer.OrdinalIgnoreCase);
+            if (_world.CommunicationsHaveAccessRecordColumn && string.Equals(table, "sprk_communication", StringComparison.OrdinalIgnoreCase))
+                columns.Add(AccessInheritance.Column);
+            return columns;
+        };
+    }
 
     // ── Arrange helpers ──
 
@@ -201,10 +213,13 @@ public class RestrictedFilingShareBarOutcomeTests
     [Fact]
     public async Task AfterFiling_WhenOwnValueIsRestrictedButTheLiveFilingIsStandard_DecidesFromTheFiling()
     {
-        // After a re-file the stored value may still be the OLD target's; the after-filing bar decides from the live filing
-        // (#3707: a filed message's effective value is its inherited one).
+        // After a re-file the stored value may still be the OLD target's; the after-filing bar decides from the live filing and
+        // the message's record (#4311: its effective value is max(own, inherited), and this Restricted was only inherited).
         var (message, rows) = Message(FiledUnder(Matter(InheritedAccessPermission.Standard)));
+        _world.CommunicationsHaveAccessRecordColumn = true;
         _world.Set("sprk_communication", message, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        _world.Set("sprk_communication", message, AccessInheritance.Column, new AccessInheritance(
+            [$"sprk_matter:{Guid.NewGuid():D}"], false, InheritedAccessPermission.Restricted, false, null).Serialize());
         ShareWith(rows, External);
 
         var outcome = await Bar().AfterFilingAsync(message, CancellationToken.None);

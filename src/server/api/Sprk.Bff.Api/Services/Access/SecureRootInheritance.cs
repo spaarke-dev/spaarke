@@ -4652,18 +4652,10 @@ public sealed partial class SecureRootInheritance
     /// <summary>
     /// A write key's logical column: <c>sprk_RegardingMatter@odata.bind</c> → <c>sprk_regardingmatter</c>,
     /// <c>_sprk_regardingmatter_value</c> → <c>sprk_regardingmatter</c>, any case → lower.
+    /// The rule lives in Spaarke.Dataverse ServerOwnedColumnRule (data-onboarding 015 step 4a).
     /// </summary>
-    internal static string NormalizeColumn(string key)
-    {
-        var name = (key ?? string.Empty).Trim();
-        var at = name.IndexOf('@');
-        if (at >= 0)
-            name = name[..at];
-        // 165d fix round: a key of exactly "_value" has no column inside it, and slicing it threw.
-        if (name.Length > "_value".Length && name.StartsWith('_') && name.EndsWith("_value", StringComparison.OrdinalIgnoreCase))
-            name = name[1..^"_value".Length];
-        return name.ToLowerInvariant();
-    }
+    internal static string NormalizeColumn(string key) =>
+        Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.NormalizeColumn(key);
 
     /// <summary>A bind path (<c>/sprk_matters(…)</c> or <c>sprk_matters(…)</c>) or a bare GUID.</summary>
     private static bool TryParseBindOrGuid(string value, out Guid id)

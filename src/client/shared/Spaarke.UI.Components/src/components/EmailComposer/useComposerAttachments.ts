@@ -190,6 +190,8 @@ export function useComposerAttachments(options: IUseComposerAttachmentsOptions):
         })
         .catch((err: unknown) => {
           if (!mountedRef.current) return;
+          // The user already removed this file: there is nothing to drop and nothing to tell them.
+          if (removedWhileUploadingRef.current.delete(item.id)) return;
           // Upload failed -> drop the unsendable item and surface a visible error. Never blocks sending the
           // already-resolved attachments.
           removeItemRef.current(item.id);
@@ -286,6 +288,13 @@ export function useComposerAttachments(options: IUseComposerAttachmentsOptions):
       } else if (item?.source === 'local' && !item.documentId) {
         // Its upload may still be running: the document it creates is deleted when it arrives.
         removedWhileUploadingRef.current.add(id);
+        // The removed file no longer counts as in flight, or it would block Send until its abandoned upload settles.
+        setResolvingIds(prev => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
       }
       removeItem(id);
     },

@@ -24,8 +24,16 @@
 // until a host registers one (see `kindRouter.ts`).
 // =============================================================================
 
-/** Kinds with a defined envelope shape + wired producer/consumer (this project). */
-export const ACTIVE_NOTIFICATION_KINDS = ['suggestion', 'communication-assessed', 'communication-arrived'] as const;
+/**
+ * Kinds with a defined envelope shape + wired producer/consumer. `rules-notice` (spaarke-rules-engine-r1 task 407a): a docketing rule's
+ * Notify outcome; its envelope is ids only (`RulesNoticeEnvelope`).
+ */
+export const ACTIVE_NOTIFICATION_KINDS = [
+  'suggestion',
+  'communication-assessed',
+  'communication-arrived',
+  'rules-notice',
+] as const;
 
 /** Valid discriminator values reserved for future kinds — no envelope shape, no consumer yet. */
 export const RESERVED_NOTIFICATION_KINDS = ['job-complete', 'share', 'system-alert'] as const;
@@ -100,8 +108,24 @@ export interface SuggestionEnvelope {
   expiresAt: string;
 }
 
-/** Union of the two currently-shipped envelope shapes. A future kind may add a new member. */
-export type NotificationEnvelope = CommunicationEnvelope | SuggestionEnvelope;
+/**
+ * Mirrors `Sprk.Bff.Api.Services.Notifications.Envelopes.RulesNoticeEnvelope` (spaarke-rules-engine-r1 task 407a). IDENTIFIERS ONLY:
+ * no title, no snippet, no rule or record text. The host opens the record through the BFF, which checks access again.
+ */
+export interface RulesNoticeEnvelope {
+  kind: 'rules-notice';
+  /** The record the notice names (Dataverse record id). */
+  regardingRecordId: string;
+  /** Dataverse logical name of that record (e.g. `"sprk_matter"`). */
+  regardingRecordType: string;
+  /** The rule key of the rule that planned the notice (a content code). */
+  ruleKey: string;
+  /** The outcome kind: `"Notify"` in R1. */
+  outcomeKind: string;
+}
+
+/** Union of the currently-shipped envelope shapes. A future kind may add a new member. */
+export type NotificationEnvelope = CommunicationEnvelope | SuggestionEnvelope | RulesNoticeEnvelope;
 
 // =============================================================================
 // The signal-only payload pushed over SignalR (mirrors `NotificationSignal` in

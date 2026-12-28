@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using FluentAssertions;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Xunit;

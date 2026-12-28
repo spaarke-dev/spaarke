@@ -31,6 +31,9 @@ public sealed class ScriptedWorkItemClaimHandler(string coreTable) : IWorkItemCl
     /// <summary>Task 015b: what <see cref="ReadRefusedEditsAsync"/> answers (default: nothing to show).</summary>
     public WorkItemRefusedEditsRead RefusedEdits { get; set; } = WorkItemRefusedEditsRead.None;
 
+    /// <summary>#4478: whether items of this handler's kind can have such edits (default: they can, as the intake handler's).</summary>
+    public bool CanHaveRefusedEdits { get; set; } = true;
+
     /// <summary>Each refused-edits read's core id, in order.</summary>
     public List<Guid> RefusedAsked { get; } = new();
 

@@ -497,6 +497,42 @@ public class RecordOwnerLookupCacheTests
             "no production caller passes a cache to the R3 readers");
         typeof(RecordOwnerLookupCache).GetMethods(All).Should().NotContain(m => m.Name.Contains("CannotBeSecureOwner"),
             "the cache keeps no R3 answer");
+
+        // spaarkeai-word-add-in-r1 task 166 (uac-r2 B4): the ONE member that compares an id with the Secure owner team a request
+        // has already FOUND, its row form, and nothing else named for that question takes the cache.
+        typeof(Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer).GetMethods(All)
+            .Where(m => m.Name.StartsWith("Is", StringComparison.Ordinal)
+                        && m.GetParameters().Any(p => p.ParameterType == typeof(RecordOwnerLookupCache)))
+            .Select(m => m.Name)
+            .Should().BeEquivalentTo("IsFoundSecureOwnerTeamAsync", "IsOwnedByFoundSecureTeamAsync");
+    }
+
+    /// <summary>Task 166: the peek behind that comparison answers only a found team, and never reads.</summary>
+    [Fact]
+    public async Task FoundSecureOwnerTeam_AnswersOnlyATeamTheRequestFound()
+    {
+        var team = Guid.NewGuid();
+        var cache = RequestCache();
+        cache.FoundSecureOwnerTeam("unit", "team").Should().BeNull("nothing was asked yet");
+
+        await cache.SecureOwnerTeamAsync("unit", "team", () => Task.FromResult<(Guid?, string?)>((null, null)));
+        await cache.SecureOwnerTeamAsync("unit", "team", () => Task.FromResult<(Guid?, string?)>((null, "ambiguous")));
+        var fault = () => cache.SecureOwnerTeamAsync("unit", "team", () => Task.FromException<(Guid?, string?)>(new TimeoutException()));
+        await fault.Should().ThrowAsync<TimeoutException>();
+        cache.FoundSecureOwnerTeam("unit", "team").Should().BeNull("not found, a refusal and a fault are no answer");
+
+        var reading = new TaskCompletionSource<(Guid?, string?)>();
+        var asked = cache.SecureOwnerTeamAsync("unit", "team", () => reading.Task);
+        cache.FoundSecureOwnerTeam("unit", "team").Should().BeNull("a read in flight is no answer, and is not waited for");
+        reading.SetResult((team, null));
+        await asked;
+        cache.FoundSecureOwnerTeam("unit", "team").Should().Be(team);
+        cache.FoundSecureOwnerTeam("another unit", "team").Should().BeNull();
+        cache.FoundSecureOwnerTeam("unit", "another team").Should().BeNull();
+
+        var pass = new RecordOwnerLookupCache();
+        await pass.SecureOwnerTeamAsync("unit", "team", () => Task.FromResult<(Guid?, string?)>((team, null)));
+        pass.FoundSecureOwnerTeam("unit", "team").Should().BeNull("only a request's instance answers");
     }
 
     /// <summary>An ended request's <c>Items</c>: every access throws, as a disposed <c>HttpContext</c>'s does.</summary>

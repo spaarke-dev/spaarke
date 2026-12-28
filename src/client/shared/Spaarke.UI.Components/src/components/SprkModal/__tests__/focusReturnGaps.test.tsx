@@ -34,8 +34,25 @@ function openWithClick(button: HTMLElement): void {
   });
 }
 
-/** Tabster may mark a dialog aria-hidden in jsdom (FAILURE-MODES G-21), so dialogs and their controls are read with `hidden`. */
-const dialogNamed = (name: string): HTMLElement => screen.getByRole('dialog', { name, hidden: true });
+/**
+ * The dialog whose `aria-labelledby` title reads `name`. Tabster marks the dialogs behind an active modal aria-hidden on a
+ * deferred pass (~250 ms; FAILURE-MODES G-21), and an aria-hidden element has NO accessible name (accname step 2A in
+ * dom-accessibility-api, whatever `hidden: true` says), so `getByRole('dialog', { name })` finds the record dialog behind
+ * a child only when that pass has not run yet. The title is read directly, so the answer does not depend on the race.
+ */
+const dialogNamed = (name: string, root: HTMLElement = document.body): HTMLElement => {
+  const titled = Array.from(root.querySelectorAll<HTMLElement>('[role="dialog"]')).filter(
+    dialog =>
+      (dialog.getAttribute('aria-labelledby') ?? '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(id => dialog.ownerDocument.getElementById(id)?.textContent?.trim() ?? '')
+        .join(' ') === name
+  );
+  if (titled.length !== 1) throw new Error(`Expected one dialog titled "${name}", found ${titled.length}`);
+  return titled[0];
+};
+/** Tabster may mark a dialog aria-hidden in jsdom (FAILURE-MODES G-21), so controls are read with `hidden`. */
 const buttonNamed = (name: string): HTMLElement => screen.getByRole('button', { name, hidden: true });
 
 // --- A record dialog with a child dialog opened from a button inside it --------------------------------------------
@@ -248,7 +265,7 @@ describe('#2707 gap 1 in a frame: an opener that takes no focus', () => {
     await waitFor(() => expect(child.contains(frameDoc.activeElement)).toBe(true), WAIT);
     const realFocus = Object.getPrototypeOf(opener).focus as (this: HTMLElement) => void;
     jest.spyOn(opener, 'focus').mockImplementation(() => focusOpener(() => realFocus.call(opener)));
-    return { frameDoc, record: inFrame.getByRole('dialog', { name: 'Record', hidden: true }), opener };
+    return { frameDoc, record: dialogNamed('Record', frameDoc.body), opener };
   }
 
   function closeChildInFrame(frameDoc: Document): void {

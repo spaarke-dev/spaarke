@@ -55,6 +55,21 @@ public interface IIdempotencyService
     Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Reads whether a processing lock on <paramref name="eventId"/> is held, by any owner, WITHOUT taking, renewing or releasing it.
+    /// <see langword="true"/> held; <see langword="false"/> not held; <see langword="null"/> when the store could not be read (never a guess).
+    /// </summary>
+    /// <remarks>
+    /// ebilling-r1 task 196 (ISS-074, ontology-r1 point C). A default method that answers <see langword="null"/>: an implementer that cannot
+    /// read a lock never claims to know. Component Justification (CLAUDE.md §11): (1) Existing — <see cref="TryAcquireProcessingLockAsync(string, string, TimeSpan?, CancellationToken)"/>
+    /// answers "held" only by taking the lock, and fails open (answers "taken") on a store fault; <see cref="RenewProcessingLockAsync"/> reads
+    /// only its own owner's lock and rewrites it. (2) Extension — neither can be extended to a read: the acquire's contract is to take the lock,
+    /// and its fail-open answer is relied on by every job. (3) Cost of doing nothing — <c>GET /api/finance/procedures/{id}</c> could tell the
+    /// page whether drafting is running only by taking the version's drafting locks, which would make a concurrent <c>/draft</c> or publish
+    /// refuse 409; and publish would have to take the pending key to look at it.
+    /// </remarks>
+    Task<bool?> IsProcessingLockHeldAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult<bool?>(null);
+
+    /// <summary>
     /// Extends the processing lock <paramref name="ownerId"/> holds on <paramref name="eventId"/> to
     /// <paramref name="lockDuration"/> from now (a heartbeat for work that can outlive one lock duration). Returns
     /// <see langword="true"/> only when the lock was read back as THIS owner's and extended; <see langword="false"/> when

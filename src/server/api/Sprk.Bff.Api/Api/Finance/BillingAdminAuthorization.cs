@@ -180,7 +180,7 @@ public static class BillingAdminAuthorization
 
             var probe = services.GetService<CallerRecordAccessProbe>();
             var token = TokenHelper.ExtractBearerTokenOrNull(http);
-            foreach (var privilege in new[] { RateCardImportEndpoints.CreateRateCardPrivilege, RateCardImportEndpoints.CreateRatePrivilege })
+            foreach (var privilege in RateCardCopyForwardChecks().Select(c => c.Operation))
             {
                 CallerPrivilegeAnswer answer;
                 try
@@ -297,8 +297,9 @@ public static class BillingAdminAuthorization
         {
             procedureId = await ruleSets.ProcedureOfRuleSetAsync(ruleSetId, ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            // A client abort is not a failed read: it propagates (as ProcedureEndpoints.WithCallerPermissionsAsync), no error logged, no 403 written.
             logger.LogError(ex,
                 "Rule set {RuleSetId}: its Procedure could not be read for the Procedure {Operation} check; denying (fail closed)", ruleSetId, operation);
             return ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier);
@@ -338,4 +339,16 @@ public static class BillingAdminAuthorization
             ? record // no id, no check: the filter denies
             : FinanceAuthorizationTargets.Authorize(record.Checks.Append(Check(WriteRuleSetPrivilege, "sprk_rulesets")).Concat(extra).ToArray());
     }
+
+    /// <summary>
+    /// The table privileges a RATE CARD Procedure's version copy-forward needs beyond <see cref="CreateProcedureVersion"/>: Create on
+    /// <c>sprk_ratecard</c> and <c>sprk_ratecardrate</c>, declared once (task 196). <see cref="RequireRateCardCreateOnARateCardProcedure"/> asks
+    /// each one's privilege (<see cref="FinanceAuthorizationCheck.Operation"/>) of the probe as the caller, in this order; the Procedure read's
+    /// add-version flag (<c>ProcedurePermissions.CanAddVersion</c>) asks the same checks through the Finance filter's evaluator.
+    /// </summary>
+    internal static IReadOnlyList<FinanceAuthorizationCheck> RateCardCopyForwardChecks() =>
+    [
+        Check(RateCardImportEndpoints.CreateRateCardPrivilege, "sprk_ratecards"),
+        Check(RateCardImportEndpoints.CreateRatePrivilege, "sprk_ratecardrates"),
+    ];
 }

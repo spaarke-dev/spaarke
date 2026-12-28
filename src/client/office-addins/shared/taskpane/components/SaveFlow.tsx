@@ -47,10 +47,21 @@ import {
   type StageStatus,
   type UseSaveFlowOptions,
   type SaveAttachmentsAnswer,
+  type EmailFiledTo,
 } from '../hooks/useSaveFlow';
+import {
+  CHANGE_NEEDS_NEWER_OUTLOOK_TEXT,
+  FILING_CHANGE_UNFINISHED_TEXT,
+  REFILE_DIALOG_PAGE_PATHS,
+  canChangeFilingInDialog,
+  openRefileDialog,
+  recordLabel as recordLabelOf,
+} from '@shared/commands/refileDialog';
 import type { DocumentIdentityState, ResolvedRelatedRecord } from '../services/documentIdentityService';
 import { fileDocumentToRecord } from '../services/documentFilingService';
 import { useAnnounce } from '../hooks/useAnnounce';
+import { useAttachmentContentLengths } from '../hooks/useAttachmentContentLengths';
+import type { EmailContentReader } from '../services/emailContentCapture';
 import { describeEmailFilingProblem, type EmailFilingProblem } from '../services/emailFilingNotice';
 import {
   ATTACHMENTS_ADD_UNCONFIRMED_TITLE,
@@ -105,6 +116,7 @@ import {
   unsavedAttachmentReasons,
   withoutNames,
   type SavedAttachmentCounts,
+  type SavedAttachmentFile,
 } from '../services/savedEmailAttachments';
 
 /** True inside the browser test harness (taskpane-test.html sets the flag). */
@@ -350,7 +362,7 @@ const useStyles = makeStyles({
     marginTop: tokens.spacingVerticalXXS,
   },
   // Task 141 (owner points 1-3, 9): the one "Saved to Spaarke" section — the item's own lines, "Filed to" with its icon
-  // link, the unsaved-attachments warning and the smaller "Save again as a new document".
+  // link and the unsaved-attachments warning.
   savedBarLine: {
     display: 'flex',
     alignItems: 'center',
@@ -370,7 +382,7 @@ const useStyles = makeStyles({
     flexShrink: 0,
     color: tokens.colorPaletteYellowForeground1,
   },
-  saveAgainLink: {
+  savedBarLink: {
     alignSelf: 'flex-start',
     minWidth: 'auto',
     paddingLeft: 0,
@@ -447,8 +459,8 @@ interface SavedBarModel {
    */
   copyUrl: string | null;
   /**
-   * Task 141: an item with no version path (an email): the section also shows its subject, sender and date, the
-   * "Unsaved attachments" warning (`unsavedAttachments`) and the smaller "Save again as a new document".
+   * Task 141: an item with no version path (an email): the section also shows its subject, sender and date and the
+   * "Unsaved attachments" warning (`unsavedAttachments`).
    */
   itemDetails?: boolean;
   /** Task 141 (owner point 9): some attachment is known unsaved. */
@@ -457,6 +469,19 @@ interface SavedBarModel {
   unsavedAttachmentsDetail?: string[];
   /** Round 2: an add's job could not be followed to a final phase — offers "Check again" beside the neutral title. */
   checkAgain?: boolean;
+  /**
+   * Task 157c: the email's Communication and where it is filed now — "Change" (or, without DialogApi 1.2, the one-line
+   * note) beside "Filed to". Absent: no Change (C's id not known, not filed, or the filing not known).
+   */
+  change?: ChangeFilingTarget;
+}
+
+/** Task 157c: what the Change / Clear dialog is opened for — C's id and the record C is filed to now. */
+interface ChangeFilingTarget {
+  communicationId: string;
+  currentRecord: ResolvedRelatedRecord;
+  /** What the pane does once the dialog changed or cleared the filing: re-read it and show the new state. */
+  refresh: () => void;
 }
 
 /**
@@ -600,6 +625,12 @@ export interface SavedDocumentState {
   attachmentsNotStored?: string[];
   /** Task 151: set by this pane's own (first) save of an email — see {@link FirstSaveAttachments}. Absent otherwise. */
   firstSaveAttachments?: FirstSaveAttachments;
+  /**
+   * Task 157c (task 155, owner Q3): the save's `emailFiledTo` — the email was already in Spaarke, filed to this record, not
+   * the pick, and a save never moves it. "This email is filed to {name}" with Change. Absent otherwise, and dropped once a
+   * Change or Clear succeeded.
+   */
+  emailFiledTo?: EmailFiledTo;
 }
 
 /**
@@ -620,7 +651,19 @@ export interface SavedDocumentPaneState {
    * `canDetectDocumentChanges` below, which makes the button an enabled "Save" unconditionally then.
    */
   contentChangedSinceSave: boolean;
+  /**
+   * Task 164: this email is already in Spaarke in a copy the server would not name, so the pane offers no save of it.
+   * Kept here with the rest so a tab switch cannot bring the save form back.
+   */
+  emailCopyWithheld?: true;
 }
+
+/** Task 164: the server withheld the identical copy (no Read on it, hidden from the caller, or the check failed). */
+const EMAIL_COPY_WITHHELD_TEXT =
+  "This email is already in Spaarke, but Spaarke can't give you access to the saved copy. Nothing new was saved.";
+/** Task 164: "Show saved email" found nothing, failed, or could not run (compose mode). */
+const SAVED_EMAIL_NOT_SHOWN_TEXT =
+  "This email is already in Spaarke, but the saved copy couldn't be shown. Nothing new was saved.";
 
 /** The pane's saved state before anything has been saved this session. */
 export const DEFAULT_SAVED_DOCUMENT_PANE_STATE: SavedDocumentPaneState = {
@@ -640,6 +683,19 @@ function relatedRecordLabel(view: RelatedRecordView): string {
  */
 function relatedRecordNumber(view: RelatedRecordView): string | null {
   return view.displayName && view.number ? view.number : null;
+}
+
+/**
+ * Task 157 fix round 1 (finding 6): "File to record" on a saved attachment re-files the whole email through its
+ * Communication (`PUT /api/v1/documents/{id}` on an Email Attachment document, task 156). Said before the PUT ...
+ */
+export function filesTheEmailText(recordName: string): string {
+  return `This files the email and its saved files to ${recordName}.`;
+}
+
+/** ... and in the result line: the email was filed, not just the attachment. */
+export function emailFiledToText(recordName: string): string {
+  return `The email and its saved files were filed to ${recordName}`;
 }
 
 /**
@@ -836,6 +892,21 @@ export interface SaveFlowProps {
   /** Task 145: the per-name counts of those attachments (two same-name attachments are told apart by count). */
   standaloneSavedAttachmentCounts?: SavedAttachmentCounts;
   /**
+   * Task 157c (S17): those attachments with their sizes. A file attachment listed with sizes is saved (not tickable, not
+   * sent again) only when one of the same name has its size. Undefined = by name (and counts) as before.
+   */
+  standaloneSavedAttachmentFiles?: SavedAttachmentFile[];
+  /**
+   * Task 157c (157a, R11): the C-only answer — the email has no readable `.eml`, but its Communication exists, is filed and
+   * readable. Shown as "This email is in Spaarke, filed to {record}" with Change; Save is still offered.
+   */
+  emailCommunication?: { communicationId: string; record: ResolvedRelatedRecord };
+  /**
+   * Task 157 fix round 1 (D-R3): the host's attachment-content read (the one the save uses), so the "already saved" skip
+   * compares an attachment's decoded content length with the stored size. Absent → the name rule only.
+   */
+  readAttachmentContent?: EmailContentReader['getAttachmentContent'];
+  /**
    * Task 111: called after the pane FILED the open (already-in-Spaarke, known-unfiled) document to a record, so the
    * host can put that record into its identity state — the card and the confirmation box then show it without a
    * reload. `documentId` is canonical (ADR-044).
@@ -977,6 +1048,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     documentIdentity,
     standaloneSavedAttachmentNames,
     standaloneSavedAttachmentCounts,
+    standaloneSavedAttachmentFiles,
+    emailCommunication,
+    readAttachmentContent,
     onRetryDocumentIdentity,
     onDocumentFiled,
     canOpenRecord = false,
@@ -1161,13 +1235,24 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
                 ticked: mergeSavedAttachmentNames(firstSaveBeforeAdd.ticked, pending?.addAttachmentIds ?? []) ?? [],
               }
             : firstSaveAttachments;
+          // Task 157c (task 155, owner Q3): the server filed the email to another record than the pick (it was already in
+          // Spaarke, filed there; a save never moves it) — the bar names that record, and a notice says so with Change.
+          const filedElsewhere = !isAdd ? answer.emailFiledTo : undefined;
           return {
             savedDocument: {
               documentId: savedId,
               savedName: pending?.name ?? '',
-              filedTo: pending?.filedTo,
-              ...(pending?.filedToNumber ? { filedToNumber: pending.filedToNumber } : {}),
-              ...(pending?.filedRecord ? { filedRecord: pending.filedRecord } : {}),
+              ...(filedElsewhere
+                ? {
+                    filedTo: filedElsewhere.name,
+                    filedRecord: { entityType: filedElsewhere.entityType, id: filedElsewhere.id },
+                    emailFiledTo: filedElsewhere,
+                  }
+                : {
+                    filedTo: pending?.filedTo,
+                    ...(pending?.filedToNumber ? { filedToNumber: pending.filedToNumber } : {}),
+                    ...(pending?.filedRecord ? { filedRecord: pending.filedRecord } : {}),
+                  }),
               lastSave: pending?.mode ?? 'create',
               ...(emailFilingProblem ? { emailFilingProblem } : {}),
               ...(attachmentsAdded ? { attachmentsAdded } : {}),
@@ -1431,8 +1516,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   useEffect(() => {
     setSaveModeChoice(null);
   }, [documentIdentity]);
-  // Task 120: an item already in Spaarke that has no version path (an email — no document bytes) defaults to "already
-  // saved, nothing to send"; saving it again is the explicit "a new document" choice. Never a version of an email.
+  // Task 120: an item already in Spaarke that has no version path (an email — no document bytes) is "already saved,
+  // nothing to send". Never a version of an email, and (task 164) never a second save of it.
   const saveMode = useMemo(
     () => resolveSaveMode(documentIdentity, saveModeChoice, { versionable: canSaveNewVersion }),
     [documentIdentity, saveModeChoice, canSaveNewVersion]
@@ -1455,14 +1540,11 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         announce('Save mode: a new document. The existing document will not be changed.', 'polite');
       } else if (choice === 'version') {
         announce(`Save mode: a new version of ${saveMode.documentLabel ?? 'the existing document'}.`, 'polite');
-      } else if (saveMode.versionable === false) {
-        // Task 120: an email's "Don't save again".
-        announce(`Not saving again. The ${itemNoun} stays saved in Spaarke.`, 'polite');
       } else {
         announce('Save as a new document is no longer selected. Save is unavailable.', 'polite');
       }
     },
-    [announce, saveMode.documentLabel, saveMode.versionable, itemNoun]
+    [announce, saveMode.documentLabel]
   );
 
   // NFR-11: announce what identity resolution decided for Save.
@@ -1860,6 +1942,12 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   const [saveEmail, setSaveEmail] = useState(true);
   const firstSaveMode = hostType === 'outlook' && savedDocument === null && !isExistingMode && attachments.length > 0;
   const attachmentsOnly = firstSaveMode && !saveEmail;
+  // Fix round 1 (D-R3): the decoded content length of each attachment a sized saved file could match (read only for those).
+  const attachmentContentLengths = useAttachmentContentLengths(
+    standaloneSavedAttachmentNames !== undefined ? attachments : undefined,
+    standaloneSavedAttachmentFiles,
+    readAttachmentContent
+  );
   // Task 143: the attachments saved on their own (the email lookup's not_saved answer) show as saved, never tickable.
   // No names → no marks at all (task 141's rule), and every attachment tickable as before.
   const firstSaveStates = useMemo(
@@ -1870,10 +1958,20 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             standaloneSavedAttachmentNames,
             undefined,
             undefined,
-            standaloneSavedAttachmentCounts
+            standaloneSavedAttachmentCounts,
+            // Task 157c (S17): same name AND size = already saved; same name, other size = a different file, saved.
+            standaloneSavedAttachmentFiles,
+            // Fix round 1 (D-R3): the size compared is the decoded content length, never Outlook's size.
+            attachmentContentLengths
           )
         : undefined,
-    [attachments, standaloneSavedAttachmentNames, standaloneSavedAttachmentCounts]
+    [
+      attachments,
+      standaloneSavedAttachmentNames,
+      standaloneSavedAttachmentCounts,
+      standaloneSavedAttachmentFiles,
+      attachmentContentLengths,
+    ]
   );
   // Task 145: a name only partly saved on its own keeps every attachment of it tickable, with its one-line note.
   const firstSavePartialNotes = useMemo(
@@ -1963,10 +2061,68 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     );
   };
 
+  // Task 157c (owner Q9): the attachments an attachments-only save saved with no record — "File to record" for them,
+  // with the server's answer per document. Nothing when none is known to have no record.
+  const renderAttachmentsOnlyFiling = () => {
+    const documents = attachmentsOnlyOutcome?.unfiledDocuments;
+    if (!documents?.length) return null;
+    const allFiled = attachmentFilingResults.length === documents.length && attachmentFilingResults.every(r => r.ok);
+    return (
+      <div className={styles.section} data-testid="attachments-only-file-to-record">
+        <Text size={200}>
+          {documents.length === 1
+            ? `${documents[0]!.name} is saved but not filed to a record.`
+            : `${documents.length} saved attachments are not filed to a record.`}
+        </Text>
+        {!allFiled && (
+          <>
+            <RelatedToPicker
+              value={attachmentFileTarget}
+              onChange={record => {
+                setAttachmentFileTarget(record);
+              }}
+              candidates={relatedCandidates}
+              candidatesLoading={candidatesLoading}
+              onSearch={relatedSearch}
+              allowedTypes={[...SAVE_TARGET_TYPES]}
+              defaultType="Matter"
+              disabled={attachmentFiling}
+            />
+            {/* Fix round 1 (finding 6): filing a saved attachment files the whole email (task 156) — said before the PUT. */}
+            {attachmentFileTarget && (
+              <Text size={200} className={styles.savedBarDetail} data-testid="attachments-only-files-the-email">
+                {filesTheEmailText(attachmentFileTarget.name)}
+              </Text>
+            )}
+            <div className={styles.filingActions}>
+              <Button
+                appearance="primary"
+                {...(attachmentFiling ? { icon: <Spinner size="tiny" /> } : {})}
+                onClick={() => void handleFileSavedAttachments()}
+                disabled={!attachmentFileTarget || attachmentFiling}
+              >
+                File to record
+              </Button>
+            </div>
+          </>
+        )}
+        {attachmentFilingResults.map(result => (
+          <Text
+            key={result.documentId}
+            size={200}
+            className={result.ok ? styles.savedBarDetail : styles.filingError}
+            data-testid="attachments-only-filed"
+            {...(result.ok ? {} : { role: 'alert' })}
+          >
+            {result.name}: {result.text}
+          </Text>
+        ))}
+      </div>
+    );
+  };
+
   // Cancel = clear the current selection + fields (wizard "Cancel" pattern), and return the save mode to
-  // the identity's default. Task 088: in the saved state it also leaves that state — the pane returns to an
-  // empty form (what "Save Another" did before the success card was replaced), so Outlook can still save the
-  // same email again, e.g. with other attachments.
+  // the identity's default.
   const handleCancel = useCallback(() => {
     setSelectedEntity(null);
     setDocumentName('');
@@ -1997,6 +2153,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     if (documentIdentity.kind !== 'resolved' || cleanGuid(documentIdentity.documentId) !== savedDocument.documentId) {
       return;
     }
+    // Task 164: a failed re-check keeps the earlier identity; that is not a refresh.
+    if (documentIdentity.lastReadFailed) return;
     const refreshedName = documentIdentity.documentName || documentIdentity.fileName || null;
     const refreshedFiledTo: FiledTo =
       resolvedRelatedRecord.kind === 'associated'
@@ -2044,9 +2202,11 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     }
     if (!pending.sawChecking) return;
     attachmentsRefreshRef.current = null;
+    // Task 164: an identity kept through a failed re-check is not the server's answer to this re-read.
     const identityOfThisDocument =
       documentIdentity !== undefined &&
       documentIdentity.kind === 'resolved' &&
+      !documentIdentity.lastReadFailed &&
       cleanGuid(documentIdentity.documentId) === pending.documentId;
     const serverNames =
       identityOfThisDocument &&
@@ -2217,6 +2377,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // (pre-save version mode) it clears nothing (there is no saved state yet) but still flips the save
   // mode choice, unlocking the name box into the plain create form; after a save it leaves the saved
   // state the same way 088 did.
+  // Task 164: documents only. Both callers need document bytes (a refused version save, and the locked name), so an
+  // email never reaches this.
   const handleSaveAsNewInstead = useCallback(() => {
     updateSavedState(() => DEFAULT_SAVED_DOCUMENT_PANE_STATE);
     setSaveModeChoice('new');
@@ -2454,6 +2616,157 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     [apiBaseUrl, getAccessToken]
   );
 
+  // Task 157c (design 144 §3.7, owner 2026-12-04): Change / Clear where the email is filed, in a dialog over the host
+  // window (`openRefileDialog`). The dialog runs no sign-in: this pane serves its searches (`relatedSearch`) and the filing
+  // PATCH. Outcome: changed / cleared → the target's `refresh` re-reads the filing and the pane shows the new state;
+  // unfinished → the dialog has ended (fix round 4: C has moved, so its filing is stale), the filing is re-read, because
+  // C has already moved (fix round 2, finding 2: a 409 refile_unfinished, or a saved move whose confirm failed), and the
+  // pane says so itself (`renderFilingChangeUnfinishedNotice`); refused / error → the dialog already said so
+  // and the pane keeps the old filing (M3); cancelled / unavailable → nothing changes. Never throws.
+  //
+  // Fix round 4 (coordinator, 2026-12-15): an unfinished outcome ENDS the dialog, so the dialog no longer says it; the pane
+  // shows `FILING_CHANGE_UNFINISHED_TEXT` in a visible notice after the re-read. The notice stays until
+  // the next Change / Clear starts.
+  const [changingFiling, setChangingFiling] = useState(false);
+  const [filingChangeUnfinished, setFilingChangeUnfinished] = useState(false);
+  const handleChangeFiling = useCallback(
+    async (target: ChangeFilingTarget) => {
+      setChangingFiling(true);
+      setFilingChangeUnfinished(false);
+      try {
+        const outcome = await openRefileDialog({
+          communicationId: target.communicationId,
+          currentRecord: target.currentRecord,
+          pagePath: hostType === 'word' ? REFILE_DIALOG_PAGE_PATHS.word : REFILE_DIALOG_PAGE_PATHS.outlook,
+          apiBaseUrl,
+          getAccessToken,
+          search: relatedSearch,
+        });
+        if (outcome.kind === 'changed' || outcome.kind === 'cleared') {
+          announce(
+            outcome.kind === 'changed' ? 'The email was moved. Checking its filing.' : 'The email was unfiled.',
+            'polite'
+          );
+          target.refresh();
+        } else if (outcome.kind === 'unfinished') {
+          target.refresh();
+          // The visible MessageBar announces itself, as the pane's other notices do; no announce() (it would read twice).
+          setFilingChangeUnfinished(true);
+        }
+      } finally {
+        setChangingFiling(false);
+      }
+    },
+    [hostType, apiBaseUrl, getAccessToken, relatedSearch, announce]
+  );
+
+  // Task 157c: "Change" beside a filing — only where the dialog can be served (DialogApi 1.2); otherwise the one-line note
+  // (157-brief decision: no second sign-in path, no reopen loop).
+  const renderChangeFiling = (target: ChangeFilingTarget): React.ReactElement =>
+    canChangeFilingInDialog() ? (
+      <Button
+        appearance="transparent"
+        size="small"
+        className={styles.savedBarLink}
+        onClick={() => void handleChangeFiling(target)}
+        disabled={changingFiling || isSaving}
+        data-testid="change-filing"
+      >
+        Change
+      </Button>
+    ) : (
+      <Text size={200} className={styles.savedBarDetail} data-testid="change-filing-needs-newer-outlook">
+        {CHANGE_NEEDS_NEWER_OUTLOOK_TEXT}
+      </Text>
+    );
+
+  // Task 157c: the C id the identity answer gave for THIS saved document (only when the caller may read C), with (fix round
+  // 1, D-R1) the record C itself is filed to — what Change and Clear act on. `undefined` unless both came.
+  const communicationFilingOf = (
+    documentId: string
+  ): { communicationId: string; record: ResolvedRelatedRecord } | undefined =>
+    documentIdentity !== undefined &&
+    documentIdentity !== 'checking' &&
+    documentIdentity.kind === 'resolved' &&
+    cleanGuid(documentIdentity.documentId) === cleanGuid(documentId) &&
+    documentIdentity.communicationId &&
+    documentIdentity.communicationRecord
+      ? { communicationId: documentIdentity.communicationId, record: documentIdentity.communicationRecord }
+      : undefined;
+
+  // Task 157c: after a Change / Clear on the email this pane saved, re-read its filing (the attachments re-read path
+  // applies the identity's record to the saved bar) and drop the save's "filed to" notice — the filing is the user's now.
+  const refreshSavedFiling = useCallback(
+    (documentId: string) => {
+      updateSavedState(prev => {
+        if (!prev.savedDocument || prev.savedDocument.documentId !== documentId || !prev.savedDocument.emailFiledTo) {
+          return prev;
+        }
+        const { emailFiledTo: _dropped, ...rest } = prev.savedDocument;
+        return { ...prev, savedDocument: rest };
+      });
+      if (!requestAttachmentsRefresh(documentId, [])) onRetryDocumentIdentity?.();
+    },
+    [updateSavedState, requestAttachmentsRefresh, onRetryDocumentIdentity]
+  );
+  const refreshIdentity = useCallback(() => onRetryDocumentIdentity?.(), [onRetryDocumentIdentity]);
+
+  // Task 157c (owner Q9): "File to record" for the attachments an attachments-only save saved with no record — the existing
+  // `PUT /api/v1/documents/{id}` (documentFilingService) for each, one at a time; the server's answer is shown per document.
+  const [attachmentFileTarget, setAttachmentFileTarget] = useState<EntitySearchResult | null>(null);
+  const [attachmentFiling, setAttachmentFiling] = useState(false);
+  const [attachmentFilingResults, setAttachmentFilingResults] = useState<
+    Array<{ name: string; documentId: string; ok: boolean; text: string }>
+  >([]);
+  const unfiledAttachmentDocuments = attachmentsOnlyOutcome?.unfiledDocuments;
+  useEffect(() => {
+    // A new outcome (or none) starts a new filing.
+    setAttachmentFileTarget(null);
+    setAttachmentFilingResults([]);
+  }, [unfiledAttachmentDocuments]);
+  const handleFileSavedAttachments = useCallback(async () => {
+    const target = attachmentFileTarget;
+    if (!target || !unfiledAttachmentDocuments?.length) return;
+    const alreadyFiled = new Set(attachmentFilingResults.filter(r => r.ok).map(r => r.documentId));
+    setAttachmentFiling(true);
+    const results: Array<{ name: string; documentId: string; ok: boolean; text: string }> = [];
+    try {
+      for (const document of unfiledAttachmentDocuments) {
+        if (alreadyFiled.has(document.documentId)) {
+          const earlier = attachmentFilingResults.find(r => r.documentId === document.documentId);
+          if (earlier) results.push(earlier);
+          continue;
+        }
+        const outcome = await fileDocumentToRecord({
+          apiBaseUrl,
+          getAccessToken,
+          documentId: document.documentId,
+          entityType: target.entityType,
+          recordId: target.id,
+          recordName: target.name,
+          recordNumber: target.displayInfo ?? null,
+        });
+        // Fix round 1 (finding 6): the PUT on an Email Attachment document re-files the whole email through its
+        // Communication (task 156), so the line says the email was filed, not just this attachment.
+        results.push(
+          outcome.ok
+            ? { ...document, ok: true, text: emailFiledToText(target.name) }
+            : { ...document, ok: false, text: outcome.message }
+        );
+      }
+    } finally {
+      setAttachmentFiling(false);
+    }
+    setAttachmentFilingResults(results);
+    const filed = results.filter(r => r.ok).length;
+    announce(
+      filed === results.length
+        ? `${emailFiledToText(target.name)}.`
+        : `${filed} of ${results.length} attachments filed.`,
+      'polite'
+    );
+  }, [attachmentFileTarget, unfiledAttachmentDocuments, attachmentFilingResults, apiBaseUrl, getAccessToken, announce]);
+
   // "New record" — BFF-backed inline create (Slice 3, #10). POST /api/office/quickcreate/{type}
   // creates the sprk_matter/sprk_project under the caller's ownership and returns it; the picker
   // auto-selects the created record as the Related-to. Matter (task 038): the request always carries
@@ -2585,6 +2898,40 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     if (flowState === 'complete') savedBarRef.current?.focus();
   }, [flowState]);
 
+  // Task 164: a duplicate email save that names no document is the server withholding the copy — there is nothing to
+  // open and nothing to save. Remembered in the pane state, announced, and focused (the Save button is gone).
+  const copyWithheldNow = flowState === 'duplicate' && itemNoun === 'email' && !duplicateInfo?.documentId;
+  const emailCopyWithheld = copyWithheldNow || savedStateBundle.emailCopyWithheld === true;
+  const withheldCardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!copyWithheldNow) return;
+    updateSavedState(prev => ({ ...prev, emailCopyWithheld: true }));
+    announce(EMAIL_COPY_WITHHELD_TEXT, 'polite');
+    withheldCardRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the answer arrives
+  }, [copyWithheldNow]);
+
+  // Task 164: "Show saved email" leaves the duplicate card only once the lookup has FOUND the saved email; otherwise the
+  // card stays and says so — the save form is never brought back.
+  const [savedEmailLookup, setSavedEmailLookup] = useState<'idle' | 'looking' | 'not_shown'>('idle');
+  const notShownRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The lookup shows 'checking' in the same batch as the click, so anything else here is its answer — or it did not
+    // run at all (compose mode).
+    if (savedEmailLookup !== 'looking' || documentIdentity === 'checking') return;
+    if (documentIdentity?.kind === 'resolved') {
+      setSavedEmailLookup('idle');
+      setSelectedEntity(null);
+      reset();
+      return;
+    }
+    setSavedEmailLookup('not_shown');
+    announce(SAVED_EMAIL_NOT_SHOWN_TEXT, 'polite');
+  }, [savedEmailLookup, documentIdentity, setSelectedEntity, reset, announce]);
+  useEffect(() => {
+    if (savedEmailLookup === 'not_shown') notShownRef.current?.focus();
+  }, [savedEmailLookup]);
+
   // Announce state changes
   useEffect(() => {
     if (flowState === 'uploading') {
@@ -2646,8 +2993,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   //
   // Task 141 (owner points 1-3, 9): ONE compact "Saved to Spaarke" section. View Document and Copy Link are icon buttons
   // with tooltips; "Filed to {name} ({number})" has an icon-only open-record button. For an email (`itemDetails`) it also
-  // carries the subject, From and Sent lines, the "Unsaved attachments" warning and a smaller "Save again as a new
-  // document" — there is no separate "Email" header and no separate "Filed to" card in the saved states.
+  // carries the subject, From and Sent lines and the "Unsaved attachments" warning — there is no separate "Email"
+  // header and no separate "Filed to" card in the saved states. Task 164: nothing here saves the email a second time
+  // (re-filing is "Change").
   const renderSavedBar = (bar: SavedBarModel) => {
     const viewLabel =
       buttonFeedback.view === 'done' ? 'Opened' : buttonFeedback.view === 'failed' ? "Couldn't open" : 'View Document';
@@ -2742,6 +3090,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
                       {bar.filedToNumber ? ` (${bar.filedToNumber})` : ''}.
                     </Text>
                   )}
+                  {bar.filedTo !== null && bar.change && renderChangeFiling(bar.change)}
                 </div>
               )
             )}
@@ -2759,7 +3108,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               <Button
                 appearance="transparent"
                 size="small"
-                className={styles.saveAgainLink}
+                className={styles.savedBarLink}
                 onClick={handleCheckAddAgain}
                 data-testid="saved-bar-check-again"
               >
@@ -2787,19 +3136,6 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
                 ))}
               </div>
             )}
-            {/* Task 120: an email may be saved again, e.g. to another record, behind this explicit action. The error banner
-                offers the same action while it shows one (OFFICE_009/OFFICE_016) — not twice. */}
-            {bar.itemDetails && !error?.offerSaveAsNew && (
-              <Button
-                appearance="transparent"
-                size="small"
-                className={styles.saveAgainLink}
-                onClick={handleSaveAsNewInstead}
-                disabled={isSaving}
-              >
-                Save again as a new document
-              </Button>
-            )}
           </MessageBarBody>
         </MessageBar>
         {manualCopyUrl && (
@@ -2813,6 +3149,15 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       </div>
     );
   };
+
+  // Fix round 4: a Change / Clear that did not finish. A non-blocking warning like the notices below; the filing shown
+  // beside it is the one the re-read returned.
+  const renderFilingChangeUnfinishedNotice = () =>
+    filingChangeUnfinished ? (
+      <MessageBar intent="warning" layout="multiline" data-testid="filing-change-unfinished">
+        <MessageBarBody>{FILING_CHANGE_UNFINISHED_TEXT}</MessageBarBody>
+      </MessageBar>
+    ) : null;
 
   // Task 131 (#2171): the save worked, but the email it reconciled to could not be filed to the chosen record. A
   // non-blocking warning beside the confirmation — never an error (the save succeeded) and never naming the record.
@@ -2895,6 +3240,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
 
   // The box for a save this pane just made.
   const savedBarOf = (saved: SavedDocumentState): SavedBarModel => {
+    const change = savedChangeTargetOf(saved);
     // Round 2: an add whose job could not be followed to a final phase says so neutrally (never failed, never added).
     const addUnconfirmed =
       Boolean(saved.attachmentsAdding?.length) && Boolean(saved.attachmentsAddJobs?.some(job => job.unconfirmed));
@@ -2917,6 +3263,21 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       unsavedAttachments: unsavedWarning !== undefined,
       ...(unsavedWarning ? { unsavedAttachmentsDetail: unsavedWarning } : {}),
       ...(addUnconfirmed ? { checkAgain: true } : {}),
+      // Task 157c: Change beside "Filed to" — not while the save's "filed to" notice offers it (one Change only).
+      ...(change && !saved.emailFiledTo ? { change } : {}),
+    };
+  };
+
+  // Task 157c: what Change opens for the email this pane saved — C's id (from the identity re-read after the save, only when
+  // the caller may read C) and, fix round 1 (D-R1), the record C ITSELF is filed to (never the saved document's own filing,
+  // which can differ). `undefined` when either is not known, or the bar shows no filing.
+  const savedChangeTargetOf = (saved: SavedDocumentState): ChangeFilingTarget | undefined => {
+    const communication = communicationFilingOf(saved.documentId);
+    if (!communication || typeof saved.filedTo !== 'string') return undefined;
+    return {
+      communicationId: communication.communicationId,
+      currentRecord: communication.record,
+      refresh: () => refreshSavedFiling(saved.documentId),
     };
   };
 
@@ -2937,6 +3298,22 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       itemDetails: !canSaveNewVersion,
       unsavedAttachments: unsavedWarning !== undefined,
       ...(unsavedWarning ? { unsavedAttachmentsDetail: unsavedWarning } : {}),
+      // Task 157c: Change beside "Filed to" when C's id is known and the email is filed (an unfiled one keeps "File to
+      // record"; a withheld or unknown filing offers nothing). Fix round 1 (D-R1): the dialog acts on C's OWN filing
+      // (`communicationRecord`), never the .eml's `relatedRecord`; without it (C unfiled, record not readable) no Change.
+      ...(() => {
+        const communication =
+          resolvedRelatedRecord.kind === 'associated' ? communicationFilingOf(identity.documentId) : undefined;
+        return communication
+          ? {
+              change: {
+                communicationId: communication.communicationId,
+                currentRecord: communication.record,
+                refresh: refreshIdentity,
+              },
+            }
+          : {};
+      })(),
     };
   };
 
@@ -3063,7 +3440,26 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   };
 
   // Render duplicate state. Task 143 (owner A1): with no document named (one this caller may not see), nothing to open.
+  // Task 164: an email is never offered another record here — that sent a second create. In production an email reaches
+  // this state only through a job whose identical copy was withheld, which names no document and gets the card below.
+  // With a document named (no server answer does today), the way on is the saved email, looked up again.
   const duplicateDocumentId = duplicateInfo?.documentId;
+  const handleShowSavedEmail = () => {
+    setSavedEmailLookup('looking');
+    onRetryDocumentIdentity?.();
+  };
+  const renderEmailCopyWithheld = () => (
+    <div ref={withheldCardRef} tabIndex={-1}>
+      <Card className={styles.duplicateCard}>
+        <MessageBar intent="info">
+          <MessageBarBody>
+            <MessageBarTitle>Already in Spaarke</MessageBarTitle>
+            {EMAIL_COPY_WITHHELD_TEXT}
+          </MessageBarBody>
+        </MessageBar>
+      </Card>
+    </div>
+  );
   const renderDuplicateState = () => (
     <Card className={styles.duplicateCard}>
       <MessageBar intent="info">
@@ -3080,16 +3476,29 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             View Existing Document
           </Button>
         )}
-        <Button
-          appearance="outline"
-          onClick={() => {
-            setSelectedEntity(null);
-            reset();
-          }}
-        >
-          Select Different Entity
-        </Button>
+        {itemNoun === 'email' ? (
+          <Button appearance="outline" onClick={handleShowSavedEmail} disabled={savedEmailLookup === 'looking'}>
+            Show saved email
+          </Button>
+        ) : (
+          <Button
+            appearance="outline"
+            onClick={() => {
+              setSelectedEntity(null);
+              reset();
+            }}
+          >
+            Select Different Entity
+          </Button>
+        )}
       </div>
+      {savedEmailLookup === 'not_shown' && (
+        <div ref={notShownRef} tabIndex={-1}>
+          <MessageBar intent="warning">
+            <MessageBarBody>{SAVED_EMAIL_NOT_SHOWN_TEXT}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
     </Card>
   );
 
@@ -3233,9 +3642,27 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       <>
         {/* Task 143: what an attachments-only save saved, and each attachment it did not. */}
         {renderAttachmentsOnlyOutcome()}
+        {renderAttachmentsOnlyFiling()}
+
+        {/* Task 157c (157a, R11): no readable .eml, but the email's Communication is in Spaarke and filed — say where,
+            with Change. Save stays offered (it never moves C). */}
+        {!hideForCreate && !showResolvedBox && emailCommunication && (
+          <MessageBar intent="info" layout="multiline" data-testid="email-communication-filed">
+            <MessageBarBody>
+              This email is in Spaarke, filed to{' '}
+              <Text weight="semibold">{recordLabelOf(emailCommunication.record)}</Text>.{' '}
+              {renderChangeFiling({
+                communicationId: emailCommunication.communicationId,
+                currentRecord: emailCommunication.record,
+                refresh: refreshIdentity,
+              })}
+            </MessageBarBody>
+          </MessageBar>
+        )}
 
         {/* Task 111: a document already in Spaarke says so with the same green box a save ends on. */}
         {!hideForCreate && showResolvedBox && resolvedIdentity && renderSavedBar(resolvedBarOf(resolvedIdentity))}
+        {!hideForCreate && renderFilingChangeUnfinishedNotice()}
 
         {!hideForCreate &&
           // Task 099 (owner item 5): the Document header IS where the name is edited (or shown locked) — there is
@@ -3312,8 +3739,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               resolvedIdentity &&
               renderSavedEmailAttachments(resolvedAttachmentsViewOf(resolvedIdentity))}
 
-            {/* Attachment Selector (Outlook only). Task 120: not while the email is shown as already saved — there is
-                nothing to send until the user chooses to save it again. */}
+            {/* Attachment Selector (Outlook only). Task 120: not while the email is shown as already saved — that state has
+                its own attachment list, above. */}
             {/* Task 143: "Save the email" (ticked = the email save as before); unticked saves only the ticked attachments. */}
             {firstSaveMode && (
               <Checkbox
@@ -3378,8 +3805,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // - `'locked'`: the Spaarke name, read-only, with a hint + a "Save as new document" link that
   //   unlocks it (pre-save: switches the save mode choice to "new"; post-save: leaves the saved state —
   //   both routes through `handleSaveAsNewInstead`, so there is exactly one unlock path).
-  // Task 141: the former `'readonly'` mode (an email's saved state) is gone — its lines and its "Save again as a new
-  // document" moved into the "Saved to Spaarke" section (`renderSavedBar`, `itemDetails`).
+  // Task 141: the former `'readonly'` mode (an email's saved state) is gone — its lines moved into the "Saved to
+  // Spaarke" section (`renderSavedBar`, `itemDetails`).
   //
   // `lockedName` overrides the displayed value for `'locked'` only — the TRUE Spaarke name (the
   // resolved identity's `documentName`/`fileName` for a version save, or the name this pane's own
@@ -3469,9 +3896,6 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             ) : (
               <Textarea
                 id="document-name"
-                ref={el => {
-                  nameFocusRef.current = el;
-                }}
                 value={documentName}
                 onChange={(_e, data) => setDocumentName(data.value)}
                 placeholder="Enter document name"
@@ -3542,8 +3966,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // the document is edited (`hasUnsavedChanges`) — then a lone "Save" (= a new version of this document). The
   // button is never "Save version" and never a gray "Saved" (the confirmation says so).
   function renderFooter(): React.ReactElement | null {
-    // Task 120: an email found ALREADY saved (no version path) has nothing to send until the user chooses "Save again
-    // as a new document" — no Cancel / Save, exactly like the post-save state of the same email.
+    // Task 120: an email found ALREADY saved (no version path) has nothing to send — no Cancel / Save, exactly like the
+    // post-save state of the same email.
     if (savedDocument === null && isExistingMode && !activeTarget && !isSaving) {
       return null;
     }
@@ -3608,6 +4032,20 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
     return (
       <>
         {renderSavedBar(savedBarOf(saved))}
+        {renderFilingChangeUnfinishedNotice()}
+        {/* Task 157c (task 155, owner Q3): the email was already filed elsewhere; the save did not move it. Change appears
+            once the identity re-read names the email's Communication. */}
+        {saved.emailFiledTo && (
+          <MessageBar intent="info" layout="multiline" data-testid="email-filed-to-notice">
+            <MessageBarBody>
+              This email is filed to <Text weight="semibold">{saved.emailFiledTo.name}</Text>.{' '}
+              {(() => {
+                const target = savedChangeTargetOf(saved);
+                return target ? renderChangeFiling(target) : null;
+              })()}
+            </MessageBarBody>
+          </MessageBar>
+        )}
         {renderEmailFilingNotice(saved.emailFilingProblem)}
         {renderAttachmentsNotStoredNotice(saved.attachmentsNotStored)}
         {renderAttachmentsNotSaveableNotice(saved.attachmentsNotSaveable)}
@@ -3636,6 +4074,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
 
   // Determine what to render based on flow state
   const renderContent = () => {
+    if (emailCopyWithheld) return renderEmailCopyWithheld();
     switch (flowState) {
       case 'complete':
         return renderCurrentForm();

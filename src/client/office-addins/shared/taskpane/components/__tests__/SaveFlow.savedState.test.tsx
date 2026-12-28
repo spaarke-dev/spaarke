@@ -698,6 +698,17 @@ describe('SaveFlow — the saved state keeps the form (task 088)', () => {
     expect(screen.queryByText('Save Not Confirmed')).not.toBeInTheDocument();
   });
 
+  it('task 164: a Word duplicate card keeps "Select Different Entity" (only an email loses it)', async () => {
+    saveResponses.push(json(true, 200, { duplicate: true, documentId: SAVED_ID, message: 'Already saved.' }));
+    renderWord();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await screen.findByText('Document Already Saved');
+    expect(screen.getByRole('button', { name: 'Select Different Entity' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show saved email' })).not.toBeInTheDocument();
+  });
+
   it('AC4: the duplicate card hides View Existing Document when the host cannot open a browser window', async () => {
     saveResponses.push(json(true, 200, { duplicate: true, documentId: SAVED_ID, message: 'Already saved.' }));
     renderWord({ canOpenRecord: false });
@@ -732,5 +743,7 @@ describe('SaveFlow — the saved state keeps the form (task 088)', () => {
     expect(screen.queryByRole('textbox', { name: 'Document name' })).not.toBeInTheDocument();
     expectNoPostSaveFooter();
     expect(screen.queryByRole('button', { name: 'Save version' })).not.toBeInTheDocument();
+    // Task 164: and no way to save the email a second time.
+    expect(screen.queryByRole('button', { name: /save again|new document/i })).not.toBeInTheDocument();
   });
 });

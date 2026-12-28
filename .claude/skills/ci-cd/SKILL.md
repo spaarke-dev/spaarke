@@ -43,7 +43,7 @@ Understanding the distinction between CI, deployment, and sync:
    - Deploy the BFF — BFF deploys are **operator-driven** (`/bff-deploy`, or `deploy-bff-api.yml` via `workflow_dispatch`); CI never auto-deploys the BFF on merge
    - Sync the main repo's local master (must be done explicitly when using worktrees)
 
-3. **Two deploy workflows are path-triggered on push to master** (`deploy-spaarke-ai.yml` → dev, `deploy-office-addins.yml`) — they can fail independently of CI. `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") is path-triggered too, but it only lints and compiles Bicep — it has no deploy job since task 249 (customer stamps are deployed by the L2 control plane).
+3. **No push to master deploys anything.** A push builds the Console (`deploy-spaarke-ai.yml`) and the Office add-ins (`deploy-office-addins.yml`) and publishes neither: only the release coordinator does, by manual dispatch. Those builds can fail independently of CI. `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") is path-triggered too, but it only lints and compiles Bicep — it has no deploy job since task 249 (customer stamps are deployed by the L2 control plane).
 
 ---
 
@@ -100,11 +100,11 @@ gh run watch
 | Job | Purpose | Blocking? |
 |-----|---------|-----------|
 | `classify` (Classify Diff) | Path-aware diff classification | — |
-| Tier 1 → `ci-tier1-blocking.yml` | Compile (Debug) · Arch Tests (full suite) · Changed-Surface Integration Smoke · Auth Smoke · Eval Gate (Golden Utterances) · Tenant Isolation (I1–I5) · Compose Fidelity Gate · Xrm Capability Guard (getXrm AST scan; on client/solution/workflow changes) · Format (changed C# files under `src/`, `tests/`) · DataGrid External-Host Gate (advisory until its flip) | **Yes** (DataGrid gate: no, until flipped) |
-| Tier 2 → `ci-tier2-advisory.yml` | Format (`dotnet format`, whole solution — backstop) · Lint (ESLint + Prettier) · Full Unit Tests · ADR Compliance (NetArchTest) · Markdown Link Validator · Last Reviewed Stamp · Plugin Size (ADR-002) · one deduplicated advisory PR comment | No — excluded from the gate by construction |
+| Tier 1 → `ci-tier1-blocking.yml` | Compile (Debug) · Arch Tests (full suite, three parallel parts) · Changed-Surface Integration Smoke · Auth Smoke · Eval Gate (Golden Utterances) · Tenant Isolation (I1–I5) · Compose Fidelity Gate · Xrm Capability Guard (getXrm AST scan; on client/solution/workflow changes) · Format (changed C# files under `src/`, `tests/`) · DataGrid External-Host Gate (advisory until its flip) | **Yes** (DataGrid gate: no, until flipped) |
+| Tier 2 → `ci-tier2-advisory.yml` | Format (`dotnet format`, whole solution — backstop) · Lint (ESLint + Prettier) · Full Unit Tests · ADR Compliance (NetArchTest) · Markdown Link Validator · Last Reviewed Stamp · Plugin Size (ADR-002) · one deduplicated advisory PR comment. On pull requests; on a push to master none of it runs | No, except the unit tests: `fail`, a cancelled or timed-out shard, or no result when they were due fails the Router |
 | `router-result` (**Router**) | `if: always()` + `re-actors/alls-green` over the tiers — its result IS the required check | **Yes** |
 
-The legacy `sdap-ci.yml` and `sdap-ci-docs-only.yml` were retired 2026-10-14 (archived at `docs/archive/workflows/`). Checks with no Router equivalent run in `ci-standalone-checks.yml` (dependency audit, Release build + `deployment-packages`, Compose client gate, client typecheck, PCF ESLint; advisory). Master failures raise quality alerts: `master-ci-alert.yml` (`router-master`, `tier2-master/full-unit-tests`, `master-ci-alert/evaluation`) and the standalone `alerts` job (`ci-standalone/*`).
+The legacy `sdap-ci.yml` and `sdap-ci-docs-only.yml` were retired 2026-10-14 (archived at `docs/archive/workflows/`). Checks with no Router equivalent run in `ci-standalone-checks.yml` (dependency audit, Release build + `deployment-packages`, Compose client gate, client typecheck, PCF ESLint; advisory). **On master the full unit tests run hourly on the newest commit, or by hand on any master commit** (`ci-master-full-tests.yml`). The evidence is the commit status `master-full-unit-tests`, never a green run; commands: `docs/procedures/dev-bff-deploy-coordination.md` gate 3. Master failures raise quality alerts: `master-ci-alert.yml` (`router-master`, `tier2-master/full-unit-tests`, `tier2-master/hourly-run`, `master-ci-alert/evaluation`) and the standalone `alerts` job (`ci-standalone/*`).
 
 ### Deployment Workflows
 
@@ -114,8 +114,8 @@ Verified against `.github/workflows/` on 2026-09-25. There is no staging environ
 |----------|---------|---------|
 | `deploy-bff-api.yml` | BFF API (App Service) | `workflow_dispatch` only — BFF deploys are operator-driven; prefer the `/bff-deploy` skill |
 | `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") | Bicep infrastructure | PR + push to master on `infrastructure/bicep/**`, or `workflow_dispatch` → lint every Bicep file + compile `customer.bicep` and the remaining stacks; **deploys nothing** (task 249, D19) |
-| `deploy-spaarke-ai.yml` | SpaarkeAi code page | Push to master on `src/solutions/SpaarkeAi/**` / shared UI lib |
-| `deploy-office-addins.yml` | Office add-ins (Static Web App) | Push to master on `src/client/office-addins/**` |
+| `deploy-spaarke-ai.yml` | SpaarkeAi code page | Push to master (Console paths): build only. Publish: manual dispatch (dev: release coordinator) |
+| `deploy-office-addins.yml` | Office add-ins (Static Web App) | Push to master (add-in paths): build only. Publish: `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>` (release coordinator) |
 | `deploy-external-spa.yml` | External SPA (Static Web App) | `workflow_dispatch` |
 | `deploy-teams-app.yml` | Teams app package | `workflow_dispatch` |
 | `deploy-promote.yml` | Environment promotion | `workflow_dispatch` (target environment input) |
@@ -150,8 +150,8 @@ None of these is a required check. Full per-workflow detail: [`docs/procedures/c
 | `build-provisioning-sidecar.yml` | Build + Trivy-scan the provisioning sidecar image (push leg publishes it) | PR/push on sidecar paths, manual |
 | `publish-provisioning-arm-artifacts.yml` | Compile the customer Bicep to ARM JSON for H2a | Push to master on Bicep paths, manual |
 | `publish-dataverse-solutions-manifest.yml` | Publish the managed-solution manifest H6 reads | Manual (release-time); PR dry run on the SpaarkeMaster source |
-| `nightly-health.yml` | Flake hunt, bundle-size drift, vuln + Trivy scans, integration suite, coverage observation | Daily 06:00 UTC, manual |
-| `client-tests.yml` | Nightly jest baseline across client packages | Nightly 07:00 UTC, manual |
+| `nightly-health.yml` | Flake hunt, bundle-size drift, vuln + Trivy scans, integration suite, coverage observation | Daily 09:40 UTC, manual |
+| `client-tests.yml` | Nightly jest baseline across client packages | Nightly 10:00 UTC, manual |
 | `report-workflow-health.yml` | Weekly per-workflow success-rate report | Weekly, manual |
 
 ---
@@ -172,13 +172,13 @@ None of these is a required check. Full per-workflow detail: [`docs/procedures/c
 ### After Merge to Master
 
 ```
-1. CI (Router) runs on master
-2. Path-triggered workflows run if their paths changed — deploys:
-   deploy-spaarke-ai (dev) / deploy-office-addins; publish-only:
+1. CI (Router) runs on master, without the full unit tests (hourly: `ci-master-full-tests.yml`)
+2. Path-triggered workflows run if their paths changed — build-only:
+   deploy-spaarke-ai / deploy-office-addins; publish-only:
    publish-provisioning-arm-artifacts / build-provisioning-sidecar;
    validate only: deploy-infrastructure:
    gh run list --limit 10
-3. Nothing else deploys automatically — the BFF is deployed by an operator
+3. Nothing deploys automatically — every deploy is a manual start
 ```
 
 ### Deploying the BFF
@@ -221,8 +221,8 @@ Verify:  curl https://{app}.azurewebsites.net/ping
                               │ (on master merge)
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Path-triggered: deploy-spaarke-ai (dev) + deploy-office-addins │
-│  deploy; Bicep paths → validate/what-if + ARM artifact publish. │
+│  Path-triggered: Console + add-in builds (nothing published);   │
+│  Bicep paths → validate + ARM artifact publish.                 │
 │  BFF + everything else: operator-driven / workflow_dispatch —   │
 │  see "Deployment Workflows".                                    │
 └─────────────────────────────────────────────────────────────────┘
@@ -237,12 +237,12 @@ Verify:  curl https://{app}.azurewebsites.net/ping
 | Failure | Cause | Fix |
 |---------|-------|-----|
 | Tier 1 `Compile (Debug)` | Compilation error | Fix code errors locally (`dotnet build`) |
-| Tier 1 `Arch Tests (full suite, blocking)` | Architecture rule violation | Run `dotnet test tests/Spaarke.ArchTests/` + `/adr-check` locally |
+| Tier 1 `Arch Tests (i / e-r / rest, blocking)` | Architecture rule violation | Run `dotnet test tests/Spaarke.ArchTests/` + `/adr-check` locally |
 | Tier 1 `Tenant Isolation (I1–I5 invariants)` | A tenant-isolation ArchTest failed | Read the failing invariant test; never weaken it |
 | Tier 1 `Xrm Capability Guard (getXrm AST scan)` | A `getXrm(...)` value is used for a member its requested capability does not cover, or the analyzer reported a blind spot | Read file:line in the log; request the capability the code calls (or rewrite the shape); run `npx jest src/utils/__tests__/xrmCapabilityUsage.guard.test.ts` in `Spaarke.UI.Components` |
 | Tier 1 smoke / eval / Compose gates | Changed surface broke an integration path | Read the job log; reproduce with the named test project |
 | Tier 1 `Format (changed C# files)` | A changed `.cs` file under `src/` or `tests/` is not whitespace-formatted (usually a `--no-verify` commit) | `dotnet format whitespace . --folder --include <file>...`, commit, push. Check before pushing: `bash scripts/quality/check-changed-cs-format.sh origin/master` |
-| Tier 2 (any) | Format, lint, unit test, ADR compliance, links, stamps | Advisory — does not block, but fix what the PR comment lists |
+| Tier 2 (any) | Format, lint, unit test, ADR compliance, links, stamps | Advisory — fix what the PR comment lists. Only the unit tests block: `fail`, or a cancelled, timed-out or missing result (re-run the failed jobs) (`testing-and-code-quality.md`) |
 
 ### View Detailed Logs
 

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang='en'>
+<head>
+<meta charset='utf-8' />
+<title>Docketing.Benchmarks.EvaluationBenchmarks-20261222-092648</title>
+
+<style type="text/css">
+	table { border-collapse: collapse; display: block; width: 100%; overflow: auto; }
+	td, th { padding: 6px 13px; border: 1px solid #ddd; text-align: right; }
+	tr { background-color: #fff; border-top: 1px solid #ccc; }
+	tr:nth-child(even) { background: #f8f8f8; }
+</style>
+</head>
+<body>
+<pre><code>
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26300.10253)
+AMD Ryzen 9 9950X 4.30GHz, 1 CPU, 32 logical and 16 physical cores
+.NET SDK 10.0.405
+  [Host]  : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+  Short12 : .NET 10.0.16 (10.0.16, 10.0.1626.57010), X64 RyuJIT x86-64-v4
+</code></pre>
+<pre><code>Job=Short12  IterationCount=12  LaunchCount=1  
+WarmupCount=4  
+</code></pre>
+
+<table>
+<thead><tr><th>Method                                                                                             </th><th>Mean  </th><th>Error</th><th>StdDev</th><th>Median</th><th>P95   </th><th>Ops/s (1 thread)</th><th>Gen0</th><th>Gen1</th><th>Allocated</th>
+</tr>
+</thead><tbody><tr><td>&#39;Production path: one Action, ALL release rules in the context (asset of the busiest key)&#39;</td><td>312.588 &mu;s</td><td>14.5153 &mu;s</td><td>10.4955 &mu;s</td><td>310.748 &mu;s</td><td>329.768 &mu;s</td><td>3,199</td><td>29.2969</td><td>7.8125</td><td>479.85 KB</td>
+</tr><tr><td>&#39;Index path: one Action, RulesFor(trigger, office, ip) (busiest key)&#39;</td><td>6.009 &mu;s</td><td>0.3080 &mu;s</td><td>0.2227 &mu;s</td><td>6.043 &mu;s</td><td>6.212 &mu;s</td><td>166,405</td><td>0.8240</td><td>-</td><td>13.53 KB</td>
+</tr><tr><td>&#39;Busiest key (real max): one Action (type cycles over the key&#39;s triggers) vs the key&#39;s candidate set&#39;</td><td>31.218 &mu;s</td><td>1.3205 &mu;s</td><td>1.0310 &mu;s</td><td>31.686 &mu;s</td><td>32.258 &mu;s</td><td>32,032</td><td>3.9063</td><td>0.1221</td><td>65.15 KB</td>
+</tr><tr><td>&#39;Mean-size key (real): one Action (type cycles over the key&#39;s triggers) vs the key&#39;s candidate set&#39;</td><td>8.378 &mu;s</td><td>0.2394 &mu;s</td><td>0.1731 &mu;s</td><td>8.375 &mu;s</td><td>8.658 &mu;s</td><td>119,356</td><td>1.0376</td><td>-</td><td>17.77 KB</td>
+</tr><tr><td>&#39;573-candidate key (scaled): one Action (type cycles over the key&#39;s triggers) vs the key&#39;s candidate set&#39;</td><td>143.634 &mu;s</td><td>8.4026 &mu;s</td><td>6.0756 &mu;s</td><td>140.967 &mu;s</td><td>154.632 &mu;s</td><td>6,962</td><td>12.2070</td><td>1.9531</td><td>206.4 KB</td>
+</tr><tr><td>&#39;Busiest key (real max): asset = every trigger once, rules from the index&#39;</td><td>894.430 &mu;s</td><td>58.0108 &mu;s</td><td>45.2910 &mu;s</td><td>907.785 &mu;s</td><td>944.363 &mu;s</td><td>1,118</td><td>105.4688</td><td>-</td><td>1741.83 KB</td>
+</tr><tr><td>&#39;Mean-size key (real): asset = every trigger once, rules from the index&#39;</td><td>150.327 &mu;s</td><td>11.3354 &mu;s</td><td>8.8499 &mu;s</td><td>150.251 &mu;s</td><td>162.127 &mu;s</td><td>6,652</td><td>15.6250</td><td>-</td><td>268.9 KB</td>
+</tr><tr><td>&#39;573-candidate key (scaled): asset = every trigger once, rules from the index&#39;</td><td>3,011.652 &mu;s</td><td>651.8107 &mu;s</td><td>508.8909 &mu;s</td><td>3,122.158 &mu;s</td><td>3,569.586 &mu;s</td><td>332</td><td>250.0000</td><td>-</td><td>4219.52 KB</td>
+</tr></tbody></table>
+</body>
+</html>

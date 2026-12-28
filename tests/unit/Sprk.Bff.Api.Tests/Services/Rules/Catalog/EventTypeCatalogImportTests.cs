@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Spaarke.Rules.Bundles;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -21,9 +22,8 @@ public sealed class EventTypeCatalogImportTests
 
         services.AddRulesModule();
 
-        services.Should().Contain(d => d.ServiceType == typeof(IReleaseImportedHandler));
-        var handler = services.Single(d => d.ServiceType == typeof(IReleaseImportedHandler));
-        handler.ImplementationType.Should().Be(typeof(EventTypeCatalogSync));
+        // The seam runs every registered handler (task 413a-4 registers the recalculation enqueue beside this one).
+        var handler = services.Single(d => d.ServiceType == typeof(IReleaseImportedHandler) && d.ImplementationType == typeof(EventTypeCatalogSync));
         handler.Lifetime.Should().Be(ServiceLifetime.Scoped);
         services.Count(d => d.ServiceType == typeof(EventTypeCatalogSync)).Should().Be(0, "one registration, as the interface the importer resolves");
     }

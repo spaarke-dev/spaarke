@@ -111,6 +111,12 @@ function renderWidget() {
 
 /** The conversation is mounted once its message (and so its chips) are on screen. */
 async function waitForConversation() {
+  // Wait for each step the user sees in turn, not only the last: the thread row (the conversation header repeats the
+  // name, hence findAll), then the open conversation's composer, then the message. On a cold first render the load is
+  // four serial commits (list, selection, conversation mount, messages); one wait across all four ran past the
+  // default on a slow CI runner (#1906).
+  await screen.findAllByText('Acme');
+  await screen.findByLabelText('Message');
   await screen.findByText('see attached');
 }
 

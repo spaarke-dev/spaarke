@@ -1,5 +1,7 @@
 # Implementation Plan — messaging-communication-app-r4
 
+> **Status**: Complete (2026-12-23). All four phases and their milestones are done; see [tasks/TASK-INDEX.md](tasks/TASK-INDEX.md).
+
 ## 1. Executive Summary
 
 - **Purpose**: message attachments (owner request 2026-12-07, #3881) and the move off ACS Chat (#3885, owner Q5).
@@ -81,7 +83,7 @@ The README graduation criteria, each verified as spec.md §Success Criteria stat
 
 ## 9. Next Steps
 
-Start with 001 (`work on task 001`). 020 can start at the same time.
+None. Follow-ups are in [notes/defer-issues.md](notes/defer-issues.md).
 
 ## Discovered Resources
 

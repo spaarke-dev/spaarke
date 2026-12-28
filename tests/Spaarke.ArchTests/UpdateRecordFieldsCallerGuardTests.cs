@@ -39,7 +39,7 @@ public class UpdateRecordFieldsCallerGuardTests
     };
 
     /// <summary>
-    /// Every type that can call the method: the BFF and the two shared libraries it uses. The implementing types of the method
+    /// Every type that can call the method: the BFF, the onboarding job and the two shared libraries they use. The implementing types of the method
     /// itself (<c>DataverseWebApiService</c>, <c>DataverseServiceClientImpl</c>) are the API and are left out by
     /// <see cref="IsTheApiItself"/>.
     /// </summary>
@@ -48,6 +48,7 @@ public class UpdateRecordFieldsCallerGuardTests
             typeof(Program).Assembly,
             typeof(Spaarke.Core.Auth.AuthorizationService).Assembly,
             typeof(IFieldMappingDataverseService).Assembly,
+            OnboardingJobHostAssembly.Value,
         }
         .Distinct()
         .SelectMany(a => a.GetTypes())

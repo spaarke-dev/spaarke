@@ -325,6 +325,54 @@ public class CallerRecordAccessProbe
     }
 
     /// <summary>
+    /// <see cref="GetCallerRightsForAuthorizationGateAsync"/>, keeping "Dataverse said no" apart from "Dataverse said nothing": the caller's
+    /// rights; <see cref="AccessRights.None"/> for a 403 AND for a 404 once the re-asks are spent (an unknown record and a denied one stay one
+    /// answer, on the same schedule); <see langword="null"/> when the question was not answered (a 429, a 5xx, a 401, a transport fault, an
+    /// unreadable body, no caller token, no OBO configuration, a failed exchange or a failed <c>WhoAmI</c>). Null never allows anything: the
+    /// gate answers it as a system failure instead of a missing right.
+    /// </summary>
+    /// <remarks>CLAUDE.md §11 (ebilling-r1 ISS-082, uac-r2 review of PR #4460): <i>Existing</i> — <see cref="GetCallerRightsForRecordsOrUnknownAsync"/>.
+    /// <i>Extension</i> — it reads a 404 as unknown and does not equalise a 403 with it, so on a gate it would tell an unknown id from a denied
+    /// one; its counters rely on both. The exchange itself is the shared one. <i>Cost of doing nothing</i> — a throttled Dataverse tells an
+    /// administrator that a version does not exist, or that they may not change it.</remarks>
+    public virtual async Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+        string? callerBearerToken,
+        string entitySet,
+        Guid recordId,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(callerBearerToken) || !OboAvailable || string.IsNullOrEmpty(_environmentUrl))
+        {
+            _logger.LogWarning(
+                "[{Marker}] Rights check cannot run for {EntitySet}({RecordId}): hasToken={HasToken}, " +
+                "canDoObo={CanDoObo}, hasEnvironmentUrl={HasEnvironmentUrl}. The answer is unknown.",
+                FallbackMarker, entitySet, recordId,
+                !string.IsNullOrWhiteSpace(callerBearerToken), OboAvailable, !string.IsNullOrEmpty(_environmentUrl));
+            return null;
+        }
+
+        var dataverseToken = await ExchangeForDataverseTokenAsync(
+            callerBearerToken, $"{entitySet}({recordId})", ct).ConfigureAwait(false);
+        if (dataverseToken is null)
+            return null;
+
+        var callerSystemUserId = await ResolveCallerSystemUserIdAsync(dataverseToken, ct).ConfigureAwait(false);
+        if (callerSystemUserId is null)
+            return null;
+
+        EqualizeNoAccessWithNotFound.Value = true;
+        try
+        {
+            return await RetrievePrincipalAccessOrUnknownAsync(
+                dataverseToken, callerSystemUserId.Value, entitySet, recordId, ct, notFoundIsNoAccess: true).ConfigureAwait(false);
+        }
+        finally
+        {
+            EqualizeNoAccessWithNotFound.Value = false;
+        }
+    }
+
+    /// <summary>
     /// Whether one non-success <c>RetrievePrincipalAccess</c> answer is re-asked after <see cref="NotFoundRetryDelay"/>:
     /// always for 404 (replication lag); for ANY 403 only when <paramref name="equalizeNoAccess"/> (an authorization
     /// gate). The no-access 403 is <c>0x80048306</c>; every 403 is equalised, not only that code, because a 403 for
@@ -554,12 +602,13 @@ public class CallerRecordAccessProbe
     /// <remarks>
     /// <para>Added by ebilling-r1 task 095a review F1 (uac-r2 binding: a route must never answer the no-match 404 when it could not
     /// decide). <c>GET /api/finance/invoice-submissions?internetMessageId=</c> asks its table-level Read through this method, so an
-    /// OBO, WhoAmI or privilege-read fault is a 503 there and only a real "not held" is the uniform 404. Every other caller keeps
-    /// <see cref="CallerHoldsPrivilegeAsync"/>, which maps a fault to <c>false</c> exactly as before: the logic below is the one body of both.</para>
+    /// OBO, WhoAmI or privilege-read fault is a 503 there and only a real "not held" is the uniform 404. Since #4351 every route of
+    /// <c>FinanceAuthorizationFilter</c> asks it. <see cref="CallerHoldsPrivilegeAsync"/> maps a fault to <c>false</c>: the logic below is
+    /// the one body of both.</para>
     /// <para><b>Faulted</b>: no usable privilege name, no caller token, OBO or the environment URL not configured, a failed OBO
-    /// exchange, an unresolved caller systemuser, a non-success response, or an exception. <b>NotHeld</b>: a success response that
-    /// does not list the privilege (<see cref="ResponseGrantsPrivilege"/>: an empty array, another privilege or an unreadable body).
-    /// A cancelled request still throws.</para>
+    /// exchange, an unresolved caller systemuser, a non-success response, a success response that cannot be read, or an exception. <b>NotHeld</b>: a success response that
+    /// does not list the privilege (<see cref="ResponseGrantsPrivilege"/>: an empty array or another privilege).
+    /// A request cancelled during the privilege read throws; one cancelled during the OBO exchange or WhoAmI is Faulted.</para>
     /// </remarks>
     public virtual async Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(
         string? callerBearerToken,
@@ -649,7 +698,8 @@ public class CallerRecordAccessProbe
 
     /// <summary>
     /// <see cref="ResponseGrantsPrivilege"/> that tells an unreadable body apart: <c>true</c> or <c>false</c> when the body
-    /// carries a <c>RolePrivileges</c> array, <c>null</c> when it is empty, not JSON or has no such array (095a review K2).
+    /// carries a <c>RolePrivileges</c> array, <c>null</c> when it is empty, not JSON or has no such array (095a review K2), or when the
+    /// privilege is not listed and an entry cannot be read (#4351).
     /// </summary>
     internal static bool? ReadPrivilegeResponse(string? responseBody, string privilegeName)
     {
@@ -667,18 +717,25 @@ public class CallerRecordAccessProbe
                 return null;
             }
 
+            var everyEntryRead = true;
             foreach (var privilege in privileges.EnumerateArray())
             {
-                if (privilege.ValueKind == JsonValueKind.Object
-                    && privilege.TryGetProperty("PrivilegeName", out var name)
-                    && name.ValueKind == JsonValueKind.String
-                    && string.Equals(name.GetString(), privilegeName, StringComparison.OrdinalIgnoreCase))
+                if (privilege.ValueKind != JsonValueKind.Object
+                    || !privilege.TryGetProperty("PrivilegeName", out var name)
+                    || name.ValueKind != JsonValueKind.String)
+                {
+                    everyEntryRead = false;
+                    continue;
+                }
+
+                if (string.Equals(name.GetString(), privilegeName, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
             }
 
-            return false;
+            // An entry that cannot be read could be the privilege asked for, so "not held" was not established (#4351).
+            return everyEntryRead ? false : null;
         }
         catch (JsonException)
         {
@@ -1071,13 +1128,16 @@ public class CallerRecordAccessProbe
     /// <see cref="AccessRights.None"/>) and <see cref="GetCallerRightsForRecordsOrUnknownAsync"/> (which keeps it): the rights for a 2xx,
     /// <see cref="AccessRights.None"/> for a 403 (Dataverse's access answer), <see langword="null"/> for any other status once the
     /// re-ask schedule is spent, a transport fault or an unreadable body. Only the caller's own cancellation is rethrown.
+    /// With <paramref name="notFoundIsNoAccess"/> (<see cref="GetCallerRightsForAuthorizationGateOrUnknownAsync"/>) a 404 once the re-asks are
+    /// spent is <see cref="AccessRights.None"/> too.
     /// </summary>
     private async Task<AccessRights?> RetrievePrincipalAccessOrUnknownAsync(
         string dataverseToken,
         Guid principalSystemUserId,
         string entitySet,
         Guid recordId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool notFoundIsNoAccess = false)
     {
         var target = $"{{\"@odata.id\":\"{entitySet}({recordId})\"}}";
         var url = $"{_environmentUrl}/api/data/v9.2/systemusers({principalSystemUserId})"
@@ -1108,7 +1168,8 @@ public class CallerRecordAccessProbe
                         continue;
                     }
 
-                    var accessAnswer = status == System.Net.HttpStatusCode.Forbidden;
+                    var accessAnswer = status == System.Net.HttpStatusCode.Forbidden
+                        || (notFoundIsNoAccess && status == System.Net.HttpStatusCode.NotFound);
                     _logger.LogWarning(
                         "[{Marker}] RetrievePrincipalAccess returned {StatusCode} for {EntitySet}({RecordId}) " +
                         "after {Attempts} attempt(s): {Answer}.",

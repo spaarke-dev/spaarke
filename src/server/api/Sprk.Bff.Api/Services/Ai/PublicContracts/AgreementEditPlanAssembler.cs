@@ -1,9 +1,11 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml;
 using Json.Schema;
+using Sprk.Bff.Api.Services.Ai.AgentProfiles;
 
 namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -73,7 +75,166 @@ internal static class AgreementEditPlanAssembler
     /// <c>para</c> or quotes do not fit it exactly is refused (<see cref="AgreementEditPlan.RefusedEdits"/>), never repaired.
     /// </summary>
     public static AgreementEditPlan Assemble(
-        JsonElement output, AgreementSegmentation segmentation, AgreementEditPlanRequest request, DateTimeOffset reviewedAt)
+        JsonElement output, AgreementSegmentation segmentation, AgreementEditPlanRequest request, DateTimeOffset reviewedAt) =>
+        AssembleCore(output, segmentation, reviewedAt, new PlanFrame(
+            request.Author,
+            request.Initials,
+            request.FileName,
+            PinnedNdaStandard.TopicIds,
+            $"Standards: Spaarke baseline positions (not tailored) v{PinnedNdaStandard.Version} · Skill: {SkillName} v{SkillVersion}",
+            () => new JsonObject
+            {
+                ["playbook"] = null,
+                ["version"] = PinnedNdaStandard.Version,
+                ["source"] = "spaarke-baseline",
+                ["side"] = "mutual",
+                ["posture"] = "balanced",
+            },
+            PinnedNdaStandard.Name,
+            PinnedNdaStandard.Version));
+
+    // ── Positions plan (specialist-legal-agents-contracts-r2 task 010) ──────────────────────────────────────────────
+
+    /// <summary>The skill named on a positions plan's provenance line: the sibling Action's code.</summary>
+    internal const string PositionSkillName = "agreement-position-plan";
+
+    /// <summary>The sibling Action's <c>$version</c>; a contract test pins it to <c>agreement-position-plan.action.json</c>.</summary>
+    internal const string PositionSkillVersion = "1";
+
+    /// <summary>
+    /// The sides <c>edit-plan.schema.json</c>'s <c>review_basis.side</c> accepts: all ten sides of <c>legal-playbook.schema.json</c>
+    /// <c>meta.side</c> since accelerator PR #3945 (a release-gate test keeps the two enums equal). Any other side is omitted, which the schema
+    /// allows.
+    /// </summary>
+    internal static readonly FrozenSet<string> ReviewBasisSides = FrozenSet.ToFrozenSet(
+        ["mutual", "disclosing", "receiving", "customer", "supplier", "provider", "licensor", "licensee", "controller", "processor"],
+        StringComparer.Ordinal);
+
+    /// <summary>
+    /// Builds a positions plan: the same plan completion, per-edit refusal and schema validation as <see cref="Assemble"/>, with the request's
+    /// position topics as the closed topic set and the profile as the review basis (<c>source</c> "customer": the firm's own positions, not the
+    /// Spaarke baseline), then the per-position outcomes (FR-07). The positions were checked by the facade before the run (one per topic, all for
+    /// <see cref="AgreementPositionPlanRequest.PartySide"/>).
+    /// </summary>
+    public static AgreementPositionPlan AssemblePositionPlan(
+        JsonElement output, AgreementSegmentation segmentation, AgreementPositionPlanRequest request, DateTimeOffset reviewedAt)
+    {
+        var topics = request.Positions.Select(p => p.TopicId).ToFrozenSet(StringComparer.Ordinal);
+        var side = request.PartySide.Trim();
+        var plan = AssembleCore(output, segmentation, reviewedAt, new PlanFrame(
+            request.Author,
+            request.Initials,
+            request.FileName,
+            topics,
+            $"Standards: {AgreementPositionPlanRequest.StandardName} positions ({request.ContractType.Trim()}, {side}) {request.ProfileVersion.Trim()} · Skill: {PositionSkillName} v{PositionSkillVersion}",
+            () =>
+            {
+                var basis = new JsonObject
+                {
+                    ["playbook"] = AgreementPositionPlanRequest.StandardName,
+                    ["version"] = request.ProfileVersion.Trim(),
+                    ["source"] = "customer",
+                };
+                if (ReviewBasisSides.Contains(side))
+                {
+                    basis["side"] = side;
+                }
+
+                basis["posture"] = "balanced";
+                return basis;
+            },
+            AgreementPositionPlanRequest.StandardName,
+            request.ProfileVersion.Trim()));
+
+        // The rewrite path (ReplanRefusedEditsAsync) rewrites against the pinned NDA standard. A positions refusal on an nda.* topic would be
+        // rewritten to the Spaarke baseline instead of the attorney's position, so positions refusals carry no content and CanRewrite is false
+        // for them. The content is kept apart, on a type the NDA rewrite does not accept (AgreementPositionRefusedEdit), for the positions
+        // rewrite (ReplanRefusedPositionEditsAsync, task 020).
+        var replannable = plan.RefusedEdits
+            .Where(r => r.Content is not null)
+            .Select(r => new AgreementPositionRefusedEdit(r.Index, r.Code, r.TopicId, r.Content!))
+            .ToList();
+        plan = plan with { RefusedEdits = plan.RefusedEdits.Select(r => r with { Content = null }).ToList() };
+
+        return new AgreementPositionPlan
+        {
+            Plan = plan,
+            PositionOutcomes = ReadOutcomes(RequireObject(output, "$"), request.Positions, plan),
+            RefusedForReplan = replannable,
+        };
+    }
+
+    /// <summary>
+    /// One outcome per position, in the request's order. The plan decides the three <c>deviates_*</c> codes (a kept edit, else only refused edits,
+    /// else an unplaceable finding on the topic); the model's <c>outcomes</c> decide only between <c>meets</c> and <c>meets_clause_absent</c> for a
+    /// position the plan does not touch. Fail closed (FR-07): the model's list must name every position exactly once and nothing else, and a
+    /// position the model calls <c>deviates</c> with nothing in the plan to show for it is a contradiction, never read as met.
+    /// </summary>
+    private static List<AgreementPositionOutcome> ReadOutcomes(JsonElement root, IReadOnlyList<AgentPosition> positions, AgreementEditPlan plan)
+    {
+        var topics = positions.Select(p => p.TopicId).ToHashSet(StringComparer.Ordinal);
+        var stated = new Dictionary<string, (string Outcome, string Path)>(StringComparer.Ordinal);
+        var index = -1;
+        foreach (var item in RequireArray(root, "outcomes", "$"))
+        {
+            index++;
+            var path = $"$.outcomes[{index}]";
+            var source = RequireObject(item, path);
+            var topic = RequireString(source, "topic", path);
+            if (!topics.Contains(topic) || stated.ContainsKey(topic))
+            {
+                throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.topic");
+            }
+
+            var outcome = RequireString(source, "outcome", path);
+            if (outcome is not ("meets" or "clause_absent" or "deviates"))
+            {
+                throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.outcome");
+            }
+
+            stated[topic] = (outcome, $"{path}.outcome");
+        }
+
+        if (stated.Count != topics.Count)
+        {
+            throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, "$.outcomes");
+        }
+
+        var edited = plan.TopicIds.ToHashSet(StringComparer.Ordinal);
+        var refused = plan.RefusedEdits.Select(r => r.TopicId).ToHashSet(StringComparer.Ordinal);
+        var unplaceable = plan.UnplaceableFindings.Select(u => u.TopicId).ToHashSet(StringComparer.Ordinal);
+
+        return positions.Select(p =>
+        {
+            var code = edited.Contains(p.TopicId) ? AgreementPositionOutcomeCodes.DeviatesEdited
+                : refused.Contains(p.TopicId) ? AgreementPositionOutcomeCodes.DeviatesRefused
+                : unplaceable.Contains(p.TopicId) ? AgreementPositionOutcomeCodes.DeviatesUnplaceable
+                : stated[p.TopicId].Outcome switch
+                {
+                    "meets" => AgreementPositionOutcomeCodes.Meets,
+                    "clause_absent" => AgreementPositionOutcomeCodes.MeetsClauseAbsent,
+                    _ => throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, stated[p.TopicId].Path),
+                };
+            return new AgreementPositionOutcome(p.TopicId, p.Side, code);
+        }).ToList();
+    }
+
+    /// <summary>
+    /// What differs between an intake NDA plan and a positions plan: the closed topic set, the provenance line, the review basis and the standard
+    /// named on the result. Everything else (anchoring, refusal, completion, schema validation) is shared.
+    /// </summary>
+    private sealed record PlanFrame(
+        string? Author,
+        string? Initials,
+        string? FileName,
+        IReadOnlySet<string> Topics,
+        string Provenance,
+        Func<JsonObject> ReviewBasis,
+        string StandardName,
+        string StandardVersion);
+
+    private static AgreementEditPlan AssembleCore(
+        JsonElement output, AgreementSegmentation segmentation, DateTimeOffset reviewedAt, PlanFrame frame)
     {
         var root = RequireObject(output, "$");
 
@@ -86,7 +247,7 @@ internal static class AgreementEditPlanAssembler
             index++;
 
             // A fault in one edit refuses that edit only; the rest of the plan is kept (live run 2026-11-26, D1).
-            var e = ReadEdit(item, $"$.edits[{index}]", out var pinnedTopic);
+            var e = ReadEdit(item, $"$.edits[{index}]", frame.Topics, out var pinnedTopic);
             if (e is null)
             {
                 refused.Add(new AgreementRefusedEdit(index, AgreementRefusalCodes.EditInvalid, pinnedTopic ?? string.Empty)
@@ -107,29 +268,22 @@ internal static class AgreementEditPlanAssembler
         var edits = builder.Edits;
         var bookmarks = builder.Bookmarks;
         var topicIds = builder.TopicIds;
-        var unplaceable = ReadUnplaceable(root, segmentation);
+        var unplaceable = ReadUnplaceable(root, segmentation, frame.Topics);
 
         var plan = new JsonObject
         {
-            ["author"] = string.IsNullOrWhiteSpace(request.Author) ? AgreementEditPlanRequest.DefaultAuthor : request.Author.Trim(),
-            ["initials"] = string.IsNullOrWhiteSpace(request.Initials) ? AgreementEditPlanRequest.DefaultInitials : request.Initials.Trim(),
+            ["author"] = string.IsNullOrWhiteSpace(frame.Author) ? AgreementEditPlanRequest.DefaultAuthor : frame.Author.Trim(),
+            ["initials"] = string.IsNullOrWhiteSpace(frame.Initials) ? AgreementEditPlanRequest.DefaultInitials : frame.Initials.Trim(),
             ["date"] = reviewedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
-            ["provenance"] = $"Standards: Spaarke baseline positions (not tailored) v{PinnedNdaStandard.Version} · Skill: {SkillName} v{SkillVersion}",
+            ["provenance"] = frame.Provenance,
         };
 
-        if (!string.IsNullOrWhiteSpace(request.FileName))
+        if (!string.IsNullOrWhiteSpace(frame.FileName))
         {
-            plan["agreement"] = new JsonObject { ["file_name"] = request.FileName.Trim() };
+            plan["agreement"] = new JsonObject { ["file_name"] = frame.FileName.Trim() };
         }
 
-        plan["review_basis"] = new JsonObject
-        {
-            ["playbook"] = null,
-            ["version"] = PinnedNdaStandard.Version,
-            ["source"] = "spaarke-baseline",
-            ["side"] = "mutual",
-            ["posture"] = "balanced",
-        };
+        plan["review_basis"] = frame.ReviewBasis();
 
         if (bookmarks.Count > 0)
         {
@@ -143,8 +297,8 @@ internal static class AgreementEditPlanAssembler
         return new AgreementEditPlan
         {
             PlanJson = plan.ToJsonString(PlanJson),
-            StandardName = PinnedNdaStandard.Name,
-            StandardVersion = PinnedNdaStandard.Version,
+            StandardName = frame.StandardName,
+            StandardVersion = frame.StandardVersion,
             TopicIds = topicIds,
             EditCount = edits.Count,
             RefusedEdits = refused,
@@ -216,10 +370,19 @@ internal static class AgreementEditPlanAssembler
     /// </summary>
     /// <param name="refused">Every refused edit of the request (those <see cref="CanRewrite"/> refuses are returned untouched).</param>
     public static AgreementReplanResult AssembleReplan(
-        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused)
+        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused) =>
+        AssembleReplan(output, segmentation, keptPlan, refused, PinnedNdaStandard.TopicIds);
+
+    /// <summary>
+    /// The same rewrite assembly against any topic set: the pinned NDA standard's (the overload above), or a positions review's own
+    /// (<see cref="IAgreementAi.ReplanRefusedPositionEditsAsync"/>). A refused edit is rewritable when it kept its content and names a topic of
+    /// <paramref name="topicIds"/>; a rewrite must keep the topic of the edit it replaces and belong to <paramref name="topicIds"/> too.
+    /// </summary>
+    internal static AgreementReplanResult AssembleReplan(
+        JsonElement output, AgreementSegmentation segmentation, JsonObject keptPlan, IReadOnlyList<AgreementRefusedEdit> refused, IReadOnlySet<string> topicIds)
     {
         var root = RequireObject(output, "$");
-        var rewritable = refused.Where(CanRewrite).ToDictionary(r => r.Index);
+        var rewritable = refused.Where(r => r.Content is not null && topicIds.Contains(r.TopicId)).ToDictionary(r => r.Index);
 
         // The first rewrite of an index wins; a second one for it, or one for an index that was not asked for, is dropped.
         var byIndex = new SortedDictionary<int, JsonElement>();
@@ -255,7 +418,7 @@ internal static class AgreementEditPlanAssembler
             }
 
             // The same per-edit rules; a rewrite must keep the topic of the edit it replaces.
-            var e = ReadEdit(item, $"$.edits[{original.Index}]", out _);
+            var e = ReadEdit(item, $"$.edits[{original.Index}]", topicIds, out _);
             var code = e is null || !string.Equals(e.Topic, original.TopicId, StringComparison.Ordinal)
                 ? AgreementRefusalCodes.EditInvalid
                 : builder.TryAdd(e);
@@ -473,14 +636,14 @@ internal static class AgreementEditPlanAssembler
     /// own, because the engine would reject the whole plan for it. <paramref name="pinnedTopic"/> is the edit's topic when it is one of
     /// the pinned standard's, else null (model text is never carried into a refusal).
     /// </summary>
-    private static ModelEdit? ReadEdit(JsonElement item, string path, out string? pinnedTopic)
+    private static ModelEdit? ReadEdit(JsonElement item, string path, IReadOnlySet<string> topics, out string? pinnedTopic)
     {
         pinnedTopic = null;
         try
         {
             var source = RequireObject(item, path);
             var topic = RequireString(source, "topic", path);
-            if (!PinnedNdaStandard.TopicIds.Contains(topic))
+            if (!topics.Contains(topic))
             {
                 return null; // never forwarded, never guessed at
             }
@@ -593,7 +756,7 @@ internal static class AgreementEditPlanAssembler
     /// The model's findings on sections that cannot be edited. A finding names a pinned topic and a section of the supplied
     /// segmentation; it is reported, never anchored.
     /// </summary>
-    private static List<AgreementUnplaceableFinding> ReadUnplaceable(JsonElement root, AgreementSegmentation segmentation)
+    private static List<AgreementUnplaceableFinding> ReadUnplaceable(JsonElement root, AgreementSegmentation segmentation, IReadOnlySet<string> topics)
     {
         var findings = new List<AgreementUnplaceableFinding>();
         var index = -1;
@@ -604,7 +767,7 @@ internal static class AgreementEditPlanAssembler
             var source = RequireObject(item, path);
 
             var topic = RequireString(source, "topic", path);
-            if (!PinnedNdaStandard.TopicIds.Contains(topic))
+            if (!topics.Contains(topic))
             {
                 throw new AgreementOutputRefusal(AgreementAiException.PlanInvalid, $"{path}.topic");
             }

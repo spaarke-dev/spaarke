@@ -1,17 +1,26 @@
 # PROVISIONING-PREREQUISITES — canonical prerequisite reference
 
-> **Version**: 13 · **Last Updated**: 2026-10-14
-> **Machine-parseable source of truth**: [`scripts/provisioning-prereqs/prereqs.yaml`](../../scripts/provisioning-prereqs/prereqs.yaml) (manifest_version 15)
+> **Version**: 15 · **Last Updated**: 2026-12-25
+> **Machine-parseable source of truth**: [`scripts/provisioning-prereqs/prereqs.yaml`](../../scripts/provisioning-prereqs/prereqs.yaml) (manifest_version 20)
 > **Owner**: `customer-provisioning-orchestration-r1` task 202
 > **Consumers**: `/provision-environment` skill Step 0.5 (via task 203 wiring); human operators reading this file.
 >
+> **v15 (2026-12-25, `customer-provisioning-orchestration-r1`; owner decision 2026-12-25; manifest_version 20)**: `PRQ-C-15`
+> **added** — "Keep deleted Dataverse records" is on, at 30 days, in every new customer environment before customer data goes
+> in. An environment created before 2026-12-25 is reported as not checked, never refused: turning it on there needs its own
+> owner go. How to restore a record: [deployment guide §7.4](./SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#74-phase-4--dataverse-environment-h5-h6-h7).
+>
+> **v14 (2026-12-23, `customer-provisioning-orchestration-r1`; owner directive 2026-12-23; manifest_version 19)**: `PRQ-E-09`
+> requires only `Sidecar-Shared-Secret`, the one secret `Seed-PlatformKeyVault.ps1` creates. It still demanded the two retired
+> client secrets, which must never be created in a new environment. What a new environment does and does not contain:
+> [deployment guide §6.0](./SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#60-what-a-new-environment-contains-and-does-not-contain).
 >
 > **v13 (2026-10-14, `customer-provisioning-orchestration-r1` T186 — first live run of every recipe, customer `acme`)**:
 > the first full prerequisite pass failed 12 checks, 9 of them recipe defects (the recipe disagreed with the code it guards).
 > Fixed to mirror the code: `PRQ-S-00` counts only `rg-spaarke-{id}-{env}` groups of another id, exactly H1's rule
 > (`SubscriptionDedication.cs`); `PRQ-S-01` reads the quota id from ARM (`az account show` omits it on az 2.77); `PRQ-S-03`
-> lists the namespaces `customer.bicep` and its modules deploy plus H1's (no `Microsoft.ContainerRegistry`; `Microsoft.EventGrid`,
-> `Microsoft.SignalRService`, `Microsoft.Communication` added — and the same four added to H1's default list,
+> lists the namespaces `customer.bicep` and its modules deploy plus H1's (no `Microsoft.ContainerRegistry`;
+> `Microsoft.SignalRService` added (`Microsoft.EventGrid` and `Microsoft.Communication` too at the time; dropped with the ACS module, task 024) — and the same added to H1's default list,
 > `SubscriptionReadinessOptions.cs`); `PRQ-T-02` uses the v1.0 `containerTypeRegistrations` Graph path (the beta path never
 > existed); `PRQ-T-03` checks the shared client apps H3 pre-authorizes (the per-host "Outlook/Word Add-in {env}" apps never
 > existed); `PRQ-C-08` reads the group through Microsoft Graph (`Connect-ExchangeOnline` needs an interactive window);
@@ -147,14 +156,14 @@ Prereqs are grouped by **scope**:
 
 ---
 
-## Summary — 43 prereqs across 3 scopes (32 active)
+## Summary — 44 prereqs across 3 scopes (33 active)
 
 | Scope | Count | IDs |
 |---|---|---|
 | `once_per_tenant` | 0 active (+2 retired) | ~~`PRQ-T-06`~~ **retired 2026-10-09** (BI out of scope for r1); ~~`PRQ-T-07`~~ **retired 2026-09-28 per D-12 + D-13** (`PRQ-T-01` … `PRQ-T-05` are `once_per_env` since 2026-10-08) |
 | `once_per_env` | 15 active (+3 retired) | `PRQ-T-01` … `PRQ-T-03` (rescoped 2026-10-08), `PRQ-E-01` … `PRQ-E-12` except `PRQ-E-05` and `PRQ-E-06`, plus `PRQ-E-14` (T225b) and `PRQ-E-15` (T251); ~~`PRQ-T-04`~~ **retired 2026-10-14** (T186: one shared client app serves Outlook and Word — `PRQ-T-03`), ~~`PRQ-T-05`~~ **retired 2026-10-09** (T257: no bot), ~~`PRQ-E-06`~~ **retired 2026-09-30 (T226)** |
-| `once_per_customer` | 17 active (+6 retired) | `PRQ-S-00` … `PRQ-S-05` (T228: one subscription per customer), `PRQ-S-06` (T262: the subscription is in the `spaarke-customers` management group), `PRQ-C-01` … `PRQ-C-14` (~~`PRQ-C-04`~~, ~~`PRQ-C-05`~~, ~~`PRQ-C-06`~~, ~~`PRQ-C-07`~~ retired; C-10 … C-12 T232; C-13 T255; C-14 customer attestation, 2026-10-09); ~~`PRQ-E-05`~~ **retired 2026-10-14** (T186: H2a creates the grant) and ~~`PRQ-E-13`~~ **retired 2026-10-14** (T186: skill Step 1f creates the row) |
-| **Total** | **43** (32 active) | Authoritative count: `validate.ps1` over the YAML |
+| `once_per_customer` | 18 active (+6 retired) | `PRQ-S-00` … `PRQ-S-05` (T228: one subscription per customer), `PRQ-S-06` (T262: the subscription is in the `spaarke-customers` management group), `PRQ-C-01` … `PRQ-C-15` (~~`PRQ-C-04`~~, ~~`PRQ-C-05`~~, ~~`PRQ-C-06`~~, ~~`PRQ-C-07`~~ retired; C-10 … C-12 T232; C-13 T255; C-14 customer attestation, 2026-10-09; C-15 deleted records kept, 2026-12-25); ~~`PRQ-E-05`~~ **retired 2026-10-14** (T186: H2a creates the grant) and ~~`PRQ-E-13`~~ **retired 2026-10-14** (T186: skill Step 1f creates the row) |
+| **Total** | **44** (33 active) | Authoritative count: `validate.ps1` over the YAML |
 
 ### Prereqs the owner explicitly named (SESSION 5 verbatim directive)
 
@@ -213,7 +222,7 @@ Grouped by scope. Programmatic check recipes in the YAML.
 | PRQ-S-00 | The customer's own subscription exists (operator creates it; its id is the intake value `subscriptionId`), Enabled, holding no other customer's stamp resource group — exactly H1's rule (`SubscriptionDedication.cs`): a group named `rg-spaarke-{id}-{env}` whose `{id}` is not this customer's; `rg-spaarke-demo` and other names are ignored, `rg-spaarke-other-prod` / `rg-spaarke-platform-dev` count as foreign | Spaarke admin (Model 1) | POST /api/runs 400 `subscription-id-required`; H1 `subready-subscription-not-dedicated` / `-unreachable` |
 | PRQ-S-01 | Azure subscription billing-agreement type (`subscriptionPolicies.quotaId`, read from ARM `GET /subscriptions/{id}` — `az account show` omits it on az 2.77) | Spaarke admin | Cost-envelope estimation unreliable |
 | PRQ-S-02 | Support Plan (Basic minimum) | Spaarke admin | F9 — auto-support-ticket path unavailable when quota bump denied |
-| PRQ-S-03 | Resource-provider registration (H1 also registers them): `Microsoft.Web`, `Storage`, `KeyVault`, `CognitiveServices`, `Search`, `ServiceBus`, `Cache`, `DocumentDB`, `OperationalInsights`, `Insights`, `ManagedIdentity`, `EventGrid`, `SignalRService`, `Communication`, `Security` — the namespaces `customer.bicep` and its modules deploy (EventGrid / Communication / SignalRService serve the conditional ACS and SignalR modules; Security is the eBilling file store's Defender for Storage settings on a prod stamp). H1's list also holds `Microsoft.ManagedServices` (Model 2 Lighthouse) — not checked here. No `Microsoft.ContainerRegistry`: no customer stamp deploys it | Spaarke admin | F6 — `az deployment sub create` fails on unregistered provider |
+| PRQ-S-03 | Resource-provider registration (H1 also registers them): `Microsoft.Web`, `Storage`, `KeyVault`, `CognitiveServices`, `Search`, `ServiceBus`, `Cache`, `DocumentDB`, `OperationalInsights`, `Insights`, `ManagedIdentity`, `SignalRService`, `Security` — the namespaces `customer.bicep` and its modules deploy (SignalRService serves the conditional SignalR module; EventGrid and Communication were dropped when the ACS module was retired, messaging-communication-app-r4 task 024; Security is the eBilling file store's Defender for Storage settings on a prod stamp). H1's list also holds `Microsoft.ManagedServices` (Model 2 Lighthouse) — not checked here. No `Microsoft.ContainerRegistry`: no customer stamp deploys it | Spaarke admin | F6 — `az deployment sub create` fails on unregistered provider |
 | PRQ-S-04 | L2 UAMI **Owner** on the customer's subscription (`modules/controlplane-subscription-rbac.bicep`; owner decision 2026-10-06) | Spaarke admin | H1 `subready-subscription-listing-failed`; H2a cannot write customer.bicep's role assignments |
 | PRQ-S-05 | Operator has Owner OR Contributor+UAA on the customer's subscription | Sub owner | F15/F18 — operator KV data-plane bootstrap 403 |
 | PRQ-S-06 | The customer's subscription is a direct member of the `spaarke-customers` management group (ADR-027 common customer policy; T262). Place it with `az account management-group subscription add --name spaarke-customers --subscription <id>` (the group itself comes from the one-time `scripts/provisioning/Deploy-ManagementGroups.ps1 -Apply`) | Spaarke admin (management-group write on `spaarke-customers` + Owner on the subscription) | Nothing in the run fails; the stamp does not inherit `customer-policy.bicep` (regions, resource-group tags, storage HTTPS + TLS 1.2, Key Vault RBAC + purge protection), so its drift is never reported |
@@ -229,7 +238,7 @@ Grouped by scope. Programmatic check recipes in the YAML.
 | ~~PRQ-E-06~~ | 🔴 **RETIRED 2026-09-30 (T226)** — was *"L2 UAMI service-specific RBAC on 6 shared source services"* (for the H4-shared handler) | — | **None.** No handler reads a shared service's keys; H4b never depended on these roles. |
 | PRQ-E-07 | L2 UAMI Graph app-role grants — `ControlPlaneGraphAppRoles.cs` (task 261), granted by `Grant-ControlPlaneIdentity.ps1` | Spaarke admin (script) | H3/H10/H11 403 on their Graph calls (H3 and H10 need `Application.ReadWrite.OwnedBy` / `AppRoleAssignment.ReadWrite.All`) |
 | PRQ-E-08 | L2 UAMI Dataverse App User (Path X) on admin env | Spaarke admin | L2 cannot read/write `sprk_dataverseenvironment` registry rows |
-| PRQ-E-09 | Platform KV secrets pre-seeded | Spaarke admin (script) | L2 config validation returns garbage strings (T1-family silent fail) |
+| PRQ-E-09 | Platform KV secret pre-seeded (`Sidecar-Shared-Secret` only) | Spaarke admin (script) | L2 config validation returns garbage strings (T1-family silent fail) |
 | PRQ-E-10 | L2 UAMI KV Secrets User on platform + per-tenant KVs | Spaarke admin (Bicep) | F16 — `@Microsoft.KeyVault(...)` refs silently unresolvable |
 | PRQ-E-11 | L2 UAMI SB Data Sender + Data Receiver | Spaarke admin (Bicep) | Dispatcher DOA — cannot enqueue or dequeue |
 | PRQ-E-12 | Provisioning SB queue with sessions + dedup | Spaarke admin (Bicep + ceremony) | Session receiver throws on `StartProcessingAsync`; §4C retries lost |
@@ -253,6 +262,7 @@ Grouped by scope. Programmatic check recipes in the YAML.
 | PRQ-C-12 | Guest access allowed in the environment (`organization.restrictGuestUserAccess = false`; new environments default to restricted) (T232) | Spaarke admin (System Administrator of the environment) | H11 `userprov-guest-access-restricted` before any invitation |
 | PRQ-C-13 | The customer's workforce tenant id(s) — the tenant(s) its staff sign in from (Model 1: their HOME tenant, never Spaarke's) — intake `customerWorkforceTenantIds`, every run (T255, INCOMING-141) | Spaarke admin, with the customer's IT | POST /api/runs 400 `workforce-tenants-required` / `-invalid` / `-ciam-tenant` / `-spaarke-tenant`; a wrong but valid tenant → the stamp denies every customer employee's first sign-in (`workforce_tenant_not_customer`) |
 | PRQ-C-14 | **Customer attestation.** The CUSTOMER tenant's cross-tenant access settings (outbound B2B collaboration — default settings, or an organizational setting for Spaarke's tenant id) allow its users to become B2B guests in Spaarke's tenant. Model 1 / every B2BGuest run; the customer's Entra admin does it ([Microsoft Learn: cross-tenant access settings, B2B collaboration](https://learn.microsoft.com/entra/external-id/cross-tenant-access-settings-b2b-collaboration)). Recorded as intake `customerOutboundB2BAttested: true`; the check fails on false/absent and SKIPs (exit 0) for a non-B2BGuest run | The customer's Entra admin (the Spaarke operator records the attestation) | Licence-free staff who self-register via the join link (sign in at the home tenant → auto-approved when that tenant is in `customerWorkforceTenantIds` → invited as guests into Spaarke's tenant) and licensed staff invited by H11 both fail; Spaarke cannot read another tenant's policy, so nothing detects it before the run |
+| PRQ-C-15 | "Keep deleted Dataverse records" is on, at 30 days, before customer data goes in (table `recyclebinconfig`: organization and contact before the run, `sprk_matter` too after it). Environments created before 2026-12-25 are reported as not checked | Spaarke admin (Power Platform admin) | Nothing fails; a record deleted by mistake before it is on cannot be restored |
 | PRQ-C-08 | Exchange mail-enabled security group **`Spaarke-AppAccess-{customerId}`** scoping the stamp identity's Exchange mailbox roles (direct members only) — its id is the intake value `exchangePolicyScopeGroupId` (T245c; RBAC for Applications since T251). H14m adds the customer's shared mailbox to it (T263). The check reads the group through Microsoft Graph (operator token, non-interactive; email address via `$filter=mail eq`, or object id): exactly one group, `mailEnabled` and `securityEnabled` true, no `Unified` in `groupTypes` (a Microsoft 365 group is refused) | Exchange admin of the stamp's tenant | `POST /api/runs` 400 `h14a-missing-policy-scope-group-id`; a wrong id → H14a fails, Mail.* calls 403 (T4); another name → H14m Drift `h14m-mailbox-drift` (quarantine, nothing changed) |
 | ~~PRQ-E-05~~ | **Retired 2026-10-14 (T186).** L2 UAMI Website Contributor on the customer stamp's BFF App Service — an H2a postcondition (`customer.bicep` → `modules/customer-l2-bff-rbac.bicep`, from `controlPlaneUamiPrincipalId`), so it cannot hold before the run; H4b (Kudu log fetch) and H9 fail visibly without it — re-run H2a | — | — |
 | ~~PRQ-E-13~~ | **Retired 2026-10-14 (T186).** `sprk_dataverseenvironment` placeholder record — the skill's Step 1f creates it AFTER the customer prerequisite pass and verifies it by an alternate-key round trip, so as a prerequisite it always failed | — | — |

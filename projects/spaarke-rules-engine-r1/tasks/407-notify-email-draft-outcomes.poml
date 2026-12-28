@@ -4,7 +4,7 @@
     <title>Notify and Email-draft outcomes</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 402</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; new outcome handlers that must never send external email.</rigor-reason>
     <model-tier>sonnet</model-tier>

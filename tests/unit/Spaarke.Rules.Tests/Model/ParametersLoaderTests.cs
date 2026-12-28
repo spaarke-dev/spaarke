@@ -95,6 +95,57 @@ public class ParametersLoaderTests
         Assert.Equal(pointer, error.Pointer);
     }
 
+    [Theory(DisplayName = "Owner decision 2026-12-13: a reminder recipient that is not a task assignee role code or a closed notice team code is refused (an old label, an unknown team, a party role, another case)")]
+    [InlineData("RESPONSIBLE_ATTORNEY")]
+    [InlineData("CLIENT_CONTACT")]
+    [InlineData("LEGAL_TEAM")]
+    [InlineData("annuity_team")]
+    [InlineData("APPLICANT")]
+    [InlineData("assignedattorney1")]
+    public void ReminderRecipientThatIsNotARoleCodeIsRefused(string role)
+    {
+        var json = CatalogExampleFiles.Edit(CatalogExampleFiles.Read(Treaty), root => root["reminderSets"]![0]!["reminders"]![1]!["recipientRole"] = role);
+
+        var result = ParametersLoader.Load(json, Treaty);
+
+        Assert.Null(result.Value);
+        var error = Assert.Single(result.Errors);
+        Assert.Equal("UNKNOWN-VALUE", error.Id);
+        Assert.Equal("/reminderSets/0/reminders/1/recipientRole", error.Pointer);
+        Assert.Contains("assignedAttorney1", error.Message);
+        Assert.Contains("ANNUITY_TEAM", error.Message);
+    }
+
+    [Theory(DisplayName = "Task 407c: each closed notice team role code is a valid reminder recipient (the settings map it to a notice group)")]
+    [InlineData("ANNUITY_TEAM")]
+    [InlineData("DOCKETING_TEAM")]
+    public void ReminderRecipientThatIsANoticeTeamCodeLoads(string role)
+    {
+        var json = CatalogExampleFiles.Edit(CatalogExampleFiles.Read(Treaty), root => root["reminderSets"]![0]!["reminders"]![1]!["recipientRole"] = role);
+
+        var result = ParametersLoader.Load(json, Treaty);
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Diagnostics));
+        Assert.Equal(role, result.Value!.FindReminderSet("STD-PATENT-RESPONSE")!.Reminders[1].RecipientRole);
+    }
+
+    [Theory(DisplayName = "Owner decision 2026-12-13: each of the six task assignee role codes is a valid reminder recipient")]
+    [InlineData("assignedAttorney1")]
+    [InlineData("assignedAttorney2")]
+    [InlineData("assignedParalegal1")]
+    [InlineData("assignedParalegal2")]
+    [InlineData("assignedToInternal")]
+    [InlineData("assignedToExternal")]
+    public void ReminderRecipientThatIsARoleCodeLoads(string role)
+    {
+        var json = CatalogExampleFiles.Edit(CatalogExampleFiles.Read(Treaty), root => root["reminderSets"]![0]!["reminders"]![1]!["recipientRole"] = role);
+
+        var result = ParametersLoader.Load(json, Treaty);
+
+        Assert.True(result.Succeeded, string.Join("; ", result.Diagnostics));
+        Assert.Equal(role, result.Value!.FindReminderSet("STD-PATENT-RESPONSE")!.Reminders[1].RecipientRole);
+    }
+
     [Fact(DisplayName = "Design 6.1: the specific office wins over ANY, and the value in force on the date is the one resolved")]
     public void ResolutionPrefersTheSpecificOfficeAndTheDate()
     {

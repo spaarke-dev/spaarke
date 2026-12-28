@@ -11,7 +11,7 @@
 By mid-July 2026 **three separate projects each needed a server-initiated push to a client surface**, and each was on a path to build its own:
 
 - **`email-communication-solution-r4`** — after enrichment assesses an inbound communication, it needs to surface an Event/Task/Notification to the user's app surface.
-- **`messaging-communication-app-r3`** — needs to notify participants when a `communication-arrived` (new ACS message / email persisted, ADR-046).
+- **`messaging-communication-app-r3`** — needs to notify participants when a `communication-arrived` (new Message / email persisted, ADR-046 as amended A1: no ACS transport).
 - **`spaarkeai-assistant-enhancements-r1`** — needs a proactive, unsolicited push channel for Daily-Briefing suggestions into the Assistant pane (its "phase 1.5" push provider).
 
 Spaarke today has **no server→client push at all**: the only real-time is request-scoped SSE (chat streaming + the ADR-033 document-stream side channel), which is per-request, per-instance, and cannot fan-out server→many-hosts. Left unmanaged, each project would independently pick a channel, define its own envelope shape, and wire its own gate — **three forked delivery mechanisms** with subtly different privacy invariants and no shared client. That is precisely the "each consumer forks its own X" failure mode root [CLAUDE.md §6/§11](../../CLAUDE.md) exists to prevent, and the failure the spec names explicitly ("no second push/delivery mechanism"). The authors of ADR-046 and ADR-048 anticipated this and **reserved ADR-047** for a notification spine rather than letting messaging absorb it.

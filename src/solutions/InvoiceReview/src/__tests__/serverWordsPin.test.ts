@@ -154,6 +154,7 @@ describe('the blocked-submission 409 that may be answered after the Decision Rec
     }
     expect(isBlockedDefiniteRefusal(conflict(b.NotAuthorized, 403))).toBe(true);
     // Not definite: transient, unknown, a refused note, and anything that is not a 4xx.
+    expect(isBlockedDefiniteRefusal(conflict('sdap.access.error.system_failure', 403))).toBe(false); // #4351: no answer is not a refusal
     expect(isBlockedDefiniteRefusal(conflict(b.InProgress))).toBe(false);
     expect(isBlockedDefiniteRefusal(conflict(b.StillProcessing))).toBe(false);
     expect(isBlockedDefiniteRefusal(conflict(b.ConcurrentChange))).toBe(false);

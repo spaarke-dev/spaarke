@@ -25,3 +25,8 @@ src/client/pcf/RelatedDocumentCount/RelatedDocumentCount/index.ts | src/client/p
 
 # --- Deliberate: two SecureRecordOwnerRoleSet readers (#3103, closed as a record) ---
 src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/SecureRecordOwnerRoleSet.cs | src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordOwnerRoleSet.cs | #3103 | Two readers by design (control plane has no BFF reference); SecureRecordOwnerRoleSetParityTests keeps them in step.
+
+# --- Deliberate: search access-notice helper kept local in three search clients (#4375, closed as a record) ---
+src/client/code-pages/SemanticSearch/src/components/AccessNoticeBar.tsx | src/client/pcf/SemanticSearchControl/SemanticSearchControl/components/AccessNoticeBar.tsx | #4375 | #3528 kept the notice local per client; a shared copy would ship through the ui-components dist build and add that dependency to the code page.
+src/client/code-pages/SemanticSearch/src/utils/accessNotice.ts | src/client/pcf/SemanticSearchControl/SemanticSearchControl/services/accessNotice.ts | #4375 | #3528 kept the notice local per client; each copy reads its own error type (ApiError in the code page, SearchError in the PCF).
+src/client/pcf/SemanticSearchControl/SemanticSearchControl/services/accessNotice.ts | src/client/shared/Spaarke.AI.Widgets/src/outputs/output-widgets/searchAccessNotice.ts | #4375 | #3528 kept the notice local per client; the widget package type-checks against the ui-components dist build, so a shared copy is not worth twenty lines of pure logic.

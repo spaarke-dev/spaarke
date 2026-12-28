@@ -6,6 +6,7 @@
   "title": "File Response to Communication Pursuant to Art. 94(3) [6 Mo. Response Period] (Final Deadline) (migrated legacy rule 3768)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [
     3768

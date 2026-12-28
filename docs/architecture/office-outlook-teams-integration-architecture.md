@@ -192,7 +192,7 @@ npm run typecheck          # production code is clean (0 errors); 284 errors rem
                             # (see projects/spaarkeai-word-add-in-r1/CLAUDE.md § Decisions Made)
 ```
 
-- **Hosting**: Azure **Static Web App**. **Deploy runs in CI** — GitHub Actions **`deploy-office-addins.yml`** (holds the SWA secrets); it is **not** an agent-run script. Push the branch → confirm the run is green (`gh run list --workflow=deploy-office-addins.yml`).
+- **Hosting**: Azure **Static Web App**. **Deploy runs in CI** — GitHub Actions **`deploy-office-addins.yml`** (holds the SWA secrets); it is **not** an agent-run script. A merge to `master` only builds and packages. The release coordinator publishes with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`; confirm the run is green (`gh run list --workflow=deploy-office-addins.yml`).
 - **Version bumps**: XML era — `outlook/outlook-manifest.xml` / `word/word-manifest.xml` (4-part) + the taskpane `index.tsx` version, then **M365 re-register**. Unified package — `UNIFIED_PACKAGE.VERSION` in `webpack.config.js` (3-part), then re-upload the CI artifact zip.
 - **Config (env-driven, not hardcoded)**: `BFF_API_BASE_URL` (defaults to `spaarke-bff-dev`), `ORG_URL` (Quick-Create Dataverse deep-link; unset → Quick Create is a safe no-op). Never pin the add-in to the dev org.
 

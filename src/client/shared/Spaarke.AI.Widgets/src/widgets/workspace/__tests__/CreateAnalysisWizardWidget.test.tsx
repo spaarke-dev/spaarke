@@ -272,7 +272,7 @@ describe('CreateAnalysisWizardWidget', () => {
     );
     // The fake BFF: the parentless upload answers with a per-file drive item and drive; everything else succeeds.
     const authenticatedFetch = jest.fn(async (input: string, init?: RequestInit) => {
-      const upload = /\/api\/obo\/me\/files\/([^/?]+)$/.exec(String(input));
+      const upload = /\/api\/obo\/me\/files\/([^/?]+)(?:\?|$)/.exec(String(input));
       const body =
         upload && init?.method === 'PUT'
           ? {
@@ -360,7 +360,7 @@ describe('CreateAnalysisWizardWidget', () => {
     );
     const authenticatedFetch = jest.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
-      const upload = /\/api\/obo\/me\/files\/([^/?]+)$/.exec(url);
+      const upload = /\/api\/obo\/me\/files\/([^/?]+)(?:\?|$)/.exec(url);
       let body: Record<string, unknown> = {};
       if (upload && init?.method === 'PUT') {
         const name = decodeURIComponent(upload[1]);
@@ -426,7 +426,7 @@ describe('CreateAnalysisWizardWidget', () => {
     );
     const authenticatedFetch = jest.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
-      const upload = /\/api\/obo\/me\/files\/([^/?]+)$/.exec(url);
+      const upload = /\/api\/obo\/me\/files\/([^/?]+)(?:\?|$)/.exec(url);
       let body: Record<string, unknown> = {};
       if (upload && init?.method === 'PUT') {
         const name = decodeURIComponent(upload[1]);
@@ -461,6 +461,18 @@ describe('CreateAnalysisWizardWidget', () => {
 
     await act(async () => releaseAnalyze());
     expect(await screen.findByText(/analysis refused/)).toBeInTheDocument();
+
+    // Finish again (GitHub #4623): the files already filed are used, not filed a second time.
+    const uploads = () => authenticatedFetch.mock.calls.filter(([url]) => String(url).includes('/files/')).length;
+    const analyses = () =>
+      (dataService.createRecord as jest.Mock).mock.calls.filter(([t]) => t === 'sprk_analysis').length;
+    expect([uploads(), analyses()]).toEqual([1, 1]);
+    await act(async () => {
+      clickPrimary('Finish');
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(analyses()).toBe(2));
+    expect(uploads()).toBe(1);
   });
 
   it('on finish, binds the selected agreement type (sprk_agreementtype lookup) into the create payload', async () => {

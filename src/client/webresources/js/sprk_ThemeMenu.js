@@ -292,6 +292,45 @@ Spaarke.Theme = Spaarke.Theme || {};
         }
         theme = theme === 'dark' ? 'dark' : 'light';
 
+        // A switch that reloads the page would lose a record form's unsaved edits (owner, 2026-12-11). The theme script
+        // never saves a record (ADR-006 rule 1a; owner chose Path C, 2026-12-11): it asks the user to save first and
+        // changes nothing. Both the command's own form (a dialog's) and the page's form are checked.
+        var reloadUrl = Spaarke.Theme.buildThemeUrl((window.top || window).location.href, theme);
+        if (reloadUrl !== null && (hasUnsavedEdits(primaryControl) || pageFormIsDirty())) {
+            tellSaveFirst();
+            return;
+        }
+        applyTheme(theme, primaryControl);
+    };
+
+    /** True when the ribbon's PrimaryControl is a record form with unsaved edits. Never throws (NFR-03). */
+    function hasUnsavedEdits(primaryControl) {
+        try {
+            return !!(primaryControl && primaryControl.data && typeof primaryControl.data.getIsDirty === 'function' &&
+                primaryControl.data.getIsDirty());
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /**
+     * Tell the user to save before changing the theme. Nothing is stored and nothing reloads. Never throws (NFR-03);
+     * without the alert API the switch is still refused (a reload would drop the edits).
+     */
+    function tellSaveFirst() {
+        console.log('[Spaarke.Theme] Theme not changed: the form has unsaved edits');
+        try {
+            var xrm = window.Xrm || (window.parent && window.parent.Xrm);
+            if (!xrm || !xrm.Navigation || typeof xrm.Navigation.openAlertDialog !== 'function') return;
+            Promise.resolve(xrm.Navigation.openAlertDialog({
+                title: 'Unsaved changes',
+                text: 'Changing the theme reloads the page. Save your changes first, then change the theme.'
+            })).then(null, function() { /* dialog closed or unavailable */ });
+        } catch (e) { /* no dialog API on this page */ }
+    }
+
+    /** Store the theme, persist it, and reload into it (the former body of setTheme). */
+    function applyTheme(theme, primaryControl) {
         try {
             localStorage.setItem(STORAGE_KEY, theme);
         } catch (e) {
@@ -327,7 +366,7 @@ Spaarke.Theme = Spaarke.Theme || {};
             if (record) rememberDialogRecord(topWindow, record, theme);
             navigateAfterPersist(persisting, topWindow, newUrl);
         }
-    };
+    }
 
     /**
      * Navigate the top window once the Dataverse write settles, or after PERSIST_TIMEOUT_MS,
@@ -356,6 +395,24 @@ Spaarke.Theme = Spaarke.Theme || {};
     Spaarke.Theme.isSelected = function(theme) {
         return getStoredTheme() === theme;
     };
+
+    /**
+     * True when the page's record form has unsaved edits. init() runs from the ribbon enable rule with no form context,
+     * so it asks the page's Xrm.Page (the top window's first: the reload replaces the top page). Never throws; false when
+     * there is no form or no way to tell.
+     */
+    function pageFormIsDirty() {
+        var hosts = [];
+        try { if (window.top && window.top.Xrm) hosts.push(window.top.Xrm); } catch (e) { /* cross-origin top */ }
+        if (window.Xrm) hosts.push(window.Xrm);
+        for (var i = 0; i < hosts.length; i++) {
+            try {
+                var page = hosts[i].Page;
+                if (page && page.data && typeof page.data.getIsDirty === 'function' && page.data.getIsDirty()) return true;
+            } catch (e) { /* no form on this page */ }
+        }
+        return false;
+    }
 
     /**
      * The stored theme: 'dark' only when 'dark' is stored; anything else, or blocked storage, is 'light' (NFR-03).
@@ -396,6 +453,12 @@ Spaarke.Theme = Spaarke.Theme || {};
         console.log('[Spaarke.Theme] Init - stored theme:', storedTheme, 'hasDarkFlag:', hasDarkFlag);
 
         if (newUrl !== null) {
+            // The theme changed elsewhere (another tab, or before a save): never reload over unsaved edits. The enable
+            // rule runs again on the next command-bar refresh (after a save), and the reload happens then.
+            if (pageFormIsDirty()) {
+                console.log('[Spaarke.Theme] Theme reload deferred: the form has unsaved edits');
+                return;
+            }
             console.log(
                 storedTheme === 'dark'
                     ? '[Spaarke.Theme] Auto-redirecting to dark mode:'

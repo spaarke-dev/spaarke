@@ -82,8 +82,25 @@ public sealed record ProposalView(
 /// set's Procedure's HIGHEST-numbered version (task 116: the marker lives on the Procedure Version), or null when that version has not been
 /// drafted, or the set has no Procedure.
 /// </summary>
+/// <param name="Permissions">ISS-076 (#4301, task 196 owner option A): the rule set writes the caller may make, filled only by
+/// <c>GET /api/finance/rulesets/{ruleSetId}</c> on a 200 (null in every other answer, and absent from every refusal).</param>
 public sealed record RuleSetDetail(
-    RuleSetSummary RuleSet, JsonNode? NotConverted, IReadOnlyList<ProposalView> Proposals);
+    RuleSetSummary RuleSet, JsonNode? NotConverted, IReadOnlyList<ProposalView> Proposals, RuleSetPermissions? Permissions = null);
+
+/// <summary>
+/// ISS-076 (#4301, task 196 owner option A): the rule set writes the caller may make, one flag per write route family of
+/// <c>RuleSetEndpoints</c>, each computed for the caller from that route's own declaration: <see cref="CanEditRule"/> (PATCH a proposal) from
+/// <c>BillingAdminAuthorization.EditRule</c>, <see cref="CanDecideRule"/> (accept and reject) from <c>DecideRule</c>, both plus Write on the
+/// set's Procedure when it has one (<c>RequireWriteOnTheRuleSetsProcedure</c>'s body); <see cref="CanPublish"/> from <c>Publish</c>;
+/// <see cref="CanAssign"/> and <see cref="CanSetVisibility"/> from <c>Admin</c>. Read on the set (and its record) is the GET's own filter, the
+/// same one every write route carries. A hint for the page only: the write routes still decide. False when a check is denied, faulted or
+/// not answered.
+/// </summary>
+public sealed record RuleSetPermissions(bool CanEditRule, bool CanDecideRule, bool CanPublish, bool CanAssign, bool CanSetVisibility)
+{
+    /// <summary>Every flag false: the fail-closed answer.</summary>
+    public static readonly RuleSetPermissions None = new(false, false, false, false, false);
+}
 
 /// <summary>An edit to a rule's working version. A <c>null</c> member is left as it is.</summary>
 /// <param name="FirmDescription">Task 130e-1 (DEF-060): the firm description; null leaves it as it is, a blank text clears it. Accepted only on a
@@ -252,6 +269,10 @@ public sealed class RuleSetOutcome<T> where T : class
     public string? ErrorCode { get; private init; }
     public int StatusCode { get; private init; }
     public string? Detail { get; private init; }
+
+    /// <summary>ISS-083: a fuller <see cref="Detail"/> that names what rate cards hold; answered only to a caller who may read those cards.</summary>
+    internal RateCardDetail? CardDetail { get; init; }
+
     public RecordOwnerResolution? OwnerRefusal { get; private init; }
 
     internal static RuleSetOutcome<T> Done(T value) => new() { Kind = RuleSetOutcomeKind.Done, Value = value };
@@ -269,8 +290,8 @@ public sealed class RuleSetOutcome<T> where T : class
                 : StatusCodes.Status400BadRequest,
         };
 
-    internal static RuleSetOutcome<T> Refused(int statusCode, string errorCode, string detail) =>
-        new() { Kind = RuleSetOutcomeKind.Refused, StatusCode = statusCode, ErrorCode = errorCode, Detail = detail };
+    internal static RuleSetOutcome<T> Refused(int statusCode, string errorCode, string detail, RateCardDetail? cardDetail = null) =>
+        new() { Kind = RuleSetOutcomeKind.Refused, StatusCode = statusCode, ErrorCode = errorCode, Detail = detail, CardDetail = cardDetail };
 
     internal static RuleSetOutcome<T> OwnerRefused(RecordOwnerResolution resolution) =>
         new() { Kind = RuleSetOutcomeKind.OwnerRefused, OwnerRefusal = resolution };
@@ -309,8 +330,7 @@ public sealed class RuleSetOutcome<T> where T : class
 /// admin (D-76). The writes run as the application (like the rate card import); the rows are owned by the owner team resolved for the caller.
 /// The rule set, policy and version rows are hard-deny tables (EB-D-168 / EB-D-168a, UAC 194b R4b-2): their question is built by
 /// <see cref="RecordOwnershipContext.ForRow"/> for the row's table (<see cref="ContentOwnerContext"/>), so an ordinary answer is the
-/// customer's restricted-content owner team, never a business unit's default team. The source document is not hard-deny and keeps the
-/// caller's business-unit team (<see cref="CallerOwnerContext"/>).</para>
+/// customer's restricted-content owner team, never a business unit's default team.</para>
 /// <para>§11: <i>Existing</i> — RateCardImportService (the Draft-to-Published shape, SPE upload, ownership) and the Ontology authoring publish
 /// order (stamp then move). <i>Extension</i> — neither can be extended: the Ontology service is caller-identity and Ontology-domain by
 /// design, and the rate card service owns other tables. <i>Cost of doing nothing</i> — no billing rule can be reviewed or put in force.</para>
@@ -3983,16 +4003,6 @@ public class RuleSetService
         {
             RequestedBy = RecordRequester.Of(objectId: callerObjectId),
         };
-
-    /// <summary>
-    /// The ownership question for a row that is NOT hard-deny (a rule set's source document; a Procedure and its versions): the caller's own
-    /// business-unit team (no parent named, I-6), as before 194b.
-    /// </summary>
-    internal static RecordOwnershipContext CallerOwnerContext(Guid? callerObjectId) => new()
-    {
-        CallerObjectId = callerObjectId,
-        RequestedBy = RecordRequester.Of(objectId: callerObjectId),
-    };
 
     private async Task<bool> ExistsAsync(string entity, string idColumn, Guid id, CancellationToken ct)
     {

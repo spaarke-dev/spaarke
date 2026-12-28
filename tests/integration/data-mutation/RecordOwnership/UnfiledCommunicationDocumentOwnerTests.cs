@@ -139,6 +139,32 @@ public class UnfiledCommunicationDocumentOwnerTests
         answer.OwningTeamId.Should().Be(ChildTeam);
     }
 
+    [Theory(DisplayName = "Task 166: a request's cache never keeps whether an email is filed; a pass's does")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnEmailFiledBetweenTwoQuestions_IsSeenByARequest_NotByAPass(bool request)
+    {
+        // The re-file itself changes the filing, so the request that makes it must never answer from before it.
+        var directory = WithUnfiledCommunication(World(), UnfiledOwner.RootTeam);
+        var resolver = directory.Resolver();
+        var cache = request
+            ? RecordOwnerLookupCache.ForRequest(new Microsoft.AspNetCore.Http.DefaultHttpContext())!
+            : new RecordOwnerLookupCache();
+        var question = SaveQuestion() with { LookupCache = cache };
+
+        (await resolver.ResolveOwnerAsync(question, CancellationToken.None)).OwningTeamId.Should().Be(ChildTeam, "it is unfiled");
+        directory.Write("sprk_communication", Communication, new()
+        {
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", OtherMatter),
+            ["ownerid"] = new EntityReference("team", OtherTeam),
+        });
+        var answer = await resolver.ResolveOwnerAsync(question, CancellationToken.None);
+
+        answer.OwningTeamId.Should().Be(request ? OtherTeam : ChildTeam,
+            request ? "it is filed now, and its document follows it" : "a pass decides on the filing it read first");
+        cache.CommunicationFiled.Should().HaveCount(request ? 0 : 1);
+    }
+
     // ── Secure-if-any and fail-closed: unchanged ───────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "#2468 must-not-fire: a Secure unfiled communication still makes its documents Secure (writer and reconciler)")]

@@ -1,9 +1,9 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Api.Signals;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
-using Sprk.Bff.Api.Api.Signals;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Xunit;
@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 /// </summary>
 public sealed partial class DecisionCommitServiceTests
 {
-    private static readonly DecisionRecordRef LandedServiceRequest = new("sprk_servicerequest", ServiceRequestId);
+    private static readonly DecisionRecordRef LandedServiceRequest = ByApplication("sprk_servicerequest", ServiceRequestId);
 
     private static DecisionActionOutcome InquiryFailed(DecisionSendFailure failure) =>
         DecisionActionOutcome.Failed("send-budget-inquiry", DecisionActionReasons.WriteFailed, "The service request was created; the email was not sent.",

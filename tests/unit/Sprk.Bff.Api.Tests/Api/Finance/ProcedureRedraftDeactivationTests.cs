@@ -106,10 +106,10 @@ public sealed class ProcedureRedraftDeactivationTests
             return w;
         }
 
-        /// <summary>What a reject of the drafts needs, as the caller: Read and Write on the version, Read on the set, Write on the Procedure.</summary>
+        /// <summary>What a reject of the drafts needs, as the caller: Read on the version and the set, Write on the Procedure (ISS-082).</summary>
         public void GrantTheRejectRights()
         {
-            Rig.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, D.Version, ReadWrite);
+            Rig.GrantVersion(D.Version, D.Procedure, ReadWrite);
             Access.Grant("sprk_rulesets", D.RuleSet, AccessRights.Read);
             Access.Grant(BillingAdminAuthorization.ProcedureEntitySet, D.Procedure, ReadWrite);
         }
@@ -214,7 +214,7 @@ public sealed class ProcedureRedraftDeactivationTests
             ("sprk_rulesets", w.D.RuleSet), (BillingAdminAuthorization.ProcedureEntitySet, w.D.Procedure),
         }, "the reject route's two questions, as the caller; none per draft row");
         w.Access.Calls.Should().OnlyContain(c => c.HasToken);
-        w.Rig.Probe.Calls.Select(c => c.Set).Should().Equal(new[] { StoredFileSchema.ProcedureVersionEntitySet }, "only the version's own rights");
+        w.Rig.Probe.Calls.Select(c => c.Set).Should().Equal(new[] { StoredFileSchema.ProcedureVersionEntitySet, BillingAdminAuthorization.ProcedureEntitySet }, "only Read on the version and Write on its Procedure (ISS-082)");
         w.Queued.Should().ContainSingle();
     }
 
@@ -302,7 +302,7 @@ public sealed class ProcedureRedraftDeactivationTests
         var result = await w.DraftAsync();
 
         StatusOf(result).Should().Be(StatusCodes.Status202Accepted);
-        w.Rig.Probe.Calls.Select(c => c.Set).Should().Equal(new[] { StoredFileSchema.ProcedureVersionEntitySet }, "only the version's own rights");
+        w.Rig.Probe.Calls.Select(c => c.Set).Should().Equal(new[] { StoredFileSchema.ProcedureVersionEntitySet, BillingAdminAuthorization.ProcedureEntitySet }, "only Read on the version and Write on its Procedure (ISS-082)");
         w.H.Transactions.Should().BeEmpty();
     }
 

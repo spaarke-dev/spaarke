@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="054" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Console Assistant: search results open in a workspace tab (#4237)</title>
+    <phase>5 Pairs</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx in src/solutions/SpaarkeAi (hot path) and adds a test.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>A scoped front-end wiring change along an existing documented mechanism; no security decision.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Touches WorkspacePane.tsx, a shared Console hot file.</parallel-reason>
+    <deps>050</deps>
+    <tags>frontend, react, spaarke-ai, fluent-ui</tags>
+    <estimated-effort>0.5-1 day</estimated-effort>
+  </metadata>
+
+  <prompt>When the Assistant's document search returns results, open (or refresh) a search results tab in the Console workspace, so the user sees a document list instead of only chat narrative. Added 2026-12-13 from the owner's task 053 test on dev (#4237).</prompt>
+  <role>SPAARKE front-end developer. Expert in the Spaarke Console (SpaarkeAi), SprkChat streaming and the workspace widget registry.</role>
+  <goal>A document search turn in the Console opens one search results workspace tab showing the hits (title as a link, parent record, type, excerpt) sent in the turn's `output_pane` `SearchResults` event; a second search refreshes that tab rather than adding tabs; the chat answer stays as it is.</goal>
+
+  <context>
+    <background>#4237. `DocumentSearchHandler` (BFF) already emits an `output_pane` `SearchResults` widget event per search (050 kept the widget items: id, title, excerpt, score, documentId, parentEntityType, parentEntityName, citationMarker). `@spaarke/ai-widgets` registers `SearchResultsWidget` as a workspace widget (`widgets/workspace/register-workspace-widgets.ts`, `outputs/output-widgets/SearchResultsWidget.tsx`). `SprkChat` forwards pane events (`useSseStream.ts` ~:717; `ConversationPane.tsx` ~:3492 `onPaneEvent`). But `WorkspacePane.tsx` (~:2355) opens tabs only on `playbook-selected`, so the search event reaches no visible surface.</background>
+    <relevant-files>
+      <file role="modify">src/solutions/SpaarkeAi/src/components/workspace/WorkspacePane.tsx</file>
+      <file role="canonical-reference">src/solutions/SpaarkeAi/src/components/conversation/ConversationPane.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/hooks/useSseStream.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.AI.Widgets/src/outputs/output-widgets/SearchResultsWidget.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/register-workspace-widgets.ts</file>
+      <file role="canonical-reference">docs/architecture/ASSISTANT-SURFACE-LAUNCH-MECHANISM.md</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the Console only. No BFF change unless the event payload proves insufficient; if so, stop and say which field is missing.</constraint>
+    <constraint source="ADR-021">Scope: the tab UI. Fluent UI v9 and the existing widget; no new widget component.</constraint>
+    <constraint source="project">Follow docs/architecture/ASSISTANT-SURFACE-LAUNCH-MECHANISM.md for how an Assistant result opens a surface; do not add a second launch path.</constraint>
+    <constraint source="ADR-015">Scope: logs. No document names or excerpts in telemetry.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/architecture/ASSISTANT-SURFACE-LAUNCH-MECHANISM.md</file>
+      <file>docs/architecture/SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md</file>
+      <file>docs/standards/ASSISTANT-UI-ELEMENT-CRITERIA.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Trace the `output_pane` `SearchResults` event from `useSseStream` to `ConversationPane` and the workspace; record where it stops.</step>
+    <step order="2">Open or refresh one search results tab from that event, through the documented launch mechanism.</step>
+    <step order="3">Test: a document search turn opens one tab with the hits' ids; a second search refreshes it; a turn with no search opens none.</step>
+    <step order="4">Build the Console (`npm run build:prod` where applicable) and run its tests; deploy to dev only through the normal Console deploy with the owner's go.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`; close #4237 with the PR.</step>
+  </steps>
+
+  <justification>
+    <existing>SearchResultsWidget, the output_pane event and the launch mechanism all exist; only the wiring is missing.</existing>
+    <extension>Yes: extends WorkspacePane's pane-event handling; adds no component.</extension>
+    <cost-of-doing-nothing>Search results show only as chat narrative; "give me a list" returns one long run of text (#4237, owner test 2026-12-13).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/solutions/SpaarkeAi/src/components/workspace/WorkspacePane.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A document search turn opens exactly one search results tab listing the turn's hits (ids match the event).</criterion>
+    <criterion testable="true">A second search refreshes that tab; no duplicate tabs.</criterion>
+    <criterion testable="true">Negative: a turn without a search event opens no tab; an empty result shows the widget's empty state, not an error.</criterion>
+    <criterion testable="true">Each hit's title opens the document through the existing open path.</criterion>
+  </acceptance-criteria>
+
+  <notes>Added 2026-12-13 after the owner's task 053 test (#4237). The Copilot side is #4238 (mcp-r2, ISS-001).
+
+Completed 2026-12-13. Cause: useSseStream dropped the BFF's chat-frame output_pane event, so no tab opened (WorkspacePane needed no wiring). Commits: 42bebee1ed (frame mapping, SearchResults allowMultiple:false, launch doc §2.1), 99515f885f reverted by 8b6ef37355 (citation event only highlights), 59aeed05c8 (owner choice: title opens the sprk_document record form via xrmNavigationServiceAdapter.openRecordModal, 85%), 06c2d120ac (review fixes: opener applied at render so restored tabs keep it; parent record/type line; comments), f925648583 (owner go: BFF DocumentSearchHandler emits the SearchResults widget with no rows on empty searches, so the tab clears). One adversarial review (opus); fixes re-checked on their diff and callers. Known limits: widgetData object rebuilt per render (re-render only); a search tab takes focus from Compose (owner judgment); a failed open only logs a fixed warning; knowledge search can list one document per chunk. Pre-existing, not ours: useDocumentActions.test.tsx 11/29 failing (proven at HEAD~1). Not done: dev deploy (owner go via uac-r2).
+rework: fix-round-2 task 054</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

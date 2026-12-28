@@ -31,4 +31,20 @@ public sealed record AssociationContext
     /// deployment sets this so <see cref="AutoFileGate"/> can resolve a per-tenant override.
     /// </summary>
     public string? TenantKey { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 167: leave rung 5 (AI classification) out of this evaluation; the caller has
+    /// <see cref="IncomingAssociationResolver.AddDeferredClassificationAsync"/> add its labels afterwards. Rung 5 names no record,
+    /// so the filing decision is the same either way. Rung 4 (semantic match) proposes records and always runs. False: every
+    /// caller but the Outlook save.
+    /// </summary>
+    public bool DeferClassification { get; init; }
+
+    /// <summary>
+    /// Told by a rung that its matches are not all there are (intake-pipeline-r1 task 040): a lookup of its own failed, a cap left something
+    /// out, or a record it found cannot be proposed. The rung's answer does not change; the trail then says
+    /// <see cref="AssociationProvenance.Incomplete"/>.
+    /// Set by the engine.
+    /// </summary>
+    public Action? ReportFailedLookup { get; init; }
 }

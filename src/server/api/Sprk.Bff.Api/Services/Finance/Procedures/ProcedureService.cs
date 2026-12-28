@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Resolution;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
 
@@ -128,13 +129,55 @@ public sealed record ProcedureUpdateRequest(
     Guid? ExternalContactId, Guid? InternalContactId, string? Notes);
 
 /// <summary>One Procedure Version as the admin sees it.</summary>
+/// <param name="FileId">ebilling-r1 task 196 (B1): the version's Servable Procedure-source Stored File (the newest, if a race left two), for
+/// <c>GET /api/finance/files/{fileId}/content</c>, whose parent-Read check stays the enforcement. Filled only by <c>GET /procedures/{id}</c>;
+/// every other answer carrying a version (create, dates, publish, retire) leaves it null: reload the Procedure to read it.</param>
+/// <param name="FileName">The same file's display name (<c>sprk_name</c>); null with <paramref name="FileId"/>.</param>
+/// <param name="DraftingInProgress">Task 196 (ISS-074, ontology-r1 point C): on a Draft version, true while a drafting run is queued or running
+/// (its pending key or run lock is held, the state publish refuses on), false when neither is held, null when the lock store could not be
+/// read. Null on every non-Draft version (not read). Filled only by <c>GET /procedures/{id}</c>; null elsewhere.</param>
+/// <param name="CanUploadFile">Task 196 (owner option A): may the caller store this version's source file (<c>PUT …/versions/{versionId}/file</c>)?
+/// The route's own declaration (<c>BillingAdminAuthorization.WriteProcedure</c>) and the caller's right to change the version (Read on it, Write on its Procedure: ISS-082)
+/// (<c>ProcedureEndpoints.CallerVersionRightsAsync</c>). True or false on a Draft version, false on every other; null outside
+/// <c>GET /procedures/{id}</c>. A hint for the page: the route still decides.</param>
+/// <param name="CanDraft">Task 196: may the caller start drafting this version's rules (<c>POST …/versions/{versionId}/draft</c>)? The route's
+/// declaration (<c>BillingAdminAuthorization.DraftProcedureVersion</c>), the caller's rights on the version, and the reject rights on the
+/// Procedure's rule set the route asks. True or false on a Draft version, false on every other; null outside <c>GET /procedures/{id}</c>.</param>
+/// <param name="RateCards">ISS-083: on a Rate card Procedure, the version's Draft and Published rate cards, so the page can say which drafts billing
+/// will not use. Null on every other type, when they could not all be read, and outside <c>GET /procedures/{id}</c>.</param>
 public sealed record ProcedureVersionView(
-    Guid Id, int VersionNumber, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, Guid? PreviousVersionId);
+    Guid Id, int VersionNumber, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, Guid? PreviousVersionId,
+    Guid? FileId = null, string? FileName = null, bool? DraftingInProgress = null, bool? CanUploadFile = null, bool? CanDraft = null,
+    IReadOnlyList<RateCardView>? RateCards = null);
 
 /// <summary>A Procedure with its versions (internal callers only; step 0 and the caller's Read on the Procedure guard the route).</summary>
+/// <param name="Permissions">Task 196 (owner option A): the Procedure writes the caller may make, filled only by <c>GET /procedures/{id}</c>
+/// (null in every other answer, and absent from every refusal).</param>
+/// <param name="RateCardsHidden">ISS-083: on <c>GET /procedures/{id}</c> of a Rate card Procedure, true when at least one rate card was left out
+/// of the versions' lists because the caller may not read it. Null elsewhere, and when the cards could not be read.</param>
 public sealed record ProcedureView(
     Guid Id, string Name, string? FirmFacingName, string Type, string AppliesTo, Guid? FirmId, Guid? IssuedById, Guid? ExternalContactId,
-    Guid? InternalContactId, string Status, string? Notes, Guid? RuleSetId, IReadOnlyList<ProcedureVersionView> Versions);
+    Guid? InternalContactId, string Status, string? Notes, Guid? RuleSetId, IReadOnlyList<ProcedureVersionView> Versions,
+    ProcedurePermissions? Permissions = null, bool? RateCardsHidden = null);
+
+/// <summary>
+/// Task 196 (owner option A; uac-r2 conditions 1-3): the Procedure writes the caller may make, one flag per write route of
+/// <c>ProcedureEndpoints</c>, each computed for the caller from that route's own <c>BillingAdminAuthorization</c> declaration through the
+/// Finance filter's evaluator: <see cref="CanEdit"/> (PATCH the Procedure), <see cref="CanChangeVersion"/> (PATCH a version's dates) and
+/// <see cref="CanRetireVersion"/> from <c>WriteProcedure</c>; <see cref="CanAddVersion"/> from <c>CreateProcedureVersion</c>, plus the rate card
+/// privileges on a Rate card Procedure; <see cref="CanPublish"/> from <c>PublishProcedureVersion</c>; <see cref="CanRetire"/> (and its preview)
+/// from <c>RetireProcedure</c>. The per-version writes are on <see cref="ProcedureVersionView"/>. A hint for the page only: the write routes
+/// still decide. False when a check is denied, faulted or not answered. ISS-083: <see cref="CanImportRateCards"/> and
+/// <see cref="CanManageRateCards"/> (publish a card, delete a Draft) from the rate card routes' declarations and Write on the Procedure; false on
+/// a Procedure that is not a Rate card.
+/// </summary>
+public sealed record ProcedurePermissions(
+    bool CanEdit, bool CanChangeVersion, bool CanRetireVersion, bool CanAddVersion, bool CanPublish, bool CanRetire,
+    bool CanImportRateCards = false, bool CanManageRateCards = false)
+{
+    /// <summary>Every flag false: the fail-closed answer.</summary>
+    public static readonly ProcedurePermissions None = new(false, false, false, false, false, false);
+}
 
 /// <summary>A new Procedure Version, and how many rules it copied from the version before it (model 7.2).</summary>
 public sealed record ProcedureVersionCreated(ProcedureVersionView Version, Guid? CopiedFromVersionId, int RulesCopied);
@@ -174,9 +217,10 @@ public sealed record ProcedureRetired(
 /// (<c>withBillingSubject</c>); the job sweep and the admin retire close select the same rows without them (ontology review F1).</para>
 /// <para><b>Identity.</b> The routes have already refused flagged-external callers (step 0) and checked the caller's own rights (Write or Read
 /// on the Procedure, the billing-admin privilege, or Create on <c>sprk_procedure</c>). The writes then run as the BFF application user, because
-/// the dates, status, Applies to and Firm are field-secured to it (I-P2). A new Procedure and its versions are owned by the caller's
-/// business-unit team (<see cref="IRecordOwnershipResolver"/> with no parents, model 5.1); the rule set and the copied policy versions are
-/// hard-deny rows, asked through <see cref="RuleSetService.ContentOwnerContext"/> (EB-D-168 / EB-D-168a: the restricted-content owner team).
+/// the dates, status, Applies to and Firm are field-secured to it (I-P2). A new Procedure and its versions are owned by the
+/// customer's restricted-content owner team (<see cref="OwnerQuestionOf"/>, ISS-080: a default team may hold no Read on either table); the
+/// rule set and the copied policy versions are hard-deny rows, asked through <see cref="RuleSetService.ContentOwnerContext"/> (EB-D-168 /
+/// EB-D-168a: the same team).
 /// Every new row records the caller as creator person.</para>
 /// <para><b>Serialised on the Procedure row.</b> Every write includes a conditional update of the Procedure row (row version as read), so a
 /// publish, a date change, a version create or a scope change racing a retire (or each other) is refused 409 <c>procedure.concurrent_edit</c>
@@ -201,6 +245,9 @@ public class ProcedureService
     internal const string CodeTypeChanged = "procedure.type_changed";
     internal const string CodeVersionNotDraft = "procedure.version_not_draft";
     internal const string CodeVersionNotEditable = "procedure.version_not_editable";
+    internal const string CodeRatesMissing = "procedure.rates_missing";
+    internal const string CodeRatesConflict = "procedure.rates_conflict";
+    internal const string CodeRatesUnknown = "procedure.rates_unknown";
     internal const string CodePublishInvalid = "procedure.publish_invalid";
     internal const string CodeConcurrentEdit = "procedure.concurrent_edit";
     internal const string CodeVersionConflict = "procedure.version_conflict";
@@ -303,7 +350,7 @@ public class ProcedureService
             return RuleSetOutcome<ProcedureView>.Invalid(CodeFirmRequired, new[] { FirmRequiredError(type) });
         }
 
-        var owner = await _ownership.ResolveOwnerAsync(RuleSetService.CallerOwnerContext(callerObjectId), ct);
+        var owner = await _ownership.ResolveOwnerAsync(OwnerQuestionOf(ProcedureEntity.Entity, callerObjectId), ct);
         if (!owner.IsOwned)
         {
             return RuleSetOutcome<ProcedureView>.OwnerRefused(owner);
@@ -368,8 +415,18 @@ public class ProcedureService
 
         var versions = await LoadVersionsAsync(procedureId, ct);
         var ruleSet = await _ruleSets.LoadProcedureRuleSetAsync(procedureId, ct);
-        return RuleSetOutcome<ProcedureView>.Done(View(procedure, versions, ruleSet?.Id));
+        var view = View(procedure, versions, ruleSet?.Id);
+        if (IsRateCard(procedure)
+            && await RateCardImportService.ReadCardsOfVersionsAsync(_entities, versions.Select(v => v.Id).ToArray(), _logger, ct) is { } cards)
+        {
+            view = view with { Versions = view.Versions.Select(v => v with { RateCards = cards[v.Id].ToArray() }).ToArray() }; // every card: the route keeps the caller's
+        }
+
+        return RuleSetOutcome<ProcedureView>.Done(view);
     }
+
+    private static bool IsRateCard(Entity procedure) =>
+        procedure.GetAttributeValue<OptionSetValue>(ProcedureEntity.TypeColumn)?.Value == (int)ProcedureType.RateCard;
 
     /// <summary>
     /// Changes a Procedure's details. I-P3: a Rate card keeps a firm (400 <c>procedure.firm_required</c>). I-P4: Applies to and Firm change only
@@ -537,7 +594,7 @@ public class ProcedureService
             }
 
             // The privilege check covered checkedType; a Rate card Procedure's copy-forward creates cards, which that check may not have asked for.
-            var isRateCard = procedure.GetAttributeValue<OptionSetValue>(ProcedureEntity.TypeColumn)?.Value == (int)ProcedureType.RateCard;
+            var isRateCard = IsRateCard(procedure);
             if (isRateCard && checkedType != ProcedureType.RateCard)
             {
                 return Refused<ProcedureVersionCreated>(StatusCodes.Status409Conflict, CodeTypeChanged,
@@ -557,7 +614,7 @@ public class ProcedureService
                 return Refused<ProcedureVersionCreated>(StatusCodes.Status409Conflict, CodeRuleSetMissing, "The Procedure has no rule set.");
             }
 
-            var owner = await _ownership.ResolveOwnerAsync(RuleSetService.CallerOwnerContext(callerObjectId), ct);
+            var owner = await _ownership.ResolveOwnerAsync(OwnerQuestionOf(ProcedureEntity.VersionEntity, callerObjectId), ct);
             if (!owner.IsOwned)
             {
                 return RuleSetOutcome<ProcedureVersionCreated>.OwnerRefused(owner);
@@ -748,6 +805,10 @@ public class ProcedureService
     /// <c>sprk_publishedon</c> with the server's UTC now (DEF-061); this is the only writer of it. Refused, with nothing written, without one
     /// Servable Procedure-source Stored File (400 <c>file</c>), without an effective-from (400), with a Proposed rule (400), or when the dates
     /// overlap another version in force (409 <c>procedure.version_overlap</c>). No invoice is re-checked (model 8.2).
+    /// <para><b>A Rate card Procedure (ISS-083)</b> is also refused when billing would find no Published rate for any line in the version's window
+    /// (409 <c>procedure.rates_missing</c>: every hourly line would be flagged) or would answer Ambiguous (409 <c>procedure.rates_conflict</c>).
+    /// Both are asked of billing's own read and rule (<see cref="RateCardResolver.CheckVersion"/>). A leftover Draft card does not block:
+    /// billing never uses one, and the page lists it.</para>
     /// </summary>
     public virtual async Task<RuleSetOutcome<ProcedureVersionPublished>> PublishVersionAsync(
         Guid procedureId, Guid versionId, DateOnly? effectiveFrom, CancellationToken ct)
@@ -806,6 +867,47 @@ public class ProcedureService
             {
                 return Refused<ProcedureVersionPublished>(StatusCodes.Status409Conflict, CodeVersionOverlap,
                     "The version's dates overlap another version in force. A Procedure's versions in force never overlap.");
+            }
+        }
+
+        if (IsRateCard(procedure!))
+        {
+            var lastDay = version.To is { } end ? end.AddDays(-1) : RateCardImportService.LastDay; // [from, to)
+            var firmId = procedure!.GetAttributeValue<EntityReference>(ProcedureEntity.FirmColumn)?.Id;
+            VersionRateCheck? rates = null;
+            RateConflict? conflict = null;
+            string? rateName = null;
+            try
+            {
+                if (firmId is { } firm)
+                {
+                    rates = RateCardResolver.CheckVersion(
+                        await InvoiceResolutionService.ReadRatesAsync(_entities, firm, new[] { versionId }, start, lastDay, ct), firm, versionId, start, lastDay);
+                    conflict = rates.Conflicts.MinBy(c => c.From);
+                    rateName = conflict is null ? null : await RateCardImportService.RateNameAsync(_entities, conflict.RateId, ct);
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Procedure {ProcedureId}: the published rates of version {VersionId} could not be read; not published", procedureId, versionId);
+                return Refused<ProcedureVersionPublished>(StatusCodes.Status503ServiceUnavailable, CodeRatesUnknown,
+                    "The version's published rates could not be read, so nothing was published. Try again in a moment.");
+            }
+
+            if (rates is not { AnyRate: true })
+            {
+                return Refused<ProcedureVersionPublished>(StatusCodes.Status409Conflict, CodeRatesMissing,
+                    $"This version has no published rates for its dates (from {start:yyyy-MM-dd}{(version.To is { } last ? $" until {last:yyyy-MM-dd}" : "")}), " +
+                    "so every hourly line would be flagged. Publish its rates first.");
+            }
+
+            if (conflict is not null)
+            {
+                const string Fix = "so billing could not choose one. Retire this version and create a new one with the right rates.";
+                return RuleSetOutcome<ProcedureVersionPublished>.Refused(StatusCodes.Status409Conflict, CodeRatesConflict,
+                    $"The version's published rates give different amounts for the same timekeeper or classification, {Fix}",
+                    new RateCardDetail(
+                        $"The version's published rates give different amounts for '{rateName}' from {conflict.From:yyyy-MM-dd}, {Fix}", conflict.CardIds));
             }
         }
 
@@ -1485,6 +1587,14 @@ public class ProcedureService
         var name = procedureName ?? string.Empty;
         return (name.Length + suffix.Length > MaxNameChars ? name[..(MaxNameChars - suffix.Length)].TrimEnd() : name) + suffix;
     }
+
+    /// <summary>
+    /// ISS-080: the ownership question for a Procedure or a Procedure Version row
+    /// (<see cref="RecordOwnershipContext.ForProcedure"/>): the customer's restricted-content owner team, never the caller's
+    /// business-unit default team, which may hold no Read on either table (EB-D-168). Records the caller as the person who asked.
+    /// </summary>
+    internal static RecordOwnershipContext OwnerQuestionOf(string table, Guid? callerObjectId) =>
+        RecordOwnershipContext.ForProcedure(table, callerObjectId) with { RequestedBy = RecordRequester.Of(objectId: callerObjectId) };
 
     private static RuleSetError Error(string field, string message) => new(null, null, field, message, null);
 

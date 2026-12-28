@@ -57,7 +57,7 @@ describe('resolveEmailIdentity — names of attachments saved on their own (task
     post.mockRejectedValue(new ApiClientError({ status: 503, title: 'Unavailable' } as never));
     const sink = jest.fn();
 
-    await expect(resolveEmailIdentity(KEYS, sink)).resolves.toBeNull();
+    await expect(resolveEmailIdentity(KEYS, sink)).resolves.toBe('failed');
     expect(sink).not.toHaveBeenCalled();
   });
 });

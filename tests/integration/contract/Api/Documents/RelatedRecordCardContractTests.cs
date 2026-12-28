@@ -8,6 +8,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Tests.Api.Documents;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -32,7 +33,14 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// to it).</para>
 /// </remarks>
 public class RelatedRecordCardContractTests
+    : SharedHostTest<DocumentIdentitySharedHost>, IClassFixture<DocumentIdentitySharedHost>
 {
+    // bff-test-host-sharing-r1 task 032: one host for the class; each test states its doubles with Fixture.Use(..).
+    public RelatedRecordCardContractTests(DocumentIdentitySharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentUrl =
         "https://spaarke.sharepoint.com/contentstorage/CSP_585db4c8-8043-4676-965e-c92e45f07221/Document Library/Examiner report draft.docx";
     private const string DriveId = "b!yLMdWD2AdkaWXsktRe9yIW7Hn0uXvZVBnuXhwwvLvZWY-YU6-G3sQ7t6c1tKzXJM";
@@ -51,7 +59,7 @@ public class RelatedRecordCardContractTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("sprk_matter", matterId) { ["sprk_mattername"] = "Acme v Globex" });
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             GrantingAccessSource(documentId));
@@ -82,7 +90,7 @@ public class RelatedRecordCardContractTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("sprk_invoice", invoiceId) { ["sprk_invoicenumber"] = "INV-000482" });
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             GrantingAccessSource(documentId));
@@ -114,7 +122,7 @@ public class RelatedRecordCardContractTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("sprk_matter", matterId) { ["sprk_mattername"] = "Acme v Globex" });
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             GrantingAccessSource(documentId));
@@ -155,7 +163,7 @@ public class RelatedRecordCardContractTests
                 AccessRights = AccessRights.None,
             });
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             accessSource);

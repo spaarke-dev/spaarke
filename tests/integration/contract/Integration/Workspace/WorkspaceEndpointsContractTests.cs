@@ -3,10 +3,14 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Workspace;
@@ -31,9 +35,13 @@ namespace Sprk.Bff.Api.Tests.Integration.Workspace;
 ///   POST /api/workspace/matters/pre-fill   — Matter AI pre-fill (WorkspaceMatterEndpoints)
 /// </summary>
 [Trait("status", "repaired")]
-public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixture>
+public class WorkspaceEndpointsContractTests
+    : SharedHostTest<WorkspaceSharedHost>, IClassFixture<WorkspaceSharedHost>
 {
-    private readonly WorkspaceTestFixture _fixture;
+    // bff-test-host-sharing-r1 task 033: one host for the class. The caches are emptied before every test (so a test that needs the
+    // portfolio uncached just calls it), and the AI summary tests that need a caller who can Read every record set the
+    // access-data slot instead of building a host of their own.
+    private readonly WorkspaceSharedHost _fixture;
 
     // Shared JSON options matching the BFF API's default camelCase serialization
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -41,7 +49,8 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
         PropertyNameCaseInsensitive = true
     };
 
-    public WorkspaceEndpointsContractTests(WorkspaceTestFixture fixture)
+    public WorkspaceEndpointsContractTests(WorkspaceSharedHost fixture)
+        : base(fixture)
     {
         _fixture = fixture;
     }
@@ -97,9 +106,8 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
     [Fact]
     public async Task GetPortfolio_CalledTwice_SecondResponseReturnsCachedData()
     {
-        // Arrange: create a fresh factory scope to isolate cache state per test
-        using var factory = new WorkspaceTestFixture();
-        using var client = factory.CreateAuthenticatedClient();
+        // Arrange: the shared host's caches were emptied before this test, so the first call is the uncached one
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act: call twice with same user identity
         var response1 = await client.GetAsync("/api/workspace/portfolio");
@@ -172,9 +180,8 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
     [Fact]
     public async Task GetHealthMetrics_MetricsMatchPortfolioData()
     {
-        // Arrange: use isolated factory so cache is empty
-        using var factory = new WorkspaceTestFixture();
-        using var client = factory.CreateAuthenticatedClient();
+        // Arrange: the shared host's caches were emptied before this test, so the cache is empty
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act: fetch both endpoints
         var portfolioResponse = await client.GetAsync("/api/workspace/portfolio");
@@ -693,16 +700,13 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
     /// the service reads it. These cases cover the authorized caller, so this client's host answers "Read"
     /// for every record (the deny paths live in WorkspaceAiSummaryAuthorizationContractTests). Cases that
     /// are refused before any rights query (empty type / id, unsupported type) keep the shared client.
+    /// The host's access data is the registered one unless the test sets the slot, which this does for the rest of the test.
     /// </summary>
     private HttpClient CreateSummaryReaderClient()
     {
-        var reader = _fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<Spaarke.Dataverse.IAccessDataSource>();
-            services.AddSingleton<Spaarke.Dataverse.IAccessDataSource>(Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything());
-        }));
+        _fixture.AccessDataSource.Set(Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything());
 
-        var client = reader.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var client = _fixture.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", WorkspaceTestConstants.TestBearerToken);
         return client;
@@ -1163,5 +1167,120 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
         public string Narrative { get; set; } = string.Empty;
         public bool IsAiEnhanced { get; set; }
         public DateTimeOffset GeneratedAt { get; set; }
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 033: <see cref="WorkspaceTestFixture"/> in its shared-host mode, as the class fixture of
+/// <see cref="WorkspaceEndpointsContractTests"/> (a test class that derives from <c>SharedHostTest&lt;TFixture&gt;</c>).
+/// <c>new WorkspaceTestFixture()</c> stays a host of its own for every other consumer.
+/// </summary>
+/// <remarks>
+/// <para>Reset before every test (<see cref="SharedHostFixture.BeginTest"/>): the caches (<see cref="WorkspaceTestFixture.EnableSharedHost"/>)
+/// and the <see cref="AccessDataSource"/> slot.</para>
+/// <para><b><see cref="AccessDataSource"/> is an override slot, not an ordinary <see cref="Slot{T}"/>.</b> While it is unset the
+/// host resolves <see cref="IAccessDataSource"/> as its registration does (read in place with <see cref="RegisteredDefault.Of{T}"/>,
+/// never a hard-coded double): the old per-test host replaced it only for the AI summary tests that need a caller who can Read
+/// every record, and every other test ran on that default. Each test that sets it asserts a status only the swap produces
+/// (200, or the 400 that is reached only after the rights check), so a swap that did not take effect fails it.</para>
+/// </remarks>
+public sealed class WorkspaceSharedHost : WorkspaceTestFixture, ISharedHostFixture
+{
+    public WorkspaceSharedHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableSharedHost(SharedHost);
+        AccessDataSource = SharedHost.CreateSlot<IAccessDataSource>();
+    }
+
+    /// <summary>The reset registry and overlap guard.</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Override: the caller's access data for the rest of the test (unset = the host's registered one).</summary>
+    public Slot<IAccessDataSource> AccessDataSource { get; }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            // What the service resolved to without a swap, read from the registration in place before it is replaced.
+            var registered = RegisteredDefault.Of<IAccessDataSource>(services);
+
+            services.RemoveAll<IAccessDataSource>();
+            services.AddScoped(sp => AccessDataSource.IsSet ? AccessDataSource.Current : registered(sp));
+        });
+    }
+}
+
+/// <summary>
+/// ADR-015: the 400 a pre-fill route returns for a refused upload names the file ("File 'x' is empty."), and the response body
+/// keeps that; the log line must not. It carries the error count and the kinds of refusal only.
+/// </summary>
+[Trait("status", "repaired")]
+public sealed class PreFillValidationLogContractTests : IClassFixture<PreFillLogCaptureHost>
+{
+    private const string SentinelEmpty = "SENTINEL-FILE-021-7f3a.pdf";
+    private const string SentinelType = "SENTINEL-FILE-021-b2e8.txt";
+
+    private readonly PreFillLogCaptureHost _host;
+
+    public PreFillValidationLogContractTests(PreFillLogCaptureHost host) => _host = host;
+
+    [Theory]
+    [InlineData("/api/workspace/matters/pre-fill")]
+    [InlineData("/api/workspace/projects/pre-fill")]
+    public async Task PreFill_RefusedUpload_Returns400WithTheFileName_ButLogsNoFileName(string route)
+    {
+        _host.Logs.Clear();
+        using var client = _host.CreateAuthenticatedClient();
+        using var multipart = new MultipartFormDataContent();
+        multipart.Add(new ByteArrayContent([]) { Headers = { ContentType = new("application/pdf") } }, "files", SentinelEmpty);
+        multipart.Add(new ByteArrayContent(Encoding.UTF8.GetBytes("hello")) { Headers = { ContentType = new("text/plain") } }, "files", SentinelType);
+
+        var response = await client.PostAsync(route, multipart);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain(SentinelEmpty, "the caller's 400 body is unchanged and still names the file");
+        body.Should().Contain("EML", "the message lists every accepted type");
+
+        var logged = _host.Logs.ToArray();
+        logged.Should().Contain(l => l.Contains("File validation failed", StringComparison.Ordinal)
+            && l.Contains("ErrorCount=2", StringComparison.Ordinal)
+            && l.Contains("RefusalKinds=empty,unsupported_type", StringComparison.Ordinal));
+        logged.Should().NotContain(l => l.Contains("SENTINEL-FILE-021", StringComparison.Ordinal),
+            "a file name never reaches a log (ADR-015)");
+    }
+}
+
+/// <summary><see cref="WorkspaceTestFixture"/> with a log provider that keeps every formatted line, for the log assertions above.</summary>
+public sealed class PreFillLogCaptureHost : WorkspaceTestFixture
+{
+    public System.Collections.Concurrent.ConcurrentQueue<string> Logs { get; } = new();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(logging => logging.AddProvider(new CaptureProvider(Logs)));
+    }
+
+    private sealed class CaptureProvider(System.Collections.Concurrent.ConcurrentQueue<string> sink) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new CaptureLogger(sink);
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class CaptureLogger(System.Collections.Concurrent.ConcurrentQueue<string> sink) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => sink.Enqueue(formatter(state, exception) + (exception is null ? string.Empty : " | " + exception));
     }
 }

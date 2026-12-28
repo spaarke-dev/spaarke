@@ -44,12 +44,13 @@ param storageAccountName string
 @minLength(36)
 param principalId string
 
-@description('The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files, and the rules engine release bundles and simulation reports (rules-files; spaarke-rules-engine-r1 tasks 210 and 303, reviewed by ebilling-r1). One role assignment per container, at container scope.')
+@description('The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files, data-onboarding reports, and the rules engine release bundles and simulation reports (rules-files; spaarke-rules-engine-r1 tasks 210 and 303, reviewed by ebilling-r1). One role assignment per container, at container scope.')
 @minLength(1)
 param containerNames array = [
   'procedures'
   'invoice-files'
   'billing-exports'
+  'onboarding-reports'
   'rules-files'
 ]
 

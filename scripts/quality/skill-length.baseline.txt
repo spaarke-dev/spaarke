@@ -2,7 +2,6 @@
 # Listed skills pass while they do not grow past the recorded count. Delete a line when fixed.
 # Format: skill|lines
 dataverse-create-schema|806
-dataverse-deploy|799
 jps-playbook-design|608
 merge-to-master|626
 project-continue|542

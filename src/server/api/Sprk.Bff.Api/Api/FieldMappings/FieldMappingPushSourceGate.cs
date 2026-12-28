@@ -1,5 +1,6 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -115,6 +116,12 @@ internal sealed class FieldMappingPushSourceGate
         new(entities, sourceTable, sourceId,
             ct => SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync(entities, configuration, ct), logger);
 
+    /// <summary>The push's source record, by table and id: what a confirmation is bound to.</summary>
+    internal string SourceRecord => $"{_sourceTable?.Trim().ToLowerInvariant()}:{_sourceId:D}";
+
+    /// <summary>Whether the push's source is a row of <paramref name="table"/>.</summary>
+    internal bool IsFrom(string table) => string.Equals(_sourceTable?.Trim(), table, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The fixed per-child text of a reason code this gate gives.</summary>
     internal static string MessageFor(string reasonCode) => reasonCode switch
     {
@@ -206,8 +213,8 @@ internal sealed class FieldMappingPushSourceGate
             // Restricted-source rule is decided on the same one read; a source that is NoColumn or NotRestricted adds nothing.
             var unowned = await MappingSourceCopyGate.DecideAsync(_sourceTable, source, null, SecureTeamOnce, ct).ConfigureAwait(false);
             var access = RecordCreationService.MappingSourceAccessOf(_sourceTable, source);
-            var restricted = access is RecordCreationService.MappingSourceAccess.Restricted
-                or RecordCreationService.MappingSourceAccess.Unreadable;
+            var restricted = access is MappingSourceAccess.Restricted
+                or MappingSourceAccess.Unreadable;
             if (unowned.Verdict == MappingSourceCopyVerdict.Allowed && !restricted)
                 return null;
             if (unowned.Verdict == MappingSourceCopyVerdict.Unknown)
@@ -268,7 +275,7 @@ internal sealed class FieldMappingPushSourceGate
             // stored value is the value the child ends with.
             if (!restricted || RecordCreationService.StoredRowIsRestricted(targetEntity, child))
                 return null;
-            if (access == RecordCreationService.MappingSourceAccess.Unreadable)
+            if (access == MappingSourceAccess.Unreadable)
             {
                 return Undetermined(targetEntity, childId,
                     "the source's Access Permission could not be read and the record is not Restricted", null);

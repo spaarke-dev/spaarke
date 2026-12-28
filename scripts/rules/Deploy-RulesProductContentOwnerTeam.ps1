@@ -233,11 +233,11 @@ try {
             $teams = [System.Collections.Generic.List[object]]::new()
             foreach ($r in @(@($s.Role) + $s.Copies)) {
                 $which = if ([string]$r.roleid -eq $rootRoleId) { 'the root role' } else { "a copy in business unit $($r._businessunitid_value)" }
-                foreach ($u in @(Get-DvAll "roles($($r.roleid))/systemuserroles_association?`$select=systemuserid,fullname")) {
-                    $users.Add([pscustomobject]@{ RoleId = [string]$r.roleid; Which = $which; UserId = [string]$u.systemuserid; Name = [string]$u.fullname })
+                foreach ($u in @(Get-DvAll "roles($($r.roleid))/systemuserroles_association?`$select=systemuserid")) {
+                    $users.Add([pscustomobject]@{ RoleId = [string]$r.roleid; Which = $which; UserId = [string]$u.systemuserid })
                 }
-                foreach ($t in @(Get-DvAll "roles($($r.roleid))/teamroles_association?`$select=teamid,name")) {
-                    $teams.Add([pscustomobject]@{ RoleId = [string]$r.roleid; Which = $which; TeamId = [string]$t.teamid; Name = [string]$t.name })
+                foreach ($t in @(Get-DvAll "roles($($r.roleid))/teamroles_association?`$select=teamid")) {
+                    $teams.Add([pscustomobject]@{ RoleId = [string]$r.roleid; Which = $which; TeamId = [string]$t.teamid })
                 }
             }
             $s.RoleUsers = $users.ToArray()
@@ -271,10 +271,10 @@ try {
                 $r.Add("ROLE NOT ASSIGNED: the root role '$($Cfg.roleName)' is not associated to '$($Cfg.teamName)'.")
             }
             foreach ($u in @($s.RoleUsers)) {
-                $r.Add("ROLE HELD BY USER: $($u.Name) ($($u.UserId)) holds $($u.Which) '$($Cfg.roleName)' ($($u.RoleId)); no user may hold it.")
+                $r.Add("ROLE HELD BY USER: $($u.UserId) holds $($u.Which) '$($Cfg.roleName)' ($($u.RoleId)); no user may hold it.")
             }
             foreach ($t in @($s.RoleTeams | Where-Object { -not ($s.Team -and $_.TeamId -eq [string]$s.Team.teamid) })) {
-                $r.Add("ROLE HELD BY OTHER TEAM: team '$($t.Name)' ($($t.TeamId)) holds $($t.Which) '$($Cfg.roleName)' ($($t.RoleId)); only '$($Cfg.teamName)' may hold it.")
+                $r.Add("ROLE HELD BY OTHER TEAM: team '$($t.TeamId)' holds $($t.Which) '$($Cfg.roleName)' ($($t.RoleId)); only '$($Cfg.teamName)' may hold it.")
             }
             $heldById = @{}
             foreach ($h in $s.Held) { $heldById[$h.PrivilegeId.ToString().ToLowerInvariant()] = $h }

@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email;
 /// <summary>
 /// The email tools over the REAL BFF host of the send route's contract tests (<see cref="CommunicationRecordAuthorizationHost"/>): the
 /// real <c>CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync</c>, the real <see cref="CommunicationService"/> (its
-/// <c>SendAsync</c> is what the tool calls), the real <c>ITenantCache</c> (in-memory) and the real matter-document read. Substituted, as in
+/// <c>SendAsync</c> is what the tool calls), the host's in-memory <c>ITenantCache</c> double (<c>InMemoryTenantCache</c>, cleared by the host's <c>Reset()</c>; same key format and atomic set-if-absent as production) and the real matter-document read. Substituted, as in
 /// that host (ADR-038 module boundaries): the channel senders (<see cref="CommunicationRecordAuthorizationHost.EmailSender"/> records
 /// what would go out; no Graph), the access data source behind the real AuthorizationService, the caller-rights probe's seams, the caller
 /// resolver and <see cref="IDocumentDataverseService"/> (the matter's documents). No <c>Mock&lt;HttpMessageHandler&gt;</c>.

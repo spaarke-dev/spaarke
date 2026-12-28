@@ -25,7 +25,7 @@ import {
 import { renderRegardingLink } from './RegardingLinkRenderer';
 import { columnOf, filingColumnEditorOverride, isLockedRootColumn, markFilingCellReadOnly } from './RootColumnLock';
 
-export const CUSTOMIZER_VERSION = '1.1.1';
+export const CUSTOMIZER_VERSION = '1.1.2';
 
 type CellRenderer = (props: CellRendererProps, params: GetRendererParams) => React.ReactElement | null;
 

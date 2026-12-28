@@ -156,6 +156,15 @@
     an operator explicitly re-runs with -Swap (or performs a manual
     `az webapp deployment slot swap`).
 
+.PARAMETER WorkerWithoutApi
+    Acknowledges that the Worker goes live while the .Api in production stays
+    on its earlier build. Without it the script refuses -Target Worker, and
+    -Target Both without -Swap: the run documents are shared, and an earlier
+    .Api that rewrites one drops the fields a newer Worker added. Use it only
+    when production already has the matching .Api and no run is in flight
+    (deployment guide 7.6). With -Target Both -Swap the Worker is deployed
+    only after the swap succeeded.
+
 .PARAMETER SlotName
     Name of the .Api staging slot. Default: staging (matches
     modules/controlplane-app-service.bicep's `stagingSlot` resource name).
@@ -219,16 +228,16 @@
     reasonably expect parity.
 
 .EXAMPLE
-    # Dev: publish + deploy BOTH targets, .Api lands on staging slot only
-    .\Deploy-ControlPlane.ps1
+    # Dev: publish + deploy BOTH targets; the Worker follows once .Api is in production
+    .\Deploy-ControlPlane.ps1 -Swap
 
 .EXAMPLE
     # Dev: deploy + swap .Api to production once staging is verified healthy
     .\Deploy-ControlPlane.ps1 -Target Api -Swap
 
 .EXAMPLE
-    # Dev: Worker only, using an already-built publish folder
-    .\Deploy-ControlPlane.ps1 -Target Worker -SkipBuild
+    # Dev: Worker only (production already has the matching .Api), using an already-built publish folder
+    .\Deploy-ControlPlane.ps1 -Target Worker -WorkerWithoutApi -SkipBuild
 
 .EXAMPLE
     # Preview a full run without touching Azure
@@ -344,6 +353,9 @@ param(
     [switch]$Swap,
 
     [Parameter(Mandatory = $false)]
+    [switch]$WorkerWithoutApi,
+
+    [Parameter(Mandatory = $false)]
     [string]$SlotName = 'staging',
 
     [Parameter(Mandatory = $false)]
@@ -436,6 +448,14 @@ $WorkerZipPath = Join-Path -Path $RepoRoot -ChildPath 'deploy\controlplane-worke
 
 $deployApi = ($Target -eq 'Api' -or $Target -eq 'Both')
 $deployWorker = ($Target -eq 'Worker' -or $Target -eq 'Both')
+
+# The Worker goes live at once; .Api only with -Swap (see -WorkerWithoutApi). Nothing is built or called before this.
+if ($deployWorker -and -not ($deployApi -and $Swap) -and -not $WorkerWithoutApi) {
+    $refusal = 'This makes the Worker live while the .Api in production stays on its earlier build. Use -Target Both -Swap, ' +
+        'or -WorkerWithoutApi when production already has the matching .Api and no run is in flight (deployment guide 7.6).'
+    if ($WhatIfPreference) { Write-Warn "Would be refused: $refusal" }
+    else { throw $refusal }
+}
 
 $ApiBaseUrl = "https://$ApiAppServiceName.azurewebsites.net"
 $ApiStagingBaseUrl = "https://$ApiAppServiceName-$SlotName.azurewebsites.net"
@@ -1080,6 +1100,11 @@ if ($deployApi) {
 # =============================================================================
 # DEPLOY -- .Worker (slotless: stop -> zip-deploy -> start)
 # =============================================================================
+
+if ($deployWorker -and -not $WhatIfPreference -and -not $WorkerWithoutApi -and $script:DeployedApiTarget -ne 'production') {
+    $deployWorker = $false
+    $script:VerificationFailures.Add('Worker NOT deployed: the new .Api is not in production (see above).') | Out-Null
+}
 
 if ($deployWorker) {
     Write-Section 'DEPLOY -- .Worker (slotless)'

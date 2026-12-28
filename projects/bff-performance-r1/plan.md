@@ -1,5 +1,7 @@
 # bff-performance-r1 — implementation plan
 
+> **Status: Complete (2026-12-13).** Every task is done; results in [notes/results-2026-12.md](notes/results-2026-12.md).
+
 > Phase numbers follow task ids (Phase 1 = 01x …); the execution order is the wave plan in TASK-INDEX.md, not the phase number.
 > Source: [spec.md](spec.md) (2026-12-08). Design and rulings: [design.md](design.md). Tasks: [tasks/TASK-INDEX.md](tasks/TASK-INDEX.md).
 

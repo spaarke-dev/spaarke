@@ -190,8 +190,7 @@ VERIFY current-task.md is complete:
 
 OPTIONAL: Commit the checkpoint
   IF uncommitted changes exist:
-    → "Do you want me to commit the state checkpoint? [y/n]"
-    IF yes:
+    → Commit it without asking when the branch is a project branch:
       git add projects/{project-name}/current-task.md
       git commit -m "checkpoint: save state for {task-id}"
 

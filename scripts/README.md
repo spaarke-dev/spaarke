@@ -85,6 +85,69 @@ This registry tracks all scripts in this directory, their purpose, usage frequen
 
 ---
 
+### `dataverse/Setup-OnboardingBatchSchema.ps1`
+**Purpose:** Idempotent schema for data onboarding (spaarke-data-onboarding-r1 task 011). Creates the `sprk_importbatch` table (batch kind and status, cutover date, approved mapping version and report hash, crosswalk sign-off, per-table counts, run metrics), adds job type 8 "Onboarding stage" and an `sprk_importbatch` lookup to `sprk_processingjob`, and, only with `-IncludeStoredFile`, the "Import report" purpose and a field-secured `sprk_importbatch` parent lookup on `sprk_storedfile` (owned by ebilling-r1). Reuses `scripts/ebilling/EbillingSchema.psm1`. DEV only for the create path; exit 2 on a conflicting existing value. D-ON-23 additions: the `Baselining` status (100000010, appended), the trigger policy request / policy / hash columns, the flagged / baselined / will-raise counts and the baseline-pass time, and five field-secured person lookups to `systemuser` (`sprk_createdbyperson`, `sprk_stagedby`, `sprk_releasedby`, `sprk_rolledbackby`, `sprk_triggerpolicyrequestedby`); `sprk_processingjob.sprk_createdbyperson` and `sprk_initiatedby` are verified, never created.
+**Switches:** `-DryRun` (read calls only, WOULD lines); `-VerifyOnly` (D-242: after the SpaarkeMaster export every item must already exist; read calls only, exit 1 and a list of what is missing, any `-DataverseUrl`, so a customer stamp runs it instead of the create path); `-IncludeStoredFile` (section C, ebilling-r1's table); `-IncludeDecisionRecordLookup` (section D, task 036a); `-MigrationClientId <guid>` (refuse if the migration identity holds the BFF writer profile, or the reader profile by any route but its own business unit's default team; the rule is `dataverse/OnboardingFieldSecurity.psm1`, shared with `Setup-OnboardingBatchSecurity.ps1`); `-ReaderProfileName`, `-WriterProfileName`, `-SolutionUniqueName`.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/sprk_importbatch.md`.
+```powershell
+pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -DryRun -IncludeStoredFile   # preview
+pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile           # live (owner OK); run twice, the 2nd run changes nothing
+pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -VerifyOnly -IncludeStoredFile -DataverseUrl https://<env>.crm.dynamics.com   # after the SpaarkeMaster export (customer stamps)
+```
+
+### `dataverse/Setup-OnboardingBatchSecurity.ps1`
+**Purpose:** Field security of the eleven `sprk_importbatch` columns that decide whether a batch may load (spaarke-data-onboarding-r1 task 049): the approval columns (the trigger policy request included) and `sprk_loadedby` (created here, an audited lookup to `systemuser`) are written by the BFF only and read by the migration identity; the status and its date, report hash, mapping version and trigger policy are written by both. Creates two field security profiles, empty, and never changes a member: it prints the exact members to add and secures nothing until they are there. Secures and grants one column at a time and puts a column back when a grant fails. Also gives the migration identity read, and no write, on three person columns that other scripts secure: `sprk_stagedby` and `sprk_rolledbackby` (`Setup-OnboardingBatchSchema.ps1`) and `sprk_processingjob.sprk_createdbyperson` (`Set-ChildRecordCreatorPersonSchema.ps1`); a column that is not secured yet is refused with the script to run first. It gives no read on the other three person columns of the batch. Refuses the migration identity in the BFF writer profile, in the platform's System Administrator field security profile and in the System Administrator role.
+**Switches:** none (dry run, the default: read calls only, WOULD lines, and the roles that hold Write on the batch; keep that output out of git); `-Apply -ConfirmBffAndJobLive` (the second switch confirms steps 1 and 2 of the order below, without it exit 2; refused while a batch is Loading or a stage run is active; a refusal names every column that is secured without exactly its grants, with RECOVERY REQUIRED; a second run only publishes); `-Verify -OrdinaryUserId <systemuserid>` (read calls only, any `-DataverseUrl`: exact permissions and members; the platform's own answer that this user may not write the columns and that the migration identity may not write the approval columns, `sprk_loadedby` and the six person columns, and reads the three above; no migration reader permission on the other three; no column shared on a record; the members of the platform's System Administrator profile; exit 1 lists every gap); `-Rollback` (unsecures the eleven columns, the approval columns last and only when every column before them is unsecured, removes nothing and leaves the person columns secured; the same refusal). All but `-Rollback` need `-BffApplicationIds` and `-MigrationClientId`. Exit 2 = refused, with every reason.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply. **Order in every environment, DEV included:** (1) the BFF that refuses these columns on its generic write paths and whose stage-start route voids an approval (task 042), (2) the onboarding job that refuses to extract a batch with an approval (task 031), (3) this script. Test: `tests/scripts/Setup-OnboardingBatchSecurity.Tests.ps1`.
+```powershell
+pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id>          # preview
+pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id> -Apply -ConfirmBffAndJobLive   # live (owner OK)
+pwsh scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -BffApplicationIds <id1>,<id2> -MigrationClientId <id> -Verify -OrdinaryUserId <systemuserid>
+```
+
+### `dataverse/Setup-OnboardingLandingSchema.ps1`
+**Purpose:** Idempotent landing-contract schema for data onboarding (spaarke-data-onboarding-r1 task 012). On each of the eight R1 target tables (`sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_externalidentifier`, `sprk_event`, `sprk_communication`, `sprk_document`) adds `sprk_sourcesystem`, `sprk_sourceid`, `sprk_sourceetag`, `sprk_sourceasof` (DateTimeBehavior set explicitly), an `sprk_importbatch` lookup (RemoveLink) and the alternate key `sprk_{table}_sourcekey`; adds option 4 "Migration" to `sprk_event.sprk_source`, `sprk_event.sprk_legacytypelabel` and `sprk_document.sprk_contentnotmigrated`. Waits until every key is Active (`-KeyWaitMinutes`, default 180) and checks that rows with both key columns empty do not collide. Needs task 011 applied first. DEV only; exit 2 conflicting item, 3 key Failed, 4 key wait exceeded.
+**Usage:** 🟡 Dry-run only until the owner approves the DEV apply (`-DryRun` makes read calls only). See `docs/data-model/onboarding-landing-contract.md`.
+```powershell
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1 -DryRun   # preview
+pwsh scripts/dataverse/Setup-OnboardingLandingSchema.ps1           # live (owner OK, after task 011); run twice, the 2nd run changes nothing
+```
+
+### `onboarding/Deploy-OnboardingMigrationRole.ps1`, `onboarding/Set-OnboardingMigrationUser.ps1` (module `OnboardingMigrationRole.psm1`)
+**Purpose:** The data-migration identity's Dataverse security role and application user (spaarke-data-onboarding-r1 task 021).
+- The role has least-privilege depths: Deep on the R1 tables; Read + AppendTo Global on the reference tables; Read Global on the mapping tables; no Share, no Delete, no bypass.
+- The user goes in the customer's main business unit. Its object id must match the managed identity's.
+- The scripts refuse to run if the customer's default team can't read the R1 tables, or if its roles give Delete or Share on them.
+- `-VerifyRoles` (read calls only, needs only `-ClientId`) checks every role the identity holds, itself and through its teams, against the planned roles and routes, the rights a team's role adds on the tables the job writes, and the identity's effective Read on the mapping tables. It must pass in an environment before the first load there. Exit 1 lists every finding; a role it names goes to uac-r2. Keep the output out of git.
+- Privilege table: `projects/spaarke-data-onboarding-r1/notes/migration-role-privileges.md`.
+
+**Usage:** 🟡 Dry run by default. `-Apply` is an owner-OK step, after task 011's schema apply and task 018's identity deploy. `-Remove` removes only the migration role.
+```powershell
+pwsh scripts/onboarding/Deploy-OnboardingMigrationRole.ps1                      # dry run
+pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -ObjectId <id>   # dry run
+pwsh scripts/onboarding/Set-OnboardingMigrationUser.ps1 -ClientId <id> -VerifyRoles      # read-only role check
+```
+
+### `onboarding/Deploy-OnboardingApproverRole.ps1` (module `OnboardingApproverRole.psm1`, reuses `OnboardingMigrationRole.psm1`)
+**Purpose:** Creates the read-only "Spaarke Onboarding Approver" security role (spaarke-data-onboarding-r1 task 036c, owner decision D-ON-24) for the onboarding batch approver team.
+- Exactly three privileges: Read at Basic (User) on `sprk_importbatch`, `sprk_processingjob` and `sprk_storedfile` (`docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md` section 7.6 "Approver-role prerequisites"). Basic because the approver team owns the batches, their stage runs and the report (D-ON-24); uac-r2 agreed Basic and refused Local on `sprk_storedfile` (2026-12-09). No Create, Write, Append, AppendTo, Assign, Delete or Share, nothing on `sprk_decisionrecord`, no bypass or override privilege; it adds to the holder's normal Spaarke user role.
+- Fixed role id `49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa`, created in the root business unit. Assign it to the configured approver team (`BatchApproverTeamId`); teams may hold it, holders are reported for information only.
+- Unlike the migration role it IS a product component: `-Apply` adds it to `SpaarkeMaster` (`AddSolutionComponent`, type 20) and `-Verify` reports a gap when it is not there.
+- Never lowers or removes a privilege: a privilege held deeper than planned, or outside the plan, stops `-Apply` (exit 2) and is a `-Verify` gap. The one exception is the opt-in `-NarrowFromLocal` (only with `-Apply`; refused otherwise): the role's first apply held the three Reads at Local, and with the switch each planned privilege held at Local (only those, only at Local) is removed (`RemovePrivilegeRole`, read back) and re-added at Basic; Deep, Global or anything outside the plan still stops the run before any removal. Exit codes: 0 done / no drift, 1 error or drift, 2 refusal.
+
+**Usage:** 🟡 Dry run by default (read-only). `-Apply` is an owner-OK step; outside DEV it also needs `-Environment <host label>`.
+```powershell
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1             # dry run
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Apply      # owner OK first
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Apply -NarrowFromLocal   # owner OK first; lowers the first apply's Local Reads to Basic
+pwsh scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify     # read-only; exit 1 names every gap
+```
+**Lifecycle:** 🟡 Active while data onboarding is rolled out; the role then ships with `SpaarkeMaster`
+**Dependencies:** Azure CLI (`az login`), Dataverse connection; the onboarding batch schema (task 011) and the Stored File change applied first
+**Owner:** spaarke-data-onboarding-r1
+**Last Used:** 2026-12-09, `-Apply` against `spaarkedev1` (owner OK): role created with the fixed id, the three Read privileges at Local, added to SpaarkeMaster, 7 business-unit copies hold the plan; `-Verify` PASS. Exported into `src/dataverse/solutions/SpaarkeMaster/Roles/` (D-242). 2026-12-09 first apply was at Local; narrowed to Basic per uac-r2 (the narrowing run itself is recorded by the session that runs it).
+**Tests:** `tests/scripts/OnboardingApproverRole.Tests.ps1` (Pester 3.4, no network)
+
 ### `Setup-InsightsEngineSchema.ps1`
 **Purpose:** Idempotent setup for Insights Engine Dataverse schema + lookup-target dispatch rows. Creates `sprk_executoractiontype` (Whole Number) on `sprk_analysisactiontype` if missing, backfills existing rows to 0 (AiAnalysis), and seeds the 7 Insights ActionType lookup rows (60 - Agent Service, 70 - Grounding Verify, 80 - Live Fact Resolver, 90 - Index Retrieve, 100 - Evidence Sufficiency, 110 - Decline to Find, 120 - Return Insight Artifact).
 **Usage:** 🟢 Active - Run on a new Dataverse environment after `git pull` to bring it up to Wave B baseline
@@ -320,7 +383,7 @@ is always refused). AI seed data, chart definitions, SPE upload, AI Search index
 
 **Creates:**
 - `spaarke-bff-api-prod` — BFF API with Graph + Dynamics CRM delegated permissions (this app registration is also the single Dataverse Application User)
-- Key Vault secrets: TenantId, BFF-API-ClientId, BFF-API-Audience — **and, unless you pass `-SkipClientSecret`, a 24-month `BFF-API-ClientSecret`**
+- Key Vault secrets: TenantId, BFF-API-ClientId, BFF-API-Audience. **No client secret** (see the note below)
 
 **SPE topology mode** (added 2026-08-30, task 213.4; trimmed by task 227a — creates the Model 1 container-type OWNING app-reg per [SPAARKE-SPE-CONTAINER-TYPE-TOPOLOGY.md §3A](../docs/architecture/SPAARKE-SPE-CONTAINER-TYPE-TOPOLOGY.md#3A)). Per-customer BFF app-regs are created by H3 (`spaarke-bff-api-{customerId}`) and granted container-type access by H8 — there is no shared-tier BFF app (D-12/D-13):
 
@@ -339,16 +402,11 @@ Topology-mode behavior (idempotent; safe to re-run):
 - Not combinable with `-CreateFederatedCredential` / `-FicOnly` / `-AllowClientSecretMint` (throws with actionable message).
 - Bypasses the default `spaarke-bff-api-prod` flow (implicit `-SkipBffApi`) + Key Vault pre-flight.
 
-> 🔴 **Pass `-SkipClientSecret` for any new registration (2026-08-24, `spaarke-auth-v4-dataverse-MI` task 033).**
-> The BFF identity is **secret-free** per ADR-028 **A4**: it authenticates as a confidential client using a
-> federated credential issued to its user-assigned managed identity. `BFF-API-ClientSecret` and its lowercase
-> duplicate were deleted from Key Vault on 2026-08-24.
->
-> Without the switch, COMBINED mode (`-CreateFederatedCredential` **without** `-FicOnly`) still mints a client
-> secret unconditionally — which would re-introduce a per-customer secret on every onboarding. ADR-028 exception
-> **E-3** is transitional and explicitly *does not license expansion*. The switch is **opt-in, not the default**,
-> because flipping the default would silently change behaviour for every existing caller of an identity-provisioning
-> script (notably `customer-provisioning-orchestration-r1` Wave G-3).
+> 🔴 **No client secret is created by default.** The BFF identity is **secret-free** per ADR-028 **A4**: it authenticates with a
+> federated credential issued to its user-assigned managed identity. Leaving the switches out, or passing `-SkipClientSecret`,
+> both skip the secret. Only `-AllowClientSecretMint -MintReason '<why>'` creates one, and that is only for an older environment
+> that has not moved to the federated credential, **never for a new environment**
+> ([deployment guide §6.0](../docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#60-what-a-new-environment-contains-and-does-not-contain)).
 >
 > Provision the credential instead:
 > `-CreateFederatedCredential -UamiResourceId <resourceId>` — subject is the UAMI's **principalId**, *not* its
@@ -427,7 +485,7 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 > managed-identity federated credential cannot be exercised from a workstation (no route to IMDS). To verify the
 > live credential, look for `Ordered credential selection active: ManagedIdentityFederated.` in the app's startup
 > logs. The suite also now asserts the **inverse**: `BFF-API-ClientSecret` must stay **absent** from Key Vault —
-> a re-appearance means a provisioning run without `-SkipClientSecret`.
+> a re-appearance means a provisioning run with `-AllowClientSecretMint`.
 
 ---
 
@@ -532,6 +590,17 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 
 ## Operations & Security Scripts
 
+### `deploy/Open-ProdDeployWindow.ps1`
+**Purpose:** Open a time-limited production deploy window: gives a production deploy identity its Azure role for one deployment, then removes it
+**Usage:** 🟡 Occasional - each production deployment that runs in GitHub Actions
+**Lifecycle:** ✅ Maintained (tests: `tests/scripts/Open-ProdDeployWindow.Tests.ps1`)
+**Dependencies:** Azure CLI (`az login`) with the right to assign roles, GitHub CLI
+**Owner:** the repository owner only; it refuses to run inside a Claude Code session
+
+**Procedure:** `docs/procedures/production-release.md`, "Production deploy window". If a window was interrupted, run it with `-CloseOnly`.
+
+---
+
 ### `Rotate-Secrets.ps1`
 **Purpose:** Rotate secrets in Azure Key Vault for platform and customer vaults — handles Storage keys, Service Bus keys, Redis keys, and Entra ID client secrets with zero-downtime rotation
 **Usage:** 🟡 Occasional - Quarterly secret rotation or on-demand
@@ -569,6 +638,17 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 - `All` — All of the above
 
 **Audit:** Produces timestamped JSON audit log in `scripts/logs/secret-rotation-*.log`
+
+---
+
+### `ci-runners/` (self-hosted CI runner VMs)
+**Purpose:** Create, register, rebuild and clean the Linux VMs that run CI jobs: `Deploy-CiRunners.ps1` (Bicep), `Register-CiRunners.ps1`, `Redeploy-CiRunner.ps1`, and the scripts that run on the VM
+**Usage:** 🟡 Occasional - first deployment, weekly rebuild, and when a runner is unhealthy
+**Lifecycle:** ✅ Maintained (tests: `scripts/ci-runners/tests/`, `tests/scripts/Deploy-CiRunners.Tests.ps1`)
+**Dependencies:** Azure CLI (`az login`), Bicep; a runner registration token typed by the owner
+**Owner:** the release coordinator, after hand-over. Creating a VM and registering a runner need the repository owner's approval, and never while the repository is public
+
+**Procedure:** `scripts/ci-runners/README.md`. `cloud-init.yaml` is generated: edit its sources and run `Build-CloudInit.py`.
 
 ---
 
@@ -642,7 +722,7 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 | 0 | (built-in) | Pre-flight checks: git clean, branch, auth, BFF URL validation |
 | 1 | `Build-AllClientComponents.ps1` | Build all client components in dependency order |
 | 2 | `Deploy-BffApi.ps1` | BFF API deployment (per environment) |
-| 2b | `Apply-WorklistGridConfiguration.ps1`, then `Apply-ExternalRecordDocumentsGridConfiguration.ps1` | Ontology configuration (per environment): apply, then `-Verify -RequireRow`, the worklist grid configuration row (task 164, D-185), then the same for the external record Documents grid configuration row (D-28 / #2963; without it every external record's Documents section shows a load error and no Upload), which runs only after the worklist step succeeded. Runs after Phase 2 and before Phase 3, and does not run if Phase 2 failed (a skipped Phase 2, `-SkipPhase BffApi`, is an explicit operator choice and still runs it); a failure in either step, or a failed Phase 2, blocks Phase 3 for that environment even with `-StopOnFailure $false` |
+| 2b | `Apply-WorklistGridConfiguration.ps1`, then `Apply-ExternalRecordDocumentsGridConfiguration.ps1`, then `Apply-ExternalRecordInvoicesGridConfiguration.ps1`, then `Apply-ExternalRecordEventsGridConfiguration.ps1`, then `Apply-ExternalInvoiceFilesGridConfiguration.ps1` | Ontology configuration (per environment): apply, then `-Verify -RequireRow`, the worklist grid configuration row (task 164, D-185), then the same for the external record Documents grid configuration row (D-28 / #2963; without it every external record's Documents section shows a load error and no Upload), which runs only after the worklist step succeeded, then the same for the external record Invoices grid configuration row (D-25 / #2960; without it the Invoices section of a Project or Matter shows a load error), which runs only after the Documents step succeeded, then the same for the external record Events row (D-25 / #2960; without it the Events section of a Project, Matter or Work Assignment shows a load error) and the external invoice Files row (without it the Files section of an Invoice shows a load error), each only after the step before it succeeded. Runs after Phase 2 and before Phase 3, and does not run if Phase 2 failed (a skipped Phase 2, `-SkipPhase BffApi`, is an explicit operator choice and still runs it); a failure in any step, or a failed Phase 2, blocks Phase 3 for that environment even with `-StopOnFailure $false` |
 | 3 | `solution-authoring/Import-SpaarkeMasterPackage.ps1` | SpaarkeMaster import — the CI-published package, typed per environment (`solutionPackageType` in `config/environments.json`; `none` skips the authoring environment). T218f retired `Deploy-DataverseSolutions.ps1` |
 | 4 | `Deploy-AllWebResources.ps1` | Web resource deployment (per environment) |
 | 5 | `Validate-DeployedEnvironment.ps1` | Post-deploy validation (per environment) |
@@ -672,8 +752,8 @@ operate on a CUSTOMER's environment, not the control plane's own hosting.
 
 **Command:**
 ```powershell
-# Dev: publish + deploy BOTH targets; .Api lands on staging slot only
-.\scripts\provisioning\Deploy-ControlPlane.ps1
+# Dev: publish + deploy BOTH targets; the Worker follows once .Api is in production
+.\scripts\provisioning\Deploy-ControlPlane.ps1 -Swap
 
 # Dev: deploy + swap .Api to production once staging is verified healthy
 .\scripts\provisioning\Deploy-ControlPlane.ps1 -Target Api -Swap
@@ -682,7 +762,7 @@ operate on a CUSTOMER's environment, not the control plane's own hosting.
 .\scripts\provisioning\Deploy-ControlPlane.ps1 -WhatIf
 ```
 
-**Parameters:** `-Environment` (dev/staging/production) · `-Target` (Api/Worker/Both) · `-Swap` (promote `.Api` staging -> production) · `-SkipBuild` · `-SkipQueueVerification` / `-SkipConfigVerification` · `-DryRun` (alias for `-WhatIf`) · full reference in the script's comment-based help (`Get-Help .\scripts\provisioning\Deploy-ControlPlane.ps1 -Full`).
+**Parameters:** `-Environment` (dev/staging/production) · `-Target` (Api/Worker/Both) · `-Swap` (promote `.Api` staging -> production) · `-WorkerWithoutApi` (acknowledge a Worker deploy that leaves production's `.Api` as it is; refused otherwise) · `-SkipBuild` · `-SkipQueueVerification` / `-SkipConfigVerification` · `-DryRun` (alias for `-WhatIf`) · full reference in the script's comment-based help (`Get-Help .\scripts\provisioning\Deploy-ControlPlane.ps1 -Full`).
 
 **Known gap (documented in the script's own `.DESCRIPTION`, not hidden):** the `.Worker` App Service's Bicep-declared config-key shape still diverges from `.Api`'s canonical NFR-05 shape (task 109 fixed `.Api` only; the Worker follow-on was filed but has no owning task number as of this writing). The script's config-key check uses the Worker's ACTUAL current key shape so the check reflects reality instead of always failing.
 
@@ -1293,6 +1373,24 @@ $bff = '5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458
 .\Set-InheritedAccessPermissionFormLock.ps1 -RestoreFrom .\accesspermission-lock-snapshot-<stamp>.json
 ```
 
+### `Register-EventBaseDateLockOnForms.ps1`
+**Purpose:** Registers the OnLoad handler `Spaarke.EventSidePaneForm.onLoadBaseDateLock` (library `sprk_event_sidepane_form.js`, pass execution context) on the four Event main forms that show `sprk_basedate`, so the Base Date of an Event written by the rules engine is read-only. Additive string insertions proven by a parsed comparison; snapshot before every write. `-UpdateSource` applies the same change to the solution source files.
+**Usage:** 🟡 Per environment, after the web resource is deployed; `-Verify` any time (fails on a main or quick create form of `sprk_event` that shows `sprk_basedate` without the handler, or a deployed library that differs from the repo apart from line ends).
+**Lifecycle:** ✅ Maintained (added by `spaarke-rules-engine-r1` task 405h slice 5a)
+**Dependencies:** PowerShell 7+; Azure CLI (`az login`) with customizer rights in the environment for every mode except `-SelfTest` and `-UpdateSource`
+**Owner:** `spaarke-rules-engine-r1`
+**Last Used:** 2026-12-24 — offline only: `-UpdateSource`, and `-SelfTest` PASS (236 checks). Not yet run against an environment.
+
+**Command:**
+```powershell
+.\Register-EventBaseDateLockOnForms.ps1 -SelfTest       # offline
+.\Register-EventBaseDateLockOnForms.ps1 -UpdateSource   # offline: the solution source files
+.\Register-EventBaseDateLockOnForms.ps1                 # dry run
+.\Register-EventBaseDateLockOnForms.ps1 -Apply          # operator only: snapshot, PATCH, publish, read back
+.\Register-EventBaseDateLockOnForms.ps1 -Verify         # read-only (exit 0 / 1)
+.\Register-EventBaseDateLockOnForms.ps1 -RestoreFrom .\logs\event-base-date-lock-snapshot-<stamp>.json
+```
+
 ### `Set-SecureRecordOwnerRolePrivileges.ps1`
 **Purpose:** Gives the `Secure Record Owner` role `Read` at User (Basic) depth on every table in [`config/secure-record-owner-role.json`](../config/secure-record-owner-role.json). Without it, Dataverse refuses the Secure Record team as the OWNER of a row ("Read Privilege Check For Owner failed … missing prvRead…"). Write-path invariant I-6 assigns a secure record's children (documents, To Dos, …) to that team, so the role must cover child tables as well as the three `sprk_issecure` roots. The JSON file is the ONE list, also read by the setup guide and by `unified-access-control-r2`'s NFR-05 census.
 **Usage:** 🟡 Per environment, at secure-record setup and whenever the JSON gains a table; `-Verify` any time.
@@ -1495,6 +1593,20 @@ Detail: [`projects/unified-access-control-r2/notes/task-144-named-secure-owner-t
 ---
 
 ## Testing & Validation Scripts
+
+### `Test-RibbonAppFeed.ps1`
+**Purpose:** READ-ONLY. Checks the ribbon copy the app serves (`GetClientMetadata`), which lags `RetrieveEntityRibbon` (the copy the ribbon deploy scripts' `-Verify` reads) by hours. Exit 0 only when every named display rule has the expected `InvertResult` in every copy.
+**Usage:** 🟢 After every ribbon import, before calling the buttons live.
+**Lifecycle:** ✅ Maintained (added 2026-12-24 by `release-coordinator`)
+**Dependencies:** Azure CLI signed in with read access to the environment.
+**Owner:** release coordinator
+
+**Command:**
+```powershell
+& ./scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedure -Rules @{ 'sprk.sprk_procedure.FormExisting.DisplayRule' = $true }
+```
+
+---
 
 ### `Test-SpeContainerPermissionPaging.ps1`
 **Purpose:** Settles one open question — does `GET /storage/fileStorage/containers/{id}/permissions` actually emit `@odata.nextLink`? `unified-access-control-r2` task 024 fixed both ExternalAccess reads to follow it, but could only verify the CODE defect, not the exploitability: Microsoft documents `$skip`/`$top`/`$orderBy`/`$filter` and **not** `$skiptoken` for this endpoint, and the sample response carries no `nextLink`. **Read-only** — issues GETs, creates/modifies/deletes nothing.

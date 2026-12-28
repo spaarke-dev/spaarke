@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="043" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Wave 3: scheduled workflows; reservation recommendation</title>
+    <phase>5 Cutover and migration</phase>
+    <gate>blocked until 042 is complete with a clean report</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Mechanical workflow edits with an observation period</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Same mechanical edit as wave 2 on the scheduled workflows</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>042</deps>
+    <tags>ci-cd, devops, config</tags>
+  </metadata>
+
+  <prompt>Add the runner expression and SHA pins to the scheduled CI workflows, observe a week of nightlies, and write the report with the recommendation to reserve the VM.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions; release coordinator for the wave gate.</role>
+  <goal>nightly-health, client-tests, mutation-nightly, pcf-build-prod-nightly, adr-audit, issues-dashboard, master-ci-alert and report-workflow-health run their Linux jobs on self-hosted runners; both guard baselines hold only deploy, publish, Windows and health-check entries; notes/wave-3-report.md covers seven nights and gives the reservation recommendation with numbers.</goal>
+
+  <context>
+    <background>Nightlies are 19% of runner-minutes and run in the trough since task 010. Spec FR-18, design section 5.2 step 6.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/nightly-health.yml</file>
+      <file role="modify">.github/workflows/client-tests.yml</file>
+      <file role="modify">.github/workflows/mutation-nightly.yml</file>
+      <file role="modify">.github/workflows/pcf-build-prod-nightly.yml</file>
+      <file role="modify">.github/workflows/issues-dashboard.yml</file>
+      <file role="modify">.github/workflows/master-ci-alert.yml</file>
+      <file role="modify">.github/workflows/report-workflow-health.yml</file>
+      <file role="modify">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="042" status="pending">Wave 2: remaining PR workflows, local build hand-off, rollback drill</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">runner-health.yml keeps its literal hosted runner. Jobs with `id-token: write`, an environment or `azure/login` keep theirs (in nightly-health.yml check `graph-app-role-parity`, which signs in to Azure: it stays hosted).</constraint>
+    <constraint source="project">A workflow whose only job posts to issues with a token (issues-dashboard, master-ci-alert, report-workflow-health) moves to the light label only if it reads no secret other than GITHUB_TOKEN; `GH_TOKEN_PROJECT` users stay hosted and are recorded in the baseline with the reason.</constraint>
+    <constraint source="project">mutation-nightly's 190-minute job gets a heavy slot; confirm in the report that it does not delay PR runs past NFR-03 in its window.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/workflow-incident-response.md</file>
+    </files>
+    <patterns>
+      <pattern name="workflow-scanning guard" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">Reads workflow YAML from the repo root and asserts an invariant, with negative controls</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Apply the expression, cache skip, SHA pins and retention to each listed workflow per the constraints.</step>
+    <step order="2">Shrink both baselines; add a comment in the baseline file for each entry that stays, with its reason.</step>
+    <step order="3">Run the ArchTests and actionlint; merge.</step>
+    <step order="4">Dispatch each nightly once by hand and confirm green on self-hosted runners with the same test counts as its last hosted run.</step>
+    <step order="5">Observe seven nights. Classify failures as in wave 1.</step>
+    <step order="6">Write notes/wave-3-report.md: share of runner-minutes now self-hosted (target 85% or more), hosted minutes still billed and by which jobs, VM utilisation by hour, burst hours if option B, monthly cost so far, and the reservation recommendation (1-year reservation of the base VM size, with the break-even).</step>
+    <step order="7">Present the reservation to the owner as Human Input Required.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before buying a reservation, because it is a one-year purchase (root CLAUDE.md §6). This task recommends; the owner buys.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/nightly-health.yml</output>
+    <output type="code">.github/workflows/client-tests.yml</output>
+    <output type="code">.github/workflows/mutation-nightly.yml</output>
+    <output type="code">.github/workflows/pcf-build-prod-nightly.yml</output>
+    <output type="code">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</output>
+    <output type="docs">projects/ci-self-hosting-r1/notes/wave-3-report.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each listed workflow's Linux jobs run on self-hosted runners, except the jobs the constraints keep hosted.</criterion>
+    <criterion testable="true">Each nightly's test counts equal its last hosted run.</criterion>
+    <criterion testable="true">Rule (a) baseline contains only deploy, publish, Windows, health-check and recorded-exception entries, each with a reason comment.</criterion>
+    <criterion testable="true">Negative: `graph-app-role-parity` and any other job that signs in to Azure still logs a hosted runner.</criterion>
+    <criterion testable="true">notes/wave-3-report.md covers seven consecutive nights and states the self-hosted share of runner-minutes, the hosted remainder by job, and the reservation recommendation with break-even.</criterion>
+    <criterion testable="true">All ArchTests and actionlint pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>nightly-health.yml mirrors the shard matrix; TestShardFilterSyncGuardTests must stay green after the edit. 2026-12-23, relayed: issue 1821 (branch claude/mutation-nightly-split-1821-6aad6e) splits the 190-minute mutation job into one scope job, a matrix of heavy jobs and a combining job. If merged, the 190-minute constraint above no longer describes the workflow: review its max-parallel against the heavy slot count when it moves.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

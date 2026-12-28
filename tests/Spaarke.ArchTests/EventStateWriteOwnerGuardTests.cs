@@ -84,6 +84,11 @@ public sealed class EventStateWriteOwnerGuardTests
                     (10, "sprk_communication's own status (send, delivery, delete), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Communication/EmailUploadCaptureService.cs"] =
                     (2, "sprk_communication's status at capture, not sprk_event."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/EmailDraftHandler.cs"] =
+                    (2, "sprk_communication's Draft status and statecode at create (the rules engine's email draft, spaarke-rules-engine-r1 task 407b; "
+                        + "Draft only, pinned by EmailDraftOutcomeGuardTests), not sprk_event: the file names sprk_event only as a filing table."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderStore.cs"] =
+                    (5, "sprk_docketreminder's own due date (the date a reminder was for, a key column; task 412) and its own statecode and statuscode (a snooze that ends undelivered is made inactive; a row a person sets again is made active, #4473), not sprk_event: the file names sprk_event only as the row's Task."),
                 ["src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs"] =
                     (2, "sprk_signal's due date (the subject's date it last saw), not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs"] =
@@ -100,6 +105,13 @@ public sealed class EventStateWriteOwnerGuardTests
                 // ── Creates of sprk_event in an event-writer folder (no marker needed: see EventWriterFolders) ──
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CreateTaskHandler.cs"] =
                     (1, Create + " (the engine CreateTask claim columns: an engine Task's working due date, written once by the engine creator; spaarke-rules-engine-r1 task 404 part 1)."),
+                // ── The engine route's update of an engine Task's working due date (an SDK conditional update, not a Web API PATCH) ──
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"] =
+                    (4, "Not hand-written columns: each payload is BUILT by the owner and only TRANSLATED from its Web API shapes into SDK values for the engine's conditional writes. "
+                        + "1 site: the due date (EventStateColumns.AddDueDate, with its reschedule stamp; spaarke-rules-engine-r1 task 413a-1, design escalation D1(a) / point 7). "
+                        + "3 sites: the status triple of a person's close (EventStateColumns.AddStatus: statuscode, statecode, sprk_completeddate; task 409a design D1, the 'SDK form of AddStatus' of Q-404-2; the status owner is unchanged). "
+                        + "Task 411a (design decision 2) reuses the SAME 3 sites, adding none: the miss sweep's Miss route (MarkMissedAsync, the sweep its only caller) builds its close "
+                        + "with EventStateColumns.AddStatus(Closed) through the same CloseFields translation, so a miss moves the status only as the owner builds it."),
             }),
         new(
             "sprk_event engine stamps (spaarke-rules-engine-r1 task 305)",
@@ -109,7 +121,15 @@ public sealed class EventStateWriteOwnerGuardTests
             new Dictionary<string, (int, string)>(StringComparer.Ordinal)
             {
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs"] =
-                    (6, Create + " (the engine's own create: a new engine row's intent, member, block and closure-group stamps and source Action, through RecordCreationService's typed EngineRoute; task 402/403)."),
+                    (10, Create + " (the engine's own create: a new engine row's intent, member, block and closure-group stamps and source Action, and the seal over them (task 405h), through RecordCreationService's typed EngineRoute; task 402/403; and the completion outcome and its provenance of a Task created closed in that one create, task 405c; and the provenance of a renewal period's completion Action, which keeps its source Action's id, task 405h)."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateActionRecorder.cs"] =
+                    (1, Create + " (task 500b: the claim key of a confirmed docket candidate's Action, a row of origin System without a rule stamp, through RecordCreationService's intake route)."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateEventCreator.cs"] =
+                    (8, Create + " (task 500b: a docket candidate's key, id, channel, band, state, payload and finished marker (No), and the seal, through RecordCreationService's intake route)."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Intake/CandidateRowReplacer.cs"] =
+                    (4, "Task 500b: the one update of a docket candidate's row: its payload, state and band, and the finished marker (Yes) with a finished payload, on the row version that was read. The row has no rule stamp, so EngineEventWriter does not write it."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/FieldProvenance.cs"] =
+                    (1, "Not a row's column: an entry of the provenance document, whose entries are named after the columns; the id in the source Action's entry is dropped there when the stored text does not give it strictly (task 405h)."),
             }),
     ];
 
@@ -230,6 +250,34 @@ public sealed class EventStateWriteOwnerGuardTests
 
         Assert.Single(sites);
         Assert.Contains("EventStateColumns.DueDate", sites[0], StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "#3933 control: the engine writer's translations (due date, task 413a-1; status triple, task 409a) are the only sites the guard sees in it")]
+    public void EngineEventWriter_DueDateAndStatusTranslations_AreSeen()
+    {
+        const string path = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs";
+        var file = SourceScan.ServerSourceFiles().Single(f => Normalize(SourceScan.Relative(f)) == path);
+        var text = File.ReadAllText(file);
+
+        var sites = WriteSites(text, StatusSet, requireEventMarker: RequiresEventMarker(path));
+
+        Assert.Equal(4, sites.Count);
+        Assert.Single(sites, s => s.Contains("fields[EventStateColumns.DueDate]", StringComparison.Ordinal));
+        Assert.Single(sites, s => s.Contains("fields[EventStateColumns.StatusCode]", StringComparison.Ordinal));
+        Assert.Single(sites, s => s.Contains("fields[EventStateColumns.StateCode]", StringComparison.Ordinal));
+        Assert.Single(sites, s => s.Contains("fields[EventStateColumns.CompletedDate]", StringComparison.Ordinal));
+        Assert.Contains("EventStateColumns.AddDueDate(body", text, StringComparison.Ordinal); // the payloads are the owner's, only translated
+        Assert.Contains("EventStateColumns.AddStatus(body", text, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "409a control: a hand-written status write in the engine writer's folder fires; the owner-built translation shape is what the baseline admits")]
+    public void EngineWriterFolder_HandWrittenStatus_Fires()
+    {
+        const string path = "src/server/api/Sprk.Bff.Api/Services/Rules/Closures/SomeCloser.cs";
+        const string handWritten = "var u = \"sprk_events\";\nfields[\"statuscode\"] = new OptionSetValue(659490002);";
+
+        Assert.NotEmpty(WriteSites(handWritten, StatusSet, requireEventMarker: RequiresEventMarker(path)));
+        Assert.False(StatusSet.Baseline.ContainsKey(path), "a new closer file has no baseline: its status write fails the ratchet");
     }
 
     [Fact(DisplayName = "#3933 control: the owned list is the issue's four columns, and the holder's constants name them")]

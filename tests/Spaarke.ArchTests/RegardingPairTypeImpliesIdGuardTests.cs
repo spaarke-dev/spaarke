@@ -49,9 +49,9 @@ public class RegardingPairTypeImpliesIdGuardTests
     private const string IdColumn = "sprk_regardingrecordid";
 
     private static readonly string[] TypeConstants =
-        ["PairTypeColumn", "RegardingRecordTypeColumn", "FieldRegardingRecordType", "EventRecordTypeNavigationProperty"];
+        ["PairTypeColumn", "RegardingPairTypeColumn", "RegardingRecordTypeColumn", "FieldRegardingRecordType", "EventRecordTypeNavigationProperty"];
 
-    private static readonly string[] IdConstants = ["PairIdColumn", "RegardingRecordIdColumn", "FieldRegardingRecordId"];
+    private static readonly string[] IdConstants = ["PairIdColumn", "RegardingPairIdColumn", "RegardingRecordIdColumn", "FieldRegardingRecordId"];
 
     /// <summary>A type member: an access modifier, so a local function or a lambda stays inside the member that declares it.</summary>
     private static readonly Regex MemberDeclaration = new(

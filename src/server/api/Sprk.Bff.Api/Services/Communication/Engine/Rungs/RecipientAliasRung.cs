@@ -68,11 +68,11 @@ public sealed class RecipientAliasRung : IAssociationRung
             if (string.IsNullOrWhiteSpace(recipient))
                 continue;
 
-            var referenceNumber = ExtractMatterReference(recipient);
+            var referenceNumber = ExtractMatterReference(recipient, context.ReportFailedLookup);
             if (referenceNumber is null)
                 continue;
 
-            var matter = await ResolveMatterAsync(referenceNumber, ct);
+            var matter = await ExplicitReferenceRung.ResolveMatterAsync(_communicationService, referenceNumber, context.ReportFailedLookup, ct);
             if (matter is null || byMatter.ContainsKey(matter.Id))
                 continue;
 
@@ -100,7 +100,7 @@ public sealed class RecipientAliasRung : IAssociationRung
     /// address is not a matter intake alias. Non-fatal on a pathological input (regex timeout → treat as
     /// non-match).
     /// </summary>
-    private static string? ExtractMatterReference(string recipient)
+    private static string? ExtractMatterReference(string recipient, Action? reportFailedLookup)
     {
         try
         {
@@ -113,15 +113,8 @@ public sealed class RecipientAliasRung : IAssociationRung
         }
         catch (RegexMatchTimeoutException)
         {
+            reportFailedLookup?.Invoke();
             return null;
         }
     }
-
-    /// <summary>
-    /// Resolves the alias reference to a matter. Mirrors <see cref="ExplicitReferenceRung"/>: tries the bare
-    /// reference then the <c>MAT-{ref}</c> form, tolerating both storage conventions for the matter number.
-    /// </summary>
-    private async Task<Entity?> ResolveMatterAsync(string referenceNumber, CancellationToken ct) =>
-        await _communicationService.QueryMatterByReferenceNumberAsync(referenceNumber, ct)
-        ?? await _communicationService.QueryMatterByReferenceNumberAsync($"MAT-{referenceNumber}", ct);
 }

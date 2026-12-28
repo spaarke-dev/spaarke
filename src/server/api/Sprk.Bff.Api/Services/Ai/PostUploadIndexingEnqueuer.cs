@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
@@ -120,8 +121,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogInformation(
                 "Skipping RAG indexing: feature flag Indexing:PostUploadEnqueueEnabled is off " +
-                "(File={FileName} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.Source, request.CorrelationId);
+                "(ItemId={ItemId} Extension={Extension} Source={Source} CorrelationId={CorrelationId})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("FeatureFlagDisabled");
         }
 
@@ -130,8 +131,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogError(
                 "Skipping RAG indexing: TenantId is missing — likely misconfigured upload path " +
-                "(File={FileName} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.DriveId, request.ItemId, request.Source, request.CorrelationId);
+                "(Extension={Extension} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                UploadSessionManager.ExtensionOf(request.FileName), request.DriveId, request.ItemId, request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("MissingTenantId");
         }
 
@@ -140,8 +141,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogWarning(
                 "Skipping RAG indexing: DriveId or ItemId is empty " +
-                "(File={FileName} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.DriveId, request.ItemId, request.Source, request.CorrelationId);
+                "(Extension={Extension} DriveId={DriveId} ItemId={ItemId} Source={Source} CorrelationId={CorrelationId})",
+                UploadSessionManager.ExtensionOf(request.FileName), request.DriveId, request.ItemId, request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("MissingSpeIdentifiers");
         }
 
@@ -152,8 +153,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             {
                 _logger.LogInformation(
                     "Skipping RAG indexing: file is empty " +
-                    "(File={FileName} Source={Source} CorrelationId={CorrelationId})",
-                    request.FileName, request.Source, request.CorrelationId);
+                    "(ItemId={ItemId} Extension={Extension} Source={Source} CorrelationId={CorrelationId})",
+                    request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source, request.CorrelationId);
                 return PostUploadIndexingResult.Skipped("EmptyFile");
             }
 
@@ -161,8 +162,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             {
                 _logger.LogInformation(
                     "Skipping RAG indexing: file exceeds MaxIndexableBytes " +
-                    "(File={FileName} SizeBytes={SizeBytes} MaxBytes={MaxBytes} Source={Source} CorrelationId={CorrelationId})",
-                    request.FileName, request.FileSizeBytes.Value, opts.MaxIndexableBytes, request.Source, request.CorrelationId);
+                    "(ItemId={ItemId} Extension={Extension} SizeBytes={SizeBytes} MaxBytes={MaxBytes} Source={Source} CorrelationId={CorrelationId})",
+                    request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.FileSizeBytes.Value, opts.MaxIndexableBytes, request.Source, request.CorrelationId);
                 return PostUploadIndexingResult.Skipped("FileTooLarge");
             }
         }
@@ -172,8 +173,8 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         {
             _logger.LogInformation(
                 "Skipping RAG indexing: content type / extension is non-indexable " +
-                "(File={FileName} ContentType={ContentType} Source={Source} CorrelationId={CorrelationId})",
-                request.FileName, request.ContentType ?? "(null)", request.Source, request.CorrelationId);
+                "(ItemId={ItemId} Extension={Extension} ContentType={ContentType} Source={Source} CorrelationId={CorrelationId})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.ContentType ?? "(null)", request.Source, request.CorrelationId);
             return PostUploadIndexingResult.Skipped("NonIndexableContentType");
         }
 
@@ -211,10 +212,10 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             };
 
             _logger.LogInformation(
-                "[PostUploadIndexingEnqueuer] Starting sync OBO indexing for {FileName} " +
+                "[PostUploadIndexingEnqueuer] Starting sync OBO indexing for a file of extension {Extension} " +
                 "(DriveId={DriveId} ItemId={ItemId} DocumentId={DocumentId} " +
                 "Source={Source} TenantId={TenantId} CorrelationId={CorrelationId})",
-                request.FileName,
+                UploadSessionManager.ExtensionOf(request.FileName),
                 request.DriveId,
                 request.ItemId,
                 request.DocumentId ?? "(none)",
@@ -233,11 +234,12 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             if (result.Success)
             {
                 _logger.LogInformation(
-                    "[PostUploadIndexingEnqueuer] OBO indexing succeeded for {FileName} — {ChunksIndexed} chunks in {DurationMs} ms " +
-                    "(DocumentId={DocumentId} Source={Source} CorrelationId={CorrelationId})",
-                    request.FileName,
+                    "[PostUploadIndexingEnqueuer] OBO indexing succeeded for a file of extension {Extension} — {ChunksIndexed} chunks in {DurationMs} ms " +
+                    "(ItemId={ItemId} DocumentId={DocumentId} Source={Source} CorrelationId={CorrelationId})",
+                    UploadSessionManager.ExtensionOf(request.FileName),
                     result.ChunksIndexed,
                     (int)result.Duration.TotalMilliseconds,
+                    request.ItemId,
                     request.DocumentId ?? "(none)",
                     request.Source,
                     request.CorrelationId);
@@ -398,22 +400,22 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
         if (!opts.PostUploadEnqueueEnabled)
         {
             _logger.LogInformation(
-                "Skipping app-only RAG enqueue: feature flag disabled (File={FileName} Source={Source})",
-                request.FileName, request.Source);
+                "Skipping app-only RAG enqueue: feature flag disabled (ItemId={ItemId} Extension={Extension} Source={Source})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source);
             return PostUploadIndexingResult.Skipped("FeatureFlagDisabled");
         }
         if (string.IsNullOrWhiteSpace(request.TenantId))
         {
             _logger.LogError(
-                "Skipping app-only RAG enqueue: TenantId missing (File={FileName} Source={Source})",
-                request.FileName, request.Source);
+                "Skipping app-only RAG enqueue: TenantId missing (ItemId={ItemId} Extension={Extension} Source={Source})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source);
             return PostUploadIndexingResult.Skipped("MissingTenantId");
         }
         if (string.IsNullOrWhiteSpace(request.DriveId) || string.IsNullOrWhiteSpace(request.ItemId))
         {
             _logger.LogWarning(
-                "Skipping app-only RAG enqueue: missing SPE identifiers (File={FileName} Source={Source})",
-                request.FileName, request.Source);
+                "Skipping app-only RAG enqueue: missing SPE identifiers (ItemId={ItemId} Extension={Extension} Source={Source})",
+                request.ItemId, UploadSessionManager.ExtensionOf(request.FileName), request.Source);
             return PostUploadIndexingResult.Skipped("MissingSpeIdentifiers");
         }
         if (request.FileSizeBytes.HasValue)
@@ -476,9 +478,9 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
             await _jobSubmissionService.SubmitJobAsync(job, ct);
 
             _logger.LogInformation(
-                "[PostUploadIndexingEnqueuer] Enqueued app-only RAG indexing job {JobId} for {FileName} " +
+                "[PostUploadIndexingEnqueuer] Enqueued app-only RAG indexing job {JobId} for a file of extension {Extension} " +
                 "(DriveId={DriveId} ItemId={ItemId} DocumentId={DocumentId} Source={Source})",
-                job.JobId, request.FileName, request.DriveId, request.ItemId,
+                job.JobId, UploadSessionManager.ExtensionOf(request.FileName), request.DriveId, request.ItemId,
                 request.DocumentId ?? "(none)", request.Source);
 
             // NOTE: do NOT stamp the sprk_document search-index completion fields here. This is the

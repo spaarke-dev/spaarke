@@ -225,7 +225,8 @@ safeRegisterWidget(
 // ---------------------------------------------------------------------------
 // 2. SearchResults
 //    Category: search — displays ranked AI search result cards.
-//    allowMultiple=true — different queries can produce parallel result tabs.
+//    allowMultiple=false — one results tab per workspace; the next search from the Assistant refreshes it
+//    (WorkspacePane's widget_load reuse rule) instead of stacking a tab per query (#4237).
 // ---------------------------------------------------------------------------
 
 safeRegisterWidget(
@@ -234,7 +235,7 @@ safeRegisterWidget(
     displayName: 'Search Results',
     category: 'search',
     icon: 'SearchRegular',
-    allowMultiple: true,
+    allowMultiple: false,
     defaultOrder: 20,
     // FR-15 (task 050): R1 output widget — see OUTPUT_WIDGET_OPT_OUT.
     assistantContract: OUTPUT_WIDGET_OPT_OUT,
@@ -1057,6 +1058,38 @@ safeRegisterWidget(
   () =>
     import('./WorklistWorkspaceWidget').then(m => ({
       default: m.WorklistWorkspaceWidget as unknown as import('../../types/widget-types').WorkspaceWidgetComponent,
+    }))
+);
+
+// ---------------------------------------------------------------------------
+// spaarke-rules-engine-r1 task 601 - Docket timeline of an IP right or family, with the rule provenance side panel.
+//
+// `DocketTimelineWidget.tsx` is a thin host over `DocketTimelineWidgetView`: mount data is ids only, `{ rightId }` or `{ familyId }`;
+// every read is the caller's own (timeline and provenance routes, tasks 419/420). Hosting agreed with spaarke-ip-module-r1
+// (2026-12-21): IP opens it from its own surfaces in a follow-up.
+// ---------------------------------------------------------------------------
+
+const DOCKET_TIMELINE_OPT_OUT = assistantContractOptOut(
+  'Docket timeline - one right or family read from the rules timeline route; the Assistant neither queries nor orders it ' +
+    'through an overview tool and it has no per-item cards (outside R3 FR-06/07 scope).'
+);
+
+safeRegisterWidget(
+  'docket-timeline',
+  {
+    displayName: 'Docket timeline',
+    category: 'data',
+    icon: 'TimelineRegular',
+    // One tab per right or family.
+    allowMultiple: true,
+    // defaultOrder=248: after the Worklist (247).
+    defaultOrder: 248,
+    // FR-15 (task 050): explicit opt-out - see DOCKET_TIMELINE_OPT_OUT.
+    assistantContract: DOCKET_TIMELINE_OPT_OUT,
+  },
+  () =>
+    import('./DocketTimelineWidget').then(m => ({
+      default: m.DocketTimelineWidget as unknown as import('../../types/widget-types').WorkspaceWidgetComponent,
     }))
 );
 

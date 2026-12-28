@@ -42,6 +42,10 @@ public class EmailAttachmentAddPlannerUnfiledRuleTests
     [InlineData("sprk_relatedservicerequest", "sprk_servicerequest")]
     [InlineData("sprk_relatedtodo", "sprk_todo")]
     [InlineData("sprk_relatedvendororg", "sprk_organization")]
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: an .eml filed under an IP family or right is filed, so an add naming no record
+    // never lands under it.
+    [InlineData("sprk_relatedipfamily", "sprk_ipfamily")]
+    [InlineData("sprk_relatedipright", "sprk_ipright")]
     public void RowLinkedToAnyRecord_IsFiled(string column, string entity) =>
         EmailAttachmentAddPlanner.IsFiledToNoRecord(Row((column, entity), ("sprk_relatedcommunication", "sprk_communication")))
             .Should().BeFalse($"a {column} link files the .eml to a record");

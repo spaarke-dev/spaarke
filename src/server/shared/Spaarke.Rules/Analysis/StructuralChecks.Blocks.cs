@@ -249,7 +249,7 @@ public static partial class StructuralChecks
     /// <summary>SA125 and SA127 over every closing, block-closing and confirming Action of the rule.</summary>
     private static void CheckClosingActions(RunContext context, RuleView rule)
     {
-        var trigger = (rule.Rule.Match.Trigger as ActionTypeTrigger)?.Code;
+        var trigger = rule.Rule.Match.Trigger as ActionTypeTrigger;
         foreach (var use in rule.Uses.Codes)
         {
             if (use.Role is not (CodeRole.ClosingAction or CodeRole.BlockClosingAction or CodeRole.WatchConfirmingAction))
@@ -257,7 +257,7 @@ public static partial class StructuralChecks
                 continue;
             }
 
-            if (trigger is not null && string.Equals(use.Code, trigger, StringComparison.Ordinal))
+            if (trigger is not null && trigger.Answers(use.Code))
             {
                 context.Add(rule, ClosingActionIsTrigger, use.Pointer, "'" + use.Code + "' is both the Action that creates the block and an Action that closes it: the block would close the moment it was created", use.Code);
             }

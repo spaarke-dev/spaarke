@@ -9,6 +9,8 @@
  */
 export * from '../../../../client/shared/Spaarke.UI.Components/src/utils/adapters/bffChildWriteAdapter';
 export { cleanGuid } from '../../../../client/shared/Spaarke.UI.Components/src/utils/guid';
+// The date-only helpers the date renderer reads (task 405h: the form renderer is rendered in a test).
+export { formatDateOnly, parseDueDate } from '../../../../client/shared/Spaarke.UI.Components/src/utils/dateLocal';
 export { getXrm } from '../../../../client/shared/Spaarke.UI.Components/src/utils/xrmContext';
 // The ONE regarding-record-URL rule (task 045f) and the modal sizes `sidePaneService` reads — both dependency-free.
 export * from '../../../../client/shared/Spaarke.UI.Components/src/utils/safeRegardingRecordUrl';

@@ -13,7 +13,14 @@ import type { IDataService } from '../../../types/serviceInterfaces';
 import { _resetNavPropCacheForTests } from '../../../services/PolymorphicResolverService';
 import { EMPTY_COMPOSED_EMAIL, setWizardFileIncluded } from '../../EmailComposer/composeOnlySend';
 import type { IComposedEmail } from '../../EmailComposer/composeOnlySend';
-import { finishBff, finishFile, finishRoutes, heldFetch, settle } from '../../../__tests__/helpers/heldFetch';
+import {
+  finishBff,
+  finishFile,
+  finishRoutes,
+  heldFetch,
+  settle,
+  uploadName,
+} from '../../../__tests__/helpers/heldFetch';
 
 const BFF = 'https://bff.example.test';
 const WA_ID = '0b5c1a2e-0000-4000-8000-00000000aa01';
@@ -107,7 +114,7 @@ describe('WorkAssignmentService Finish overlaps files and email (bff-performance
     const run = create(http, EMAIL);
     await settle();
     for (const name of ['c.pdf', 'b.pdf', 'a.pdf']) {
-      http.release(url => url.endsWith(`/${name}`));
+      http.release(url => finishRoutes.upload(url) && uploadName(url) === name);
       await settle();
     }
     http.hold(() => false);

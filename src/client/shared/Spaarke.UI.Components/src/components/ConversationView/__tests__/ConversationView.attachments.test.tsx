@@ -196,6 +196,78 @@ describe('ConversationView attach menu — from this computer', () => {
     await waitFor(() => expect(sendButton()).toBeEnabled());
   });
 
+  it('removing a file while it uploads frees Send at once, and discards the document when it arrives', async () => {
+    const { fetchMock, sends } = buildFetch(() => ok({ communicationId: 'c1' }));
+    let finish: (r: IUploadedLocalAttachment) => void = () => undefined;
+    const discard = jest.fn(async () => undefined);
+    const onUploadLocalAttachment = jest.fn(() => new Promise<IUploadedLocalAttachment>(resolve => (finish = resolve)));
+    renderBar({ authenticatedFetch: asFetch(fetchMock), onUploadLocalAttachment });
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'never mind the file');
+    await pickFiles(fileOf('Wrong.pdf', PDF));
+    await waitFor(() => expect(sendButton()).toBeDisabled());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Wrong.pdf' }));
+    await waitFor(() => expect(sendButton()).toBeEnabled()); // the upload is still running
+
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(1));
+    expect(sends[0]).toMatchObject({ body: 'never mind the file' });
+    expect(sends[0].attachmentDocumentIds).toBeUndefined();
+
+    await act(async () => finish({ documentId: 'doc-late', discard }));
+    await waitFor(() => expect(discard).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Wrong.pdf')).toBeNull();
+  });
+
+  it('a removed file whose upload then fails raises no error', async () => {
+    const { fetchMock } = buildFetch(() => ok({ communicationId: 'c1' }));
+    let fail: (e: Error) => void = () => undefined;
+    const onUploadLocalAttachment = jest.fn(
+      () => new Promise<IUploadedLocalAttachment>((_, reject) => (fail = reject))
+    );
+    renderBar({ authenticatedFetch: asFetch(fetchMock), onUploadLocalAttachment });
+
+    await pickFiles(fileOf('Wrong.pdf', PDF));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove Wrong.pdf' }));
+    await act(async () => fail(new Error('storage is down')));
+    await flush();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('text typed while a send is in flight is kept, with the Internal Only choice it was typed under', async () => {
+    let answer: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (answer = resolve));
+    const sends: Record<string, unknown>[] = [];
+    const { fetchMock } = buildFetch(() => ok({ communicationId: 'c1' }));
+    const slow = jest.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST')
+        return (fetchMock as unknown as (u: string, i?: RequestInit) => Promise<unknown>)(url, init);
+      sends.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      if (sends.length === 1) await gate;
+      return ok({ communicationId: `c${sends.length}` });
+    });
+    renderBar({ authenticatedFetch: slow as unknown as ConversationViewProps['authenticatedFetch'] });
+
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    await userEvent.click(screen.getByText('Internal Only'));
+    await userEvent.type(box, 'first');
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(1));
+    await userEvent.type(box, ' second');
+    await act(async () => answer());
+
+    await waitFor(() => expect(box).toHaveValue('second')); // the sent text is gone, the new text is not
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(2));
+    expect(sends.map(s => [s.body, s.isInternalOnly])).toEqual([
+      ['first', true],
+      ['second', true],
+    ]);
+    await waitFor(() => expect(box).toHaveValue(''));
+  });
+
   it('an empty message with no attachment cannot be sent', async () => {
     const { fetchMock, sends } = buildFetch(() => ok({ communicationId: 'c1' }));
     renderBar({
@@ -538,13 +610,42 @@ describe('ConversationView attach menu — send outcomes (FR-07) and discard (FR
 // Review fix round 1 (task 010)
 // ---------------------------------------------------------------------------
 
-describe('ConversationView attach menu — a Message the server sent but did not record', () => {
+describe('ConversationView attach menu — a Message that was not saved (503) or that its conversation refused (409): nothing sent', () => {
+  it.each([
+    [503, 'sdap.communication.message_not_saved', 'The message could not be saved, so it was not sent. Try again.'],
+    [
+      409,
+      'sdap.communication.thread_refused_message',
+      "This conversation can't take the message, so it was not sent. Sending it again won't help. Start a new conversation, or ask an administrator.",
+    ],
+  ])('%s: shows the server wording, keeps the draft and the file, discards nothing', async (status, code, detail) => {
+    const { fetchMock, sends } = buildFetch(() => problem(status, code, detail));
+    const upload = buildUpload();
+    renderBar({ authenticatedFetch: asFetch(fetchMock), onUploadLocalAttachment: upload.onUploadLocalAttachment });
+    await pickFiles(fileOf('Upload.pdf', PDF));
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'keep me');
+
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+    expect(screen.queryByText(/sendCommunication failed/)).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('keep me');
+    expect(screen.getByText('Upload.pdf')).toBeInTheDocument();
+    await flush();
+    expect(upload.discards[0]).not.toHaveBeenCalled();
+    expect(sendButton()).toBeEnabled();
+  });
+});
+
+describe('ConversationView attach menu — a 2xx Message response with no record id (defensive; the server no longer sends one)', () => {
   it('shows "sent, not attached" (not a failure) when the 2xx has no communicationId, and keeps the file and its upload', async () => {
     const { fetchMock, sends } = buildFetch(() =>
       ok({
         communicationId: null,
         attachmentCount: 0,
-        attachmentsNotAttached: [{ documentId: 'doc-1', fileName: 'Upload.pdf', reason: 'MESSAGE_NOT_RECORDED' }],
+        attachmentsNotAttached: [{ documentId: 'doc-1', fileName: 'Upload.pdf', reason: 'ATTACHMENT_NOT_STORED' }],
       })
     );
     const upload = buildUpload();

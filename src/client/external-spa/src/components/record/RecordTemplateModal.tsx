@@ -25,7 +25,8 @@
  * LAYOUT (FR-02). The SprkModal body is unpadded and the template root fills it (height 100%), so the body itself never
  * scrolls. Inside, the toolbar (`RecordCommandBar`), the header and the optional TabList are fixed; only the content
  * region scrolls, with the canonical `thinScrollbarStyle`. The overview is two columns, 66% / 34%, that stack (left
- * first) below 1000px; a type with no right-hand sections uses one full-width column.
+ * first) below 1000px; a type with no right-hand sections uses one full-width column. A config's `full` sections (D-25: the
+ * Events list of a Matter, Project and Work assignment) form a full-width row below both columns at every width.
  *
  * STATES (R3's, same text and test ids as R3's modal): loading, denied (nothing of the record on screen: no toolbar,
  * header, field or section), not found, error (Try again only when retrying can help), deleted.
@@ -636,6 +637,9 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
           );
         }
         const twoColumns = config.right.length > 0;
+        // D-25 (owner decision 2026-12-11): the full-width row sits below both columns (`.ready` stacks its children), and at
+        // every width, since the columns stack (left, then right) above it.
+        const fullSections = config.full ?? [];
         return (
           <div className={styles.ready}>
             <div
@@ -652,6 +656,11 @@ export const RecordTemplateModal: React.FC<RecordTemplateModalProps> = ({
                 </div>
               )}
             </div>
+            {fullSections.length > 0 && (
+              <div className={styles.column} data-testid="record-template-full">
+                {fullSections.map(section => one(section, false))}
+              </div>
+            )}
           </div>
         );
       }

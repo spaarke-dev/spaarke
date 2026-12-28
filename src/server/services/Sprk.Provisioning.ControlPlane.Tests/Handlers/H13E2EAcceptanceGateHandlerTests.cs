@@ -69,6 +69,7 @@ using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Reconciler;
@@ -382,6 +383,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
     // ---------- P3 review D2: a resumed H13 still needs every dependency ----------
 
     [Theory]
+    [InlineData("H9b")]
     [InlineData("H11c")]
     [InlineData("H11b")]
     [InlineData("H7c")]
@@ -885,7 +887,11 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(H13Rejections.StampKeyAuthEnabled);
-        failure.Diagnostic.Should().Contain("allowSharedKeyAccess").And.Contain("AzureOpenAI__ApiKey");
+        failure.Diagnostic.Should().Contain("allowSharedKeyAccess").And.Contain("AzureOpenAI__ApiKey")
+            .And.Contain("give it an empty value on the production and the staging slot");
+        // That remedy passes both checks: a blank setting carries no key, and its name is still there.
+        StampKeySettingCatalog.KeyBearingSettingNames([("AzureOpenAI__ApiKey", "")]).Should().BeEmpty();
+        KeptAppSettings.Missing(["AzureOpenAI__ApiKey"], ["AzureOpenAI__ApiKey"]).Should().BeEmpty();
         seams.Registry.CallCount.Should().Be(0, "a stamp that accepts keys never reaches Ready");
     }
 
@@ -1249,7 +1255,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>();
         _ownerTeamsVerifier.Requests.Should().ContainSingle().Which.Should().Be(new CustomerOwnerTeamsVerificationRequest(
-            TenantId, DataverseUrl, "bff-appreg-id", CustomerBusinessUnitId));
+            TenantId, DataverseUrl, "bff-appreg-id", CustomerBusinessUnitId, SubscriptionId, ResourceGroupName, AppServiceName));
         repo.LastWrittenRun!.GateStates[H13Gates.CustomerOwnerTeamsVerified].Status.Should().Be(GateState.Verified);
     }
 
@@ -1294,6 +1300,74 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
 
         result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.CustomerOwnerTeamsInconclusive);
+    }
+
+    // ---------- #4645: an upgrade keeps the existing app settings ----------
+
+    [Theory]
+    [InlineData("kept", null)]
+    [InlineData("kept in another case", null)]
+    [InlineData("in a list H4b wrote whole", null)]
+    [InlineData("gone", H13Rejections.AppSettingsMissing)]
+    [InlineData("gone from staging only", null)]   // H9 rebuilds staging from production
+    [InlineData("unreadable", H13Rejections.AppSettingsInconclusive)]
+    public async Task ExistingAppSettings_EveryNameOfTheRunsFirstRead_IsStillOnProduction(string state, string? rejection)
+    {
+        const string name = "Some__List__3";
+        var run = BuildRun();
+        run.InterStepState.ProductionAppSettingNames = ["Existing__Setting", name];
+        var settings = new FakeAppServiceSettings();
+        settings.Slots["production"][state == "kept in another case" ? "SOME__LIST__3" : name] = "a-value-never-shown";
+        switch (state)
+        {
+            case "in a list H4b wrote whole":
+                settings.Slots["production"].Remove(name);
+                run.InterStepState.RewrittenAppSettingLists = ["Some__List"];
+                break;
+            case "gone":
+                settings.Slots["production"].Remove(name);
+                run.InterStepState.RewrittenAppSettingLists = ["Another__List"];
+                break;
+            case "unreadable": settings.ReadFailure = "HTTP 403"; break;
+        }
+        var repo = new FakeRepository(run, etag: "etag-4645");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.AppSettings = settings);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        settings.Merges.Should().BeEmpty("H13 reads only");
+        if (rejection is null)
+        {
+            result.Should().BeOfType<HandlerResult.Success>();
+            repo.LastWrittenRun!.GateStates[H13Gates.AppSettingsKeptVerified].Status.Should().Be(GateState.Verified);
+            return;
+        }
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.RejectionCode.Should().Be(rejection);
+        failure.Class.Should().Be(rejection == H13Rejections.AppSettingsMissing ? FailureClass.QuarantineRequired : FailureClass.Resumable);
+        failure.Diagnostic.Should().Contain(state == "gone" ? name : "HTTP 403").And.NotContain("Existing__Setting");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false, "recorded no app-setting names")]
+    [InlineData(true, "held no app settings")]   // a first setup: there was no App Service yet
+    public async Task ExistingAppSettings_NothingRecorded_IsReportedAsNotChecked_AndTheRunCompletes(bool emptyFirstRead, string reason)
+    {
+        var settings = new FakeAppServiceSettings { ReadFailure = "HTTP 403" };
+        var run = BuildRun();
+        run.InterStepState.ProductionAppSettingNames = emptyFirstRead ? [] : null;
+        var repo = new FakeRepository(run, etag: "etag-4645b");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.AppSettings = settings);
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        settings.ReadRequests.Should().BeEmpty();
+        repo.LastWrittenRun!.Status.Should().Be(RunStatus.Completed);
+        var gate = repo.LastWrittenRun!.GateStates[H13Gates.AppSettingsKeptVerified];
+        gate.Status.Should().Be(GateState.Cleared, "it was not verified, and nothing is owed on a completed run");
+        gate.Evidence!.Value.GetProperty("outcome").GetString().Should().Be("not-checked");
+        gate.Evidence!.Value.GetProperty("reason").GetString().Should().Contain(reason);
     }
 
     private readonly FakeOwnerTeamsVerifier _ownerTeamsVerifier = new();
@@ -1446,7 +1520,8 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         gridRows.RequestsFor(ExternalRecordDocumentsGridConfiguration.FixedRowId).Should().ContainSingle()
             .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
         gridRows.Calls.Select(c => c.RowId).Should().BeEquivalentTo(
-            new[] { WorklistGridConfiguration.FixedRowId, ExternalRecordDocumentsGridConfiguration.FixedRowId }, "7d and 7g each run once");
+            new[] { WorklistGridConfiguration.FixedRowId, ExternalRecordDocumentsGridConfiguration.FixedRowId, ExternalRecordInvoicesGridConfiguration.FixedRowId, ExternalRecordEventsGridConfiguration.FixedRowId, ExternalInvoiceFilesGridConfiguration.FixedRowId },
+            "7d, 7g, 7h, 7i and 7j each run once");
         var gates = repo.LastWrittenRun!.GateStates;
         gates[H13Gates.ExternalRecordDocumentsConfigurationVerified].Status.Should().Be(GateState.Verified);
         H13Gates.ExternalRecordDocumentsConfigurationVerified.Should().Be("h13-external-record-documents-configuration");
@@ -1532,6 +1607,354 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationFailed);
     }
 
+    // ---------- AC-58..64 (#2960, D-25): the external record Invoices row (step 7h) gates Ready ----------
+
+    [Fact]
+    public async Task AC58_ExternalInvoicesPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-58");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        gridRows.RequestsFor(ExternalRecordInvoicesGridConfiguration.FixedRowId).Should().ContainSingle()
+            .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        repo.LastWrittenRun!.GateStates[H13Gates.ExternalRecordInvoicesConfigurationVerified].Status.Should().Be(GateState.Verified);
+        H13Gates.ExternalRecordInvoicesConfigurationVerified.Should().Be("h13-external-record-invoices-configuration");
+    }
+
+    [Fact]
+    public async Task AC59_ExternalInvoicesFailed_Quarantines_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordInvoicesGridConfiguration.FixedRowId] =
+            new GridConfigurationRowOutcome.Failed("the external record invoices row is ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-59");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordInvoicesConfigurationFailed);
+        failure.RejectionCode.Should().Be("h13-external-record-invoices-configuration-failed");
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-ExternalRecordInvoicesGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Apply-WorklistGridConfiguration.ps1", "the remedy names this row's script")
+            .And.NotContain("Apply-ExternalRecordDocumentsGridConfiguration.ps1");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC60_ExternalInvoicesInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordInvoicesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-60");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordInvoicesConfigurationInconclusive);
+        failure.RejectionCode.Should().Be("h13-external-record-invoices-configuration-inconclusive");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC61_ExternalInvoicesCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-61");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = new ThrowingGridRowVerifier(ExternalRecordInvoicesGridConfiguration.FixedRowId));
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordInvoicesConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC62_OtherRowsPassButInvoicesFail_StillQuarantines_WithTheInvoicesCode()
+    {
+        // The rows are independent: healthy worklist and Documents rows do not mask a missing Invoices row, and their codes are not used.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordInvoicesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("INACTIVE");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-62");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalRecordInvoicesConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC63_DocumentsFailAndInvoicesFail_ReportsTheDocumentsFirst()
+    {
+        // Precedence (a7) before (a8): the Documents quarantine code wins when both rows fail; fixing it surfaces the Invoices row on the resume.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        gridRows.Outcomes[ExternalRecordInvoicesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-63");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC64_DocumentsInconclusiveAndInvoicesFail_QuarantinesBeforeTheResumableVerdict()
+    {
+        // A definite failure (QuarantineRequired) outranks a missing verdict (Resumable), as for every other row.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        gridRows.Outcomes[ExternalRecordInvoicesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-64");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordInvoicesConfigurationFailed);
+    }
+
+    // ---------- AC-65..71 (#2960, D-25): the external record events row (step 7i) gates Ready ----------
+
+    [Fact]
+    public async Task AC65_ExternalEventsPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-65");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        gridRows.RequestsFor(ExternalRecordEventsGridConfiguration.FixedRowId).Should().ContainSingle()
+            .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        repo.LastWrittenRun!.GateStates[H13Gates.ExternalRecordEventsConfigurationVerified].Status.Should().Be(GateState.Verified);
+        H13Gates.ExternalRecordEventsConfigurationVerified.Should().Be("h13-external-record-events-configuration");
+    }
+
+    [Fact]
+    public async Task AC66_ExternalEventsFailed_Quarantines_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordEventsGridConfiguration.FixedRowId] =
+            new GridConfigurationRowOutcome.Failed("the external record events row is ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-66");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordEventsConfigurationFailed);
+        failure.RejectionCode.Should().Be("h13-external-record-events-configuration-failed");
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-ExternalRecordEventsGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Apply-WorklistGridConfiguration.ps1", "the remedy names this row's script")
+            .And.NotContain("Apply-ExternalRecordDocumentsGridConfiguration.ps1");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC67_ExternalEventsInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordEventsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-67");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordEventsConfigurationInconclusive);
+        failure.RejectionCode.Should().Be("h13-external-record-events-configuration-inconclusive");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC68_ExternalEventsCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-68");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = new ThrowingGridRowVerifier(ExternalRecordEventsGridConfiguration.FixedRowId));
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordEventsConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC69_OtherRowsPassButEventsFail_StillQuarantines_WithTheEventsCode()
+    {
+        // The rows are independent: healthy worklist and Documents rows do not mask a missing Events row, and their codes are not used.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordEventsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("INACTIVE");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-69");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalRecordEventsConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC70_DocumentsFailAndEventsFail_ReportsTheDocumentsFirst()
+    {
+        // Precedence (a7) before (a9): the Documents quarantine code wins when both rows fail; fixing it surfaces the Events row on the resume.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        gridRows.Outcomes[ExternalRecordEventsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-70");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC71_DocumentsInconclusiveAndEventsFail_QuarantinesBeforeTheResumableVerdict()
+    {
+        // A definite failure (QuarantineRequired) outranks a missing verdict (Resumable), as for every other row.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        gridRows.Outcomes[ExternalRecordEventsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-71");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordEventsConfigurationFailed);
+    }
+
+    // ---------- AC-72..78 (#2960, D-25): the external invoice files row (step 7j) gates Ready ----------
+
+    [Fact]
+    public async Task AC72_ExternalFilesPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-72");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        gridRows.RequestsFor(ExternalInvoiceFilesGridConfiguration.FixedRowId).Should().ContainSingle()
+            .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        repo.LastWrittenRun!.GateStates[H13Gates.ExternalInvoiceFilesConfigurationVerified].Status.Should().Be(GateState.Verified);
+        H13Gates.ExternalInvoiceFilesConfigurationVerified.Should().Be("h13-external-invoice-files-configuration");
+    }
+
+    [Fact]
+    public async Task AC73_ExternalFilesFailed_Quarantines_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalInvoiceFilesGridConfiguration.FixedRowId] =
+            new GridConfigurationRowOutcome.Failed("the external invoice files row is ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-73");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalInvoiceFilesConfigurationFailed);
+        failure.RejectionCode.Should().Be("h13-external-invoice-files-configuration-failed");
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-ExternalInvoiceFilesGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Apply-WorklistGridConfiguration.ps1", "the remedy names this row's script")
+            .And.NotContain("Apply-ExternalRecordDocumentsGridConfiguration.ps1");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC74_ExternalFilesInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalInvoiceFilesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-74");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalInvoiceFilesConfigurationInconclusive);
+        failure.RejectionCode.Should().Be("h13-external-invoice-files-configuration-inconclusive");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC75_ExternalFilesCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-75");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = new ThrowingGridRowVerifier(ExternalInvoiceFilesGridConfiguration.FixedRowId));
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalInvoiceFilesConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC76_OtherRowsPassButFilesFail_StillQuarantines_WithTheFilesCode()
+    {
+        // The rows are independent: healthy worklist and Documents rows do not mask a missing Files row, and their codes are not used.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalInvoiceFilesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("INACTIVE");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-76");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalInvoiceFilesConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC77_DocumentsFailAndFilesFail_ReportsTheDocumentsFirst()
+    {
+        // Precedence (a7) before (a10): the Documents quarantine code wins when both rows fail; fixing it surfaces the Files row on the resume.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        gridRows.Outcomes[ExternalInvoiceFilesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-77");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC78_DocumentsInconclusiveAndFilesFail_QuarantinesBeforeTheResumableVerdict()
+    {
+        // A definite failure (QuarantineRequired) outranks a missing verdict (Resumable), as for every other row.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        gridRows.Outcomes[ExternalInvoiceFilesGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-78");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalInvoiceFilesConfigurationFailed);
+    }
+
     private sealed class FakePolicyVerifier : IPolicyConfigurationVerifier
     {
         public PolicyConfigurationOutcome Outcome { get; set; } = new PolicyConfigurationOutcome.Passed("ok");
@@ -1584,6 +2007,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         public IGridConfigurationRowVerifier GridRows { get; set; } = new FakeGridRowVerifier();   // ISS-050 worklist + #3426 external record Documents — Passed by default
         public ICustomerOwnerTeamsVerifier OwnerTeams { get; set; } = new FakeOwnerTeamsVerifier();   // #2429 — Passed by default
         public IPolicyConfigurationVerifier Policies { get; set; } = new FakePolicyVerifier();   // #2300 — Passed by default
+        public FakeAppServiceSettings AppSettings { get; set; } = new();   // #4645 — read only when H2a recorded names
 
         public FakeValidator ValidatorFake => (FakeValidator)Validator;
         public FakeTrapVerifier TrapsFake => (FakeTrapVerifier)Traps;
@@ -1639,7 +2063,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         return new H13E2EAcceptanceGateHandler(
             repo, seams.Validator, seams.Traps, seams.Invariants, seams.Keyless,
             seams.Cost, seams.Registry,
-            registryClient, seams.Mailbox, seams.GridRows, seams.OwnerTeams, seams.Policies, Options.Create(options),
+            registryClient, seams.Mailbox, seams.GridRows, seams.OwnerTeams, seams.Policies, seams.AppSettings, Options.Create(options),
             NullLogger<H13E2EAcceptanceGateHandler>.Instance);
     }
 

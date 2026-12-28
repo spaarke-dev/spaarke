@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>spaarke_show_record + spaarke_get_record_card (FR-07, FR-08)</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>Startable when 010 (RecordFieldSets) is complete and mcp-r2 has answered the file-ownership message (notes/decisions.md).</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and api; new .cs tool files; caller-read path with tenant-isolation</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Two read-only tools and one widget resource copied from existing MCP tool shapes (ComposeEmailTool, SendEmailTool, EmailComposeWidgetResource) over an existing caller-read path</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010</deps>
+    <tags>bff-api, api, integration-test, tenant-isolation</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the model-visible, read-only spaarke_show_record (resolve one matter or project by id, number or title and open the record card in summary mode) and the app-only, read-only spaarke_get_record_card (the card's field-set values, row version and Open in Spaarke link, read as the caller), plus the ui://spaarke/record-card.html resource class and a shared record resolver that later tools (042) reuse.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke MCP host (McpToolDefinition, McpToolResults, MCP Apps metadata) and caller-scoped Dataverse reads.</role>
+  <goal>Both tools are registered on /mcp/legal-operations, pass the per-tool rule and the conformance host, have ledger rows in RouteAuthorizationGuardTests.Mcp.RecordsView.cs, return only RecordFieldSets fields the caller can read, and disappear with Mcp:Enabled=false.</goal>
+
+  <context>
+    <background>Spec FR-07, FR-08, NFR-02, NFR-05, NFR-06, NFR-07, NFR-08. reuse-scan.md row 4: reuse the caller-search path of spaarke_find_records for resolution and the caller's Dataverse client for card reads; no new resolver service beyond a tool-support class. Column names come from RecordFieldSets only (lookup columns verified at RecordTableRules.cs:219/:248: matter sprk_mattertype → sprk_mattertype_ref, sprk_practicearea → sprk_practicearea_ref on matter and project, project sprk_projecttype_ref; Assigned To sprk_assignedtointernal → contact); never hard-code a column in the tool. The record-card widget (src/client/widgets/spaarke-record-card) and its csproj EmbeddedResource pair, the McpEndpoints.WarnIfWidgetMissing line and the CI entries are task 013's; this task creates only the resource class and registers it in McpModule's resource collection, so resources/read answers "not part of the build" until 013 lands (the email widget's documented behaviour).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/ShowRecordTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/GetRecordCardTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordCardWidgetResource.cs (Uri "ui://spaarke/record-card.html")</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordToolSupport.cs (shared resolver id | number | title → exactly one caller-readable record, or ≤ 5 candidates; reason codes; card data builder)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs (add RecordCardWidgetResource.Instance to the resource collection beside EmailComposeWidgetResource.Instance, :89)</file>
+      <file role="new">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsView.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs (add ("RecordsView", McpToolsRecordsView) to the area list, :79-89)</file>
+      <file role="new">tests/integration/contract/Api/Mcp/Records/ShowRecordToolsContractTests.cs</file>
+      <file role="new">tests/integration/auth/Mcp/Records/ShowRecordToolsMustNotLeakTests.cs (other tenant, unreadable record, secured field, sentinel)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Search/FindRecordsTool.cs (caller search via RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync, :198)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/RecordRouteAccessAuthorizationFilter.cs (DecideRouteRecordAsync :408 — Read on a record by id as the caller)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/ComposeEmailTool.cs (_meta.ui.resourceUri, :136-139) and SendEmailTool.cs (app-only Meta, :240)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/EmailComposeWidgetResource.cs (resource class shape, Uri :48, IsEmbedded)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/IDataverseUserClient.cs (GetWithFormattedValuesAsync :84)</file>
+      <file role="canonical-reference">tests/integration/auth/Mcp/Search/SearchToolsMustNotLeakTests.cs (must-not-leak and sentinel shape)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.Email.cs (ledger partial shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">RecordFieldSets: per record type the fields, labels, logical names, lookup targets (the card's only columns)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-028">Both tools in this task run as the caller through IHttpContextAccessor; a missing caller returns isError UserContextRequired; no app-only read fallback for the record or its columns (A10).</constraint>
+    <constraint source="project">Resolution in RecordToolSupport reuses the existing caller paths (RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync for number/title, the caller's IDataverseUserClient or DecideRouteRecordAsync for an id); it copies no authorization check. No match or more than one is isError with at most 5 candidates (number and title only) and no card.</constraint>
+    <constraint source="project">Both tools: [McpArea(McpEndpoints.LegalOperationsArea)], [Authorize], ReadOnly true, Destructive false, Idempotent true, a Title, and a "Use for / Not for" description of ≤ 1,024 characters. spaarke_show_record's description sends "summarise matter X" to spaarke_get_matter_summary and "find matter X" to spaarke_find_records. spaarke_get_record_card carries the app-only Meta (visibility ["app"], as SendEmailTool.cs:240).</constraint>
+    <constraint source="ADR-015">spaarke_show_record's model-visible text is number, title, type and practice area only; Description and Assigned To go only to the widget through spaarke_get_record_card. Logs (NFR-05): tool name, outcome or reason code, latency, counts, correlation id, opaque oid/tid only — never field values, names or query text.</constraint>
+    <constraint source="project">spaarke_get_record_card returns only RecordFieldSets fields (010), the row version and the consoleLink; a field the caller cannot read (field-level security) is omitted, never returned empty (NFR-07). Every result of both tools is under 64 KiB (NFR-02).</constraint>
+    <constraint source="ADR-032">No new DI registration or kill-switch code: the tools are discovered by McpModule's attribute scan, so Mcp:Enabled=false (NullMcpToolCatalog) removes both; the resource is added to McpModule's existing collection only.</constraint>
+    <constraint source="project">The ledger rows land in the new partial RouteAuthorizationGuardTests.Mcp.RecordsView.cs in the same diff as the tools. r3 splits the spec's single ledger file into four partials (RecordsView 012, RecordsLookup 025, RecordsCreate 024/026, RecordsUpdate 042/043) so parallel tasks never edit one list; record this in the task notes.</constraint>
+    <constraint source="project">This task does not edit McpEndpoints.cs (task 020 owns it in the same wave; the WarnIfWidgetMissing line is 013's) and does not touch Sprk.Bff.Api.csproj or the widget folder (013).</constraint>
+    <constraint source="project">mcp-r2 owns Api/Mcp/**, the MCP ledger and src/client/widgets/shared/mcp/ until its 090 wrap-up: before editing, message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) naming the files, and record its answer in notes/decisions.md.</constraint>
+    <constraint source="project">uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link); record the outcome in the task notes.</constraint>
+    <constraint source="ADR-044">Record ids are bare lowercase GUIDs in tool arguments, results and the consoleLink.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path (tests/integration/{auth,contract,regression,data-mutation}/** or tests/unit/domain/**); mocks only at module boundaries; no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before starting, merge origin/master into the branch (merge, never rebase). Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Model-visible tool that opens a widget" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/ComposeEmailTool.cs">resourceUri + visibility ["model","app"]; slim model text</pattern>
+      <pattern name="MCP isError with reason code" location="src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolResults.cs">CAPABILITY-INDEX row 40: McpToolResults.FromError(McpToolError, correlationId)</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; message mcp-r2 with the file list and record its answer; confirm 010's RecordFieldSets API (fields, logical names, lookup targets).</step>
+    <step order="2">Read FindRecordsTool and RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync; decide how number and title resolve (exact match first, then candidates) and how an id is read as the caller; write RecordToolSupport (resolver, reason codes record.not_found / record.ambiguous, card-data builder over RecordFieldSets with formatted values and @odata.etag as row version).</step>
+    <step order="3">Write ShowRecordTool (model-visible, opens RecordCardWidgetResource.Uri in summary mode, structuredContent {recordType, recordId}) and GetRecordCardTool (app-only); write RecordCardWidgetResource by copying EmailComposeWidgetResource (LogicalName Sprk.Bff.Api.Widgets.record-card.html, empty _meta.ui.csp) and add it to McpModule's resource collection.</step>
+    <step order="4">Add the RecordsView ledger partial and its line in RouteAuthorizationGuardTests.Mcp.cs; write the contract and must-not-leak tests; run the conformance host (tests/integration/Mcp.Conformance.Host/run-conformance.sh).</step>
+    <step order="5">dotnet build src/server/api/Sprk.Bff.Api/; run the MCP contract/auth suites and ArchTests; measure the publish-size delta against a fresh master build and run the CVE check; send uac-r2 the PR link.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no existing caller-read path can resolve a matter or project by number or title without copying an authorization check, STOP and escalate (root CLAUDE.md §6) with the §11 answers for a new resolver service rather than writing one.</trigger>
+    <trigger>If mcp-r2 refuses or has not answered the file-ownership message, STOP; do not edit Api/Mcp/** or the ledger.</trigger>
+    <trigger>If reading field-level security for the card needs an app-only metadata read, STOP and escalate (ADR-028 A10 is security-sensitive).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 44 (FindRecordsTool / SearchToolSupport, caller record search) and row 40 (McpToolResults); reuse-scan.md row 4 (verdict: reuse the caller-search path; no new resolver service) and row 9 (card widget, Copilot only); EmailComposeWidgetResource.cs:48 for the resource shape.</existing>
+    <extension>No: spaarke_find_records returns ranked search rows, not one resolved record's field-set values with a row version for a card; the resolver reuses its caller path instead of extending its result contract. The resource class is one more instance of the existing per-widget shape (r2 #3227 tracks a shared factory).</extension>
+    <cost-of-doing-nothing>"Show matter X" has no tool, so Copilot cannot open the summary card (FR-07, success criterion 4), and the card widget (013) and update tool (042) have no data source or resolver.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test on tests/integration and tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">bash tests/integration/Mcp.Conformance.Host/run-conformance.sh; bash scripts/quality/check-changed-cs-format.sh origin/master</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/ShowRecordTool.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/GetRecordCardTool.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordCardWidgetResource.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordToolSupport.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsView.cs</output>
+    <output type="test">tests/integration/contract/Api/Mcp/Records/ShowRecordToolsContractTests.cs</output>
+    <output type="test">tests/integration/auth/Mcp/Records/ShowRecordToolsMustNotLeakTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a readable matter, spaarke_show_record called with its id, its number or its exact title resolves the same record, returns text with number, title, type and practice area only, and its descriptor carries _meta.ui.resourceUri ui://spaarke/record-card.html; the same holds for a project.</criterion>
+    <criterion testable="true">No match returns isError with no card; more than one match returns isError listing at most 5 candidates (number and title) and no card.</criterion>
+    <criterion testable="true">spaarke_get_record_card returns exactly the RecordFieldSets fields for the record type, the row version and a consoleLink with a bare lowercase id; it is listed with visibility ["app"] only (absent from the model's tools/list view per the host contract test).</criterion>
+    <criterion testable="true">Negative: a record the caller cannot read (other business unit or other tenant) is the same not-found as a missing record, for both tools, and its title never appears in the result.</criterion>
+    <criterion testable="true">Negative: a field-set column the caller cannot read under field-level security is absent from the card result, not present with an empty value.</criterion>
+    <criterion testable="true">Negative: no caller context returns isError UserContextRequired for both tools.</criterion>
+    <criterion testable="true">With Mcp:Enabled=false neither tool is listed and the route answers 503 (existing McpEnabledFilter behaviour, asserted for these tool names).</criterion>
+    <criterion testable="true">A sentinel value placed in the record's Description and Assigned To appears in neither spaarke_show_record's model text nor any log line of either tool (NFR-05).</criterion>
+    <criterion testable="true">Both results are under 64 KiB with a maximum-length Description; the conformance host is green; ArchTests (ledger + per-tool rule) pass; publish-size delta and CVE check recorded in the PR.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-07, FR-08. One full adversarial-verifier pass plus a second for the tenant-isolation tag (root CLAUDE.md §8.5). Ledger split into four partials (brief): record it in notes. The resource class serves an error on resources/read until 013 embeds the bundle; 013 also adds the WarnIfWidgetMissing line in McpEndpoints.cs. The resolver's API is reused by 042 — keep it internal and documented.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

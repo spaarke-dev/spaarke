@@ -37,9 +37,9 @@ public class IndexingWorkerHostedService : BackgroundService
     private readonly ServiceBusClient _serviceBusClient;
     private readonly IJobStatusService _jobStatusService;
     private readonly IProcessingJobService _jobService;
-    // IFileIndexingService and ISearchIndexNameResolver are Scoped; this worker is a Singleton BackgroundService, so both
-    // are resolved per message from _scopeFactory (task 041 review round 2 N1, as UploadFinalizationWorker does) rather
-    // than captured on the ctor. IDocumentDataverseService is a Singleton and stays injected.
+    // IFileIndexingService is Scoped and this worker is a Singleton BackgroundService, so it is resolved per message from
+    // _scopeFactory (task 041 review round 2 N1, as UploadFinalizationWorker does) rather than captured on the ctor.
+    // ISearchIndexNameResolver (a Singleton) is resolved beside it. IDocumentDataverseService is a Singleton and stays injected.
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IDocumentDataverseService _documentService;
     private readonly ServiceBusOptions _serviceBusOptions;

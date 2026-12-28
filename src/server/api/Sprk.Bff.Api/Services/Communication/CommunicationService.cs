@@ -55,6 +55,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// compiling (they keep the bare grant); production DI always supplies it.
     /// </summary>
     private readonly Access.DirectMessageOwnerStep? _directMessageOwnerStep;
+
+    /// <summary>#4211: the Direct message owner team lookup the pair-send recheck asks whether a message its sender cannot read is
+    /// owned by that team (then the share job repairs it). Without it no message is taken as Direct-owned.</summary>
+    private readonly Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? _directMessageOwnerTeam;
     // Task 054: the strict POA share read the respond path's Direct participant stamp decides from; null stamps nothing.
     private readonly Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? _recordShares;
     // Task 054a piece 2b: the internal-user email read (the A9 licensed-user read) the outbound Direct pair routing maps its one
@@ -82,10 +86,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// reply's parent thread (email ancestry) or create a fresh thread (NFR-02, non-fatal).
     /// </param>
     /// <param name="scopeFactory">
-    /// Scope factory used to reach the Scoped <see cref="IIdempotencyService"/> from this Singleton service
-    /// (the codebase's canonical Singleton→Scoped bridge). Used on the outbound MESSAGE path (task 051 / FR-04)
-    /// to mark our own ACS message id processed so the Event Grid echo of our outbound message is a no-op inbound
-    /// (echo-dedup). Optional so existing unit constructions keep compiling; production DI always supplies it.
+    /// Scope factory used to reach Scoped services (<see cref="IIdempotencyService"/>, SPE access) from this Singleton service
+    /// (the codebase's canonical Singleton→Scoped bridge). (The ACS echo-dedup mark it once served on the Message path was removed, r4 task 023.)
+    /// Optional so existing unit constructions keep compiling; production DI always supplies it.
     /// </param>
     /// <param name="directThreadAccess">
     /// Direct 1:1 thread access mechanics (task 043 / FR-09) — invoked best-effort right after an outbound
@@ -107,8 +110,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// unified-access-control-r2 task 146 (C10 part 2): who owns a communication this service records and the
     /// documents / attachment rows it creates under one. A FILED communication is owned by its parents' team (the
-    /// named Secure team when any is secure); an UNFILED one keeps its creator (escalation E1 —
-    /// <see cref="Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator"/>), and its content rows follow it.
+    /// named Secure team when any is secure); an UNFILED Message is owned by the Direct message owner team
+    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.DirectMessageTeam"/>), any other unfiled one keeps its
+    /// creator (escalation E1 — <see cref="Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator"/>), and its content
+    /// rows follow it.
     /// </summary>
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
 
@@ -135,8 +140,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? contactIdentities = null,
         Access.DirectMessageOwnerStep? directMessageOwnerStep = null,
-        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
+        Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? directMessageOwnerTeam = null)
     {
+        _directMessageOwnerTeam = directMessageOwnerTeam;
         _recordShares = recordShares;
         _contactIdentities = contactIdentities;
         _directMessageOwnerStep = directMessageOwnerStep;
@@ -366,7 +373,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // ISS-010 part E (Q3): one .eml archive of a communication at a time (the CommunicationPostSend job and this on-demand route).
         // A held lock is a 409 archive_in_progress (the job retries it); the lock fails open (#984), and the re-check before the
         // create below is the backstop. Once held, ask again: another archive may have finished between the check above and the lock.
-        await using var archiveLock = await AcquireArchiveLockAsync(communicationId, archiveLockOwner, ct);
+        await using var archiveLock = await AcquireArchiveLockAsync(_scopeFactory, _logger, communicationId, archiveLockOwner, ct);
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
         {
             if (archiveSentAttachments == true)
@@ -455,10 +462,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (InvalidOperationException ex)
         {
+            // #3903: the exception text names configuration; it goes to the log only.
+            _logger.LogError(ex, "Archival not configured | CommunicationId: {CommunicationId}", communicationId);
             throw new SdapProblemException(
                 code: "ARCHIVE_NOT_CONFIGURED",
                 title: "Archival not configured",
-                detail: ex.Message,
+                detail: $"The email could not be archived because archival is not configured. Reference: communication {communicationId}.",
                 statusCode: 500);
         }
 
@@ -555,7 +564,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             To = to,
             Cc = cc,
             Subject = record.GetAttributeValue<string>("sprk_subject"),
-            BodyText = isHtml ? null : body,
+            // #4448: the readers of the text (approvals, enrichment, association rungs) read BodyText only; same conversion as capture.
+            BodyText = isHtml ? GraphMessageNormalizer.HtmlToPlainText(body) : body,
             BodyHtml = isHtml ? body : null,
             InternetMessageId = record.GetAttributeValue<string>("sprk_internetmessageid"),
             InReplyTo = record.GetAttributeValue<string>("sprk_inreplyto"),
@@ -736,7 +746,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     // Fix round 1 (K3): never a second document on a file another document already names.
                     Guid? repairDocumentId;
-                    (refusal, repairDocumentId) = await ItemAlreadyBoundAsync(communicationId, itemId, linkedDocuments, ct);
+                    (refusal, repairDocumentId) = await ItemAlreadyBoundAsync(
+                        _genericEntityService, _logger, communicationId, itemId, linkedDocuments, ct);
                     refusalCode = AttachmentItemAlreadyBoundCode;
 
                     if (repairDocumentId is Guid repairId)
@@ -838,10 +849,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// returned for the row to be linked to. The source-type condition keeps a row pointed at the <c>.eml</c> from being
     /// linked to the <c>.eml</c> document. Any other match refuses.
     /// </para>
-    /// Fail closed: a lookup fault refuses; the caller's cancellation propagates.
+    /// Fail closed: a lookup fault refuses; the caller's cancellation propagates. Static, so the mailbox capture asks the same
+    /// question before it creates the row of an item an earlier run uploaded (#2625).
     /// </summary>
-    private async Task<(string? Refusal, Guid? RepairDocumentId)> ItemAlreadyBoundAsync(
-        Guid communicationId, string itemId, IReadOnlySet<Guid> linkedDocuments, CancellationToken ct)
+    internal static async Task<(string? Refusal, Guid? RepairDocumentId)> ItemAlreadyBoundAsync(
+        IGenericEntityService entities, ILogger logger, Guid communicationId, string itemId, IReadOnlySet<Guid> linkedDocuments,
+        CancellationToken ct)
     {
         var query = new QueryExpression("sprk_document")
         {
@@ -870,7 +883,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         try
         {
-            var bound = await _genericEntityService.RetrieveMultipleAsync(query, ct);
+            var bound = await entities.RetrieveMultipleAsync(query, ct);
             if (bound.Entities.Count == 0)
             {
                 return (null, null);
@@ -901,7 +914,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogInformation(ex, "Whether a document already names attachment item {ItemId} could not be read.", itemId);
+            logger.LogInformation(ex, "Whether a document already names attachment item {ItemId} could not be read.", itemId);
             return ($"whether a document already names the item could not be read ({ex.GetType().Name})", null);
         }
     }
@@ -919,7 +932,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             To = request.To ?? Array.Empty<string>(),
             Cc = request.Cc ?? Array.Empty<string>(),
             Subject = request.Subject,
-            BodyText = request.BodyFormat == BodyFormat.PlainText ? request.Body : null,
+            BodyText = request.BodyFormat == BodyFormat.PlainText ? request.Body : GraphMessageNormalizer.HtmlToPlainText(request.Body), // #4448
             BodyHtml = request.BodyFormat == BodyFormat.PlainText ? null : request.Body,
             // NOTE: reply-thread fields (InReplyTo/References/ConversationId) are left null here — the
             // FR-06 send-path reply-thread columns are not present on this worktree branch (see ESCALATION
@@ -974,7 +987,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ChannelType = request.CommunicationType,
                     Direction = CommunicationDirection.Outgoing,
                     Message = envelope,
-                    AcsThreadId = null, // outbound ACS thread id is assigned by the inbound echo path in R1
                     // Ontology task 176 (D-216): the budget inquiry's new thread is created Private.
                     CreatePrivate = request.CreateThreadPrivate,
                     // Task 010 (FR-06): a new record thread's owner reads the send's or the job run's configuration cache.
@@ -997,7 +1009,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <see cref="Channels.ICommunicationChannelSender"/>, which transmits nothing: the message is delivered by persisting exactly ONE
     /// <c>sprk_communication</c> (type=Message, Direction=Outgoing). A failed create fails the send (503 <see cref="MessageNotSavedCode"/>);
     /// nothing was stored. Thread resolution (task 040) and enrichment are best-effort / non-fatal (NFR-02): a failure there never fails
-    /// a persisted message. No token or admin capability is returned to the caller (NFR-04/NFR-05).
+    /// a persisted message, with one exception: a message its own sender could not read. An outbound send filed under no record that
+    /// joined no thread (#4114, owner 2026-12-12), whose thread could not be stamped (#4212), or that its sender turns out not to be
+    /// able to read (#4211) fails with the same 503 <see cref="MessageNotSavedCode"/> after what it stored is undone; one whose named
+    /// thread refused it (#4318) with the 409 <see cref="ThreadRefusedMessageCode"/>. No token or admin capability is returned to the caller (NFR-04/NFR-05).
     /// </summary>
     private async Task<SendCommunicationResponse> SendMessageAsync(
         SendCommunicationRequest request,
@@ -1041,14 +1056,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             : await CheckPrivateMessageBeforeSendAsync(request, httpContext, senderParticipant.RecordId, correlationId, ct);
 
         // Task 146 r1 (verifier item 10): the message's record — its filing and OWNER — is prepared BEFORE it is sent: a
-        // refusal is a 409 and nothing is sent or created; a fault is the request's 5xx.
+        // refusal is a 409 and nothing is sent or created; a fault is the request's 5xx. A message filed under no record is owned
+        // by the Direct message owner team; it is refused here when that team is not set up or cannot be used (409) or read (503).
         var preparedRecord = await BuildMessageDataverseRecordAsync(
             request, senderEmail, senderParticipant.RecordId, correlationId, ct,
             Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User), privateReference);
-
-        // fm task 054 piece 3a: a 1:1 message is refused here, before anything is sent, when the Direct message owner team is
-        // configured but unusable (409) or unreadable (503).
-        await RefuseOneToOneSendWhenDirectTeamUnusableAsync(request, preparedRecord, senderEmail, correlationId, ct);
 
         // messaging-communication-app-r4 task 004 (#3881, FR-05): every named document is checked BEFORE anything is sent; any
         // refusal throws and nothing is sent or written. No bytes are read here.
@@ -1092,8 +1104,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 },
                 ct);
 
-            // Once the record is being written, a client disconnect must not lose it or its attachments: every step from here to
-            // the materialize step ignores the request's cancellation (as the email send's afterSendCt does).
+            // Once the record is being written, a client disconnect must not lose it, its attachments or any later step: everything
+            // from here on ignores the request's cancellation (as the email send's afterSendCt does). The thread step included
+            // (#4114 review): a send that joins no thread is undone, so a disconnect there would delete a message the user sent. The
+            // steps after it too (task 090): each is best-effort and no job repeats it, so a disconnect would leave a stored message
+            // its recipient cannot read or is never told about.
             var afterSendCt = CancellationToken.None;
 
             // Persist (ADR-045 rule 3, ADR-046 A1 rule 1): exactly ONE sprk_communication. The record IS the delivery, so a failed
@@ -1110,32 +1125,95 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     dvEx,
                     "Message record creation failed; the message was not sent | CorrelationId: {CorrelationId}",
                     correlationId);
-                throw new SdapProblemException(
-                    code: MessageNotSavedCode,
-                    title: "Message Not Sent",
-                    detail: "The message could not be saved, so it was not sent. Try again.",
-                    statusCode: 503,
-                    extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
+                throw MessageNotSavedProblem(correlationId);
             }
 
             // messaging-communication-app-r4 task 004 (#3881, FR-06/FR-07): the attachment rows, written only by
             // MessageAttachmentMaterializer, after the message row exists and BEFORE the thread join and OwnDirectAfterContentAsync,
-            // so a Direct message's attachment rows are granted and owned with it (NFR-01). Never fails the sent message: every
-            // file that is not attached is reported in the response.
-            var attachmentsAttached = 0;
+            // so a Direct message's attachment rows are granted and owned with it (NFR-01). A file that is not attached never fails
+            // the send: it is reported in the response. What each stored file created is kept for the #4114 undo below.
+            IReadOnlyList<MessageAttachmentReference> storedAttachments = Array.Empty<MessageAttachmentReference>();
             IReadOnlyList<AttachmentNotAttached> attachmentsNotAttached = Array.Empty<AttachmentNotAttached>();
             if (attachmentSources.Count > 0)
             {
-                (attachmentsAttached, attachmentsNotAttached) = await MaterializeMessageAttachmentsAsync(
+                (storedAttachments, attachmentsNotAttached) = await MaterializeMessageAttachmentsAsync(
                     communicationId, attachmentSources,
-                    Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User), correlationId, afterSendCt);
+                    Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User), correlationId, afterSendCt,
+                    request.ThreadId); // #3880 F1: the row names no thread yet; the Direct check reads the send's
             }
 
-            // Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02). r4 task 022 (ADR-046 A1 rule 5): the named
-            // ThreadId; else, for a send filed under no record, its pair's Direct thread (task 054a piece 2b) or a new Direct
-            // thread; else the record's default thread.
+            // Thread resolution (task 040 / FR-06). r4 task 022 (ADR-046 A1 rule 5): the named ThreadId; else, for a send filed
+            // under no record, its pair's Direct thread (task 054a piece 2b) or a new Direct thread; else the record's default
+            // thread. Non-fatal (NFR-02) for a send filed under a record: the record's team can read it. #4114 (owner, 2026-12-12):
+            // a send filed under no record that is filed into no thread has no grant, so nobody could read it, not even its sender.
+            // That send FAILS: what it stored is undone and the sender gets the 503 (#4318: the 409 when the thread refused it), before any enrichment, participant index, owner
+            // step or notification. #4212: the same holds when the thread it names, or its pair's thread, could not be stamped.
             var sent = await ResolveSentMessageThreadAsync(
-                communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, ct);
+                communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, afterSendCt);
+            if (sent.NotFiled)
+            {
+                throw await UndoUnreadableMessageAsync(
+                    communicationId, storedAttachments, correlationId, "was filed under no record and joined no thread",
+                    threadRefused: sent.ThreadRefused);
+            }
+
+            // #4211: a message still filed under no record after its join is read only through the join's grant (which logs and
+            // swallows its faults), or by nobody when the join grants nobody. A sender-only send's new thread is never a pair; a reply
+            // may be. Each asks Dataverse whether its sender can read the message. When not, a reply that is a strict pair (two
+            // distinct participants stamped) is checked again after the Direct owner step's second grant below; anything else, a
+            // message with no pair whose readers the join could not read included, fails now, before the participant index, the
+            // enrichment and any notification. Only a sender-only send's NEW thread is removed with it. A reply its join filed under
+            // a record is not checked. A send routed to its pair's thread is always checked after the owner step.
+            var recheckAfterOwnerStep = sent.PairRouted;
+            if (sent.ThreadId is { } joinedThreadId && (sent.SenderOnly || sent.JoinedUnanchored)
+                && await CheckSenderCanReadAsync(
+                    communicationId, senderParticipant.RecordId, correlationId, ReadersAreKnown(sent, preparedRecord)) is var senderRead
+                && senderRead != SenderReadCheck.CanRead)
+            {
+                // The thread was joined but gives its messages no reader (an untyped or a master thread, or one anchored to something that
+                // owns nothing): no later step grants anybody, so sending again gets the same answer (#4318's 409).
+                var threadHasNoReaders = senderRead == SenderReadCheck.ReadersUnknown && !sent.SenderOnly && sent.Join is null;
+                if (!sent.SenderOnly && !threadHasNoReaders && await IsStrictDirectPairAsync(communicationId, correlationId))
+                {
+                    recheckAfterOwnerStep = true;
+                }
+                else
+                {
+                    throw await UndoUnreadableMessageAsync(
+                        communicationId, storedAttachments, correlationId,
+                        senderRead switch
+                        {
+                            _ when threadHasNoReaders => "joined a thread that gives its messages no reader",
+                            SenderReadCheck.ReadersUnknown => "joined a thread but the people who read it could not be read",
+                            SenderReadCheck.Unknown => "joined a thread but whether its sender can read it could not be checked",
+                            _ => "joined a thread but its sender cannot read it",
+                        },
+                        emptyThreadId: sent.SenderOnly ? joinedThreadId : null, threadRefused: threadHasNoReaders,
+                        // #4654: a Message that names a record is refused (403) when its sender may not read it.
+                        senderRefused: senderRead == SenderReadCheck.CannotRead && !IsUnfiledMessageSend(request, preparedRecord));
+                }
+            }
+            else if (!sent.JoinedUnanchored
+                && await FiledReadCheckAsync(request, preparedRecord, sent, senderParticipant.RecordId, correlationId) is var check
+                && check != FiledReadNeed.None)
+            {
+                // #4654: a Message in a record's thread is also filed under that record's core record, which its sender need not hold.
+                // They must be able to read what they send, so Dataverse is asked about the message itself, now that its join has
+                // shared it and before anything is indexed, queued or announced.
+                var filedRead = await CheckSenderCanReadAsync(communicationId, senderParticipant.RecordId, correlationId);
+                if (filedRead != SenderReadCheck.CanRead)
+                {
+                    // "No" is the sender's answer only when the Message joined its thread and each right on its records was answered;
+                    // otherwise the share that would let them read it may still be missing, and a retry can succeed.
+                    var refused = filedRead == SenderReadCheck.CannotRead && check == FiledReadNeed.Ask && sent.ThreadId is not null;
+                    throw await UndoUnreadableMessageAsync(
+                        communicationId, storedAttachments, correlationId,
+                        refused
+                            ? "is filed where its sender cannot read it"
+                            : "is filed where it could not be checked whether its sender can read it",
+                        senderRefused: refused);
+                }
+            }
             var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
 
             // Review F1: lower the row written internal-only above, only when its thread resolved AND reads Open. Non-fatal.
@@ -1155,41 +1233,94 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
             }
 
-            // Direction-symmetric enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-02).
-            try
-            {
-                await _enrichmentService.EnrichAsync(
-                    communicationId,
-                    CommunicationDirection.Outgoing,
-                    BuildOutboundEnvelope(storedRequest, senderEmail),
-                    archivedDocumentId: null,
-                    ct);
-            }
-            catch (Exception enrichEx)
-            {
-                _logger.LogWarning(
-                    enrichEx,
-                    "Enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
-                    correlationId, communicationId);
-            }
-
             // Participant index (task 050 / FR-08 / ADR-048) — best-effort / non-fatal + idempotent. The sender
             // is already resolved to a systemuser (ResolveMessageSenderAsync), so its row carries sprk_systemuser
             // directly (no redundant lookup); recipients resolve via the shared email→contact resolver.
             await WriteParticipantIndexAsync(
                 communicationId, senderEmail, senderParticipant,
-                request.To, request.Cc, request.Bcc, ct);
+                request.To, request.Cc, request.Bcc, afterSendCt);
 
-            // fm task 054 (F1): the owner part of a Direct join, after the enrichment rows and the participant index, so they move
-            // with the message to the Direct team and its second grant covers them. The join's grant ran at the join.
-            await OwnDirectAfterContentAsync(directJoin, correlationId, ct);
+            // fm task 054 (F1): the owner part of a Direct join, after the participant index, so its rows have the message's owner
+            // and its second grant covers them. The join's grant ran at the join. #4211 (owner, 2026-12-15): it runs
+            // BEFORE enrichment, so the pair recheck below comes before anything a failed send cannot take back (the gate's
+            // Decision Record and signal jobs, and the notifications an authorized rule sends). Enrichment's rows written after a
+            // move are owned by the Direct team (the record ownership resolver's Direct rule) and granted after enrichment.
+            var grantedAfterContent = await OwnDirectAfterContentAsync(directJoin, correlationId, afterSendCt);
+            if (recheckAfterOwnerStep)
+            {
+                await FailUnlessPairSenderCanReadAsync(
+                    communicationId, senderParticipant.RecordId, storedAttachments, correlationId,
+                    emptyThreadId: sent.PairRouted ? sent.ThreadId : null);
+            }
+
+            // #4504: everything that decides whether the message was sent is done. What is left (the enrichment, its rows' grant and
+            // communication-arrived) runs in the CommunicationPostSend job when the send asked for that, and here when it did not or
+            // when the job cannot be queued.
+            var deferred = false;
+            string? inlinePostSendOwner = null;
+            if (request.DeferPostSend)
+            {
+                // A message the owner step did not grant again (the Direct team does not own it) gets its own grant once more here: it
+                // repairs a share that failed at the join, and the job adds no reader to such a message. Then its files, which go to
+                // the people who hold the message, so a reader who opens it can open them.
+                if (!grantedAfterContent)
+                    await GrantDirectContentAfterEnrichmentAsync(directJoin?.CommunicationId, directJoin?.Assignment, correlationId, afterSendCt);
+                if (storedAttachments.Count > 0)
+                    await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
+
+                var readers = directJoin?.Assignment.JoinReaders;
+                deferred = await TryEnqueuePostSendAsync(
+                    new CommunicationPostSendPayload(
+                        communicationId, RequestedByObjectId: null, Archive: false, Enrich: true, CreateThreadPrivate: false,
+                        Message: new CommunicationPostSendMessage(
+                            Announce: !sent.SenderOnly, directJoin?.Assignment.ThreadId, readers?.Users, readers?.Pair ?? false)),
+                    correlationId);
+                if (!deferred)
+                {
+                    inlinePostSendOwner = await ClaimInlinePostSendAsync(communicationId, correlationId);
+                    deferred = inlinePostSendOwner is null;
+                }
+            }
+
+            var enriched = false;
+            if (!deferred)
+            {
+                // Direction-symmetric enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-02).
+                try
+                {
+                    await _enrichmentService.EnrichAsync(
+                        communicationId,
+                        CommunicationDirection.Outgoing,
+                        BuildOutboundEnvelope(storedRequest, senderEmail),
+                        archivedDocumentId: null,
+                        afterSendCt);
+                    enriched = true;
+                }
+                catch (Exception enrichEx)
+                {
+                    _logger.LogWarning(
+                        enrichEx,
+                        "Enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
+                        correlationId, communicationId);
+                }
+
+                await GrantDirectContentAfterEnrichmentAsync(directJoin?.CommunicationId, directJoin?.Assignment, correlationId, afterSendCt);
+
+                // #4501: a Direct-joined message the Direct team does not own (one filed under a contact, account or organization) has had
+                // only its own row shared; its readers need its files too. Its owner is settled by now.
+                if (storedAttachments.Count > 0)
+                    await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
+            }
 
             // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
             // AFTER thread resolution + participant index so the fan-out junction + thread lookup are populated
             // (the same spine-owned producer + emit point the inbound + email send paths use — channel-identical).
             // r4 task 022 (owner, 2026-12-11): a message only its sender can read notifies nobody.
-            if (_arrivedProducer is not null && !sent.SenderOnly)
-                await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, ct);
+            if (_arrivedProducer is not null && !sent.SenderOnly && !deferred)
+                await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, afterSendCt);
+
+            if (inlinePostSendOwner is not null)
+                await CompleteInlinePostSendAsync(communicationId, inlinePostSendOwner, correlationId, archived: true, enriched: enriched);
 
             // The response carries only the tracking record id + status (NFR-04/NFR-05).
             return new SendCommunicationResponse
@@ -1200,7 +1331,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 SentAt = DateTimeOffset.UtcNow,
                 From = senderEmail,
                 CorrelationId = correlationId,
-                AttachmentCount = attachmentsAttached,
+                AttachmentCount = storedAttachments.Count,
                 AttachmentsNotAttached = attachmentsNotAttached.Count > 0 ? attachmentsNotAttached : null,
                 RecipientsNotReached = sent.RecipientsNotReached is { Count: > 0 } notReached ? notReached : null,
             };
@@ -1226,8 +1357,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// Resolves the outbound message's sending participant from the authenticated user's claims: the Entra
-    /// <c>oid</c> → Dataverse <c>systemuserid</c> (the durable key <see cref="Acs.IAcsIdentityService"/> maps to
-    /// an ACS <c>communicationUserId</c>). Returns the participant plus the user's email + display name for the
+    /// <c>oid</c> → Dataverse <c>systemuserid</c> (the durable key the participant index and the sender stamp use).
+    /// Returns the participant plus the user's email + display name for the
     /// persisted record + sender display. Throws RFC 7807 <see cref="SdapProblemException"/> (400) when the
     /// claims or the systemuser mapping cannot be resolved — a message cannot be sent without a sending identity.
     /// </summary>
@@ -1277,7 +1408,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "SENDER_NOT_RESOLVED",
                 title: "Sender Not Resolved",
-                detail: "The sending user has no Dataverse systemuser record; cannot act as an ACS participant.",
+                detail: "The sending user has no Dataverse systemuser record; cannot act as a message participant.",
                 statusCode: 400,
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
@@ -1293,7 +1424,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// Builds — BEFORE the send — the one <c>sprk_communication</c> (type=Message, Direction=Outgoing) the outbound
     /// message persists as, with its filing and owner decided (task 146 r1). The caller creates it (r4 task 022: no ACS id is
-    /// written). Mirrors <see cref="Channels.MessagingIngestor"/>'s persist shape for the inbound direction so both directions
+    /// written). The same persist shape the inbound email writers use, so both directions
     /// land one comparable record.
     /// <para>Task 065 (external-access r3, owner 2026-10-13): <c>sprk_sentby</c> is the resolved sending systemuser, and
     /// <c>sprk_isinternalonly</c> is written explicitly — the request's value, else <c>false</c>, except a message into
@@ -1343,8 +1474,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             communication["sprk_inreplyto"] = request.InReplyToMessageId;
 
         // Reply regarding inheritance (task 124) + primary association (ADR-024 — same mechanism as email), then the
-        // owner over every parent now on the row (task 146): its parents' team; an unfiled message keeps its creator
-        // (E1/E2). A refusal is a 409 BEFORE the send.
+        // owner over every parent now on the row (task 146): its parents' team; an unfiled message's is the Direct message
+        // owner team. A refusal is a 409 (503 when that team could not be read) BEFORE the send.
         var owner = await ResolveOutboundOwnerAsync(communication, request, correlationId, ct, requestedBy);
         owner.ApplyTo(communication);
 
@@ -1652,9 +1783,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// messaging-communication-app-r4 task 022 (owner, 2026-12-10): the problem code (503) of a Message whose record could not be
-    /// created. A native Message is delivered by its record, so nothing was sent; the caller may retry.
+    /// created. A native Message is delivered by its record, so nothing was sent; the caller may retry. #4114 (owner, 2026-12-12):
+    /// also an outbound Direct Message that joined no thread, so nobody could read it; what it stored is undone first.
     /// </summary>
     public const string MessageNotSavedCode = "sdap.communication.message_not_saved";
+
+    /// <summary>
+    /// #4318: the problem code (409) of a Message, filed under no record, whose thread REFUSED it (<see cref="IsThreadRefusal"/>), or gives
+    /// its messages no reader: a retry gets the same answer, so it does not say "Try again". What the send stored is undone first, as for
+    /// <see cref="MessageNotSavedCode"/>. One sentence for every refusal; the reason is logged, never returned.
+    /// </summary>
+    public const string ThreadRefusedMessageCode = "sdap.communication.thread_refused_message";
 
     /// <summary>
     /// Issue #2033: the gate a send-as-user email passes BEFORE anything is sent or written. The caller sends as themselves,
@@ -1852,6 +1991,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     private static readonly EventId PairFilingRefusedEvent = new(5412, PairFilingRefusedEventCode);
 
+    /// <summary>
+    /// Error (#4114): an outbound Direct send not routed to its pair joined no thread, so nobody could read it; the send failed with
+    /// the 503 <see cref="MessageNotSavedCode"/> and what it stored was removed. A run of these means the sender's Direct thread
+    /// cannot be created, so every such send fails.
+    /// </summary>
+    internal const string UnreadableMessageFailedEventCode = "direct_message.unreadable_send_failed";
+
+    private static readonly EventId UnreadableMessageFailedEvent = new(5430, UnreadableMessageFailedEventCode);
+
     /// <summary>The reason codes of <see cref="PairRoutingSkippedEventCode"/>. Never an address.</summary>
     internal static class PairRoutingSkipReason
     {
@@ -1917,28 +2065,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// fm task 054 piece 3a: <c>true</c> for a Message send whose prepared row is filed under no record (no typed regarding lookup).
-    /// Only such a send can become a Direct message, so only it can be checked against the Direct message owner team.
     /// </summary>
     internal static bool IsUnfiledMessageSend(SendCommunicationRequest request, DataverseEntity preparedRecord) =>
         request.CommunicationType == CommunicationType.Message
         && !Access.DirectMessageRecipient.CarriesATypedRegarding(preparedRecord);
-
-    /// <summary>
-    /// fm task 054 piece 3a: <c>true</c> for a <b>1:1 message send by its addressees</b>, the rule for a send that names no
-    /// <see cref="SendCommunicationRequest.ThreadId"/>: an unfiled Message send (<see cref="IsUnfiledMessageSend"/>) whose
-    /// To ∪ Cc ∪ Bcc (<see cref="DistinctRecipientAddresses"/>), without the sender's own address, names exactly one other person.
-    /// A send into a thread is decided by the thread's shape instead (<see cref="Access.DirectMessageOwnerStep.CheckBeforeSendAsync(Guid?, CancellationToken)"/>).
-    /// </summary>
-    /// <remarks>Known limit: a recipient address that resolves to a contact or an external person still counts here; that
-    /// resolution runs only after the send (<see cref="ResolveDirectRecipientAsync"/>), so it is not available before it.</remarks>
-    internal static bool IsOneToOneMessageSend(SendCommunicationRequest request, DataverseEntity preparedRecord, string? senderEmail)
-    {
-        if (request.ThreadId.HasValue || !IsUnfiledMessageSend(request, preparedRecord))
-            return false;
-
-        var sender = string.IsNullOrWhiteSpace(senderEmail) ? null : CommunicationParticipantIndexer.NormalizeAddress(senderEmail);
-        return DistinctRecipientAddresses(request).Count(a => !string.Equals(a, sender, StringComparison.Ordinal)) == 1;
-    }
 
     /// <summary>To ∪ Cc ∪ Bcc, each normalized as the participant index does, empty entries dropped and duplicates counted once.</summary>
     internal static List<string> DistinctRecipientAddresses(SendCommunicationRequest request) =>
@@ -1951,42 +2081,26 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             .ToList();
 
     /// <summary>
-    /// fm task 054 piece 3a: refuses a 1:1 message send before anything is sent when the Direct message owner team is configured
-    /// but cannot be used (409) or cannot be read (503). No Direct setting at all, or a resolved team, sends. A send into a thread
-    /// (a reply) is 1:1 when the thread is a strict Direct pair, whoever it names in To/Cc/Bcc; a send with no thread is 1:1 by its
-    /// addressees (<see cref="IsOneToOneMessageSend"/>). A thread shape that cannot be read is a 503.
+    /// The refusal of a Message filed under no record whose owner did not resolve (<see cref="ResolveOutboundOwnerAsync"/>): the
+    /// Direct message owner team is not set up or cannot be used (409), or could not be read (503). The code is the lookup's own
+    /// when the owner step names one (<see cref="Access.DirectMessageOwnerStep.CheckBeforeSendAsync"/>), else the resolver's
+    /// <paramref name="refusalCode"/>. Nothing has been sent or written.
     /// </summary>
-    private async Task RefuseOneToOneSendWhenDirectTeamUnusableAsync(
-        SendCommunicationRequest request, DataverseEntity preparedRecord, string senderEmail, string correlationId, CancellationToken ct)
+    private async Task<SdapProblemException> DirectMessagesUnavailableProblemAsync(
+        string refusalCode, string correlationId, CancellationToken ct)
     {
-        if (_directMessageOwnerStep is null)
-            return;
-
-        Access.DirectOwnerSendCheck check;
-        if (request.ThreadId is { } threadId)
-        {
-            if (!IsUnfiledMessageSend(request, preparedRecord))
-                return;
-            check = await _directMessageOwnerStep.CheckBeforeSendAsync(threadId, ct);
-        }
-        else
-        {
-            if (!IsOneToOneMessageSend(request, preparedRecord, senderEmail))
-                return;
-            check = await _directMessageOwnerStep.CheckBeforeSendAsync(ct);
-        }
-
-        if (check.CanSend)
-            return;
-
-        var code = check.RefusalCode ?? Access.DirectOwnerSendCheck.DirectOwnerSendUnavailableCode;
-        throw new SdapProblemException(
+        var check = _directMessageOwnerStep is null ? null : await _directMessageOwnerStep.CheckBeforeSendAsync(ct);
+        var transient = check is { CanSend: false }
+            ? check.IsTransient
+            : refusalCode == Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnavailable;
+        var code = check?.RefusalCode ?? refusalCode;
+        return new SdapProblemException(
             code: code,
-            title: check.IsTransient ? "Direct messages are temporarily unavailable" : "Direct messages are not set up",
-            detail: check.IsTransient
+            title: transient ? "Direct messages are temporarily unavailable" : "Direct messages are not set up",
+            detail: transient
                 ? "The message was not sent: direct messaging could not be checked right now. Try again in a moment."
                 : "The message was not sent: direct messaging is not fully set up in this environment. Contact your administrator.",
-            statusCode: check.IsTransient ? 503 : 409,
+            statusCode: transient ? 503 : 409,
             extensions: new Dictionary<string, object>
             {
                 ["correlationId"] = correlationId,
@@ -2012,28 +2126,84 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         else if (_directMessageOwnerStep is not null)
             await _directMessageOwnerStep.GrantThenOwnDirectAsync(communicationId, assignment, ct);
         else if (_directThreadAccess is not null)
-            await _directThreadAccess.GrantMessageAccessAsync(communicationId, assignment, ct);
+            await _directThreadAccess.GrantMessageAccessAsync(communicationId, assignment.AtJoin(), ct);
     }
 
     /// <summary>
     /// fm task 054 (F1): the owner part of the step for a Message send's Direct join (<see cref="Access.DirectMessageOwnerStep.OwnDirectAfterContentAsync"/>),
-    /// once the send has written its enrichment rows and its participant index, so they move with the message and its second
-    /// grant covers them. Best-effort, non-fatal (NFR-02): the message is already sent and persisted.
+    /// once the send has written its attachment rows and its participant index, so they move with the message and its second grant
+    /// covers them. It runs BEFORE enrichment (#4211), whose rows <see cref="GrantDirectContentAfterEnrichmentAsync"/> grants.
+    /// Best-effort, non-fatal (NFR-02): the message is already sent and persisted. <c>true</c> when that second grant ran.
     /// </summary>
-    private async Task OwnDirectAfterContentAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
+    private async Task<bool> OwnDirectAfterContentAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
     {
         if (join is null || _directMessageOwnerStep is null)
-            return;
+            return false;
 
         try
         {
-            await _directMessageOwnerStep.OwnDirectAfterContentAsync(join, ct);
+            return await _directMessageOwnerStep.OwnDirectAfterContentAsync(join, ct);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(
                 ex,
                 "Direct owner step failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
+                correlationId, join.CommunicationId);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// #4211 (owner, 2026-12-15): a Message send's owner step now runs before enrichment, so the rows enrichment writes (a review
+    /// log) did not exist when the step's second grant ran. The join's grant runs once more after enrichment so its participants
+    /// read them, as they did when the step ran last. Best-effort, non-fatal (NFR-02); the share job repairs a grant that fails.
+    /// </summary>
+    private async Task GrantDirectContentAfterEnrichmentAsync(
+        Guid? communicationId, ThreadAssignment? assignment, string correlationId, CancellationToken ct)
+    {
+        if (communicationId is not { } message || assignment is null || _directThreadAccess is null)
+            return;
+
+        try
+        {
+            await _directThreadAccess.GrantMessageAccessAsync(message, assignment, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Direct grant after enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
+                correlationId, message);
+        }
+    }
+
+    /// <summary>#4504: <see cref="GrantDirectContentAfterEnrichmentAsync"/> for the post-send job, on the join the request made: its
+    /// thread and the readers it decided. It adds no reader to a message (<see cref="ThreadAssignment.ReadersSettled"/>). A message
+    /// with no Direct join has no grant here.</summary>
+    internal Task GrantSentMessageAfterEnrichmentAsync(
+        Guid communicationId, CommunicationPostSendMessage sent, string correlationId, CancellationToken ct) =>
+        GrantDirectContentAfterEnrichmentAsync(
+            communicationId,
+            sent.DirectThreadId is { } threadId ? ThreadAssignment.DirectJoined(threadId, sent.Readers, sent.Pair) : null,
+            correlationId, ct);
+
+    /// <summary>#4501: shares a Direct join's stored files with its message's readers
+    /// (<see cref="Access.IDirectThreadAccessService.GrantMessageAttachmentAccessAsync"/>). Best-effort, non-fatal (NFR-02).</summary>
+    private async Task GrantMessageAttachmentsAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
+    {
+        if (join is null || _directThreadAccess is null)
+            return;
+
+        try
+        {
+            await _directThreadAccess.GrantMessageAttachmentAccessAsync(join.CommunicationId, join.Assignment, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Sharing the message's attachments failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
                 correlationId, join.CommunicationId);
         }
     }
@@ -2047,7 +2217,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// Direct thread of exactly that pair, and otherwise refuses before any write (one Information
     /// <see cref="PairFilingRefusedEventCode"/>). Every other send, an outbound Direct send that does not resolve, and a refused
     /// join take <see cref="ResolveOutboundMessageThreadAsync"/>; for an outbound Direct send it creates a new Direct thread (r4
-    /// task 022). Never throws.
+    /// task 022). Never throws. #4114 / #4212: when a send filed under no record ends in no thread (that create faults, or the pair's
+    /// or the named thread's stamp faults), the result is <c>NotFiled</c>, and <see cref="SendMessageAsync"/> fails the send (nobody
+    /// could read the message).
     /// <para>fm task 054 (F1): the join grants only. Its Direct join is returned for <see cref="OwnDirectAfterContentAsync"/>, which
     /// the send runs once its content rows are written; <c>null</c> when the message joined no Direct audience. Also returns the
     /// thread the message was filed into (<c>null</c> when none), for the internal-only floor (r4 task 022).</para>
@@ -2057,6 +2229,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string correlationId, CancellationToken ct)
     {
         var deferOwner = new List<Access.DirectOwnerJoin>(1);
+        var stampFaults = new List<Exception>(1); // #4318: why a named thread was not stamped
         var outboundDirect = IsOutboundDirectSend(request, preparedRecord);
         string? notRoutedReason = null;
         if (outboundDirect)
@@ -2067,10 +2240,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 try
                 {
-                    await AssignExplicitThreadAsync(
+                    // #4212: a stamp fault that is not a refusal files and grants nothing (null), so nobody could read the message.
+                    var paired = await AssignExplicitThreadAsync(
                         communicationId, pair.ThreadId, correlationId, ct, filing: "outbound Direct pair thread",
                         expected: new Access.ExpectedDirectPair(senderSystemUserId, pair.Recipient), deferOwner: deferOwner);
-                    return new SentMessageThread(deferOwner.LastOrDefault(), pair.ThreadId, RecipientsNotReached: null, SenderOnly: false);
+                    return paired is null
+                        ? new SentMessageThread(null, null, RecipientsNotReached: null, SenderOnly: false, NotFiled: true)
+                        : new SentMessageThread(deferOwner.LastOrDefault(), paired, RecipientsNotReached: null, SenderOnly: false, PairRouted: true);
                 }
                 catch (Access.DirectPairFilingRefusedException refused)
                 {
@@ -2094,21 +2270,67 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Direct thread of its own, OWNED BY THE SENDER, so the Direct grant (its owner and shares) lets the sender read what they
         // sent. It reaches nobody else: no recipient is granted, so none is notified, and the response tells the sender who was not
         // reached and why (RecipientsNotReached).
+        var joined = new List<ThreadAssignment>();
         var threadId = await ResolveOutboundMessageThreadAsync(
             communicationId, request, correlationId, ct, deferOwner: deferOwner, createWhenNoChannelKey: outboundDirect,
-            directThreadOwner: outboundDirect ? senderSystemUserId : null);
+            directThreadOwner: outboundDirect ? senderSystemUserId : null, joined: joined, faults: stampFaults);
+        // #4114 / #4212: filed under no record and into no thread (a create that faulted, or a named ThreadId whose stamp faulted).
+        var notFiled = threadId is null && IsUnfiledMessageSend(request, preparedRecord);
+        // #4211 (reviews): a named thread the reply joined that is not anchored to a record: a Direct thread, or a join that grants
+        // nobody (an untyped thread, or a record thread whose typed regarding was cleared). A join to a record that owns what is filed
+        // under it files the reply under that record, whose members read it; a join to a thread anchored to anything else (a contact,
+        // an account, an organization) files nothing, so an unfiled reply stays unfiled.
+        var joinedUnanchored = joined.Any(j => j.Audience != ThreadGrantAudience.AnchorRecordMembers
+            || (IsUnfiledMessageSend(request, preparedRecord)
+                && !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(j.AnchorEntityType)));
         return outboundDirect
-            ? new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReachedFor(request, notRoutedReason), SenderOnly: true)
-            : new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false);
+            ? new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReachedFor(request, notRoutedReason), SenderOnly: true, notFiled)
+            : new SentMessageThread(
+                deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false, notFiled, joinedUnanchored,
+                ThreadRefused: notFiled && stampFaults.Any(IsThreadRefusal),
+                Anchor: joined.LastOrDefault() is { AnchorEntityType: { } anchorType, AnchorRecordId: { } anchorId }
+                    ? (anchorType, anchorId)
+                    : null);
     }
+
+    /// <summary>
+    /// #4318: whether a thread stamp fault is a refusal every retry would get again: the join's typed owner refusal. The refusals that
+    /// report, or may report, something that could not be READ this time are not (#4641 adds the restricted-content team's, whose parent
+    /// chain may be unread, and the communication filing's), and neither is any other fault: those keep "Try again".
+    /// </summary>
+    private static bool IsThreadRefusal(Exception fault) =>
+        fault is Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException
+        {
+            RefusalCode: not (Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnavailable
+                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.ParentUndetermined
+                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved
+                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.CommunicationFilingUnresolved)
+        };
 
     /// <summary>
     /// Where <see cref="ResolveSentMessageThreadAsync"/> filed a sent Message: its Direct join (for <see cref="OwnDirectAfterContentAsync"/>),
     /// its thread (<c>null</c> when none), the recipients it did not reach, and whether only the sender can read it (an outbound Direct
-    /// send not routed to its pair, r4 task 022): then nobody is notified.
+    /// send not routed to its pair, r4 task 022): then nobody is notified. <c>NotFiled</c> (#4114, #4212): filed under no record and into
+    /// no thread, so nobody could read it; <see cref="SendMessageAsync"/> fails the send. <c>JoinedUnanchored</c> (#4211): a named
+    /// thread not anchored to a record was joined, so the message is read only through that thread's grant (or nobody's).
+    /// <c>PairRouted</c> (#4211): filed into its pair's Direct thread, so its sender's Read is checked after the owner step.
+    /// <c>ThreadRefused</c> (#4318): <c>NotFiled</c> because the thread refused it, which a retry does not change.
+    /// <c>Anchor</c> (#4654): the record the joined thread is filed under, or <c>null</c>.
     /// </summary>
     private sealed record SentMessageThread(
-        Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly);
+        Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly,
+        bool NotFiled = false, bool JoinedUnanchored = false, bool PairRouted = false,
+        bool ThreadRefused = false, (string EntityType, Guid RecordId)? Anchor = null);
+
+    /// <summary>
+    /// Whether the readers of a just-joined Message are known: always for one filed under a record. One filed under no record is read
+    /// only by the people it is shared with, so its join must have read them (<see cref="Access.DirectJoinReaders.Known"/>); a join
+    /// that grants nobody read none. A construction without the owner step hands over no join, and nothing is asked of it.
+    /// </summary>
+    private bool ReadersAreKnown(SentMessageThread sent, DataverseEntity preparedRecord) =>
+        _directMessageOwnerStep is null
+        || !IsMessageFiledUnderNoRecord(preparedRecord)
+        || sent.Join?.Assignment.JoinReaders is { Known: true };
 
     /// <summary>
     /// r4 task 022 (owner, 2026-12-11): the recipients an outbound Direct send did not reach, each with the reason the sender is shown.
@@ -2293,8 +2515,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// Resolves the outbound message's <c>sprk_communicationthread</c>. Two paths (task 062 / FR-12):
     /// <b>(1) Explicit target</b> — when <see cref="SendCommunicationRequest.ThreadId"/> is supplied (the
     /// "respond into the current thread" case), the lookup is stamped DIRECTLY to that thread, bypassing the
-    /// ACS-thread find-or-create resolver below entirely (R1 has no live channel — see the field's doc
-    /// comment; ACS-thread-session reuse is R2). <b>(2) Find-or-create</b> — otherwise, the task-040
+    /// thread find-or-create resolver below entirely (R1 has no live channel — see the field's doc
+    /// comment). <b>(2) Find-or-create</b> — otherwise, the task-040
     /// <see cref="IThreadResolver"/> with no channel key: <paramref name="createWhenNoChannelKey"/> creates a new thread, else the
     /// fallback ladder files the message into its record's default thread (r4 task 022). Both paths are best-effort /
     /// non-fatal (NFR-02) — a resolve failure MUST NOT fail the send. <paramref name="direction"/> is the row's
@@ -2302,16 +2524,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <paramref name="requireOpenDefaultThread"/> (D8; the external thread post only) makes the record-default-thread
     /// step join only an EXPLICITLY Open default thread, else find-or-create a new Open one. Returns the resolved thread id (or null
     /// on failure/no resolver) so the caller can chain the task-043 Direct-thread message access grant.
-    /// <paramref name="deferOwner"/>: see <see cref="GrantThenOwnDirectAsync"/>.
+    /// <paramref name="deferOwner"/>: see <see cref="GrantThenOwnDirectAsync"/>. <paramref name="faults"/>: see <see cref="AssignExplicitThreadAsync"/>.
     /// </summary>
     private async Task<Guid?> ResolveOutboundMessageThreadAsync(
         Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct,
         CommunicationDirection direction = CommunicationDirection.Outgoing, bool requireOpenDefaultThread = false,
-        List<Access.DirectOwnerJoin>? deferOwner = null, bool createWhenNoChannelKey = false, Guid? directThreadOwner = null)
+        List<Access.DirectOwnerJoin>? deferOwner = null, bool createWhenNoChannelKey = false, Guid? directThreadOwner = null,
+        List<ThreadAssignment>? joined = null, List<Exception>? faults = null)
     {
         if (request.ThreadId.HasValue)
         {
-            return await AssignExplicitThreadAsync(communicationId, request.ThreadId.Value, correlationId, ct, deferOwner: deferOwner);
+            return await AssignExplicitThreadAsync(
+                communicationId, request.ThreadId.Value, correlationId, ct, deferOwner: deferOwner, joined: joined, faults: faults);
         }
 
         if (_threadResolver is null)
@@ -2362,7 +2586,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// R1 "respond into the current thread" explicit-target path (task 062 / FR-12). Stamps
     /// <c>sprk_communication.sprk_communicationthread</c> directly to <paramref name="threadId"/> — no
-    /// find-or-create, no ACS-thread key lookup (see <see cref="SendCommunicationRequest.ThreadId"/> for the
+    /// find-or-create, no thread key lookup (see <see cref="SendCommunicationRequest.ThreadId"/> for the
     /// R1-vs-R2 scope note). Chains the SAME task-043 Direct-thread message-access grant the find-or-create
     /// path uses, so a message stamped this way is equally visible under the impersonated read (task 050).
     /// Best-effort / non-fatal (NFR-02): a stamp failure MUST NOT fail the already-sent + persisted message.
@@ -2371,12 +2595,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// exactly that pair, as its own read shows; otherwise it writes and grants nothing and
     /// <see cref="Access.DirectPairFilingRefusedException"/> propagates to the caller, which files the message by today's path.
     /// Every other fault is caught here as before. A respond passes neither.</para>
-    /// <para><paramref name="deferOwner"/>: see <see cref="GrantThenOwnDirectAsync"/>.</para>
+    /// <para><paramref name="deferOwner"/>: see <see cref="GrantThenOwnDirectAsync"/>. <paramref name="faults"/> (#4318) receives the
+    /// fault caught here, so a send that must fail for it can tell a refusal from a fault worth retrying.</para>
     /// </summary>
     private async Task<Guid?> AssignExplicitThreadAsync(
         Guid communicationId, Guid threadId, string correlationId, CancellationToken ct,
         string filing = "respond-into-thread", Access.ExpectedDirectPair? expected = null,
-        List<Access.DirectOwnerJoin>? deferOwner = null)
+        List<Access.DirectOwnerJoin>? deferOwner = null, List<ThreadAssignment>? joined = null, List<Exception>? faults = null)
     {
         try
         {
@@ -2407,6 +2632,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // fm 054 piece 3a: through the owner step (grant first, then the Direct team for a Direct message filed under nothing;
             // for a Message send, after its content rows: deferOwner).
             await GrantThenOwnDirectAsync(communicationId, assignment, ct, deferOwner);
+            joined?.Add(assignment);
 
             return threadId;
         }
@@ -2416,6 +2642,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 ex,
                 "Explicit thread stamp failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}, ThreadId: {ThreadId}",
                 correlationId, communicationId, threadId);
+            faults?.Add(ex);
             return null;
         }
     }
@@ -2428,16 +2655,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     public const int MaxThreadPostBodyLength = 10_000;
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): <c>true</c> for a regarding type <see cref="PostToRecordThreadAsync"/>
+    /// never files a post under: a secure root no external grant can name (<c>SecureChildLineage.IsNonGrantRoot</c>, the IP family)
+    /// or a table an external caller never reads (<c>SecureChildLineage.NeverExternalTables</c>, the IP right and its children).
+    /// </summary>
+    internal static bool IsNeverAnExternalThreadPostTarget(string regardingEntityType) =>
+        Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(regardingEntityType)
+        || Sprk.Bff.Api.Services.Access.SecureChildLineage.NeverExternalTables.Contains(regardingEntityType);
+
+    /// <summary>
     /// Posts a message to a record's thread AS the resolved external-plane caller (FR-11): ONE <c>sprk_communication</c>
-    /// (type Message) regarding the record, and nothing sent anywhere — no channel dispatch, no Graph, no ACS, no OBO.
+    /// (type Message) regarding the record, and nothing sent anywhere — no channel dispatch, no Graph, no OBO.
     /// The caller (the external route) has already decided the record is in the author's accessible set with Create.
     /// </summary>
     /// <remarks>
     /// <para><b>Same pipeline, no send.</b> The row is filed by the SAME steps every outbound communication takes:
     /// <see cref="ResolveOutboundOwnerAsync"/> (ADR-024 regarding lookup through <see cref="RegardingLookupMap"/>, the FR-26
     /// core-ancestor stamp, the denormalized regarding fields, then the owner — the record's team; a refusal is a 409 and
-    /// nothing is written). Thread assignment is the existing best-effort message-thread step: with no ACS thread id the
-    /// resolver files the post in the record's default thread (Tier 2), as an outbound chat message with no ACS id is.</para>
+    /// nothing is written). Thread assignment is the existing best-effort message-thread step: with no channel key the
+    /// resolver files the post in the record's default thread (Tier 2), as an outbound chat message with no channel key is.</para>
     /// <para><b>Author.</b> From the resolved principal only (FR-11, FR-25): the creator stamp is
     /// <see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.StampCreator(Entity, Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrincipal)"/>
     /// (<c>sprk_createdbyperson</c> or <c>sprk_createdbycontact</c>), decided BEFORE anything is read or written, so an
@@ -2465,8 +2701,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         var correlationId = Guid.NewGuid().ToString("D");
 
+        // spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): this is the app-only EXTERNAL-plane post, so a record no external
+        // grant can name is refused HERE, not only by the route's fixed root list: the IP family (SecureChildLineage.NonGrantRoots)
+        // and every table an external caller never reads (NeverExternalTables: the IP right and its children among them). Since
+        // task 032 RegardingLookupMap lists the IP family and right for the internal writers; it is no external allow-list.
         if (string.IsNullOrWhiteSpace(regardingEntityType)
             || !RegardingLookupMap.ContainsKey(regardingEntityType)
+            || IsNeverAnExternalThreadPostTarget(regardingEntityType)
             || regardingId == Guid.Empty)
         {
             throw new SdapProblemException(
@@ -2558,6 +2799,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 statusCode: 503,
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
+
+        // #4644: a post is a message in the conversation like any other, so the people in it are told. Never throws; the row is
+        // committed, so a caller that has gone away does not stop it.
+        if (_arrivedProducer is not null)
+            await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, CancellationToken.None);
 
         return new ThreadPostResult(communicationId, postedAt, subject, body, BodyFormat.PlainText, direction, threadId);
     }
@@ -2658,17 +2904,28 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "A reply parent set by server code must be on a shared-mailbox email that names its parent message.");
         }
 
-        // ISS-010 part E (#3184): the deferred post-send tail is defined for an email only. bff-performance-r1 task 021 (FR-01): since task
-        // 020 the job archives exactly the attachment versions the send read and stamps the thread the send named, so attachments and an
+        // Spaarke-intake-pipeline-r1 task 043: pinned attachment versions are defined for a shared-mailbox email, one complete pin per
+        // attached document, in order. Refused before anything is sent or written.
+        if (request.PinnedAttachments is { } pins
+            && (request.CommunicationType != CommunicationType.Email
+                || request.SendMode != SendMode.SharedMailbox
+                || !PinsMatchAttachments(pins, request.AttachmentDocumentIds)))
+        {
+            throw new InvalidOperationException(
+                "Pinned attachments must be on a shared-mailbox email and name each attached document, its version and its drive item.");
+        }
+
+        // ISS-010 part E (#3184): the deferred post-send tail is defined for an email and (#4504) a Message.
+        // bff-performance-r1 task 021 (FR-01): since task 020 the job archives exactly the attachment versions the send read and stamps the thread the send named, so attachments and an
         // explicit thread are allowed. Server-send options (in-memory attachments the job cannot read again) and system mail keep their
         // tail inline. Refused before anything is sent.
         if (request.DeferPostSend
-            && (request.CommunicationType != CommunicationType.Email
+            && (request.CommunicationType is not (CommunicationType.Email or CommunicationType.Message)
                 || request.ServerSend is not null
                 || request.SystemMail is not null))
         {
             throw new InvalidOperationException(
-                "A deferred post-send must be an email with no server-send options or system mail.");
+                "A deferred post-send must be an email or a Message with no server-send options or system mail.");
         }
 
         // Ebilling-r1 task 151c-2 (uac-r2 K5): the batch the email is linked to and the record its owner follows are one decision made twice. If
@@ -2694,10 +2951,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
-        // Branch: MESSAGE (ACS Chat) sends take the persist-on-send + echo-dedup path (task 051 / FR-04).
+        // Branch: MESSAGE sends take the persist-on-send path (task 051 / FR-04; no transport since r4 task 022).
         // Dispatch still flows through the SAME CommunicationChannelDispatcher (ADR-045 — no second send path);
         // this branch only supplies the messaging-specific sender-identity + persistence shape (participant, not
-        // mailbox; ACS correlation ids; echo-dedup mark), mirroring the SendMode.User branch below.
+        // mailbox), mirroring the SendMode.User branch below.
         // fm task 056b: a request carrying a private context must be a private message (a Message into the caller's own 1:1 Direct
         // thread, nobody in To/Cc/Bcc, no association or inheritance); anything else is a 400 before anything is read or sent.
         if (request.PrivateContext is not null)
@@ -2723,18 +2980,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Step 1: Validate request (shared mailbox path)
         ValidateRequest(request, correlationId);
 
-        // Step 1b: Download and validate attachments (if any)
-        List<ChannelAttachment>? fileAttachments = null;
-        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
-        if (request.AttachmentDocumentIds is { Length: > 0 })
-        {
-            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
-            fileAttachments = prepared.Attachments;
-            attachmentSources = prepared.Sources;
-        }
-
-        // Step 2: Resolve sender
+        // Step 2: Resolve sender (bff-performance-r1 task 023: before the attachments are downloaded, so a refused sender or a
+        // sender at its daily limit is answered at once instead of after every attachment has been read)
         var senderResult = _senderValidator.Resolve(request.FromMailbox);
         if (!senderResult.IsValid)
         {
@@ -2786,6 +3033,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ["sendsToday"] = senderAccount.SendsToday,
                     ["dailySendLimit"] = senderAccount.DailySendLimit.Value
                 });
+        }
+
+        // Step 1b: Download and validate attachments (if any)
+        List<ChannelAttachment>? fileAttachments = null;
+        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
+        if (request.AttachmentDocumentIds is { Length: > 0 })
+        {
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend,
+                pinned: request.PinnedAttachments));
+            fileAttachments = prepared.Attachments;
+            attachmentSources = prepared.Sources;
         }
 
         // Step 2c (task 146 r1, verifier item 10): the communication's record — its filing and OWNER — is prepared BEFORE
@@ -2898,7 +3157,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     }
                     catch (Exception attEx)
                     {
-                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: see the server log, reference {correlationId}."; // #3903
                         _logger.LogWarning(
                             attEx,
                             "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
@@ -3006,7 +3265,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
                 catch (Exception archEx)
                 {
-                    archivalWarning = $"Email sent successfully but archival failed: {archEx.Message}";
+                    archivalWarning = $"Email sent successfully but archival failed: see the server log, reference {correlationId}."; // #3903
                     _logger.LogWarning(
                         archEx,
                         "SPE archival failed (non-fatal) | CorrelationId: {CorrelationId}",
@@ -3117,7 +3376,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "GRAPH_SEND_FAILED",
                 title: "Email Send Failed",
-                detail: $"Unexpected error: {ex.Message}",
+                detail: $"The email could not be sent because of an unexpected error. Reference: {correlationId}", // #3903: ex is logged above
                 statusCode: 500,
                 extensions: new Dictionary<string, object>
                 {
@@ -3167,24 +3426,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
-        // Step 1c: Download and validate attachments (if any)
-        List<ChannelAttachment>? fileAttachments = null;
-        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
-        if (request.AttachmentDocumentIds is { Length: > 0 })
-        {
-            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend));
-            fileAttachments = prepared.Attachments;
-            attachmentSources = prepared.Sources;
-        }
-
-        // Step 1d (ebilling-r1 task 151c-1a): files a server caller holds in memory join the document attachments, under the same count
-        // and total-size limits applied to the combined list. They go to the mail channel only: no document, attachment row or archived copy.
-        if (request.ServerSend is { Attachments.Count: > 0 } serverSend)
-        {
-            fileAttachments = MergeServerAttachments(fileAttachments, serverSend.Attachments, correlationId);
-        }
-
         // Step 2: Resolve user email from claims (no ApprovedSenderValidator for user mode)
         // Check multiple claim types: v2.0 tokens use preferred_username/email,
         // v1.0 tokens use upn/unique_name, ClaimTypes.Email maps to xmlsoap email claim
@@ -3209,6 +3450,26 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Step 2b (issue #2033, NFR-01): the caller sends as themselves, so their Dataverse user must be ENABLED. Checked
         // before anything is sent or written; a disabled user (still active in Entra) is refused, and a failed read refuses.
         var senderSystemUserId = await RequireEnabledSenderAsync(userObjectId, correlationId, ct);
+
+        // Step 2c-pre: Download and validate attachments (if any). bff-performance-r1 task 023: after the sender checks above, so a
+        // caller with no email claim or no enabled Dataverse user is refused at once instead of after every attachment has been read.
+        List<ChannelAttachment>? fileAttachments = null;
+        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
+        if (request.AttachmentDocumentIds is { Length: > 0 })
+        {
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend));
+            fileAttachments = prepared.Attachments;
+            attachmentSources = prepared.Sources;
+        }
+
+        // Step 2c-pre (ebilling-r1 task 151c-1a): files a server caller holds in memory join the document attachments, under the same
+        // count and total-size limits applied to the combined list. They go to the mail channel only: no document, attachment row or
+        // archived copy.
+        if (request.ServerSend is { Attachments.Count: > 0 } serverSend)
+        {
+            fileAttachments = MergeServerAttachments(fileAttachments, serverSend.Attachments, correlationId);
+        }
 
         _logger.LogInformation(
             "Sending as user (OBO) | CorrelationId: {CorrelationId}, UserEmail: {UserEmail}",
@@ -3303,7 +3564,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     }
                     catch (Exception attEx)
                     {
-                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: see the server log, reference {correlationId}."; // #3903
                         _logger.LogWarning(
                             attEx,
                             "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
@@ -3413,7 +3674,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
                 catch (Exception archEx)
                 {
-                    archivalWarning = $"Email sent successfully but archival failed: {archEx.Message}";
+                    archivalWarning = $"Email sent successfully but archival failed: see the server log, reference {correlationId}."; // #3903
                     _logger.LogWarning(
                         archEx,
                         "SPE archival failed (non-fatal) | CorrelationId: {CorrelationId}",
@@ -3525,7 +3786,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "GRAPH_SEND_FAILED",
                 title: "Email Send Failed",
-                detail: $"Unexpected error (OBO): {ex.Message}",
+                detail: $"The email could not be sent because of an unexpected error. Reference: {correlationId}", // #3903: ex is logged above
                 statusCode: 500,
                 extensions: new Dictionary<string, object>
                 {
@@ -3611,15 +3872,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// Files an outbound communication BEFORE it is sent (task 146 r1, verifier item 10) — the inherited reply regarding,
     /// then the primary association (regarding lookup, FR-26 stamp, denormalized fields) — and resolves its OWNER: the
-    /// team the ONE resolver names over every parent lookup now on the row, the named Secure team when any is secure. An
-    /// UNFILED communication keeps its creator (escalation E1,
-    /// <see cref="Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator"/>): its per-user master thread is keyed on
-    /// the message's owning user, and Direct-thread privacy rests on per-participant shares of an app-owned row. The
-    /// caller writes the answer onto the row (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.ApplyTo"/>).
+    /// team the ONE resolver names over every parent lookup now on the row, the named Secure team when any is secure. A
+    /// Message filed under no record (<see cref="IsMessageFiledUnderNoRecord"/>) is owned by the Direct message owner team from
+    /// its create (<see cref="Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.DirectMessageTeam"/>); its readers are the people it
+    /// is shared with. Any other UNFILED communication (an email, or a Message filed only under a contact, an account or an
+    /// organization) keeps its creator (escalation E1, <see cref="Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator"/>).
+    /// The caller writes the answer onto the row (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.ApplyTo"/>).
     /// </summary>
     /// <exception cref="SdapProblemException">
     /// 409 with the stable <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal"/> code when the communication
-    /// is filed but no owner resolves — NOTHING has been sent or written. (A core-ancestor derivation failure is this
+    /// is filed but no owner resolves, or is a Message filed under no record and the Direct message owner team is not set up or
+    /// cannot be used (503 when it could not be read) — NOTHING has been sent or written. (A core-ancestor derivation failure is this
     /// class's existing 502, also before the send.) A Dataverse fault during resolution propagates as the request's 5xx.
     /// </exception>
     private async Task<Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution> ResolveOutboundOwnerAsync(
@@ -3629,16 +3892,22 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Reply/Reply All/Forward regarding inheritance (UAT R4 D12-1 / task 124) — copy the parent's regarding BEFORE
         // mapping any explicit association, so an explicitly-supplied association still wins on its field
         // (CopyRegardingFromSourceAsync skips already-set fields).
+        int? sourceNarrowing = null;
         if (request.InheritRegardingFromCommunicationId is { } srcCommId)
         {
-            var sourceExplicitlyNotInternal = await CopyRegardingFromSourceAsync(communication, srcCommId, correlationId, ct);
+            var source = await CopyRegardingFromSourceAsync(communication, srcCommId, correlationId, ct);
 
             // Task 065 fix round 1 (F1): a reply/forward quotes the parent's body, so with no explicit choice it is
             // internal-only unless the parent is EXPLICITLY not internal-only. A true, null or unreadable parent flag, or
             // a failed source read, gives true (fail closed). An explicit request value always wins. Raise-only: the
             // target-thread rule below can only raise it too.
-            if (request.IsInternalOnly is null && !sourceExplicitlyNotInternal)
+            if (request.IsInternalOnly is null && !source.ExplicitlyNotInternal)
                 communication["sprk_isinternalonly"] = true;
+
+            // #4311 F2-2 (owner ruling): the reply/forward quotes the source, so it carries the source's narrowing as its OWN
+            // (staged below, before the decision). Independent of the internal-only flag: a caller's "not internal-only" never
+            // lowers it.
+            sourceNarrowing = source.Narrowing;
         }
 
         // Task 065 fix round 2: a send into a target thread takes its privacy floor and, when the request files nothing of
@@ -3651,6 +3920,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Map primary association (regarding lookup + FR-26 stamp + denormalized fields)
         await MapAssociationFieldsAsync(communication, request.Associations, correlationId, ct);
 
+        // #4311: the new communication's Access Permission from everything it is filed under now, by the one decision. F2-2: a
+        // reply/forward's carried narrowing is staged first as its own, so the decision keeps it (max(own, parents)).
+        if (sourceNarrowing is { } carried)
+            await StageReplySourceNarrowingAsync(communication, carried, correlationId, ct);
+        await ApplyNewCommunicationAccessPermissionAsync(communication, ct);
+
         // Ebilling-r1 task 151c-1a: a server-only send names the record its communication's owner follows (the AP export batch), asked as
         // a content row of it. The default owner is never kept: an answer that is not a team refuses, like any other refusal.
         var follows = request.ServerSend?.OwnerFollows;
@@ -3662,7 +3937,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             }
             : Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForChild(communication) with
             {
-                WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
+                WhenUnfiled = IsMessageFiledUnderNoRecord(communication)
+                    ? Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.DirectMessageTeam
+                    : Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
                 // Task 146 c1-r1 (owner round 13 item 9): the sender asked for this app-created record.
                 RequestedBy = requestedBy,
                 // bff-performance-r1 task 010 (FR-06): the send route's request cache (null elsewhere: every read as before).
@@ -3689,6 +3966,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
+        if (owner is
+            {
+                IsRefused: true, RefusalCode: Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnusable
+                or Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.DirectTeamUnavailable
+            })
+        {
+            _logger.LogWarning(
+                "Outbound message filed under no record REFUSED before the send: no owner ({Code}: {Reason}) | CorrelationId: {CorrelationId}",
+                owner.RefusalCode, owner.Reason, correlationId);
+            throw await DirectMessagesUnavailableProblemAsync(owner.RefusalCode, correlationId, ct);
+        }
+
         if (owner.IsRefused || (follows is not null && !owner.IsOwned))
         {
             _logger.LogWarning(
@@ -3708,6 +3997,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         return owner;
     }
+
+    /// <summary>
+    /// <c>true</c> for a Message row that names no record: no ownership parent and no typed regarding lookup, the owner step's own two
+    /// tests (<see cref="Access.DirectMessageOwnerStep.WhyNotAMessage"/>, <see cref="Access.DirectMessageOwnerStep.WhyFiledUnderARecord"/>).
+    /// </summary>
+    private static bool IsMessageFiledUnderNoRecord(DataverseEntity communication) =>
+        Access.DirectMessageOwnerStep.WhyNotAMessage(communication) is null
+        && Access.DirectMessageOwnerStep.WhyFiledUnderARecord(communication) is null;
 
     /// <summary>
     /// The owner of a row created UNDER a communication — its archived <c>.eml</c> document, an attachment document,
@@ -3854,6 +4151,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         ["sprk_servicerequest"] = ("sprk_regardingservicerequest", "sprk_servicerequests"),
         ["sprk_event"] = ("sprk_regardingevent", "sprk_events"),
         ["account"] = ("sprk_regardingaccount", "accounts"),
+        // spaarke-ip-module-r1 task 032 (FR-17, ADR-024): the IP family and the IP right (typed lookups live on
+        // sprk_communication since task 015). sprk_regardingipfamily is also the family stamp, so an association to a right
+        // sets sprk_regardingipright here and the stamp below copies the right's family. MIRRORED by
+        // EmailDraftToolHandler.RegardingLookupColumns (IpRegardingTargetTests pins the two for these keys).
+        ["sprk_ipfamily"] = ("sprk_regardingipfamily", "sprk_ipfamilies"),
+        ["sprk_ipright"] = ("sprk_regardingipright", "sprk_iprights"),
     };
 
     /// <summary>
@@ -3888,8 +4191,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // FR-26 core-ancestor stamp (task 052) - applied AFTER the typed lookup so it survives, and
             // after CopyRegardingFromSourceAsync so an explicit association's ancestor wins over an
-            // inherited one. Four of the twelve mapped targets are child-class (analysis, invoice, event
-            // and - via the reply path - communication), so an email filed against an invoice would
+            // inherited one. Five of the fourteen mapped targets are child-class (analysis, invoice, event,
+            // IP right and - via the reply path - communication), so an email filed against an invoice would
             // otherwise carry no matter stamp and stay invisible to everyone whose access comes from
             // that matter.
             await StampCoreAncestorOrThrowAsync(communication, primary.EntityType, primary.EntityId, correlationId, ct);
@@ -3932,6 +4235,70 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     private static void MarkFiledBySender(DataverseEntity communication) =>
         communication["sprk_associationstatus"] = new OptionSetValue(Engine.AssociationStatusCodes.Resolved);
+
+    /// <summary>
+    /// #4311 (owner, 2026-12-15): a communication records its own narrowing (<c>InheritedAccessPermission.RecordTables</c>),
+    /// so the stamp gives it no bare inherited value (task 189's fence). A NEW communication's Access Permission and its record
+    /// are decided here, for its create, by the one decision (<c>CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync</c>:
+    /// max(own, inherited), from every filing parent the payload names). The payload's own value, if any, is its own narrowing.
+    /// Nothing is written when it cannot be decided (the reconcile job looks at the row again). Never throws (cancellation aside).
+    /// </summary>
+    private async Task ApplyNewCommunicationAccessPermissionAsync(DataverseEntity communication, CancellationToken ct)
+    {
+        var own = communication.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value;
+        var fields = communication.Attributes.ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);
+        var decided = await _coreAncestors
+            .DecideNewDocumentAccessPermissionAsync(communication.LogicalName, fields, own, ct)
+            .ConfigureAwait(false);
+        if (decided.Write is { } level)
+            communication[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(level);
+        if (decided.Record is { } record)
+            communication[Sprk.Bff.Api.Services.Access.AccessInheritance.Column] = record;
+    }
+
+    /// <summary>
+    /// #4311 F2-2: the stable code logged when a reply/forward's source Access Permission cannot be read or is no known level, so
+    /// the reply/forward is created Restricted (fail closed).
+    /// </summary>
+    internal const string ReplySourceAccessPermissionUnreadableCode = "sdap.access.reply_source_access_unreadable";
+
+    /// <summary>
+    /// #4311 F2-2 (owner ruling): stages a reply/forward's narrowing carried from its source (<paramref name="level"/>, Limited
+    /// or Restricted) as the new row's OWN value, with its <see cref="Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing"/>
+    /// record, before <see cref="ApplyNewCommunicationAccessPermissionAsync"/> — as the #3880 staging does for an archived
+    /// document (<see cref="StageEmbeddedAttachmentNarrowing"/>) — so the decision keeps it: max(own, parents). Never lowers a
+    /// value already on the row. Where this environment has no record column, the value alone is staged (the decision's
+    /// raise-only fallback still raises to it); where the column set cannot be read, the value alone too (fail closed). Never
+    /// throws (cancellation aside).
+    /// </summary>
+    private async Task StageReplySourceNarrowingAsync(
+        DataverseEntity communication, int level, string correlationId, CancellationToken ct)
+    {
+        var own = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(
+                [communication.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value, level])
+            ?? Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
+
+        IReadOnlySet<string>? columns;
+        try
+        {
+            columns = await _coreAncestors.ProbeColumnsAsync(communication.LogicalName, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "A reply/forward's carried Access Permission is staged without its record: the communication's columns could " +
+                "not be read | CorrelationId: {CorrelationId}", correlationId);
+            columns = null;
+        }
+
+        if (columns is not null && !columns.Contains(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column))
+            return; // no Access Permission column on communications in this environment: nothing to carry it in
+
+        if (columns?.Contains(Sprk.Bff.Api.Services.Access.AccessInheritance.Column) == true)
+            StageEmbeddedAttachmentNarrowing(communication, own);
+        else
+            communication[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(own);
+    }
 
     /// <summary>
     /// The FR-26 core-ancestor stamp for a communication whose typed regarding lookup is already bound (task 052), shared
@@ -3977,21 +4344,39 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// non-fatal — an inheritance-read failure MUST NOT fail the send (NFR-02).
     /// </summary>
     /// <returns>
-    /// <c>true</c> only when the source row was read AND its <c>sprk_isinternalonly</c> is explicitly <c>false</c>
-    /// (task 065 fix round 1: the flag rides on the one source read, no second read). A true or null flag, a null row or
-    /// a failed read returns <c>false</c> so the caller fails closed.
+    /// <see cref="SourceCopy.ExplicitlyNotInternal"/>: <c>true</c> only when the source row was read AND its
+    /// <c>sprk_isinternalonly</c> is explicitly <c>false</c> (task 065 fix round 1: the flag rides on the one source read, no
+    /// second read). A true or null flag, a null row or a failed read gives <c>false</c> so the caller fails closed.
+    /// <see cref="SourceCopy.Narrowing"/> (#4311 F2-2): the source's stored Access Permission when it is stricter than Standard
+    /// (Limited or Restricted), read app-only on the same read; Restricted when it cannot be read or is no known level (fail
+    /// closed, logged with <see cref="ReplySourceAccessPermissionUnreadableCode"/>); <c>null</c> for Standard or no value.
     /// </returns>
-    private async Task<bool> CopyRegardingFromSourceAsync(
+    private async Task<SourceCopy> CopyRegardingFromSourceAsync(
         DataverseEntity communication, Guid sourceCommunicationId, string correlationId, CancellationToken ct)
     {
         try
         {
+            // #4311 F2-2: the source's Access Permission rides on the same read where this environment has the column. A column
+            // set that cannot be read leaves it unread (the regarding copy still runs) and counts as unreadable (fail closed).
+            bool? readsAccess;
+            try
+            {
+                readsAccess = (await _coreAncestors.ProbeColumnsAsync(communication.LogicalName, ct).ConfigureAwait(false))
+                    .Contains(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column);
+            }
+            catch (Exception probeFault) when (probeFault is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                readsAccess = null;
+            }
+
             var columns = new List<string>
             {
                 "sprk_regardingrecordid", "sprk_regardingrecordtype", "sprk_regardingrecordname",
                 "sprk_regardingrecordurl", "sprk_regardingrecordnumber", "sprk_associationcount", "sprk_isinternalonly",
                 "sprk_associationstatus",
             };
+            if (readsAccess == true)
+                columns.Add(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column);
             columns.AddRange(Engine.RegardingFieldMap.AllRegardingFields);
 
             var source = await _genericEntityService.RetrieveAsync(
@@ -4051,7 +4436,18 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "Inherited {Count} regarding lookup(s) from source communication {SourceId} onto new draft | CorrelationId: {CorrelationId}",
                 copied, sourceCommunicationId, correlationId);
 
-            return source.GetAttributeValue<bool?>("sprk_isinternalonly") == false;
+            var sourceLevel = readsAccess == true ? source.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value : null;
+            int? narrowing = readsAccess is null
+                ? SourceAccessPermissionUnreadable(sourceCommunicationId, correlationId)
+                : sourceLevel switch
+                {
+                    null or Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard => null,
+                    Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Limited
+                        or Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted => sourceLevel,
+                    _ => SourceAccessPermissionUnreadable(sourceCommunicationId, correlationId),
+                };
+
+            return new SourceCopy(source.GetAttributeValue<bool?>("sprk_isinternalonly") == false, narrowing);
         }
         catch (Exception ex)
         {
@@ -4060,9 +4456,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "Regarding inheritance from source communication {SourceId} failed (non-fatal) | CorrelationId: {CorrelationId}",
                 sourceCommunicationId, correlationId);
 
-            // Fail closed (task 065 fix round 1): the parent's flag is unknown, so the reply is not shareable.
-            return false;
+            // Fail closed (task 065 fix round 1): the parent's flag is unknown, so the reply is not shareable. #4311 F2-2: its
+            // Access Permission is unknown too, so the reply/forward is Restricted.
+            return new SourceCopy(false, SourceAccessPermissionUnreadable(sourceCommunicationId, correlationId));
         }
+    }
+
+    /// <summary>#4311 F2-2: what <see cref="CopyRegardingFromSourceAsync"/> read from a reply/forward's source.</summary>
+    /// <param name="ExplicitlyNotInternal">The source's <c>sprk_isinternalonly</c> is explicitly <c>false</c>.</param>
+    /// <param name="Narrowing">The narrowing the reply/forward carries as its own (Limited or Restricted), or <c>null</c>.</param>
+    private readonly record struct SourceCopy(bool ExplicitlyNotInternal, int? Narrowing);
+
+    /// <summary>#4311 F2-2: logs (ids only) that a source's Access Permission is unknown, and answers Restricted (fail closed).</summary>
+    private int SourceAccessPermissionUnreadable(Guid sourceCommunicationId, string correlationId)
+    {
+        _logger.LogWarning(
+            "[{Code}] The Access Permission of source communication {SourceId} could not be read or is no known level; the " +
+            "reply/forward is created Restricted | CorrelationId: {CorrelationId}",
+            ReplySourceAccessPermissionUnreadableCode, sourceCommunicationId, correlationId);
+        return Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
     }
 
     /// <summary>
@@ -4424,7 +4836,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ? new PreparedAttachments([], [])
             : await DownloadAndBuildAttachmentsAsync(
                 sent.Select(a => a.DocumentId).ToArray(), communicationId.ToString(), ct,
-                pinned: sent);
+                pinned: sent, alreadySent: true);
 
     /// <summary>
     /// Task 020 (review fix F4): the attachment copies of a sent email's post-send archive (<c>ArchiveToSpe</c>), on
@@ -5078,15 +5490,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <param name="senderSystemUserId">The sending systemuser resolved at send time (the row's <c>sprk_sentby</c>); the job bells it
     /// when the row names no sender (ontology-r1 condition b).</param>
     /// <param name="attachmentSources">The documents the send attached and the version of each it read (task 020 review fix).</param>
-    private async Task<bool> TryEnqueuePostSendAsync(
+    private Task<bool> TryEnqueuePostSendAsync(
         Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId,
-        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources)
-    {
-        var job = CommunicationPostSendJobHandler.CreateJob(
+        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources) =>
+        TryEnqueuePostSendAsync(
             PostSendPayloadFor(
                 communicationId, archive, request, requestedByObjectId, senderSystemUserId,
                 attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId, s.ItemId)).ToArray()),
             correlationId);
+
+    /// <summary>Queues <paramref name="payload"/>, for an email (the overload above) or a Message (#4504), under the same bound.</summary>
+    private async Task<bool> TryEnqueuePostSendAsync(CommunicationPostSendPayload payload, string correlationId)
+    {
+        var communicationId = payload.CommunicationId;
+        var job = CommunicationPostSendJobHandler.CreateJob(payload, correlationId);
 
         using var timeout = new CancellationTokenSource(PostSendEnqueueTimeout);
         try
@@ -5220,14 +5637,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// ISS-010 part E (Q3): takes the communication's archive lock (<see cref="IIdempotencyService"/>, reached through a scope). A held lock throws a 409 <see cref="ArchiveInProgressCode"/>. Without the cache,
-    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop.
+    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop. Static, so the mailbox
+    /// capture's .eml archive takes the same lock (#2625).
     /// </summary>
-    private async Task<ArchiveLock> AcquireArchiveLockAsync(Guid communicationId, string? owner, CancellationToken ct)
+    internal static async Task<ArchiveLock> AcquireArchiveLockAsync(
+        IServiceScopeFactory? scopes, ILogger logger, Guid communicationId, string? owner, CancellationToken ct)
     {
-        if (_scopeFactory is null)
+        if (scopes is null)
             return ArchiveLock.None;
 
-        var scope = _scopeFactory.CreateAsyncScope();
+        var scope = scopes.CreateAsyncScope();
         var key = ArchiveLockKeyFor(communicationId);
         owner ??= Guid.NewGuid().ToString("N");
         bool acquired;
@@ -5239,7 +5658,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogInformation(
+            logger.LogInformation(
                 "Archive lock not checked ({ExceptionType}); archiving without it | CommunicationId: {CommunicationId}",
                 ex.GetType().Name, communicationId);
             await scope.DisposeAsync();
@@ -5255,7 +5674,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (!acquired)
         {
             await scope.DisposeAsync();
-            _logger.LogInformation("Archive refused: another archive of communication {CommunicationId} is in progress", communicationId);
+            logger.LogInformation("Archive refused: another archive of communication {CommunicationId} is in progress", communicationId);
             throw new SdapProblemException(
                 code: ArchiveInProgressCode,
                 title: "Archive in progress",
@@ -5268,7 +5687,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>A held archive lock (released on dispose), or <see cref="None"/>.</summary>
-    private sealed class ArchiveLock : IAsyncDisposable
+    internal sealed class ArchiveLock : IAsyncDisposable
     {
         public static readonly ArchiveLock None = new(null, null, string.Empty, string.Empty);
 
@@ -5481,6 +5900,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         public int? OwnAccessPermission { get; init; }
     }
 
+    /// <summary>One complete pin (document, version, drive item) for each attached document, in the same order.</summary>
+    private static bool PinsMatchAttachments(IReadOnlyList<CommunicationPostSendAttachment> pins, string[]? documentIds) =>
+        documentIds is { Length: > 0 }
+        && documentIds.Length == pins.Count
+        && documentIds.Select((id, i) => pins[i] is { } pin
+                && string.Equals(pin.DocumentId, id, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(pin.VersionId)
+                && !string.IsNullOrWhiteSpace(pin.DriveItemId))
+            .All(complete => complete);
+
     /// <summary>
     /// Downloads files from SPE, validates attachment count and total size limits,
     /// and builds a list of channel-neutral <see cref="Channels.ChannelAttachment"/> objects for the sender.
@@ -5496,25 +5925,29 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// records the file version of each attachment it reads (<see cref="OutboundAttachmentSource.VersionId"/>), so the job archives
     /// exactly those bytes. The version is read before and after the download; when it moved meanwhile, or cannot be read, none is
     /// recorded (the send is never failed for it; the job then raises the archive bell).</param>
-    /// <param name="pinned">Task 020 (review fix): the post-send job reads, index-aligned, exactly these versions
-    /// (<see cref="ReadPinnedVersionAsync"/>). The send already applied the size limit to these bytes, so it is not applied again
-    /// against today's file size. Issue #4044: each pin also names the drive item the send read; a document row that points at another
-    /// item now, or a pin that recorded none, is refused (409 <see cref="AttachmentVersionUnavailableCode"/>) before any byte is read.</param>
+    /// <param name="pinned">Task 020 (review fix) and intake task 043: read, index-aligned, exactly these versions
+    /// (<see cref="ReadPinnedVersionAsync"/>). Issue #4044: each pin also names the drive item it was taken from; a document row that
+    /// points at another item now, or a pin that recorded none, is refused (409 <see cref="AttachmentVersionUnavailableCode"/>) before
+    /// any byte is read. A send with pins is also held to the size limit on the bytes it reads.</param>
+    /// <param name="alreadySent">The post-send job re-reading what a send transmitted: the send already applied the size limit to
+    /// these bytes, so it is not applied again against today's file size.</param>
     private async Task<PreparedAttachments> DownloadAndBuildAttachmentsAsync(
         string[] attachmentDocumentIds,
         string correlationId,
         CancellationToken ct,
         bool recordVersions = false,
-        IReadOnlyList<CommunicationPostSendAttachment>? pinned = null)
+        IReadOnlyList<CommunicationPostSendAttachment>? pinned = null,
+        bool alreadySent = false)
     {
         var attachments = new List<ChannelAttachment>(attachmentDocumentIds.Length);
+        long pinnedBytes = 0;
         var sources = new List<OutboundAttachmentSource>(attachmentDocumentIds.Length);
 
-        // Pinned (the post-send job): the send already applied the total-size limit to these bytes, so today's sizes are not
-        // held to it again. Every other check (row, pointer, container, SPE file) still runs.
-        var caps = pinned is null
-            ? AttachmentSourceCaps.Email
-            : AttachmentSourceCaps.Email with { MaxTotalBytes = long.MaxValue };
+        // The post-send job: the send already applied the total-size limit to these bytes, so today's sizes are not held to it
+        // again. Every other check (row, pointer, container, SPE file) still runs.
+        var caps = alreadySent
+            ? AttachmentSourceCaps.Email with { MaxTotalBytes = long.MaxValue }
+            : AttachmentSourceCaps.Email;
 
         var checkedSources = await CheckAttachmentSourcesAsync(
             attachmentDocumentIds,
@@ -5528,11 +5961,30 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 string? versionId;
                 if (pinned is not null)
                 {
-                    // bff-performance-r1 task 020 (review fix, #archive-pin): the post-send job reads exactly the version the send recorded.
+                    // bff-performance-r1 task 020 (review fix, #archive-pin): exactly the pinned version is read.
                     // source.Index < pinned.Count: the check step's item check (#4044) refused any other index.
                     versionId = pinned[source.Index].VersionId;
                     contentBytes = await ReadPinnedVersionAsync(
                         speFileStore, source.DocumentId, source.DriveId, source.ItemId, versionId, correlationId, source.Index, ct);
+
+                    // Intake task 043: a pinned version's size can differ from the file's reported size, so the bytes are counted.
+                    pinnedBytes += contentBytes.Length;
+                    if (!alreadySent && pinnedBytes > MaxTotalAttachmentSizeBytes)
+                    {
+                        throw new SdapProblemException(
+                            code: "ATTACHMENT_LIMIT_EXCEEDED",
+                            title: "Attachments Too Large",
+                            detail: $"Total attachment size exceeds {MaxTotalAttachmentSizeBytes / (1024 * 1024)}MB limit. "
+                                    + $"Total size so far: {pinnedBytes} bytes.",
+                            statusCode: 400,
+                            extensions: new Dictionary<string, object>
+                            {
+                                ["correlationId"] = correlationId,
+                                ["maxTotalSizeBytes"] = MaxTotalAttachmentSizeBytes,
+                                ["currentTotalSizeBytes"] = pinnedBytes,
+                                ["failedAtIndex"] = source.Index
+                            });
+                    }
                 }
                 else
                 {
@@ -5565,7 +6017,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
                 // Issue #4044: a send records the drive item it read, so its post-send job can refuse a row that points elsewhere later.
                 sources.Add(new OutboundAttachmentSource(
-                    source.DocumentId, source.DriveId, versionId, pinned is null ? source.ItemId : null));
+                    source.DocumentId, source.DriveId, versionId, alreadySent ? null : source.ItemId));
 
                 _logger.LogDebug(
                     "Attachment {Index}/{Total} prepared | Name: {Name}, Size: {Size} bytes, CorrelationId: {CorrelationId}",
@@ -5586,15 +6038,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// pointer's container is one its record may use (<see cref="RecordContainerResolver.IsDocumentPointerContainerAllowedAsync"/>),
     /// SPE reports the file, the file is within <see cref="AttachmentSourceCaps.MaxBytesPerFile"/> and has an allowed content type
     /// (both only when set), and the running total of reported sizes stays within <see cref="AttachmentSourceCaps.MaxTotalBytes"/>.
-    /// No file bytes are read here: the size and name come from the SPE metadata read.
+    /// No file bytes are read here: the size and type come from the SPE metadata read, the name from <see cref="AttachmentNameOf"/>.
     /// </summary>
     /// <param name="onChecked">
     /// Optional. Called for each document as soon as it passes, BEFORE the next document is checked, with the
     /// <see cref="SpeFileStore"/> of the check's scope (the email send reads each file here, so its refusal order is unchanged).
     /// </param>
     /// <param name="pinned">
-    /// Optional; set only by the email send's post-send job (issue #4044). Index-aligned with the documents: each document's row must
-    /// still point at the drive item the send read (<see cref="CommunicationPostSendAttachment.DriveItemId"/>), checked after the
+    /// Optional; set by the email send's post-send job (issue #4044) and by a send with pinned attachments (intake task 043).
+    /// Index-aligned with the documents: each document's row must
+    /// still point at the drive item the pin was taken from (<see cref="CommunicationPostSendAttachment.DriveItemId"/>), checked after the
     /// container check and before any metadata or byte is read; otherwise 409 <see cref="AttachmentVersionUnavailableCode"/>.
     /// </param>
     /// <returns>One <see cref="CheckedAttachmentSource"/> per document, in request order.</returns>
@@ -5780,8 +6233,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     });
             }
 
-            var fileName = metadata.Name ?? "attachment";
-            var contentType = InferContentType(fileName);
+            // The type is always the STORED file's: a document's name columns are editable, so they never decide what is allowed.
+            var storedName = metadata.Name ?? "attachment";
+            var contentType = InferContentType(storedName);
+            var fileName = AttachmentNameOf(docRecord, storedName, contentType);
             var fileSize = metadata.Size ?? 0;
 
             // Task 004 (task 002's K3): with a per-file cap, a file whose size SPE does not report cannot be shown to be within
@@ -5978,7 +6433,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         "The message was not sent: one or more of the attached documents is protected and cannot be shared in this conversation.";
 
     /// <summary>
-    /// The transport's fallback line for a message with attachments (FR-08 / NFR-03): <c>Attached: {file names}</c>, names only,
+    /// The generated line for a message with attachments (FR-08 / NFR-03): <c>Attached: {file names}</c>, names only,
     /// at most <see cref="MaxNamesInFallbackLine"/> names and then <c>and N more</c>, so the line stays short for a large send.
     /// task 005 review pass 2 (F1): a source whose copy is marked own-Restricted (FR-09 (c), <see cref="CheckedAttachmentSource.OwnAccessPermission"/>)
     /// is never named, only counted (<c>N protected file(s)</c>). The empty-body form of this line is STORED as the message body,
@@ -6010,98 +6465,597 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// The Message send's materialize step (messaging-communication-app-r4 task 004, FR-06/FR-07), after the message row exists:
     /// for each pre-flighted source, reads its bytes through <see cref="ReadAttachmentSourceAsync"/> (SpeFileStore, ADR-007) and
     /// hands them to <see cref="MessageAttachmentMaterializer.MaterializeAsync"/>, the only writer of the message's attachment
-    /// rows (ADR-002). Both are resolved through one scope, as the check step resolves its Scoped services.
+    /// rows (ADR-002). Both are resolved through a scope of the file's own (#4504: up to <see cref="MaxMessageAttachmentsInFlight"/> at once).
     /// </summary>
     /// <remarks>
     /// Never throws: the message is already sent. A file whose read or materialize fails is logged with the correlation id and
-    /// returned as not attached, with a reason (<see cref="AttachmentNotAttached"/>), and the next file continues. Two files with
+    /// returned as not attached, with a reason (<see cref="AttachmentNotAttached"/>), and the next file continues. Each file that
+    /// was stored is returned with what it created (#4114), so a send that fails later can undo it
+    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>). Two files with
     /// one name get <see cref="SpeUploadPath.UniqueFileName"/>'s " (n)" suffix, because the materializer's upload path is
     /// <c>{communicationId:N}_{name}</c> and a path-keyed upload replaces silently: without it the second file would overwrite the
     /// first one's bytes under both rows.
     /// </remarks>
-    private async Task<(int Attached, IReadOnlyList<AttachmentNotAttached> NotAttached)> MaterializeMessageAttachmentsAsync(
+    private async Task<(IReadOnlyList<MessageAttachmentReference> Stored, IReadOnlyList<AttachmentNotAttached> NotAttached)> MaterializeMessageAttachmentsAsync(
         Guid communicationId,
         IReadOnlyList<CheckedAttachmentSource> sources,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy,
         string correlationId,
-        CancellationToken ct)
+        CancellationToken ct,
+        Guid? threadId = null)
     {
-        var notAttached = new List<AttachmentNotAttached>();
-        var attached = 0;
-
-        void NotAttached(CheckedAttachmentSource source, string reason, Exception? ex)
+        AttachmentNotAttached NotAttached(CheckedAttachmentSource source, string reason, Exception? ex)
         {
             _logger.LogWarning(
                 ex,
                 "Message attachment not attached (the message was sent) | DocumentId: {DocumentId}, FileName: {FileName}, Reason: {Reason}, "
                 + "CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
                 source.DocumentId, source.FileName, reason, communicationId, correlationId);
-            notAttached.Add(new AttachmentNotAttached { DocumentId = source.DocumentId, FileName = source.FileName, Reason = reason });
+            return new AttachmentNotAttached { DocumentId = source.DocumentId, FileName = source.FileName, Reason = reason };
         }
 
+        // #4504: never throws, so every file ends in its own slot whatever happened to the others, and the undo sees each stored one.
+        async Task<(MessageAttachmentReference? Stored, AttachmentNotAttached? NotAttached)> StoreAsync(
+            CheckedAttachmentSource source, string storedName)
+        {
+            MessageAttachmentReference? stored = null;
+            try
+            {
+                // A scope per file: the materializer and what it resolves are Scoped and are not shared between files in flight.
+                await using var scope = (_scopeFactory ?? throw new InvalidOperationException(
+                    "IServiceScopeFactory is required to resolve the message attachment materializer.")).CreateAsyncScope();
+                var speFileStore = scope.ServiceProvider.GetRequiredService<SpeFileStore>();
+                var materializer = scope.ServiceProvider.GetRequiredService<MessageAttachmentMaterializer>();
+
+                var bytes = await ReadAttachmentSourceAsync(source, speFileStore, correlationId, ct);
+                using var content = new MemoryStream(bytes, writable: false);
+                var result = await materializer.MaterializeAsync(
+                    new MaterializeAttachmentRequest
+                    {
+                        CommunicationId = communicationId,
+                        RequestedBy = requestedBy,
+                        FileName = storedName,
+                        ContentType = source.ContentType,
+                        Content = content,
+                        CorrelationId = correlationId,
+                        OwnAccessPermission = source.OwnAccessPermission, // FR-09 (c), from the pre-flight
+                        ThreadId = threadId, // #3880 F1: the send's named thread (the row names none yet)
+                    },
+                    ct);
+
+                if (result.Succeeded)
+                {
+                    stored = result.Reference!;
+                    return (stored, null);
+                }
+
+                var reason = result.Problem?.Extensions.TryGetValue("errorCode", out var code) == true && code is string errorCode
+                    ? errorCode
+                    : AttachmentNotAttached.NotStored;
+                return (null, NotAttached(source, reason, null));
+            }
+            catch (Exception ex) when (stored is not null)
+            {
+                _logger.LogWarning(
+                    ex, "Closing the scope of a stored message attachment failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return (stored, null);
+            }
+            catch (SdapProblemException ex)
+            {
+                return (null, NotAttached(source, ex.Code, ex));
+            }
+            catch (Exception ex)
+            {
+                return (null, NotAttached(source, AttachmentNotAttached.NotStored, ex));
+            }
+        }
+
+        // Every name is taken before the first file starts, so the " (n)" suffixes follow the sender's order.
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var named = sources
+            .Select(source => (Source: source, StoredName: SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(source.FileName), usedNames)))
+            .ToList();
+
+        using var slots = new SemaphoreSlim(MaxMessageAttachmentsInFlight);
+        var outcomes = await Task.WhenAll(named.Select(async file =>
+        {
+            await slots.WaitAsync(CancellationToken.None); // a cancelled wait would lose the outcome of the files in flight
+            try
+            {
+                return await StoreAsync(file.Source, file.StoredName);
+            }
+            finally
+            {
+                slots.Release();
+            }
+        }).ToList());
+
+        return (
+            outcomes.Where(o => o.Stored is not null).Select(o => o.Stored!).ToList(),
+            outcomes.Where(o => o.NotAttached is not null).Select(o => o.NotAttached!).ToList());
+    }
+
+    /// <summary>
+    /// #4504: how many of a Message's files are read and stored at once. Each holds its bytes in memory (up to the per-file cap), and the
+    /// store and Dataverse both throttle, so it stays small.
+    /// </summary>
+    private const int MaxMessageAttachmentsInFlight = 3;
+
+    /// <summary>
+    /// #4114 (owner, 2026-12-12), #4211, #4212, #4654: fails a Message send that left its message where its sender cannot read it: filed under no
+    /// record and into no thread, or filed into a Direct thread its sender cannot read it through (a sender-only send, or a reply
+    /// into a Direct thread that is not a strict pair, or a Direct pair send the Direct team does not own whose sender cannot read it
+    /// after the owner step), or filed under a record its sender cannot read it through (#4654). Undoes what the send stored: each attachment
+    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>: link row, document, SPE item), its participant rows when the send wrote
+    /// them, then the <c>sprk_communication</c> row,
+    /// then <paramref name="emptyThreadId"/> when no other message is filed into it (<see cref="DeleteThreadIfEmptyAsync"/>).
+    /// Best-effort with <see cref="CancellationToken.None"/>: a delete that fails is logged as an Error naming what is left for manual
+    /// cleanup and never replaces the answer. Known limit (two faults, logged): a message row that cannot be deleted keeps whatever its
+    /// join granted. For a reply into a thread its other participants may already hold Read, so they can read a message its
+    /// sender was told was not saved; nobody else can. Returns the problem for the caller to throw: the 503 <see cref="MessageNotSavedCode"/>, the 409 of <paramref name="threadRefused"/> or the 403 of <paramref name="senderRefused"/>.
+    /// </summary>
+    /// <param name="why">What left it unreadable, for the log.</param>
+    /// <param name="emptyThreadId">The new thread the message joined (#4211), deleted with it when it holds nothing else.</param>
+    /// <param name="participantIndexWritten">The send wrote its participant index (#4211, the pair recheck after the owner step):
+    /// its <c>sprk_communicationparticipant</c> rows are deleted before the message, whose delete would only unlink them. A row
+    /// that cannot be read or deleted is logged as an Error for cleanup; it names no message, and only its creator owns it.</param>
+    /// <param name="threadRefused">#4318: the thread refused the message, so the problem returned is the 409
+    /// <see cref="ThreadRefusedMessageCode"/> instead of the 503. The undo is the same.</param>
+    /// <param name="senderRefused">#4654: Dataverse answered that the sender may not read the filed message, so the problem returned is
+    /// the send's 403 (<see cref="SenderCannotReadProblem"/>) instead of the 503. The undo is the same.</param>
+    private async Task<SdapProblemException> UndoUnreadableMessageAsync(
+        Guid communicationId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId, string why,
+        Guid? emptyThreadId = null, bool participantIndexWritten = false, bool threadRefused = false, bool senderRefused = false)
+    {
+        var problem = senderRefused ? SenderCannotReadProblem(correlationId)
+            : threadRefused ? ThreadRefusedMessageProblem(correlationId)
+            : MessageNotSavedProblem(correlationId);
+        _logger.LogError(
+            UnreadableMessageFailedEvent,
+            "{EventCode}: message {CommunicationId} {Why}, so its sender could not read it; the send fails and what it stored is removed "
+            + "| CorrelationId: {CorrelationId}",
+            UnreadableMessageFailedEventCode, communicationId, why, correlationId);
+
+        if (storedAttachments.Count > 0)
+            await UndoMessageAttachmentsAsync(communicationId, storedAttachments, correlationId);
+
+        if (participantIndexWritten)
+        {
+            try
+            {
+                var query = new QueryExpression(ParticipantIndexTable)
+                {
+                    ColumnSet = new ColumnSet(false),
+                    TopCount = 500,
+                };
+                query.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, communicationId);
+                var rows = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None)
+                    ?? throw new InvalidOperationException("The participant row read returned no result.");
+                foreach (var row in rows.Entities.ToList())
+                {
+                    try
+                    {
+                        await _genericEntityService.DeleteAsync(ParticipantIndexTable, row.Id, CancellationToken.None);
+                    }
+                    catch (Exception rowFailure)
+                    {
+                        _logger.LogError(
+                            rowFailure,
+                            "Participant row {ParticipantId} of failed message {CommunicationId} could not be deleted; it is left for "
+                            + "manual cleanup | CorrelationId: {CorrelationId}",
+                            row.Id, communicationId, correlationId);
+                    }
+                }
+            }
+            catch (Exception readFailure)
+            {
+                _logger.LogError(
+                    readFailure,
+                    "The participant rows of failed message {CommunicationId} could not be read; any are left for manual cleanup "
+                    + "| CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+            }
+        }
+
+        try
+        {
+            await _genericEntityService.DeleteAsync("sprk_communication", communicationId, CancellationToken.None);
+        }
+        catch (Exception deleteFailure)
+        {
+            _logger.LogError(
+                deleteFailure,
+                "Message {CommunicationId} could not be read by anyone and its sprk_communication row could not be deleted; it is "
+                + "left for manual cleanup | CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return problem;
+        }
+
+        if (emptyThreadId is { } threadId)
+            await DeleteThreadIfEmptyAsync(threadId, communicationId, correlationId);
+
+        return problem;
+    }
+
+    /// <summary>The participant index table (task 050): one row per (message, address, role), keyed by <c>sprk_communication</c>.</summary>
+    private const string ParticipantIndexTable = "sprk_communicationparticipant";
+
+    /// <summary>
+    /// #4211 (owner, 2026-12-15): the check of a Direct pair send after the owner step and before enrichment, so a failed send has
+    /// written nothing it cannot take back. Runs for a send routed to its pair's thread, and for a reply into a strict pair whose
+    /// sender could not read it before the step: a pair only, never a message with no pair, whose readers no job repairs. The sender
+    /// reads it: sent. The sender does not (or it could not be checked) but the Direct message owner team owns it: sent, with a
+    /// Warning; the share job may add a share its second grant missed. Otherwise the send fails with the 503 and the undo removes its attachments, its participant rows and the
+    /// message. A routed send passes its pair's thread as <paramref name="emptyThreadId"/>: it is deleted only when no other message
+    /// is filed into it, so a first send's new pair thread does not stay behind empty and shared with the recipient, while a pair
+    /// conversation that has messages is kept (find-or-create makes the thread again on a retry). A reply's thread is kept.
+    /// </summary>
+    private async Task FailUnlessPairSenderCanReadAsync(
+        Guid communicationId, Guid senderSystemUserId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId,
+        Guid? emptyThreadId = null)
+    {
+        var senderRead = await CheckSenderCanReadAsync(communicationId, senderSystemUserId, correlationId);
+        if (senderRead == SenderReadCheck.CanRead)
+            return;
+
+        if (await IsOwnedByTheDirectTeamAsync(communicationId, correlationId))
+        {
+            _logger.LogWarning(
+                "Direct pair message {CommunicationId} is owned by the Direct message owner team, but whether its sender can read it "
+                + "is {SenderRead}; it is sent, and the share job may add the sender's share | CorrelationId: {CorrelationId}",
+                communicationId, senderRead, correlationId);
+            return;
+        }
+
+        throw await UndoUnreadableMessageAsync(
+            communicationId, storedAttachments, correlationId,
+            senderRead == SenderReadCheck.Unknown
+                ? "is a Direct pair message the Direct team does not own, and whether its sender can read it could not be checked"
+                : "is a Direct pair message the Direct team does not own, and its sender cannot read it",
+            emptyThreadId: emptyThreadId, participantIndexWritten: true);
+    }
+
+    /// <summary>
+    /// #4211: whether <paramref name="communicationId"/> is owned by the Direct message owner team, as the lookup resolves it now.
+    /// <c>false</c> when the lookup is not composed, does not resolve, or a read faults (logged): not shown to be repairable.
+    /// </summary>
+    private async Task<bool> IsOwnedByTheDirectTeamAsync(Guid communicationId, string correlationId)
+    {
+        if (_directMessageOwnerTeam is null)
+            return false;
+
+        try
+        {
+            var message = await _genericEntityService.RetrieveAsync(
+                "sprk_communication", communicationId, ["ownerid"], CancellationToken.None);
+            if (message?.GetAttributeValue<EntityReference>("ownerid") is not { LogicalName: "team" } owner)
+                return false;
+
+            var direct = await _directMessageOwnerTeam.ResolveDirectMessageOwnerTeamAsync(CancellationToken.None);
+            return direct.IsResolved && direct.Fault is null && direct.TeamId == owner.Id;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not read whether message {CommunicationId} is owned by the Direct message owner team; treated as not "
+                + "| CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// #4654: whether a Message filed under a record must be read back as its sender after the join. The route has checked Read on the
+    /// thread's record and on the records the Message names; what is left is the core record they belong to (an invoice's matter) and
+    /// any record a reply inherits, under which the Message is filed too. Nothing to ask when the sender reads each such record, or there is none: they can read
+    /// the Message. The Message is asked about when a right is missing or was not answered, and when the join filed it under a record it
+    /// does not name (<c>RecordOwnershipResolver.IsOwnershipParent</c>), whose own core record is not on the row read here. For a Message that names no thread
+    /// the route has checked every record (#4641) but a core record that ranks after the named one: its join is to the named record's
+    /// own thread (<see cref="Engine.RegardingFieldMap.ComesBefore"/>). Never throws.
+    /// </summary>
+    private async Task<FiledReadNeed> FiledReadCheckAsync(
+        SendCommunicationRequest request, DataverseEntity preparedRecord, SentMessageThread sent, Guid senderSystemUserId,
+        string correlationId)
+    {
+        if (_recordShares is null || IsUnfiledMessageSend(request, preparedRecord))
+            return FiledReadNeed.None;
+
+        var primary = request.Associations is [{ } first, ..] ? first : null;
+        if (!request.ThreadId.HasValue && primary is null)
+            return FiledReadNeed.None;
+
+        var filedUnder = RecordsFiledUnder(preparedRecord)
+            .Where(record => request.ThreadId.HasValue || !IsSameRecord(record, (primary!.EntityType.Trim(), primary.EntityId)))
+            .ToList();
+
+        // The Message joins the thread of a record that comes before the one it names: the route has checked every record.
+        if (!request.ThreadId.HasValue
+            && !filedUnder.All(record => Engine.RegardingFieldMap.ComesBefore(primary!.EntityType, record.EntityType)))
+        {
+            return FiledReadNeed.None;
+        }
+
+        if (request.ThreadId.HasValue && sent.Anchor is { } anchor
+            && Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(anchor.EntityType)
+            && !filedUnder.Any(record => IsSameRecord(record, anchor)))
+        {
+            return FiledReadNeed.Ask;
+        }
+
+        // The records whose Read the route has checked: the named ones and the thread's own.
+        var asked = (request.Associations ?? [])
+            .Select(association => (EntityType: association.EntityType.Trim(), RecordId: association.EntityId)).ToList();
+        if (sent.Anchor is { } threadRecord)
+            asked.Add(threadRecord);
+
+        var need = FiledReadNeed.None;
+        foreach (var (entityType, recordId) in filedUnder.Where(record => !asked.Any(known => IsSameRecord(known, record))))
+        {
+            try
+            {
+                var rights = await _recordShares.GetPrincipalRightsOrUnknownAsync(
+                    senderSystemUserId, RegardingLookupMap[entityType].EntitySetName, recordId, CancellationToken.None);
+                if (rights is not { } held)
+                    return FiledReadNeed.AskUnanswered;
+                if (!held.HasFlag(AccessRights.Read))
+                    need = FiledReadNeed.Ask;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "The sender's Read on a record their message is filed under could not be checked; the message itself is checked "
+                    + "instead | CorrelationId: {CorrelationId}",
+                    correlationId);
+                return FiledReadNeed.AskUnanswered;
+            }
+        }
+
+        return need;
+
+        // A record is its table and its id: two tables can hold the same id.
+        static bool IsSameRecord((string EntityType, Guid RecordId) one, (string EntityType, Guid RecordId) other) =>
+            one.RecordId == other.RecordId && string.Equals(one.EntityType, other.EntityType, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Every record a communication row is filed under, over the lookups this service files it by (<see cref="RegardingLookupMap"/>): the
+    /// IP family and the IP right included, which <see cref="Engine.RegardingFieldMap.All"/> does not list until #4023.
+    /// </summary>
+    internal static IReadOnlyList<(string EntityType, Guid RecordId)> RecordsFiledUnder(DataverseEntity communication) =>
+        RegardingLookupMap
+            .Where(entry => communication.GetAttributeValue<EntityReference>(entry.Value.LookupField) is { } regarding && regarding.Id != Guid.Empty)
+            .Select(entry => (entry.Key, communication.GetAttributeValue<EntityReference>(entry.Value.LookupField)!.Id))
+            .ToList();
+
+    /// <summary>#4211: what <see cref="CheckSenderCanReadAsync"/> learned about the sender of a just-filed Message.</summary>
+    private enum SenderReadCheck
+    {
+        /// <summary>Dataverse answered that the sender holds Read.</summary>
+        CanRead,
+
+        /// <summary>Dataverse answered "no access", after the re-asks.</summary>
+        CannotRead,
+
+        /// <summary>Dataverse said nothing about the sender (a fault, a throttle, or a 403 that is not an access answer such as a
+        /// missing <c>prvActOnBehalfOfAnotherUser</c>). Fails closed, logged apart from <see cref="CannotRead"/>.</summary>
+        Unknown,
+
+        /// <summary>The people who read the message were not read at its join, so the sender's own rights prove nothing about it.</summary>
+        ReadersUnknown,
+    }
+
+    /// <summary>
+    /// #4211: the wait before asking again whether the sender can read a message that answered "no access". Dataverse answers a
+    /// row created seconds earlier with a 404, read as no access, until it has replicated; the schedule is the probe's
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.NotFoundRetryDelay"/>, 0.4 s then 1.2 s).
+    /// <c>null</c> stops. A test seam.
+    /// </summary>
+    internal Func<int, TimeSpan?> SenderReadReaskDelay { get; init; } =
+        Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.NotFoundRetryDelay;
+
+    /// <summary>
+    /// #4211: whether the sender of a just-filed Message can read it, from Dataverse's effective rights (roles, teams, ownership
+    /// and shares; <c>RetrievePrincipalAccess</c> naming the sender). A "no access" answer is asked again on
+    /// <see cref="SenderReadReaskDelay"/>, because it is also what a not-yet-replicated new row answers. A fault or a non-access
+    /// 403 is <see cref="SenderReadCheck.Unknown"/>. <see cref="SenderReadCheck.CanRead"/> when the share seam is not composed
+    /// (production always composes it: <c>CommunicationModule</c>). Never throws.
+    /// </summary>
+    /// <param name="readersKnown"><see cref="ReadersAreKnown"/>. <c>false</c> answers <see cref="SenderReadCheck.ReadersUnknown"/>,
+    /// whatever the sender's own rights are.</param>
+    private async Task<SenderReadCheck> CheckSenderCanReadAsync(
+        Guid communicationId, Guid senderSystemUserId, string correlationId, bool readersKnown = true)
+    {
+        if (_recordShares is null)
+            return SenderReadCheck.CanRead;
+
+        if (!readersKnown)
+        {
+            _logger.LogWarning(
+                "The people who read message {CommunicationId} were not read at its join | CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return SenderReadCheck.ReadersUnknown;
+        }
+
+        for (var attempt = 1; ; attempt++)
+        {
+            AccessRights? rights;
+            try
+            {
+                rights = await _recordShares.GetPrincipalRightsOrUnknownAsync(
+                    senderSystemUserId, Sprk.Bff.Api.Api.Filters.CommunicationRecordAuthorizationFilter.CommunicationEntitySet,
+                    communicationId, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Whether the sender can read message {CommunicationId} could not be checked (the rights read faulted); the send "
+                    + "fails | CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return SenderReadCheck.Unknown;
+            }
+
+            if (rights is not { } answered)
+            {
+                _logger.LogWarning(
+                    "Whether the sender can read message {CommunicationId} could not be checked (Dataverse gave no access answer, e.g. "
+                    + "the application user lacks prvActOnBehalfOfAnotherUser); the send fails | CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return SenderReadCheck.Unknown;
+            }
+
+            if (answered.HasFlag(AccessRights.Read))
+                return SenderReadCheck.CanRead;
+
+            if (SenderReadReaskDelay(attempt) is not { } delay)
+                return SenderReadCheck.CannotRead;
+
+            await Task.Delay(delay, CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// #4211: whether <paramref name="communicationId"/> is a strict Direct pair (two distinct systemusers in <c>sprk_sentby</c> and
+    /// <c>sprk_directrecipient</c>, <see cref="Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ParticipantsOf"/>): the
+    /// only shape the owner step and the share job repair. A fault answers <c>false</c> (fail closed: not shown to be repairable).
+    /// </summary>
+    private async Task<bool> IsStrictDirectPairAsync(Guid communicationId, string correlationId)
+    {
+        try
+        {
+            var message = await _genericEntityService.RetrieveAsync(
+                "sprk_communication", communicationId, Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.MessageColumns,
+                CancellationToken.None);
+            var pair = message is not null
+                && Sprk.Bff.Api.Services.Access.DirectMessageParticipantShares.ParticipantsOf(message).Participants is not null;
+            if (pair)
+            {
+                _logger.LogWarning(
+                    "Message {CommunicationId} is a Direct pair its sender cannot read yet; it is checked again after the Direct "
+                    + "owner step | CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+            }
+
+            return pair;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not read whether message {CommunicationId} is a Direct pair; treated as not repairable | CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// #4211: deletes the Direct thread of a failed sender-only send, or of a failed send routed to its pair's thread, once its
+    /// message is deleted, only when no other message is filed into it (so a conversation that has messages is never removed). Never throws: a read or delete that fails
+    /// is logged as a Warning naming the thread for cleanup.
+    /// </summary>
+    private async Task DeleteThreadIfEmptyAsync(Guid threadId, Guid communicationId, string correlationId)
+    {
+        try
+        {
+            var query = new QueryExpression("sprk_communication")
+            {
+                ColumnSet = new ColumnSet(false),
+                TopCount = 1,
+            };
+            query.Criteria.AddCondition(ThreadResolver.ThreadLookupOnCommunication, ConditionOperator.Equal, threadId);
+            var others = await _genericEntityService.RetrieveMultipleAsync(query, CancellationToken.None);
+            if (others is null || others.Entities.Count > 0)
+                return; // a read that answers nothing does not prove the thread empty: keep it
+
+            await _genericEntityService.DeleteAsync("sprk_communicationthread", threadId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "The thread {ThreadId} of failed message {CommunicationId} could not be checked or deleted; it may be left empty for "
+                + "cleanup | CorrelationId: {CorrelationId}",
+                threadId, communicationId, correlationId);
+        }
+    }
+
+    /// <summary>The 503 <see cref="MessageNotSavedCode"/> problem: fixed text and the correlation id, never exception text (#3903).</summary>
+    private static SdapProblemException MessageNotSavedProblem(string correlationId) => new(
+        code: MessageNotSavedCode,
+        title: "Message Not Sent",
+        detail: "The message could not be saved, so it was not sent. Try again.",
+        statusCode: 503,
+        extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
+
+    /// <summary>#4654: what <see cref="FiledReadCheckAsync"/> answers.</summary>
+    private enum FiledReadNeed
+    {
+        /// <summary>The sender reads the records the Message is filed under: nothing to ask.</summary>
+        None,
+
+        /// <summary>Ask Dataverse about the Message: a right on one of its records is not held, or could not be told from the row.</summary>
+        Ask,
+
+        /// <summary>Ask about the Message; a right on one of its records was not answered, so a "no" may not last.</summary>
+        AskUnanswered,
+    }
+
+    /// <summary>#4654: the 403 the send route answers for a record its caller may not use, with fixed text; it names no record.</summary>
+    private static SdapProblemException SenderCannotReadProblem(string correlationId) => new(
+        code: Sprk.Bff.Api.Api.Filters.CommunicationRecordAuthorizationFilter.SendDenyReasonCode,
+        title: "Message Not Sent",
+        detail: "You don't have the access you need to read this message once it is filed, so it was not sent.",
+        statusCode: 403,
+        extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
+
+    /// <summary>The 409 <see cref="ThreadRefusedMessageCode"/> problem (#4318): fixed text; it names no record, owner or team.</summary>
+    private static SdapProblemException ThreadRefusedMessageProblem(string correlationId) => new(
+        code: ThreadRefusedMessageCode,
+        title: "Message Not Sent",
+        detail: "This conversation can't take the message, so it was not sent. Sending it again won't help. "
+            + "Start a new conversation, or ask an administrator.",
+        statusCode: 409,
+        extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
+
+    /// <summary>
+    /// #4114: undoes each attachment a failed Message send stored, through the materializer resolved from a scope of its own (the
+    /// materialize step's scope is gone). Never throws: if the materializer cannot be resolved, each attachment is logged as an Error
+    /// naming what is left for manual cleanup.
+    /// </summary>
+    private async Task UndoMessageAttachmentsAsync(
+        Guid communicationId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId)
+    {
         AsyncServiceScope scope;
-        SpeFileStore speFileStore;
         MessageAttachmentMaterializer materializer;
         try
         {
             scope = (_scopeFactory ?? throw new InvalidOperationException(
                 "IServiceScopeFactory is required to resolve the message attachment materializer.")).CreateAsyncScope();
-            speFileStore = scope.ServiceProvider.GetRequiredService<SpeFileStore>();
             materializer = scope.ServiceProvider.GetRequiredService<MessageAttachmentMaterializer>();
         }
         catch (Exception ex)
         {
-            foreach (var source in sources)
-                NotAttached(source, AttachmentNotAttached.NotStored, ex);
-            return (0, notAttached);
+            foreach (var stored in storedAttachments)
+            {
+                _logger.LogError(
+                    ex,
+                    "Message attachment '{FileName}' for communication {CommunicationId} could not be undone; sprk_communicationattachment "
+                    + "{AttachmentId}, sprk_document {DocumentId} and SPE item {GraphItemId} in drive {DriveId} are left for manual "
+                    + "cleanup | CorrelationId: {CorrelationId}",
+                    stored.FileName, communicationId, stored.CommunicationAttachmentId, stored.DocumentId, stored.GraphItemId,
+                    stored.GraphDriveId, correlationId);
+            }
+            return;
         }
 
         await using (scope)
         {
-            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var source in sources)
-            {
-                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(source.FileName), usedNames);
-                try
-                {
-                    var bytes = await ReadAttachmentSourceAsync(source, speFileStore, correlationId, ct);
-                    using var content = new MemoryStream(bytes, writable: false);
-                    var result = await materializer.MaterializeAsync(
-                        new MaterializeAttachmentRequest
-                        {
-                            CommunicationId = communicationId,
-                            RequestedBy = requestedBy,
-                            FileName = storedName,
-                            ContentType = source.ContentType,
-                            Content = content,
-                            CorrelationId = correlationId,
-                            OwnAccessPermission = source.OwnAccessPermission, // FR-09 (c), from the pre-flight
-                        },
-                        ct);
-
-                    if (result.Succeeded)
-                    {
-                        attached++;
-                        continue;
-                    }
-
-                    var reason = result.Problem?.Extensions.TryGetValue("errorCode", out var code) == true && code is string errorCode
-                        ? errorCode
-                        : AttachmentNotAttached.NotStored;
-                    NotAttached(source, reason, null);
-                }
-                catch (SdapProblemException ex)
-                {
-                    NotAttached(source, ex.Code, ex);
-                }
-                catch (Exception ex)
-                {
-                    NotAttached(source, AttachmentNotAttached.NotStored, ex);
-                }
-            }
+            foreach (var stored in storedAttachments)
+                await materializer.UndoAsync(stored, communicationId, correlationId);
         }
-
-        return (attached, notAttached);
     }
 
     /// <summary>The 409 <see cref="AttachmentVersionUnavailableCode"/> refusal of a pinned post-send read (task 020 review fix, #archive-pin;
@@ -6200,6 +7154,31 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// The name an attached document's copy carries (#4421): the document's own file name, or its document name when the file name is
+    /// blank or only repeats the SPE stored name (a stored name can be an id nobody recognises). It always keeps the stored file's
+    /// type: an extension that does not match gets the stored one appended. With neither name, the stored name.
+    /// </summary>
+    internal static string AttachmentNameOf(DocumentEntity document, string storedName, string storedContentType)
+    {
+        // "Untitled" is what the document read answers for an empty sprk_documentname, not a name.
+        var documentName = string.Equals(document.Name, "Untitled", StringComparison.OrdinalIgnoreCase) ? null : document.Name;
+        var ownName = new[] { document.FileName, documentName }
+            .Select(name => SpeUploadPath.SanitizeFileName(name, fallback: storedName))
+            .FirstOrDefault(name => !string.Equals(name, storedName, StringComparison.OrdinalIgnoreCase));
+        if (ownName is null)
+            return storedName;
+
+        var storedExtension = Path.GetExtension(storedName);
+        var keepsType = storedExtension.Length == 0
+            || string.Equals(Path.GetExtension(ownName), storedExtension, StringComparison.OrdinalIgnoreCase)
+            || (storedContentType != UnknownContentType && InferContentType(ownName) == storedContentType);
+        return keepsType ? ownName : ownName + storedExtension;
+    }
+
+    /// <summary>What <see cref="InferContentType"/> answers for an extension it does not know.</summary>
+    private const string UnknownContentType = "application/octet-stream";
+
+    /// <summary>
     /// Infers a MIME content type from a file name's extension.
     /// Falls back to application/octet-stream for unknown extensions.
     /// </summary>
@@ -6216,6 +7195,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ".ppt" => "application/vnd.ms-powerpoint",
             ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             ".txt" => "text/plain",
+            // r4 task 090: the other extensions a browser reports an allowed type for; the attach button accepts by that type.
+            ".text" or ".log" => "text/plain",
+            ".markdown" => "text/markdown",
+            ".jfif" => "image/jpeg",
             ".md" => "text/markdown", // r4 task 004 (task 002's K4): a Markdown document meets the Communication allow-list
             ".csv" => "text/csv",
             ".html" or ".htm" => "text/html",
@@ -6229,7 +7212,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ".svg" => "image/svg+xml",
             ".eml" => "message/rfc822",
             ".msg" => "application/vnd.ms-outlook",
-            _ => "application/octet-stream"
+            _ => UnknownContentType
         };
     }
 

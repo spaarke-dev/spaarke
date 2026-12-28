@@ -206,7 +206,7 @@ public class SignalClosureService
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 total = total with { PolicyFailures = total.PolicyFailures + 1 };
-                _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
+                _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed,
                     "Policy {PolicyCode} is not in force but its open Signals could not be read ({ExceptionType}); they were not closed this run.",
                     code, ex.GetType().Name);
             }
@@ -283,7 +283,7 @@ public class SignalClosureService
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
+                _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed,
                     "The open Signals of the Off and Retired policies could not be read on page {Page} ({ExceptionType}); {SignalsRead} were read " +
                     "in all, and the Signals after them were not checked this run.",
                     page, ex.GetType().Name, signalsRead);
@@ -410,7 +410,7 @@ public class SignalClosureService
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogWarning(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
+                _logger.LogWarning(OntologyWriterEvents.EvaluatorPolicyFailed,
                     "The Signals {Whose} whose stored evidence may carry detail could not be read on page {Page} ({ExceptionType}); {RowsRead} were " +
                     "read. The redaction reads every Off or Retired policy's Signals instead this run.",
                     whose, page, ex.GetType().Name, rowsRead);
@@ -535,7 +535,7 @@ public class SignalClosureService
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
+                logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed,
                     "The {Label} could not be read on page {Page} ({ExceptionType}); {RowsRead} were read in all, and the {Label} after them " +
                     "were not checked this run.",
                     label, page, ex.GetType().Name, rows.Count, label);
@@ -773,7 +773,7 @@ public class SignalClosureService
                     continue;
                 }
 
-                _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed, ex,
+                _logger.LogError(OntologyWriterEvents.EvaluatorPolicyFailed,
                     "Signal {SignalId} of policy {PolicyCode} was not closed (resolution {Resolution}, {ExceptionType}).",
                     signal.Id, policyCode, resolution, ex.GetType().Name);
             }

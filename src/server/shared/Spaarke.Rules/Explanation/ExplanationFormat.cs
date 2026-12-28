@@ -160,7 +160,7 @@ internal static class ExplanationFormat
         ContentCompletionOutcome.Extended => "Extended",
         ContentCompletionOutcome.Waived => "Waived",
         ContentCompletionOutcome.Abandoned => "Abandoned",
-        ContentCompletionOutcome.Missed => "Missed",
+        ContentCompletionOutcome.Missed => "Date passed", // owner decision 2026-12-14: no user text says "missed" (the enum stays)
         ContentCompletionOutcome.NotApplicable => "Not applicable",
         _ => throw new ExplanationException("The completion outcome is not one of the closed set."),
     };

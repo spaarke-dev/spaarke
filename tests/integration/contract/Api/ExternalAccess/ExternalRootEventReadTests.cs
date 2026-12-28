@@ -466,7 +466,9 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
     {
         var query = ExternalDataService.BuildEventsQuery(kind, RecordA);
 
-        Uri.UnescapeDataString(query).Should().StartWith($"sprk_events?$filter={lookup} eq {RecordA}&$select=");
+        Uri.UnescapeDataString(query).Should().StartWith(
+            $"sprk_events?$filter={lookup} eq {RecordA} and (sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')&$select=",
+            "a docket candidate is left out, an event without a type code stays (rules engine 500b)");
         query.Should().EndWith("&$orderby=sprk_duedate asc,sprk_eventid asc");
         query.Should().NotContain("$top", "$top suppresses @odata.nextLink (task 105)");
     }
@@ -475,7 +477,7 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
     public void BuildEventsQuery_ForTheProject_IsTheShippedQueryPlusTheTwoOtherLookups()
     {
         ExternalDataService.BuildEventsQuery(RecordA).Should().Be(
-            "sprk_events?$filter=" + Uri.EscapeDataString($"_sprk_regardingproject_value eq {RecordA}")
+            "sprk_events?$filter=" + Uri.EscapeDataString($"_sprk_regardingproject_value eq {RecordA} and (sprk_eventtypecode eq null or sprk_eventtypecode ne 'SYS.DOCKET_CANDIDATE')")
             + "&$select=sprk_eventid,sprk_eventname,sprk_duedate,statuscode,createdon,_sprk_regardingproject_value"
             + ",_sprk_regardingmatter_value,_sprk_regardingworkassignment_value"
             + ",_sprk_createdbyperson_value,_sprk_createdbycontact_value"
@@ -486,7 +488,7 @@ public sealed class ExternalRootEventReadTests : IClassFixture<ExternalRootEvent
             // Task 187: the event's other parents, whose LIVE roots the rule takes in.
             + ",_sprk_regardingagreement_value,_sprk_regardinganalysis_value,_sprk_regardingbudget_value"
             + ",_sprk_regardingcommunication_value,_sprk_regardingevent_value,_sprk_regardinginvoice_value"
-            + ",_sprk_regardingreportcard_value"
+            + ",_sprk_regardingipfamily_value,_sprk_regardingipright_value,_sprk_regardingreportcard_value"
             // ebilling-r1 task 130-0b F3b fix round 1: the one filing edge the invoice ancestor walk follows that is not selected
             // above (InvoiceLinks.ParentValueColumnsOf).
             + ",_sprk_regardingservicerequest_value"

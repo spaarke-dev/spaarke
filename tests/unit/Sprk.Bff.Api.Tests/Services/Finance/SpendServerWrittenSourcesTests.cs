@@ -609,6 +609,68 @@ public class SpendServerWrittenSourcesTests
         (await PendingAsync("rollup", world)).Should().Be(30m, "one pending reader: the rollup calls ReadPendingSpendAsync");
     }
 
+    // ── Task 207 (EB-D-280): the timeline's pending series, from the same open invoices as Pending Spend ──
+
+    private static List<JsonElement> Timeline(RollupRun run)
+    {
+        using var doc = JsonDocument.Parse((string)run.Written.Single(f => f.ContainsKey("sprk_monthlyspendtimeline"))["sprk_monthlyspendtimeline"]!);
+        return doc.RootElement.EnumerateArray().Select(row => row.Clone()).ToList();
+    }
+
+    private static bool HasKey(JsonElement row, string key) => row.TryGetProperty(key, out _);
+
+    private static bool IsPendingRead(QueryExpression query) =>
+        query.EntityName == FinanceBaseValues.InvoiceEntity
+        && query.Criteria.Conditions.Any(c => c.AttributeName == "statuscode" && c.Values.Contains(InvoiceStatusCodes.InReview));
+
+    [Fact]
+    public async Task T207_TheTimeline_CarriesPendingPerMonth_FromTheSameOpenInvoicesAsPendingSpend()
+    {
+        var now = DateTime.UtcNow;
+        var thisMonth = now.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture);
+        var world = new SpendWorld();
+        world.Approved(Matter, MatterId, 100m)["sprk_invoicedate"] = now;
+        world.Pending(Matter, MatterId, 50m)["sprk_invoicedate"] = now;
+        world.Pending(Matter, MatterId, 20m, approved: 15m)["sprk_invoicedate"] = now;       // the approved total is the amount
+        world.Pending(Matter, MatterId, 7m).Attributes.Remove("sprk_invoicedate");          // no date: in Pending Spend, on no bar
+        world.Pending(Matter, MatterId, 9m)["sprk_invoicedate"] = now.AddMonths(-13);        // older than the 12 months: on no bar
+        var held = world.Invoice(Matter, MatterId, 600m, InvoiceStatusCodes.InReview);       // held: in neither
+        held["sprk_invoicedate"] = now;
+        world.OwnSubmission(held, kind: "Blocked");
+
+        var run = await RunRollupAsync(world);
+
+        run.Pending.Should().Be(81m, "50 + 15 + 7 + 9; the held invoice is not pending");
+        var rows = Timeline(run);
+        rows.Should().HaveCount(12);
+        rows.Should().OnlyContain(r => HasKey(r, "pending") && HasKey(r, "spend"), "every month carries both series");
+        var current = rows.Single(r => r.GetProperty("month").GetString() == thisMonth);
+        current.GetProperty("spend").GetDecimal().Should().Be(100m, "counted spend is unchanged");
+        current.GetProperty("pending").GetDecimal().Should().Be(65m, "50 + 15, placed by invoice date");
+        rows.Sum(r => r.GetProperty("pending").GetDecimal()).Should().Be(65m, "an undated or older open invoice is on no bar");
+        world.Reads.Count(IsPendingRead).Should().Be(1, "Pending Spend and the timeline share one read of the open invoices");
+    }
+
+    [Fact]
+    public async Task T207_APendingReadFault_LeavesPendingOutOfTheTimeline_AndTheCountedRollupStillWrites()
+    {
+        var now = DateTime.UtcNow;
+        var world = new SpendWorld();
+        world.Approved(Matter, MatterId, 100m)["sprk_invoicedate"] = now;
+        world.Pending(Matter, MatterId, 50m)["sprk_invoicedate"] = now;
+        world.FaultOn = query => IsPendingRead(query) ? new InvalidOperationException("pending read failed") : null;
+
+        var run = await RunRollupAsync(world);
+
+        run.Counted.Should().Be(100m, "a pending fault never stops the counted rollup");
+        run.Pending.Should().BeNull("Pending Spend keeps its stored value");
+        var rows = Timeline(run);
+        rows.Should().HaveCount(12);
+        rows.Should().OnlyContain(r => !HasKey(r, "pending"), "no pending series rather than a pending of 0");
+        rows.Single(r => r.GetProperty("month").GetString() == now.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture))
+            .GetProperty("spend").GetDecimal().Should().Be(100m);
+    }
+
     // ── Count: 1 invoice and 50 invoices make the same reads ──
 
     [Fact]

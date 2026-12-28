@@ -21,6 +21,13 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     private readonly Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? _directOwner;
     private readonly Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? _lockedWriteProbe;
     private readonly Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? _mirror;
+    private readonly Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate? _emailDocumentGate;
+
+    /// <summary>Task 156c: the code of a link change on an email document this handler refuses (notes D4).</summary>
+    internal const string EmailDocumentLinkRefusedCode = "document.filing_change_refused";
+
+    /// <summary>The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/> (rules-engine task 405b).</summary>
+    private readonly Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? _renewals;
 
     /// <param name="children">#2091: the ONE step after a re-file (<see cref="Sprk.Bff.Api.Services.Access.SecureChildReconciler.AfterRefileAsync"/>).
     /// REQUIRED: without it a re-file into a Secure record would silently leave the row business-unit readable. Scoped, like
@@ -39,10 +46,15 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// <param name="lockedWriteProbe">#2799: the rights question a person's write of a locked invoice-family column is checked
     /// with, naming that person (<see cref="InvoiceFamilyLockedWrite.RightsOfPrincipal"/>). Optional: without it such a write is
     /// unanswered (<see cref="InvoiceFamilyCoreRecordGuard.ReadFailedCode"/>) and nothing is written (fail closed).</param>
+    /// <param name="emailDocumentGate">spaarkeai-word-add-in-r1 task 156c: THE email-document write gate (Scoped, registered by
+    /// CommunicationModule) a document's link change is asked before anything is written. Optional: without it every such change is
+    /// refused (fail closed).</param>
     /// <param name="mirror">spaarkeai-word-add-in-r1 task 158 part 3e: the email-document mirror (Scoped, registered by
     /// CommunicationModule) a plain write of a communication's filing runs its session through
     /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AroundPlainWriteAsync"/>). Optional: without it
     /// such a write is the write alone, as on every other plain writer.</param>
+    /// <param name="renewals">rules-engine task 405b: the renewals switch, for the renewal Task check
+    /// (<see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>). Registered by the host; absent, the check runs as if it were on.</param>
     public DataverseUpdateHandler(
         IFieldMappingDataverseService fieldMappingService,
         IGenericEntityService genericEntityService,
@@ -55,8 +67,12 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? readAsPerson = null,
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? lockedWriteProbe = null,
-        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror = null)
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror = null,
+        Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate? emailDocumentGate = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
+        _renewals = renewals;
+        _emailDocumentGate = emailDocumentGate;
         _mirror = mirror;
         _directOwner = directOwner;
         _lockedWriteProbe = lockedWriteProbe;
@@ -116,7 +132,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // #2250 (owner decision, option 2): asked as WriteIdentity.Playbook (every AppOnly set, plus a root's Assigned-To
         // columns), so a playbook's output mapping never causes an Assigned-To grant.
         if (InheritedAccessPermission.RefuseAppOnlyWrite(
-                entityLogicalName, fields.Keys, InheritedAccessPermission.WriteIdentity.Playbook) is { } documentRefusal)
+                entityLogicalName, fields.Keys, InheritedAccessPermission.WriteIdentity.Playbook, _logger) is { } documentRefusal)
         {
             // Every refusal here is about an update to an existing row (EB-D-207's writer-only column, an access column, an
             // access table...): not the owner constructor, whose message is about a create's owner (DEF-057). The update's own
@@ -140,6 +156,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         if (RecordTableRules.RefuseWriterOnlyTableUpdate(entityLogicalName) is { } writerOnly)
         {
             throw new RecordOwnerUnresolvedException(entityLogicalName, writerOnly.RefusalCode!, writerOnly.Reason!);
+        }
+
+        // spaarkeai-word-add-in-r1 task 156c (notes D4): a playbook output mapping never moves an email document. A link change on
+        // a document is asked THE email-document write gate before anything else is read or written; only a document that is no
+        // email document (OwnRefile) or a write that changes no link (Unchanged) goes on. Everything else is refused, with words
+        // that name no communication. No gate in the host refuses too (fail closed).
+        if (await RefuseEmailDocumentLinkChangeAsync(entityLogicalName, recordId, fields, impersonateSystemUserId, ct)
+                .ConfigureAwait(false) is { } linkRefusal)
+        {
+            throw linkRefusal;
         }
 
         // ebilling-r1 DEF-022 (#2056): an invoice or invoice line names exactly one core record, a line regards its invoice's,
@@ -217,6 +243,41 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused(entityLogicalName, privateRefusal);
         }
 
+        // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create,
+        // asked on the columns this write sends, for both paths, before anything is written (app-only read; a fault refuses). uac-r2
+        // pass 1 (F1-a): a row the lock's read did not find is answered as this handler's update-only write answers one (RecordMissing).
+        // Task 405ag: and an Action deadlines were made from keeps them too. On a person's write a row they cannot read gets no such answer: Dataverse
+        // answers the write. This handler writes on no row version, so it gives no way back.
+        var accepted = new Sprk.Bff.Api.Services.Rules.Execution.EngineEventAcceptedChange();
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                _genericEntityService, entityLogicalName, recordId, fields,
+                Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                    _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId),
+                _logger, ct, accepted: accepted).ConfigureAwait(false) is { } lockRefusal)
+        {
+            throw lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound
+                ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, CarriesLookupBind(fields.Keys))
+                : Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(entityLogicalName, lockRefusal);
+        }
+
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. On a person's
+        // write a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                _genericEntityService, _renewals, entityLogicalName, recordId, fields,
+                Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                    _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId),
+                _logger, ct).ConfigureAwait(false) is { } renewalRefusal)
+        {
+            throw Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UpdateRefused(entityLogicalName, renewalRefusal);
+        }
+
+        // The one write of the plain update and of the re-file. Task 405ag: once it is done, the engine rows of an Action it changed are read once more.
+        async Task Write(CancellationToken token)
+        {
+            await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId).ConfigureAwait(false);
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(accepted, _logger);
+        }
+
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
         // re-file (SecureChildReconciler.AfterRefileAsync), as every other re-file writer does. Whether the row was isolated
         // is read BEFORE the write (once more after a fault — a timeout included — then handed to the step as a fault): a move
@@ -262,7 +323,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                     current: null,
                     async token =>
                     {
-                        await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId);
+                        await Write(token).ConfigureAwait(false);
                         return true;
                     },
                     ct).ConfigureAwait(false);
@@ -276,7 +337,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             }
             else
             {
-                await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, ct, impersonateSystemUserId);
+                await Write(ct).ConfigureAwait(false);
             }
         }
         else
@@ -309,7 +370,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
                         : null,
                 },
-                token => WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId),
+                Write,
                 ct);
             if (reparent.IsRefused)
             {
@@ -370,6 +431,11 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         CancellationToken ct,
         Guid? impersonateSystemUserId)
     {
+        // spaarke-ip-module-r1 DEF-60 (#4666): an edit of an inventor link or ownership row marks it LOCAL in the same write, as every
+        // other update path does. The mark is the server's column: UpdateAsync judged the caller's fields without it, and it joins only
+        // what is written here (the one write of the plain update and of the re-file, with and without concurrency control).
+        fields = OwnedChildWrite.WithServerMarks(entityLogicalName, fields);
+
         if (concurrencyMode == ConcurrencyMode.Optimistic)
         {
             await UpdateWithOptimisticConcurrencyAsync(
@@ -425,6 +491,146 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         catch (KeyNotFoundException)
         {
             throw RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, CarriesLookupBind(fields.Keys));
+        }
+    }
+
+    /// <summary>
+    /// Task 156c (notes D4): the refusal of a <c>sprk_document</c> link change the email-document write gate does not leave to this
+    /// handler, or <see langword="null"/> when the write goes on (another table; no link column; a document that is no email
+    /// document). A value this handler cannot read as a clear, a record or a <c>/set(id)</c> bind is refused, as is a host
+    /// without the gate and a gate fault. The words name no communication.
+    /// <para>Task 156c (uac-r2 ruling on the gate's app-only read): on a write AS a person, the document is first read AS that person
+    /// (<see cref="DocumentVisibleToPersonAsync"/>), before the gate reads anything app-only. A document they cannot see, and one
+    /// whose visibility cannot be told, get the update-only write's own not-found (<see cref="RecordNotFoundRefusal"/>), so the
+    /// answer never tells an email document from an ordinary one.</para>
+    /// </summary>
+    private async Task<RecordOwnerUnresolvedException?> RefuseEmailDocumentLinkChangeAsync(
+        string entityLogicalName, Guid recordId, IReadOnlyDictionary<string, object?> fields, Guid? impersonateSystemUserId,
+        CancellationToken ct)
+    {
+        if (!string.Equals(entityLogicalName.Trim(), "sprk_document", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        // Keyed by the NORMALIZED column (task 156 review); a column the mapping names twice (a plain key beside its bind) is
+        // refused, as the gate refuses it, never decided on one of its two values.
+        var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        var unreadable = false;
+        var duplicate = false;
+        var sourceType = default(Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite);
+        foreach (var (key, value) in fields)
+        {
+            var column = Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(key);
+            if (!Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TriggerColumns.Contains(column))
+                continue;
+
+            // Task 156 review: the source type's new value goes to the gate (which refuses one not given).
+            if (string.Equals(column, Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn, StringComparison.Ordinal))
+                sourceType = new Sprk.Bff.Api.Services.Communication.EmailDocumentSourceTypeWrite(value);
+
+            var target = DocumentLinkFields.All
+                .FirstOrDefault(f => string.Equals(f.LogicalName, column, StringComparison.OrdinalIgnoreCase))?.TargetEntityLogicalName;
+            Microsoft.Xrm.Sdk.EntityReference? change;
+            switch (value)
+            {
+                case null:
+                    change = null;
+                    break;
+                case Microsoft.Xrm.Sdk.EntityReference reference:
+                    change = reference;
+                    break;
+                case string bind when target is not null
+                    && bind.LastIndexOf('(') is var open and >= 0 && bind.EndsWith(')')
+                    && Guid.TryParse(bind.AsSpan(open + 1, bind.Length - open - 2), out var id):
+                    change = new Microsoft.Xrm.Sdk.EntityReference(target, id);
+                    break;
+                default:
+                    // sprk_isemailarchive (a flag) or a value of a shape no lookup has: the gate does not read it.
+                    change = null;
+                    unreadable |= target is not null;
+                    break;
+            }
+
+            duplicate |= !Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate.TryAddChange(changes, key, change);
+        }
+
+        if (changes.Count == 0)
+            return null;
+
+        if (impersonateSystemUserId is { } person
+            && !await DocumentVisibleToPersonAsync(
+                _readAsPerson, _genericEntityService, recordId, person, _logger, "OUTPUT-MAPPING", ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning(
+                "OUTPUT-MAPPING: a link change on document {DocumentId} was refused: the person the write runs as cannot see it",
+                recordId);
+            return RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, CarriesLookupBind(fields.Keys));
+        }
+
+        Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision decision;
+        if (unreadable || duplicate || _emailDocumentGate is null)
+        {
+            decision = Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Refuse;
+        }
+        else
+        {
+            try
+            {
+                decision = (await _emailDocumentGate.DecideAsync(recordId, changes, ct, sourceType).ConfigureAwait(false)).Decision;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "OUTPUT-MAPPING: the email-document write gate faulted for document {DocumentId}; the link change was refused",
+                    recordId);
+                decision = Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Refuse;
+            }
+        }
+
+        if (decision is Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.Unchanged
+            or Sprk.Bff.Api.Services.Communication.EmailDocumentWriteDecision.OwnRefile)
+        {
+            return null;
+        }
+
+        _logger.LogWarning(
+            "OUTPUT-MAPPING: a link change on document {DocumentId} was refused by the email-document write gate ({Decision})",
+            recordId, decision);
+        return new RecordOwnerUnresolvedException(entityLogicalName, EmailDocumentLinkRefusedCode,
+            "The update was NOT written: this document's filing can only be changed by re-filing it in Spaarke, "
+            + $"not by a playbook output mapping ({EmailDocumentLinkRefusedCode}).");
+    }
+
+    /// <summary>
+    /// Task 156c: whether <paramref name="person"/> can see document <paramref name="documentId"/>, read AS them through the
+    /// impersonated read (<see cref="Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery"/>). Fail closed: an empty
+    /// person, no reader, no entity service, a 403/404 and any fault are "not visible". Only the caller's own cancellation is
+    /// rethrown. The ONE copy (task 156d): this handler and <c>UpdateRecordActionCore</c> (which resolves both readers from a scope)
+    /// ask it; <paramref name="logSource"/> is the prefix each writes its warning with.
+    /// </summary>
+    internal static async Task<bool> DocumentVisibleToPersonAsync(
+        Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? readAsPerson,
+        IGenericEntityService? entities,
+        Guid documentId,
+        Guid person,
+        ILogger logger,
+        string logSource,
+        CancellationToken ct)
+    {
+        if (person == Guid.Empty || readAsPerson is null || entities is null)
+            return false;
+
+        try
+        {
+            var entitySet = await entities.GetEntitySetNameAsync("sprk_document", ct).ConfigureAwait(false);
+            var rows = await readAsPerson.QueryAsync(
+                entitySet, $"$select=sprk_documentid&$filter=sprk_documentid eq {documentId:D}", person, ct).ConfigureAwait(false);
+            return rows.Count > 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("{Source}: whether the person can see document {DocumentId} could not be read ({ErrorType})",
+                logSource, documentId, ex.GetType().Name);
+            return false;
         }
     }
 

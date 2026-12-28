@@ -324,7 +324,7 @@ public sealed class DagAdvancerTests
         DagAdvancer.HandlerDependencies["H13"].Should().Contain("H7c");
 
         var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7", "H10", "H11", "H12a", "H12b", "H12c", "H14"));
 
         ready.Should().Contain("H7c", "[H7c] = { H7b }, and H7b is done");
@@ -343,11 +343,29 @@ public sealed class DagAdvancerTests
     public void ComputeReadyHandlers_H11bWaitsForH11()
     {
         var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10"));
 
         ready.Should().Contain("H11");
         ready.Should().NotContain("H11b", "[H11b] = { H11 }, and H11 has not completed");
+    }
+
+    [Fact]
+    public void H9b_DependsOnH9_AndH13NamesItDirectly()
+    {
+        // #4203: the check needs the package's columns and the deployed BFF, never the one H9 replaces.
+        DagAdvancer.HandlerDependencies["H9b"].Should().BeEquivalentTo(["H9"]);
+        DagAdvancer.HandlerDependencies["H13"].Should().Contain("H9b");
+    }
+
+    [Fact]
+    public void ComputeReadyHandlers_ARunInFlightAcrossTheH9bDeploy_RunsH9bAndHoldsH13()
+    {
+        var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H5", "H6", "H7b", "H7c", "H7", "H10",
+            "H11", "H11b", "H11c", "H12a", "H12b", "H12c", "H14"));
+
+        ready.Should().ContainSingle().Which.Should().Be("H9b", "[H9b] = { H9 }, and H13 waits for it");
     }
 
     [Fact]
@@ -363,7 +381,7 @@ public sealed class DagAdvancerTests
     public void ComputeReadyHandlers_H11cWaitsForH11b()
     {
         var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11"));
 
         ready.Should().Contain("H11b");
@@ -376,7 +394,7 @@ public sealed class DagAdvancerTests
         // P3: a run past H14 (H11b included) when the deploy added H11c: H13 must not accept the stamp before the role
         // step, so H13 names H11c directly (the path through H14 is already satisfied).
         var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H12a", "H12b", "H12c", "H14"));
 
         ready.Should().ContainSingle().Which.Should().Be("H11c", "[H11c] = { H9, H7b, H11b }, all done");
@@ -388,7 +406,7 @@ public sealed class DagAdvancerTests
         // P2 B: a run that was past H14 when the deploy added H11b has every other handler done. H13 must not accept the
         // stamp before the guest flag pass, so H13 names H11b directly (the path through H14 is already satisfied).
         var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H12a", "H12b", "H12c", "H14"));
 
         ready.Should().Contain("H11b", "[H11b] = { H11 }, and H11 is done");
@@ -403,7 +421,7 @@ public sealed class DagAdvancerTests
         DagAdvancer.HandlerDependencies["H12b"].Should().Contain("H7c");
 
         var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7", "H10", "H11"));
 
         ready.Should().Contain("H7c", "[H7c] = { H7b }, and H7b is done");
@@ -485,14 +503,15 @@ public sealed class DagAdvancerTests
 
         var ready = _sut.ComputeReadyHandlers(run);
 
-        ready.Should().BeEquivalentTo(new[] { "H7" });
+        // #4203: H9b needs only H9, so it is ready beside H7.
+        ready.Should().BeEquivalentTo(new[] { "H7", "H9b" });
     }
 
     [Fact]
     public void ComputeReadyHandlers_AfterFullChainThroughH10_H11IsReady()
     {
         var run = MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10");
 
         var ready = _sut.ComputeReadyHandlers(run);
@@ -505,7 +524,7 @@ public sealed class DagAdvancerTests
     public void ComputeReadyHandlers_AfterH11_UnlocksH12aAndH12b_Parallel()
     {
         var run = MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11");
 
         var ready = _sut.ComputeReadyHandlers(run);
@@ -520,7 +539,7 @@ public sealed class DagAdvancerTests
     {
         // H12c needs H12a + H12b + H2a — H12b missing.
         var run = MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H12a");
 
         var ready = _sut.ComputeReadyHandlers(run);
@@ -535,7 +554,7 @@ public sealed class DagAdvancerTests
     public void ComputeReadyHandlers_H12aAndH12bAndH2a_UnlocksH12c_ThreeWayJoin()
     {
         var run = MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b");
 
         var ready = _sut.ComputeReadyHandlers(run);
@@ -548,7 +567,7 @@ public sealed class DagAdvancerTests
     public void ComputeReadyHandlers_AfterH12c_UnlocksH14()
     {
         var run = MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b", "H12c");
 
         var ready = _sut.ComputeReadyHandlers(run);
@@ -561,7 +580,7 @@ public sealed class DagAdvancerTests
     public void ComputeReadyHandlers_AfterH14_UnlocksH13_FinalGate()
     {
         var run = MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b", "H12c", "H14");
 
         var ready = _sut.ComputeReadyHandlers(run);
@@ -574,7 +593,7 @@ public sealed class DagAdvancerTests
     public void ComputeReadyHandlers_AllHandlersComplete_ReturnsEmpty()
     {
         var run = MakeRun(RunStatus.Running,
-            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9", "H9b",
             "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b", "H12c", "H14", "H13");
 
         var ready = _sut.ComputeReadyHandlers(run);

@@ -99,6 +99,9 @@ export function heldFetch(answer: Answer) {
   };
 }
 
+/** The file name an upload URL names (the last path segment, without the query). */
+export const uploadName = (url: string): string => decodeURIComponent(url.split('?')[0].split('/').pop()!);
+
 /** URL predicates for the requests a Create wizard's Finish sends to the BFF. */
 export const finishRoutes = {
   upload: (url: string) => url.includes('/files/'),
@@ -120,7 +123,7 @@ export function finishBff(options: { recordTable: string; recordId: string; fail
       return jsonResponse(201, { id: options.recordId });
     }
     if (finishRoutes.upload(url)) {
-      const name = decodeURIComponent(url.split('/').pop()!);
+      const name = uploadName(url);
       return jsonResponse(200, { id: `item-${name}`, name, size: 1, driveId: 'b!drive', isFolder: false });
     }
     if (finishRoutes.documentCreate(url)) {

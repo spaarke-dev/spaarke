@@ -68,7 +68,8 @@ The auto-deploy on master triggers production by default. To validate in dev fir
 
 ```bash
 # Manual dev deploy from master
-gh workflow run deploy-bff-api.yml --ref master -f environment=dev
+# CORRECTION 2026-12-23: do not use deploy-bff-api.yml for dev; its jobs target spaarke-bff-prod.
+pwsh scripts/Deploy-BffApi.ps1   # default target: spaarke-bff-dev
 
 # Monitor
 gh run list --workflow=deploy-bff-api.yml --limit 1

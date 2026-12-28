@@ -530,6 +530,23 @@ public sealed class InvoiceResolutionServiceTests
         result.ApprovedTimekeeperFindingInputs.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "ISS-084: a roster row with no firm, returned anyway, is never matched, whatever its status")]
+    [InlineData(1, 0)]         // Approved
+    [InlineData(659490000, 0)] // Pending
+    [InlineData(2, 1)]         // Inactive
+    public async Task ARosterRowWithNoFirm_ReturnedAnyway_IsNeverMatched(int status, int state)
+    {
+        var row = Person("Jane Doe", status: status, state: state);
+        row.Attributes.Remove("sprk_firm");
+        GivenRoster(row);
+
+        var result = await CreateService().ResolveAsync(Invoice([Fee("Jane Doe", Day, 1m, 100m, 100m)]));
+
+        result.Lines[0].Timekeeper!.IsMatched.Should().BeFalse();
+        result.Lines[0].Timekeeper!.TimekeeperId.Should().BeNull();
+        result.ApprovedTimekeeperFindingInputs.Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData(659490000, 0)] // Pending
     [InlineData(2, 1)]         // Inactive

@@ -176,6 +176,7 @@
         <event name="onload" application="false" active="false">
           <Handlers>
             <Handler functionName="Spaarke.EventSidePaneForm.onLoad" libraryName="sprk_event_sidepane_form.js" handlerUniqueId="{cd4d5cf3-bd00-430a-90e1-353f4b4a3f2a}" enabled="true" parameters="" passExecutionContext="true" />
+            <Handler functionName="Spaarke.EventSidePaneForm.onLoadBaseDateLock" libraryName="sprk_event_sidepane_form.js" handlerUniqueId="{cd87cae9-abe1-513d-4732-1c62ae8e57d5}" enabled="true" parameters="" passExecutionContext="true" />
           </Handlers>
         </event>
       </events>

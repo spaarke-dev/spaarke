@@ -108,7 +108,7 @@ public sealed class MatterFinanceReadSharedMethodTests
     [Theory(DisplayName = "An internal caller the record check refuses gets the route's reasonCode (insufficient_rights, system_failure or no_target)")]
     [InlineData(RecordCase.RightsWithoutRead, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
     [InlineData(RecordCase.NoRights, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
-    [InlineData(RecordCase.NoRightsOnAFault, FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
+    [InlineData(RecordCase.NoRightsOnAFault, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(RecordCase.RightsQueryThrows, FinanceAuthorizationFilter.SystemFailureReasonCode)]
     [InlineData(RecordCase.EmptyMatterId, FinanceAuthorizationFilter.NoTargetReasonCode)]
     public async Task AuthorizeMatterFinanceRead_RecordCheckRefusal_CarriesTheRoutesReasonCode(RecordCase @case, string expectedReasonCode)
@@ -124,6 +124,18 @@ public sealed class MatterFinanceReadSharedMethodTests
 
         (await RestReasonCodeAsync(StepZeroCallerKind.FlagFalse, matterId, host => Arrange(host.Access, @case, matterId)))
             .Should().Be(result.ReasonCode);
+    }
+
+    [Fact(DisplayName = "#1821: the log of a refused read names the matter and where its id came from")]
+    public async Task AuthorizeMatterFinanceRead_ARefusal_IsLoggedWithTheSourceOfTheId()
+    {
+        var matterId = Guid.NewGuid();
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var direct = new DirectCaller(StepZeroCallerKind.FlagFalse, lines);
+
+        (await direct.AuthorizeAsync(matterId)).Outcome.Should().Be(MatterFinanceReadOutcome.Refused);
+
+        lines.Should().ContainSingle(l => l.Contains("Finance authorization DENIED") && l.Contains($"{Matters}({matterId}) [matterId]"));
     }
 
     // ── No caller ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -210,9 +222,12 @@ public sealed class MatterFinanceReadSharedMethodTests
     {
         private readonly IServiceProvider _services;
 
-        public DirectCaller(StepZeroCallerKind kind)
+        public DirectCaller(StepZeroCallerKind kind, System.Collections.Concurrent.ConcurrentQueue<string>? log = null)
         {
             var services = new ServiceCollection().AddLogging();
+            if (log is not null)
+                services.AddSingleton<Microsoft.Extensions.Logging.ILogger<FinanceAuthorizationFilter>>(
+                    new Sprk.Bff.Api.Tests.Shared.Records.SharedLogger<FinanceAuthorizationFilter>(log));
             Caller = StatedCaller.Register(services, kind);
             services.AddSingleton<IAccessDataSource>(Access);
             services.AddScoped<IAuthorizationRule, OperationAccessRule>();

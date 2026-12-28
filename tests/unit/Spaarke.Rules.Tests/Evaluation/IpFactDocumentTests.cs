@@ -1,5 +1,6 @@
 using System.Text.Json;
 using NodaTime;
+using NodaTime.Text;
 using Spaarke.Rules.Evaluation;
 using Xunit;
 
@@ -88,12 +89,24 @@ public sealed class IpFactDocumentTests
     [InlineData("parent", "asset.parent.lastPaidOn")]
     [InlineData("renewal", "asset.renewal.lastRecordedPeriod")]
     [InlineData("renewal", "asset.renewal.openPeriodNumber")]
+    [InlineData("renewal", "asset.renewal.lastNotPayablePeriod")]
     public void NullableObject_ChildrenAreNull(string member, string child)
     {
         var read = Read("\"" + member + "\": null");
 
         Assert.Equal(FactKind.Null, Fact(read, "asset." + member).Kind);
         Assert.Equal(FactKind.Null, Fact(read, child).Kind);
+    }
+
+    [Theory(DisplayName = "Reader (405ad): the last not payable period is read when the document gives it, whichever version of contract 1 it names; left out, it stays left out, and nothing is refused")]
+    [InlineData("1.9.0")]
+    [InlineData("1.10.0")]
+    public void LastNotPayablePeriod_IsOptional(string version)
+    {
+        const string state = "\"lastRecordedPeriod\": 1, \"lastPaidPeriod\": 1, \"lastPaidOn\": null, \"openPeriodNumber\": null";
+
+        Assert.Equal(2, Fact(Read("\"renewal\": { " + state + ", \"lastNotPayablePeriod\": 2 }", version), "asset.renewal.lastNotPayablePeriod").Integer);
+        Assert.False(Read("\"renewal\": { " + state + " }", version).Facts.TryGet("asset.renewal.lastNotPayablePeriod", out _));
     }
 
     [Fact(DisplayName = "Reader (negative): a null parent adds no name the contract does not have, and another null object adds no children")]
@@ -211,6 +224,97 @@ public sealed class IpFactDocumentTests
         var thrown = Assert.Throws<InvalidOperationException>(() => Read("\"parent\": null, \"parentChain.earliestFilingDate\": \"2020-01-01\""));
 
         Assert.Contains("'asset.parentChain.earliestFilingDate'", thrown.Message, StringComparison.Ordinal);
+    }
+
+    // ── the first application (task 405ak) ───────────────────────────────────────────────────────────────────────────
+
+    private const string EuropeanParent = "\"parent\": { \"officeSt3Code\": \"EP\", \"filingTypeCode\": \"EP-PAT-EPCT\", \"dates\": { \"filing\": \"2023-01-10\" } }";
+    private const string EuropeanLink = "{ \"filingTypeCode\": \"EP-PAT-EPCT\", \"officeSt3Code\": \"EP\", \"filingDate\": \"2023-01-10\" }";
+    private const string PctLink = "{ \"filingTypeCode\": \"WO-PAT-PCT\", \"officeSt3Code\": \"WO\", \"filingDate\": \"2021-06-15\" }";
+
+    private static (string? Type, LocalDate? Date) FirstApplicationOf(string members)
+    {
+        var read = Read(members);
+        var (type, date) = (Fact(read, IpFactDocument.FirstApplicationFilingTypeFact), Fact(read, IpFactDocument.FirstApplicationFilingDateFact));
+        Assert.Equal(type.Kind == FactKind.Null, date.Kind == FactKind.Null); // together or not at all
+        return (type.Text, date.Date);
+    }
+
+    [Theory(DisplayName = "Reader (405ak): the last entry of the chain is the first application, with its filing type and its own filing date, at one level, two and three")]
+    [InlineData(EuropeanLink, "EP-PAT-EPCT", "2023-01-10")]
+    [InlineData(EuropeanLink + "," + PctLink, "WO-PAT-PCT", "2021-06-15")]
+    [InlineData("{ \"filingTypeCode\": \"EP-PAT-DIV\", \"filingDate\": \"2024-02-01\" }," + EuropeanLink + "," + PctLink, "WO-PAT-PCT", "2021-06-15")]
+    [InlineData(EuropeanLink + ", { \"filingTypeCode\": \"WO-PAT-PCT\", \"filingDate\": \"2023-01-10\" }", "WO-PAT-PCT", "2023-01-10")]
+    public void FirstApplication_IsTheLastOfTheChain(string chain, string type, string date)
+    {
+        Assert.Equal("asset.parentChain.firstApplication.filingTypeCode", IpFactDocument.FirstApplicationFilingTypeFact);
+        Assert.Equal("asset.parentChain.firstApplication.filingDate", IpFactDocument.FirstApplicationFilingDateFact);
+        Assert.Equal((type, (LocalDate?)LocalDatePattern.Iso.Parse(date).Value), FirstApplicationOf(EuropeanParent + ", \"parentChain\": [ " + chain + " ]"));
+    }
+
+    [Theory(DisplayName = "Reader (405ak, negative): no first application from a chain that is absent, empty, no list or incomplete: any ancestor without a filing type or a readable date takes the type and the date away")]
+    [InlineData("")]
+    [InlineData(", \"parentChain\": null")]
+    [InlineData(", \"parentChain\": []")]
+    [InlineData(", \"parentChain\": " + PctLink)]
+    [InlineData(", \"parentChain\": [ " + EuropeanLink + ", \"r0\" ]")]
+    [InlineData(", \"parentChain\": [ " + EuropeanLink + ", { \"filingDate\": \"2021-06-15\" } ]")]
+    [InlineData(", \"parentChain\": [ " + EuropeanLink + ", { \"filingTypeCode\": null, \"filingDate\": \"2021-06-15\" } ]")]
+    [InlineData(", \"parentChain\": [ " + EuropeanLink + ", { \"filingTypeCode\": \" \", \"filingDate\": \"2021-06-15\" } ]")]
+    [InlineData(", \"parentChain\": [ { \"filingDate\": \"2023-01-10\" }, " + PctLink + " ]")]
+    [InlineData(", \"parentChain\": [ " + EuropeanLink + ", { \"filingTypeCode\": \"WO-PAT-PCT\" } ]")]
+    [InlineData(", \"parentChain\": [ " + EuropeanLink + ", { \"filingTypeCode\": \"WO-PAT-PCT\", \"filingDate\": null } ]")]
+    [InlineData(", \"parentChain\": [ " + EuropeanLink + ", { \"filingTypeCode\": \"WO-PAT-PCT\", \"filingDate\": \"June 2021\" } ]")]
+    [InlineData(", \"parentChain\": [ { \"filingTypeCode\": \"EP-PAT-EPCT\", \"filingDate\": null }, " + PctLink + " ]")]
+    public void FirstApplication_IncompleteChain_IsNull(string chain) => Assert.Equal((null, null), FirstApplicationOf(EuropeanParent + chain));
+
+    [Theory(DisplayName = "Reader (405ak, negative): no first application when an application below it, or the parent, was filed before it: the order of the chain or a date is wrong, and the later date is never used")]
+    [InlineData("2023-01-10", "2021-06-15", "2023-01-10")]
+    [InlineData("2020-12-31", "2023-01-10", "2021-06-15")]
+    public void FirstApplication_NotTheEarliest_IsNull(string parent, string first, string last) => Assert.Equal((null, null), FirstApplicationOf(
+        "\"parent\": { \"dates\": { \"filing\": \"" + parent + "\" } }, \"parentChain\": [ { \"filingTypeCode\": \"EP-PAT-EPCT\", \"filingDate\": \"" + first
+        + "\" }, { \"filingTypeCode\": \"WO-PAT-PCT\", \"filingDate\": \"" + last + "\" } ]"));
+
+    [Theory(DisplayName = "Reader (405al): no first application when the right itself was filed before it, or its own filing date cannot be read; one on the same day, later or not recorded leaves the chain to decide")]
+    [InlineData("\"2021-06-14\"", false)]
+    [InlineData("\"2021-06-15\"", true)]
+    [InlineData("\"2023-01-10\"", true)]
+    [InlineData("\"June 2021\"", false)]
+    [InlineData("20210615", false)]
+    [InlineData("null", true)]
+    public void FirstApplication_OwnFilingDate(string own, bool known) => Assert.Equal(
+        known ? ("WO-PAT-PCT", new LocalDate(2021, 6, 15)) : (null, (LocalDate?)null),
+        FirstApplicationOf("\"dates\": { \"filing\": " + own + " }, " + EuropeanParent + ", \"parentChain\": [ " + EuropeanLink + "," + PctLink + " ]"));
+
+    [Fact(DisplayName = "Reader (405al): the filing types that are a first filing are IP's original ones with no parent and no link they need")]
+    public void FirstFilingTypes_AreIpsOwn()
+    {
+        const int Original = 659490000; // sprk_filingkind; the same number says "no parent" in sprk_parentrule
+        using var seed = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Fixtures.EvaluationFixtures.RepoPath("scripts", "seed-data", "reference", "sprk_ipfilingtype_ref.json")));
+        static bool Empty(System.Text.Json.JsonElement row, string name) =>
+            string.IsNullOrEmpty(row.GetProperty(name).ToString()); // a null reads as an empty text
+        var types = seed.RootElement.GetProperty("rows").EnumerateArray()
+            .Where(row => row.GetProperty("sprk_filingkind").GetInt32() == Original && row.GetProperty("sprk_parentrule").GetInt32() == Original
+                && Empty(row, "sprk_allowedparentcodes") && Empty(row, "sprk_requiredlinktypes"))
+            .Select(row => row.GetProperty("sprk_code").GetString()!).Order(StringComparer.Ordinal);
+
+        Assert.Equal(types, IpFactDocument.FirstFilingTypes.Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("EP-PAT-EPCT", IpFactDocument.FirstFilingTypes);
+        Assert.DoesNotContain("US-PAT-PROV", IpFactDocument.FirstFilingTypes);
+    }
+
+    [Fact(DisplayName = "Reader (405ak): with no parent the first application is null, whatever the chain holds; a document with neither parent nor parentChain leaves it missing; a key that collides with it throws")]
+    public void FirstApplication_NoParentOrNoMember()
+    {
+        Assert.Equal((null, null), FirstApplicationOf("\"parent\": null, \"parentChain\": []"));
+        Assert.Equal((null, null), FirstApplicationOf("\"parent\": null, \"parentChain\": [ " + PctLink + " ]"));
+
+        var read = Read("\"ipType\": \"PATENT\"");
+        Assert.False(read.Facts.TryGet(IpFactDocument.FirstApplicationFilingTypeFact, out _));
+        Assert.False(read.Facts.TryGet(IpFactDocument.FirstApplicationFilingDateFact, out _));
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => Read("\"parent\": null, \"parentChain.firstApplication.filingDate\": \"2020-01-01\""));
+        Assert.Contains("'asset.parentChain.firstApplication.filingDate'", thrown.Message, StringComparison.Ordinal);
     }
 
     [Theory(DisplayName = "Reader: minor versions of MAJOR 1 read; any other MAJOR or none throws FactContractVersionException")]

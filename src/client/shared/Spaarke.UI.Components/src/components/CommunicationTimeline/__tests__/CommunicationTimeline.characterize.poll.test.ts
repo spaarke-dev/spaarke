@@ -84,6 +84,29 @@ describe('useThreadPoll', () => {
     expect(messagesUrl).not.toContain('since=');
   });
 
+  it('without onUnread, a poll reads only the messages and never calls the unread-count endpoint (#1906)', async () => {
+    const { authenticatedFetch, onMessages } = setup({ onUnread: undefined });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+    });
+
+    const urls = authenticatedFetch.mock.calls.map(c => String(c[0]));
+    expect(urls).toHaveLength(2); // initial load + one tick
+    expect(urls.filter(u => u.includes('unread-count'))).toEqual([]);
+    expect(onMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it('with onUnread, each poll hands the unread count over as well', async () => {
+    const { onUnread } = setup();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onUnread).toHaveBeenCalledWith(0);
+  });
+
   it('default cadence is ~5000ms — no second poll before 5000ms, a second poll fires at 5000ms', async () => {
     const { authenticatedFetch } = setup();
     await act(async () => {
@@ -222,6 +245,174 @@ describe('useThreadPoll', () => {
       await jest.advanceTimersByTimeAsync(10000);
     });
     expect(authenticatedFetch).not.toHaveBeenCalled();
+  });
+
+  // ---------------------------------------------------------------------------
+  // A full load while another poll is in flight: thread switch and refresh
+  // ---------------------------------------------------------------------------
+
+  describe('a full load while another poll is in flight', () => {
+    interface Pending {
+      url: string;
+      resolve: (r: Response) => void;
+      reject: (e: unknown) => void;
+    }
+
+    /** Lets every promise chain started by an answer run to its end (no timers advance). */
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+
+    /** authenticatedFetch whose answers the test hands over by hand, so a poll stays in flight until it says so. */
+    function controlledFetch() {
+      const pending: Pending[] = [];
+      const fetch = jest.fn(
+        (url: string) =>
+          new Promise<Response>((resolve, reject) => {
+            pending.push({ url, resolve, reject });
+          })
+      );
+      /** Answers the oldest pending read of `threadId`'s messages with one message whose id is `messageId`. */
+      const answer = async (threadId: string, messageId: string) => {
+        const idx = pending.findIndex(p => p.url.includes(`/threads/${threadId}/messages`));
+        if (idx < 0) throw new Error(`no pending read for ${threadId}`);
+        const [p] = pending.splice(idx, 1);
+        await act(async () => {
+          p.resolve(jsonResponse({ threadId, name: null, messages: [{ messageId, attachments: [] }], count: 1 }));
+          await settle();
+        });
+      };
+      const fail = async (threadId: string) => {
+        const idx = pending.findIndex(p => p.url.includes(`/threads/${threadId}/messages`));
+        const [p] = pending.splice(idx, 1);
+        await act(async () => {
+          p.reject(new Error('late failure'));
+          await settle();
+        });
+      };
+      const reads = (threadId: string) =>
+        fetch.mock.calls.map(c => String(c[0])).filter(u => u.includes(`/threads/${threadId}/messages`));
+      return { fetch, answer, fail, reads };
+    }
+
+    function render(fetch: jest.Mock, threadId: string) {
+      const onMessages = jest.fn();
+      const onError = jest.fn();
+      const sinceCursorRef = mutableRef<string | undefined>('2026-07-20T10:00:00Z');
+      const hook = renderHook(
+        ({ id }: { id: string }) =>
+          useThreadPoll({
+            threadId: id,
+            authenticatedFetch: fetch as unknown as UseThreadPollOptions['authenticatedFetch'],
+            sinceCursorRef,
+            unreadSinceRef: mutableRef<string | undefined>(undefined),
+            onMessages,
+            onError,
+          }),
+        { initialProps: { id: threadId } }
+      );
+      return { ...hook, onMessages, onError };
+    }
+
+    const delivered = (onMessages: jest.Mock) =>
+      onMessages.mock.calls.map(([messages, isInitialLoad]) => [
+        (messages as Array<{ id: string }>).map(m => m.id).join(','),
+        isInitialLoad,
+      ]);
+
+    it('switching threads while the old thread is still loading still loads the new thread in full', async () => {
+      const io = controlledFetch();
+      const { rerender, onMessages } = render(io.fetch, 't1');
+      expect(io.reads('t1')).toHaveLength(1);
+
+      rerender({ id: 't2' });
+
+      expect(io.reads('t2')).toHaveLength(1);
+      expect(io.reads('t2')[0]).not.toContain('since=');
+      await io.answer('t2', 'm-t2');
+      expect(delivered(onMessages)).toEqual([['m-t2', true]]);
+    });
+
+    it('a late answer for the previous thread is not handed over after the switch', async () => {
+      const io = controlledFetch();
+      const { rerender, onMessages } = render(io.fetch, 't1');
+
+      rerender({ id: 't2' });
+      await io.answer('t2', 'm-t2');
+      await io.answer('t1', 'm-t1'); // the old thread answers last
+
+      expect(delivered(onMessages)).toEqual([['m-t2', true]]);
+    });
+
+    it('a late failure for the previous thread is not reported after the switch', async () => {
+      const io = controlledFetch();
+      const { rerender, onError } = render(io.fetch, 't1');
+
+      rerender({ id: 't2' });
+      await io.fail('t1');
+
+      expect(onError).not.toHaveBeenCalled();
+    });
+
+    it('an answer for the current thread is handed over (control for the late-answer tests)', async () => {
+      const io = controlledFetch();
+      const { onMessages } = render(io.fetch, 't1');
+
+      await io.answer('t1', 'm-t1');
+
+      expect(delivered(onMessages)).toEqual([['m-t1', true]]);
+    });
+
+    it('a late answer after unmount is not handed over', async () => {
+      const io = controlledFetch();
+      const { unmount, onMessages } = render(io.fetch, 't1');
+
+      unmount();
+      await io.answer('t1', 'm-t1');
+
+      expect(onMessages).not.toHaveBeenCalled();
+    });
+
+    it('refresh() while a delta poll is in flight still makes the full reload, and the late delta answer is dropped', async () => {
+      const io = controlledFetch();
+      const { result, onMessages } = render(io.fetch, 't1');
+      await io.answer('t1', 'm-initial');
+
+      act(() => result.current.pollNow()); // delta in flight
+      expect(io.reads('t1')[1]).toContain('since=');
+      act(() => result.current.refresh());
+
+      expect(io.reads('t1')).toHaveLength(3);
+      expect(io.reads('t1')[2]).not.toContain('since=');
+      await io.answer('t1', 'm-delta'); // the older, superseded read
+      await io.answer('t1', 'm-full');
+      expect(delivered(onMessages)).toEqual([
+        ['m-initial', true],
+        ['m-full', true],
+      ]);
+    });
+
+    it('once a superseded poll settles, the full load that replaced it still counts as in flight', async () => {
+      const io = controlledFetch();
+      const { result } = render(io.fetch, 't1');
+      await io.answer('t1', 'm-initial');
+
+      act(() => result.current.pollNow()); // delta in flight
+      act(() => result.current.refresh()); // supersedes it
+      await io.answer('t1', 'm-delta'); // the superseded delta settles first
+      act(() => result.current.pollNow()); // the full load is still in flight: skip
+
+      expect(io.reads('t1')).toHaveLength(3);
+    });
+
+    it('a delta poll while a full load is in flight is still skipped (the overlap guard holds)', async () => {
+      const io = controlledFetch();
+      const { result } = render(io.fetch, 't1');
+
+      act(() => result.current.pollNow());
+
+      expect(io.reads('t1')).toHaveLength(1);
+    });
   });
 });
 

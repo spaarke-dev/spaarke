@@ -88,7 +88,9 @@ describe('resolveEmailIdentity (task 120)', () => {
 
     expect(mockPost).toHaveBeenCalledWith('/api/documents/resolve-email-identity', { internetMessageId: MESSAGE_ID });
     expect(outcome).toMatchObject({ kind: 'resolved', documentId: DOC_ID, relatedRecord: null });
-    expect(outcome && outcome.kind === 'resolved' && outcome.relatedRecordKnown).toBeUndefined();
+    expect(
+      outcome && outcome !== 'failed' && outcome.kind === 'resolved' && outcome.relatedRecordKnown
+    ).toBeUndefined();
   });
 
   it('not saved (200 resolved:false, not_saved) is null — the ordinary save form', async () => {
@@ -102,10 +104,18 @@ describe('resolveEmailIdentity (task 120)', () => {
     ['503', new ApiClientError({ status: 503, title: 'Unavailable' } as never)],
     ['400', new ApiClientError({ status: 400, title: 'Bad Request' } as never)],
     ['a network failure', new Error('network')],
-  ])('on %s it is null and never throws', async (_label, failure) => {
+  ])('on %s it is \'failed\' — never "not saved" — and never throws', async (_label, failure) => {
     mockPost.mockRejectedValue(failure);
 
-    await expect(resolveEmailIdentity({ internetMessageId: MESSAGE_ID, exchangeItemId: ITEM_ID })).resolves.toBeNull();
+    await expect(resolveEmailIdentity({ internetMessageId: MESSAGE_ID, exchangeItemId: ITEM_ID })).resolves.toBe(
+      'failed'
+    );
+  });
+
+  it("an answer that says saved but names no document is 'failed' too", async () => {
+    mockPost.mockResolvedValue({ resolved: true, documentId: null, reason: null });
+
+    expect(await resolveEmailIdentity({ internetMessageId: MESSAGE_ID, exchangeItemId: null })).toBe('failed');
   });
 
   it.each([[null], [undefined], [{ internetMessageId: '  ', exchangeItemId: ITEM_ID }]])(
@@ -176,7 +186,9 @@ describe('a record the server withheld (task 132, review F1)', () => {
 
       const outcome = await resolveEmailIdentity({ internetMessageId: MESSAGE_ID, exchangeItemId: null });
 
-      expect(outcome && outcome.kind === 'resolved' && outcome.relatedRecordKnown).toBeUndefined();
+      expect(
+        outcome && outcome !== 'failed' && outcome.kind === 'resolved' && outcome.relatedRecordKnown
+      ).toBeUndefined();
     }
   );
 
@@ -186,7 +198,9 @@ describe('a record the server withheld (task 132, review F1)', () => {
     const outcome = await resolveEmailIdentity({ internetMessageId: MESSAGE_ID, exchangeItemId: null });
 
     expect(outcome).toMatchObject({ kind: 'resolved', relatedRecord: { id: MATTER_ID } });
-    expect(outcome && outcome.kind === 'resolved' && outcome.relatedRecordKnown).toBeUndefined();
+    expect(
+      outcome && outcome !== 'failed' && outcome.kind === 'resolved' && outcome.relatedRecordKnown
+    ).toBeUndefined();
   });
 });
 

@@ -184,6 +184,23 @@ public class RuleDocumentStrictnessTests
         Refused(Family, n => n["ruleType"] = value);
     }
 
+    [Theory(DisplayName = "Negative (task 606b): an unknown stage fails to load, with the pointer on stage: not a stage, another case, an integer, empty")]
+    [InlineData("PENDING")]
+    [InlineData("filing")]
+    [InlineData("Prosecution")]
+    [InlineData("")]
+    public void AnUnknownStageFails(string value)
+    {
+        Assert.Equal("/stage", Refused(Family, n => n["stage"] = value).Pointer);
+    }
+
+    [Fact(DisplayName = "Negative (task 606b): a stage is never read from an integer or null")]
+    public void AStageIsNeverAnIntegerOrNull()
+    {
+        Refused(Family, n => n["stage"] = 1);
+        Refused(Family, n => n["stage"] = null);
+    }
+
     [Fact(DisplayName = "Negative: a closed set is never read from an integer, and a name is case-sensitive")]
     public void AnEnumIsNeverReadFromAnIntegerOrAnotherCase()
     {

@@ -56,6 +56,46 @@ public sealed class NullAgreementAi : IAgreementAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<AgreementPositionPlan> BuildPositionPlanAsync(
+        AgreementPositionPlanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(BuildPositionPlanAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementReplanResult> ReplanRefusedPositionEditsAsync(
+        AgreementPositionReplanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ReplanRefusedPositionEditsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementRedlineSummary> SummarizeRedlineAsync(
+        AgreementRedlineSummaryRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(SummarizeRedlineAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementKeyTermsResult> ExtractKeyTermsAsync(
+        AgreementKeyTermsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ExtractKeyTermsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    public Task<AgreementObligationsResult> ExtractObligationsAsync(
+        AgreementObligationsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ExtractObligationsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     private void LogDisabled(string method)
     {
         _logger.LogDebug(

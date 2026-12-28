@@ -944,6 +944,83 @@ public class PolicyVersionValidatorTests
     }
 
     // =====================================================================================
+    // TryPrepareForRead() -- ebilling-r1 task 201 fix round 1 (ontology-r1): the read-side entry of the Ontology gate. It
+    // refuses exactly what TryPrepareForEvaluation refuses, but logs nothing and meters nothing, so a per-request read
+    // (the finance alert read) neither repeats the nightly job's refusal as per-call noise nor logs a policy id.
+    // =====================================================================================
+
+    public static TheoryData<string, string?, string?> ReadRefusals() => new()
+    {
+        { "Switch", null, null },
+        { "Existence", "{ not valid json", null },
+        { "Existence", PinnedExistenceBody, "{{sprk-x}}" },
+        { "Existence", PinnedExistenceBody, "{{sprk_receiveddate}}" },
+        { "0", ValidExistenceBody, null },
+    };
+
+    [Theory]
+    [MemberData(nameof(ReadRefusals))]
+    public void TryPrepareForRead_Refusal_LogsNothing_MetersNothing_ControlEvaluationLogsAndMeters(string ruleType, string? body, string? template)
+    {
+        var scope = Guid.NewGuid();
+        PolicyInvalidMetricScope.Value = scope;
+        var (listener, reasons) = ListenPolicyInvalidReasonsScoped(scope);
+        using var listenerScope = listener;
+        var readLog = new CapturingLogger<PolicyVersionValidator>();
+
+        var read = Sut(readLog).TryPrepareForRead(Snapshot(ruleType, body, template), out var compiled);
+
+        read.Should().BeFalse();
+        compiled.Should().BeNull();
+        readLog.Entries.Should().BeEmpty("a read-side refusal logs nothing, so no policy id or code reaches a per-request log");
+        reasons().Should().BeEmpty("a read-side refusal does not count ontology.policy.invalid");
+
+        // Must-fire control: the evaluation entry on the same row, in the same scope, refuses too, and does log and meter.
+        var evalLog = new CapturingLogger<PolicyVersionValidator>();
+        Sut(evalLog).TryPrepareForEvaluation(Snapshot(ruleType, body, template), subjectId: null, out _).Should().BeFalse();
+        evalLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error && e.EventId.Id == OntologyWriterEvents.PolicyVersionInvalid.Id);
+        reasons().Should().ContainSingle();
+    }
+
+    [Fact]
+    public void TryPrepareForRead_ValidBody_ReturnsTheSamePredicateAsEvaluation_LogsNothing()
+    {
+        var logger = new CapturingLogger<PolicyVersionValidator>();
+        var sut = Sut(logger);
+
+        sut.TryPrepareForRead(Snapshot("Existence", ValidExistenceBody), out var read).Should().BeTrue();
+        sut.TryPrepareForEvaluation(Snapshot("Existence", ValidExistenceBody), subjectId: null, out var evaluated).Should().BeTrue();
+
+        read!.SubjectEntity.Should().Be(evaluated!.SubjectEntity);
+        read.ReadColumns.Should().BeEquivalentTo(evaluated.ReadColumns);
+        logger.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TryPrepareForRead_UnexpectedExceptionInsideValidation_ReturnsFalse_NeverThrows_LogsAndMetersNothing()
+    {
+        var scope = Guid.NewGuid();
+        PolicyInvalidMetricScope.Value = scope;
+        var (listener, reasons) = ListenPolicyInvalidReasonsScoped(scope);
+        using var listenerScope = listener;
+        var logger = new CapturingLogger<PolicyVersionValidator>();
+        var sut = new PolicyVersionValidator(
+            new RuleBodySchemaValidator(),
+            new PredicateCompiler(new RuleBodySchemaValidator(), new ThrowingTimeProvider()),
+            logger);
+
+        var act = () => sut.TryPrepareForRead(Snapshot("Existence", ValidExistenceBody), out _);
+
+        act.Should().NotThrow().Subject.Should().BeFalse();
+        logger.Entries.Should().BeEmpty();
+        reasons().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TryPrepareForRead_NullSnapshot_IsACallerBug_Throws() =>
+        Sut().Invoking(s => s.TryPrepareForRead(null!, out _)).Should().Throw<ArgumentNullException>();
+
+    // =====================================================================================
     // Metric scaffolding — same AsyncLocal-scoped MeterListener pattern as SignalWriterTests
     // (OntologyWriterTelemetry's Meter/Counter are process-global statics). Captures the REASON tag value,
     // not only the count, closing review finding #7's "assert the metric's reason tag in tests".

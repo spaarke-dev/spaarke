@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="039" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Deploy Phase 1 to dev; create E2E; spike (d); routing eval</title>
+    <phase>1 Create</phase>
+    <gate>BLOCKED until every Phase 1 task (019–029) is merged AND the owner gives a go for the exact SHA in uac-r2's session</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task with live verification and E2E (phase 2.x-style deployment; tags e2e-test; creates notes)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment through the existing bff-deploy skill plus scripted probes and a hand-run E2E; judgment points are escalation triggers</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live deployment to the shared dev BFF; runs alone after all Phase 1 tasks (wave 7)</parallel-reason>
+    <deps>019, 020, 021, 022, 023, 024, 025, 026, 027, 029</deps>
+    <tags>deploy, azure, app-service, bff-api, e2e-test</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy the merged Phase 1 BFF (create path: body limit, pre-fill entry point and job, persist service, create/draft/lookup/commit tools, record-create widget) to dev through uac-r2's session after the owner's go for the exact SHA; run the create E2E in Cowork (with a file) and Chat (text only); run spike (d) live; measure pre-fill p95 against 15 s from App Insights; run the routing-eval rows for spaarke_create_record with controls; and decide, with the owner, whether a spaarke-records Copilot skill is needed.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Azure App Service deployment of the Spaarke BFF, MCP probing and Copilot Chat/Cowork testing.</role>
+  <goal>The approved SHA runs on dev; a matter and a project are created from Cowork with a file (pre-fill progress, Create, file saved as a document) and a matter from Chat with text; spike (d) results, pre-fill p95 and the create routing-eval rows are recorded in notes; uac-r2's review is recorded; the skill decision is recorded.</goal>
+
+  <context>
+    <background>Spec success criteria 1–3, FR-02, FR-03, FR-04, FR-06, FR-17 (spike d), FR-18 (routing eval), NFR-01, NFR-03, NFR-10. Phase 0 deploy and baseline: task 019 (notes/routing-eval-0.md, deploy note), 001 (notes/spikes/host-file-spikes.md, the live-check list for spike d), 002 (notes/prefill-baseline.md, the KQL to reuse). Routing eval is run by hand at deploy points (r1 method projects/spaarkeai-mcp-bff-api-r1/notes/routing-eval.md; r2 decision projects/spaarkeai-mcp-bff-api-r2/notes/decisions.md:37). Bar: each tool picked in ≥ 7 of 8 prompts; each control misrouted in ≤ 1 of 12. DEV is held on candidate 79 until the owner says otherwise (project CLAUDE.md §5). FAILURE-MODES G-28: a dispatched deploy builds its ref, not the approved commit — deploy the exact SHA.</background>
+    <relevant-files>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/deploy-dev-039.md (go, SHAs, rollback SHA, publish size, probes, E2E results, uac-r2 review)</file>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/routing-eval-1.md (create rows + controls, r1 table shape)</file>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/spikes/host-file-spikes.md (append spike d live results)</file>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/prefill-baseline.md (append Phase 1 p95 vs 15 s)</file>
+      <file role="new">src/solutions/CopilotPlugins/spaarke/skills/spaarke-records/SKILL.md (ONLY if the eval misses the bar and the owner agrees)</file>
+      <file role="modify">src/solutions/CopilotPlugins/spaarke/appPackage/manifest.json (version bump from 1.2.0, ONLY with the skill)</file>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r1/notes/routing-eval.md</file>
+      <file role="canonical-reference">src/solutions/CopilotPlugins/spaarke/skills/spaarke-tasks/SKILL.md (skill shape)</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/tasks/019-deploy-phase0-dev.poml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="019" status="pending">Phase 0 on dev; routing baseline; Phase 0 exit</dependency>
+      <dependency task="020" status="pending">MCP body limit (~42 MB)</dependency>
+      <dependency task="026" status="pending">Commit tool (last BFF piece of create)</dependency>
+      <dependency task="029" status="pending">Record-create widget embedded</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Deploy only after the owner's explicit go for the exact SHA, recorded in notes/deploy-dev-039.md, in uac-r2's session (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a), with the bff-deploy skill (scripts/Deploy-BffApi.ps1); dev only; never raw az webapp deploy --clean; no App Service setting change without a separate owner go. Run /conflict-check first.</constraint>
+    <constraint source="ADR-029">Record the published size in the deploy note (at or under 60 MB; 55 MB or more triggers an architecture review); Deploy-BffApi.ps1 must report every widget in $McpWidgetNames embedded (record-card and record-create included).</constraint>
+    <constraint source="project">E2E runs as the test user on the test matter context; records created are test records named with an "mcp-r3 E2E" prefix and listed in the deploy note. Probes never log or store the user's token (NFR-05). No call to a write tool outside the E2E steps.</constraint>
+    <constraint source="project">Spike (d) live check follows notes/spikes/host-file-spikes.md: a ~30 MB file set within the limits is accepted and reaches the tool; one request over the route limit is sent and what the user sees (413 or host message) is recorded verbatim; nothing is changed to make it pass.</constraint>
+    <constraint source="project">Routing eval: the owner (or this session in Copilot with the owner's agreement) runs ≥ 8 positive prompts for spaarke_create_record (with and without files, half naming Spaarke) in Chat and Cowork plus the controls (spaarke_find_records, spaarke_get_matter_summary, spaarke_create_task, spaarke_compose_email, Microsoft 365's own create) — new chat per prompt, no skill; results scored against the bar in notes/routing-eval-1.md.</constraint>
+    <constraint source="project">Copilot skill: only if the bar is missed, draft src/solutions/CopilotPlugins/spaarke/skills/spaarke-records/SKILL.md, bump the manifest version, run node scripts/validate-plugin.mjs; upload only per .claude/constraints/copilot-tenant.md R1–R8 — register the row first; the owner makes every admin-portal change. If the bar is met, record "no skill" with the scores.</constraint>
+    <constraint source="project">Run context-handoff after the deploy and again before ending the session (root CLAUDE.md §5).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/copilot-tenant.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r1/notes/routing-eval.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 019–029 merged on the branch; record the owner's go for SHA {sha} in notes/deploy-dev-039.md (if missing, stop); run /conflict-check.</step>
+    <step order="2">Deploy with the bff-deploy skill in uac-r2's session; record deployed and rollback SHAs, publish size and the widget-embed check output.</step>
+    <step order="3">Verify /healthz 200; tools/list as the model sees it shows spaarke_create_record and spaarke_show_record and hides spaarke_get_record_draft, spaarke_search_record_lookup, spaarke_commit_record_create, spaarke_get_record_card; resources/list shows record-create and record-card.</step>
+    <step order="4">Run the E2E ui-tests below in Cowork and Chat; record results and App Insights tool lines (tool name, outcome, latency only).</step>
+    <step order="5">Run spike (d) live; append results to notes/spikes/host-file-spikes.md.</step>
+    <step order="6">Query App Insights with 002's KQL for pre-fill p95 over the E2E runs (request → done stage, incl. queue delay); append to notes/prefill-baseline.md with the gap to 15 s.</step>
+    <step order="7">Prepare and run (with the owner) the create routing-eval rows; write notes/routing-eval-1.md; decide skill vs no skill with the owner and record it in notes/decisions.md; if a skill, author it and follow copilot-tenant.md R1–R8.</step>
+    <step order="8">Send the deploy note to uac-r2 and record its review; run context-handoff.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="10">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner has not given a go for this exact SHA, or DEV is still held on candidate 79 without the owner's release, STOP.</trigger>
+    <trigger>If /healthz, any Phase 0/1 tool, or an existing widget (decisions, briefing, search-results, playbook-run, email-compose) fails after deploy, roll back to the recorded SHA and escalate.</trigger>
+    <trigger>If a 30 MB file set is refused by the host or App Service before reaching the tool, STOP and escalate: it changes FR-17 and the user guidance.</trigger>
+    <trigger>If pre-fill p95 exceeds 15 s, record the gap and the levers and escalate to the owner (NFR-03); do not tune pre-fill services (consolidation-r1 owns them).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The Copilot package's existing skills (src/solutions/CopilotPlugins/spaarke/skills/spaarke-tasks, spaarke-email, spaarke-decisions, spaarke-briefing) and the tool descriptions themselves; the spec's scope item "a spaarke-records Copilot skill if routing needs it".</existing>
+    <extension>The tool descriptions are tried first; a skill is added only if the measured routing misses the FR-18 bar with descriptions alone.</extension>
+    <cost-of-doing-nothing>If the bar is missed, "create a matter …" prompts route to Microsoft 365's own create or the wrong Spaarke tool, so users cannot reach the create flow reliably (FR-18 fails); if the bar is met, nothing is added.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Create matter from Cowork with a file">
+      <url>{copilot-cowork-url}</url>
+      <steps>
+        <step>As the test user, attach a ~20-page DOCX and ask "Create a matter in Spaarke from this file"</step>
+        <step>Verify the record-create widget opens with the file listed and progress Reading your file → Finding details → Filling the form → Done</step>
+        <step>Verify fields fill while editable, Next Steps absent; press Create</step>
+        <step>Open the matter in the Console via the returned link; verify the fields and that the file is a sprk_document on the matter</step>
+        <step>Check the widget console for errors</step>
+      </steps>
+      <expected>Matter created with pre-filled fields; file saved as a document; no console errors</expected>
+    </test>
+    <test name="Create project from Cowork with a file">
+      <steps>
+        <step>Repeat the matter test for "Create a project in Spaarke from this file"</step>
+      </steps>
+      <expected>Project created; file saved as a document</expected>
+    </test>
+    <test name="Create matter from Chat with text only">
+      <url>{copilot-chat-url}</url>
+      <steps>
+        <step>Ask "Create a matter in Spaarke titled {title}, practice area {area}"</step>
+        <step>Verify the wizard is seeded from the hints with no progress indicator; press Create</step>
+      </steps>
+      <expected>Matter created from text; no pre-fill job</expected>
+    </test>
+    <test name="File limits">
+      <steps>
+        <step>In Cowork attach 6 files, then one 12 MB file, then a .zip</step>
+      </steps>
+      <expected>Refused with record.files_too_many, record.files_too_large, record.file_type_not_allowed; no draft staged</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch Copilot to dark theme and repeat the Chat create</step>
+        <step>Verify the wizard and progress follow the theme (no white backgrounds or black text)</step>
+      </steps>
+      <expected>Fluent v9 semantic tokens only</expected>
+    </test>
+    <test name="High contrast and keyboard">
+      <steps>
+        <step>With high contrast on, complete a Chat create using only the keyboard</step>
+      </steps>
+      <expected>All steps reachable; focus visible</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="pwsh">scripts/Deploy-BffApi.ps1 via the bff-deploy skill</tool>
+    <tool name="az">App Insights KQL (read-only)</tool>
+    <tool name="node">src/solutions/CopilotPlugins/spaarke/scripts/validate-plugin.mjs (only with a skill)</tool>
+  </tools>
+
+  <outputs>
+    <output type="deploy">dev BFF at the approved SHA</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/deploy-dev-039.md</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/routing-eval-1.md</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/spikes/host-file-spikes.md</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/prefill-baseline.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Memory under large MCP requests (issue #4242, owner 2026-12-13): with App Insights, record process working set / private bytes and GC heap during one ~30 MiB Cowork create and during 4 and 8 concurrent ~30 MiB creates, plus AppServiceHTTPLogs.CsBytes for the real encoded size; write the numbers into notes and issue #4242, and say whether a concurrency limit is needed (if yes, stop and escalate with the numbers).</criterion>
+    <criterion testable="true">notes/deploy-dev-039.md records the owner's go with the exact SHA, the deployed and rollback SHAs, the publish size (≤ 60 MB) and every widget reported embedded.</criterion>
+    <criterion testable="true">Negative: without the recorded go, no deploy happened.</criterion>
+    <criterion testable="true">tools/list as the model sees it includes spaarke_create_record and spaarke_show_record and excludes the four app-only record tools; resources/list includes ui://spaarke/record-create.html and ui://spaarke/record-card.html.</criterion>
+    <criterion testable="true">A matter and a project are created from Cowork with a file (progress shown, file saved as a document) and a matter from Chat with text; created record ids are listed.</criterion>
+    <criterion testable="true">Negative: the three file-limit refusals return their reason codes and stage nothing.</criterion>
+    <criterion testable="true">Spike (d): the ~30 MB result and the over-limit user-visible behaviour are recorded verbatim.</criterion>
+    <criterion testable="true">Pre-fill p95 over the E2E runs is recorded with the gap to 15 s and the query used.</criterion>
+    <criterion testable="true">notes/routing-eval-1.md has ≥ 8 positive prompts for spaarke_create_record and the listed controls, scored against the bar; the skill decision is recorded in notes/decisions.md.</criterion>
+    <criterion testable="true">Existing widgets still render; uac-r2's review is recorded.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec success criteria 1–3, FR-17 (d), FR-18, NFR-03. Plan: deploy point 2 of 3. Brief said "upload only per copilot-tenant.md R1–R8 by the owner" — the owner performs any admin-portal step.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

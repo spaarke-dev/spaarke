@@ -33,6 +33,10 @@
     "title": { "$ref": "#/$defs/displayText", "description": "Display only. Never read by evaluation." },
     "description": { "$ref": "#/$defs/longDisplayText", "description": "Display only. Never read by evaluation." },
     "ruleType": { "enum": ["DeadlineFamily", "Watch", "CycleSchedule", "FieldDerivation", "Notice"] },
+    "stage": {
+      "enum": ["FILING", "PROSECUTION", "GRANT", "MAINTENANCE", "APPEALS", "FORMALITIES"],
+      "description": "Optional browsing and grouping tag: the life-cycle stage the rule belongs to, the legacy classification. Metadata only: never read by matching or evaluation (automation keys on triggers and on asset facts such as asset.status.stageCode). Absent means not declared, shown as unset."
+    },
     "assurance": { "$ref": "#/$defs/assurance" },
     "migratedFrom": { "$ref": "#/$defs/migratedFrom" },
     "heliosFrom": { "$ref": "#/$defs/heliosFrom" },
@@ -112,6 +116,13 @@
       "if": {
         "properties": { "governingDate": { "properties": { "kind": { "const": "cycleDate" } }, "required": ["kind"] } },
         "required": ["governingDate"]
+      },
+      "then": { "properties": { "ruleType": { "const": "CycleSchedule" } } }
+    },
+    {
+      "if": {
+        "properties": { "match": { "properties": { "trigger": { "type": "array" } }, "required": ["trigger"] } },
+        "required": ["match"]
       },
       "then": { "properties": { "ruleType": { "const": "CycleSchedule" } } }
     },
@@ -347,6 +358,32 @@
       "$ref": "#/$defs/hyphenCode",
       "description": "Reminder-set code defined in a parameter set (design 8.3)."
     },
+    "assigneeRole": {
+      "enum": [
+        "assignedAttorney1",
+        "assignedAttorney2",
+        "assignedParalegal1",
+        "assignedParalegal2",
+        "assignedToInternal",
+        "assignedToExternal"
+      ],
+      "description": "Shared. A Task assignee role code (task 421). Closed: each code is exactly one contact column of the record the Task is about (the server's TaskAssigneeRoles map), so content names a role, never a column or a contact. Law-firm roles are organizations and are not roles here."
+    },
+    "teamRole": {
+      "enum": ["ANNUITY_TEAM", "DOCKETING_TEAM"],
+      "description": "Shared. A notice TEAM role code (task 407c): a Notify outcome or a reminder may name one, and the docketing settings map it to the administrator-managed notice group (an Access team) whose members get the notice; with no group configured the notice falls back to assignedParalegal1. Closed: the same list the settings noticeGroups keys use (RuleNoticeTeamRole). Never a person; an Email draft never names one."
+    },
+    "taskAssignees": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "assignedTo": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To (sprk_assignedto)." },
+        "assignedTo1": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To 1 (sprk_assignedto1)." },
+        "assignedTo2": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To 2 (sprk_assignedto2)." }
+      },
+      "description": "Shared. Which role fills each of a Task's assignee slots (task 421, owner decision 2026-12-10). A slot left out stays blank; Assigned To then falls back to the record's responsible internal contact. The engine reads each role's contact from the record the Task is about when it creates the Task. A customer's docketing settings may replace the map by Task type or by rule (settings.schema.json taskAssignment)."
+    },
     "sourceCitation": {
       "type": "object",
       "additionalProperties": false,
@@ -440,7 +477,18 @@
       "additionalProperties": false,
       "required": ["trigger", "tests"],
       "properties": {
-        "trigger": { "$ref": "#/$defs/actionTypeCode" },
+        "trigger": {
+          "oneOf": [
+            { "$ref": "#/$defs/actionTypeCode" },
+            {
+              "type": "array",
+              "minItems": 2,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/actionTypeCode" }
+            }
+          ],
+          "description": "One Action type code, or a list of two or more different ones. A list is for a CycleSchedule rule that plans the next fee, and names only the paid or filed Action and the notPayableAction of its dueTaskType; the validator checks its codes against the catalog (RV029)."
+        },
         "tests": {
           "type": "array",
           "maxItems": 20,
@@ -815,7 +863,8 @@
           "$ref": "#/$defs/memberKey",
           "description": "Member whose date this Task shows as its final due date (sprk_finalduedate). Must be terminal in the same group (static check)."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": { "$ref": "#/$defs/taskAssignees" }
       },
       "allOf": [
         {
@@ -918,7 +967,11 @@
           "$ref": "#/$defs/actionTypeCode",
           "description": "System Action recorded when the window lapses with no confirming Action. Absent: the watch closes as 'lapsed' and records nothing else."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": {
+          "$ref": "#/$defs/taskAssignees",
+          "description": "Assignee roles of the watch Task (never of the lapse Action)."
+        }
       },
       "description": "Silent-close window (design 6.3): an 'expected by / lapses on' item that closes on a confirming Action or on lapse, and records which."
     },
@@ -986,6 +1039,10 @@
           "maximum": 100,
           "description": "Parameter 3: number of the first term."
         },
+        "firstTermOnOrAfter": {
+          "$ref": "#/$defs/assetDateFact",
+          "description": "The series starts with the first term whose anniversary (the base plus its offset, before the month-end move and any roll) is on or after this date, never below firstTermNumber. Earlier terms are no part of the series; the stop does not move. A national part of a European patent: asset.dates.grant. The fact is required: with no date nothing is planned. Never with inheritPaidTermsFromParent or accumulatedAtGrant (RV080)."
+        },
         "firstPeriod": {
           "$ref": "#/$defs/period",
           "description": "Parameter 2: base to the first due date (legacy G10: may differ from period)."
@@ -1016,16 +1073,17 @@
           "properties": {
             "kind": { "enum": ["count", "assetDate"] },
             "count": { "type": "integer", "minimum": 1, "maximum": 100 },
-            "fact": { "$ref": "#/$defs/assetDateFact" }
+            "fact": { "$ref": "#/$defs/assetDateFact" },
+            "period": { "$ref": "#/$defs/period", "description": "assetDate only: the series ends this long after the fact (a patent: P20Y after the filing date). Absent: the fact is the last day." }
           },
           "allOf": [
             {
               "if": { "properties": { "kind": { "const": "count" } }, "required": ["kind"] },
               "then": { "required": ["count"], "propertyNames": { "enum": ["kind", "count"] } },
-              "else": { "required": ["fact"], "propertyNames": { "enum": ["kind", "fact"] } }
+              "else": { "required": ["fact"], "propertyNames": { "enum": ["kind", "fact", "period"] } }
             }
           ],
-          "description": "Parameter 5 (legacy G6): stop after a count of terms, or at the last cycle date on or before an asset date (maximum term, expiry). Required: no unbounded series."
+          "description": "Parameter 5 (legacy G6): stop after a count of terms, or at the last cycle date on or before an asset date or the end of a period after it (maximum term). The date is a recorded one: a date a field derivation writes, such as asset.dates.expiry, never bounds a cycle (RV081). Required: no unbounded series."
         },
         "grace": {
           "type": "object",
@@ -1130,7 +1188,11 @@
           "$ref": "#/$defs/decisionFlow",
           "description": "Required when either close mode is decision."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": {
+          "$ref": "#/$defs/taskAssignees",
+          "description": "Assignee roles of the cycle's Tasks: the due-date Task and the instruction Task alike."
+        }
       },
       "allOf": [
         { "oneOf": [{ "required": ["period"] }, { "required": ["instalments"] }] },
@@ -1153,7 +1215,9 @@
           },
           "then": { "required": ["decisionFlow"] },
           "else": { "not": { "required": ["decisionFlow"] } }
-        }
+        },
+        { "not": { "required": ["firstTermOnOrAfter", "inheritPaidTermsFromParent"] } },
+        { "not": { "required": ["firstTermOnOrAfter", "accumulatedAtGrant"] } }
       ],
       "description": "CycleSchedule (design 6.5, FR-04, Helios review 5.4 parameters 1-14). The full series is computed read-only on demand; only the next period is materialized. The current period is computable from the base as of a date with no completion history."
     },
@@ -1219,7 +1283,10 @@
           }
         },
         "template": { "$ref": "#/$defs/hyphenCode" },
-        "recipientRole": { "$ref": "#/$defs/code" },
+        "recipientRole": {
+          "anyOf": [{ "$ref": "#/$defs/assigneeRole" }, { "$ref": "#/$defs/teamRole" }],
+          "description": "The notice recipient: a task assignee role code (the 421 set) or, for Notify only, a notice team role code (teamRole, task 407c); never a label. Notify reaches internal roles only; assignedToExternal is skipped by Notify in this release. An Email draft names an assignee role only. Validator RV074 refuses anything else."
+        },
         "channel": { "enum": ["inApp", "digest"] },
         "external": { "type": "boolean" }
       },
@@ -1314,7 +1381,7 @@
           "then": {
             "required": ["template", "recipientRole", "external"],
             "propertyNames": { "enum": ["type", "gate", "template", "recipientRole", "external"] },
-            "properties": { "gate": { "const": "Draft" } }
+            "properties": { "gate": { "const": "Draft" }, "recipientRole": { "$ref": "#/$defs/assigneeRole" } }
           },
           "description": "R1: email is draft only (FR-18, D-DK-08)."
         }

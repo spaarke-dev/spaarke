@@ -29,6 +29,7 @@ The other four schemas `$ref` into `rule.schema.json#/$defs/...`. A loader must 
 5. **Dates as patterns, not `format`.** In draft 2020-12 `format` is an annotation by default; dates (`yyyy-mm-dd`) and instants (UTC, `Z`, second precision) are patterns so every validator enforces them.
 6. **Identity is by code.** Action type, Task type, parameter, fiction, slot, rule key, closure group and member key are codes with patterns that exclude spaces. Labels exist only in catalogs and as display text. A test value is a `codeValue` (no spaces) or an integer, so a label cannot be written where a code is expected (see `rule.invalid.label-in-test-value.json`).
 7. **Assurance.** `assurance` is required on every content file: `migrated-draft` requires `migratedFrom` (legacy rule ids), `helios-draft` requires `heliosFrom` (`table:key`), `authored-draft` requires at least one source. `verified` is absent from the enum (owner directive; adding it later is a schema change gated on the counsel workflow). `authored-draft` is new (SV-10).
+7a. **Stage (task 606b).** `stage` is an optional closed set (`FILING`, `PROSECUTION`, `GRANT`, `MAINTENANCE`, `APPEALS`, `FORMALITIES`, the legacy classification) on the rule document, for browsing and grouping only (owner decision 2026-12-15). Absent means not declared (shown as "unset"); there is no default and no other value. Evaluation and planning never read it (ArchTest `RuleStageNotReadGuardTests`); automation keys on triggers and on asset facts (`asset.status.stageCode`). It is content (it changes the rule hash), so it reaches a release only at the next cut.
 8. **Members create their Tasks implicitly.** A `DeadlineFamily` member is a Task: type, class, close mode, activation, gate, formula. Other intents go in `outcomes`, partitioned by rule type:
 
    | Rule type | Requires | Forbids | Outcome types allowed |
@@ -71,7 +72,7 @@ Order inside a formula is not a schema rule beyond "anchor first" (SV-04).
 | 2 | first instance offset | `firstPeriod` |
 | 3 | number of the first term | `firstTermNumber` |
 | 4 | recurrence | `period`, or `instalments[{term, offset}]` for irregular series (legacy G10) |
-| 5 | stop | `until` {`kind: count`, `count`} or {`kind: assetDate`, `fact`} — required (legacy G6) |
+| 5 | stop | `until` {`kind: count`, `count`} or {`kind: assetDate`, `fact`, optional `period`: the end is that long after the date, a patent P20Y after the filing date} — required (legacy G6). The date is a recorded one, never one a field derivation writes, such as `asset.dates.expiry` (RV081; task 405al) |
 | 6 | grace length, grace as second tier | `grace` {`period`, `asTier`} |
 | 7 | window-open offset | `windowOpenBefore` |
 | 8 | end-of-month | `endOfMonth` (required boolean) |
@@ -82,7 +83,7 @@ Order inside a formula is not a schema rule beyond "anchor first" (SV-04).
 | 13 | fee depends on | `feeDependsOn` (label only; fees out of scope) |
 | 14 | parent inheritance; paid by another channel before service start | `inheritPaidTermsFromParent`, `paidOtherChannelBeforeServiceStart` |
 
-Also: `appliesWhenCycleDate` (legacy G8), `periodKind` and `granularity` (IP contract W3), `dueTaskType`, the optional instruction Task (`instructionTaskType` + `instructionLead` + `instructionCloseMode`, all three together), `decisionFlow` (required iff a close mode is `decision`, e.g. `RENEWAL_PAY_OR_ABANDON`, U-18), class, gate, close mode, reminders. `rule.valid.cycle-schedule-helios.json` sets every parameter; `rule.valid.cycle-schedule.json` is the US maintenance-fee series (3.5 / 7.5 / 11.5 years) using 2, 4 and 5 only `[Counsel]`.
+Also: `firstTermOnOrAfter` (task 405al: an asset date fact; the series starts with the first term whose anniversary, before the month-end move and any roll, is on or after it, never below `firstTermNumber`; never beside `inheritPaidTermsFromParent` or `accumulatedAtGrant`, RV080), `appliesWhenCycleDate` (legacy G8), `periodKind` and `granularity` (IP contract W3), `dueTaskType`, the optional instruction Task (`instructionTaskType` + `instructionLead` + `instructionCloseMode`, all three together), `decisionFlow` (required iff a close mode is `decision`, e.g. `RENEWAL_PAY_OR_ABANDON`, U-18), class, gate, close mode, reminders. `rule.valid.cycle-schedule-helios.json` sets every parameter; `rule.valid.cycle-schedule.json` is the US maintenance-fee series (3.5 / 7.5 / 11.5 years) using 2, 4 and 5 only `[Counsel]`.
 
 ## 5. Examples (`content/docketing/schema/examples/`)
 
@@ -115,6 +116,8 @@ AC-5 coverage: DeadlineFamily, Watch, CycleSchedule, FieldDerivation, Notice; Un
 | `catalog.invalid.not-applicable-with-action.json` | invalid | `not` @ `/taskTypes/0/completionOutcomes/3` | FR-07 |
 | `catalog.invalid.maintenance-without-completion-action.json` | invalid | `contains` @ `/taskTypes/1/completionOutcomes` | FR-07 |
 | `catalog.invalid.milestone-without-fact.json` | invalid | `required` @ `/actionTypes/3` | FR-04 |
+| `catalog.valid.us-pat-not-payable.json` | valid | — | a `notPayableAction` on a maintenance Task type (task 405ad) |
+| `catalog.invalid.not-payable-on-a-response.json` | invalid | `not` @ `/taskTypes/0` | `notPayableAction` on renewal, annuity and maintenance only |
 | `signal-map.valid.us-pat.json` | valid | — | CTNF, CTFR, NOA, a title phrase `[to verify]` against the USPTO code list |
 | `signal-map.invalid.unknown-precedence.json` | invalid | `enum` @ `/entries/0/precedence` | closed precedence |
 | `signal-map.invalid.title-phrase-green.json` | invalid | `enum` @ `/entries/3/maxTrust` | title phrase ≤ yellow |

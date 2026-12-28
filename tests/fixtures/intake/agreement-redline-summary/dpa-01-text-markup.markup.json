@@ -1,0 +1,182 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "text-markup",
+    "sha256": "8b70e078ece7a74e7b3605e26165cca38f29a9dcf0434e13301d8f62e2bdedcc",
+    "bytes": 3554
+  },
+  "paragraphs": [
+    {
+      "index": 4,
+      "original_index": 4,
+      "accepted_index": 4,
+      "clause": "3",
+      "accepted_clause": "3",
+      "mark": null,
+      "original": "3. Aggregated Data. Processor may create aggregated and de-identified data from Customer Personal Data and use it for any purpose, including training machine learning models.",
+      "accepted": "3. Aggregated Data. Processor may create aggregated and de-identified data from Customer Personal Data and use it for any purpose."
+    },
+    {
+      "index": 7,
+      "original_index": 7,
+      "accepted_index": 7,
+      "clause": "6",
+      "accepted_clause": "6",
+      "mark": null,
+      "original": "6. Sub-processors. Controller gives Processor general authorisation to engage sub-processors. Processor will publish its current list of sub-processors on its website.",
+      "accepted": "6. Sub-processors. Controller gives Processor general authorisation to engage sub-processors. Processor will give Controller fifteen (15) days’ notice of any new sub-processor. Processor will publish its current list of sub-processors on its website."
+    },
+    {
+      "index": 10,
+      "original_index": 10,
+      "accepted_index": 10,
+      "clause": "9",
+      "accepted_clause": "9",
+      "mark": null,
+      "original": "9. Personal Data Breach. Processor shall notify Controller of a confirmed Personal Data Breach within five (5) business days of confirming it.",
+      "accepted": "9. Personal Data Breach. Processor shall notify Controller of a confirmed Personal Data Breach within seventy-two (72) hours of becoming aware of it."
+    },
+    {
+      "index": 15,
+      "original_index": 15,
+      "accepted_index": 15,
+      "clause": "14",
+      "accepted_clause": "14",
+      "mark": null,
+      "original": "14. Liability. Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding the claim.",
+      "accepted": "14. Liability. Each party’s liability under this DPA is subject to the limitations and exclusions of liability in the Agreement, which caps each party’s aggregate liability at the fees paid in the six (6) months preceding the claim. In the event of a conflict, the Agreement prevails over this DPA."
+    },
+    {
+      "index": 16,
+      "original_index": 16,
+      "accepted_index": 16,
+      "clause": "15",
+      "accepted_clause": "15",
+      "mark": null,
+      "original": "15. Precedence. This DPA is incorporated into the Agreement. In the event of a conflict, the Agreement prevails over this DPA.",
+      "accepted": "15. Precedence. This DPA is incorporated into the Agreement."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "delete",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 4,
+        "clause": "3",
+        "accepted_clause": "3",
+        "original": {
+          "start": 129,
+          "end": 173
+        },
+        "accepted": {
+          "start": 129,
+          "end": 129
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": ", including training machine learning models",
+      "new_text": null,
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c2",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 7,
+        "clause": "6",
+        "accepted_clause": "6",
+        "original": {
+          "start": 93,
+          "end": 93
+        },
+        "accepted": {
+          "start": 93,
+          "end": 176
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": " Processor will give Controller fifteen (15) days’ notice of any new sub-processor.",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c3",
+      "kind": "replace",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 10,
+        "clause": "9",
+        "accepted_clause": "9",
+        "original": {
+          "start": 102,
+          "end": 141
+        },
+        "accepted": {
+          "start": 102,
+          "end": 148
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": "five (5) business days of confirming it",
+      "new_text": "seventy-two (72) hours of becoming aware of it",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    },
+    {
+      "id": "c4",
+      "kind": "move",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 16,
+        "clause": "15",
+        "accepted_clause": "15",
+        "original": {
+          "start": 60,
+          "end": 126
+        },
+        "accepted": {
+          "start": 60,
+          "end": 60
+        }
+      },
+      "to": {
+        "paragraph": 15,
+        "clause": "14",
+        "accepted_clause": "14",
+        "original": {
+          "start": 232,
+          "end": 232
+        },
+        "accepted": {
+          "start": 232,
+          "end": 298
+        }
+      },
+      "topics": [],
+      "old_text": " In the event of a conflict, the Agreement prevails over this DPA.",
+      "new_text": " In the event of a conflict, the Agreement prevails over this DPA.",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": []
+}

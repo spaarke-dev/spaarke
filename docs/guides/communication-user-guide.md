@@ -333,7 +333,8 @@ If archival is enabled for the send request, a copy of the email is saved as an 
 |---------------|---------|------------|
 | "Required fields are missing: To, Subject, Body" | One or more required fields are empty | Fill in all required fields and try again |
 | "Invalid Sender: {email} is not in the approved senders list" | The specified From mailbox is not approved | Leave From Mailbox blank to use the default, or contact an administrator to add the mailbox |
-| "Email Send Failed: Graph API error: {details}" | The email service encountered an error | Check the recipient email addresses and try again. If persistent, contact support with the correlation ID |
+| "The email was not sent: the mail service refused it." | The email service refused the email; nothing went out | Check the recipient email addresses and try again. If persistent, contact support with the reference |
+| "The mail service did not confirm that the email was sent." | The email may have gone out | Check Sent Items before sending it again, so the recipient does not get it twice |
 | "Network error: Unable to reach the communication service" | The BFF API is unreachable | Check your network connection. If the issue persists, the service may be temporarily unavailable |
 | "Too Many Attachments: Maximum 150 attachments allowed" | Exceeded the attachment count limit | Reduce the number of attachments and try again |
 | "Attachments Too Large: Total attachment size exceeds 35MB limit" | Exceeded the total attachment size limit | Remove large attachments or compress files before attaching |

@@ -145,11 +145,11 @@ git merge origin/master --no-edit
 # Option 2: Rebase
 git pull --rebase origin master
 
-# Handle conflicts if any (delegate to user for manual resolution)
+# Handle conflicts if any
 IF conflicts:
   → LIST conflicted files
-  → STOP and ask user to resolve manually
-  → After resolution: "Ready to continue? [y]"
+  → RESOLVE them, re-run the build and affected tests, continue
+  → Ask (root §6) only when a conflict forces a choice between two projects' behaviour
 ```
 
 **Output after sync:**
@@ -178,9 +178,9 @@ gh pr list --head $(git branch --show-current) --state open --json number,title,
    URL: {pr-url}
 
 IF CI failing:
-  → WARN: "CI is failing. You may want to address CI issues."
   → SHOW: Failed checks summary
-  → ASK: "Continue anyway? [y/n]"
+  → Fix the failing checks first when this branch caused them (they block the merge),
+    then continue. A failure this branch did not cause: file or report it, and continue.
 ```
 
 **If no PR:**
@@ -294,14 +294,14 @@ IF status == "in-progress":
 IF status == "blocked":
   → EXTRACT: Blocker description
   → REPORT: "Task {id} is blocked: {reason}"
-  → ASK: "Blocker resolved? [y/n]"
-  → IF yes: Continue task
-  → IF no: Ask what user wants to do
+  → CHECK whether the blocker is resolved, from evidence (the merged PR, the deployed
+    resource, the owner's answer in notes or the issue)
+  → IF resolved: Continue task
+  → IF not: start the next task that does not depend on it, and report the open blocker
 
 IF status == "not-started" or "none":
   → CHECK TASK-INDEX.md for next pending task
-  → REPORT: "Next task: {id} - {title}"
-  → ASK: "Ready to start task {id}? [y]"
+  → REPORT: "Starting task {id} - {title}" and start it
 
 IF status == "completed" (all tasks done):
   → REPORT: "All tasks complete! Run /repo-cleanup to finalize."
@@ -358,12 +358,10 @@ BEFORE loading all project files:
 
 ### Human Escalation Triggers
 
-**MUST request human input for:**
-- Merge conflicts during master sync
-- CI failures on PR that block progress
-- Blockers noted in current-task.md
-- Ambiguous resume points (multiple tasks in-progress)
-- Security-sensitive changes detected in git diff
+Root `CLAUDE.md` §6 lists what needs the owner. Merge conflicts, CI failures and an ambiguous
+resume point are not on it: resolve the conflict, fix the check, and resume the task with the most
+recent checkpoint (report which one). A blocker noted in current-task.md is checked from evidence
+(Step 5).
 
 ### State Preservation
 
@@ -392,10 +390,10 @@ BEFORE starting any implementation work:
 | Project folder not found | "Project '{name}' not found. Run /project-pipeline to initialize." |
 | Not on feature branch | "You're on master. Checkout the project branch: git checkout work/{name}" |
 | Uncommitted changes | Offer stash/commit/skip options (Step 2) |
-| Merge conflicts | List conflicts, stop for manual resolution |
-| CI failing on PR | Warn user, offer to continue or address first |
+| Merge conflicts | Resolve, re-run build and affected tests, continue |
+| CI failing on PR | Fix what this branch caused; file or report the rest; continue |
 | No current-task.md | "Task state missing. Check TASK-INDEX.md for progress." |
-| Multiple tasks in-progress | "Ambiguous state. Which task to continue?" |
+| Multiple tasks in-progress | Resume the one with the most recent checkpoint; report the others |
 | Context budget high | Suggest /compact before proceeding |
 
 ---
@@ -463,11 +461,8 @@ Output:
    Blocker: Waiting for Azure AD app registration
    Noted on: 2026-01-02
 
-   Has this blocker been resolved? [y/n]
-
-   Or choose another action:
-   - 'skip' to move to next non-blocked task
-   - 'update' to modify the blocker status"
+   Not resolved: no app registration found.
+   Starting task 024, which does not depend on it."
 ```
 
 ---

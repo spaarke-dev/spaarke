@@ -650,12 +650,15 @@ internal sealed class InMemoryDataverse
 
             foreach (var condition in query.Criteria.Conditions)
             {
-                if (condition.Operator != ConditionOperator.Equal)
+                // Task 040 (the email door) added In, NotNull and GreaterEqual.
+                rows = rows.Where(row => condition.Operator switch
                 {
-                    throw new NotSupportedException($"The in-memory Dataverse answers Equal conditions only, not {condition.Operator}.");
-                }
-
-                rows = rows.Where(row => Matches(row, condition.AttributeName, condition.Values[0])).ToList();
+                    ConditionOperator.Equal => Matches(row, condition.AttributeName, condition.Values[0]),
+                    ConditionOperator.In => condition.Values.Any(value => Matches(row, condition.AttributeName, value)),
+                    ConditionOperator.NotNull => row.Contains(condition.AttributeName) && row[condition.AttributeName] is not null,
+                    ConditionOperator.GreaterEqual => row.GetAttributeValue<DateTime?>(condition.AttributeName) >= (DateTime)condition.Values[0],
+                    _ => throw new NotSupportedException($"The in-memory Dataverse does not answer {condition.Operator}."),
+                }).ToList();
             }
 
             IOrderedEnumerable<Entity>? ordered = null;
@@ -677,7 +680,7 @@ internal sealed class InMemoryDataverse
             }
             else
             {
-                collection.Entities.AddRange(sorted);
+                collection.Entities.AddRange(query.TopCount is { } top ? sorted.Take(top) : sorted);
             }
 
             return collection;
@@ -686,6 +689,11 @@ internal sealed class InMemoryDataverse
 
     private static bool Matches(Entity row, string attribute, object? expected)
     {
+        if (attribute == row.LogicalName + "id")
+        {
+            return Equals(row.Id, expected);
+        }
+
         if (!row.Contains(attribute))
         {
             return false;
@@ -720,6 +728,14 @@ internal sealed class InMemoryDataverse
             var copy = Copy(row);
             copy["versionnumber"] = ++_version;
             _rows[(row.LogicalName, row.Id)] = copy;
+        }
+    }
+
+    public IReadOnlyList<Entity> All(string table)
+    {
+        lock (_gate)
+        {
+            return _rows.Where(r => r.Key.Item1 == table).Select(r => Copy(r.Value)).ToList();
         }
     }
 

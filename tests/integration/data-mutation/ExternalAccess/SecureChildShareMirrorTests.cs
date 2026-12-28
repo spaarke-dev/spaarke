@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Spaarke.Dataverse;
@@ -15,6 +16,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Membership;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Xunit;
 
@@ -2161,6 +2163,56 @@ public class SecureChildShareMirrorTests
         var run = () => job.ExecuteAsync(RunContext(), CancellationToken.None);
 
         await run.Should().ThrowAsync<InvalidOperationException>().WithMessage("*Nothing was written*");
+        _shares.WriteLog.Should().BeEmpty();
+    }
+
+    // ── The filing change's owner lookup cache (#1821) ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Once the request has found the Secure owner team, that team, and no other, is the Secure team. An inverted comparison would
+    /// treat a secure row as ordinary and an ordinary row as secure.
+    /// </summary>
+    [Fact]
+    public async Task IsFoundSecureOwnerTeam_WhenTheRequestFoundTheTeam_IsTrueForThatTeamOnly_WithoutAskingAgain()
+    {
+        var world = World();
+        var cache = RecordOwnerLookupCache.ForRequest(new DefaultHttpContext())!;
+        await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(
+            SecureChildShareWorld.EntitiesOver(() => world).Object, SecureChildShareWorld.Configuration(), CancellationToken.None, cache);
+        var asked = world.Queries.Count;
+        asked.Should().BeGreaterThan(0, "the request found the team by reading it");
+        var synchronizer = world.Synchronizer(_shares);
+
+        (await synchronizer.IsFoundSecureOwnerTeamAsync(SecureChildShareWorld.SecureTeam, cache, CancellationToken.None)).Should().BeTrue();
+        (await synchronizer.IsFoundSecureOwnerTeamAsync(SecureChildShareWorld.GeneralTeam, cache, CancellationToken.None)).Should().BeFalse();
+
+        world.Queries.Should().HaveCount(asked, "both answers compare with the team already found");
+    }
+
+    /// <summary>
+    /// A pass's cache keeps "not found" answers, so the mirror after a re-file refuses it before it reads, asks or writes anything.
+    /// <c>FilingRouteOwnerLookupCacheTests</c> holds this for every place that takes the cache; this one is in a class the nightly
+    /// mutation run selects for the synchronizer.
+    /// </summary>
+    [Fact]
+    public async Task AfterRefile_WithAPassesCache_IsRefused_BeforeAnythingIsReadOrWritten()
+    {
+        var world = World();
+        _shares.Seed("sprk_project", ProjectR, User(UserA), ViewOnly);
+        var askedWhetherIsolated = false;
+
+        var refile = () => world.Synchronizer(_shares).AfterRefileAsync(
+            "sprk_document", DocR,
+            () =>
+            {
+                askedWhetherIsolated = true;
+                return Task.FromResult(true);
+            },
+            LogLevel.Error, CancellationToken.None, new RecordOwnerLookupCache());
+
+        (await refile.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("cache");
+        askedWhetherIsolated.Should().BeFalse();
+        world.Queries.Should().BeEmpty();
         _shares.WriteLog.Should().BeEmpty();
     }
 

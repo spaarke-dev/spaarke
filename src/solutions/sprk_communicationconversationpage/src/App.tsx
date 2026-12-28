@@ -79,8 +79,12 @@ export const App: React.FC = () => {
   // Open (FR-10): ALWAYS wired, never gated — a recipient can open a received attachment whatever the BFF flag says.
   // `useConversationAttachmentOpen` wraps the shared `useAttachmentPreview`; the dialog is rendered below.
   const attachmentApiService = React.useMemo(() => new AttachmentApiService(bffBaseUrl), [bffBaseUrl]);
-  const [openError, setOpenError] = React.useState<string | null>(null);
-  const { onOpenAttachment: openAttachment, dialogProps: attachmentDialogProps } = useConversationAttachmentOpen({
+  const {
+    onOpenAttachment,
+    dialogProps: attachmentDialogProps,
+    openError,
+    dismissOpenError,
+  } = useConversationAttachmentOpen({
     apiService: attachmentApiService,
     apiBaseUrl: bffBaseUrl,
     openInDesktopApp,
@@ -91,19 +95,7 @@ export const App: React.FC = () => {
         navigationService.openRecordModal?.('sprk_document', id) ?? navigationService.openRecord('sprk_document', id)
       );
     },
-    onOpenDesktopError: setOpenError,
-    onOpenError: setOpenError,
-    // The error bar renders above the shell; close the modal preview so the message is not hidden behind it.
-    closeOnOpenDesktopError: true,
   });
-  // A new open starts clean: the previous failure's bar is cleared before the next attempt.
-  const onOpenAttachment = React.useCallback(
-    (...args: Parameters<typeof openAttachment>): void => {
-      setOpenError(null);
-      openAttachment(...args);
-    },
-    [openAttachment]
-  );
 
   // Attach (FR-11): the SAME upload and document-picker handlers the email composer gets (`createXrmEmailComposeHandlers`),
   // passed to ConversationView ONLY once the BFF reports `messageAttachments: true` on its anonymous
@@ -120,7 +112,7 @@ export const App: React.FC = () => {
         <MessageBar intent="error" data-testid="attachment-open-error">
           <MessageBarBody>{openError}</MessageBarBody>
           <MessageBarActions>
-            <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={() => setOpenError(null)}>
+            <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={dismissOpenError}>
               Dismiss
             </Button>
           </MessageBarActions>

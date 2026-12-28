@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "JP-PAT-L162-PCT",
+  "description": "Draft - not counsel-verified. Examination in the national or regional phase; starts on the recorded entry. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "JP",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "phase-right-starts-on-the-entry",
+      "title": "Three years from the international filing date, not from the entry (which would give 9 October 2028)",
+      "source": "WIPO PCT Applicant's Guide, national chapter JP",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_REQUEST_FOR_SUBSTANTIVE_EXAMINATION",
+            "class": "Mandatory",
+            "computed": "2027-03-14",
+            "due": "2027-03-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "phase-right-not-on-the-filing",
+      "title": "Must not fire: a phase right never records its filing",
+      "source": "WIPO PCT Applicant's Guide, national chapter JP",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2024-03-14"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "direct-filing-not-on-the-entry",
+      "title": "Must not fire: a direct filing belongs to the other draft",
+      "source": "WIPO PCT Applicant's Guide, national chapter JP",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "facts": {
+        "asset.filingType.code": "XX-PAT-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

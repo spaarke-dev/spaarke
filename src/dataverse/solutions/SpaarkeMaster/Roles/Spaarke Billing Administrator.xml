@@ -14,7 +14,10 @@
     <RolePrivilege name="prvCreatesprk_Policy" level="Basic" />
     <RolePrivilege name="prvCreatesprk_PolicyVersion" level="Basic" />
     <RolePrivilege name="prvCreatesprk_procedure" level="Global" />
+    <RolePrivilege name="prvCreatesprk_ratecard" level="Basic" />
+    <RolePrivilege name="prvCreatesprk_ratecardrate" level="Basic" />
     <RolePrivilege name="prvCreatesprk_ruleset" level="Basic" />
+    <RolePrivilege name="prvCreatesprk_Timekeeper" level="Basic" />
     <RolePrivilege name="prvReadPluginAssembly" level="Global" />
     <RolePrivilege name="prvReadPluginType" level="Global" />
     <RolePrivilege name="prvReadSdkMessage" level="Global" />

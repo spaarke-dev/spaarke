@@ -346,9 +346,8 @@ public class CommunicationWorkspaceReadSeamTests
         ChannelType = CommunicationType.Message,
         Direction = CommunicationDirection.Incoming,
         Message = new NormalizedMessage { Direction = CommunicationDirection.Incoming },
-        AcsThreadId = null, // ⇒ the REAL MessagingThreadKeyStrategy returns Skip (no groupable channel key) —
-                            // the genuine real-world Tier-2/3 trigger (a chat message before the ACS echo assigns
-                            // its thread id), not a synthetic stub outcome.
+        // no CreateWhenNoChannelKey ⇒ the REAL MessagingThreadKeyStrategy returns Skip (a Message has no channel key) —
+        // the genuine real-world Tier-2/3 trigger (a record-filed message), not a synthetic stub outcome.
     };
 
     private static void SetupRegardingRead(Mock<IGenericEntityService> entity, Guid communicationId, DataverseEntity communication) =>
@@ -394,7 +393,7 @@ public class CommunicationWorkspaceReadSeamTests
     }
 
     private static ThreadResolver CreateRealResolverWithMessagingStrategy(Mock<IGenericEntityService> entity) =>
-        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy(entity.Object) }, entity.Object, new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<ThreadResolver>.Instance);
+        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy() }, entity.Object, new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<ThreadResolver>.Instance);
 
     [Fact]
     public async Task ResolveAndAssignThreadAsync_RealStrategySkipsWithRegarding_LadderCreatesRecordDefaultThenIdempotentlyJoins()

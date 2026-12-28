@@ -109,3 +109,7 @@ Gate known limits (uac-r2):
 - **K4 (left, pre-existing):** if the new Direct thread's create itself faults (thread resolution is non-fatal, NFR-02), the
   message has no thread and even its sender cannot read it; logged with the correlation id. The response still names the
   recipients not reached.
+
+## Dev verification (2026-12-11)
+
+Candidate 78 (master a8eaba0ae6, with #4100) live on dev 17:51:15Z, uac-r2 GATE PASS. The owner sent a Message on dev at 5:31:55 PM local (12/11/2026); it saved and shows in the conversation (owner screenshot in session). Native sender verified on dev: the task-023 gate (assessment §6.1 step 3: "022 deployed to dev and verified") is met. The send was 1:1 (owner to a test user) and joined their existing Direct conversation (the 12/6 message is in the same thread), so the pair route is verified too.

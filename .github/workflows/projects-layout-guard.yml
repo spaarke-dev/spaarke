@@ -21,7 +21,7 @@ concurrency:
 jobs:
   archive-prefix:
     name: no x- project folders
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Checkout

@@ -3,6 +3,8 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Resolution;
 using Sprk.Bff.Api.Services.Finance.Submission;
@@ -231,6 +233,29 @@ public sealed class InvoiceCorrectionB2cTests
         missing.Code.Should().Be(CorrectionCodes.ValueInvalid);
         world.ResolveInputs.Should().BeEmpty();
         world.Corrections.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "ISS-084: a timekeeper with no firm cannot be picked, whatever its status; the roster entry is asked for by firm, and nothing is resolved or written")]
+    [InlineData((int)TimekeeperStatus.Approved)]
+    [InlineData((int)TimekeeperStatus.Pending)]
+    [InlineData((int)TimekeeperStatus.Inactive)]
+    public async Task TimekeeperCorrection_ToAnEntryWithNoFirm_IsRefused_BeforeResolving(int status)
+    {
+        var world = new CorrectionWorld();
+        var noFirm = world.AddPerson("Alexandra Lee", status: status);
+        noFirm.Attributes.Remove("sprk_firm");
+
+        var result = await Service(world, null, Atk).CorrectAsync(Line("TimekeeperAsBilled", noFirm.Id.ToString("D")), CancellationToken.None);
+
+        result.Code.Should().Be(CorrectionCodes.ValueInvalid);
+        world.Entities.Verify(e => e.RetrieveMultipleAsync(
+            It.Is<QueryExpression>(q => q.EntityName == "sprk_timekeeper" && q.Criteria.Conditions.Any(c =>
+                c.AttributeName == "sprk_firm" && c.Operator == ConditionOperator.Equal && Equals(c.Values[0], W.Firm))),
+            It.IsAny<CancellationToken>()), Times.Once);
+        world.ResolveInputs.Should().BeEmpty();
+        world.Corrections.Should().BeEmpty();
+        world.ValueWrites.Should().BeEmpty();
+        world.Line().Contains("sprk_resolvedtimekeeper").Should().BeFalse();
     }
 
     [Fact(DisplayName = "101 B2c: repeating a timekeeper correction writes no second row and does not resolve again")]

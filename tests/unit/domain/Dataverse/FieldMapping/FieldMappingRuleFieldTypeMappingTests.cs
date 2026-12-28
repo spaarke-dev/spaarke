@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FluentAssertions;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping;
@@ -40,7 +41,7 @@ public class FieldMappingRuleFieldTypeMappingTests
     {
         // The value the server write path and the BFF projection test against ("Lookup", CreateTimeFieldMapping.FieldTypeLookup).
         Map("""{"sprk_fieldmappingruleid":"00002281-0000-4000-8000-000000000002","sprk_targetfieldtype":100000001}""")
-            .TargetFieldType.Should().Be(Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping.FieldTypeLookup);
+            .TargetFieldType.Should().Be(Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping.FieldTypeLookup);
     }
 
     [Fact]

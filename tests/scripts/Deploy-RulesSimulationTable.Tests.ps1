@@ -28,6 +28,8 @@ BeforeAll {
             param([string]$Path, [string]$Method = 'GET', $Body = $null, [hashtable]$ExtraHeaders = @{}, [switch]$NoRetry)
             $f = $global:Fake
             $f.Calls.Add("$Method $Path")
+            # A test's fault: called before every write; it throws to refuse the write.
+            if ($Method -ne 'GET' -and $f.OnWrite) { & $f.OnWrite $Method $Path $Body }
             if ($Method -eq 'GET') {
                 if ($Path -match "^EntityDefinitions\(LogicalName='(?<t>[a-z_]+)'\)\?") {
                     $t = $f.Tables[$Matches.t]
@@ -55,7 +57,7 @@ BeforeAll {
                         return [pscustomobject]@{ LogicalName = $Matches.c; MaxLength = $attr.Max; RequiredLevel = [pscustomobject]@{ Value = $attr.Required } }
                     }
                     return [pscustomobject]@{ LogicalName = $Matches.c; AttributeType = $attr.Type; MaxLength = $attr.Max; IsSecured = [bool]$attr.Secured
-                        CanBeSecuredForRead = $true; CanBeSecuredForCreate = $true; CanBeSecuredForUpdate = $true }
+                        CanBeSecuredForRead = $true; CanBeSecuredForCreate = $true; CanBeSecuredForUpdate = -not $attr.Unsecurable }
                 }
                 if ($Path -match "^GlobalOptionSetDefinitions\(Name='(?<n>[a-z_]+)'\)/") {
                     $gs = $f.GlobalSets[$Matches.n]
@@ -150,7 +152,7 @@ BeforeAll {
             }
             Perms = @{}; RowCount = 0
             Calls = [System.Collections.Generic.List[string]]::new(); Writes = [System.Collections.Generic.List[string]]::new()
-            Publishes = [System.Collections.Generic.List[string]]::new()
+            Publishes = [System.Collections.Generic.List[string]]::new(); OnWrite = $null
         }
     }
 
@@ -290,12 +292,11 @@ Describe '-Apply: creates once, then is idempotent' {
         $global:Fake.Publishes[0] | Should -Be '<importexportxml><entities><entity>sprk_rulesimulation</entity></entities></importexportxml>'
     }
 
-    It 'writes nothing to sprk_storedfile, the purpose choice or field security without -IncludeStoredFile (must not fire)' {
+    It 'writes nothing to sprk_storedfile, the purpose choice or its field security without -IncludeStoredFile (must not fire)' {
         New-Fake
         $null = Invoke-Script @{ Apply = $true }
-        @($global:Fake.Writes | Where-Object { $_ -match '^(attribute|put) sprk_storedfile|^relationship S+ sprk_storedfile.|^option |^fieldpermission' }).Count | Should -Be 0
+        @($global:Fake.Writes | Where-Object { $_ -match '^(attribute|put) sprk_storedfile|^relationship \S+ sprk_storedfile\.|^option |^fieldpermission \S+ sprk_storedfile\.' }).Count | Should -Be 0
         $global:Fake.GlobalSets['sprk_storedfilepurpose'].Options.Count | Should -Be 5
-        @($global:Fake.Calls | Where-Object { $_ -like '*fieldsecurityprofiles*' }).Count | Should -Be 0 -Because 'the profiles are not even read'
     }
 
     It 'never writes a row, never deletes and never relabels (negative)' {
@@ -462,7 +463,17 @@ Describe 'conflicts stop with exit 2 and write nothing further (must fire)' {
         $global:Fake.Profiles['w-1'].members += @{ systemuserid = 'u2'; fullname = 'A Person'; applicationid = $null }
         $r = Invoke-Script @{ Apply = $true; IncludeStoredFile = $true }
         $r.Exit | Should -Be 2
-        $r.Out | Should -Match "HUMAN member 'A Person'"
+        $r.Out | Should -Match "HUMAN member 'u2'"
+        $r.Out | Should -Not -MatchExactly 'A Person' -Because 'a member is named by its id only'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+    It 'a team in the writer profile' {
+        New-Fake
+        $global:Fake.Profiles['w-1'].teams += @{ teamid = 't2'; name = 'A Team' }
+        $r = Invoke-Script @{ Apply = $true; IncludeStoredFile = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match "has TEAM 't2' as a member"
+        $r.Out | Should -Not -MatchExactly 'A Team' -Because 'a member is named by its id only'
         $global:Fake.Writes.Count | Should -Be 0
     }
     It 'a missing reader profile' {
@@ -530,6 +541,194 @@ Describe '-Verify' {
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'sprk_status has options'
         $r.Out | Should -Match 'is OrganizationOwned, expected UserOwned'
+    }
+}
+
+Describe 'sprk_createdbyperson is field-secured, with and without -IncludeStoredFile' {
+    BeforeAll {
+        $script:Person = 'sprk_rulesimulation.sprk_createdbyperson'
+
+        # Puts the table and its columns in the fake, then the person column in the given state.
+        function Set-PersonColumn([bool]$Secured, [string[]]$Rows) {
+            $null = Invoke-Script @{ Apply = $true }
+            $global:Fake.Attrs[$script:Person].Secured = $Secured
+            foreach ($id in 'w-1', 'r-1') { if ($Rows -notcontains $id) { $global:Fake.Perms.Remove("$id|$($script:Person)") } }
+            $global:Fake.Writes.Clear(); $global:Fake.Calls.Clear(); $global:Fake.Publishes.Clear()
+        }
+
+        function Assert-PersonLocked {
+            $global:Fake.Attrs[$script:Person].Secured | Should -BeTrue
+            $w = $global:Fake.Perms["w-1|$($script:Person)"]; $r = $global:Fake.Perms["r-1|$($script:Person)"]
+            "$($w.read)$($w.create)$($w.update)" | Should -Be '444' -Because 'the writer profile reads, creates and updates'
+            "$($r.read)$($r.create)$($r.update)" | Should -Be '400' -Because 'the reader profile reads only'
+        }
+    }
+    BeforeEach {
+        Mock Start-Sleep {} -ModuleName EbillingSchema
+        Mock Start-Sleep {}
+        New-Fake
+    }
+
+    It '-PlanOnly names it as the one secured column of the table, and makes no request' {
+        $r = Invoke-Script @{ PlanOnly = $true }
+        $r.Exit | Should -Be 0
+        $secured = @($r.Out -split "`r?`n" | Where-Object { $_ -match 'field-secured' })
+        $secured.Count | Should -Be 1
+        $secured[0] | Should -Match 'sprk_createdbyperson .*writer read/create/update, reader read'
+        $global:Fake.Calls.Count | Should -Be 0
+    }
+    It '-WhatIf lists the lock on a new table and writes nothing' {
+        $r = Invoke-Script @{ WhatIf = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'WOULD SECURE sprk_rulesimulation.sprk_createdbyperson after it is created'
+        $r.Out | Should -Match 'Field Writers \(read=4 create=4 update=4\); .*Field Readers \(read=4 create=0 update=0\)'
+        @($global:Fake.Calls | Where-Object { $_ -notlike 'GET *' }).Count | Should -Be 0
+    }
+    It '-WhatIf lists only what an existing column lacks, and writes nothing' {
+        Set-PersonColumn $false @('w-1')
+        $r = Invoke-Script @{ WhatIf = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'WOULD SECURE sprk_rulesimulation.sprk_createdbyperson'
+        $r.Out | Should -Match 'WOULD GRANT .*Field Readers on sprk_rulesimulation.sprk_createdbyperson'
+        $r.Out | Should -Not -Match 'WOULD GRANT .*Field Writers'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+    It '-Apply creates it, secures it, then grants both rows; no other column of the table is secured' {
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        Assert-PersonLocked
+        @($global:Fake.Attrs.Keys | Where-Object { $global:Fake.Attrs[$_].Secured }) | Should -Be @($script:Person)
+        @($global:Fake.Perms.Keys).Count | Should -Be 2
+        @($global:Fake.Writes | Where-Object { $_ -match 'createdbyperson' }) | Should -Be @(
+            'relationship sprk_systemuser_sprk_rulesimulation_createdbyperson sprk_rulesimulation.sprk_createdbyperson -> systemuser delete=RemoveLink menu=DoNotDisplay',
+            'put sprk_rulesimulation.sprk_createdbyperson Lookup',
+            'fieldpermission w-1 sprk_rulesimulation.sprk_createdbyperson read=4 create=4 update=4',
+            'fieldpermission r-1 sprk_rulesimulation.sprk_createdbyperson read=4 create=0 update=0')
+    }
+    It '-Apply secures an existing unsecured column and writes nothing else' {
+        Set-PersonColumn $false @()
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        Assert-PersonLocked
+        @($global:Fake.Writes) | Should -Be @(
+            'put sprk_rulesimulation.sprk_createdbyperson Lookup',
+            'fieldpermission w-1 sprk_rulesimulation.sprk_createdbyperson read=4 create=4 update=4',
+            'fieldpermission r-1 sprk_rulesimulation.sprk_createdbyperson read=4 create=0 update=0')
+    }
+    It '-Apply adds the row a secured column lacks and nothing else' {
+        Set-PersonColumn $true @('w-1')
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        Assert-PersonLocked
+        @($global:Fake.Writes) | Should -Be @('fieldpermission r-1 sprk_rulesimulation.sprk_createdbyperson read=4 create=0 update=0')
+    }
+    It 'retries a grant while the field-permission service does not see the column as secured yet' {
+        $global:Fake.Refusals = 2
+        $global:Fake.OnWrite = { param($Method, $Path) if ($Path -eq 'fieldpermissions' -and $global:Fake.Refusals-- -gt 0) { throw 'HTTP 400: 0x8004f508 the attribute is NOT secured' } }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match 'retrying \(2/12\)'
+        Assert-PersonLocked
+    }
+    It 'a failed <Which> grant sets the column this run secured back, says so, exits 1; a re-run heals it' -ForEach @(@{ Which = 'writer'; Id = 'w-1' }, @{ Which = 'reader'; Id = 'r-1' }) {
+        $global:Fake.FailId = $Id
+        $global:Fake.OnWrite = { param($Method, $Path, $Body) if ($Path -eq 'fieldpermissions' -and $Body.'fieldsecurityprofileid@odata.bind' -like "*$($global:Fake.FailId)*") { throw 'HTTP 403: refused' } }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'REVERTED sprk_rulesimulation.sprk_createdbyperson is NOT field-secured again'
+        $global:Fake.Attrs[$script:Person].Secured | Should -BeFalse -Because 'a secured column never stays without its rows'
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 1
+        $global:Fake.OnWrite = $null
+        (Invoke-Script @{ Apply = $true }).Exit | Should -Be 0
+        Assert-PersonLocked
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
+    }
+    It 'names the column and exits 1 when setting it back fails too; a re-run heals it' {
+        $global:Fake.OnWrite = { param($Method, $Path, $Body)
+            if ($Path -eq 'fieldpermissions') { throw 'HTTP 403: refused' }
+            if ($Method -eq 'PUT' -and $Path -like '*sprk_createdbyperson*' -and -not $Body.IsSecured) { throw 'HTTP 500: refused' } }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'RECOVERY REQUIRED NOW - sprk_rulesimulation.sprk_createdbyperson may be secured WITHOUT its grants'
+        $global:Fake.Attrs[$script:Person].Secured | Should -BeTrue
+        $global:Fake.OnWrite = $null
+        (Invoke-Script @{ Apply = $true }).Exit | Should -Be 0
+        Assert-PersonLocked
+    }
+    It 'a secure request that fails after it took effect is set back too' {
+        $global:Fake.OnWrite = { param($Method, $Path, $Body)
+            if ($Method -eq 'PUT' -and $Path -like '*sprk_createdbyperson*' -and $Body.IsSecured) {
+                $global:Fake.Attrs['sprk_rulesimulation.sprk_createdbyperson'].Secured = $true
+                throw 'the request timed out'
+            } }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'REVERTED sprk_rulesimulation.sprk_createdbyperson'
+        $global:Fake.Attrs[$script:Person].Secured | Should -BeFalse
+    }
+    It 'a column that was already secured without its rows stays named and exits 1 while the grant fails; a re-run heals it' {
+        Set-PersonColumn $true @()
+        $global:Fake.OnWrite = { param($Method, $Path) if ($Path -eq 'fieldpermissions') { throw 'HTTP 403: refused' } }
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_rulesimulation.sprk_createdbyperson is field-secured WITHOUT all its profile rows'
+        $global:Fake.OnWrite = $null
+        (Invoke-Script @{ Apply = $true }).Exit | Should -Be 0
+        Assert-PersonLocked
+    }
+    It 'refuses with exit 2 before anything is written when <Case> (<Mode>)' -ForEach @(
+        foreach ($mode in 'Apply', 'WhatIf') {
+            @{ Mode = $mode; Case = 'the reader profile is missing'; Say = '0 profiles are named'; Break = { $global:Fake.Profiles.Remove('r-1') } }
+            @{ Mode = $mode; Case = 'the writer profile is missing'; Say = '0 profiles are named'; Break = { $global:Fake.Profiles.Remove('w-1') } }
+            @{ Mode = $mode; Case = 'the writer profile holds a human'; Say = "HUMAN member 'u2'"; Break = { $global:Fake.Profiles['w-1'].members += @{ systemuserid = 'u2'; applicationid = $null } } }
+            @{ Mode = $mode; Case = 'the writer profile holds a team'; Say = "has TEAM 't2'"; Break = { $global:Fake.Profiles['w-1'].teams += @{ teamid = 't2' } } }
+            @{ Mode = $mode; Case = 'the writer profile holds no application user'; Say = 'holds no BFF application user'; Break = { $global:Fake.Profiles['w-1'].members = @() } }
+        }
+    ) {
+        & $Break
+        $r = Invoke-Script @{ $Mode = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match $Say
+        @($global:Fake.Calls | Where-Object { $_ -notlike 'GET *' }).Count | Should -Be 0 -Because 'the table is not created either'
+    }
+    It 'refuses with exit 2 before anything is written when an existing row has other rights, or the column cannot be secured' {
+        Set-PersonColumn $true @('w-1', 'r-1')
+        $global:Fake.Perms["r-1|$($script:Person)"].update = 4
+        $global:Fake.Attrs.Remove('sprk_rulesimulation.sprk_heldcount')
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match 'Field Readers on sprk_rulesimulation.sprk_createdbyperson is read=4 create=0 update=4'
+        $global:Fake.Writes.Count | Should -Be 0 -Because 'the missing column is not created either: pre-flight runs first'
+        $global:Fake.Perms["r-1|$($script:Person)"].update = 0
+        $global:Fake.Attrs[$script:Person].Unsecurable = $true
+        $r2 = Invoke-Script @{ Apply = $true }
+        $r2.Exit | Should -Be 2
+        $r2.Out | Should -Match 'sprk_createdbyperson cannot be secured'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+    It '-Verify reports an unsecured column, a missing row and a row with other rights, and passes when they are right' {
+        Set-PersonColumn $true @('w-1', 'r-1')
+        $ok = Invoke-Script @{ Verify = $true }
+        $ok.Exit | Should -Be 0 -Because $ok.Out
+        $global:Fake.Attrs[$script:Person].Secured = $false
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'sprk_rulesimulation.sprk_createdbyperson is not IsSecured'
+        $global:Fake.Attrs[$script:Person].Secured = $true
+        $global:Fake.Perms.Remove("w-1|$($script:Person)")
+        $global:Fake.Perms["r-1|$($script:Person)"].create = 4
+        $r2 = Invoke-Script @{ Verify = $true }
+        $r2.Exit | Should -Be 1
+        $r2.Out | Should -Match 'Field Writers has no permission row on sprk_rulesimulation.sprk_createdbyperson'
+        $r2.Out | Should -Match 'Field Readers on sprk_rulesimulation.sprk_createdbyperson is read=4 create=4 update=0'
+        @($global:Fake.Calls | Where-Object { $_ -notlike 'GET *' }).Count | Should -Be 0
+    }
+    It '-Verify fails when the profile pair is not as required' {
+        Set-PersonColumn $true @('w-1', 'r-1')
+        $global:Fake.Profiles['w-1'].teams += @{ teamid = 't2' }
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "has TEAM 't2'"
     }
 }
 

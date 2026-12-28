@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="019" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Deploy Phase 0 to dev; summary card E2E; routing baseline</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>BLOCKED until 001, 002, 003, 010, 011, 012, 013 are merged AND the owner gives a go for the exact SHA in uac-r2's session (DEV is held on candidate 79 until the owner says otherwise)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment task with live verification (phase 0 exit); no code authored</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deployment through the existing bff-deploy skill plus scripted probes; judgment points are escalation triggers</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live deployment to the shared dev BFF (wave 4, serial); runs alone</parallel-reason>
+    <deps>001, 002, 003, 010, 011, 012, 013</deps>
+    <tags>deploy, azure, app-service, bff-api</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Deploy the merged Phase 0 BFF (RecordFieldSets, draft store, spaarke_show_record, spaarke_get_record_card and the embedded record-card widget) to dev through uac-r2's session after the owner's go for the exact SHA; verify the tool list and the summary card in Copilot Chat and Cowork; run the spike (a)/(b) live checks from task 001 that need no new tool; prepare the routing-eval baseline; and report the pre-fill baseline (002) and the DEV column check (003) to the owner for the Phase 0 exit.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Azure App Service deployment of the Spaarke BFF and MCP probing in Copilot Chat and Cowork.</role>
+  <goal>The approved SHA runs on dev; tools/list shows spaarke_show_record to the model and hides spaarke_get_record_card; "show matter X" renders the summary card in Chat and Cowork in light and dark; notes/deploy-dev-019.md and notes/routing-eval-0.md exist; the owner has confirmed (or questioned) the field set and the baseline.</goal>
+
+  <context>
+    <background>Spec FR-07, FR-08, FR-09, FR-18, NFR-06, NFR-08, spikes a/b; plan Phase 0 exit. Model: r2's deploy task (projects/spaarkeai-mcp-bff-api-r2/tasks/029-deploy-phase1-dev.poml) and its note (projects/spaarkeai-mcp-bff-api-r2/notes/deploy-dev-849ad73a4c.md). Routing eval is run by hand (no harness): r1 method projects/spaarkeai-mcp-bff-api-r1/notes/routing-eval.md; r2 decision projects/spaarkeai-mcp-bff-api-r2/notes/decisions.md:37. Bar (FR-18): each tool picked in ≥ 7 of 8 prompts; each control misrouted in ≤ 1 of 12. Phase 0 adds one model-visible tool (spaarke_show_record). Dev App Insights: spe-insights-dev-67e2xz (docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md, which also describes what a healthy connector session looks like and that App Insights samples rows).</background>
+    <relevant-files>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/deploy-dev-019.md</file>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/routing-eval-0.md</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r2/tasks/029-deploy-phase1-dev.poml</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r2/notes/deploy-dev-849ad73a4c.md</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r1/notes/routing-eval.md</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/notes/spikes/host-file-spikes.md (task 001 live checks)</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/notes/prefill-baseline.md (task 002)</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/notes/dev-fieldset-columns.md (task 003)</file>
+      <file role="canonical-reference">scripts/Deploy-BffApi.ps1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Spike live checks</dependency>
+      <dependency task="002" status="pending">Pre-fill baseline to report</dependency>
+      <dependency task="003" status="pending">DEV column check to report</dependency>
+      <dependency task="010" status="pending">RecordFieldSets</dependency>
+      <dependency task="011" status="pending">Draft store</dependency>
+      <dependency task="012" status="pending">Show-record tools</dependency>
+      <dependency task="013" status="pending">Record-card widget embedded</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Deploy only after the owner's explicit go for the exact SHA, recorded in notes/deploy-dev-019.md; the deploy runs in uac-r2's session with the bff-deploy skill (scripts/Deploy-BffApi.ps1); never raw az webapp deploy --clean; dev only; no App Service setting change. DEV is held on candidate 79 until the owner says to proceed.</constraint>
+    <constraint source="ADR-029">Record the published size (at or under 60 MB; 55 MB or more triggers an architecture review) and the delta from the previous dev deploy in the deploy note.</constraint>
+    <constraint source="project">Probes run as the test user through the connector or an MCP client with the user's token; never log or store the token (NFR-05). This task calls only read tools (spaarke_show_record, spaarke_get_record_card) and never a write tool.</constraint>
+    <constraint source="project">Spike (a)/(b) live checks run only if host-file-spikes.md marks them as needing no new tool; otherwise record "deferred to 039". Any Copilot package change or upload follows .claude/constraints/copilot-tenant.md R1–R8 and is made by the owner, not this task.</constraint>
+    <constraint source="project">The routing eval is run by the owner (new chat per prompt, no skill); this task prepares notes/routing-eval-0.md in r1's table shape: ≥ 8 positive prompts for spaarke_show_record (half naming Spaarke) and the controls (spaarke_find_records, spaarke_get_matter_summary, Microsoft 365's own search), ≥ 12 control prompts.</constraint>
+    <constraint source="project">Run context-handoff after the deploy (root CLAUDE.md §5).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/constraints/copilot-tenant.md</file>
+      <file>docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r1/notes/routing-eval.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 001, 002, 003, 010, 011, 012, 013 are [done] and merged; record the candidate SHA. Run /conflict-check.</step>
+    <step order="2">Ask the owner (through the operator) for a go on that exact SHA; record the go verbatim with date in notes/deploy-dev-019.md. Without it, STOP.</step>
+    <step order="3">In uac-r2's session, deploy with the bff-deploy skill; record the deployed SHA, the rollback SHA and the publish size.</step>
+    <step order="4">Verify: /healthz 200; tools/list as the test user includes spaarke_show_record with readOnlyHint true and excludes spaarke_get_record_card from the model-visible list (app-only); resources/read returns ui://spaarke/record-card.html.</step>
+    <step order="5">E2E: in Copilot Chat and in Cowork, "show matter {test-matter-number}" renders the summary card (header, Description, Type, Practice Area, Assigned To, Open in Spaarke, hint text) in light and dark; an ambiguous title returns the candidate list and no card. Record App Insights tool lines (tool name, outcome, latency only).</step>
+    <step order="6">Run the spike (a)/(b) live checks marked "019" in host-file-spikes.md; record results in that note's live-check section.</step>
+    <step order="7">Write notes/routing-eval-0.md; hand it to the owner.</step>
+    <step order="8">Send the owner a Phase 0 exit summary: the pre-fill baseline and gap (002), the DEV column check and field set (003), the spike answers (001), the deploy result. Record the owner's confirmation or questions in notes/decisions.md.</step>
+    <step order="9">Run context-handoff.</step>
+    <step order="10">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="11">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner has not given a go for this exact SHA, or DEV is still held on candidate 79 without the owner's release, STOP.</trigger>
+    <trigger>If /healthz, tools/list, any r1/r2 tool, or the card fails after deploy, roll back to the recorded SHA in uac-r2's session and escalate per root CLAUDE.md §6.</trigger>
+    <trigger>If the owner does not confirm the field set or the 15 s goal at the Phase 0 exit, STOP before Phase 1 tasks start and record the open question.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="summary-card-light-dark">
+      <steps>
+        <step>In Copilot Chat ({tenant} test user), ask "show matter {test-matter-number} in Spaarke".</step>
+        <step>Switch Copilot to dark theme and repeat in Cowork.</step>
+      </steps>
+      <expected>The card shows number, title, Description, Type, Practice Area, Assigned To and Open in Spaarke, readable in light and dark, with no console error in the widget frame.</expected>
+    </test>
+    <test name="summary-card-keyboard">
+      <steps><step>Tab through the rendered card.</step></steps>
+      <expected>Open in Spaarke receives visible focus and activates with Enter.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="pwsh">scripts/Deploy-BffApi.ps1 via the bff-deploy skill (uac-r2 session)</tool>
+    <tool name="az">az monitor app-insights query (read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="deploy">dev BFF at the approved SHA</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/deploy-dev-019.md</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/routing-eval-0.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/deploy-dev-019.md records the owner's go with the exact SHA, the deployed and rollback SHAs, the publish size (at or under 60 MB) and the delta.</criterion>
+    <criterion testable="true">Negative: without the recorded go, no deploy happened.</criterion>
+    <criterion testable="true">tools/list for the test user includes spaarke_show_record and every r1/r2 tool; spaarke_get_record_card is not model-visible; resources/read returns the record-card HTML.</criterion>
+    <criterion testable="true">"show matter X" renders the summary card in Chat and Cowork, in light and dark; an ambiguous record returns at most 5 candidates and no card (FR-07a).</criterion>
+    <criterion testable="true">Spike (a)/(b) live-check results, or "deferred to 039" with the reason, are recorded in host-file-spikes.md.</criterion>
+    <criterion testable="true">notes/routing-eval-0.md has ≥ 8 positive prompts for spaarke_show_record and ≥ 12 control prompts in r1's table shape.</criterion>
+    <criterion testable="true">The owner's response on the field set (003) and the pre-fill baseline (002) is recorded in notes/decisions.md.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-07–FR-09, FR-18, NFR-06, NFR-08; plan Phase 0 exit. Kill-switch check (Mcp:Enabled=false) is proven by tests in 012/013, not by changing dev settings here.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

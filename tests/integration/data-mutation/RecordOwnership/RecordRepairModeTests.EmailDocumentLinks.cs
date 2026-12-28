@@ -66,6 +66,21 @@ public sealed partial class RecordRepairModeTests
         ((EntityReference)_world.Directory.Row("sprk_document", id)["sprk_relatedorganization"]).Id.Should().Be(OtherOrganization);
     }
 
+    /// <summary>Uac-r2 review A2 (2026-12-15): Repair never fills an email document's source type (it would reclassify it).</summary>
+    [Fact]
+    public async Task A2_AnEmailArchive_ASourceTypeRuleFillsNothing_IsReported()
+    {
+        var id = DocumentWithAnOrganizationRule("sprk_isemailarchive", true);
+        _world.Map("sprk_matter", "sprk_document", RepairWorld.DefaultText("sprk_sourcetype", "659490004", 3));
+        _world.Directory.Row("sprk_document", id).Attributes.Remove("sprk_sourcetype");
+
+        var outcome = await _world.RepairAsync("sprk_document", id);
+
+        _world.Writes.SelectMany(w => w.Fields.Keys).Should().NotContain("sprk_sourcetype", "must fire");
+        Field(outcome, RecordRepairPart.Mapping, "sprk_sourcetype").ReasonCode
+            .Should().Be(RecordRepairReason.MappedValueEmailDocumentLink);
+    }
+
     [Fact]
     public async Task ADocumentThatIsNotAnEmailDocument_StillHasTheSameLookupFilled()
     {

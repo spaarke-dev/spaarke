@@ -43,7 +43,14 @@ public static partial class RulesModule
 
         // The run record, the executor seam and the job.
         services.AddScoped<RunRecorder>();
+
+        // Task 411c R3 S3: the right's open blocks for the engine's own decisions (the evaluate job, recalculation); app-only.
+        services.AddScoped<EngineOpenBlockReader>();
         services.TryAddScoped<IPlanExecutor, NullPlanExecutor>();
         services.AddScoped<IJobHandler, EvaluateActionJobHandler>();
+
+        // IP task 037b (b2a): the engine-run contract the IP family wizard's run binding asks. Fail-closed default (knows no run) until
+        // task 406 registers the engine's own before this runs, or replaces it (TryAdd).
+        services.TryAddSingleton<IEngineRunConfirmation, UnavailableEngineRunConfirmation>();
     }
 }

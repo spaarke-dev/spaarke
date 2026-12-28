@@ -32,14 +32,14 @@
       "type": "Notify",
       "gate": "Auto",
       "template": "PAT-GRANT-INTERNAL",
-      "recipientRole": "RESPONSIBLE_ATTORNEY",
+      "recipientRole": "assignedAttorney1",
       "channel": "inApp"
     },
     {
       "type": "Email",
       "gate": "Auto",
       "template": "PAT-GRANT-CLIENT",
-      "recipientRole": "CLIENT_CONTACT",
+      "recipientRole": "assignedToExternal",
       "external": true
     }
   ],

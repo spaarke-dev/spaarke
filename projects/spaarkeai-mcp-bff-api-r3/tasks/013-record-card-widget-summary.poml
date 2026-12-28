@@ -1,0 +1,186 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Record-card widget, summary mode (FR-09) + embed + CI</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>startable when 012 is merged (RecordCardWidgetResource.Uri and spaarke_get_record_card exist)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New .tsx widget plus csproj, MCP resource registration and CI workflow edits (modifies code files; tags include frontend and ci-cd)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single new widget copied from an explicit canonical reference (spaarke-email-compose) with a fixed visual anchor (RecordCardShell); embed/CI entries are copies of existing lines</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Owns src/client/widgets/spaarke-record-card/** and this wave's only edits to Sprk.Bff.Api.csproj, McpModule.cs resource list, scripts/Deploy-BffApi.ps1 and the two workflows; 023/025/027 touch none of them</parallel-reason>
+    <deps>012</deps>
+    <tags>frontend, react, typescript, fluent-ui, ci-cd</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the MCP App widget src/client/widgets/spaarke-record-card/ in summary mode: it reads the card data from the app-only spaarke_get_record_card over the shared widget transport and shows header (record-type icon, number, title), a FactSet-style list (Description, Type, Practice Area, Assigned To), Open in Spaarke and the edit hint. Embed it in the BFF as ui://spaarke/record-card.html and add it to every widget list (csproj, deploy script, CI workflows) so the embed guard stays green. Scaffold a mode prop so task 044 can add confirm mode without restructuring.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in MCP Apps widgets, Fluent UI v9 and Vite single-file builds.</role>
+  <goal>"Show matter X" in Copilot renders a themed, keyboard-operable summary card from spaarke_get_record_card; the built page is embedded as Sprk.Bff.Api.Widgets.record-card.html, served by RecordCardWidgetResource, built and size-gated in CI, and the bundle is well under 1 MB.</goal>
+
+  <context>
+    <background>Spec FR-09 (summary mode), FR-08 (card data shape), NFR-06 (kill switch), NFR-09 (WCAG 2.1 AA, light/dark/HC), NFR-10 (bundle counts toward publish size). Task 012 creates ShowRecordTool, GetRecordCardTool and RecordCardWidgetResource (Uri ui://spaarke/record-card.html); the csproj embed is this task's. Widget resources are NOT discovered by attribute scan: each is listed in McpModule.cs ResourceCollection (:84-89) and gets a WarnIfWidgetMissing line in McpEndpoints.cs (:59-63). scripts/Deploy-BffApi.ps1:210 $McpWidgetNames is the third list tests/Spaarke.ArchTests/McpWidgetEmbedListGuardTests.cs keeps equal to the csproj and publish workflow. The card is NOT an Adaptive Card (FR-09b); it mirrors one in a Fluent v9 layout.</background>
+    <relevant-files>
+      <file role="new">src/client/widgets/spaarke-record-card/ (index.html, package.json, vite.config.ts, tsconfig.json, jest.config.cjs, jest.setup.cjs, scripts/check-bundle-size.mjs — copied from spaarke-email-compose)</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/main.tsx</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/App.tsx (mode prop: 'summary' | 'confirm'; confirm renders a placeholder until 044)</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/card/SummaryCard.tsx</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/card/cardData.ts (typed result shape of spaarke_get_record_card, parsed defensively)</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/__tests__/widgetSurface.test.ts</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/__tests__/App.test.tsx</file>
+      <file role="new">tests/integration/contract/Api/Mcp/Records/RecordCardWidgetResourceTests.cs (copy EmailComposeWidgetResourceTests; skip only when not embedded)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj (EmbeddedResource LogicalName Sprk.Bff.Api.Widgets.record-card.html, Condition=Exists, after the email-compose ItemGroup :322-329)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs (add RecordCardWidgetResource.Instance to the legal-operations ResourceCollection :84-89, unless 012 already did)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs (WarnIfWidgetMissing line for record-card beside :63, unless 012 already did)</file>
+      <file role="modify">scripts/Deploy-BffApi.ps1 ($McpWidgetNames :210 gains "record-card")</file>
+      <file role="modify">.github/workflows/publish-bff-artifact.yml (path filter beside :84; build step copied from :279-284; embed check copied from :339-340)</file>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml (path filter beside :225; build + jest steps copied from :1275-1283)</file>
+      <file role="canonical-reference">src/client/widgets/spaarke-email-compose/ (scaffold, package.json build script, check-bundle-size.mjs)</file>
+      <file role="canonical-reference">src/client/widgets/shared/mcp/index.ts (McpHostProvider, useMcpHost, useWidgetMcpTransport, themeFromHostContext)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/RecordCardShell/RecordCardShell.tsx (visual anchor; imports only React and Fluent, no Xrm)</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Mcp/Email/EmailComposeWidgetResourceTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/McpWidgetEmbedListGuardTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">spaarke_show_record, spaarke_get_record_card result shape, RecordCardWidgetResource</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">mcp-r2 owns Api/Mcp/**, the MCP ledger and src/client/widgets/shared/mcp/ until its 090 wrap-up: before editing McpModule.cs or McpEndpoints.cs, message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) naming the files, and record its answer in notes/decisions.md. This task does not edit src/client/widgets/shared/mcp/ (consume it only).</constraint>
+    <constraint source="project">Every call the widget makes goes through MCP tools via the shared transport (useWidgetMcpTransport / callTool of spaarke_get_record_card); no fetch, MSAL, Xrm or window.parent access in src/client/widgets/spaarke-record-card/**; _meta.ui.csp stays an empty object on RecordCardWidgetResource (FR-09a).</constraint>
+    <constraint source="ADR-021">Every style in spaarke-record-card uses Fluent v9 makeStyles with semantic tokens (no hex colours, no custom fonts); the FluentProvider theme comes from themeFromHostContext so host light, dark and high-contrast all apply; every interactive control (Open in Spaarke) is reachable and operable by keyboard with a visible focus ring.</constraint>
+    <constraint source="ADR-012">Reuse RecordCardShell from @spaarke/ui-components for the card layout only if importing it pulls no Xrm/Dataverse module into the bundle (check the built bundle); otherwise copy its token layout into SummaryCard.tsx and record why in notes/decisions.md. Do not modify RecordCardShell or any other shared component in this task.</constraint>
+    <constraint source="project">Card data shown is exactly the FR-14 field set the tool returns; a field absent from the result (secured, NFR-07) is not rendered at all — never an empty row or a "—" placeholder implying blank. GUIDs compared with cleanGuid (ADR-044). Open in Spaarke uses the host's openLink with the tool's link value.</constraint>
+    <constraint source="project">Bundle: check-bundle-size.mjs copied unchanged (fail above 3 MB, warn above 1 MB); the record-card build must print OK (under 1 MB, FR-09c). package.json build = "tsc --noEmit &amp;&amp; vite build &amp;&amp; node scripts/check-bundle-size.mjs &amp;&amp; jest --ci src/__tests__/widgetSurface.test.ts". Node install: npm install --legacy-peer-deps --no-audit --no-fund (not npm ci).</constraint>
+    <constraint source="ADR-032">With Mcp:Enabled=false the resource is unreachable (McpEnabledFilter 503) exactly as the other five widgets; add no separate flag.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (source: spec.md 'Placement &amp; New Components'); the PR records the publish-size delta against a fresh master build with the widget embedded (+5 MB or more needs explicit justification; 55 MB total triggers an architecture review; 60 MB is a hard stop) and no new HIGH CVE (dotnet list package --vulnerable --include-transitive; npm audit of the new widget recorded).</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path (tests/integration/contract/**) or in the widget's own jest suite, mocks only at the transport boundary (a fake McpHost/callTool), and uses no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress. Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/widget-design/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/patterns/ui/embedded-widget-sizing.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Widget scaffold + embed" location="src/client/widgets/spaarke-email-compose/">Folder layout, single-file Vite build, size gate, widgetSurface test; the csproj/CI/deploy-script entries it added in r2 task 040</pattern>
+      <pattern name="Card visual anchor" location="src/client/shared/Spaarke.UI.Components/src/components/RecordCardShell/RecordCardShell.tsx">Header with type icon + title, token spacing; mirror it (CAPABILITY-INDEX row 39 for the transport)</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; confirm 012 is merged and read GetRecordCardTool's structuredContent shape and RecordCardWidgetResource; message mcp-r2 about McpModule.cs/McpEndpoints.cs and record the answer.</step>
+    <step order="2">Copy the spaarke-email-compose scaffold into src/client/widgets/spaarke-record-card/ (rename package, descriptions, widget name); remove email-specific dependencies (lexical etc.).</step>
+    <step order="3">Write cardData.ts, SummaryCard.tsx and App.tsx (mode prop, summary implemented, confirm stub); try RecordCardShell, inspect the built bundle for Xrm, decide and record.</step>
+    <step order="4">Write App.test.tsx and widgetSurface.test.ts; run npm run build and record the bundle size.</step>
+    <step order="5">Add the csproj EmbeddedResource, the ResourceCollection entry and WarnIfWidgetMissing line (if 012 has not), $McpWidgetNames in Deploy-BffApi.ps1, and both workflow entries; write RecordCardWidgetResourceTests.</step>
+    <step order="6">Run dotnet build, the ArchTests (McpWidgetEmbedListGuardTests included), the contract test and the conformance host; measure the publish-size delta and CVE check.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="8">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If spaarke_get_record_card's result lacks a field the summary needs (type label, practice-area label, assigned-to name or the link), STOP and escalate to 012's owner rather than reading Dataverse from the widget.</trigger>
+    <trigger>If the summary-mode bundle exceeds 1 MB, STOP and escalate with the size breakdown rather than raising the gate.</trigger>
+    <trigger>If mcp-r2 does not agree to the McpModule.cs/McpEndpoints.cs edits, STOP and escalate (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 39 (widget→MCP tool transport, src/client/widgets/shared/mcp/) and row 37 (email widget host pattern); UIC RecordCardShell.tsx:179; notes/reuse-scan.md row 9 (verdict: new widget-local card, reuse RecordCardShell for layout only if it has no Xrm dependency).</existing>
+    <extension>No: no existing widget renders a record's field set, and RecordCardShell is a layout shell, not a data card that runs outside Dataverse; it is reused for layout where possible and the transport, scaffold and size gate are copied, not rebuilt.</extension>
+    <cost-of-doing-nothing>spaarke_show_record (012) opens ui://spaarke/record-card.html and resources/read answers an error, so "show matter X" shows nothing (FR-07/FR-09 fail), and task 044 has no widget to add confirm mode to.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Summary card in Copilot Chat and Cowork">
+      <steps>
+        <step>After deploy 019, ask "Show matter {test matter number} in Spaarke" with the Spaarke MCP source in Copilot Chat</step>
+        <step>Verify the card shows the matter icon, number, title, Description, Type, Practice Area, Assigned To, Open in Spaarke and the hint "To change a field, tell Copilot, for example 'update the title to …'"</step>
+        <step>Repeat in Cowork; check the widget console for errors</step>
+      </steps>
+      <expected>Card renders in both hosts with the field-set values; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch the host to dark theme and reopen the card</step>
+        <step>Verify no white backgrounds or black text; icons use currentColor</step>
+      </steps>
+      <expected>Fluent v9 semantic tokens only; card follows the host theme</expected>
+    </test>
+    <test name="High contrast">
+      <steps>
+        <step>Enable Windows high-contrast mode and reopen the card</step>
+        <step>Verify text, borders and the focus ring are visible</step>
+      </steps>
+      <expected>All content legible; focus indicator visible</expected>
+    </test>
+    <test name="Keyboard">
+      <steps>
+        <step>Tab into the card; reach Open in Spaarke; press Enter</step>
+      </steps>
+      <expected>Focus order is header then Open in Spaarke; Enter asks the host to open the Console link</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">install, build, jest and check-bundle-size in src/client/widgets/spaarke-record-card</tool>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/Spaarke.ArchTests and the contract project</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/widgets/spaarke-record-card/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj</output>
+    <output type="code">scripts/Deploy-BffApi.ps1</output>
+    <output type="code">.github/workflows/publish-bff-artifact.yml</output>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+    <output type="test">src/client/widgets/spaarke-record-card/src/__tests__/App.test.tsx</output>
+    <output type="test">tests/integration/contract/Api/Mcp/Records/RecordCardWidgetResourceTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a fake transport returning a matter card, the widget calls spaarke_get_record_card once and renders number, title, Description, Type, Practice Area, Assigned To, Open in Spaarke and the edit hint text exactly as FR-09 states.</criterion>
+    <criterion testable="true">Given a result without Description (secured field omitted), no Description row and no empty placeholder is rendered.</criterion>
+    <criterion testable="true">Given a project card, the project icon and project labels render (record type drives the icon).</criterion>
+    <criterion testable="true">Negative: a tool isError result or a malformed structuredContent shows a one-line error state, not a blank card and not an unhandled exception.</criterion>
+    <criterion testable="true">Widget jest asserts zero fetch/XMLHttpRequest calls and no window.Xrm access; widgetSurface.test passes.</criterion>
+    <criterion testable="true">npm run build passes and check-bundle-size.mjs prints OK (under 1 MB); the size is recorded in the task notes.</criterion>
+    <criterion testable="true">resources/list includes ui://spaarke/record-card.html with an empty _meta.ui.csp; resources/read returns the embedded html when built (RecordCardWidgetResourceTests).</criterion>
+    <criterion testable="true">McpWidgetEmbedListGuardTests passes with record-card in the csproj, Deploy-BffApi.ps1 $McpWidgetNames and the publish workflow embed check.</criterion>
+    <criterion testable="true">With Mcp:Enabled=false the MCP route answers 503 and no record-card resource is served (existing kill-switch test still green).</criterion>
+    <criterion testable="true">App.tsx accepts mode 'confirm' without crashing (placeholder), so 044 adds confirm mode without restructuring.</criterion>
+    <criterion testable="true">ArchTests and the conformance host pass; publish-size delta recorded; no new HIGH CVE.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-08, FR-09, NFR-06, NFR-09, NFR-10. The brief named "McpWidgetEmbedListGuardTests" as the file to touch; the guard itself needs no edit — it compares three lists, and the third list is scripts/Deploy-BffApi.ps1 $McpWidgetNames, which this task updates. If 012 already registered the resource in McpModule.cs/McpEndpoints.cs, skip those two edits and say so in the notes.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

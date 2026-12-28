@@ -566,7 +566,7 @@ Drag node types from the left sidebar palette onto the canvas:
 | **Create Task** | Action | Create a Dataverse task record | No |
 | **Send Email** | Action | Send email via Microsoft Graph | No |
 
-**Deliver To Index** is useful when playbook output should be searchable. Configure `indexName` (default: `"knowledge"`) and `indexSource` (`"document"` or `"field"`) in the node properties panel.
+**Deliver To Index** is useful when playbook output should be searchable. The file always goes to the one configured index (`AiSearch:KnowledgeIndexName`), which the node reports; an `indexName` in an older node is ignored. Optional setting: `source` (`"document"`, the default, or `"content"` with `contentVariable`).
 
 ### Configuring a Node
 

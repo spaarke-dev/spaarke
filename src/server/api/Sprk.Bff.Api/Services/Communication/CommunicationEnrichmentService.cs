@@ -2,9 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Communication;
 using Sprk.Bff.Api.Services.Ai;
@@ -12,6 +14,8 @@ using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
+using Sprk.Bff.Api.Services.Notifications;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -52,6 +56,9 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     // Task 146 b2: the FR-E7 routed owner write is CONDITIONAL on the version the filing was read at (If-Match), which only
     // the Web API seam offers. Unconditionally registered (GraphModule), so no asymmetric registration (CLAUDE.md §10 F.1).
     private readonly IFieldMappingDataverseService _fieldMapping;
+
+    // spaarke-intake-pipeline-r1 task 041: the switch of the "Submit as request" suggestion, read on every use (ADR-032).
+    private readonly IOptionsMonitor<IntakePipelineOptions> _intakeOptions;
     private readonly ILogger<CommunicationEnrichmentService> _logger;
 
     // ── Job B propose (task 030, FR-09) — sprk_emailreviewlog / sprk_emailupdatefield constants ──
@@ -124,6 +131,13 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     private const string RegardingIntentUnpinnedTargetEntity = "__new_record__";
 
     /// <summary>
+    /// spaarke-intake-pipeline-r1 task 041 (FR-18) — the provenance label written to <c>sprk_emailreviewlog.sprk_actor</c> for the
+    /// "Submit as request" suggestion. A plain provenance STRING like <see cref="RegardingIntentActor"/>: the suggestion makes no AI call
+    /// of its own, so there is no Action, Binding or <see cref="ConsumerTypes"/> entry.
+    /// </summary>
+    private const string SubmitRequestActor = "email-submit-request";
+
+    /// <summary>
     /// The 7 core record types whose <c>sprk_communication</c> regarding lookup Job B may propose updates to
     /// (task 020 / note 001 — matter, project, invoice, work assignment, budget, service request, report
     /// card). Reads the WRITE field from the code source of truth (<see cref="RegardingFieldMap"/>), never a
@@ -188,6 +202,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         Engine.CategoryRoutingGate routingGate,
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         IFieldMappingDataverseService fieldMapping,
+        IOptionsMonitor<IntakePipelineOptions> intakeOptions,
         ILogger<CommunicationEnrichmentService> logger)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
@@ -198,6 +213,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         _routingGate = routingGate ?? throw new ArgumentNullException(nameof(routingGate));
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _fieldMapping = fieldMapping ?? throw new ArgumentNullException(nameof(fieldMapping));
+        _intakeOptions = intakeOptions ?? throw new ArgumentNullException(nameof(intakeOptions));
         _logger = logger;
     }
 
@@ -224,7 +240,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             communicationId, direction, archivedDocumentId);
 
         // Order is fixed (FR-08): association → AI analysis → RAG indexing → triage → propose → create-task
-        // → attachment-action → regarding-intent → assessment. (The former "categorization" step was a
+        // → attachment-action → regarding-intent → submit-request → assessment. (The former "categorization" step was a
         // permanently-empty no-op — content-class + urgency are produced by rung 5 and persisted by
         // email-triage into sprk_triagecategory/sprk_triagepriority — removed 2026-09-03, ESCALATION E1 closed.)
         await RunStepAsync("association", communicationId,
@@ -257,7 +273,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         // (implied follow-up work vs a field-update proposal), so it is its own step/method, independent of
         // email-propose's allow-list gating.
         await RunStepAsync("email-create-task", communicationId,
-            () => RunEmailCreateTaskAsync(communicationId, message, triageResult, ct, ownerLookups));
+            () => RunEmailCreateTaskAsync(communicationId, direction, message, triageResult, ct, ownerLookups));
 
         // Attachment-grounded action extraction (task 041, FR-13): best-effort, non-fatal (NFR-04). Runs after
         // email-create-task; extracts an action stated ONLY in an attachment (grounded per-attachment on the
@@ -274,6 +290,12 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         // human-confirmed; ADR-024 amended 2026-07-30 — one relationship, no related field).
         await RunStepAsync("email-regarding-intent", communicationId,
             () => RunEmailRegardingIntentAsync(communicationId, message, ct, ownerLookups));
+
+        // "Submit as request" suggestion (spaarke-intake-pipeline-r1 task 041, FR-18): best-effort, non-fatal. A step of its own, not part
+        // of email-propose, because that one stops when the email is filed to no record and a request usually is not filed yet. Uses the
+        // hoisted triageResult; no AI call.
+        await RunStepAsync("email-submit-request", communicationId,
+            () => RunEmailSubmitRequestAsync(communicationId, direction, triageResult, ct, ownerLookups));
 
         await RunStepAsync("assessment-event", communicationId,
             () => RunAssessmentEmissionAsync(communicationId, direction, message, triageResult, ct));
@@ -426,7 +448,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// <c>sprk_communication.sprk_associationprovenance</c> JSON (see
     /// <see cref="PersistedClassificationSignalReader"/>) rather than re-derived, since rung 5 runs at a
     /// different call site (the Association Engine, via <c>IncomingAssociationResolver</c>) than this
-    /// enrichment step.
+    /// enrichment step. (An email saved from Outlook: the job that calls this service runs it, just before; task 167.)
     /// </summary>
     /// <remarks>
     /// <para>
@@ -733,6 +755,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// move a secure record's email out of isolation. So a filed row — or one whose filing cannot be read — keeps its
     /// owner, and routing applies only to a row filed under nothing (which keeps its creator otherwise, E1). A row filed
     /// AFTER it was routed is re-owned by the resolver when it is filed (the reparent in IncomingAssociationResolver).
+    /// <para><b>A Message is never routed.</b> Its owner is the resolver's too: its records' team, or the Direct message owner team
+    /// when it is filed under none, and its readers are the people it is shared with. Routing is for email.</para>
     /// <para><b>No gap between the check and the write</b> (task 146 b2, verifier LOW "race"). The owner write is its own
     /// CONDITIONAL write, made only if the row is still at the version its filing was read at (<c>If-Match</c>,
     /// <see cref="IFieldMappingDataverseService.UpdateRecordFieldsIfUnchangedAsync"/>). A filing that lands in between
@@ -753,7 +777,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             {
                 _logger.LogInformation(
                     "Enrichment[email-triage] routing: category {Category} maps to team {Team}, but the communication is "
-                    + "filed under a record (or its filing could not be read) — its owner is the record-ownership resolver's, "
+                    + "a Message, is filed under a record, or its filing could not be read — its owner is the record-ownership resolver's, "
                     + "leaving ownerid unset (task 146) | CommunicationId: {CommunicationId}.",
                     category, teamName, communicationId);
                 return;
@@ -799,7 +823,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     }
 
     /// <summary>
-    /// True when the communication is filed under any ownership parent — every lookup it carries to a record the
+    /// True when the communication is a Message (never routed, <see cref="AssignOwningTeamAsync"/>) or is filed under any ownership parent — every lookup it carries to a record the
     /// resolver files children under (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf"/>,
     /// the resolver's own definition, read over every column: no per-table column list) — or when the row cannot be
     /// read at all (fail closed: an unknown filing is never routed). Task 146 r2. b2: also the row's
@@ -819,7 +843,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         if (row is null || VersionOf(row) is not { } version)
             return (true, 0);
 
-        return (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row).Count > 0, version);
+        return (Access.DirectMessageOwnerStep.WhyNotAMessage(row) is null
+            || Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row).Count > 0, version);
     }
 
     /// <summary>
@@ -1318,9 +1343,9 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// grounded in the already-produced triage output (hoisted, no second classification) — and, for each
     /// surviving candidate, either creates it immediately via the SHIPPED create-task write core
     /// (<see cref="IActionSeam.CreateTaskAsync"/> → <c>TaskActionCore</c>) when it carries NO concrete
-    /// deadline, or stores it PENDING (an <c>sprk_emailreviewlog</c> <c>Proposed</c> row — reusing task 030's
+    /// deadline and the message was received, or stores it PENDING (an <c>sprk_emailreviewlog</c> <c>Proposed</c> row — reusing task 030's
     /// Decision-1 pending-store pattern, no new table) for HUMAN CONFIRM when it DOES carry a deadline
-    /// (NFR-06 / ADR-015 — nothing deadline-bearing auto-finalizes). Every created/proposed item carries a
+    /// (NFR-06 / ADR-015 — nothing deadline-bearing auto-finalizes) or the message was sent (#4448). Every created/proposed item carries a
     /// citation to the source communication (email + locator).
     /// </summary>
     /// <remarks>
@@ -1341,9 +1366,9 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// <para>
     /// <b>Uniform audit trail.</b> EVERY surviving candidate is stored as a <c>Proposed</c> row FIRST
     /// (<see cref="StoreCreateTaskProposedRowAsync"/>) — this is the citation-bearing audit record task 041
-    /// and any future review surface can read. A non-deadline-bearing candidate immediately gets a SECOND
+    /// and any future review surface can read. A candidate created at once gets a SECOND
     /// <c>Applied</c> row once the create succeeds (<see cref="WriteCreateTaskAppliedRowAsync"/>); a
-    /// deadline-bearing candidate's <c>Proposed</c> row is left OPEN (no later terminal row) — the exact
+    /// waiting candidate's <c>Proposed</c> row is left OPEN (no later terminal row) — the exact
     /// "open/pending" shape task 030/031/032 already established, reusing <see cref="LoadOpenProposalFieldsAsync"/>
     /// unmodified (it is generic over any <c>sprk_targetfield</c> string, sentinel or real) rather than
     /// forking a second idempotency query.
@@ -1356,7 +1381,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// </para>
     /// </remarks>
     private async Task RunEmailCreateTaskAsync(
-        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Guid communicationId, CommunicationDirection direction, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -1437,21 +1462,26 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                     continue;
                 }
 
+                // NFR-06 / ADR-015: deadline-bearing candidates NEVER auto-finalize. #4448 (owner 2026-12-25): nor does anything
+                // found in a sent message. A reply quotes the request it answers, and Spaarke's own emails describe the task just
+                // assigned, so creating at once would duplicate work that already exists.
+                var requireConfirm = candidate.DueDate.HasValue
+                    || direction == CommunicationDirection.Outgoing
+                    || message.MayBeSentBySaver;
                 var proposedRowId = await StoreCreateTaskProposedRowAsync(
-                    communicationId, entityLogicalName, recordId, sentinelField, candidate, ct, ownerLookups).ConfigureAwait(false);
+                    communicationId, entityLogicalName, recordId, sentinelField, candidate, requireConfirm, ct, ownerLookups).ConfigureAwait(false);
 
-                if (candidate.DueDate.HasValue)
+                if (requireConfirm)
                 {
-                    // NFR-06 / ADR-015: deadline-bearing candidates NEVER auto-finalize. The Proposed row is
-                    // left OPEN for human confirm; nothing is created here.
+                    // The Proposed row is left OPEN for human confirm; nothing is created here.
                     pendingCount++;
                     _logger.LogInformation(
-                        "Enrichment[email-create-task] deadline-bearing candidate '{Subject}' stored PENDING for human confirm (DueDate: {DueDate:yyyy-MM-dd}) | CommunicationId: {CommunicationId}.",
-                        candidate.Subject, candidate.DueDate, communicationId);
+                        "Enrichment[email-create-task] candidate '{Subject}' stored PENDING for human confirm (Direction: {Direction}, DueDate: {DueDate:yyyy-MM-dd}) | CommunicationId: {CommunicationId}.",
+                        candidate.Subject, direction, candidate.DueDate, communicationId);
                     continue;
                 }
 
-                // Non-deadline-bearing: create immediately via the SHIPPED create-task write core.
+                // Received and non-deadline-bearing: create immediately via the SHIPPED create-task write core.
                 var description = BuildCreatedTaskDescription(candidate, communicationId);
                 var createResult = await _actionSeam.CreateTaskAsync(
                     new CreateTaskRequest
@@ -1529,6 +1559,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         Guid recordId,
         string sentinelField,
         TaskCandidate candidate,
+        bool requireConfirm,
         CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
@@ -1547,7 +1578,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             },
             reason = candidate.Reason,
             confidence = candidate.Confidence,
-            requireConfirm = candidate.DueDate.HasValue, // NFR-06/ADR-015: deadline-bearing requires confirm
+            requireConfirm, // NFR-06/ADR-015: deadline-bearing; #4448: sent
         };
         var suggestionJson = JsonSerializer.Serialize(suggestion);
 
@@ -2096,6 +2127,76 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         _logger.LogInformation(
             "Enrichment[email-attachment-action] created task {TaskId} and stored Applied row | CommunicationId: {CommunicationId}, Entity: {Entity}, Subject: {Subject}, Locator: {Locator}.",
             createdTaskId, communicationId, entityLogicalName, candidate.Subject, locator);
+    }
+
+    // ── Step 4.10: "Submit as request" suggestion (spaarke-intake-pipeline-r1 task 041, FR-18) ──
+    /// <summary>
+    /// Stores one PENDING "Submit as request" suggestion for a received email that triage reads as a request for a legal review and that came
+    /// to ordinary mailboxes only (<see cref="SubmitAsRequest"/>). It creates no request: a person decides. An email gets at most one, ever:
+    /// any earlier row of the suggestion, open or resolved, stands. A fault leaves the email without a suggestion
+    /// (<see cref="RunStepAsync"/>).
+    /// </summary>
+    private async Task RunEmailSubmitRequestAsync(
+        Guid communicationId, CommunicationDirection direction, CommunicationTriageResult? triageResult, CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+    {
+        // Decided from what is at hand, before anything is read.
+        if (direction != CommunicationDirection.Incoming
+            || !_intakeOptions.CurrentValue.IsDoorEnabled(SubmitAsRequest.Door)
+            || !SubmitAsRequest.IsSignal(triageResult))
+        {
+            return;
+        }
+
+        if (!await SubmitAsRequest.CameToOrdinaryMailboxesOnlyAsync(_genericEntityService, communicationId, ct).ConfigureAwait(false))
+        {
+            _logger.LogDebug(
+                "Enrichment[email-submit-request] skipped: not received by ordinary mailboxes only | CommunicationId: {CommunicationId}.",
+                communicationId);
+            return;
+        }
+
+        var earlier = new QueryExpression("sprk_emailreviewlog") { ColumnSet = new ColumnSet(false), TopCount = 1 };
+        earlier.Criteria.AddCondition("sprk_communication", ConditionOperator.Equal, communicationId);
+        earlier.Criteria.AddCondition("sprk_targetfield", ConditionOperator.Equal, SubmitAsRequest.TargetField);
+        if ((await _genericEntityService.RetrieveMultipleAsync(earlier, ct).ConfigureAwait(false)).Entities.Count > 0)
+        {
+            _logger.LogDebug(
+                "Enrichment[email-submit-request] skipped: already suggested for this email | CommunicationId: {CommunicationId}.",
+                communicationId);
+            return;
+        }
+
+        // ADR-015: fixed text only. The row and the logs carry nothing of the email or of its triage.
+        var entity = new Entity("sprk_emailreviewlog")
+        {
+            Id = SubmitAsRequest.ProposalIdFor(communicationId),
+            ["sprk_name"] = "Submit as request",
+            ["sprk_communication"] = new EntityReference("sprk_communication", communicationId),
+            ["sprk_actortype"] = new OptionSetValue(ReviewActorTypeMachine),
+            ["sprk_action"] = new OptionSetValue(ReviewActionProposed),
+            ["sprk_actor"] = SubmitRequestActor,
+            ["sprk_targetentity"] = SubmitAsRequest.TargetEntity,
+            ["sprk_targetrecordid"] = string.Empty, // no request exists until a person accepts
+            ["sprk_targetfield"] = SubmitAsRequest.TargetField,
+            ["sprk_aisuggestion"] = JsonSerializer.Serialize(new { kind = QueueFeedItemKinds.SubmitAsRequest, requireConfirm = true }),
+        };
+
+        try
+        {
+            await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
+        {
+            _logger.LogDebug(
+                "Enrichment[email-submit-request] skipped: another enrichment of this email stored the suggestion | CommunicationId: {CommunicationId}.",
+                communicationId);
+            return;
+        }
+
+        _logger.LogInformation(
+            "Enrichment[email-submit-request] stored Proposed row | CommunicationId: {CommunicationId}.",
+            communicationId);
     }
 
     // ── Step 5: Responsive-Intelligence trigger (assessment event) ───────────────

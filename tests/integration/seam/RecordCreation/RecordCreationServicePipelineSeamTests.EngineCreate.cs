@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
@@ -26,6 +27,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private static readonly EngineEventStamp EngineStamp = new("US-PAT-OA-NONFINAL", "7", "2027.Q1-full-draft", "sha256:" + new string('a', 64));
     private const string EngineIntentKey = "sha256:0000000000000000000000000000000000000000000000000000000000000402";
 
+    /// <summary>Task 411c R3: the right every engine row of these tests is about (its <c>sprk_engineright</c>).</summary>
+    private static readonly Guid TaskRight = Guid.Parse("a0130000-0000-4000-8000-0000000411e1");
+
     /// <summary>The source Action (a parent event) filed under <paramref name="matter"/>.</summary>
     private void TheSourceActionUnder(Guid matter)
     {
@@ -39,7 +43,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         new(Service(), (reads ?? new Mock<Spaarke.Dataverse.IGenericEntityService>()).Object, NullLogger<EngineEventCreator>.Instance);
 
     private static EngineEventCreate TheTask(IReadOnlyDictionary<string, object?>? columns = null) =>
-        new(ParentEvent, EngineIntentKey, EngineStamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        new(ParentEvent, TaskRight, EngineIntentKey, EngineStamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = columns ?? new Dictionary<string, object?> { ["sprk_eventname"] = "Respond to Office Action" },
             MemberKey = "ssp",
@@ -77,6 +81,21 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "sprk_sourceaction is writer-only and the engine route lifts only that refusal (C2)");
         var (_, _, fields) = _creates.Should().ContainSingle().Subject;
         Bind(fields, EngineEventCreator.SourceActionBind).Should().Be($"/sprk_events({ParentEvent:D})");
+    }
+
+    [Fact(DisplayName = "411c R3: an engine create binds its engine right through the one server create; the row is still filed under its source Action only")]
+    public async Task EngineCreate_BindsItsEngineRight_ThroughTheOneServerCreate()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+
+        var result = await Creator().CreateAsync(EngineRoute, TheTask(), FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "sprk_engineright is writer-only and the engine route lifts only that refusal (C2)");
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        Bind(fields, EngineEventCreator.EngineRightBind).Should().Be($"/sprk_iprights({TaskRight:D})");
+        Bind(fields, EngineEventCreator.SourceActionBind).Should().Be($"/sprk_events({ParentEvent:D})");
+        fields.Keys.Where(k => k.StartsWith("sprk_Regarding", StringComparison.Ordinal))
+            .Should().OnlyContain(k => k == "sprk_RegardingEvent@odata.bind", "the right is the engine's own lookup, never a filing lookup");
     }
 
     // ── Task 404 (owner 2026-12-10; uac-r2 conditions): the engine row's Assigned To, decided from the source Action ──────
@@ -151,7 +170,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var held = new HeldFieldChange(Creator(TheSourceActionNames(ActionInternalContact)), NullLogger<HeldFieldChange>.Instance);
 
         var result = await held.RaiseAsync(EngineRoute, new HeldFieldChangeRequest(
-            ParentEvent, EngineStamp, ParentEvent, EngineEventColumns.FinalDueDate, "2027-05-01", "2027-06-30", "trust.manual")
+            ParentEvent, TaskRight, EngineStamp, ParentEvent, EngineEventColumns.FinalDueDate, "2027-05-01", "2027-06-30", "trust.manual")
         {
             CorrelationId = FixedCorrelation,
         }, CancellationToken.None);
@@ -159,6 +178,61 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         result.Outcome.Should().Be(HeldFieldChangeOutcome.Raised, result.Code);
         var (_, _, fields) = _creates.Should().ContainSingle().Subject;
         Bind(fields, EngineEventCreator.AssignedToBind).Should().Be($"/contacts({ActionInternalContact:D})");
+    }
+
+    // ── Task 421 (owner 2026-12-10; uac-r2 conditions): Assigned To, 1 and 2 by role, from the record the Task is about ─────────
+
+    private static readonly Guid MatterAttorney = Guid.Parse("a0130000-0000-4000-8000-0000000421a1");
+    private static readonly Guid MatterParalegal = Guid.Parse("a0130000-0000-4000-8000-0000000421b1");
+    private static readonly Guid MatterExternal = Guid.Parse("a0130000-0000-4000-8000-0000000421e1");
+
+    /// <summary>The source Action's role read names its core matter; the matter names three people; all three are active contacts.</summary>
+    private static Mock<Spaarke.Dataverse.IGenericEntityService> TheMatterNamesItsPeople(Guid matter)
+    {
+        var reads = TheSourceActionNames(ActionInternalContact);
+        reads.Setup(r => r.RetrieveAsync("sprk_event", ParentEvent, It.Is<string[]>(c => c.Contains("sprk_regardingmatter")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_event", ParentEvent) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter) });
+        reads.Setup(r => r.RetrieveAsync("sprk_matter", matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_matter", matter)
+            {
+                ["sprk_assignedattorney1"] = new EntityReference("contact", MatterAttorney),
+                ["sprk_assignedparalegal1"] = new EntityReference("contact", MatterParalegal),
+                ["sprk_assignedtoexternal"] = new EntityReference("contact", MatterExternal),
+            });
+        reads.Setup(r => r.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "contact"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("contact", MatterAttorney), new Entity("contact", MatterParalegal), new Entity("contact", MatterExternal)]));
+        return reads;
+    }
+
+    [Fact]
+    public async Task EngineCreate_FillsTheThreeSlots_FromTheCoreMattersRoles_ThroughTheOneServerCreate()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+        var task = TheTask() with { IsTask = true, AssigneeRoles = new TaskAssigneeCodes("assignedAttorney1", "assignedParalegal1", "assignedToExternal") };
+
+        var result = await Creator(TheMatterNamesItsPeople(OrdinaryMatter)).CreateAsync(EngineRoute, task, FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "the three slots are ordinary contact lookups the one server create writes");
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        Bind(fields, "sprk_AssignedTo@odata.bind").Should().Be($"/contacts({MatterAttorney:D})");
+        Bind(fields, "sprk_AssignedTo1@odata.bind").Should().Be($"/contacts({MatterParalegal:D})");
+        Bind(fields, "sprk_AssignedTo2@odata.bind").Should().Be($"/contacts({MatterExternal:D})", "an external contact, read from the parent's column (owner decision)");
+        Bind(fields, EngineEventCreator.RegardingEventBind).Should().Be($"/sprk_events({ParentEvent:D})", "an assigned engine row is always filed");
+    }
+
+    [Fact]
+    public async Task EngineCreate_ARoleMap_OnARowThatIsNotATask_IsIgnored_AndNothingIsRead()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+        var reads = TheMatterNamesItsPeople(OrdinaryMatter);
+
+        var result = await Creator(reads).CreateAsync(EngineRoute, TheTask() with { AssigneeRoles = new TaskAssigneeCodes("assignedAttorney1", "assignedParalegal1", null) },
+            FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created);
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        fields.Keys.Should().NotContain(k => k.StartsWith("sprk_AssignedTo", StringComparison.OrdinalIgnoreCase));
+        reads.Invocations.Should().BeEmpty("Tasks only (task 404 condition 4)");
     }
 
     // ── C5 (2): an engine create under a Restricted parent inherits Restricted ─────────────────────────────────────
@@ -214,11 +288,18 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             new RecordCreationPayload.Mapped(item)), item, "event") is not null).Should().Be(refused, body);
     }
 
-    [Fact]
-    public async Task NonEngineSystemCreate_NamingAStamp_IsRefusedAsWriterOnly()
+    [Theory]
+    [InlineData("sprk_rulekey")]
+    [InlineData("sprk_engineseal")] // task 405h
+    public async Task NonEngineSystemCreate_NamingAStamp_IsRefusedAsWriterOnly(string stamp)
     {
         TheSourceActionUnder(OrdinaryMatter);
-        var request = await MappedRequest("sprk_event", new { sprk_eventname = "Forged", sprk_rulekey = "X", sprk_regardingevent = Lookup("sprk_event", ParentEvent) });
+        var request = await MappedRequest("sprk_event", new Dictionary<string, object?>
+        {
+            ["sprk_eventname"] = "Forged",
+            [stamp] = "X",
+            ["sprk_regardingevent"] = Lookup("sprk_event", ParentEvent),
+        });
 
         var outcome = await Service().CreateAsync(request, RecordCreationPrincipal.ForSystem(), CancellationToken.None);
 
@@ -316,10 +397,13 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     public async Task ReleaseClaim_OfARowThisRunDoesNotHold_IsFalse_AndDeletesNothing(string which)
     {
         var reads = new Mock<Spaarke.Dataverse.IGenericEntityService>();
-        var holder = new Entity(EngineEventColumns.Table, which == "other-event" ? Guid.NewGuid() : ClaimRow)
-        {
-            [EngineEventColumns.RunId] = which == "other-run" ? Guid.NewGuid().ToString("D") : EngineRunId.ToString("D"),
-        };
+        var holder = TheClaimRow();
+        if (which == "other-event")
+            holder.Id = Guid.NewGuid();
+        else if (which == "other-run")
+            holder[EngineEventColumns.RunId] = Guid.NewGuid().ToString("D");
+        holder.Sealed();
+        reads.Setup(r => r.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(EngineApp);
         reads.Setup(r => r.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(which == "no-holder" ? [] : [holder]));
 
@@ -334,13 +418,27 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     {
         var reads = new Mock<Spaarke.Dataverse.IGenericEntityService>();
         reads.Setup(r => r.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection([new Entity(EngineEventColumns.Table, ClaimRow) { [EngineEventColumns.RunId] = EngineRunId.ToString("D") }]));
+            .ReturnsAsync(new EntityCollection([TheClaimRow()]));
+        reads.Setup(r => r.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(EngineApp);
 
         var released = await Creator(reads).ReleaseClaimAsync(EngineRoute, ClaimRow, EngineIntentKey, CancellationToken.None);
 
         released.Should().BeTrue();
         reads.Verify(r => r.DeleteAsync(EngineEventColumns.Table, ClaimRow, It.IsAny<CancellationToken>()), Times.Once());
     }
+
+    /// <summary>The claim row as this run's create left it (task 405h: with its seal).</summary>
+    private static Entity TheClaimRow() => new Entity(EngineEventColumns.Table, ClaimRow)
+    {
+        [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
+        [EngineEventColumns.RunId] = EngineRunId.ToString("D"),
+        [EngineEventColumns.IntentKey] = EngineIntentKey,
+        [EngineEventColumns.RuleKey] = EngineStamp.RuleKey,
+        [EngineEventColumns.RuleVersion] = EngineStamp.RuleVersion,
+        [EngineEventColumns.ReleaseId] = EngineStamp.ReleaseId,
+        [EngineEventColumns.ContentHash] = EngineStamp.ContentHash,
+        ["createdby"] = new EntityReference("systemuser", EngineApp),
+    }.Sealed();
 
     private static int? IntOf(IReadOnlyDictionary<string, object?> fields, string key) =>
         fields.TryGetValue(key, out var value)

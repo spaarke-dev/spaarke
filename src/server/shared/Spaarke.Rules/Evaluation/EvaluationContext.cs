@@ -294,7 +294,10 @@ public sealed class EvaluationContext
     /// <summary>The right's facts (<c>asset.*</c>, IP fact contract 1.2.0) and derived facts (<c>derived.*</c>).</summary>
     public required FactSnapshot Facts { get; init; }
 
-    /// <summary>The compiled rules of the release, every version. Input order does not matter.</summary>
+    /// <summary>
+    /// The compiled rules of the release, every version, or the ones <see cref="ActionRuleLookup.For"/> gives for this Action and these open
+    /// blocks (the same plan; what the hosts pass). Input order does not matter.
+    /// </summary>
     public required IReadOnlyList<CompiledRule> Rules { get; init; }
 
     /// <summary>The release's calendars; null when the release has none (a roll on a calendar is then a content defect).</summary>

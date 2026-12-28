@@ -224,7 +224,13 @@ describe('ConversationModal — message attachments (task 012 / FR-10, FR-11)', 
       const fetchMock = mockConfigFlag(true);
       await renderModal();
       await waitFor(() => expect(mockViewProps.onUploadLocalAttachment).toBe(mockUpload));
-      expect(mockViewProps.onLookupRecord).toBe(mockLookup);
+      // The lookup is the factory's, wrapped so the modal yields while it is open (#4423): it delegates unchanged.
+      const picked = { id: 'doc-9', name: 'NDA.docx', entityType: 'sprk_document' };
+      mockLookup.mockResolvedValueOnce(picked);
+      await act(async () => {
+        await expect(mockViewProps.onLookupRecord('sprk_document')).resolves.toBe(picked);
+      });
+      expect(mockLookup).toHaveBeenCalledWith('sprk_document');
       expect(screen.getByTestId('attach-control')).toBeInTheDocument();
       // The handlers come from the shared factory, built with the PCF's fetch and host-only BFF URL.
       expect(mockCreateHandlers).toHaveBeenCalledWith({ authenticatedFetch: authFetch, bffBaseUrl: BFF });
@@ -238,6 +244,69 @@ describe('ConversationModal — message attachments (task 012 / FR-10, FR-11)', 
       await waitFor(() => expect(mockViewProps.onUploadLocalAttachment).toBe(mockUpload));
       act(() => mockViewProps.onOpenAttachment(WITH_DOC, MESSAGE));
       expect(await screen.findByTestId('preview-dialog')).toHaveAttribute('data-document-id', 'doc-1');
+    });
+  });
+
+  describe('document lookup side pane (#4423)', () => {
+    /** Mounts with the flag on and a lookup that stays open until `close` is called. */
+    async function openLookup(onClose: jest.Mock) {
+      mockConfigFlag(true);
+      let close: (v: unknown) => void = () => {};
+      mockLookup.mockImplementationOnce(() => new Promise(resolve => (close = resolve)));
+      render(
+        <FluentProvider theme={webLightTheme}>
+          <ConversationModal
+            open
+            onClose={onClose}
+            entityType="sprk_matter"
+            id="44444444-4444-4444-4444-444444444444"
+            authenticatedFetch={authFetch}
+            bffBaseUrl={BFF}
+            currentUserSystemUserId="11111111-1111-1111-1111-111111111111"
+            threadNames={{}}
+            onOpenRecord={jest.fn()}
+          />
+        </FluentProvider>
+      );
+      await waitFor(() => expect(typeof mockViewProps.onLookupRecord).toBe('function'));
+      let result: Promise<unknown> = Promise.resolve();
+      act(() => {
+        result = mockViewProps.onLookupRecord('sprk_document');
+      });
+      return { close: (v: unknown) => close(v), result };
+    }
+
+    it('yields to the pane while the lookup is open and stops yielding when it closes', async () => {
+      const onClose = jest.fn();
+      const { close, result } = await openLookup(onClose);
+      // Yielding: the surface is inert, so a click in the pane outside it is not a light-dismiss of the modal.
+      await waitFor(() => expect(screen.getByRole('dialog')).toHaveAttribute('inert'));
+
+      await act(async () => {
+        close(null);
+        await result;
+      });
+
+      await waitFor(() => expect(screen.getByRole('dialog')).not.toHaveAttribute('inert'));
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('stops yielding when the lookup fails', async () => {
+      mockConfigFlag(true);
+      mockLookup.mockRejectedValueOnce(new Error('lookup failed'));
+      await renderModal();
+      await waitFor(() => expect(typeof mockViewProps.onLookupRecord).toBe('function'));
+      await act(async () => {
+        await expect(mockViewProps.onLookupRecord('sprk_document')).rejects.toThrow('lookup failed');
+      });
+      await waitFor(() => expect(screen.getByRole('dialog')).not.toHaveAttribute('inert'));
+    });
+
+    it('does not yield before any lookup opens', async () => {
+      mockConfigFlag(true);
+      await renderModal();
+      await waitFor(() => expect(typeof mockViewProps.onLookupRecord).toBe('function'));
+      expect(screen.getByRole('dialog')).not.toHaveAttribute('inert');
     });
   });
 

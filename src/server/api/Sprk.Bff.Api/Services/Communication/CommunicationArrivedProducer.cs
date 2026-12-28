@@ -1,10 +1,12 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -22,9 +24,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// create the <c>sprk_communicationthread</c> lookup + regarding are not yet stamped (resolvers run afterward)
 /// and — decisively — the <c>sprk_communicationparticipant</c> junction that
 /// <see cref="CommunicationFanOutTargetingService"/> reads is still EMPTY, so fan-out would return zero and the
-/// signal would silently reach no one. Each of the five persist orchestrators therefore calls this producer
-/// AFTER its participant-index step (email: <c>IncomingCommunicationProcessor</c> step 4.7; messaging:
-/// <c>MessagingIngestor</c>; outbound: <c>CommunicationService.Send{Message,,AsUser}Async</c> after
+/// signal would silently reach no one. Each persist orchestrator therefore calls this producer
+/// AFTER its participant-index step (email: <c>IncomingCommunicationProcessor</c> step 4.7;
+/// outbound: <c>CommunicationService.Send{Message,,AsUser}Async</c> after
 /// <c>WriteParticipantIndexAsync</c>). See <c>notes/024-communication-arrived-producer-notes.md</c>.
 /// </para>
 /// <para>
@@ -113,6 +115,7 @@ public sealed class CommunicationArrivedProducer
     private readonly OutboxService _outbox;
     private readonly SignalRDeliveryService _delivery;
     private readonly IActionSeam _actionSeam;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<CommunicationArrivedProducer> _logger;
 
     public CommunicationArrivedProducer(
@@ -121,6 +124,7 @@ public sealed class CommunicationArrivedProducer
         OutboxService outbox,
         SignalRDeliveryService delivery,
         IActionSeam actionSeam,
+        IServiceScopeFactory scopeFactory,
         ILogger<CommunicationArrivedProducer> logger)
     {
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
@@ -128,6 +132,7 @@ public sealed class CommunicationArrivedProducer
         _outbox = outbox ?? throw new ArgumentNullException(nameof(outbox));
         _delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
         _actionSeam = actionSeam ?? throw new ArgumentNullException(nameof(actionSeam));
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -193,12 +198,19 @@ public sealed class CommunicationArrivedProducer
             }
 
             // 3) Fan-out recipients (task 023) — fail-closed; composes the existing access primitives, no new logic.
-            var recipients = await _targeting.GetEligibleRecipientsAsync(message, thread, ct);
+            //    #4177: external users are not notified this release; fan-out drops them (coded and counted) and reports how many.
+            //    #4644 (owner, 2026-12-25): a Message notifies everyone in its conversation except its sender; every other channel
+            //    notifies the people on the communication itself.
+            var isMessage = message.GetAttributeValue<OptionSetValue>(CommunicationTypeField)?.Value == (int)CommunicationType.Message;
+            var fanOut = isMessage
+                ? await _targeting.GetConversationRecipientsAsync(message, thread, ct)
+                : await _targeting.GetEligibleRecipientsAsync(message, thread, ct);
+            var recipients = fanOut.Recipients;
             if (recipients.Count == 0)
             {
                 _logger.LogInformation(
-                    "[communication-arrived] communication {CommunicationId} thread {ThreadId}: 0 eligible recipients; nothing to deliver.",
-                    communicationId, threadRef.Id);
+                    "[communication-arrived] communication {CommunicationId} thread {ThreadId}: 0 eligible recipients ({ExternalSkippedCount} skipped as external); nothing to deliver.",
+                    communicationId, threadRef.Id, fanOut.ExternalSkipped);
                 return;
             }
 
@@ -210,7 +222,9 @@ public sealed class CommunicationArrivedProducer
             }
 
             var regardingId = message.GetAttributeValue<string>(RegardingIdField);
-            var regardingType = message.GetAttributeValue<string>(RegardingTypeField);
+            // sprk_regardingrecordtype is a LOOKUP to sprk_recordtype_ref: a <string> read threw InvalidCastException for any filed
+            // communication and the catch-all below swallowed it (#4177 F2). The shared label reader tolerates both shapes.
+            var regardingType = RegardingNameFields.ReadRegardingTypeLabel(message);
 
             // Q2 (2026-07-28) + round-8.4 item 2: deep-link target for the MDA bell notification = the REGARDING record
             // (it hosts the Communications conversation panel). Resolve from the TYPED ADR-024 lookup for a reliable
@@ -243,18 +257,83 @@ public sealed class CommunicationArrivedProducer
             // 5) Per recipient: durable outbox row FIRST, then best-effort ping. Ordering is structural
             //    (PingUserAsync requires the outboxRowId that only exists after the write). Then mirror a
             //    persistent, clickable Dataverse app-notification (Q2) via the Layer-A IActionSeam facade.
+            //    #4177: the closing log counts the recipients whose row was written apart from those refused as its owner, and those
+            //    skipped by the recipient access check.
+            var deliveredCount = 0;
+            var refusedCount = 0;
+            var accessRefusedCount = 0;
+            var accessUnverifiedCount = 0;
+            var outboxFailedCount = 0;
+            // The recipient access check (#1548) is scoped; this producer is a singleton, so one scope per emit, as ActionSeam does per call.
+            using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
             foreach (var recipientSystemUserId in recipients)
             {
-                var outboxRowId = await _outbox.WriteAsync(
-                    recipientSystemUserId,
-                    NotificationKind.CommunicationArrived,
-                    envelope,
-                    regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
-                    regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
-                    expiresAt: null,
-                    cancellationToken: ct);
+                // #4177 F1: the outbox row names the thread's communication to its recipient, as the bell below does, so the SAME check
+                // gates it, and gates it first: a recipient who cannot read the thread (Dataverse Read, a No Access wall, the external
+                // visibility rule) gets no row, no ping and no bell. Refused is a rule's answer; Unverified is a fault. Both fail closed,
+                // coded and counted.
+                var access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(
+                    recipientAccess, _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                    ThreadEntity, threadRef.Id, ct);
+                // #4644: someone in the conversation need not be able to read this message, so a Message's recipient must read it too.
+                if (isMessage && access == NotificationRecipientDecision.Allowed)
+                {
+                    access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(
+                        recipientAccess, _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                        CommunicationEntity, communicationId, ct);
+                }
 
-                await _delivery.PingUserAsync(outboxRowId, recipientSystemUserId, NotificationKind.CommunicationArrived, ct);
+                if (access != NotificationRecipientDecision.Allowed)
+                {
+                    if (NotificationOwnerRefusal.ReportAccessWithheld(
+                            _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                            NotificationKind.CommunicationArrived, access))
+                        accessRefusedCount++;
+                    else
+                        accessUnverifiedCount++;
+                    continue;
+                }
+
+                Guid? outboxRowId;
+                try
+                {
+                    outboxRowId = await _outbox.WriteAsync(
+                        recipientSystemUserId,
+                        NotificationKind.CommunicationArrived,
+                        envelope,
+                        regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
+                        regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
+                        expiresAt: null,
+                        cancellationToken: ct);
+                }
+                catch (Exception ex) when (NotificationOwnerRefusal.IsOwnerReadRefusal(ex))
+                {
+                    // #4177: Dataverse refused this recipient as the row's owner (no Read on the outbox). Coded and counted, not lost
+                    // silently, and it no longer ends the loop: the other recipients still get theirs. No row, so no ping; the bell
+                    // mirror below does not depend on the row.
+                    NotificationOwnerRefusal.ReportOwnerReadMissing(
+                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                        NotificationKind.CommunicationArrived, ex);
+                    outboxRowId = null;
+                    refusedCount++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // #4177 (review K): any other write fault is this recipient's, not the emit's. Before, it reached the catch-all and
+                    // the remaining recipients got nothing. Coded (exception TYPE only) and counted; no row, so no ping and no bell for
+                    // this one; the rest still get theirs.
+                    NotificationOwnerRefusal.ReportOutboxWriteFailed(
+                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                        NotificationKind.CommunicationArrived, ex);
+                    outboxFailedCount++;
+                    continue;
+                }
+
+                if (outboxRowId is { } rowId)
+                {
+                    deliveredCount++;
+                    await _delivery.PingUserAsync(rowId, recipientSystemUserId, NotificationKind.CommunicationArrived, ct);
+                }
 
                 // App-notification MIRROR (Q2, mirrors the sanctioned CommunicationRiActionService pattern). A
                 // persistent, clickable bell notification in the MDA notification center, deep-linked to the
@@ -296,8 +375,12 @@ public sealed class CommunicationArrivedProducer
             }
 
             _logger.LogInformation(
-                "[communication-arrived] emitted for communication {CommunicationId} thread {ThreadId} channel {Channel} to {RecipientCount} recipient(s).",
-                communicationId, threadRef.Id, envelope.Channel, recipients.Count);
+                "[communication-arrived] emitted for communication {CommunicationId} thread {ThreadId} channel {Channel} to {DeliveredCount} recipient(s); "
+                + "{RefusedCount} refused as the outbox row's owner; {ExternalSkippedCount} skipped as external; "
+                + "{AccessRefusedCount} refused and {AccessUnverifiedCount} unverified by the recipient access check; "
+                + "{OutboxFailedCount} skipped on an outbox write fault.",
+                communicationId, threadRef.Id, envelope.Channel, deliveredCount, refusedCount,
+                fanOut.ExternalSkipped, accessRefusedCount, accessUnverifiedCount, outboxFailedCount);
         }
         catch (Exception ex)
         {

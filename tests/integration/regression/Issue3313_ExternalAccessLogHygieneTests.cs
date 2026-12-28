@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Regression;
@@ -30,7 +31,8 @@ namespace Sprk.Bff.Api.Tests.Integration.Regression;
 /// </list>
 /// </summary>
 [Trait("category", "external-access")]
-public sealed class Issue3313_ExternalAccessLogHygieneTests : IClassFixture<ExternalTodoScopeTestFixture>
+public sealed class Issue3313_ExternalAccessLogHygieneTests
+    : SharedHostTest<Issue3313_ExternalAccessLogHygieneTests.Host>, IClassFixture<Issue3313_ExternalAccessLogHygieneTests.Host>
 {
     private const string BodyMarker = "BODYMARKER-3313-MUST-NOT-BE-LOGGED";
     private const string ThrownMarker = "THROWNMARKER-3313-MUST-NOT-BE-LOGGED";
@@ -46,11 +48,10 @@ public sealed class Issue3313_ExternalAccessLogHygieneTests : IClassFixture<Exte
 
     private readonly ExternalTodoScopeTestFixture _fixture;
 
-    public Issue3313_ExternalAccessLogHygieneTests(ExternalTodoScopeTestFixture fixture)
+    public Issue3313_ExternalAccessLogHygieneTests(Host fixture)
+        : base(fixture)
     {
-        _fixture = fixture;
-        _fixture.Reset();
-        _fixture.WorkforceCeiling.Reset();
+        _fixture = fixture.State;
     }
 
     // ── ExternalDataService: a failed write logs the status and the error code, never the body ─────────────────────────
@@ -153,10 +154,8 @@ public sealed class Issue3313_ExternalAccessLogHygieneTests : IClassFixture<Exte
             WorkAssignmentAccess = new Dictionary<Guid, AccessRights>(),
             DataverseConfirmsWrites = true,
         };
-        var logs = new CapturingLoggerProvider();
-        await using var host = _fixture.WithWebHostBuilder(builder => builder.ConfigureLogging(logging =>
-            logging.AddProvider(logs).AddFilter<CapturingLoggerProvider>(null, LogLevel.Trace)));
-        using var client = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var logs = Fixture.Logs;
+        using var client = Fixture.Server.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Authorization = new("Bearer", "caller-token");
 
         using var response = await client.PostAsJsonAsync($"/api/v1/external/matters/{Root}/events",
@@ -298,13 +297,18 @@ public sealed class Issue3313_ExternalAccessLogHygieneTests : IClassFixture<Exte
 
     /// <summary>Every entry at any level: its formatted text with the exception's full text appended (a log sink prints
     /// both), and the exception object.</summary>
-    private sealed class CapturingLogger<T> : ILogger<T>
+    internal sealed class CapturingLogger<T> : ILogger<T>
     {
         private readonly List<(string Text, Exception? Exception)> _entries = new();
 
         public IReadOnlyList<(string Text, Exception? Exception)> Entries
         {
             get { lock (_entries) return _entries.ToList(); }
+        }
+
+        public void Clear()
+        {
+            lock (_entries) _entries.Clear();
         }
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -319,14 +323,50 @@ public sealed class Issue3313_ExternalAccessLogHygieneTests : IClassFixture<Exte
     }
 
     /// <summary>The host's every log entry, as <see cref="CapturingLogger{T}"/> records them.</summary>
-    private sealed class CapturingLoggerProvider : ILoggerProvider
+    internal sealed class CapturingLoggerProvider : ILoggerProvider
     {
         private readonly CapturingLogger<object> _logger = new();
 
         public IReadOnlyList<(string Text, Exception? Exception)> Entries => _logger.Entries;
 
+        public void Clear() => _logger.Clear();
+
         public ILogger CreateLogger(string categoryName) => _logger;
 
         public void Dispose() { }
+    }
+
+    /// <summary>
+    /// The class fixture (bff-test-host-sharing-r1 task 035): ONE host for the through-the-host test, derived from
+    /// <see cref="ExternalTodoScopeTestFixture"/> in this constructor with a capturing logger provider attached once (at every level).
+    /// <see cref="State"/> carries the doubles and is never started itself; the reset restores them and clears the capture.
+    /// </summary>
+    public sealed class Host : SharedHostFixture, IDisposable
+    {
+        public Host()
+        {
+            State = new ExternalTodoScopeTestFixture();
+            Logs = new CapturingLoggerProvider();
+            Register(State.Reset);
+            Register(State.WorkforceCeiling.Reset);
+            Register(Logs.Clear);
+            Server = State.WithWebHostBuilder(builder => builder.ConfigureLogging(logging =>
+                logging.AddProvider(Logs).AddFilter<CapturingLoggerProvider>(null, LogLevel.Trace)));
+        }
+
+        /// <summary>The fixture whose doubles the host uses; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
+        public ExternalTodoScopeTestFixture State { get; }
+
+        /// <summary>Every entry the host wrote since the current test began.</summary>
+        internal CapturingLoggerProvider Logs { get; }
+
+        /// <summary>The one host, derived from <see cref="State"/> in this constructor.</summary>
+        public WebApplicationFactory<Program> Server { get; }
+
+        public void Dispose()
+        {
+            Server.Dispose();
+            State.Dispose();
+        }
     }
 }

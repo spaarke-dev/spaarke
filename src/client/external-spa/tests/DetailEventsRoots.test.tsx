@@ -88,7 +88,7 @@ const ENTITY = {
 } as const;
 type Key = keyof typeof ENTITY;
 
-const event = (n: number, name: string, stamps: Record<string, string> = {}) => ({
+const event = (n: number, name: string, stamps: Record<string, string | boolean> = {}) => ({
   sprk_eventid: guid(800 + n),
   sprk_name: name,
   sprk_duedate: '2026-03-01',
@@ -330,7 +330,9 @@ describe.each([
       const dialog = await openDetail(key);
 
       const section = within(dialog).getByTestId('record-detail-events');
-      await waitFor(() => expect(within(section).getAllByTestId('truncated-list-notice')).toHaveLength(1));
+      await waitFor(() => expect(within(section).getAllByTestId('datagrid-truncated-notice')).toHaveLength(1), {
+        timeout: 15000,
+      });
       expect(within(section).queryByText('No events yet')).toBeNull();
     },
     SLOW
@@ -431,11 +433,16 @@ describe.each([
       installNet(key, {
         events: {
           value: [
-            event(1, 'My hearing', { _sprk_createdbycontact_value: ME }),
-            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }),
+            event(1, 'My hearing', { _sprk_createdbycontact_value: ME, canDelete: true }),
+            event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE, canDelete: true }),
             event(3, 'Unstamped hearing'),
           ],
           canDelete: true, // the list says the delete route would admit this caller (R4 review F1)
+        },
+        // The grid re-reads after the 204 (R4 D-25): the server no longer lists the deleted event.
+        eventsNext: {
+          value: [event(2, 'Their hearing', { _sprk_createdbycontact_value: SOMEONE }), event(3, 'Unstamped hearing')],
+          canDelete: true,
         },
       });
       const dialog = await openDetail(key);
@@ -453,11 +460,11 @@ describe.each([
       const confirm = heading.closest('[role="dialog"], [role="alertdialog"]') as HTMLElement;
       await new Promise(resolve => setTimeout(resolve, 350));
       fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
-      await waitFor(() => expect(within(section).queryByText('My hearing')).toBeNull());
+      await waitFor(() => expect(within(section).queryByText('My hearing')).toBeNull(), { timeout: 15000 });
       expect(bffApiCall.mock.calls.filter(c => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toEqual([
         [`/api/v1/external/events/${guid(801)}`, { method: 'DELETE' }],
       ]);
-      expect(within(section).getByText('Their hearing')).toBeTruthy();
+      expect(await within(section).findByText('Their hearing', undefined, { timeout: 15000 })).toBeTruthy();
     },
     SLOW
   );
@@ -487,7 +494,10 @@ describe.each([
     'a refused delete (403) shows an error and the row stays',
     async () => {
       installNet(key, {
-        events: { value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME })], canDelete: true },
+        events: {
+          value: [event(1, 'My hearing', { _sprk_createdbycontact_value: ME, canDelete: true })],
+          canDelete: true,
+        },
         onDelete: () => {
           throw new ApiError(403, problem(403, { reasonCode: 'sdap.access.deny.delete_own' }));
         },

@@ -33,6 +33,9 @@
          routes, the 089e override removal and preview, the 084 record routes); and Read on sprk_procedureassignment at Deep
          (task 084f, owner EB-D-220 2026-11-12, uac-r2 agreed). A Procedure or Procedure Version Read held at Deep (089e,
          084f) is raised to Global by AddPrivilegesRole and read back. Anything else on the three tables stops the run (exit 2).
+         On the rate card tables exactly (ISS-084, uac-r2 ruling 2026-12-22): Create at Basic on sprk_ratecard, sprk_ratecardrate
+         and sprk_timekeeper, the markers the rate card routes ask for. No Write: at Basic it reaches imported rows owned by the
+         administrator's default team, so a card could be published past the checks. Anything else on them stops the run (exit 2).
       P. Placement pre-check (task 121, uac-r2 condition 6, option A; uac-r2 e0d6279d0a), before anything is written: no role a
          flagged-external systemuser holds - directly, through a team or through its business unit's default team, whatever the
          role's source - is the Billing Administrator or Core User, or holds any privilege on the three Procedure tables or on
@@ -83,7 +86,7 @@
 
 .NOTES
     Project: ebilling-r1, tasks 120 and 121. Dataverse helpers: EbillingSchema.psm1; solution membership: scripts/common/DataverseSolutionMembership.ps1.
-    The grants (role id, name, description, depths, Procedure and O-6 grants, the D-185 strip, the placement tables, the platform
+    The grants (role id, name, description, depths, Procedure, rate card and O-6 grants, the D-185 strip, the placement tables, the platform
     defaults) are read from config/billing-admin-role-grants.json; a missing, unparsable or incomplete file stops the run (exit 1)
     before anything is read from Dataverse. BillingAdminRoleGrantsFileGuardTests pins the file to the role source.
     Exit codes: 0 = done / no drift, 1 = error or drift (-Verify), 2 = escalation (a refused guard; nothing further changed).
@@ -163,6 +166,11 @@ try {
     }
     # Task 121 (uac-r2 e876f5b6ff, clarified ca894866e3). The Billing Administrator's grants on the Procedure tables (the whole list) ...
     $AdminProcedureGrants = Get-GrantsRows (Get-GrantsValue $Grants 'procedureGrants') 'procedureGrants'
+    # ISS-084 (uac-r2 ruling 2026-12-22): its grants on the rate card tables (the whole list) and those tables' logical name -> schema name.
+    $rateCardRows = Get-GrantsValue $Grants 'rateCardGrants'
+    $AdminRateCardGrants = Get-GrantsRows $rateCardRows 'rateCardGrants'
+    $RateCardTables = [ordered]@{}
+    foreach ($r in @($rateCardRows)) { $RateCardTables[[string](Get-GrantsValue $r 'table')] = [string](Get-GrantsValue $r 'schemaName') }
     # ... and Spaarke Core User's (O-6): applied per environment by this script, never by the role source.
     $coreUserSection = Get-GrantsValue $Grants 'coreUser'
     $CoreUserName = [string](Get-GrantsValue $coreUserSection 'roleName')
@@ -183,6 +191,7 @@ try {
     $AdminVerbsText = ($AdminVerbs | ForEach-Object { "$_ $($AdminDepth[$_])" }) -join ' / '
     $AdminNeverVerbsText = ($Verbs | Where-Object { $AdminVerbs -notcontains $_ }) -join ' / '
     $AdminProcedureGrantsText = Format-GrantsRows $AdminProcedureGrants
+    $AdminRateCardGrantsText = Format-GrantsRows $AdminRateCardGrants
     $CoreProcedureGrantsText = Format-GrantsRows $CoreProcedureGrants
 }
 catch {
@@ -340,10 +349,13 @@ try {
     # --- 0. Tables and privileges ------------------------------------------------------------------------------------
     Write-Host "0. Tables" -ForegroundColor Cyan
     $privs = @{}
-    foreach ($t in @($AdminTables.Keys) + $ProcedureTables) {
+    foreach ($t in @($AdminTables.Keys) + $ProcedureTables + @($RateCardTables.Keys)) {
         $info = Get-TableInfo $t
         if ($AdminTables.Contains($t) -and $info.Schema -cne $AdminTables[$t]) {
             throw [EscalationException]::new("$t has schema name '$($info.Schema)', not '$($AdminTables[$t])' (the casing BillingAdminAuthorization asks for). Nothing was changed.")
+        }
+        if ($RateCardTables.Contains($t) -and $info.Schema -cne $RateCardTables[$t]) {
+            throw [EscalationException]::new("$t has schema name '$($info.Schema)', not '$($RateCardTables[$t])' (the casing RateCardImportEndpoints asks for). Nothing was changed.")
         }
         $privs[$t] = Get-TablePrivileges $info
         Write-Host ("  {0,-26} {1,-10} {2} privileges" -f $t, $info.Ownership, $privs[$t].Count)
@@ -365,6 +377,15 @@ try {
         $wanted += [pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $g.Depth }
         $procedureAllowedIds += $p.Id
     }
+    # The rate card grants ($AdminRateCardGrants; ISS-084): the markers the rate card routes ask for, and nothing else on those tables.
+    $rateCardAllowedIds = @()
+    foreach ($g in $AdminRateCardGrants) {
+        $p = $privs[$g.Table][$g.Verb]
+        if (-not $p) { throw "Privilege prv$($g.Verb)$($RateCardTables[$g.Table]) not found." }
+        if (-not $p.($g.Depth)) { throw [EscalationException]::new("$($p.Name) cannot be held at $($g.Depth). Nothing was changed.") }
+        $wanted += [pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $g.Depth }
+        $rateCardAllowedIds += $p.Id
+    }
     # Task 121 (O-6; uac-r2 condition 1): Spaarke Core User reads Procedures and Procedure Versions at Global.
     $coreWanted = @(foreach ($g in $CoreProcedureGrants) {
             $p = $privs[$g.Table][$g.Verb]
@@ -376,7 +397,8 @@ try {
     $storedFilePrivs = @((Get-TablePrivileges $storedFile).Values)
     $coreForbidden = @(foreach ($t in $ProcedureTables) { $privs[$t].Values | Where-Object { @($coreWanted.Id) -notcontains $_.Id } }) + $storedFilePrivs
     $forbiddenForAdmin = @(foreach ($t in $AdminTables.Keys) { foreach ($v in $Verbs) { if ($AdminVerbs -notcontains $v) { $privs[$t][$v] } } }) +
-    @(foreach ($t in $ProcedureTables) { $privs[$t].Values | Where-Object { $procedureAllowedIds -notcontains $_.Id } })
+    @(foreach ($t in $ProcedureTables) { $privs[$t].Values | Where-Object { $procedureAllowedIds -notcontains $_.Id } }) +
+    @(foreach ($t in $RateCardTables.Keys) { $privs[$t].Values | Where-Object { $rateCardAllowedIds -notcontains $_.Id } })
     $ruleSetPrivs = @($privs['sprk_ruleset'].Values)
     $stripPriv = $privs['sprk_ruleset']['Read']
     $rootBu = Get-RootBusinessUnitId
@@ -465,11 +487,11 @@ try {
 
     # --- 3. The role's privileges --------------------------------------------------------------------------------------
     Write-Host ""
-    Write-Host "3. $RoleName privileges ($AdminVerbsText on $(@($AdminTables.Keys) -join ', '); $AdminProcedureGrantsText)" -ForegroundColor Cyan
+    Write-Host "3. $RoleName privileges ($AdminVerbsText on $(@($AdminTables.Keys) -join ', '); $AdminProcedureGrantsText; $AdminRateCardGrantsText)" -ForegroundColor Cyan
     $have = if ($roleExists) { Get-RolePrivilegeMap $RoleId } else { @{} }
     $forbidden = @($forbiddenForAdmin | Where-Object { $have.ContainsKey($_.Id) })
     if ($forbidden.Count) {
-        $msg = "$RoleName holds $(($forbidden | ForEach-Object { "$($_.Name) ($($have[$_.Id].Depth))" }) -join ', '): no $AdminNeverVerbsText on $(@($AdminTables.Keys) -join ', '), and on the Procedure tables only $AdminProcedureGrantsText (D-76, uac-r2 081, 084f, 121)."
+        $msg = "$RoleName holds $(($forbidden | ForEach-Object { "$($_.Name) ($($have[$_.Id].Depth))" }) -join ', '): no $AdminNeverVerbsText on $(@($AdminTables.Keys) -join ', '), and on the Procedure tables only $AdminProcedureGrantsText (D-76, uac-r2 081, 084f, 121), and on the rate card tables only $AdminRateCardGrantsText (ISS-084)."
         if ($Verify) { $Gaps.Add($msg) } else { throw [EscalationException]::new("$msg STOP: this script removes nothing from the role. Nothing further was changed.") }
     }
     # The one lowering (owner EB-D-162): a Read still held at Global, the task 120 depth, goes to Deep. RemovePrivilegeRole first,
@@ -520,7 +542,7 @@ try {
         $have = $after
     }
     if ($roleExists -or -not $ReadOnly) {
-        foreach ($t in @($AdminTables.Keys) + $ProcedureTables) { Write-Host ("    {0,-26} {1}" -f $t, (Format-Held $have @($privs[$t].Values))) }
+        foreach ($t in @($AdminTables.Keys) + $ProcedureTables + @($RateCardTables.Keys)) { Write-Host ("    {0,-26} {1}" -f $t, (Format-Held $have @($privs[$t].Values))) }
         $copies = Get-RoleCopies $RoleId
         $bad = @()
         foreach ($c in $copies) {

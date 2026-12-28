@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: One-shot idempotent bootstrap of GitHub Project #2 portfolio schema (Type=Project option, 6 custom fields, 7 labels, 3 issue templates). Codifies Phase 1 of spaarke-devops-project-tracking-r1.
 tags: [devops, github-project, portfolio, bootstrap, idempotent, foundation]
 techStack: [gh-cli, graphql, yaml]

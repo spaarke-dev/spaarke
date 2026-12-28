@@ -14,6 +14,11 @@ import type { ResolvedRelatedRecord } from './documentIdentityService';
  * another slot — so the caller MUST NOT offer this for a document that may already have a record; the pane decides that
  * (`documentIdentity.relatedRecordKnown`), this service only sends the request.
  *
+ * Exception — an EMAIL document (an archived .eml or one of its attachments, spaarkeai-word-add-in-r1 task 156): the
+ * server files it by re-filing the email's Communication, so the request moves the Communication and ALL its email
+ * documents to the picked record, and clears their other filings (the email documents follow the Communication's
+ * filing). The "never clears" rule above holds for ordinary documents only.
+ *
  * Exactly ONE lookup is sent — the one matching the picked entity type. Account / Contact are not filing targets and are
  * refused here without a request.
  */

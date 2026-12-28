@@ -51,7 +51,7 @@ public class StoredFileOwnerPinTests
         () => _questions++);
 
     private StoredFileService ServiceOver(StoredFileRig rig) =>
-        new(rig.Dataverse.Service, rig.Blobs, rig.Probe, Resolver(), rig.Provider, NullLogger<StoredFileService>.Instance);
+        new(rig.Dataverse.Service, rig.Blobs, rig.Probe, Resolver(), rig.Provider, rig.Dataverse.Columns, NullLogger<StoredFileService>.Instance);
 
     // A supporting file: the service's own create path (an invoice PDF is created only by the persister, task 094's writer guard).
     private static StoredFileRowSpec SupportingFile(Guid invoice) => new()

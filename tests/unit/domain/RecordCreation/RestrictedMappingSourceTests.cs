@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -60,8 +61,8 @@ public class RestrictedMappingSourceTests
         RecordCreationService.MappingSourceAccessColumns(agreement).Should().Equal(InheritedAccessPermission.Column);
         RecordCreationService.MappingSourceAccessOf(agreement,
                 new Entity(agreement, Id) { [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted) })
-            .Should().Be(RecordCreationService.MappingSourceAccess.Restricted);
-        RecordCreationService.MappingSourceAccessOf(agreement, null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+            .Should().Be(MappingSourceAccess.Restricted);
+        RecordCreationService.MappingSourceAccessOf(agreement, null).Should().Be(MappingSourceAccess.Unreadable);
 
         InheritedAccessPermission.CarriesColumn(agreement).Should().BeFalse("a new agreement is never Restricted");
         InheritedAccessPermission.TablesCarryingColumn().Should().NotContain(agreement);
@@ -93,17 +94,17 @@ public class RestrictedMappingSourceTests
     public void ASourceRowWithoutTheValue_CountsAsStandard_TheWalksOwnRule()
     {
         RecordCreationService.MappingSourceAccessOf(Matter, new Entity(Matter, Id)).Should()
-            .Be(RecordCreationService.MappingSourceAccess.NotRestricted);
+            .Be(MappingSourceAccess.NotRestricted);
         RecordCreationService.MappingSourceAccessOf(Matter, new Entity(Matter, Id) { [InheritedAccessPermission.Column] = null })
-            .Should().Be(RecordCreationService.MappingSourceAccess.NotRestricted);
+            .Should().Be(MappingSourceAccess.NotRestricted);
     }
 
     [Fact]
     public void NoRead_OrAValueOfAnotherType_IsUnreadable_FailClosed()
     {
-        RecordCreationService.MappingSourceAccessOf(Matter, null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+        RecordCreationService.MappingSourceAccessOf(Matter, null).Should().Be(MappingSourceAccess.Unreadable);
         RecordCreationService.MappingSourceAccessOf(Matter, new Entity(Matter, Id) { [InheritedAccessPermission.Column] = "Restricted" })
-            .Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+            .Should().Be(MappingSourceAccess.Unreadable);
     }
 
     [Fact]
@@ -111,7 +112,7 @@ public class RestrictedMappingSourceTests
     {
         var read = new Entity("sprk_invoice", Id) { [InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted) };
 
-        RecordCreationService.MappingSourceAccessOf("sprk_invoice", read).Should().Be(RecordCreationService.MappingSourceAccess.NoColumn);
+        RecordCreationService.MappingSourceAccessOf("sprk_invoice", read).Should().Be(MappingSourceAccess.NoColumn);
     }
 
     /// <summary>Review K2: a mapped value with no source read is checked as not told before the table is looked at — even a
@@ -119,8 +120,8 @@ public class RestrictedMappingSourceTests
     [Fact]
     public void NoRead_IsUnreadable_BeforeTheTableIsLookedAt_AndAnUnknownSourceTableToo()
     {
-        RecordCreationService.MappingSourceAccessOf("sprk_invoice", null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
-        RecordCreationService.MappingSourceAccessOf(null, null).Should().Be(RecordCreationService.MappingSourceAccess.Unreadable);
+        RecordCreationService.MappingSourceAccessOf("sprk_invoice", null).Should().Be(MappingSourceAccess.Unreadable);
+        RecordCreationService.MappingSourceAccessOf(null, null).Should().Be(MappingSourceAccess.Unreadable);
     }
 
     // ── The row's own payload value ────────────────────────────────────────────────────────────────────────────────────

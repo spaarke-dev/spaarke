@@ -5,6 +5,8 @@ export type {
   IFileUploadZoneProps,
   IUploadedFileListProps,
   IUploadedFile,
+  IUploadedFileListItem,
+  IHostStagedFile,
   IFileValidationError,
   IFileValidationConfig,
   UploadedFileType,

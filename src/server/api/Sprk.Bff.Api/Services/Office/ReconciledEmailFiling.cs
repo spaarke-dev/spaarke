@@ -263,6 +263,17 @@ public sealed class ReconciledEmailFiling
             await FiledCommunicationSignalTrigger
                 .EnqueueIfClassifiedOnMatterAsync(_dataverse, _signalTrigger, communicationId, _logger)
                 .ConfigureAwait(false);
+
+            // Task 167: this save's evaluation left the AI labels out, and no job follows a filing here. Always asked: the filing's
+            // write kept the labels it read, but labels the first save's job stored after that read were overwritten. Does nothing
+            // when they are there; never throws, and the filing above stands.
+            if (request.Email is { } email)
+            {
+                await _associationResolver
+                    .AddDeferredClassificationAsync(communicationId, EmailUploadCaptureService.BuildEnvelope(email), CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+
             return ReconciledFilingResult.Filed;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

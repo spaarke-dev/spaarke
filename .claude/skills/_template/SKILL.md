@@ -1,9 +1,15 @@
+---
+name: _template
+description: Template for a new skill. Copy the folder; never run it.
+disable-model-invocation: true
+user-invocable: false
+---
 <!--
 TEMPLATE — How to use this:
   1. Copy this entire `_template/` folder to `.claude/skills/<your-skill-name>/`
   2. Rename `<your-skill-name>` to kebab-case (e.g., `pcf-deploy`, `ribbon-edit`)
   3. Fill in every PLACEHOLDER below
-  4. Delete this HTML comment block
+  4. Delete this HTML comment block and the five-line `_template` frontmatter above it (the real frontmatter is below)
   5. Add an entry to `.claude/skills/INDEX.md`
   6. Add an entry to `.claude/CHANGELOG.md` under [Unreleased] → Added
   7. LENGTH — aim for under 200 lines; the cap is 500. The whole SKILL.md loads every time the skill runs.

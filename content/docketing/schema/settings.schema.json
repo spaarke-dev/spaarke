@@ -152,7 +152,7 @@
           },
           "gate": { "$ref": "rule.schema.json#/$defs/gate" }
         },
-        "description": "A tenant gate for one rule. Lowering only (Auto, Confirm, Draft, Manual in that order): an override above the rule's own gate is refused with 400 (service check, D-DK-08)."
+        "description": "A tenant gate for one rule. Tightening only, in the engine's order (GatePolicy.Rank: Auto, Draft, Confirm, Manual, least to most strict): an override less strict than the gate of any outcome it covers is refused with 400 (service check, task 418; so Confirm to Auto and Confirm to Draft are both refused)."
       },
       "description": "Gate overrides (FR-26). Empty by default: every rule runs at the gate its pack gives it."
     },
@@ -280,9 +280,73 @@
       "uniqueItems": true,
       "items": { "$ref": "rule.schema.json#/$defs/assetDateFact" },
       "description": "Asset-date facts known when a right is created, so SA131 asks no milestone Action for them (task 110, owner question OQ-110-2). Maps onto AnalysisSettings.Create(creationTimeDateFacts). Absent: the core's default (asset.dates.earliestPriority, asset.dates.filing)."
+    },
+    "taskAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overrides"],
+      "properties": {
+        "overrides": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/taskAssignmentOverride" },
+          "description": "Overrides of the rules' Task assignee maps. Empty or absent: every Task uses its rule's map."
+        }
+      },
+      "description": "Task assignee roles (task 421, owner decision 2026-12-10). Which role fills Assigned To, Assigned To 1 and Assigned To 2 on the Tasks the engine creates. Role CODES only, from the closed set of rule.schema.json $defs/assigneeRole: never a column, never a contact. The engine reads each role's contact from the record the Task is about when it creates the Task; an empty role leaves its slot blank, and Assigned To then falls back to the responsible internal contact. Service checks (task 418): an override's rule key must be in the applied rules release, its Task type must be one a rule of that release creates, and a Task type or rule key is named at most once. Absent: no overrides."
+    },
+    "noticeGroups": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["groups"],
+      "properties": {
+        "groups": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/noticeGroup" },
+          "description": "One entry per team role code. A team role code with no entry falls back to Assigned Paralegal 1 (owner decision 2026-12-13)."
+        },
+        "maxMembers": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50,
+          "description": "The most members a notice group may have (owner decision 2026-12-13: adjustable, default 50). 500 is the hard maximum (NoticeGroups.HardMaxMembers): the run loader refuses a larger value and the engine never reads more. A larger group is never truncated: the notice falls back to Assigned Paralegal 1."
+        }
+      },
+      "description": "Notice groups (task 407c, owner decision 2026-12-13, uac-r2 round 2 item 9 amended): which Dataverse team receives a Notify outcome whose recipientRole is a TEAM role code (ANNUITY_TEAM, DOCKETING_TEAM). A notice group is an administrator-managed Access team that grants nothing: no security role, no owned row, never a uac-r2 security team (a business unit's default team, Secure Record Owners, the content owner teams). The engine checks the team at every delivery and falls back to Assigned Paralegal 1 when the team is missing, ineligible, empty or unreadable, and when it has more than maxMembers members (default 50, hard maximum 500; never truncated). A closed team role code with no group here also falls back to Assigned Paralegal 1. Every member passes the same per-recipient gates as any Notify recipient. Service checks (task 407c): a role is named at most once, and each mapped team exists and is an eligible notice group at save (advisory: delivery re-checks). scripts/Test-NoticeGroups.ps1 -Verify checks the teams in an environment. Absent: no group is configured, so every team role notice falls back to Assigned Paralegal 1."
     }
   },
   "$defs": {
+    "noticeGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "teamId"],
+      "properties": {
+        "role": {
+          "$ref": "rule.schema.json#/$defs/teamRole",
+          "description": "The notice team role code a rule's Notify outcome or a reminder names as its recipientRole: one of the closed rule.schema.json teamRole codes (the same list RV074 and the parameters loader accept), never a person role code."
+        },
+        "teamId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "The notice group team's canonical lower-case GUID (ADR-044): a user-created Access team (teamtype 1), not system-managed, holding no role."
+        }
+      },
+      "description": "One notice group: a team role code and the team whose members receive that role's notices."
+    },
+    "taskAssignmentOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assignees"],
+      "properties": {
+        "taskType": { "$ref": "rule.schema.json#/$defs/taskTypeCode", "description": "The Task type whose Tasks the map applies to, in every rule." },
+        "ruleKey": { "$ref": "rule.schema.json#/$defs/ruleKey", "description": "The rule whose Tasks the map applies to." },
+        "assignees": { "$ref": "rule.schema.json#/$defs/taskAssignees" }
+      },
+      "oneOf": [{ "required": ["taskType"] }, { "required": ["ruleKey"] }],
+      "description": "One assignee override: exactly one of a Task type or a rule key, and the slot map that replaces the rule's whole map for those Tasks (a slot it leaves out is not mapped). A Task type override wins over a rule key override."
+    },
     "fieldWrite": {
       "enum": ["Auto", "Confirm", "Never"],
       "description": "Auto: the engine writes the field. Confirm: a person confirms old and new values first. Never: the engine only suggests."

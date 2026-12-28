@@ -51,6 +51,7 @@ import {
   failureHeading,
   failureMessage,
   createdNextStepLabels,
+  nextStepsNotShown,
   recordWarnings,
   suppressionEffect,
 } from '../decisionDisplay';
@@ -164,6 +165,7 @@ export const ConfirmStep: React.FC = () => {
   if (resolution) {
     const nameOf = (scope: StepScope) => (code: string) => fieldLabel(draft, scope, code);
     const createdSteps = createdNextStepLabels(resolution.followOns, plan.nextSteps);
+    const nextNotShown = nextStepsNotShown(resolution, plan);
     return (
       <div className={styles.root} data-testid="step-confirm">
         <Text as="h2" size={500} weight="semibold">
@@ -221,6 +223,11 @@ export const ConfirmStep: React.FC = () => {
               ))}
             </ul>
           </div>
+        ) : null}
+        {nextNotShown ? (
+          <Caption1 className={styles.meta} data-testid="next-steps-not-shown">
+            {nextNotShown}
+          </Caption1>
         ) : null}
       </div>
     );

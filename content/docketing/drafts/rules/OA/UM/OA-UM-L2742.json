@@ -6,10 +6,11 @@
   "title": "File Assignment of Priority Rights (migrated legacy rule 2742)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [2742],
   "migrationConfidence": "low",
-  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
+  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
   "effective": {
     "from": "1900-01-01"
   },
@@ -27,7 +28,7 @@
       {
         "attr": "asset.filingType.code",
         "test": "in",
-        "values": ["XX-UM-REG", "XX-UM-REGPCT"]
+        "values": ["XX-UM-REG"]
       }
     ]
   },

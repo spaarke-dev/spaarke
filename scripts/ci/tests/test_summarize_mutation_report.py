@@ -51,22 +51,27 @@ class SummarizeMutationReportTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_summary(self, mutants, since=None):
+    def run_summary(self, mutants, since=None, expect=SRC, code=0):
         # Stryker.NET keys files by absolute path (see the script's docstring).
         key = (self.repo / SRC).as_posix()
         report = {"schemaVersion": "1", "files": {key: {"language": "cs", "source": V2, "mutants": mutants}}}
         rpath = self.root / "report.json"
         rpath.write_text(json.dumps(report), encoding="utf8")
-        out = {n: self.root / f"{n}.txt" for n in ("md", "alert", "verdict")}
+        out = {n: self.root / f"{n}.txt" for n in ("md", "json")}
         cmd = [sys.executable, str(SCRIPT), "--report", f"bff={rpath}=src", "--repo-root", str(self.repo),
-               "--out-md", str(out["md"]), "--out-alert", str(out["alert"]), "--out-verdict", str(out["verdict"])]
+               "--expect-path", expect, "--out-md", str(out["md"]), "--out-json", str(out["json"])]
         if since is not None:
             cmd += ["--since", since]
         # The script prints the markdown (→, —) to stdout; a Windows console codepage cannot encode it.
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf8", env=env)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        return (out["verdict"].read_text(encoding="utf8"), out["alert"].read_text(encoding="utf8"),
+        self.assertEqual(proc.returncode, code, proc.stderr)
+        if code:
+            self.assertFalse(out["json"].exists(), "a job that measured nothing leaves no result")
+            return None
+        self.result = json.loads(out["json"].read_text(encoding="utf8"))
+        findings = "\n".join(f["text"] for f in self.result["findings"])
+        return ("failing" if findings else "ok", findings and self.result["table"] + "\n" + findings,
                 out["md"].read_text(encoding="utf8"), proc.stderr)
 
     # must-fire: a survivor on a changed line fails the night, whatever else is in the report
@@ -109,6 +114,28 @@ class SummarizeMutationReportTests(unittest.TestCase):
         self.assertEqual(verdict, "failing")
         self.assertIn(f"`{SRC}:1`", alert)
         self.assertNotIn("Not counted", alert)
+
+    # what the job did not test: only mutants the `mutate` spans excluded, and only on changed lines
+    def test_mutants_outside_the_spans_on_changed_lines_are_reported_as_left_out(self):
+        def ignored(mid, line, reason):
+            return dict(mutant(mid, "Ignored", line), statusReason=reason)
+        verdict, _, md, _ = self.run_summary(
+            [mutant(1, "Killed", 3), ignored(2, 6, "Removed by mutate filter"), ignored(3, 1, "Removed by mutate filter"),
+             ignored(4, 3, "Removed by method filter"), mutant(5, "CompileError", 3)], since=self.since)
+        self.assertEqual(verdict, "ok")
+        self.assertEqual(self.result["left_out"], [[6, 6]])
+        self.assertIn("Left for another night: 1 mutant(s)", md)
+        self.assertIn("Not testable: 1 mutant(s)", md)
+        self.assertEqual(self.result["uncompiled"], 1)
+
+    def test_mutants_stryker_never_ran_are_left_out_not_clean(self):
+        self.run_summary([mutant(1, "Pending", 3), dict(mutant(2, "Ignored", 3), statusReason="Mutant not changed compared to target commit")],
+                         since=self.since)
+        self.assertEqual(self.result["left_out"], [[3, 3], [3, 3]])
+
+    # fail closed: a report that does not hold the file is not a clean result for it
+    def test_a_report_without_the_expected_file_is_an_error(self):
+        self.run_summary([mutant(1, "Killed", 3)], since=self.since, expect="src/Other.cs", code=1)
 
 
 if __name__ == "__main__":

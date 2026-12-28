@@ -155,11 +155,12 @@ public static partial class DeepChecks
             Findings.Add(new AnalysisFinding(checkId, Settings.SeverityOf(checkId), rule.Rule.RuleKey, pointer, message, value, rule.Source));
     }
 
-    /// <summary>One rule with the file it came from and its normal form.</summary>
-    private sealed record DeepRule(string Source, RuleDocument Rule, RuleCondition Condition)
+    /// <summary>One rule with the file it came from and its normal form under each of its triggers.</summary>
+    private sealed record DeepRule(string Source, RuleDocument Rule, IReadOnlyList<RuleCondition> Conditions)
     {
         internal string Name => Rule.RuleKey + " v" + Number(Rule.Version);
 
-        internal string? Trigger => Condition.Trigger;
+        /// <summary>The cycle-date dimension of the governing date (<see cref="RuleCondition.CycleDate"/>): the same under every trigger.</summary>
+        internal string? CycleDate => Conditions[0].CycleDate;
     }
 }

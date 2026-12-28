@@ -6,6 +6,7 @@
   "title": "File Request for Examination - 4 Years from Original Filing Date (migrated legacy rule 3168)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "PROSECUTION",
   "assurance": "migrated-draft",
   "migratedFrom": [3168],
   "migrationConfidence": "low",

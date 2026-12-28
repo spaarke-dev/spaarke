@@ -6,6 +6,7 @@
   "title": "File Translation of National Phase Application (migrated legacy rule 2883)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [2883],
   "migrationConfidence": "low",
@@ -18,30 +19,7 @@
     "fact": "asset.dates.nationalPhaseEntry"
   },
   "scope": {
-    "offices": [
-      "AL",
-      "AZ",
-      "BN",
-      "BY",
-      "CZ",
-      "EA",
-      "ES",
-      "FR",
-      "GE",
-      "HN",
-      "IS",
-      "IT",
-      "JP",
-      "KZ",
-      "MN",
-      "MX",
-      "PA",
-      "RO",
-      "TN",
-      "TR",
-      "UA",
-      "UZ"
-    ],
+    "offices": ["BY", "EA", "GE", "IT", "JP", "KZ", "MX", "TR"],
     "ipTypes": ["PATENT"]
   },
   "match": {

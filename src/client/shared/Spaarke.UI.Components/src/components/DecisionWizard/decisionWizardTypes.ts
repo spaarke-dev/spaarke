@@ -136,6 +136,11 @@ export interface DecisionPlan {
    * by hand, in which case nothing shows. Codes and ids only: the wizard maps the code to its own short label.
    */
   refusedEdits?: DecisionRefusedEdits | null;
+  /**
+   * #4478: one fixed line from the server, shown where `refusedEdits` would be, when this caller is not given them. It says nothing about
+   * whether there are any. Absent for a caller who is given them, and for an item that can have none.
+   */
+  refusedEditsNote?: string | null;
 }
 
 /**
@@ -247,9 +252,10 @@ export interface DecisionReview {
 /** Task 191 (D-223): the two answers the item offers for an inquiry email that may have been sent. */
 export type DecisionSendChoice = 'send-again' | 'record-without-sending';
 
+/** A record a step wrote. Both members are absent (`{}`) when the server does not name the record to this caller (#4478). */
 export interface DecisionCommitRef {
-  entity: string;
-  id: string;
+  entity?: string;
+  id?: string;
 }
 
 export interface DecisionCommitStep {
@@ -394,12 +400,12 @@ export interface DecisionResolution {
   steps?: DecidedStep[];
   followOns?: DecidedFollowOn[];
   /**
-   * True when a record was written but the item stays open (an inquiry was sent: Acknowledged and linked to the record). Set
-   * only for an item recorded in this session; the status bar then says "Inquiry sent, still open".
+   * True when a record was written but the item stays open (for example an inquiry was sent: Acknowledged and linked to the
+   * record). Set only for an item recorded in this session.
    */
   leftOpen?: boolean;
   /**
-   * What the status bar says after the state when `leftOpen` is set. Defaults to "Inquiry sent, still open"; the worklist's
+   * What the status bar says after the state when `leftOpen` is set. Defaults to `leftOpenNote`'s words; the worklist's
    * Suppressed disclosure (task 059) sets "Not raised again until <date>".
    */
   note?: string | null;

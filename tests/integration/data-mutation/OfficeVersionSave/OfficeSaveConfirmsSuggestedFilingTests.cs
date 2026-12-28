@@ -679,7 +679,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         Fixture.Communications.Set(dataverse.Object);
         Fixture.Capture.Set(new OfficeVersionSaveCaptureHost.CaptureArrangement(
             new EmailUploadCaptureService(
-                dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
+                dataverse.Object, resolver, EmailCaptureEnrichmentQueue.Accepting(), EmailCaptureEnrichmentQueue.NoScope, ownership,
                 NullLogger<EmailUploadCaptureService>.Instance),
             dataverse.Object,
             resolver,

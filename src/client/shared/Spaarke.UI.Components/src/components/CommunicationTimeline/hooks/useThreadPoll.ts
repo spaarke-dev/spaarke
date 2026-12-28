@@ -2,7 +2,7 @@
  * useThreadPoll.ts
  *
  * ~5s poll loop (task 060, step 5 / NFR-07) driving `<CommunicationTimeline />`.
- * On each tick, calls `readThread` + `getUnreadCount` and hands the results
+ * On each tick, calls `readThread` (+ `getUnreadCount` when the caller passes `onUnread`) and hands the results
  * back to the caller via `onMessages`/`onUnread` — this hook owns NO reducer
  * state itself (the component does), keeping it a plain, testable I/O loop.
  *
@@ -12,8 +12,12 @@
  *     no-ops rather than calling the network.
  *   - Resumes promptly on focus/visibility-regain (an immediate poll fires
  *     rather than waiting for the next interval tick).
- *   - Guards overlapping in-flight polls — a tick is skipped if the previous
- *     one hasn't resolved yet (bounds BFF load on slow responses).
+ *   - Guards overlapping in-flight polls — a delta tick is skipped if the previous
+ *     poll hasn't resolved yet (bounds BFF load on slow responses). A FULL load
+ *     (mount, thread change, `refresh()`) is never skipped: it supersedes the
+ *     poll in flight, whose late answer (or failure) is then dropped. The same
+ *     holds after the thread changes or the hook unmounts, so one thread's
+ *     answer is never handed over as another's.
  *   - Cleans up the interval + listeners on unmount (no leak).
  *
  * React-16.14-safe (ADR-022 — `Spaarke.UI.Components` ships into PCF): only
@@ -46,7 +50,12 @@ export interface UseThreadPollOptions {
   /** fm task 056: read only the messages privately about this record (the record's "Private · you and …" entry). */
   about?: { entityType: string; id: string };
   onMessages: (messages: TimelineMessage[], isInitialLoad: boolean) => void;
-  onUnread: (unreadCount: number) => void;
+  /**
+   * Receives the thread's unread count each tick. Optional: without it the hook does not call the unread-count
+   * endpoint at all (ConversationView shows no badge, so fetching a count it would discard cost one BFF request per
+   * tick and could fail the message load). #1906.
+   */
+  onUnread?: (unreadCount: number) => void;
   onError?: (error: unknown) => void;
   /** Set false to suspend polling entirely (e.g. missing threadId). Default true. */
   enabled?: boolean;
@@ -84,14 +93,22 @@ export function useThreadPoll(options: UseThreadPollOptions): UseThreadPollResul
   const aboutType = about?.entityType;
   const aboutId = about?.id;
 
-  const inFlightRef = React.useRef(false);
+  // Each started poll takes the next generation. Only the poll whose generation is still current may hand its answer
+  // over; a full load, a thread change or unmount moves the generation on, so an older poll's late answer is dropped.
+  const generationRef = React.useRef(0);
+  // The generation of the poll in flight, or null when none is.
+  const inFlightRef = React.useRef<number | null>(null);
 
   const poll = React.useCallback(
     async (isInitialLoad: boolean) => {
-      if (inFlightRef.current) return; // guard overlapping in-flight polls
+      // Guard overlapping polls: a delta tick waits its turn. A full load must not be lost (after a thread switch it is
+      // the new thread's only load until the next tick), so it supersedes the poll in flight instead.
+      if (inFlightRef.current !== null && !isInitialLoad) return;
       if (typeof document !== 'undefined' && document.hidden) return; // pause while tab hidden
 
-      inFlightRef.current = true;
+      const generation = ++generationRef.current;
+      const isCurrent = () => generationRef.current === generation;
+      inFlightRef.current = generation;
       try {
         const since = isInitialLoad ? undefined : sinceCursorRef.current;
         const [threadResult, unreadResult] = await Promise.all([
@@ -100,15 +117,18 @@ export function useThreadPoll(options: UseThreadPollOptions): UseThreadPollResul
             { since, about: aboutType && aboutId ? { entityType: aboutType, id: aboutId } : undefined },
             { authenticatedFetch, bffBaseUrl }
           ),
-          getUnreadCount(threadId, { since: unreadSinceRef.current }, { authenticatedFetch, bffBaseUrl }),
+          onUnread
+            ? getUnreadCount(threadId, { since: unreadSinceRef.current }, { authenticatedFetch, bffBaseUrl })
+            : undefined,
         ]);
 
+        if (!isCurrent()) return; // superseded, or its thread is no longer shown
         onMessages(threadResult.messages.map(mapThreadMessageDtoToTimelineMessage), isInitialLoad);
-        onUnread(unreadResult.unreadCount);
+        if (onUnread && unreadResult) onUnread(unreadResult.unreadCount);
       } catch (err) {
-        onError?.(err);
+        if (isCurrent()) onError?.(err);
       } finally {
-        inFlightRef.current = false;
+        if (inFlightRef.current === generation) inFlightRef.current = null;
       }
     },
     [
@@ -151,6 +171,9 @@ export function useThreadPoll(options: UseThreadPollOptions): UseThreadPollResul
 
     return () => {
       cancelled = true;
+      // Drop any poll still in flight for this thread (or these options): its answer belongs to what is no longer shown.
+      generationRef.current += 1;
+      inFlightRef.current = null;
       clearInterval(intervalId);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityOrFocus);

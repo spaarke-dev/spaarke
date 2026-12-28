@@ -57,7 +57,7 @@ jest.mock('../matterService', () => {
   };
 });
 
-/** Every side effect in order: the N:N write (cookie fetch to Dataverse) and the BFF calls. */
+/** Every side effect in order: the N:N write (the BFF link route, task 028), the BFF calls, and any global fetch (none expected). */
 const calls: string[] = [];
 let nnStatus = 204;
 
@@ -82,6 +82,13 @@ const dataService = {
 
 function bffFetch(filingResponse: Response) {
   return throwingAuthenticatedFetch(async (url: string, init?: RequestInit) => {
+    // Task 028: the N:N is written by the BFF link route (it was a cookie fetch to Dataverse); nnStatus answers it.
+    if (url.includes('/matters/')) {
+      calls.push(`link ${init?.method ?? 'GET'} ${url.replace(BFF, '')}`);
+      return nnStatus < 300
+        ? noContent
+        : ({ ok: false, status: nnStatus, json: async () => ({ title: 'Forbidden', detail: 'nope' }) } as unknown as Response);
+    }
     calls.push(`bff ${init?.method ?? 'GET'} ${url.replace(BFF, '')} ${init?.body ?? ''}`);
     return filingResponse;
   });
@@ -174,7 +181,7 @@ describe('CreateMatterWizard — the linked project is filed under the new matte
     const success = await render(bffFetch(noContent)).onFinish(contextWith(project));
 
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toBe(`dataverse /api/data/v9.0/sprk_projects(${PROJECT_ID})/sprk_Project_Matter_nn/$ref`);
+    expect(calls[0]).toBe(`link PUT /api/v1/child-records/sprk_project/${PROJECT_ID}/matters/${MATTER_ID}`);
     // An unfiled read sends no move: the server alone may find it filed elsewhere.
     expect(calls[1]).toMatch(new RegExp(`^bff PATCH /api/v1/child-records/sprk_project/${PROJECT_ID} `));
     expect(calls[1]).not.toContain('move=');
@@ -205,7 +212,7 @@ describe('CreateMatterWizard — the linked project is filed under the new matte
 
     const success = await render(bffFetch(noContent)).onFinish(contextWith(project));
 
-    expect(calls.filter(c => c.startsWith('dataverse '))).toHaveLength(1);
+    expect(calls.filter(c => c.startsWith('link '))).toHaveLength(1);
     expect(calls.filter(c => c.startsWith('bff '))).toEqual([]);
     expect(success.warnings ?? []).toEqual([]);
     expect(bodyText(success)).toContain('"PRJ-1" is linked to this matter and stays filed under MAT-OLD.');
@@ -241,7 +248,7 @@ describe('CreateMatterWizard — the linked project is filed under the new matte
 
     const success = await render(bffFetch(noContent)).onFinish(contextWith(project));
 
-    expect(calls.filter(c => c.startsWith('dataverse '))).toHaveLength(1);
+    expect(calls.filter(c => c.startsWith('link '))).toHaveLength(1);
     const bff = calls.filter(c => c.startsWith('bff '));
     expect(bff).toHaveLength(1);
     expect(bff[0]).toMatch(new RegExp(`^bff PATCH /api/v1/child-records/sprk_project/${PROJECT_ID} `));
@@ -271,7 +278,7 @@ describe('CreateMatterWizard — the linked project is filed under the new matte
 
     const success = await render(bffFetch(refused)).onFinish(contextWith(project));
 
-    expect(calls[0]).toMatch(/^dataverse .*sprk_Project_Matter_nn\/\$ref$/);
+    expect(calls[0]).toMatch(/^link PUT .*\/matters\//);
     const warnings = (success.warnings ?? []).join('\n');
     expect(warnings).toContain('linked to "PRJ-1", but that project could not be filed under this matter');
     expect(warnings).toContain('The project changed while it was being filed; try again.');

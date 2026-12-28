@@ -20,7 +20,8 @@ import { App } from './App';
 import { setRuntimeConfig, getBffBaseUrl } from './config/runtimeConfig';
 import { ensureAuthInitialized, authenticatedFetch } from './services/authInit';
 import { createRuleSetApi } from './services/ruleSetApi';
-import { createFirmLookup } from './services/firmLookup';
+import { createFirmLookup, createReadOnlyDataService } from './services/firmLookup';
+import { createProcedureLinks } from './services/procedureLinks';
 import { parseRuleSetLaunch } from './services/launch';
 
 function Root() {
@@ -47,6 +48,7 @@ function Root() {
             api: createRuleSetApi(authenticatedFetch, getBffBaseUrl()),
             // D-219 Q5: the Firm picker opens the Dataverse side pane when this frame can reach Xrm.Utility.lookupObjects.
             firmLookup: createFirmLookup(undefined, getXrm('lookupObjects')?.Utility?.lookupObjects ? createXrmNavigationService() : undefined),
+            procedureLinks: createProcedureLinks(createReadOnlyDataService()),
           }
         : null,
     [ready]
@@ -66,7 +68,7 @@ function Root() {
   } else if (!services) {
     body = <CodePageSpinner testId="rulereview-loading" label="Loading Rule Review..." density="roomy" />;
   } else {
-    body = <App api={services.api} firmLookup={services.firmLookup} initialRuleSetId={initialRuleSetId} />;
+    body = <App api={services.api} firmLookup={services.firmLookup} procedureLinks={services.procedureLinks} initialRuleSetId={initialRuleSetId} />;
   }
 
   return (

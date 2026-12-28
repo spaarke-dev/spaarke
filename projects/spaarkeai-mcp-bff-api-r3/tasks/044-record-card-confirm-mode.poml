@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="044" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Record-card confirm mode (FR-11)</title>
+    <phase>2 Update</phase>
+    <gate>startable when 013 is merged; the proposal and save result shapes come from 024/042/043 (code against their documented shapes if not merged)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New .tsx confirm view in an existing widget with state rules gating a write (tags frontend, fluent-ui; modifies code files)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-widget UI work with an explicit visual anchor (013's summary mode) and closed state rules; transport and polling copied from existing widgets</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Touches only src/client/widgets/spaarke-record-card/src/** (no csproj, CI or BFF file); 024 and 042 are BFF-only</parallel-reason>
+    <deps>013</deps>
+    <tags>frontend, react, typescript, fluent-ui</tags>
+    <estimated-effort>5-7 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add confirm mode to the spaarke-record-card widget: read the update proposal through the app-only spaarke_get_record_draft, show only the changed fields as old → new with their source (typed or file) and an include tick, a candidate pick for ambiguous lookups, file-sourced proposals arriving with progress when the pre-fill job finishes, and — when a file is attached — the question "Save this file to the matter's documents?" (or the project's) with no answer preselected. Save is disabled until every ticked lookup has exactly one value and the file question is answered; Save calls spaarke_save_record_changes and then shows summary mode with the saved values; Cancel deletes the proposal; Open in Spaarke opens the record.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in MCP Apps widgets, Fluent UI v9 forms and accessible state-driven UI.</role>
+  <goal>spaarke_update_record's card shows exactly the proposed changes and lets the user tick, pick and answer, with Save enabled only when the FR-11 rules hold; Save writes through spaarke_save_record_changes and shows the summary; Cancel discards; nothing else is editable; the bundle stays under 1 MB.</goal>
+
+  <context>
+    <background>Spec FR-11 (a–c), FR-10 (proposal content), FR-12 (save inputs/outputs, record.changed), FR-03 (stages for file proposals), owner Q6 (file question, no preselection), NFR-09. Widget from 013: src/client/widgets/spaarke-record-card/ with App.tsx mode prop ('summary' | 'confirm'), SummaryCard.tsx, cardData.ts. Proposal read: spaarke_get_record_draft (024) returns the update proposal staged by 042 (record id, row version, changes old→new with source, candidates, file metadata, pre-fill stage and proposed pre-fill fields). Save: spaarke_save_record_changes (043) takes draftId, ticked fields, lookup picks, saveFile, idempotencyKey and returns summary-card data or isError (record.changed, …). Polling pattern: src/client/widgets/spaarke-playbook-run/src/run/useRunController.ts.</background>
+    <relevant-files>
+      <file role="new">src/client/widgets/spaarke-record-card/src/confirm/ConfirmCard.tsx</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/confirm/proposal.ts (typed proposal shape parsed defensively; save payload builder)</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/confirm/useProposal.ts (read + bounded ~1 s polling while a file job runs; copy useRunController)</file>
+      <file role="new">src/client/widgets/spaarke-record-card/src/__tests__/ConfirmCard.test.tsx</file>
+      <file role="modify">src/client/widgets/spaarke-record-card/src/App.tsx (confirm mode wired; after save switch to summary with the returned data)</file>
+      <file role="canonical-reference">src/client/widgets/spaarke-record-card/src/card/SummaryCard.tsx (013: visual anchor)</file>
+      <file role="canonical-reference">src/client/widgets/spaarke-playbook-run/src/run/useRunController.ts</file>
+      <file role="canonical-reference">src/client/widgets/spaarke-email-compose/src/App.tsx (idempotency key per user action, error display)</file>
+      <file role="canonical-reference">src/client/widgets/shared/mcp/index.ts</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="013" status="pending">spaarke-record-card widget with summary mode and the mode prop</dependency>
+      <dependency task="024" status="pending">spaarke_get_record_draft (proposal read)</dependency>
+      <dependency task="042" status="pending">Proposal shape</dependency>
+      <dependency task="043" status="pending">spaarke_save_record_changes (wave 6; code against its documented inputs/outputs)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every call goes through MCP tools via the shared transport (spaarke_get_record_draft, spaarke_save_record_changes, and the cancel path below); no fetch, MSAL, Xrm or window.parent access; _meta.ui.csp stays empty. Do not edit src/client/widgets/shared/mcp/ (mcp-r2 owns it).</constraint>
+    <constraint source="project">FR-11 rules: (a) only the proposed changed fields render, each as old → new with source (typed | file) and an include tick defaulting to ticked; no other field and no value is editable (no text inputs); (b) a lookup with several candidates shows a RadioGroup pick with nothing preselected; a lookup with no candidates shows "no match" and cannot be ticked; Save is disabled until every ticked lookup has exactly one value AND, when a file is attached, the file question is answered; (c) the file question reads "Save this file to the matter's documents?" (project: "…the project's documents?") as a Yes/No RadioGroup with no default; (d) file proposals show progress while the job runs and appear when it finishes; terminal failed / nothing_found / not_configured shows one line and the typed changes stay saveable.</constraint>
+    <constraint source="project">Save calls spaarke_save_record_changes once per press with a fresh idempotency key per user action (re-sent unchanged on a transport retry); double-press is prevented (button disabled while pending). isError record.changed shows "The record changed; ask again." and keeps Save disabled; other isError shows its message. On success the widget switches to summary mode with the returned card data.</constraint>
+    <constraint source="project">Cancel deletes the proposal (FR-11c) through the tool path 043 defines (for example a cancel argument on spaarke_save_record_changes); this task adds no BFF tool. If no app-only path to delete the proposal exists when this task runs, see escalation.</constraint>
+    <constraint source="ADR-021">Fluent v9 semantic tokens only (Checkbox, RadioGroup, Button, Field, ProgressBar or Spinner); theme from themeFromHostContext (light, dark, high contrast); every control keyboard-operable with visible focus; the disabled Save explains why via an associated hint (aria-describedby); progress announced with aria-live polite (NFR-09).</constraint>
+    <constraint source="project">Field labels in confirm mode come from the proposal (RecordFieldSets labels), never from hard-coded logical names. If the widget needs a logical name (for example to map a lookup pick), use the real columns: matter type sprk_mattertype (target sprk_mattertype_ref), practice area sprk_practicearea (target sprk_practicearea_ref), project type sprk_projecttype_ref, Assigned To sprk_assignedtointernal.</constraint>
+    <constraint source="ADR-044">Lookup ids and draft ids compared and sent as bare lowercase GUIDs (cleanGuid).</constraint>
+    <constraint source="ADR-015">The widget logs nothing to the console beyond errors without values; it never sends field values anywhere but spaarke_save_record_changes.</constraint>
+    <constraint source="project">Bundle: npm run build still prints check-bundle-size OK (under 1 MB) with confirm mode added; record the size. Node install: npm install --legacy-peer-deps --no-audit --no-fund. Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+    <constraint source="ADR-038">Tests live in the widget's own jest suite, mock only the transport (fake callTool), and assert user-visible behaviour (rendered rows, enabled state, calls made).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/widget-design/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/patterns/ui/embedded-widget-sizing.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Visual anchor" location="src/client/widgets/spaarke-record-card/src/card/SummaryCard.tsx">Same header, spacing and FactSet rows as summary mode; changed rows add old → new, a Checkbox and a source Badge</pattern>
+      <pattern name="Bounded polling" location="src/client/widgets/spaarke-playbook-run/src/run/useRunController.ts">CAPABILITY-INDEX row 57</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; confirm 013 merged; read the proposal shape (024/042) and save/cancel contract (043) from code or their POMLs/notes.</step>
+    <step order="2">Write proposal.ts and useProposal.ts (read, poll while the file job runs, stop at terminal stage or bound).</step>
+    <step order="3">Write ConfirmCard.tsx per the FR-11 rules; wire App.tsx (confirm → save → summary; cancel).</step>
+    <step order="4">Write ConfirmCard.test.tsx covering the criteria; run jest and npm run build; record the size.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no app-only tool path deletes a proposal on Cancel (FR-11c), STOP and escalate: the fix is a BFF change in 043's scope, not a new tool in this widget task.</trigger>
+    <trigger>If spaarke_get_record_draft does not return update proposals (only create drafts), STOP and escalate to 024/042 rather than reading Dataverse from the widget.</trigger>
+    <trigger>If confirm mode pushes the bundle over 1 MB, STOP and escalate with the breakdown.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The spaarke-record-card widget from 013 (summary mode), CAPABILITY-INDEX row 39 (widget transport) and row 57 (polling widget); notes/reuse-scan.md row 9 (new widget-local card; summary + confirm in one bundle, FR-09).</existing>
+    <extension>Yes, and this task is that extension: confirm mode is added inside the existing widget behind its mode prop; no new widget, resource or BFF surface.</extension>
+    <cost-of-doing-nothing>spaarke_update_record (042) opens the card in confirm mode and the user sees no changes and has no Save, so no Copilot update is confirmed or saved (FR-11/FR-12, owner Q1 "user presses", Q6 file question fail).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Confirm a typed title change in Copilot Chat">
+      <steps>
+        <step>After deploy 049, ask "Update the title of matter {test matter number} in Spaarke to {new title}"</step>
+        <step>Verify the card shows only Title as old → new, source typed, ticked; Save enabled</step>
+        <step>Press Save; verify the summary card shows the new title; check the console for errors</step>
+      </steps>
+      <expected>Only the changed field shown; save succeeds; summary shows saved values; no console errors</expected>
+    </test>
+    <test name="Ambiguous Assigned To and file question in Cowork">
+      <steps>
+        <step>Attach a DOCX and ask "Assign matter {number} to {common first name} and update it from this file"</step>
+        <step>Verify the candidate pick has nothing selected and Save is disabled; pick one</step>
+        <step>Verify the file question has no answer selected and Save stays disabled until answered; verify file proposals appear with progress</step>
+        <step>Answer No and Save; verify no document was added to the matter</step>
+      </steps>
+      <expected>Save gated by the pick and the file question; file not saved on No</expected>
+    </test>
+    <test name="Concurrent change and Cancel">
+      <steps>
+        <step>Stage a change, edit the same matter in the Console, then press Save in the card</step>
+        <step>Stage another change and press Cancel</step>
+      </steps>
+      <expected>"The record changed; ask again." with nothing written; Cancel discards the proposal</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch the host to dark theme and open a confirm card</step>
+        <step>Verify no white backgrounds or black text; checkboxes and radios follow the theme</step>
+      </steps>
+      <expected>Fluent v9 semantic tokens only</expected>
+    </test>
+    <test name="High contrast and keyboard">
+      <steps>
+        <step>Enable high-contrast mode; tick, pick, answer and Save using only the keyboard</step>
+      </steps>
+      <expected>All controls reachable with visible focus; the disabled-Save reason is announced</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">jest and npm run build (size gate) in src/client/widgets/spaarke-record-card</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/widgets/spaarke-record-card/src/confirm/</output>
+    <output type="code">src/client/widgets/spaarke-record-card/src/App.tsx</output>
+    <output type="test">src/client/widgets/spaarke-record-card/src/__tests__/ConfirmCard.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a proposal with Title (typed) and Description (file), only those two rows render, each old → new with its source and a tick defaulting to ticked; no text input exists in confirm mode.</criterion>
+    <criterion testable="true">Given an Assigned To change with three candidates, a RadioGroup with nothing selected renders and Save is disabled until one is picked; unticking that row re-enables Save without a pick.</criterion>
+    <criterion testable="true">Given an attached file, the matter question "Save this file to the matter's documents?" (project wording for projects) renders with no option selected, and Save stays disabled until it is answered.</criterion>
+    <criterion testable="true">Given a running file job, progress shows; when the stage becomes done the file proposals appear; on failed, nothing_found or not_configured one line shows and the typed rows stay saveable; polling stops at a terminal stage.</criterion>
+    <criterion testable="true">Pressing Save calls spaarke_save_record_changes once with the draft id, ticked fields, picks, saveFile and an idempotency key; a second press while pending makes no call; on success the summary card renders the returned values.</criterion>
+    <criterion testable="true">Negative: isError record.changed shows "The record changed; ask again." and Save stays disabled; any other isError shows its message without switching to summary.</criterion>
+    <criterion testable="true">Pressing Cancel calls the proposal-delete path once and shows a cancelled state.</criterion>
+    <criterion testable="true">Negative: a malformed proposal or an isError from spaarke_get_record_draft shows a one-line error, not a blank card or an unhandled exception.</criterion>
+    <criterion testable="true">Widget jest asserts zero real fetch/XMLHttpRequest and no window.Xrm; summary-mode tests from 013 still pass; check-bundle-size prints OK (under 1 MB) and the size is recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-11, FR-12, FR-03, Q6, NFR-09. Spec gap: the eight tools in spec scope include no explicit proposal-delete tool for Cancel (FR-11c); 043 is expected to define it (for example a cancel argument). Assumption (spec "Update with a file"): the card opens with typed changes at once and file proposals arrive later.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

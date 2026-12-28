@@ -300,7 +300,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
         report.PassComplete = listed.Count < cap;
     }
 
-    /// <summary>The next <paramref name="take"/> EMAIL communications after <paramref name="after"/>, in id order.</summary>
+    /// <summary>The next <paramref name="take"/> communications whose documents follow them (an Email or, #3880, a Message:
+    /// <see cref="EmailDocumentClassifier.HasFollowers"/>) after <paramref name="after"/>, in id order.</summary>
     internal static QueryExpression BuildEmailQuery(Guid? after, int take)
     {
         var query = new QueryExpression(CommunicationTable)
@@ -308,7 +309,8 @@ public sealed partial class EmailDocumentFilingAlignmentJob
             ColumnSet = new ColumnSet(CommunicationTypeColumn),
             TopCount = take,
         };
-        query.Criteria.AddCondition(CommunicationTypeColumn, ConditionOperator.Equal, (int)CommunicationType.Email);
+        query.Criteria.AddCondition(
+            CommunicationTypeColumn, ConditionOperator.In, (int)CommunicationType.Email, (int)CommunicationType.Message);
         if (after is { } cursor)
             query.Criteria.AddCondition(CommunicationPk, ConditionOperator.GreaterThan, cursor);
 

@@ -40,6 +40,11 @@
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-dotnet-format-workspace.py\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
+            "timeout": 15
           }
         ]
       },
@@ -73,6 +78,21 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/session-worktrees.py\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -82,6 +102,16 @@
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/context-checkpoint.py\" warn",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/session-worktrees.py\"",
+            "timeout": 5
           }
         ]
       }
@@ -135,6 +165,16 @@
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/runaway-processes.py\" banner",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/session-worktrees.py\"",
+            "timeout": 5
           }
         ]
       }
@@ -208,11 +248,28 @@
       "PowerShell(.\\scripts\\Provision-Customer.ps1*)",
       "PowerShell(./scripts/Provision-Customer.ps1*)",
       "PowerShell(scripts\\Provision-Customer.ps1*)",
-      "PowerShell(scripts/Provision-Customer.ps1*)"
+      "PowerShell(scripts/Provision-Customer.ps1*)",
+      "Bash(*Open-ProdDeployWindow*)",
+      "PowerShell(*Open-ProdDeployWindow*)",
+      "Bash(*Deploy-CiRunners*)",
+      "PowerShell(*Deploy-CiRunners*)",
+      "Bash(az *rg-spaarke-*-prod*)",
+      "Bash(az *spaarke-bff-prod*)",
+      "Bash(pac *spaarke-prod*)",
+      "Bash(gh workflow run deploy-bff-api*)",
+      "Bash(gh workflow run *deploy-promote*)",
+      "Bash(gh workflow run *production*)",
+      "PowerShell(az *rg-spaarke-*-prod*)",
+      "PowerShell(az *spaarke-bff-prod*)",
+      "PowerShell(pac *spaarke-prod*)",
+      "PowerShell(gh workflow run deploy-bff-api*)",
+      "PowerShell(gh workflow run *deploy-promote*)",
+      "PowerShell(gh workflow run *production*)",
+      "Bash(pac pcf push*)",
+      "PowerShell(pac pcf push*)"
     ],
     "allow": [
       "Read(**)",
-      "Glob(**)",
       "Grep(**)",
       "Skill(*)",
       "Task(*)",

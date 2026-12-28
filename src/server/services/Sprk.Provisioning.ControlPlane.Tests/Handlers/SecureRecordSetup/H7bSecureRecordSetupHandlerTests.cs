@@ -388,6 +388,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         dv.UserRoles.Remove(dv.WriterAppUser);
         dv.ProfileUsers[dv.OntologyWriterFieldWritersProfileId].Clear();
         dv.ProfileUsers[dv.OntologyWriterFirmReasonProfileId].Clear();
+        dv.ProfileUsers[dv.OntologyWriterIpRightProfileId].Clear();
         dv.Writes.Clear();
         var v6Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
             "secure-setup-procedure=6\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
@@ -407,7 +408,8 @@ public sealed class H7bSecureRecordSetupHandlerTests
         dv.UserRoles[dv.WriterAppUser].Should().BeEquivalentTo(new[] { dv.WriterOntologyRoleId });
         dv.ProfileUsers[dv.OntologyWriterFieldWritersProfileId].Should().BeEquivalentTo(new[] { dv.WriterAppUser });
         dv.ProfileUsers[dv.OntologyWriterFirmReasonProfileId].Should().BeEquivalentTo(new[] { dv.WriterAppUser });
-        dv.Writes.Should().HaveCount(3);
+        dv.ProfileUsers[dv.OntologyWriterIpRightProfileId].Should().BeEquivalentTo(new[] { dv.WriterAppUser });
+        dv.Writes.Should().HaveCount(4);
     }
 
     [Fact]
@@ -685,7 +687,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile);
         dv.Writes.Should().BeEmpty();
-        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=18");
+        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=19");
     }
 
     [Fact]

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Wave 2: remaining PR workflows, local build hand-off, rollback drill</title>
+    <phase>5 Cutover and migration</phase>
+    <gate>blocked until 041 is complete with a clean report</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Edits many workflow files; 6+ steps; changes the build hand-off</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical expression edits plus one well-specified hand-off change with the artifact path as fallback</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits workflows that tasks 043 and 044 also edit; live wave gate</parallel-reason>
+    <deps>041</deps>
+    <tags>ci-cd, devops, config, testing</tags>
+  </metadata>
+
+  <prompt>Add the runner expression and SHA pins to ci-standalone-checks.yml, office-addins-tests.yml, client-lint.yml and the small PR workflows, switch the build-once hand-off to a local directory on self-hosted runners with the artifact as fallback, run a rollback drill, and write the wave report.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions; release coordinator for the wave gate.</role>
+  <goal>All pull-request CI workflows run on self-hosted runners; build output is handed over locally when producer and consumer are on the same VM; a drill shows CI returns to hosted runners by the variable alone; notes/wave-2-report.md records three clean days.</goal>
+
+  <context>
+    <background>Spec FR-18, FR-03, NFR-05; design sections 2.4 and 5.2 step 5.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-standalone-checks.yml</file>
+      <file role="modify">.github/workflows/office-addins-tests.yml</file>
+      <file role="modify">.github/workflows/client-lint.yml</file>
+      <file role="modify">.github/workflows/workflows-validate.yml</file>
+      <file role="modify">.github/workflows/scoped-publish-lint.yml</file>
+      <file role="modify">.github/workflows/projects-layout-guard.yml</file>
+      <file role="modify">.github/workflows/css-reset-gate.yml</file>
+      <file role="modify">.github/workflows/rules-content-ci.yml</file>
+      <file role="modify">.github/workflows/deploy-infrastructure.yml</file>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml</file>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="modify">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/build-once.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="041" status="pending">Wave 1: router and both tiers on self-hosted runners</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Jobs in these files that sign in to Azure, name an environment or have `id-token: write` keep their literal hosted runner (guard rule b). In the listed files that is: none expected in the PR legs; verify each file and leave any such job untouched.</constraint>
+    <constraint source="project">Build hand-off on self-hosted: the build job copies its output to /mnt/ci-build/&lt;run-id&gt;-&lt;attempt&gt;/ and still uploads the artifact; a consumer first looks for that directory and copies from it, and downloads the artifact only when the directory is absent. A consumer never reads another run's directory.</constraint>
+    <constraint source="project">Each migrated workflow's actions are pinned by SHA in the same change (as task 025 did), and its entries leave both baselines.</constraint>
+    <constraint source="project">The same failure rule as wave 1 applies: first runner-caused failure in the gate period means Level 1 rollback and a restarted count.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/workflow-incident-response.md</file>
+      <file>scripts/ci-runners/README.md</file>
+    </files>
+    <patterns>
+      <pattern name="workflow-scanning guard" location="tests/Spaarke.ArchTests/TestShardFilterSyncGuardTests.cs">Reads workflow YAML from the repo root and asserts an invariant, with negative controls</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">For each listed PR workflow: classify jobs heavy or light by measured average (under 1 minute is light), apply the expression, add the cache skip condition, pin actions by SHA, set missing `retention-days` recorded by task 022.</step>
+    <step order="2">Add the local hand-off to the build job and the consumers in the two tier workflows and office-addins-tests.yml, with the artifact fallback.</step>
+    <step order="3">Shrink both guard baselines; run the ArchTests and actionlint.</step>
+    <step order="4">Merge with the variable still `true`; confirm on a ready PR that these workflows log self-hosted runners and consumers used the local directory (a log line states which source was used).</step>
+    <step order="5">Rollback drill, announced to the coordinator queue first: set CI_SELF_HOSTED to `false`; confirm a new ready PR runs every migrated workflow on hosted runners, consumers fall back to the artifact, and the Router is green; set it back to `true`. Record times.</step>
+    <step order="6">Observe three days as in wave 1; write notes/wave-2-report.md with the same measures plus the drill result and the build hand-off timings.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before resizing or adding a VM if queue time misses NFR-03 with the added workflows, because that changes monthly spend (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-standalone-checks.yml</output>
+    <output type="code">.github/workflows/office-addins-tests.yml</output>
+    <output type="code">.github/workflows/client-lint.yml</output>
+    <output type="code">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</output>
+    <output type="docs">projects/ci-self-hosting-r1/notes/wave-2-report.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every pull-request CI workflow listed runs its Linux jobs on self-hosted runners when the variable is `true`.</criterion>
+    <criterion testable="true">On self-hosted runners a consumer job copies the build output from the local directory; its log states the source; its test count equals the baseline.</criterion>
+    <criterion testable="true">Negative: with the local directory absent (consumer on the other VM, or the directory deleted), the consumer downloads the artifact and runs the same tests; it does not pass without tests.</criterion>
+    <criterion testable="true">Negative: a consumer cannot read a different run's build directory (the path includes run id and attempt, and the hook deletes directories older than 6 hours).</criterion>
+    <criterion testable="true">Drill: with CI_SELF_HOSTED `false`, every migrated workflow runs on hosted runners with no commit, and the Router is green.</criterion>
+    <criterion testable="true">Both baselines contain no entry for the migrated workflows; all ArchTests and actionlint pass.</criterion>
+    <criterion testable="true">notes/wave-2-report.md covers three consecutive days with zero runner-caused failures of a required check.</criterion>
+  </acceptance-criteria>
+
+  <notes>`Client lint (type-aware ratchet)` is the second required check: watch it as closely as the Router in this wave.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -54,8 +54,8 @@ describe('associateToRecord — an invoice is never re-filed under the new matte
 });
 
 describe('associateToRecord — existing Project/Account behavior unchanged', () => {
-  it('still uses N:N $ref for sprk_project', async () => {
-    (global as unknown as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({ ok: true } as Response);
+  it('still links sprk_project through the N:N (task 028: the BFF link route, through the injected fetch)', async () => {
+    const authenticatedFetch = jest.fn().mockResolvedValue({ ok: true, status: 204 } as Response);
     const dataService = makeDataService();
     const association: AssociationResult = {
       entityType: 'sprk_project',
@@ -63,7 +63,10 @@ describe('associateToRecord — existing Project/Account behavior unchanged', ()
       recordName: 'Acme Renewal',
     };
 
-    const result = await associateToRecord(dataService, MATTER_ID, association);
+    const result = await associateToRecord(dataService, MATTER_ID, association, {
+      authenticatedFetch: authenticatedFetch as never,
+      bffBaseUrl: 'https://bff.example.test',
+    });
 
     expect(result.success).toBe(true);
     expect(dataService.updateRecord).not.toHaveBeenCalled();

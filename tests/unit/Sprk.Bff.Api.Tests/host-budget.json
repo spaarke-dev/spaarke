@@ -19,243 +19,43 @@
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Ai.AiSpendLimitContractTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 036"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.CatalogHealthMemoContractTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 036"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Communication.CommunicationSendContractBaselineTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 036"
+      "reason": "task 036: one shared host per start-up configuration (no limit; $5 limit with a fixed clock)"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Communication.CommunicationSetThreadPinnedContractTests",
       "maxHosts": 5,
-      "reason": "baseline 2026-12-09 (constructor-built hosts, attributed from task 008 fix round 1), converted in task 036"
+      "reason": "baseline 2026-12-09 (constructor-built hosts, attributed from task 008 fix round 1); not in any conversion task (task 036 scope did not include it): deferred, see notes/defer-issues.md"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.ContentUnderstandingHostContractTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 036"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentCreateOwnershipContractTests",
-      "maxHosts": 8,
-      "reason": "baseline 2026-12-09, converted in task 032"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentityContractTests",
-      "maxHosts": 26,
-      "reason": "baseline 2026-12-09, converted in task 031"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySameNameDocumentNamesContractTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 031"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySavedAttachmentCountsContractTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 031"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySavedAttachmentsBatchTests",
-      "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 031"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySavedAttachmentsContractTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 031"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentityStandaloneAttachmentsContractTests",
-      "maxHosts": 20,
-      "reason": "baseline 2026-12-09, converted in task 031"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailOwnSlotReadCheckContractTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 031"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentIdentityByIdContractTests",
-      "maxHosts": 11,
-      "reason": "baseline 2026-12-09, converted in task 032"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentIdentityContractTests",
-      "maxHosts": 11,
-      "reason": "baseline 2026-12-09, converted in task 032"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentProfileContractTests",
-      "maxHosts": 10,
-      "reason": "baseline 2026-12-09, converted in task 032"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Documents.RelatedRecordCardContractTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 032"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightEndpointsContractTests",
-      "maxHosts": 21,
-      "reason": "baseline 2026-12-09, converted in task 030"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightsAssistantEndpointContractTests",
-      "maxHosts": 15,
-      "reason": "baseline 2026-12-09, converted in task 030"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightsAssistantEndpointStreamingContractTests",
-      "maxHosts": 8,
-      "reason": "baseline 2026-12-09, converted in task 030"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightsSearchEndpointContractTests",
-      "maxHosts": 23,
-      "reason": "baseline 2026-12-09, converted in task 030"
+      "reason": "task 036: one shared host per start-up configuration (reader not configured; ReaderConfiguredHost). FR-05 keep: Host_MalformedEndpoint_FailsAtStartup asserts boot refusal and starts no BFF host"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Mcp.Briefing.GetBriefingToolTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 036"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Mcp.FinanceTool.GetMatterFinanceToolContractTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 036"
+      "reason": "task 036: one shared host per start-up configuration (BriefingSharedHost; BriefingMcpOffHost with Mcp:Enabled=false)"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Mcp.McpHostContractTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 036"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Mcp.Portfolio.GetPortfolioToolTests",
       "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 036"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Memory.PinnedMemoryEndpointsContractTests",
-      "maxHosts": 15,
-      "reason": "baseline 2026-12-09, converted in task 033"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.CommunicationsEndpointsContractTests",
-      "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 025"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEndpointAuthorizationContractTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 025"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEndpointsContractTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 010"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEntitySearchAuthorizationContractTests",
-      "maxHosts": 14,
-      "reason": "baseline 2026-12-09, converted in task 024"
+      "reason": "task 036: one shared host per start-up configuration (McpProgramHostFactory, McpOnHost, McpOffHost)"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeGenerateProfileContractTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 025"
+      "reason": "task 025; relabelled by task 039: one host per start-up configuration (the class host, and a host with IDocumentProfileAi unregistered for Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202). Not FR-05: the test asserts a running host's response; making it a second class fixture is #4255"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeInvoiceTargetRefusalContractTests",
-      "maxHosts": 17,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeMatterTypeLookupContractTests",
-      "maxHosts": 7,
-      "reason": "baseline 2026-12-09, converted in task 024"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateAdapterContractTests",
-      "maxHosts": 27,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateContractTests",
-      "maxHosts": 35,
-      "reason": "baseline 2026-12-09, converted in task 020"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateFieldsContractTests",
-      "maxHosts": 18,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateMembershipPublishTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 020"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateProjectContractTests",
-      "maxHosts": 17,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveAddInWireContractTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 023"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveDocumentStampContractTests",
-      "maxHosts": 9,
-      "reason": "baseline 2026-12-09, converted in task 023"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveNoTargetContainerContractTests",
-      "maxHosts": 16,
-      "reason": "baseline 2026-12-09, converted in task 024"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveSpineIdempotencyContractTests",
-      "maxHosts": 11,
-      "reason": "baseline 2026-12-09, converted in task 023"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSubmissionEmailSaveContractTests",
-      "maxHosts": 10,
-      "reason": "baseline 2026-12-09, converted in task 023"
+      "reason": "task 021: one host per harness (save leg and quick-create leg wire IGenericEntityService and the record-access probe to different doubles, each leg asserts its own); not FR-05, not a deferral"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTestHostHermeticityTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 025"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoCreateThroughServiceContractTests",
-      "maxHosts": 23,
-      "reason": "baseline 2026-12-09, converted in task 022"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoRegardingContractTests",
-      "maxHosts": 15,
-      "reason": "baseline 2026-12-09, converted in task 022"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoSourceAuthorizationContractTests",
-      "maxHosts": 12,
-      "reason": "baseline 2026-12-09, converted in task 022"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeVersionSaveContractTests",
-      "maxHosts": 13,
-      "reason": "baseline 2026-12-09, converted in task 023"
+      "reason": "keeps its own host (FR-05), task 025: OfficeVersionSaveTestWebAppFactory_InheritsTheFakeGraphClientFactory asserts what that factory's own host binds"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Auth.Mcp.McpCallerPathTests",
@@ -328,74 +128,19 @@
       "reason": "baseline 2026-12-09, converted in task 051"
     },
     {
-      "class": "Sprk.Bff.Api.Tests.Integration.Auth.ExternalAccess.BinderFaultStatusTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 035"
-    },
-    {
       "class": "Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email.SendEmailToolAuthTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 035"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.CreatorPerson.RecordCreatorPersonStampTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 020"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.DocumentModifiedByPerson.OfficeVersionSavePersonWiringTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 034"
+      "reason": "task 035: two harnesses, one shared host each: the communication-contract host plus one McpProgramHostFactory host for the tools/list assertion (task 021 precedent)"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeAttachmentSaveNamingTests",
       "maxHosts": 2,
-      "reason": "task 014: save tests share one host; the identity-route test runs on DocumentIdentityTestWebAppFactory (no shared mode) until task 032, which lowers this to 1"
+      "reason": "task 032 (owner decision 2026-12-12): two harnesses, one shared host each: the save host and the identity route's DocumentIdentityTestWebAppFactory host (task 021 precedent)"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.OfficeRecordOwnershipTests",
-      "maxHosts": 15,
-      "reason": "baseline 2026-12-09, converted in task 034"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.TodoOwnershipParityTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 034"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.RouteBudgets.RouteCallBudgetTests",
       "maxHosts": 2,
-      "reason": "measured 2026-12-09 (added on master by bff-performance-r1 task 021 while Phase 0 was open), converted in task 034"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.Regression.Issue2762_AuthFailureLogTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 035"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.Regression.Issue3232_BriefingAppliesSavedPreferencesTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 035"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.Regression.Issue975_ProblemJsonContentTypeTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 035"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.Regression.PreAuthTokenClaimLoggingRetirementTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 035"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.Workspace.WorkspaceEndpointsContractTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 033"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.Workspace.WorkspaceLayoutEndpointContractTests",
-      "maxHosts": 14,
-      "reason": "baseline 2026-12-09, converted in task 033"
+      "reason": "task 034: two harnesses, one shared host each: OfficeVersionSaveSharedHost for the save tests and TodoRegardingSharedHost for the To Do tests (task 021 precedent)"
     },
     {
       "class": "Sprk.Bff.Api.Tests.OfficeInvoiceLegsRouteRetirementTests",

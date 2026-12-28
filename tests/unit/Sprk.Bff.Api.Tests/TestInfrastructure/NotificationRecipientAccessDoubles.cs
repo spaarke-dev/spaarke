@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Tests.TestInfrastructure;
 
@@ -19,6 +20,14 @@ internal static class NotificationRecipientAccessDoubles
         access.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(decision);
         return access;
+    }
+
+    /// <summary>An identity resolver that answers every systemuser internal (<c>IsExternalAsync</c> false).</summary>
+    public static ISystemUserIdentityResolver InternalIdentities()
+    {
+        var identities = new Mock<ISystemUserIdentityResolver>();
+        identities.Setup(r => r.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        return identities.Object;
     }
 
     /// <summary>A scope factory whose scopes resolve <paramref name="access"/> (as the singleton seam resolves it).</summary>

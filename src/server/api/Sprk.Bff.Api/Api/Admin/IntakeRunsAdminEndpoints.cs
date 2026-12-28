@@ -169,6 +169,15 @@ public static class IntakeRunsAdminEndpoints
     /// <summary>The run is not held for an administrator (it is running, waiting or was resumed): nothing was marked or sent.</summary>
     public const string RunNotHeldCode = "INTAKE_RUN_NOT_HELD";
 
+    /// <summary>The run is a reply that waits for its request's open review, and that review has not ended: nothing was marked or sent.</summary>
+    public const string RunReviewOpenCode = "INTAKE_RUN_REVIEW_OPEN";
+
+    /// <summary>A re-drive of a run whose request is closed, returned or inactive: it is not reopened (task 040).</summary>
+    public const string RequestEndedCode = "INTAKE_REQUEST_ENDED";
+
+    /// <summary>A re-drive of an email's run whose email may not be used for an ordinary request now (task 040).</summary>
+    public const string RunEmailRefusedCode = "INTAKE_RUN_EMAIL_REFUSED";
+
     /// <summary>The run's re-drive marker was written but its job could not be sent: nothing resumes the run yet, try again.</summary>
     public const string RunRedriveUnavailableCode = "INTAKE_RUN_REDRIVE_UNAVAILABLE";
 
@@ -213,7 +222,7 @@ public static class IntakeRunsAdminEndpoints
         group.MapPost("/runs/{runId:guid}/redrive", RedriveRunAsync)
             .WithName("AdminIntakeRunRedrive")
             .WithSummary("Resume a held intake run that has no dead-lettered message")
-            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
+            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). A run that was never sent (a reply held behind an open review, a failed send, an email that was not taken) is re-driven only while its request is not closed, returned or inactive (409 INTAKE_REQUEST_ENDED), its email may still be used for the request (409 INTAKE_RUN_EMAIL_REFUSED) and no other review of the request is open (409 INTAKE_RUN_REVIEW_OPEN). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
             .Produces<IntakeRunRedriveResultDto>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -361,6 +370,32 @@ public static class IntakeRunsAdminEndpoints
         {
             return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunNotHeldCode,
                 "The run is not held for an administrator, so nothing was re-driven.");
+        }
+
+        // A run that was never sent: what its door asked is asked again (task 040).
+        if (held.Code is IntakeRunCodes.ReplyWaitsForOpenReview or IntakeRunCodes.EnqueueFailed or IntakeRunCodes.EmailNotTaken)
+        {
+            if (await store.ReadRequestAsync(requestId, cancellationToken).ConfigureAwait(false) is { IsEnded: true })
+            {
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RequestEndedCode,
+                    "The request is closed, returned or inactive, so the run was not re-driven.");
+            }
+
+            // The door is resolved only for an email's run: another door's re-drive must not depend on it.
+            if (IntakeMailboxStep.EmailOfRun(requestId, runId, run.CorrelationId) is { } email
+                && !await http.RequestServices.GetRequiredService<IntakeMailboxStep>()
+                    .MayStillRunAsync(email, requestId, cancellationToken).ConfigureAwait(false))
+            {
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunEmailRefusedCode,
+                    "The run's email may not be used for this request as it is filed now, or that cannot be told, so the run was not re-driven.");
+            }
+
+            // An approval acts on the request's current run only, so the run must take that place before it is sent.
+            if (!await store.MakeCurrentRunAsync(requestId, runId, cancellationToken, refuseEnded: true).ConfigureAwait(false))
+            {
+                return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunReviewOpenCode,
+                    "The request has another review that has not ended, so the run was not re-driven. Try again when that review has ended.");
+            }
         }
 
         var mark = await store.RecordRedriveAsync(runId, cancellationToken, requireHeld: true).ConfigureAwait(false);
@@ -534,8 +569,20 @@ public static class IntakeRunsAdminEndpoints
             runId,
             isIntakeType ? job!.Attempt : null,
             isIntakeType ? job!.MaxAttempts : null,
-            Redrivable: isIntakeType && !wrongQueue && runId is not null);
+            Redrivable: isIntakeType && !wrongQueue && runId is not null && !IsOtherKindOfEngineMessage(logicalQueue, job));
     }
+
+    /// <summary>
+    /// True for a dead-lettered engine request or completion whose operation is not one of intake's (<see cref="IntakeEngineOperations.IsKnown"/>):
+    /// a contract agents' message shares the queue and the job type but its run is not an intake run, so intake's re-drive never offers it.
+    /// The listing carries no payload, so the operation is read from the idempotency key (<c>IntakeEngine:{runId}:{operation}:{attempt}</c>,
+    /// the request's own key, which the engine echoes on its completion; equal to the payload's operation by construction); a key that does
+    /// not parse changes nothing here.
+    /// </summary>
+    private static bool IsOtherKindOfEngineMessage(string logicalQueue, DlqJobInfo? job) =>
+        logicalQueue is IntakeDlqQueues.EngineRequests or IntakeDlqQueues.EngineCompletions
+        && IntakeEngineDispatchId.TryParseKey(job?.IdempotencyKey, out var dispatch)
+        && !IntakeEngineOperations.IsKnown(dispatch.Operation);
 
     private static bool IsIntakeJobType(string logicalQueue, string? jobType) => logicalQueue switch
     {

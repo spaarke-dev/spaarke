@@ -14,6 +14,10 @@ public static partial class RulesModule
         services.AddSingleton<CompiledIndexCache>();
         services.AddScoped<RuleStore>();
         services.AddScoped<ReleaseImporter>();
+
+        // Task 606a (FR-39): the rules browser reads and the release-content resolution the provenance lookup shares. Scoped: over the scoped
+        // RuleStore and the Provenance area's singleton VerifiedReleaseCache. Concrete, no interface (ADR-010): one implementation.
+        services.AddScoped<ReleaseRulesReader>();
         services.TryAddSingleton(TimeProvider.System);
     }
 }

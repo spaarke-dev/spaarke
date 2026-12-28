@@ -9,7 +9,10 @@
     "asset.ipType": "TRADEMARK",
     "asset.filingType.code": "XX-TM-MD",
     "asset.filingType.routeCode": "MADRID_DESIGNATION",
-    "asset.status.stageCode": "REGISTERED"
+    "asset.status.stageCode": "REGISTERED",
+    "asset.renewalScope.code": "ENGINE_MANAGED",
+    "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.fromPeriod": null
   },
   "cases": [
     {

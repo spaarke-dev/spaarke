@@ -9,7 +9,7 @@
   "actionTypes": [
     {
       "code": "SYS.TASK.MISSED",
-      "label": "Task missed",
+      "label": "Task date passed",
       "kind": "system",
       "scope": {
         "offices": [

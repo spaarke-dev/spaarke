@@ -46,11 +46,14 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     // ── The route ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private Task<IResult> RouteCreate(
-        string table, Dictionary<string, object?> body, string? sourceEntity = null, string? sourceId = null)
+        string table, Dictionary<string, object?> body, string? sourceEntity = null, string? sourceId = null,
+        string caller = CallerVerdictServices.NotRegistered)
     {
         // Step 12's number read-back of an autonumber table reads the new row: answer it with a number (not a source read).
-        _onCreate = (created, id, _) =>
+        var arranged = _onCreate;
+        _onCreate = (created, id, fields) =>
         {
+            arranged?.Invoke(created, id, fields);
             if (RecordTableRules.Find(created)?.AutonumberColumn is { } number)
                 _sources[(created, id)] = new Entity(created, id) { [number] = "N-000001" };
         };
@@ -59,7 +62,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         var http = new DefaultHttpContext
         {
             TraceIdentifier = FixedCorrelation,
-            RequestServices = new ServiceCollection().AddSingleton<CallerRecordAccessProbe>(_probe).BuildServiceProvider(),
+            RequestServices = new ServiceCollection().AddSingleton<CallerRecordAccessProbe>(_probe).AddCallerVerdict(caller, Caller).BuildServiceProvider(),
         };
         http.Request.Headers.Authorization = $"Bearer {CallerToken}";
         return ChildRecordEndpoints.CreateAsync(

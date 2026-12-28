@@ -53,7 +53,9 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// <item><b>The audience</b> (D-215 rule 2) of a gate record of a Direct message: its participant pair
 /// (<see cref="DirectMessageParticipantShares.ParticipantsOf"/> over the communication row) that is ALSO a current Read sharee of the
 /// communication (its POA shares, read strictly: a share-read fault writes nothing), kept to internal users (<see cref="InternalUsersAsync"/>).
-/// An invalid pair grants and revokes nothing. So the record is never more visible than its message.</item>
+/// While the message is unfiled and has no valid pair, its audience is the internal users who hold Read on the message, granted only: nothing
+/// is revoked (<see cref="ShareWithUnpairedReadersAsync"/>); a filing keeps no share for it. So nobody is granted the record who does not
+/// read its message at that moment; a share the record already holds stays when its holder no longer reads an unpaired message.</item>
 /// <item><b>While unfiled</b> (D-215 rule 3): the record is owned by the Direct team. The share pass handles a Direct-team-owned communication
 /// instead of skipping it as team-owned: a record the Direct team owns is granted the audience (and the owner read-back after the grants accepts
 /// exactly that team); a record owned by a user, or by an ordinary team, is re-owned to the Direct team first (rule 5's sequence). At write a
@@ -112,6 +114,7 @@ public sealed class GateDecisionRecordSharing
     private readonly ILogger<GateDecisionRecordSharing> _logger;
     private readonly DirectMessageOwnerTeam? _directTeam;
     private readonly IConfiguration? _configuration;
+    private readonly CoreAncestorResolver? _coreAncestors;
 
     /// <param name="entities">The shared sysadmin reader: the communication, its sharees' flags, the records and their owners (reads only).</param>
     /// <param name="shares">The BFF's one POA seam (the BFF app identity): every grant, read and revoke of a share.</param>
@@ -123,6 +126,11 @@ public sealed class GateDecisionRecordSharing
     /// compositions keep compiling; the host injects it. Without it no Direct branch runs (D-169 as before).</param>
     /// <param name="configuration">D-215: the Secure Record settings (the one Secure check on a Direct record's filing). Optional; without it, or
     /// without the lookup, no Direct branch runs.</param>
+    /// <param name="coreAncestors">spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the column probe
+    /// (<see cref="CoreAncestorResolver.ProbeColumnsAsync"/>, the already-registered singleton) the gate-record read uses to
+    /// select only the core-ancestor stamp columns <c>sprk_decisionrecord</c> HAS (it carries no IP family stamp). Optional
+    /// so the parameter list stays positional; without it the gate-record read fails closed (nothing is shared or re-owned,
+    /// logged at Warning).</param>
     public GateDecisionRecordSharing(
         IGenericEntityService entities,
         IDataverseRecordShareService shares,
@@ -131,7 +139,8 @@ public sealed class GateDecisionRecordSharing
         IMembershipCacheInvalidator cacheInvalidator,
         ILogger<GateDecisionRecordSharing> logger,
         DirectMessageOwnerTeam? directMessageOwnerTeam = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        CoreAncestorResolver? coreAncestors = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _shares = shares ?? throw new ArgumentNullException(nameof(shares));
@@ -141,6 +150,7 @@ public sealed class GateDecisionRecordSharing
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _directTeam = directMessageOwnerTeam;
         _configuration = configuration;
+        _coreAncestors = coreAncestors;
     }
 
     /// <summary>
@@ -846,8 +856,8 @@ public sealed class GateDecisionRecordSharing
     /// <summary>
     /// D-215 rule 2, the audience of a Direct message's gate records: its participant pair (<see cref="DirectMessageParticipantShares.ParticipantsOf"/>
     /// over <paramref name="communication"/>) that holds Read on the communication NOW (its POA shares, read strictly), kept to internal users
-    /// (<see cref="InternalUsersAsync"/>). <c>Users</c> is <c>null</c> when the pair is not valid (<c>NoPair</c> says why): nothing is granted or
-    /// revoked for it. A fault in either read propagates: the caller writes nothing more.
+    /// (<see cref="InternalUsersAsync"/>). <c>Users</c> is <c>null</c> when the pair is not valid (<c>NoPair</c> says why): a filing keeps or
+    /// revokes nothing for it, and an unfiled message's records go to its readers (<see cref="ShareWithUnpairedReadersAsync"/>). A fault in either read propagates: the caller writes nothing more.
     /// </summary>
     private async Task<(IReadOnlyList<Guid>? Users, string? NoPair)> DirectAudienceAsync(Guid communicationId, Entity communication)
     {
@@ -855,15 +865,35 @@ public sealed class GateDecisionRecordSharing
         if (pair.Participants is not { } participants)
             return (null, pair.NoPair ?? pair.Unknown ?? "no valid participant pair");
 
-        var readers = (await _shares.GetPrincipalAccessOrThrowAsync(CommunicationTable, communicationId, CancellationToken.None).ConfigureAwait(false))
-            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadAccessMask) == ReadAccessMask)
-            .Select(s => s.Principal.Id)
-            .ToHashSet();
+        var readers = await MessageReadersAsync(communicationId).ConfigureAwait(false);
         var current = participants.Where(readers.Contains).OrderBy(id => id).ToList();
         if (current.Count == 0)
             return ([], null);
 
         return (await InternalUsersAsync(communicationId, current).ConfigureAwait(false), null);
+    }
+
+    /// <summary>The users who hold a direct Read share on the communication now, read strictly: a fault propagates.</summary>
+    private async Task<HashSet<Guid>> MessageReadersAsync(Guid communicationId) =>
+        (await _shares.GetPrincipalAccessOrThrowAsync(CommunicationTable, communicationId, CancellationToken.None).ConfigureAwait(false))
+            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadAccessMask) == ReadAccessMask)
+            .Select(s => s.Principal.Id)
+            .ToHashSet();
+
+    /// <summary>
+    /// A gate record the Direct team owns, of a Direct-team-owned message with no participant pair: Read to the message's own readers
+    /// (<see cref="MessageReadersAsync"/>), kept to internal users as a pair's audience is (<see cref="InternalUsersAsync"/>). Grant only:
+    /// nothing is revoked, except the undo of a grant whose record turned out to have another owner. A fault in either read propagates.
+    /// </summary>
+    private async Task ShareWithUnpairedReadersAsync(Guid communicationId, GateRecord record, Guid directTeam, string? noPair)
+    {
+        var holders = (await MessageReadersAsync(communicationId).ConfigureAwait(false)).OrderBy(id => id).ToList();
+        var readers = holders.Count == 0 ? [] : await InternalUsersAsync(communicationId, holders).ConfigureAwait(false);
+        _logger.LogInformation(
+            "Gate Decision Record {RecordId} of Direct message {CommunicationId}: {Reason}; it is granted to the message's {Readers} internal " +
+            "reader(s), and nothing is revoked (D-215).", record.Id, communicationId, noPair, readers.Count);
+        if (readers.Count > 0)
+            await GrantAndConfirmAsync(communicationId, record, readers, acceptedTeam: directTeam).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -885,9 +915,7 @@ public sealed class GateDecisionRecordSharing
             audience ??= await DirectAudienceAsync(communicationId, communication).ConfigureAwait(false);
             if (audience.Value.Users is not { } users)
             {
-                _logger.LogInformation(
-                    "Gate Decision Record {RecordId} of Direct message {CommunicationId}: {Reason}; nothing is granted or revoked (D-215).",
-                    record.Id, communicationId, audience.Value.NoPair);
+                await ShareWithUnpairedReadersAsync(communicationId, record, directTeam, audience.Value.NoPair).ConfigureAwait(false);
                 continue;
             }
 
@@ -959,7 +987,8 @@ public sealed class GateDecisionRecordSharing
     /// re-checking that the owner is still the Direct team (F-198-1: a grant it rejects is undone, a revoke it rejects is not sent). A failed
     /// read-back keeps the owner and the shares (Warning); the communication's next re-file or participant grant retries it. A record the Direct
     /// team already owns skips (a) to (c). A record a team owns that the ONE Secure check names Secure is the Secure reconciler's (nothing here);
-    /// an unknown answer changes nothing. An invalid pair, or a fault recomputing the audience, grants and revokes nothing.
+    /// an unknown answer changes nothing. With no valid pair the message's readers are granted and nothing is revoked; a fault recomputing
+    /// the audience grants and revokes nothing.
     /// </summary>
     private async Task ReownToDirectAsync(Guid communicationId, Entity communication, GateRecord record, Guid directTeam)
     {
@@ -1025,9 +1054,16 @@ public sealed class GateDecisionRecordSharing
 
         if (audience.Users is not { } users)
         {
-            _logger.LogInformation(
-                "Gate Decision Record {RecordId} of Direct message {CommunicationId} is owned by the Direct-message owner team, but {Reason}; " +
-                "nothing is granted or revoked (D-215).", record.Id, communicationId, audience.NoPair);
+            try
+            {
+                await ShareWithUnpairedReadersAsync(communicationId, record, directTeam, audience.NoPair).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                ShareFailed(ex, "owned by the Direct-message owner team, but its message's readers could not be read; nothing is granted or " +
+                    "revoked (D-215)", record.Id, communicationId);
+            }
+
             return;
         }
 
@@ -1058,10 +1094,22 @@ public sealed class GateDecisionRecordSharing
     /// </summary>
     private async Task<IReadOnlyList<GateRecord>> FindGateRecordsAsync(Guid communicationId, CancellationToken ct)
     {
+        // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): only the stamp columns sprk_decisionrecord HAS. The full
+        // CoreAncestorLookups list names sprk_regardingipfamily, which the Decision Record does not carry, so selecting it
+        // faulted this read in every environment (and the fault was swallowed: no gate record was shared or re-owned).
+        // Probed, never assumed (CoreAncestorResolver.CoreAncestorLookups remarks); a probe fault propagates (fail closed).
+        if (_coreAncestors is null)
+        {
+            throw new InvalidOperationException(
+                "No column probe is configured, so the Decision Record's stamp columns cannot be known; nothing was read (fail closed).");
+        }
+
+        var present = await _coreAncestors.ProbeColumnsAsync(Table, ct).ConfigureAwait(false);
+        var stampColumns = CoreAncestorResolver.CoreAncestorLookups.Where(l => present.Contains(l.LookupAttribute)).ToList();
         var query = new QueryExpression(Table)
         {
             ColumnSet = new ColumnSet(new[] { OwningUserColumn, OwningTeamColumn, DecisionRecordWriter.CreatedByColumn, WriterCreatedRecord.CreatedOnBehalfByColumn }
-                .Concat(CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute)).ToArray()),
+                .Concat(stampColumns.Select(l => l.LookupAttribute)).ToArray()),
             TopCount = MaxGateRecords,
             NoLock = true,
         };
@@ -1087,7 +1135,7 @@ public sealed class GateDecisionRecordSharing
                 r.Row.Id,
                 r.Team is null ? r.User : null,
                 r.Team,
-                CoreAncestorResolver.CoreAncestorLookups
+                stampColumns
                     .Select(l => r.Row.GetAttributeValue<EntityReference>(l.LookupAttribute) is { Id: var id } && id != Guid.Empty
                         ? new RecordOwnershipParent(l.EntityType, id)
                         : null)

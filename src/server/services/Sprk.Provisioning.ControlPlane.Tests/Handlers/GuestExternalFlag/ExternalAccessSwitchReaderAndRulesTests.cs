@@ -42,7 +42,7 @@ public sealed class ExternalAccessSwitchReaderAndRulesTests
         var columns = AllSecured();
         columns.Add(new AccessMarkerColumnState("sprk_newtable", "sprk_accesspermission", true));
 
-        AccessMarkerFieldSecurityRules.Evaluate(columns).Should().BeEquivalentTo(new AccessMarkerFieldSecurityVerdict.Verified(11));
+        AccessMarkerFieldSecurityRules.Evaluate(columns).Should().BeEquivalentTo(new AccessMarkerFieldSecurityVerdict.Verified(13));
     }
 
     [Fact]
@@ -313,10 +313,10 @@ public sealed class ExternalAccessSwitchReaderAndRulesTests
         var outcome = await Reader(http).ReadAccessMarkerFieldSecurityAsync(EnvUrl, TenantId, CancellationToken.None);
 
         var read = outcome.Should().BeOfType<AccessMarkerFieldSecurityReadOutcome.Read>().Subject;
-        read.Columns.Should().HaveCount(10);
+        read.Columns.Should().HaveCount(12);
         read.Columns.Single(c => c.Table == "sprk_todo").IsSecured.Should().BeFalse();
         read.Columns.Should().NotContain(c => c.Table == "account");
-        http.Requests.Should().HaveCount(3 + 10, "one discovery query per column, then one IsSecured read per pair");
+        http.Requests.Should().HaveCount(3 + 12, "one discovery query per column, then one IsSecured read per pair");
         http.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "the check is read-only");
         http.Requests.Should().OnlyContain(r => r.Consistency == "Strong");
         AccessMarkerFieldSecurityRules.Evaluate(read.Columns).Should().BeOfType<AccessMarkerFieldSecurityVerdict.Unsecured>();

@@ -190,7 +190,7 @@ npm run build
 
 - Output: `dist/index.html` (renamed to `{pagename}.html` by post-build script)
 - Single self-contained HTML with all JS/CSS inlined
-- Deploy via `Deploy-WizardCodePages.ps1`. LegalWorkspace has no standalone web resource any more: it ships inside the Console bundle (`sprk_spaarkeai`), deployed with `Deploy-SpaarkeAi.ps1`.
+- Deploy via `Deploy-WizardCodePages.ps1 -Name <web resource>` (see "One Vite page" below). LegalWorkspace has no standalone web resource any more: it ships inside the Console bundle (`sprk_spaarkeai`), deployed with `Deploy-SpaarkeAi.ps1`.
 
 | Solution | Deployable File | Deploy Script |
 |----------|----------------|---------------|
@@ -209,6 +209,24 @@ npm run build
 ---
 
 ## Deployment
+
+### One Vite page (`src/solutions/`): the normal case
+
+`Deploy-WizardCodePages.ps1` without `-Name` writes every page in its list from whatever `dist/` is on disk, including pages another project has live from a branch. Always name the page. Only the release coordinator session runs this.
+
+1. Save the live bytes of the web resource first, outside the repo: that file is the rollback.
+2. Build the page fresh ("Type 2: Vite Code Pages" above).
+3. Deploy it:
+   ```powershell
+   pwsh -File scripts/Deploy-WizardCodePages.ps1 -DataverseUrl <url> -Name sprk_<page>
+   ```
+   A name the script does not list is refused. For such a page (for example `sprk_procedurespage`):
+   ```powershell
+   pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl <url> -WebResourceName sprk_<page> -FilePath <dist file>
+   ```
+4. Read the web resource back and compare its sha256 with the built file.
+
+Rollback: step 3's second command with the saved file.
 
 ### Option A: Claude Code Deploys (Full Pipeline)
 
@@ -282,9 +300,9 @@ grep -n '"file:\.\./' src/solutions/*/package.json
 
 If a target code page bundles another code page's `src/` tree (an `extraSourceDirs` or `solutionSrc(...)` entry, an alias, or a `file:` dependency), BOTH consumers must be rebuilt + redeployed for a source-file edit to reach every runtime. A change to the factory itself changes the build of every code page that uses it.
 
-**Live case**: `SpaarkeAi` ← `LegalWorkspace`. SpaarkeAi bundles LegalWorkspace's source through a declared `file:` dependency (`"legal-workspace": "file:../LegalWorkspace"`, resolved via that solution's `exports` entry `./src/index.ts`). History: a raw Vite alias until 2026-07-02, then a `@spaarke/legal-workspace` re-export facade (R2 FR-10) until it was retired on 2026-11-13 (reuse-governance-tightening-r1 task 032). None of the three changes the bundling: an edit under `src/solutions/LegalWorkspace/src/` reaches SpaarkeAi only when SpaarkeAi is rebuilt and redeployed. On master, `deploy-spaarke-ai.yml` covers this with its `src/solutions/LegalWorkspace/**` path trigger; a manual deploy of LegalWorkspace alone does not.
+**Live case**: `SpaarkeAi` ← `LegalWorkspace`. SpaarkeAi bundles LegalWorkspace's source through a declared `file:` dependency (`"legal-workspace": "file:../LegalWorkspace"`, resolved via that solution's `exports` entry `./src/index.ts`). History: a raw Vite alias until 2026-07-02, then a `@spaarke/legal-workspace` re-export facade (R2 FR-10) until it was retired on 2026-11-13 (reuse-governance-tightening-r1 task 032). None of the three changes the bundling: an edit under `src/solutions/LegalWorkspace/src/` reaches SpaarkeAi only when SpaarkeAi is rebuilt and redeployed. The release coordinator does that with `deploy-spaarke-ai.yml`; a deploy of LegalWorkspace alone does not.
 
-**Why the warning stays**: any code page that bundles another code page's source, by alias or by `file:` dependency, has this coupling. A dependency declares it; it does not remove it. Either the consumer's deploy trigger includes every source tree it bundles, or the operator redeploys every dependent consumer. `deploy-spaarke-ai.yml` covers this way every tree SpaarkeAi's `vite.config.ts` lists in `extraSourceDirs` (the shared component libraries, LegalWorkspace, DocumentUploadWizard, FindSimilarCodePage, WorkspaceLayoutWizard) and the factory file; a tree added to `extraSourceDirs` must be added to that workflow's `paths:` in the same change. Other code pages have no deploy workflow: after an edit to a tree they bundle, or to the factory, redeploy them by hand. A shared package is the answer only when the code passes ADR-012's three tests.
+**Why the warning stays**: any code page that bundles another code page's source, by alias or by `file:` dependency, has this coupling. A dependency declares it; it does not remove it. The operator redeploys every dependent consumer. For SpaarkeAi these are the trees its `vite.config.ts` lists in `extraSourceDirs` (the shared component libraries, LegalWorkspace, DocumentUploadWizard, FindSimilarCodePage, WorkspaceLayoutWizard) and the factory file: after a merged change to one of them, ask the release coordinator to publish the Console. A tree added to `extraSourceDirs` must be added to that workflow's `paths:` in the same change, so that a push builds it. Other code pages have no deploy workflow: after an edit to a tree they bundle, or to the factory, redeploy them by hand. A shared package is the answer only when the code passes ADR-012's three tests.
 
 ---
 

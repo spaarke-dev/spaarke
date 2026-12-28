@@ -45,6 +45,52 @@ public class RuleDocumentModelTests
         Assert.Equal(type is RuleType.FieldDerivation or RuleType.Notice, document.Outcomes is not null);
     }
 
+    // ── Stage (task 606b): optional, a closed set of six, browsing metadata ──────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Stage: absent means not declared (null, no default); present is the typed stage and writes back under its schema spelling")]
+    public void StageIsOptionalAndTyped()
+    {
+        var staged = Load(Watch);
+        var unstaged = Load(Family);
+
+        Assert.Equal(RuleStage.Prosecution, staged.Stage);
+        Assert.Null(unstaged.Stage);
+        Assert.Contains("\"stage\":\"PROSECUTION\"", System.Text.Encoding.UTF8.GetString(RuleJson.Serialize(staged)), StringComparison.Ordinal);
+        Assert.DoesNotContain("\"stage\"", System.Text.Encoding.UTF8.GetString(RuleJson.Serialize(unstaged)), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "Stage: the schema's six spellings load, round-trip through RuleStageNames, and are exactly the legacy classification")]
+    public void EveryStageSpellingLoads()
+    {
+        var names = new[] { "FILING", "PROSECUTION", "GRANT", "MAINTENANCE", "APPEALS", "FORMALITIES" };
+        Assert.Equal(names, RuleStageNames.All);
+
+        foreach (var name in names)
+        {
+            var node = RuleTestContent.LoadNode(Watch);
+            node["stage"] = name;
+            var document = RuleJson.Parse(RuleTestContent.Text(node));
+
+            Assert.Equal(name, RuleStageNames.ToSchemaName(document.Stage!.Value));
+            Assert.True(RuleStageNames.TryParse(name.ToLowerInvariant(), out var parsed));
+            Assert.Equal(document.Stage, parsed);
+        }
+
+        Assert.False(RuleStageNames.TryParse("PENDING", out _));
+        Assert.False(RuleStageNames.TryParse(null, out _));
+    }
+
+    [Fact(DisplayName = "Stage: changing it changes the rule's content hash (it is content, so a release cut with stages is a new release)")]
+    public void StageIsContent()
+    {
+        var node = RuleTestContent.LoadNode(Watch);
+        var withStage = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(System.Text.Encoding.UTF8.GetBytes(node.ToJsonString())));
+        node["stage"] = "GRANT";
+        var other = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(System.Text.Encoding.UTF8.GetBytes(node.ToJsonString())));
+
+        Assert.NotEqual(withStage, other);
+    }
+
     [Fact(DisplayName = "DeadlineFamily: header, match, task block, closure groups and block-closing Actions are typed")]
     public void DeadlineFamilyIsTyped()
     {
@@ -64,7 +110,7 @@ public class RuleDocumentModelTests
         Assert.Equal(RuleHitPolicy.Unique, document.HitPolicy);
         Assert.Null(document.Priority);
 
-        Assert.Equal("US.PAT.OA.NONFINAL.MAILED", Assert.IsType<ActionTypeTrigger>(document.Match.Trigger).Code);
+        Assert.Equal(["US.PAT.OA.NONFINAL.MAILED"], Assert.IsType<ActionTypeTrigger>(document.Match.Trigger).Codes);
         var inTest = Assert.IsType<InTest>(document.Match.Tests[0]);
         Assert.Equal("asset.status.lifecycle", inTest.Attr);
         Assert.Equal("PENDING", Assert.Single(inTest.Values).Text);
@@ -166,7 +212,8 @@ public class RuleDocumentModelTests
         Assert.Equal(1, cycle.FirstTermNumber);                                            // 3 first term
         Assert.Equal("P1Y", cycle.Period!.Value.Text);                                                // 4 recurrence
         Assert.Equal(ParametersCycleUntilKind.AssetDate, cycle.Until.Kind);                      // 5 stop
-        Assert.Equal("asset.dates.expiry", cycle.Until.Fact);
+        Assert.Equal("asset.dates.filing", cycle.Until.Fact);
+        Assert.Equal("P20Y", cycle.Until.Period!.Value.Text);
         Assert.Equal(new ParametersCycleGrace(ParametersPeriod.Parse("P6M"), false), cycle.Grace);  // 6 grace
         Assert.Equal("P3M", cycle.WindowOpenBefore!.Value.Text);                                      // 7 window open
         Assert.True(cycle.EndOfMonth);                                                     // 8 end of month
@@ -220,6 +267,17 @@ public class RuleDocumentModelTests
         Assert.Equal(["P1Y", "P2Y6M", "P30D"], cycle.Instalments.Select(i => i.Offset.Text));
         Assert.Equal([1, 2, 4], cycle.Instalments.Select(i => i.Term));
         Assert.Equal(CanonicalJson.Canonicalize(json), CanonicalJson.Serialize(RuleJson.Parse(json)));
+    }
+
+    [Fact(DisplayName = "405al: the first term by a date and a stop a period after a date round-trip to the bytes they were read from")]
+    public void FirstTermAndStopPeriodRoundTrip()
+    {
+        var node = RuleTestContent.LoadNode(Cycle);
+        node["cycle"]!["firstTermOnOrAfter"] = "asset.dates.grant";
+        node["cycle"]!["until"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.dates.filing", ["period"] = "P20Y" };
+        var json = RuleTestContent.Text(node);
+
+        Assert.Equal(CanonicalJson.CanonicalizeToString(json), System.Text.Encoding.UTF8.GetString(CanonicalJson.Serialize(RuleJson.Parse(json))));
     }
 
     [Fact(DisplayName = "CycleSchedule: an optional flag or list that is absent stays absent, and endOfMonth false is written")]
@@ -316,7 +374,7 @@ public class RuleDocumentModelTests
 
         var notify = Assert.IsType<NotifyOutcome>(outcomes[0]);
         Assert.Equal(RuleNotifyChannel.InApp, notify.Channel);
-        Assert.Equal("RESPONSIBLE_ATTORNEY", notify.RecipientRole);
+        Assert.Equal("assignedAttorney1", notify.RecipientRole);
         var email = Assert.IsType<EmailOutcome>(outcomes[1]);
         Assert.Equal(ContentGate.Draft, email.Gate);
         Assert.True(email.External);
@@ -497,10 +555,10 @@ public class RuleDocumentModelTests
 
     [Theory(DisplayName = "Open set: a trigger of a shape this build does not know loads, is flagged with a specific diagnostic, and round-trips")]
     [InlineData("{\"kind\":\"schedule\",\"cadence\":\"daily\"}")]
-    [InlineData("[\"US.PAT.A\",\"US.PAT.B\"]")]
+    [InlineData("[\"US.PAT.A\",42]")]
     [InlineData("42")]
     [InlineData("true")]
-    public void AnUnrecognizedTriggerGetsASpecificDiagnostic(string trigger)
+    public void UnknownShape_IsStillRefused(string trigger)
     {
         var node = RuleTestContent.LoadNode(Family);
         node["match"]!["trigger"] = JsonNode.Parse(trigger);
@@ -516,6 +574,60 @@ public class RuleDocumentModelTests
         Assert.Contains("Action type code", marker.Message, StringComparison.Ordinal);
         Assert.Equal(CanonicalJson.Canonicalize(json), CanonicalJson.Serialize(document));
         Assert.Equal(JsonSerializer.Deserialize<JsonElement>(trigger).GetRawText(), unrecognized.Raw.GetRawText());
+    }
+
+    // ── The trigger as a list (task 405ad, rule 18) ──────────────────────────────────────────────────────────────────────
+
+    /// <summary>A cycle rule whose trigger is <paramref name="trigger"/> (JSON).</summary>
+    private static string CycleWithTrigger(string trigger)
+    {
+        var node = RuleTestContent.LoadNode(Cycle);
+        node["match"]!["trigger"] = JsonNode.Parse(trigger);
+        return RuleTestContent.Text(node);
+    }
+
+    [Fact(DisplayName = "405ad: a rule with one trigger is written as the plain code, with the bytes and the hash it was read with")]
+    public void SingleTrigger_KeepsItsBytesAndHash()
+    {
+        var json = RuleTestContent.ReadExample(Cycle);
+
+        var written = CanonicalJson.Serialize(RuleJson.Parse(json));
+
+        Assert.Equal(CanonicalJson.Canonicalize(json), written);
+        Assert.Contains("\"trigger\":\"US.PAT.GRANTED\"", System.Text.Encoding.UTF8.GetString(written), StringComparison.Ordinal);
+        Assert.Equal("sha256:cbf477c243f459fae882ca39e1d9e888283ea457e8a10f36c1e3cb183b327000", ContentHash.OfCanonicalBytes(written));
+    }
+
+    [Fact(DisplayName = "405ad: a list of two different codes is a known trigger with both codes, in the order they were written, and round-trips")]
+    public void ListOfTwo_IsReadAndRoundTrips()
+    {
+        var json = CycleWithTrigger("[\"US.PAT.B\",\"US.PAT.A\"]");
+
+        var document = RuleJson.Parse(json);
+
+        Assert.Equal(["US.PAT.B", "US.PAT.A"], Assert.IsType<ActionTypeTrigger>(document.Match.Trigger).Codes);
+        Assert.Empty(RuleMarkers.Find(document));
+        Assert.Equal(CanonicalJson.Canonicalize(json), CanonicalJson.Serialize(document));
+        Assert.Contains("\"trigger\":[\"US.PAT.B\",\"US.PAT.A\"]", System.Text.Encoding.UTF8.GetString(CanonicalJson.Serialize(document)), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405ad: a list of one code is refused; one trigger is written as the code itself")]
+    public void ListOfOne_IsRefused() => TriggerListIsRefused("[\"US.PAT.A\"]", "is written as the code itself");
+
+    [Fact(DisplayName = "405ad: an empty list is refused")]
+    public void EmptyList_IsRefused() => TriggerListIsRefused("[]", "names no Action type code");
+
+    [Theory(DisplayName = "405ad: a list that repeats a code is refused, and the message names the code")]
+    [InlineData("[\"US.PAT.A\",\"US.PAT.A\"]")]
+    [InlineData("[\"US.PAT.A\",\"US.PAT.B\",\"US.PAT.A\"]")]
+    public void SameCodeTwice_IsRefused(string trigger) => TriggerListIsRefused(trigger, "names 'US.PAT.A' more than once");
+
+    private static void TriggerListIsRefused(string trigger, string reason)
+    {
+        var refused = Assert.Throws<RuleModelException>(() => RuleJson.Parse(CycleWithTrigger(trigger)));
+
+        Assert.Equal("/match/trigger", refused.Pointer);
+        Assert.Contains(reason, refused.Message, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "Open set: an Action type code trigger is known and has no diagnostic")]

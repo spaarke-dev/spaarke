@@ -249,7 +249,7 @@ BFF: `Services/Rules` (new), evaluation and executor jobs, sweeps, Communication
 - **Interactive preview and commit**: in the BFF request (ADR-052 B4, tied to a live request).
 - **Evaluation job, executor, sweeps, connectors pollers, MCP tools**: in the BFF (B2: they use the write path, events capability, Decision Record, ownership, notifications; B3: low steady-state volume ~200–300 Actions per working day). Sweeps and pollers are `IScheduledJob`s under the lease. The deadline state is rows plus sweeps, not Durable timers (written reason: design §11.2).
 - **Rules core**: shared library `src/server/shared/Spaarke.Rules`, because content CI runs it without the BFF and a possible separate build host must not reference `Sprk.Bff.Api`.
-- **Docket build and impact preview**: BFF chunked `IJobHandler` fan-out unless the Phase 0 volume test (D-DK-19) shows the targets cannot be met inside the BFF; then a Durable Task worker or Container Apps Job in its own host, with owner approval (🔔 ADR-052).
+- **Docket build and impact preview**: a separate Container Apps Job, outside the BFF (D-DK-19, decided by the owner on 2026-12-23; ADR-052). The BFF starts runs and shows results.
 - **AI interpreter and extraction**: BFF facades over JPS; Content Understanding (if chosen) is a per-stamp Azure resource needing owner approval and provisioning.
 
 ### New Components (§11 three-question gate)
@@ -365,7 +365,7 @@ Design defaults carried in (not re-asked):
 
 - [x] **U-01 Reuse: executor seams** — **Resolved 2026-12-08 (owner): use the existing seams.** `DecisionCommitService` + `DecisionActionCatalog` for `decision` closes; `IActionSeam` + `IEventsCapability` for Auto intents. See Owner Clarifications.
 - [x] **U-02 D-DK-17 extraction engine** (decided 2026-12-08: JPS structured outputs; U-11 calibration gate accepted; design §17) — Content Understanding vs JPS structured outputs - Blocks: FR-32 implementation and the Content Understanding resource request (decided by the Phase 0 probe).
-- [ ] **U-03 D-DK-19 build host** — BFF chunked jobs vs Durable Task worker vs Container Apps Job - Blocks: FR-24 / FR-25 host (decided by the Phase 0 volume test; a separate host needs owner approval).
+- [x] **U-03 D-DK-19 build host** — decided by the owner on 2026-12-23: a separate Container Apps Job, outside the BFF, for FR-24 and FR-25 (`notes/volume-sizing.md` §3).
 - [ ] **U-04 Write identity for interactive writes** (design §8.5, M5/M9) - Blocks: the interference design and throttling budget split.
 - [ ] **U-05 D-DK-12 field-write trust order** - Blocks: FR-17 allow-list details (after the Phase 0 field inventory).
 - [x] **U-06 Ontology owner agreements** — **APPROVED by the owner 2026-12-09 with the reviewers' conditions as recorded in `notes/policy-store-fit.md` §10.1–§10.3.** (Official scope, record-time columns, domain-conditional required columns, D-27 / D-63) - Blocks: FR-13, FR-14, FR-15 schema tasks. Request: `notes/policy-store-fit.md` §9/§11 (task 009). Technical review by ontology-r1 2026-12-08 (§10.1): agrees on 9 of 11; narrows Q4 to DocketingSettings only in R1; rejects field-securing `sprk_domain` (fail-open on a null read). Still needs the owner decision, plus ebilling-r1 (sprk_ruleset scope/columns, ProcedureResolver L-1, storedfile) and uac-r2 (sprk_rulesimulation I-6) reviews.

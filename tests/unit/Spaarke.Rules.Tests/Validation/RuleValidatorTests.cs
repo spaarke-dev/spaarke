@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Reflection;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Tests.Canonical;
@@ -35,6 +36,23 @@ public class RuleValidatorTests
                 found.Any(d => d.Pointer == testCase.Pointer),
                 "expected " + testCase.Code + " at " + testCase.Pointer + " but got at: " + string.Join(", ", found.Select(d => d.Pointer)));
         }
+    }
+
+    [Fact(DisplayName = "405ad: each code a trigger list may not name is refused once, by name, with the codes the list may name")]
+    public void ARefusedCodeOfAList_IsNamed()
+    {
+        var one = ValidatorCases.ById["RV029 fires: a next-fee rule whose list also names the Action of an abandoned fee"].Run().Of(DiagnosticCodes.TriggerListNotAllowed).ToList();
+        var two = ValidatorCases.ById["RV029 fires: a CycleSchedule whose due Task type records no paid or filed Action"].Run().Of(DiagnosticCodes.TriggerListNotAllowed).ToList();
+        var noMember = ValidatorCases.ById["RV029 fires: a list where the due Task type has no notPayableAction"].Run().Of(DiagnosticCodes.TriggerListNotAllowed).ToList();
+
+        var refused = Assert.Single(one);
+        foreach (var part in new[] { "'US.PAT.FEE.DECLINED'", "'PAT.MAINT.FEE'", "US.PAT.FEE.PAID", "US.PAT.FEE.NOT_PAYABLE" })
+        {
+            Assert.Contains(part, refused.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(["/match/trigger/0", "/match/trigger/1"], two.Select(d => d.Pointer));
+        Assert.Contains("notPayableAction", Assert.Single(noMember).Message, StringComparison.Ordinal);
     }
 
     [Theory(DisplayName = "Must not fire: the neighbouring valid case does not report the code")]
@@ -90,7 +108,51 @@ public class RuleValidatorTests
     {
         var report = RuleValidator.Validate(RuleTestContent.ReadExample(file));
 
-        Assert.True(report.IsValid, ValidatorTestSupport.Describe(report));
+        Assert.True(report.Errors.All(d => IsRefusedFlag(file, d)), ValidatorTestSupport.Describe(report));
+    }
+
+    /// <summary>
+    /// The Helios example shows every cycle parameter, so it sets the service-start flag: schema-valid, and refused with RV069 (task 405i). That
+    /// is the only error a valid example may have, and only this one.
+    /// </summary>
+    private static bool IsRefusedFlag(string file, RuleDiagnostic finding) =>
+        file == "rule.valid.cycle-schedule-helios.json" && finding.Code == DiagnosticCodes.CycleServiceStartRefused;
+
+    [Fact(DisplayName = "405i: RV069 is an error at both stages, names the rule and the flag, and is the only finding the flag adds; the typed flag set to false is not refused")]
+    public void ServiceStartFlagIsRefused()
+    {
+        var rule = ValidatorTestSupport.Example("rule.valid.cycle-schedule.json");
+        var refs = ReferenceFixtures.For(rule, []);
+        foreach (var stage in new[] { RuleValidationStage.Load, RuleValidationStage.Publish })
+        {
+            Assert.Empty(ValidatorTestSupport.Validate(rule, refs.Context(stage)).Diagnostics);
+
+            var flagged = rule.DeepClone().AsObject();
+            flagged["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+            var finding = Assert.Single(ValidatorTestSupport.Validate(flagged, refs.Context(stage)).Diagnostics);
+            Assert.Equal("RV069", finding.Code);
+            Assert.Equal(ContentSeverity.Error, finding.Severity);
+            Assert.Equal("/cycle/paidOtherChannelBeforeServiceStart", finding.Pointer);
+            Assert.Equal(rule["ruleKey"]!.GetValue<string>(), finding.RuleKey);
+        }
+
+        var cycle = RuleJson.Parse(rule.ToJsonString()).Cycle!;
+        Assert.False(cycle.PaidOtherChannelBeforeServiceStart);
+        Assert.Null(RuleValidator.ServiceStartRefusal(cycle));
+        Assert.Null(RuleValidator.ServiceStartRefusal(null));
+        Assert.NotNull(RuleValidator.ServiceStartRefusal(cycle with { PaidOtherChannelBeforeServiceStart = true }));
+    }
+
+    [Fact(DisplayName = "405al: every date field a derivation may write is refused as the bound of a cycle, whatever the list of such fields holds")]
+    public void ACycleBoundOnTheAllowListIsRefused()
+    {
+        var rule = ValidatorTestSupport.Example("rule.valid.cycle-schedule.json");
+        rule["cycle"]!["until"] = JsonEdit.Parse("""{ "kind": "assetDate", "fact": "asset.dates.publication", "period": "P20Y" }""");
+        rule["cycle"]!["firstTermOnOrAfter"] = "asset.dates.publication";
+
+        Assert.Empty(ValidatorTestSupport.Validate(rule, new RuleValidationContext { UpdatableFields = ["asset.dates.expiry"] }).Diagnostics);
+        var refused = ValidatorTestSupport.Validate(rule, new RuleValidationContext { UpdatableFields = ["asset.dates.publication"] });
+        Assert.Equal([("RV081", "/cycle/firstTermOnOrAfter"), ("RV081", "/cycle/until/fact")], refused.Errors.Select(e => (e.Code, e.Pointer)));
     }
 
     [Theory(DisplayName = "A valid 001 example gives no findings at all against reference data built to fit it, at the publish stage")]
@@ -104,7 +166,7 @@ public class RuleValidatorTests
 
         // A migrated or helios draft with no sources would warn; every 001 example cites its authority.
         // The Helios draft example cites no authority yet, which publish refuses: that finding is right, and the only one allowed.
-        Assert.True(report.Diagnostics.All(d => d.Code == DiagnosticCodes.SourcesMissing), ValidatorTestSupport.Describe(report));
+        Assert.True(report.Diagnostics.All(d => d.Code == DiagnosticCodes.SourcesMissing || IsRefusedFlag(file, d)), ValidatorTestSupport.Describe(report));
     }
 
     /// <summary>The code each invalid 001 rule example must produce. A new invalid example has to be added here.</summary>
@@ -112,6 +174,7 @@ public class RuleValidatorTests
     {
         ["rule.invalid.reserved-plus-business-days.json"] = DiagnosticCodes.ReservedOperator,
         ["rule.invalid.unknown-property.json"] = DiagnosticCodes.SchemaViolation,
+        ["rule.invalid.unknown-stage.json"] = DiagnosticCodes.SchemaViolation,
         ["rule.invalid.inferred-group-auto-close.json"] = DiagnosticCodes.ClosureGroupInvalid,
         ["rule.invalid.two-offsets.json"] = DiagnosticCodes.StepRepeated,
         ["rule.invalid.label-in-test-value.json"] = DiagnosticCodes.PatternViolation,
@@ -123,6 +186,8 @@ public class RuleValidatorTests
         ["rule.invalid.cycle-without-until.json"] = DiagnosticCodes.SchemaViolation,
         ["rule.invalid.priority-without-priority.json"] = DiagnosticCodes.PriorityMismatch,
         ["rule.invalid.field-derivation-wrong-outcome.json"] = DiagnosticCodes.OutcomeTypeNotAllowed,
+        ["rule.invalid.assignee-law-firm-role.json"] = DiagnosticCodes.SchemaViolation,
+        ["rule.invalid.assignees-empty.json"] = DiagnosticCodes.LimitViolation,
     };
 
     public static IEnumerable<object[]> InvalidExamples() => RuleTestContent.RuleExamples("invalid").Select(f => new object[] { f });
@@ -163,6 +228,42 @@ public class RuleValidatorTests
         Assert.Equal("/members/2/taskType", finding.Pointer);
         Assert.Equal("US-PAT-OA-NONFINAL", finding.RuleKey);
         Assert.Equal("PAT.NOT.IN.CATALOG", finding.Value);
+    }
+
+    [Fact(DisplayName = "Task 421: a member or watch assignee map is valid by role code; an empty map is RV004 at its pointer")]
+    public void AssigneeMapsAreChecked()
+    {
+        var member = ValidatorTestSupport.Example("rule.valid.deadline-family.json");
+        JsonEdit.Set(member, "/members/1/assignees", JsonNode.Parse("{\"assignedTo\":\"assignedParalegal2\"}"));
+        Assert.True(RuleValidator.Validate(member.ToJsonString()).IsValid);
+
+        JsonEdit.Set(member, "/members/1/assignees", new JsonObject());
+        var finding = Assert.Single(RuleValidator.Validate(member.ToJsonString()).Diagnostics);
+        Assert.Equal(DiagnosticCodes.LimitViolation, finding.Code);
+        Assert.Equal("/members/1/assignees", finding.Pointer);
+
+        var watch = ValidatorTestSupport.Example("rule.valid.watch.json");
+        JsonEdit.Set(watch, "/watch/assignees", new JsonObject());
+        var watchFinding = Assert.Single(RuleValidator.Validate(watch.ToJsonString()).Diagnostics);
+        Assert.Equal(DiagnosticCodes.LimitViolation, watchFinding.Code);
+        Assert.Equal("/watch/assignees", watchFinding.Pointer);
+    }
+
+    [Theory(DisplayName = "Task 421 negative: an assignee role outside the closed set does not load (RV001): a law firm, a column name, a contact id, a fourth slot")]
+    [InlineData("{\"assignedTo\":\"assignedLawFirm2\"}")]
+    [InlineData("{\"assignedTo\":\"sprk_assignedattorney1\"}")]
+    [InlineData("{\"assignedTo2\":\"0b0c2f53-8d2e-4f8b-9a43-3e0d6b0f6c11\"}")]
+    [InlineData("{\"assignedTo3\":\"assignedAttorney1\"}")]
+    [InlineData("{\"assignedTo\":\"AssignedAttorney1\"}")]
+    public void AssigneeRolesAreClosed(string map)
+    {
+        var member = ValidatorTestSupport.Example("rule.valid.deadline-family.json");
+        JsonEdit.Set(member, "/members/0/assignees", JsonNode.Parse(map));
+
+        var report = RuleValidator.Validate(member.ToJsonString());
+
+        Assert.False(report.IsValid);
+        Assert.True(report.Has(DiagnosticCodes.SchemaViolation), ValidatorTestSupport.Describe(report));
     }
 
     [Fact(DisplayName = "A reserved operator is rejected with its diagnostic, its pointer and the rule key")]

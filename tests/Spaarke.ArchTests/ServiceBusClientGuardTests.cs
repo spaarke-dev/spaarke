@@ -77,6 +77,14 @@ public class ServiceBusClientGuardTests
         // L2 control plane — separate deployable, cannot reference the BFF (see remarks).
         // Managed identity only; no connection-string path exists in this project.
         "src/server/services/Sprk.Provisioning.ControlPlane.Core/Modules/ServiceBusModule.cs",
+
+        // Onboarding job (spaarke-data-onboarding-r1 task 063, ADR-052 Path C: its own Container Apps Job, never a reference to the BFF): the
+        // composition root where the job builds its ONE client for the batch signal queue. Managed identity only (the job's TokenCredential,
+        // pinned by AZURE_CLIENT_ID); no connection-string path exists in the project, and the client is built lazily on first send.
+        "src/server/services/Sprk.Onboarding.Job/Signals/SignalServiceCollectionExtensions.cs",
+        // Rules job (spaarke-rules-engine-r1 414b) — separate deployable, cannot reference the BFF (ADR-052).
+        // Managed identity only, pinned to the job's own client id; no connection-string path exists in this project.
+        "src/server/services/Sprk.Rules.Job/Program.cs",
     };
 
     /// <summary>
@@ -133,7 +141,7 @@ public class ServiceBusClientGuardTests
             "place. Each extra construction site is an independent copy of that decision — the " +
             "shape that made BFF-API-ClientSecret unfixable (ADR-028 A4). Route the call through " +
             "your deployable's canonical construction site: the BFF has ServiceBusClientFactory" +
-            ".Create / .CreateForNamespace; the L2 control plane has ServiceBusModule. Adding a " +
+            ".Create / .CreateForNamespace; the L2 control plane has ServiceBusModule; the rules job has its Program. Adding a " +
             "path to CanonicalConstructionSites is for a NEW deployable, not for silencing a " +
             "second site inside an existing one. Found: " +
             string.Join(" | ", offenders));

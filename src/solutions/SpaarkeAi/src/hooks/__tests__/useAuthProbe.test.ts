@@ -36,7 +36,7 @@ describe("useAuthProbe", () => {
 
     const { result } = renderHook(() => useAuthProbe());
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
     expect(getAccessToken).toHaveBeenCalledTimes(1);
   });
 
@@ -53,7 +53,7 @@ describe("useAuthProbe", () => {
 
     const { result } = renderHook(() => useAuthProbe());
 
-    expect(result.current).toBe(false);
+    expect(result.current.isAuthenticated).toBe(false);
 
     // Attempt 1 already fired (empty) synchronously post-mount; advance past its backoff delay
     // to trigger attempt 2 (also empty), then past ITS delay to trigger attempt 3 (succeeds).
@@ -64,7 +64,7 @@ describe("useAuthProbe", () => {
       await jest.advanceTimersByTimeAsync(AUTH_PROBE_RETRY_DELAYS_MS[1]);
     });
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
     expect(getAccessToken).toHaveBeenCalledTimes(3);
   });
 
@@ -82,11 +82,94 @@ describe("useAuthProbe", () => {
       });
     }
 
-    expect(result.current).toBe(false);
+    expect(result.current.isAuthenticated).toBe(false);
+    // #4110: the caller is told the probe has given up, so it can offer a sign-in click.
+    expect(result.current.exhausted).toBe(true);
     // 1 initial attempt + one retry per configured delay.
     expect(getAccessToken).toHaveBeenCalledTimes(AUTH_PROBE_RETRY_DELAYS_MS.length + 1);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("exhausted all retries"));
 
+    warnSpy.mockRestore();
+  });
+
+  it("is not exhausted while retries remain, and never exhausted when a token arrives (#4110)", async () => {
+    const getAccessToken = jest.fn().mockResolvedValueOnce("").mockResolvedValueOnce("tok-late");
+    mockedGetAuthProvider.mockReturnValue({ getAccessToken });
+
+    const { result } = renderHook(() => useAuthProbe());
+
+    // Attempt 1 failed; a retry is pending, so the user is not asked to sign in yet.
+    expect(result.current.exhausted).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(AUTH_PROBE_RETRY_DELAYS_MS[0]);
+    });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    expect(result.current.exhausted).toBe(false);
+  });
+
+  it("a provider that fails to initialise still ends in exhausted (the prompt shows, not a spinner)", async () => {
+    mockedGetAuthProvider.mockImplementation(() => {
+      throw new Error("Auth not initialized");
+    });
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const { result } = renderHook(() => useAuthProbe());
+
+    for (const delay of AUTH_PROBE_RETRY_DELAYS_MS) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(delay);
+      });
+    }
+
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(result.current.exhausted).toBe(true);
+    warnSpy.mockRestore();
+  });
+
+  it("retry() re-probes in place after a sign-in cached a token: one attempt, isAuthenticated flips, exhausted clears", async () => {
+    let token = "";
+    const getAccessToken = jest.fn(async () => token);
+    mockedGetAuthProvider.mockReturnValue({ getAccessToken });
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { result } = renderHook(() => useAuthProbe());
+    for (const delay of AUTH_PROBE_RETRY_DELAYS_MS) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(delay);
+      });
+    }
+    expect(result.current.exhausted).toBe(true);
+    const callsAfterProbe = getAccessToken.mock.calls.length;
+
+    token = "tok-from-popup";
+    act(() => result.current.retry());
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    expect(result.current.exhausted).toBe(false);
+    expect(getAccessToken).toHaveBeenCalledTimes(callsAfterProbe + 1); // a single attempt, no backoff
+    warnSpy.mockRestore();
+  });
+
+  it("retry() that still finds no token ends exhausted again, without waiting out the backoff", async () => {
+    const getAccessToken = jest.fn(async () => "");
+    mockedGetAuthProvider.mockReturnValue({ getAccessToken });
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { result } = renderHook(() => useAuthProbe());
+    for (const delay of AUTH_PROBE_RETRY_DELAYS_MS) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(delay);
+      });
+    }
+
+    act(() => result.current.retry());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0); // no backoff timers: only microtasks
+    });
+
+    expect(result.current.exhausted).toBe(true);
+    expect(result.current.isAuthenticated).toBe(false);
     warnSpy.mockRestore();
   });
 

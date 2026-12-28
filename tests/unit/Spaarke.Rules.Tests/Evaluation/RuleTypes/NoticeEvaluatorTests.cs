@@ -30,13 +30,13 @@ public sealed class NoticeEvaluatorTests
         var notify = Assert.IsType<NotifyIntent>(plan.Intents[0]);
         Assert.Equal("PAT-GRANT-INTERNAL", notify.Template);
         Assert.Equal("PAT-GRANT-INTERNAL", notify.MemberKey);
-        Assert.Equal("RESPONSIBLE_ATTORNEY", notify.RecipientRole);
+        Assert.Equal("assignedAttorney1", notify.RecipientRole);
         Assert.Equal(RuleNotifyChannel.InApp, notify.Channel);
         Assert.Equal(ContentGate.Auto, notify.Gate);
 
         var email = Assert.IsType<EmailDraftIntent>(plan.Intents[1]);
         Assert.Equal("PAT-GRANT-CLIENT", email.Template);
-        Assert.Equal("CLIENT_CONTACT", email.RecipientRole);
+        Assert.Equal("assignedToExternal", email.RecipientRole);
         Assert.True(email.External);
         Assert.Equal(ContentGate.Draft, email.Gate);
         Assert.Equal(GrantedOn, email.Trace.EffectiveDate);

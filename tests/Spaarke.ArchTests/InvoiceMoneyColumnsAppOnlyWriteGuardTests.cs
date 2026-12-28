@@ -87,13 +87,13 @@ public sealed class InvoiceMoneyColumnsAppOnlyWriteGuardTests
         typeof(Sprk.Bff.Api.Infrastructure.DI.ExternalAccessModule), // ReadableColumns of sprk_invoice
         typeof(InheritedAccessPermission), // AccessColumns of sprk_invoice (app-only generic writers refuse the six amounts)
         typeof(Sprk.Bff.Api.Services.RecordCreation.RecordTableRules), // MappingProtectedColumns of sprk_invoice (field-mapping rules skip the six amounts)
-        typeof(Sprk.Bff.Api.Services.Dataverse.FieldMapping.AccessModelSourceColumns), // Exact: a mapping never reads the invoice's firm past the caller's view; reads and writes no row
+        typeof(Spaarke.Dataverse.FieldMapping.AccessModelSourceColumns), // Exact: a mapping never reads the invoice's firm past the caller's view; reads and writes no row
     ];
 
     private static IEnumerable<Type> Reviewed => Writers.Concat(Readers).Concat(Registrations);
 
-    /// <summary>The assemblies whose types may reach Dataverse: the BFF and its data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceTotalsService).Assembly, typeof(IGenericEntityService).Assembly];
+    /// <summary>The assemblies whose types may reach Dataverse: the BFF, the onboarding job and their data layer.</summary>
+    private static readonly Assembly[] Scanned = [typeof(InvoiceTotalsService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "166 K4 C1: only the reviewed types name the seven field-secured invoice columns (a new writer must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumns()

@@ -301,6 +301,12 @@ export const FoundStep: React.FC = () => {
         </div>
       ) : null}
 
+      {plan.refusedEditsNote && !refusedEdits && !closed ? (
+        <Caption1 className={styles.meta} data-testid="by-hand-not-listed">
+          {plan.refusedEditsNote}
+        </Caption1>
+      ) : null}
+
       {item.sentence ? (
         <blockquote className={styles.sentence} data-testid="rule-sentence">
           <Body1>{item.sentence}</Body1>

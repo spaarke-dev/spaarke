@@ -78,6 +78,10 @@ public class DocumentEmailIdentityFilterTests
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken ct) =>
             {
+                // Task 157a: the email's communication lookup (also TopCount 1) finds none.
+                if (q.EntityName == "sprk_communication")
+                    return Task.FromResult(new EntityCollection());
+
                 if (q.TopCount == 1)
                 {
                     _archiveQueries.Add(q);

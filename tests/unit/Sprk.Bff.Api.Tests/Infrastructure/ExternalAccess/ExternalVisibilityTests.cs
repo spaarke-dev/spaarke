@@ -128,6 +128,101 @@ public sealed class ExternalVisibilityTests
         result.ReachesEffectivelySecureRoot("sprk_todo", Guid.NewGuid()).Should().BeTrue("roots not known fail closed");
     }
 
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F1, K3): a root no external grant can name (the IP family) hides every
+    // row filed under it and itself, whatever its flags say (here: ordinary, neither Secure nor Restricted), and counts as
+    // effectively secure, so the External-team share never takes such a row.
+    [Fact]
+    public async Task ATodoFiledUnderAMatterAndAnOrdinaryIpFamily_IsHidden_AndReachesAnEffectivelySecureRoot()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var todo = _world.Add("sprk_todo", ("sprk_regardingmatter", matter), ("sprk_regardingipfamily", family));
+
+        var result = await Decide(("sprk_todo", todo));
+
+        var decision = result.For("sprk_todo", todo);
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NeverExternal);
+        decision.SourceId.Should().Be(family);
+        result.ReachesEffectivelySecureRoot("sprk_todo", todo).Should().BeTrue();
+        _world.RootFlagReads.Should().NotContain("sprk_ipfamily", "a non-grant root is hidden without reading its flags");
+    }
+
+    [Fact]
+    public async Task AnIpFamilyRowAsked_IsHidden_WhateverItsFlags()
+    {
+        var family = _world.Root("sprk_ipfamily");
+
+        var decision = await DecideOne("sprk_ipfamily", family);
+
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NeverExternal);
+    }
+
+    [Fact]
+    public async Task ATodoFiledUnderAMatterOnly_StaysVisible_BesideOneUnderAFamily()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var plain = _world.Add("sprk_todo", ("sprk_regardingmatter", matter));
+        var underFamily = _world.Add("sprk_todo", ("sprk_regardingmatter", matter), ("sprk_regardingipfamily", family));
+
+        var result = await Decide(("sprk_todo", plain), ("sprk_todo", underFamily));
+
+        result.For("sprk_todo", plain).Verdict.Should().Be(ExternalVisibilityVerdict.Visible);
+        result.ReachesEffectivelySecureRoot("sprk_todo", plain).Should().BeFalse();
+        result.For("sprk_todo", underFamily).Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+    }
+
+    // spaarke-ip-module-r1 task 030, uac-r2 C1: a DOCUMENT links to an IP family through sprk_relatedipfamily, or to a right
+    // through sprk_relatedipright (the document link vocabulary, DocumentLinkFields). Either hides it, beside a matter the
+    // external user is granted, and counts as effectively secure, so the External team never gets a share on it.
+    [Fact]
+    public async Task ADocumentFiledUnderAMatterAndAnIpFamily_IsHidden_AndReachesAnEffectivelySecureRoot()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var document = _world.Document(matter: matter, ipFamily: family);
+
+        var result = await Decide(("sprk_document", document));
+
+        var decision = result.For("sprk_document", document);
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NeverExternal);
+        decision.SourceId.Should().Be(family);
+        result.ReachesEffectivelySecureRoot("sprk_document", document).Should().BeTrue();
+        _world.RootFlagReads.Should().NotContain("sprk_ipfamily", "a non-grant root is hidden without reading its flags");
+    }
+
+    [Fact]
+    public async Task ADocumentFiledUnderAMatterAndAnIpRight_IsHidden_ThroughTheRightsFamily()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var right = _world.Add("sprk_ipright", ("sprk_familyid", family), ("sprk_regardingipfamily", family));
+        var document = _world.Document(matter: matter, ipRight: right);
+
+        var result = await Decide(("sprk_document", document));
+
+        result.For("sprk_document", document).Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        result.ReachesEffectivelySecureRoot("sprk_document", document).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ADocumentFiledUnderAMatterOnly_StaysVisible_BesideOneUnderAFamily()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var plain = _world.Document(matter: matter);
+        var underFamily = _world.Document(matter: matter, ipFamily: family);
+
+        var result = await Decide(("sprk_document", plain), ("sprk_document", underFamily));
+
+        result.For("sprk_document", plain).Verdict.Should().Be(ExternalVisibilityVerdict.Visible);
+        result.ReachesEffectivelySecureRoot("sprk_document", plain).Should().BeFalse();
+        result.For("sprk_document", underFamily).Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+    }
+
     [Fact]
     public async Task ARowUnderARootWhoseFlagsCannotBeRead_IsUndecided()
     {
@@ -483,6 +578,41 @@ public sealed class ExternalVisibilityTests
         var record = _world.Add("sprk_decisionrecord", corePair: (_world.RecordType("contact"), Guid.NewGuid().ToString()));
 
         (await DecideOne("sprk_decisionrecord", record)).Reason.Should().Be(ExternalVisibilityReason.CorePairUndecided);
+    }
+
+    // ── spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): an import batch is a non-secure core, never lineage ──
+
+    /// <summary>A batch approval Decision Record as its writer files it: sprk_regardingimportbatch set, no core. The column is no
+    /// SecureChildLineage lookup (the batch is <c>RecordOwnershipResolver.NonSecureCoreRoots</c>), so the walk reaches no root: the
+    /// record is Undecided and hidden, and the External-team share engine shares it with nobody.</summary>
+    [Fact]
+    public async Task ABatchOnlyDecisionRecord_ReachesNoRoot_AndIsNotVisible()
+    {
+        var record = _world.Add("sprk_decisionrecord");
+        _world.Entity("sprk_decisionrecord", record)["sprk_regardingimportbatch"] = new EntityReference("sprk_importbatch", Guid.NewGuid());
+
+        var result = await Decide(("sprk_decisionrecord", record));
+        var decision = result.For("sprk_decisionrecord", record);
+
+        decision.Verdict.Should().NotBe(ExternalVisibilityVerdict.Visible);
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Undecided);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NoRoot);
+        result.RootsOf("sprk_decisionrecord", record).Should().BeEmpty();
+    }
+
+    /// <summary>Must-not-fire control: a Decision Record that names a batch AND a secure matter still reaches the matter through its
+    /// other lookup (secure-if-any is untouched by the batch).</summary>
+    [Fact]
+    public async Task ADecisionRecordUnderABatchAndASecureMatter_ReachesTheSecureMatter()
+    {
+        var matter = _world.Root(secure: true);
+        var record = _world.Add("sprk_decisionrecord", ("sprk_regardingmatter", matter));
+        _world.Entity("sprk_decisionrecord", record)["sprk_regardingimportbatch"] = new EntityReference("sprk_importbatch", Guid.NewGuid());
+
+        var result = await Decide(("sprk_decisionrecord", record));
+
+        result.RootsOf("sprk_decisionrecord", record).Should().Equal(("sprk_matter", matter));
+        result.ReachesEffectivelySecureRoot("sprk_decisionrecord", record).Should().BeTrue();
     }
 
     // ── ebilling (a′) ───────────────────────────────────────────────────────────────────────────────────────────
@@ -891,7 +1021,16 @@ public sealed class ExternalVisibilityTests
     public void TheGuardsRefusedContentTables_AreUnchanged()
     {
         ExternalCallerCommunicationGuard.RefusedContentTables.Should().BeEquivalentTo(
-            "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity");
+            "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity",
+            // spaarke-ip-module-r1 task 030: the rows under an IP family are never external (the family itself is a secure
+            // root no grant names), so the assistant refuses them for an external caller too.
+            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+            // task 050: the right's class rows and design item rows.
+            "sprk_iptrademarkclass", "sprk_ipdesignitem",
+            // task 060: the right's renewal period rows.
+            "sprk_iprenewal",
+            // task 037b (b1): the family's wizard run rows.
+            "sprk_ipwizardrun");
     }
 
     [Fact]
@@ -1109,7 +1248,7 @@ public sealed class ExternalVisibilityTests
 
         public Guid Document(
             Guid? communication = null, Guid? parent = null, Guid? matter = null, int? permission = null, string? drive = null,
-            Guid? id = null)
+            Guid? id = null, Guid? ipFamily = null, Guid? ipRight = null)
         {
             var lookups = new List<(string, Guid)>();
             if (communication is { } c)
@@ -1118,6 +1257,11 @@ public sealed class ExternalVisibilityTests
                 lookups.Add(("sprk_parentdocument", p));
             if (matter is { } m)
                 lookups.Add(("sprk_matter", m));
+            // Task 030, uac-r2 C1: the document's IP links (SDK side: the lineage walk reads them).
+            if (ipFamily is { } f)
+                lookups.Add(("sprk_relatedipfamily", f));
+            if (ipRight is { } r)
+                lookups.Add(("sprk_relatedipright", r));
             var documentId = Add("sprk_document", id, lookups.ToArray());
             if (drive is not null)
                 Entity("sprk_document", documentId)["sprk_graphdriveid"] = drive;

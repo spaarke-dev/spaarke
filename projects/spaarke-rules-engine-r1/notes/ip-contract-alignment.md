@@ -164,3 +164,140 @@ A change set is split into access partitions: one for all non-secure items (Deci
 - **Ancestor chain in the engine (R4b-1, 2026-12-08):** `parentChain` (G-3) is in the contract but the engine reader does not expose it, so `US-PAT-BENEFIT-CLAIM-PARENT` counts 16 months only from the immediate parent and misses a grandparent (37 CFR 1.78(d)(3)). Engine-side fix queued: `IpFactDocument` derives the earliest ancestor filing date from `parentChain` (null chain under `parent: null` = NotApplicable; a chain present but missing a date = Unknown, fail safe); the rule takes the earliest. No contract change needed; IP to confirm `parentChain` order and that every ancestor carries `filingDate` when 061 serves it.
 - **R4b-1 done (2026-12-08; fix status in `review-wave-4b.md`):** the reader derives `asset.parentChain.earliestFilingDate` and the rule anchors on it. **Ask to IP:** please confirm that 061 serves `parentChain` from the immediate parent up to the root, and a `filingDate` on every ancestor (a chain with any ancestor lacking it reads as Unknown and the benefit-claim rule reports a missing fact).
 - **Generic codes shadowed by an office row (R4c-1, IP answer 2026-12-09):** IP task 022 refuses a generic `XX-` filing type at an office that has an active row of the same IP type, route, filing kind and subtype (`ip_filingtype_generic_shadowed`, names the code to use; no silent normalising). Refused at US today: XX-PAT-APP (US-PAT-UTIL), XX-PAT-NP (US-PAT-NS), XX-TM-APP (US-TM-APP), XX-DES-APP (US-DES-APP). Still valid at US: XX-DES-HD, XX-TM-TRANS, XX-TM-MD (IP confirmation; XX-TM-CONV is not). Data-driven, so a future office row shadows its generic row everywhere. Our US rules match the office codes only, which is right. Committed as IP d6a70624aa on `ip-r1/task-022` (400 `ip_filingtype_generic_shadowed` naming the code to use; 500 `ip_check_failed` when the replacement read fails; runs on create and on the typed key-field change); merges into work/spaarke-ip-module-r1 after IP task 030 - IP sends the merge commit.
+
+## 14. Family member contract change (ip-module-r1, owner 2026-12-11; IP commit aa1811e997)
+
+- New member rights get no copied inventor or ownership rows; a right inherits them at read time (IpPartyRules.EffectiveInventors / CurrentOwners) and holds its own rows only where it differs. UpdateRecordFamily touches only rights with their own rows.
+- **Engine fact side: no change needed.** The engine never reads party rows: facts come from the IP facts contract (IpRightFacts) through IIpFactSource, which the IP module implements. Party collections (parties.currentOwnership, inventors) are not engine facts (task 400 notes). The one party-derived scalar the mapper uses is asset.entitySize (IpFactMapper.cs:91, applies to patents); IP must compute it from the EFFECTIVE rows. No rule content names a party fact.
+- Task 406 (CreateFamilyMembers via the IP wizard) writes no party rows; unaffected.
+- **Links window: SETTLED 2026-12-11, option (a)** (ip-module-r1; IP work/spaarke-ip-module-r1 after 06fa7ccc3d: 061, 037 POMLs and notes/decisions.md). The 037b run row records per member whether its links are complete; IpRightFacts marks a member whose run has not completed its links as links-pending, and link- and priority-anchored facts answer unavailable; the IP job may raise the engine's trigger for its members when the run completes (it never evaluates rules). IP binds 061 to compute every party fact from the effective rows.
+- **Engine-side consequence (not built today):** a non-Found read or an unknown fact does NOT retry here: EvaluateActionJobHandler completes a null snapshot as FactsUnavailable, and unknown facts become plan diagnostics. So the engine must read a DOCUMENT-level links-pending marker and fail the delivery RETRYABLE (e.g. rules.facts.links_pending), never decide on it. Retries stop after five deliveries (about 15 minutes), so IP's completion trigger is required, not optional, for a slow run. Asked of ip-module-r1 2026-12-11. Owner of the engine change: task 406 (with the resolver wiring).
+- **Adopted by IP 2026-12-11** (commit after 48ee30bfa3): 061 carries top-level linksPending; 037b raises the engine trigger per member on run completion (required, idempotent per run key, none on Failed). Owed by task 406: the trigger's exact entry point and payload shape, sent to ip-module-r1.
+- **Member trigger shape (fixed ahead of 406 at ip-module-r1's request, 2026-12-11).** No new engine surface: 037b submits, per member, the existing rules.evaluate job (in process, through JobSubmissionService; a Service Bus message on the main queue, as CompletionActionEnqueuer.cs:239 does): `EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(ActionEventId: <the member's own entry Action>, RightId: <member right>, FamilyId: <family>, PassKey: "ipmember", AsOfDate: null), correlationId: <IP run key>)`. Ids only (ADR-015). Dedupe: the run id is deterministic, RunRecorder.RunIdFor(action, member, "ipmember"): a repeat finds the same run (complete: nothing done; in progress: continued); nothing is created twice. Never pass the parent's decision Action (it would re-run the family-creating rule on every member). **Open with IP:** which sprk_event Action each new member carries (the engine evaluates Actions, not rights); with none, the trigger has nothing to evaluate.
+- **Member creating Action (answered to ip-module-r1, 2026-12-11).** Each member carries its OWN creating Action, written by 037b after its links (or by 062's gateway for a single create), then rules.evaluate with it as ActionEventId. IP adds a creating-Action code column to sprk_ipfilingtype_ref and seeds it; the engine owns the codes (U-15). Rule given: a national or regional phase entry filing type (e.g. XX-PAT-NP, EP-PAT-EPCT) -> `ASSET.NATIONAL_PHASE_ENTRY.RECORDED`, base date = the entry date; every other new filing (Paris, direct national, continuation, divisional, design, trademark application) -> `ASSET.FILING.RECORDED`, base date = the filing date; `ASSET.REGISTRATION.RECORDED` is a later milestone, never a creating Action. All three are in content/docketing/catalog/GENERIC.json (milestones; scope today US/WO; an office with no rules evaluates to nothing). The recorder needs only: an sprk_event Action regarding the member right, sprk_eventtypecode set, sprk_basedate set (missing -> rules.action.incomplete, NOT retried), and filed so the ownership resolver finds its owner (else rules.run.owner_refused, retried).
+
+## 15. Blocker state from ip-module-r1 (2026-12-11)
+
+- **OQ-1** settled: ownership split §4 (in-process seam, raises through the outbox, at least once with the idempotency key). **OQ-3** settled (agreed by the engine 2026-12-11): `dates.expiry` and `dates.nextRenewal` are engine-writable through a W2-like operation; the gate is Auto when the office has confirmed the renewal, Confirm otherwise. G-5 and R-19 stay open.
+- Contract `notes/ip-fact-contract-v1.md` 1.4.0 (cd4db7928c); W5 `RecordIpRenewalDecision` in §3.6.
+- Build against `work/spaarke-ip-module-r1` (c07fe5a2e5 or later) with fakes, and merge after IP: **505** now (IP 033 merged on that branch, `IpRightNumberMatcher.Match`; PR #3907 merged); **405** (§3.1–3.4); **410** (§3.6); **406** (template and run id against the 036 preview, commit faked until IP sends 037b's signature); **603** (no overlap left, per ownership split §1; 036 preview, commit faked).
+- IP order: 051 → 037a → 037b → 061 → 062 → 063 → 064; 043 after 037.
+
+## 16. IP 037b commit seam, draft (2026-12-11)
+
+- Signature (draft until 037b slice b2): `internal Task<IpFamilyWizardCommitResult> CommitAsync(IpFamilyWizardRequest request, IpWizardCommitCaller caller, string traceId, CancellationToken ct)`. The result carries runId, familyId, `jobState` (completing / completed / failed) and members[] (index, runKey, status created / already-created / refused / planned, rightId?, errorCode?). It is an in-process seam; member rights are created synchronously, while links, creating Actions and the Decision Record follow in the job (`linksPending` until then).
+- The Decision Record requires a person (uac-r2). **No system-decider variant is needed**: the schema forces `CreateFamilyMembers` and `CreateRecord` to Confirm, so the confirming person (603 Decide lane, or the 409 confirm route) is the caller and decider. The job never calls `CommitAsync`.
+- 406 mapping: created / already-created set the member claim; refused maps the errorCode to a held or refused intent (IP sends the stable code list at b2); planned stays pending until jobState is completed. A member's own rules run from IP's b3 `rules.evaluate` trigger (pass key `ipmember`). The engine's deterministic run id is passed as runId, so a re-confirm gives already-created.
+- 037b slices: b1 run table, b2 synchronous commit, b3 job and trigger, b4 creating Action.
+
+- **Run-binding (uac-r2 approved, 2026-12-11).** IP's run row binds to (family, engine run id), not to the person. A second confirmer B is checked fresh as B, can only COMPLETE the run (the stored inputs are replayed), and sees only the members B can read. The Decision Record keeps A as the decider and B as the person who completed it.
+- **uac-r2 condition 1, owed by 406:** a public in-process seam `IEngineRunConfirmation.VerifyAsync(runId, familyId, ct)` returns Known(runId, actionEventId, rightId, familyId, intentId) or a bare NotKnown. It is Known only for a `sprk_processingjob` row with id = runId, job type 9 and integrity Intact (app-created and app-modified), whose stored plan holds a Confirm-gated CreateFamilyMembers or CreateRecord intent and whose right or family lies in familyId. It reads as the APP, and the caller's authority is checked on IP's side. Built on `RunRecorder.ReadAsync`; an optional intentId parameter is offered if uac-r2 wants binding to the exact intent. IP builds 037b against a fake of this interface and wires our implementation when 406 lands.
+
+- **uac-r2 conditions on `IEngineRunConfirmation` (2026-12-11, binding on 406):**
+  1. The signature is `VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)`. It is Known only when intentId is exactly the plan's Confirm-gated CreateFamilyMembers or CreateRecord intent AND that intent is still open (not decided, not withdrawn).
+  2. Family membership is read on the server from the right's own family stamp (`sprk_regardingipfamily` / `sprk_familyid` on `sprk_ipright`), never from the plan's text.
+  3. A row whose created-by OR modified-by is not the app user is NotKnown.
+  4. Must-fire tests, each NotKnown with nothing written: another intent's id on the same run; a decided intent; a tampered row; a right from another family. Add a must-not-fire test (an open intent in this family is Known).
+  IP calls it only after the caller's fresh Write-on-family check, and an IP ArchTest pins its callers to 037b's commit and completion paths.
+
+## 17. Action to right link: `sprk_event.sprk_regardingipright` (2026-12-11)
+
+- This is the typed regarding lookup for an IP right (IP task 015 schema, live on DEV; it reaches master with the IP branch's PR, after 037b at the earliest). It is set on every Action whose subject is a right; a family-subject Action has only `sprk_regardingipfamily`, which is server-owned and copied from the right's family by `CoreAncestorResolver`. IP's 037b creating Action always sets it.
+- **Owed by the engine:** `EngineEventCreator` sets `sprk_regardingipright` in its fixed body for Actions about a right, once the column is on master.
+- **Not fixed after create today** (no `RecordTableRules` rule). uac-r2 was asked to make it fixed after create; until then the engine compares at call time.
+- **408 F1, option 1 (follow-up after the IP merge):** interactive commit reads the Action's `sprk_regardingipright` as the app, and a mismatch or an empty value gives the uniform 404. `EvaluateActionJobHandler` applies the same check to its payload right. Until then commit is refused (`rules.interactive.commit_unavailable`).
+
+- **uac-r2 ruling (2026-12-11): rules-engine builds the lock and uac-r2 gates the diff.** Task **408b**:
+  1. Lock `sprk_regardingipright` and `sprk_regardingipfamily` after create, ONLY on rows whose STORED `sprk_source` is 1 (System) or 5 (Engine) AND whose type is an engine Action type. Ordinary user events keep the round 84/87 re-filing. Use a row-conditional table rule, or a narrow pre-write check in the shared update gate; the condition is read from the stored row, never from the request.
+  2. Confirm `sprk_regardingipfamily` is writer-only on sprk_event, and make it so if it is not.
+  3. The lock must hold on every update path in the 051 list: `OwnedChildWrite`, `ChildRecordEndpoints`, `DataverseUpdateHandler`, `UpdateRecordActionCore`, `DataverseUpdateRecordHandler`, `WorkProductRecordPersister`, `FieldMappingEndpoints`, through the shared rule set they consult. A must-fire test per path family, and a must-not-fire test that a user event about a right can still be re-filed.
+  4. Then 408 commit derives the right from the Action's stored `sprk_regardingipright`, read as the app after the caller's check; the body right is dropped or must match. Both diffs go to uac-r2, the lock first. `EngineEventCreator` sets the lookup on engine Actions about a right.
+
+- **uac-r2 rulings on the 408b lock (2026-12-11, binding):**
+  1. The lock is keyed on the STORED `sprk_source` ∈ {1, 5} alone, with no type test. On those rows `sprk_regardingipright`, `sprk_regardingipfamily`, `sprk_eventtypecode` and `sprk_eventtype_ref` are frozen after create. A read fault or a missing row refuses.
+  2. `sprk_regardingipfamily` stays a filing lookup (not writer-only).
+  3. The lock is a sibling guard to `PrivateMessageWriteGuard.RefuseUpdateAsync`, asked at the same places including `RecordCreationService.Repair`, with a must-ask census ArchTest.
+  4. `WorkProductRecordPersister` refuses the four columns on every sprk_event update by shape, provided a recorded grep shows no producer sets them.
+  The lock gets two review passes, then the 408 commit-from-stored-right half follows.
+
+- **uac-r2 pass 1 on the 408b lock (89354d0985): FIX** (queued for the next free slot; resume the 408b agent in `...-rre-408b`):
+  - **F1-a:** a missing row gives a non-retryable `record_update.regarding_locked.not_found`, which each writer renders as its usual not-found. Today it gives a retryable 503 (`EngineEventRegardingLock.cs:140`, `:156`).
+  - **F1-b:** the chat tool (`DataverseUpdateRecordHandler.cs:858`) gets its own branch for codes starting `regarding_locked`, worded "The update was NOT written: {reason} ({code})". The private-message codes can share it.
+  - **F3:** add a route test for `EventEndpoints.RefileEventAsync`: origin 0 with an IP-right bind is written; origin 5 gets 409. Correct the note, which wrongly said the filing-shape check refuses those columns. Add `.ProducesProblem(503)`.
+- **Ruling (binding on part B):** part B anchors ONLY on rows where `EngineEventColumns.IsEngineStamped` holds (origin 5 plus the writer-only stamps), never on origin 1. An origin-1 Action gets 503/422 from commit or close. Part B derives the family from `sprk_regardingipright` and never trusts the family stamp.
+- **Issue filed:** a person can create an origin-1 event.
+- **Accepted known limits (K5, K6, K7):** K5 is the column-name signal. K6 is checked at the IP merge: the restamper rewrites the family on locked rows, and Repair's lock question must cover only the mapped columns. K7 is checked at the IP merge: the IP lookups' navigation names must lower-case to their logical names.
+- **2026-12-11, ip-module-r1 (required by uac-r2):** `IEngineRunConfirmation.Known` gains one field, the wizard action code the intent proposes. It is derived from the STORED intent's kind (`CreateFamilyMembers` / `CreateRecord`) through a closed map to IP's wizard action codes, never from the request. IP compares it ordinally to the commit's action and refuses a mismatch. `VerifyAsync(runId, familyId, intentId, ct)` is unchanged. IP will send the field name and the action-code set when their commit lands. Task 406 must include the map plus a must-fire test (the intent kind decides the code; an unmapped kind gives NotKnown).
+
+- **2026-12-11, IP's field landed** (`8e00ded317` on `ip-r1/task-037`, not on master).
+  - The field is `EngineRunConfirmationResult.Known.WizardAction` (string, the last positional parameter). The closed code set is `paris-filing`, `pct-national-phase` (national and regional), `ep-validation`, `unitary-effect`, `divisional`, `continuation`. A mismatch, an empty value or an unmapped value is refused.
+  - **Decision for 406.** The code is NOT derived from the intent kind alone. The `CreateFamilyMembers`/`CreateRecord` outcome in `rule.schema.json` gains a required `wizardAction` property, an enum of exactly that set. It is stored in the plan intent, and `VerifyAsync` reads it back from the STORED intent.
+  - So content can never propose an action outside the set (the schema rejects it), and an intent stored without one answers NotKnown.
+  - No rule in `content/docketing` emits these outcomes yet (only the schema and one golden fact file mention them), so no content needs migrating.
+  - The enum must stay in step with `IpWizardActionMap.cs`: 406 adds a check that the two sets are equal once the IP code is on master.
+- **2026-12-11, uac-r2's conditions for 406, before any `IEngineRunConfirmation` is registered (via ip-module-r1). Our preferences, sent to IP; uac-r2 decides:**
+  1. **Run id per intent: option (a).** `Known` returns a derived wizard run id: a deterministic name-based GUID (v5 style, under a fixed rules-engine namespace) of (engine run id, intent id). The derivation lives in one place on the engine side, and IP binds only to what we return. Two Confirm intents in one run never share an id.
+  2. **Proposal binding: a variant.** `Known` carries the stored proposal itself, read back from the STORED intent: the members (office, filing type, member key), the basis and `WizardAction`.
+     - IP hashes it with its own `IpWizardRunInputs` canonical function, and refuses a commit whose hash differs.
+     - Why: one definition stays on the IP side, and the engine takes no compile-time dependency on the IP module. The engine stays domain-neutral, and the IP lineage isn't needed to build 406's engine half.
+     - If IP prefers, the commit can instead use the returned members directly. Either way the client never supplies them.- **2026-12-11: uac-r2 approved the stricter form for 406 (via ip-module-r1).** Binding for 406:
+  1. `Known` returns the derived wizard run id: v5 of (engine run id, intent id) under a fixed namespace. Tests: two intents in one run give two ids, and the derived id is never the engine run id.
+  2. `Known` carries the proposal read app-only from the STORED intent: the members (office, filing type, member key), the basis right and `WizardAction`.
+  3. R1 intents carry no approvers; the client sends them, and IP's gate checks each one.
+  - IP's engine-path request carries only runId, familyId and intentId. Members sent by a client get a 400.
+- **Where the intent lives, and why no person can plant one (uac-r2's file:line ask).** Intents are not rows of their own. They are part of the OutcomePlan stored in the rules run row, `sprk_processingjob.sprk_result` (job type 9, `RulesRunState`; read back by `EvaluateActionJobHandler.StoredPlanOf`, `EvaluateActionJobHandler.cs:543-544`, which also checks the stored `PlanHash`).
+  - **BFF paths:** `RecordTableRules.cs:568-573` registers `sprk_processingjob` `CreatedOnlyByItsWriter`, so every generic create, update and delete is refused for every identity.
+  - **Direct Dataverse:** SpaarkeMaster roles grant only `prvReadsprk_ProcessingJob` (Basic User and Core User Deep, Office Add-In User Basic); no shipped role has Create, Write or Append on the table.
+  - **Identity check:** `RunRecorder.IntegrityOf` (`RunRecorder.cs:429`) requires the row to have been created AND last modified by the BFF app user.
+  - **406 must:** read the plan only through a run row that passes `IntegrityOf` and the plan-hash check, and answer NotKnown otherwise. Must-fire tests: a run row created or modified by a person is never Known; a plan whose hash doesn't match is never Known.  - **2026-12-11: uac-r2 says condition 2 is MET; no separate registration.** 406 answers Known only for a run row that passes `IntegrityOf` and the stored `PlanHash`. Two must-fire tests are required: a person-created or person-modified row, and a hash mismatch. Accepted known limit: a Dataverse System Administrator or Customizer could write or impersonate; the defence is the integrity check plus admin trust, as for every engine-written row.
+
+## 18. IP member refusal codes (ip-module-r1, 2026-12-12)
+
+ip-module-r1 commit `4a44456647` on `ip-r1/task-037` (local; uac-r2 review next). The closed list of `members[].errorCode` values: 29 stable codes. Any other internal code becomes `ip_check_failed`. Source: `Spaarke.Dataverse/Ip/IpRefusalCodes.cs`; allow-list: `IpFamilyWizardStorableRefusalCodes`.
+
+**The codes:**
+- **Duplicates:** `ip_member_duplicate_open`, `ip_member_possible_duplicate`, `ip_identity_duplicate`.
+- **Filing type:** `ip_member_filingtype_ambiguous`, `ip_filingtype_office_invalid`, `ip_filingtype_generic_shadowed`, `ip_filingtype_iptype_mismatch`.
+- **Parents and links:** `ip_parent_missing`, `ip_parent_not_allowed`, `ip_second_parent`, `ip_required_link_missing`, `ip_link_type_not_applicable`, `ip_link_target_incomplete`, `ip_self_link`.
+- **Facts and limits:** `ip_required_fact_missing`, `ip_single_class_exceeded`, `ip_single_design_exceeded`.
+- **Numbers:** `ip_number_collision`, `ip_number_invalid`, `ip_number_setting_unusable`, `ip_number_unavailable`, `ip_number_undecided`, `ip_outside_number_invalid`.
+- **Undecided or invalid:** `ip_identity_undecided`, `ip_identity_invalid`, `ip_classification_undecided`, `ip_link_undecided`.
+- **Other:** `ip_check_failed`, `ip_record_not_found`.
+
+**Meaning:**
+- A member fact with an unknown value gets `ip_classification_undecided`. A fact that doesn't apply to the IP type gets `ip_filingtype_iptype_mismatch`.
+- A whole-request refusal (access, run or token) is one uniform 403, not a member code.
+- `jobState` today is created, links-pending or failed. A completed state comes with IP slice b3.
+- **Re-triable as-is (transient):** `ip_number_unavailable` and `ip_check_failed`. Every other code needs a change before a retry.
+- **Not built yet:** IP's engine path (the 406 `Known` derived run id and the proposal). It answers the generic refusal until IP's next slice; ip-module-r1 sends the property names then.
+
+**Engine mapping (for 406/500b, to confirm when built):**
+- The two transient codes leave the CreateFamilyMembers intent pending and re-triable on the next evaluate.
+- Every other code refuses the member: the intent is recorded refused with the IP code verbatim, and shown as needing a change.
+- A code outside the list is treated as `ip_check_failed`, matching IP's own collapse.
+## 19. 406 engine-path contract names (ip-module-r1, 2026-12-12)
+
+Source: `Sprk.Bff.Api/Services/Rules/Evaluation/IEngineRunConfirmation.cs` on `ip-r1/task-037` (local; uac-r2 review pending). The names are settled unless that review changes them; ip-module-r1 will tell us if it does.
+
+**Types:**
+- `VerifyAsync(runId, familyId, intentId, ct)`: unchanged.
+- `Known(Guid RunId, Guid ActionEventId, Guid RightId, Guid FamilyId, Guid IntentId, string WizardAction, Guid WizardRunId, EngineWizardProposal Proposal)`.
+- `EngineWizardProposal(Guid BasisRightId, ImmutableArray<EngineWizardProposalMember> Members)`.
+- `EngineWizardProposalMember(string OfficeCode, string FilingTypeCode, string MemberKey)`.
+- `EngineWizardRunId.Derive(Guid engineRunId, Guid intentId)`: a v5 GUID under the fixed `EngineWizardRunId.Namespace`. 406 fills `WizardRunId` with this helper.
+
+**Binding rules (IP side):**
+- The BFF refuses unless `WizardRunId == Derive(runId, intentId)` and `RightId == Proposal.BasisRightId`.
+- Members are composed only from `Proposal`, which 406 reads app-only from the STORED intent, never from the client.
+- The engine-path request carries only runId, familyId and intentId (plus approvers). Anything else is a 400.
+
+**For 406:** `Known` is answered only for a run row that passes `RunRecorder.IntegrityOf` and the plan hash (§17). `WizardAction` comes from the stored intent's `wizardAction` enum.
+### 19.1 Contract change and binding condition (uac-r2 037b pass 2, relayed by ip-module-r1, 2026-12-12)
+
+- **Contract change:** `VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct)`; it gains the caller. `Known` and the proposal names are unchanged.
+- **BINDING on 406:** answer `Known` ONLY when `callerSystemUserId` is the intent's confirming user. Otherwise the first family writer to pass the gate could commit someone else's confirmed intent.
+- **This means 409b (the confirm route) must record who confirmed** a Confirm-gated intent, in a place only the BFF writes and 406 reads app-only. That's the confirmation's field provenance, as 409a records `ClosedBy`, or a writer-only column.
+- **Still binding:**
+  - `Known` only from the engine-written intent row (`IntegrityOf` plus the plan hash);
+  - a must-fire test that a planted non-engine intent row is never Known;
+  - a must-fire test that a caller other than the confirming user is never Known.

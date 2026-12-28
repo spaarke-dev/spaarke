@@ -62,7 +62,8 @@ namespace Spaarke.ArchTests;
 /// <c>IEngineCompletionHandler</c> that intake's completion job reaches through the interface, and the follow-up handler resolves
 /// <c>PlaybookRunRecordStore</c> from its scope. By the limits above this guard reports nothing for it, so it has no Baseline entry.
 /// The owner approved the shape as a one-shot hand-off, not a runner; contracts-r2's own source-scan guard proves the follow-up
-/// handler sends nothing. Task 063 folds it into the runner core's run kinds.</para>
+/// handler sends nothing. Until task 063l (raised straight after contracts-r2's first master merge) folds it into the runner core's
+/// run kinds, <c>ContractReviewJobHandler</c> is the one allowed exception to this census; 063l removes this paragraph.</para>
 /// </summary>
 public sealed class NoThirdDurableHostGuardTests
 {
@@ -81,6 +82,19 @@ public sealed class NoThirdDurableHostGuardTests
             "ADR-052 sanctioned BFF durable host (intake's runner): records an engine step's result on the run, then enqueues the IntakeRun continuation (ContinueAsync)",
         ["Sprk.Bff.Api.Services.Intake.Engine.IntakeEngineTimeoutJobHandler"] =
             "ADR-052 sanctioned BFF durable host (intake's runner): the engine-step timeout; a timed-out repair step continues the run through the completion handler's ContinueAsync",
+        ["Sprk.Bff.Api.Services.Jobs.Handlers.IncomingCommunicationJobHandler"] =
+            "ADR-052 sanctioned BFF durable host (intake's runner): the email door starts an intake run from the inbound email's own delivery (task 040); it continues none",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStarter"] =
+            "ADR-052 sanctioned BFF durable host (intake's runner): the one place a door creates and first sends a run; reached from a delivery by the email door (task 040)",
+    };
+
+    private const string IntakeRunner = "Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler";
+
+    /// <summary>The <see cref="Allowed"/> types that only start a run of <see cref="IntakeRunner"/>.</summary>
+    private static readonly IReadOnlySet<string> EmailDoorStarters = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "Sprk.Bff.Api.Services.Jobs.Handlers.IncomingCommunicationJobHandler",
+        "Sprk.Bff.Api.Services.Intake.IntakeRunStarter",
     };
 
     /// <summary>
@@ -125,9 +139,26 @@ public sealed class NoThirdDurableHostGuardTests
             + "decision.\nSTALE: the entry no longer takes part in a continuation; delete it.\n\n"
             + string.Join("\n", problems));
 
+        // The email door may START an intake run (task 040); neither type may take part in any other runner's continuation.
+        var strays = StrayStarters(found);
+        Assert.True(strays.Count == 0, "Allowed only as starters of intake's runner: " + string.Join("; ", strays));
+
         // Non-vacuous: the scan read the handlers and found intake's continuation.
         Assert.True(handlers.Count >= 20, $"Only {handlers.Count} job handlers were found; the handler scan is broken.");
         Assert.Contains(found, c => c.Runner == "Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler");
+    }
+
+    private static IReadOnlyList<Continuation> StrayStarters(IEnumerable<Continuation> found) =>
+        found.Where(c => c.Runner != IntakeRunner && c.Participants.Any(EmailDoorStarters.Contains)).ToList();
+
+    [Fact(DisplayName = "Task 040 must-fire: an email door type that continues another runner is reported; one that starts intake's is not")]
+    public void StrayStarters_OnlyAnotherRunnersContinuation_IsReported()
+    {
+        foreach (var starter in EmailDoorStarters)
+        {
+            Assert.Single(StrayStarters([new Continuation("Ns.OtherRunner", starter, starter, "Ns.Store", "Ns.Where")]));
+            Assert.Empty(StrayStarters([new Continuation(IntakeRunner, starter, starter, "Ns.Store", "Ns.Where")]));
+        }
     }
 
     [Fact(DisplayName = "Task 022: every allowed and baseline entry names a reason and an ADR")]

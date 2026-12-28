@@ -57,12 +57,12 @@ internal sealed class RecordTypeCatalogStub : ICommunicationDataverseService
     public Task<Entity?> GetCommunicationByGraphMessageIdAsync(string graphMessageId, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<Entity?> GetCommunicationByInternetMessageIdAsync(string internetMessageId, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<(Guid Id, bool WasDuplicate)> CreateCommunicationRaceProofAsync(Entity communication, string? internetMessageId, CancellationToken ct = default) => throw new NotSupportedException();
-    public Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default, Action? reportFailedLookup = null) => throw new NotSupportedException();
     public Task<IReadOnlyList<Entity>> QueryContactsByFullNameAsync(string fullName, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<IReadOnlyList<Entity>> QueryContactMembershipsAsync(Guid contactId, CancellationToken ct = default) => throw new NotSupportedException();
-    public Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default) => throw new NotSupportedException();
-    public Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default) => throw new NotSupportedException();
-    public Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null) => throw new NotSupportedException();
+    public Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null) => throw new NotSupportedException();
+    public Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default, Action? reportFailedLookup = null) => throw new NotSupportedException();
     public Task<IReadOnlyList<Entity>> QueryAllRecordTypeRefsAsync(CancellationToken ct = default) => throw new NotSupportedException();
     public Task<IReadOnlyList<Entity>> QueryRecordsByNumberFieldAsync(string entityLogicalName, string numberFieldLogicalName, string value, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<IReadOnlyList<Entity>> QueryRecordsByNumberFieldValuesAsync(string entityLogicalName, string numberFieldLogicalName, IReadOnlyCollection<string> values, CancellationToken ct = default) => throw new NotSupportedException();

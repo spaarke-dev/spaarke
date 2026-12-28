@@ -6,10 +6,12 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Procedures;
 
 namespace Sprk.Bff.Api.Services.Finance.Files;
 
@@ -42,6 +44,7 @@ public sealed class StoredFileService
     private readonly CallerRecordAccessProbe _probe;
     private readonly IRecordOwnershipResolver _owners;
     private readonly IServiceProvider _services;
+    private readonly LandingColumnProbe _columns;
     private readonly ILogger<StoredFileService> _logger;
 
     public StoredFileService(
@@ -50,6 +53,7 @@ public sealed class StoredFileService
         CallerRecordAccessProbe probe,
         IRecordOwnershipResolver owners,
         IServiceProvider services,
+        LandingColumnProbe columns,
         ILogger<StoredFileService> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -57,6 +61,7 @@ public sealed class StoredFileService
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _owners = owners ?? throw new ArgumentNullException(nameof(owners));
         _services = services ?? throw new ArgumentNullException(nameof(services));
+        _columns = columns ?? throw new ArgumentNullException(nameof(columns));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -427,7 +432,21 @@ public sealed class StoredFileService
             return StoredFileCreateResult.Refused(StoredFileRefusal.NotConfigured);
         }
 
-        var rights = await GetCallerRightsOnParentAsync(callerBearerToken, parent, ct).ConfigureAwait(false);
+        AccessRights rights;
+        try
+        {
+            // Null (no answer) is refused too; both callers checked the right first, so they answer this refusal as a system failure.
+            rights = await GetCallerRightsOnParentAsync(callerBearerToken, parent, ct).ConfigureAwait(false) ?? AccessRights.None;
+        }
+        catch (Exception ex) when (parent.Kind == StoredFileParentKind.ProcedureVersion
+            && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            // ISS-082: the version's Procedure could not be read (a Dataverse timeout is an OperationCanceledException too, on a token that is
+            // not the caller's), so the right cannot be decided: refused, never a write.
+            _logger.LogWarning(ex, "Stored file upload: the caller's rights on {ParentTable} {ParentId} could not be decided", parent.Table, parent.Id);
+            rights = AccessRights.None;
+        }
+
         if (!rights.HasFlag(AccessRights.Write))
         {
             _logger.LogWarning("Stored file upload refused: no Write on {ParentTable} {ParentId} ({Code})",
@@ -435,16 +454,56 @@ public sealed class StoredFileService
             return StoredFileCreateResult.Refused(StoredFileRefusal.NoWriteOnParent);
         }
 
-        return await StageCreateFlipAsync(spec, content, RecordRequester.OfCaller(user), stepZero.SystemUserId, officialRulesRelease: false, ct).ConfigureAwait(false);
+        return await StageCreateFlipAsync(spec, content, RecordRequester.OfCaller(user), stepZero.SystemUserId, OwnerQuestionKind.Row, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// The caller's own rights on <paramref name="parent"/>, asked as the user through the authorization-gate probe: the check
     /// <see cref="UploadForCallerAsync"/> makes (task 116 fix round 1: the version routes ask it before their other answers, and the upload
-    /// keeps it as a backstop). A fault throws.
+    /// keeps it as a backstop). A fault of the version read throws.
+    /// <para>ISS-082 (#4452, uac-r2 ruling 2026-12-22): on a Procedure Version, Write in the answer means the caller's own Write on the
+    /// version's PROCEDURE, with Read on the version. No role holds Write on <c>sprk_procedureversion</c>
+    /// (<c>ProcedureRolePrivilegeGuardTests</c>), so Write on the version itself decides nothing. The Procedure is read app-only from the
+    /// stored version, never taken from the request, and only once the caller may read the version; a version that names no Procedure gives no
+    /// Write. This is the ONE decision for the version routes, the rate card import and the upload's backstop. <see langword="null"/>: either
+    /// question got no answer (a 429, a 5xx, a token failure), which is a fault, never a missing right
+    /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync"/>). Every other parent kind
+    /// answers with the caller's rights on the parent itself, never null.</para>
     /// </summary>
-    internal Task<AccessRights> GetCallerRightsOnParentAsync(string? callerBearerToken, StoredFileParent parent, CancellationToken ct) =>
-        _probe.GetCallerRightsForAuthorizationGateAsync(callerBearerToken, parent.EntitySet, parent.Id, ct);
+    internal async Task<AccessRights?> GetCallerRightsOnParentAsync(string? callerBearerToken, StoredFileParent parent, CancellationToken ct)
+    {
+        if (parent.Kind != StoredFileParentKind.ProcedureVersion)
+        {
+            return await _probe.GetCallerRightsForAuthorizationGateAsync(callerBearerToken, parent.EntitySet, parent.Id, ct).ConfigureAwait(false);
+        }
+
+        if (await _probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(callerBearerToken, parent.EntitySet, parent.Id, ct)
+                .ConfigureAwait(false) is not { } onParent)
+        {
+            return null;
+        }
+
+        if (!onParent.HasFlag(AccessRights.Read))
+        {
+            return AccessRights.None;
+        }
+
+        var version = await _entities.RetrieveAsync(
+            ProcedureEntity.VersionEntity, parent.Id, [ProcedureEntity.VersionProcedureColumn], ct).ConfigureAwait(false);
+        if (version.GetAttributeValue<EntityReference>(ProcedureEntity.VersionProcedureColumn)?.Id is not { } procedureId || procedureId == Guid.Empty)
+        {
+            _logger.LogError("Procedure Version {ProcedureVersionId} names no Procedure; the caller may not change it", parent.Id);
+            return onParent & ~AccessRights.Write;
+        }
+
+        if (await _probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                callerBearerToken, ProcedureEntity.EntitySet, procedureId, ct).ConfigureAwait(false) is not { } onProcedure)
+        {
+            return null;
+        }
+
+        return onProcedure.HasFlag(AccessRights.Write) ? onParent | AccessRights.Write : onParent & ~AccessRights.Write;
+    }
 
     /// <summary>
     /// Task 116 fix round 2: the refusals <see cref="UploadForCallerAsync"/> would give for the request itself (the row's name and type rules,
@@ -497,7 +556,7 @@ public sealed class StoredFileService
             return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
         }
 
-        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, officialRulesRelease: false, ct);
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, OwnerQuestionKind.Row, ct);
     }
 
     /// <summary>
@@ -529,13 +588,51 @@ public sealed class StoredFileService
             return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
         }
 
-        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, officialRulesRelease: true, ct);
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, OwnerQuestionKind.OfficialRulesRelease, ct);
     }
 
     /// <summary>Q-700-1: the owner question of an Official rules release bundle — kept apart from the create, as
     /// <see cref="OwnerQuestionOf"/> is, so the table name is loaded only here.</summary>
     private static RecordOwnershipContext OfficialRulesReleaseQuestionOf(RecordRequester? requester) =>
         RecordOwnershipContext.ForOfficialRulesRelease(StoredFileSchema.Entity) with { RequestedBy = requester };
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 413a-2b (D6, uac-r2 ruling 2026-12-11): <see cref="CreateForAppAsync"/> for a recalculation change set's
+    /// report — owned by the customer's restricted-content owner team above the BFF application user's own business unit
+    /// (<see cref="RecordOwnershipContext.ForRulesChangeSet"/>) instead of the row's own question, which would follow the requester's
+    /// business unit. Called by <c>ChangeSetStore</c> only (<c>RulesChangeSetOwnerCallerGuardTests</c>). Refused
+    /// (<see cref="StoredFileRefusal.InvalidRequest"/>) before any read or write for any other file: a purpose other than
+    /// <see cref="StoredFilePurpose.RulesSimulationReport"/>, a parent other than a rule simulation, Firm-visible, or any source.
+    /// <paramref name="requestedBy"/> is recorded as the creator person; it decides nothing about the owner.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="CreateForAppAsync"/>, the same stage, row and flip, and
+    /// <see cref="CreateOfficialRulesReleaseFileAsync"/>, the same swap for another owner. (2) Extension — it is that path with the owner
+    /// question swapped; the question cannot be a parameter of the public create without letting any caller ask for the team. (3) Cost of
+    /// doing nothing — the report's own question gives the requester's customer unit (D6 forbids the requester deciding the owner), and a
+    /// job-started change set, which has no requester, would have no owner at all.</remarks>
+    internal Task<StoredFileCreateResult> CreateRulesChangeSetReportFileAsync(
+        StoredFileRowSpec spec, Stream content, Guid? requestedBy, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(content);
+        if (spec.Invalid() is { } reason
+            || spec.Purpose != StoredFilePurpose.RulesSimulationReport
+            || spec.Parent.Kind != StoredFileParentKind.RuleSimulation
+            || spec.FirmVisible
+            || spec.SourceDocumentId is not null || spec.SourceCommunicationId is not null || spec.SourceAttachmentIdentity is not null
+            || spec.SourceVersion is not null || spec.SourceSha256 is not null || spec.SubmissionId is not null)
+        {
+            _logger.LogWarning("Stored file {FileId} refused: not a rules change set report ({Code})", spec.FileId, StoredFileRefusal.InvalidRequest);
+            return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
+        }
+
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, OwnerQuestionKind.RulesChangeSet, ct);
+    }
+
+    /// <summary>413a-2b (D6): the owner question of a rules change set report — kept apart from the create, as
+    /// <see cref="OfficialRulesReleaseQuestionOf"/> is, so the table name is loaded only here.</summary>
+    private static RecordOwnershipContext RulesChangeSetQuestionOf(RecordRequester? requester) =>
+        RecordOwnershipContext.ForRulesChangeSet(StoredFileSchema.Entity) with { RequestedBy = requester };
 
     /// <summary>
     /// The owner question <see cref="CreateForAppAsync"/> will ask for <paramref name="spec"/> — and nothing else: no read of the content, no
@@ -564,8 +661,26 @@ public sealed class StoredFileService
     private Task<RecordOwnerResolution> AskOfficialRulesReleaseOwnerAsync(RecordRequester? requester, CancellationToken ct) =>
         _owners.ResolveOwnerAsync(OfficialRulesReleaseQuestionOf(requester), ct);
 
+    /// <summary>413a-2b (D6): the ONE place the rules change set question is put to the resolver for a file, as
+    /// <see cref="AskOfficialRulesReleaseOwnerAsync"/> is for the Official one (callers pinned by <c>RulesChangeSetOwnerCallerGuardTests</c>).</summary>
+    private Task<RecordOwnerResolution> AskRulesChangeSetOwnerAsync(RecordRequester? requester, CancellationToken ct) =>
+        _owners.ResolveOwnerAsync(RulesChangeSetQuestionOf(requester), ct);
+
+    /// <summary>Which owner question <see cref="StageCreateFlipAsync"/> asks: the row's own, or one of the two pinned special questions.</summary>
+    private enum OwnerQuestionKind
+    {
+        /// <summary>The row's own question (<see cref="OwnerQuestionOf"/>): every create but the two below.</summary>
+        Row,
+
+        /// <summary>Q-700-1: <see cref="CreateOfficialRulesReleaseFileAsync"/> only.</summary>
+        OfficialRulesRelease,
+
+        /// <summary>413a-2b (D6): <see cref="CreateRulesChangeSetReportFileAsync"/> only.</summary>
+        RulesChangeSet,
+    }
+
     private async Task<StoredFileCreateResult> StageCreateFlipAsync(
-        StoredFileRowSpec spec, Stream content, RecordRequester? requester, Guid? creatorPersonId, bool officialRulesRelease, CancellationToken ct)
+        StoredFileRowSpec spec, Stream content, RecordRequester? requester, Guid? creatorPersonId, OwnerQuestionKind question, CancellationToken ct)
     {
         // ebilling-r1 task 094 (uac-r2, the InvoicePdf writer guard): an invoice PDF is created ONLY in the commit that creates its
         // invoice (InvoiceSubmissionPersister). The external invoice predicate (task 098) reads a sourceless InvoicePdf as the
@@ -582,9 +697,13 @@ public sealed class StoredFileService
         // team, a Secure one the Secure team. A parent that files nothing (a billing export, a procedure version) leaves the row unfiled:
         // the acting user's business unit decides, through the same restricted-content exit; no acting user refuses.
         // Q-700-1: an Official rules release file (CreateOfficialRulesReleaseFileAsync only) asks the release question instead.
-        var owner = officialRulesRelease
-            ? await AskOfficialRulesReleaseOwnerAsync(requester, ct).ConfigureAwait(false)
-            : await AskOwnerAsync(spec, requester, creatorPersonId, ct).ConfigureAwait(false);
+        // 413a-2b (D6): a recalculation change set's report (CreateRulesChangeSetReportFileAsync only) asks the change-set question.
+        var owner = question switch
+        {
+            OwnerQuestionKind.OfficialRulesRelease => await AskOfficialRulesReleaseOwnerAsync(requester, ct).ConfigureAwait(false),
+            OwnerQuestionKind.RulesChangeSet => await AskRulesChangeSetOwnerAsync(requester, ct).ConfigureAwait(false),
+            _ => await AskOwnerAsync(spec, requester, creatorPersonId, ct).ConfigureAwait(false),
+        };
         if (owner.IsRefused)
         {
             _logger.LogWarning("Stored file {FileId} refused: no owner under {ParentTable} {ParentId} ({OwnerCode})",
@@ -1021,7 +1140,7 @@ public sealed class StoredFileService
     internal async Task<IReadOnlyList<StoredFileRow>> ReadRowsForInvoiceAsync(
         Guid invoiceId, int max, CancellationToken ct, StoredFilePurpose? purpose = null)
     {
-        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = new ColumnSet(StoredFileSchema.ReadColumns), TopCount = max };
+        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = await ReadColumnsAsync(ct).ConfigureAwait(false), TopCount = max };
         query.Criteria.AddCondition(StoredFileSchema.InvoiceTable, ConditionOperator.Equal, invoiceId);
         if (purpose is { } only)
         {
@@ -1045,7 +1164,7 @@ public sealed class StoredFileService
     /// would answer the firm's own PDF with a lasting 503.</remarks>
     internal async Task<IReadOnlyList<StoredFileRow>> ReadFirmVisibleRowsForInvoiceAsync(Guid invoiceId, int max, CancellationToken ct)
     {
-        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = new ColumnSet(StoredFileSchema.ReadColumns), TopCount = max };
+        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = await ReadColumnsAsync(ct).ConfigureAwait(false), TopCount = max };
         query.Criteria.AddCondition(StoredFileSchema.InvoiceTable, ConditionOperator.Equal, invoiceId);
         query.Criteria.AddCondition(StoredFileSchema.Purpose, ConditionOperator.Equal, (int)StoredFilePurpose.InvoicePdf);
         query.Criteria.AddCondition(StoredFileSchema.FirmVisible, ConditionOperator.Equal, true);
@@ -1073,7 +1192,7 @@ public sealed class StoredFileService
     /// withdraw them conditionally; the other two return none.</remarks>
     internal async Task<IReadOnlyList<StoredFileRow>> ReadRowsForProcedureVersionAsync(Guid procedureVersionId, StoredFilePurpose purpose, CancellationToken ct)
     {
-        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = new ColumnSet(StoredFileSchema.ReadColumns), TopCount = MaxRowsPerProcedureVersion };
+        var query = new QueryExpression(StoredFileSchema.Entity) { ColumnSet = await ReadColumnsAsync(ct).ConfigureAwait(false), TopCount = MaxRowsPerProcedureVersion };
         query.Criteria.AddCondition(StoredFileSchema.ProcedureVersionTable, ConditionOperator.Equal, procedureVersionId);
         query.Criteria.AddCondition(StoredFileSchema.Purpose, ConditionOperator.Equal, (int)purpose);
         query.Criteria.AddCondition(StoredFileSchema.Status, ConditionOperator.Equal, (int)StoredFileStatus.Servable);
@@ -1272,6 +1391,19 @@ public sealed class StoredFileService
         }
     }
 
+    /// <summary>
+    /// <paramref name="columns"/> of <c>sprk_storedfile</c> as this environment can answer them: the import batch lookup comes with the data
+    /// onboarding schema, which may be applied after the BFF is deployed, and is left out where it is absent (no file has a batch parent there).
+    /// Every other column is always asked. A probe that faults answers "present", so the read fails rather than report "no parent".
+    /// </summary>
+    internal static async Task<string[]> PresentColumnsAsync(LandingColumnProbe probe, string[] columns, CancellationToken ct) =>
+        await probe.ExistsAsync(StoredFileSchema.Entity, StoredFileSchema.ImportBatchTable, ct).ConfigureAwait(false)
+            ? columns
+            : columns.Where(c => c != StoredFileSchema.ImportBatchTable).ToArray();
+
+    private async Task<ColumnSet> ReadColumnsAsync(CancellationToken ct) =>
+        new(await PresentColumnsAsync(_columns, StoredFileSchema.ReadColumns, ct).ConfigureAwait(false));
+
     /// <summary>The row, or <c>null</c> when Dataverse answered not-found. Any other fault throws.</summary>
     internal async Task<StoredFileRow?> ReadRowAsync(Guid fileId, CancellationToken ct)
     {
@@ -1280,10 +1412,11 @@ public sealed class StoredFileService
             return null;
         }
 
+        var columns = await PresentColumnsAsync(_columns, StoredFileSchema.ReadColumns, ct).ConfigureAwait(false);
         Entity entity;
         try
         {
-            entity = await _entities.RetrieveAsync(StoredFileSchema.Entity, fileId, StoredFileSchema.ReadColumns, ct).ConfigureAwait(false);
+            entity = await _entities.RetrieveAsync(StoredFileSchema.Entity, fileId, columns, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (StoredFileNotFound.Is(ex))
         {
@@ -1300,7 +1433,7 @@ public sealed class StoredFileService
         {
             return (true, await ReadRowAsync(fileId, ct).ConfigureAwait(false));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Stored file {FileId}: the row could not be re-read after a failed create", fileId);
             return (false, null);
@@ -1333,7 +1466,7 @@ internal sealed record StoredFileRow
 {
     public required Guid FileId { get; init; }
 
-    /// <summary>The display name (<c>sprk_name</c>). Shown only in the invoice file list; never logged.</summary>
+    /// <summary>The display name (<c>sprk_name</c>). Shown in the invoice file list and on a Procedure Version (task 196, <c>GET /procedures/{id}</c>); never logged.</summary>
     public string? Name { get; init; }
 
     /// <summary>The recorded size in bytes (<c>sprk_sizebytes</c>), when set.</summary>

@@ -6,6 +6,7 @@
   "title": "File Translation of National Application (migrated legacy rule 2506)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [2506],
   "migrationConfidence": "low",
@@ -18,34 +19,11 @@
     "fact": "asset.dates.filing"
   },
   "scope": {
-    "offices": [
-      "AL",
-      "AP",
-      "AU",
-      "BG",
-      "BY",
-      "CO",
-      "CR",
-      "CZ",
-      "EC",
-      "GM",
-      "IN",
-      "LR",
-      "LS",
-      "LU",
-      "MK",
-      "NG",
-      "PG",
-      "RU",
-      "TJ",
-      "TT",
-      "UG",
-      "VN"
-    ],
+    "offices": ["AL", "AP", "AU", "BG", "BY", "CO", "CR", "CZ", "EC", "IN", "MK", "PG", "RU", "VN"],
     "ipTypes": ["PATENT", "UTILITY_MODEL"]
   },
   "match": {
-    "trigger": "ASSET.FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.routeCode",

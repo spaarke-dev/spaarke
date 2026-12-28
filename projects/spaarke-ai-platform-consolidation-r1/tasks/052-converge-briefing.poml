@@ -4,7 +4,7 @@
     <title>Converge briefing on one component</title>
     <phase>5 Pairs</phase>
     <gate>after 051</gate>
-    <status>not-started</status>
+    <status>cancelled</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; refactors a live Assistant tool handler (.cs).</rigor-reason>
     <model-tier>opus</model-tier>
@@ -112,7 +112,10 @@
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-23, NFR-06; #3664. spaarke-daily-update-service-r5 is marked Complete in its README (2026-07-10); find the narrators' current owner before merge. `DailyBriefingNarrator.cs:322` calling `IOpenAiClient` directly (design §4) is out of scope.</notes>
+  <notes>Spec FR-23, NFR-06; #3664. spaarke-daily-update-service-r5 is marked Complete in its README (2026-07-10); find the narrators' current owner before merge. `DailyBriefingNarrator.cs:322` calling `IOpenAiClient` directly (design §4) is out of scope.
+
+Closed 2026-12-12 without a code change, on the owner's decision after the Step 1 escalation (POML trigger 1; notes/decisions.md#task-052). The sides answer different questions: the Assistant's `spaarke.daily_briefing_overview` (`BriefingService`, `BriefingResponse`) gives portfolio metrics (active matters, spend and budget, utilization, matters at risk, overdue events, top-priority matter, short narrative); Copilot's `spaarke_get_briefing` (`RenderForCallerAsync` → `DailyBriefingCompositeService`) gives an activity digest (TL;DR plus per-channel bullets with item ids from `DailyBriefingCollector`). The FR-08 baseline held no `DailyBriefingOverviewHandler` entry. No defect found; nothing filed.
+rework: none task 052</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

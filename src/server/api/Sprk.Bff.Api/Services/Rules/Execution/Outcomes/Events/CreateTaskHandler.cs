@@ -23,8 +23,9 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// the due date is named by its one owner's constant (<see cref="EventStateColumns.DueDate"/>) in the owner's Date Only shape
 /// (<see cref="DataverseDateOnly.Format"/>). It is a CREATE value, so it carries no reschedule stamps: <see cref="EventStateColumns.AddDueDate"/>
 /// is the UPDATE builder (a due-date change), and <see cref="EventStateColumns"/> leaves a new row's initial values to the create pipeline. The
-/// status triple is never named at create (<see cref="NeverWrittenAtCreate"/>): a new row takes the platform default, and a close or
-/// cancel is an update through the owner.</para>
+/// status triple is never named by this handler (<see cref="NeverWrittenAtCreate"/>): a new row takes the platform default, and a close or
+/// cancel is an update through the owner. The one exception is not here: a Task planned closed (<see cref="CreateTaskIntent.ClosedOutcome"/>,
+/// task 405c) is created closed by the engine creator (<see cref="EngineEventCreate.Closed"/>), from the owner's own builder.</para>
 /// <para><b>No assignment email</b> (decision U-21): the create goes through the engine creator, never the Assign Task decision.</para>
 /// <para><b>Drafts.</b> A Task has no draft form: a Draft gate is held for confirmation by the executor (<see cref="CanDraft"/> false).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>IEventsCapability.CreateAsync</c> and
@@ -65,28 +66,40 @@ internal sealed class CreateTaskHandler : IOutcomeHandler
         var intent = context.Intent as CreateTaskIntent
                      ?? throw new ArgumentException($"The CreateTask handler was given a {context.Intent.Kind} intent.", nameof(context));
 
+        var effect = EffectOf(intent);
         var columns = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            [NameColumn] = Clip(intent.TypeCode, NameMaxLength),
-            // Never clipped: a cut code would be another identity. The catalog sync (task 301) admits only codes that fit the column.
-            [TypeCodeColumn] = intent.TypeCode,
+            [NameColumn] = effect.Name,
+            [TypeCodeColumn] = effect.TypeCode,
         };
 
-        switch (intent.EventKind)
-        {
-            case PlanEventKind.SystemAction when intent.BaseDate is { } baseDate:
-                columns[EngineEventColumns.BaseDate] = DateText(baseDate);
-                break;
-            case PlanEventKind.Task:
-                // Task 404 (#3933 fixed): the working due date, at create only (no reschedule stamps: see the class remarks).
-                if (intent.DueDate is { } due)
-                    columns[EventStateColumns.DueDate] = DataverseDateOnly.Format(due.ToDateOnly());
-                if (intent.FinalDueDate is { } bar)
-                    columns[EngineEventColumns.FinalDueDate] = DateText(bar);
-                break;
-        }
+        if (effect.BaseDate is { } baseDate)
+            columns[EngineEventColumns.BaseDate] = baseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        // Task 404 (#3933 fixed): the working due date, at create only (no reschedule stamps: see the class remarks).
+        if (effect.DueDate is { } due)
+            columns[EventStateColumns.DueDate] = DataverseDateOnly.Format(due);
+        if (effect.FinalDueDate is { } bar)
+            columns[EngineEventColumns.FinalDueDate] = bar.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         return columns;
+    }
+
+    /// <summary>
+    /// What a CreateTask intent makes of its row (task 409b): the ONE place the intent's ordinary columns are decided, asked by
+    /// <see cref="ClaimColumns"/> at create and by the confirm route when a person confirms a held item, so the two cannot drift apart. The name
+    /// and type code are never clipped beyond the name's length: a cut code would be another identity (the catalog sync, task 301, admits only
+    /// codes that fit the column).
+    /// </summary>
+    internal static TaskEffect EffectOf(CreateTaskIntent intent)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        return intent.EventKind switch
+        {
+            PlanEventKind.SystemAction => new TaskEffect(Clip(intent.TypeCode, NameMaxLength), intent.TypeCode, IsTask: false,
+                BaseDate: intent.BaseDate?.ToDateOnly(), DueDate: null, FinalDueDate: null),
+            _ => new TaskEffect(Clip(intent.TypeCode, NameMaxLength), intent.TypeCode, IsTask: true,
+                BaseDate: null, DueDate: intent.DueDate?.ToDateOnly(), FinalDueDate: intent.FinalDueDate?.ToDateOnly()),
+        };
     }
 
     /// <inheritdoc />
@@ -106,3 +119,9 @@ internal sealed class CreateTaskHandler : IOutcomeHandler
 
     private static string Clip(string text, int max) => text.Length > max ? text[..max] : text;
 }
+
+/// <summary>
+/// The ordinary columns a CreateTask intent gives its row (<see cref="CreateTaskHandler.EffectOf"/>), as typed values: a Task has a due date and
+/// a statutory bar; a system Action has a base date. <paramref name="IsTask"/> says whether the row is assigned (task 404).
+/// </summary>
+internal sealed record TaskEffect(string Name, string TypeCode, bool IsTask, DateOnly? BaseDate, DateOnly? DueDate, DateOnly? FinalDueDate);

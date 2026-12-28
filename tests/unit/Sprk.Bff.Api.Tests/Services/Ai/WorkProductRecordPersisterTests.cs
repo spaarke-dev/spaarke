@@ -203,6 +203,86 @@ public class WorkProductRecordPersisterTests
         patches.Should().ContainSingle().Which.Path.Should().Be($"sprk_invoices({HostRecordId:D})");
     }
 
+    // ─── rules-engine task 408b (uac-r2 ruling 4): an event's right, family and type are refused on shape alone ───────────
+
+    [Theory]
+    [InlineData("sprk_regardingipright")]
+    [InlineData("sprk_regardingipfamily")]
+    [InlineData("sprk_eventtypecode")]
+    [InlineData("sprk_eventtype_ref")]
+    public async Task PersistAsync_RegistryRowTargetingAnEventsRightFamilyOrType_IsRefusedBeforeAnyWrite(string targetField)
+    {
+        // MUST FIRE: this writer reads no row, so every event is refused these columns, whatever its origin.
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_event", targetField));
+
+        var act = () => CreateSut().PersistAsync(BuildEntry(), BuildBinding(), new ChatHostContext("sprk_event", HostRecordId.ToString("D")));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .Which.Message.Should().Contain("Fix the registry row").And.Contain("record_update.regarding_locked");
+        _dataverse.Verify(
+            d => d.PatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    // ─── rules-engine task 405h: the seal is the engine's, and so is the base date of an engine event ───
+
+    [Fact]
+    public async Task PersistAsync_RegistryRowTargetingTheEngineSeal_IsRefusedBeforeAnyWrite()
+    {
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_event", "sprk_engineseal"));
+        SetupEntitySet("sprk_event", "sprk_events");
+
+        var act = () => CreateSut().PersistAsync(BuildEntry(), BuildBinding(), new ChatHostContext("sprk_event", HostRecordId.ToString("D")));
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("sprk_engineseal").And.Contain("Fix the registry row");
+        _dataverse.Verify(d => d.PatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(5, false)]
+    [InlineData(1, true)]
+    [InlineData(0, true)]
+    [InlineData(null, false)] // no app-only reader: refused, never written unread
+    public async Task PersistAsync_RegistryRowTargetingAnEventsBaseDate_IsWrittenOnlyOffAnEngineEvent(int? origin, bool written)
+    {
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_event", "sprk_basedate"));
+        SetupEntitySet("sprk_event", "sprk_events");
+        var patches = CapturePatches();
+        var app = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection([new Microsoft.Xrm.Sdk.Entity("sprk_event", HostRecordId)
+            {
+                ["sprk_source"] = new Microsoft.Xrm.Sdk.OptionSetValue(origin ?? 0),
+            }]));
+        var sut = new TopicRegistryWorkProductPersister(_dataverse.Object, Mock.Of<ILogger<TopicRegistryWorkProductPersister>>(), origin is null ? null : app.Object);
+
+        var act = () => sut.PersistAsync(BuildEntry(), BuildBinding(), new ChatHostContext("sprk_event", HostRecordId.ToString("D")));
+
+        if (written)
+            await act.Should().NotThrowAsync();
+        else
+            (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain(origin is null
+                ? "record_update.regarding_locked.check_unavailable" : "record_update.regarding_locked.base_date");
+        patches.Should().HaveCount(written ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task PersistAsync_RegistryRowTargetingAnOrdinaryEventColumn_IsStillWritten()
+    {
+        // MUST NOT FIRE: an ordinary column of an event persists as before.
+        SetupEntitySet(TopicRegistryWorkProductPersister.RegistryLogicalName, "sprk_aitopicregistries");
+        SetupRegistryRows("matter-summary", ("sprk_event", "sprk_description"));
+        SetupEntitySet("sprk_event", "sprk_events");
+        var patches = CapturePatches();
+
+        await CreateSut().PersistAsync(BuildEntry(), BuildBinding(), new ChatHostContext("sprk_event", HostRecordId.ToString("D")));
+
+        patches.Should().ContainSingle().Which.Path.Should().Be($"sprk_events({HostRecordId:D})");
+    }
+
     [Fact]
     public async Task PersistAsync_InvalidHostRecordId_ThrowsLoud()
     {

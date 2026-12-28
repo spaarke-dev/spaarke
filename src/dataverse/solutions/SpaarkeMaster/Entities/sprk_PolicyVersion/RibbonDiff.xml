@@ -29,6 +29,9 @@
         </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_policyversion.Assign.Hide" Location="Mscrm.Form.sprk_policyversion.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_policyversion.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_policyversion.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_policyversion.Assign.Hide" Location="Mscrm.SubGrid.sprk_policyversion.Assign" />
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>

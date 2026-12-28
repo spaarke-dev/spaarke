@@ -884,10 +884,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
     }
 
     /// <summary>Task 232 (D-230): the subject table whose stored roll-up a raise of this evaluation's Signals recalculates: the matter or
-    /// project of a base-derived Threshold (spend, budget or utilization), else null.</summary>
+    /// project of a base-derived Threshold (spend, budget or utilization), else null. The test is <see cref="FinanceSignalPolicies.IsFinanceThreshold"/>
+    /// (ebilling-r1 task 201), the one definition the finance alert read also uses.</summary>
     internal static string? RollupSubjectOf(SignalEvaluation evaluation) =>
-        evaluation.DerivedThresholdField is not null
-        && evaluation.SubjectEntity is FinanceBaseValues.MatterEntity or FinanceBaseValues.ProjectEntity
+        FinanceSignalPolicies.IsFinanceThreshold(evaluation.SubjectEntity, evaluation.DerivedThresholdField)
             ? evaluation.SubjectEntity
             : null;
 
@@ -1443,8 +1443,12 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// carries no lines": when the trigger's subject already has an OPEN Signal of the policy whose stored evidence is EMPTY, the hit's lines
     /// (witnesses and the trigger's context lines, after the same secure-family rule a create applies) are written once, through
     /// <see cref="SignalWriter.FillEmptyEvidenceAsync"/>, conditional on the version read. Never overwrites a stored line: any non-empty
-    /// (or unreadable) stored evidence is left exactly as it is. A Signal changed since the read is counted and left for the next trigger;
-    /// a write failure is logged and metered by the writer, warned here and never escapes or counts toward a retry.
+    /// (or unreadable) stored evidence is left exactly as it is. A Signal changed since the read (a lost version race) is read again, the
+    /// subject's episodes only, and the fill is tried again on the new version, at most <see cref="EvidenceFillAttempts"/> times in all
+    /// (GitHub #4156: otherwise that Work Item keeps "No evidence was recorded" for good, since nothing else ever fills it). Each retry
+    /// re-applies every rule above to what it reads: a Signal that is no longer open, or whose evidence is no longer empty, is left alone.
+    /// A race still lost after the last attempt is counted and left; a write failure, or a failed re-read, is logged and metered, warned
+    /// here and never escapes or counts toward a retry of the trigger.
     /// </summary>
     private async Task FillEmptyEvidenceAsync(
         PolicyRow policy, SubjectScope subject, IReadOnlyList<SignalHit> hits, IReadOnlyList<ExistingSignal> existing, RunCounts counts, CancellationToken ct)
@@ -1452,38 +1456,83 @@ public sealed class SignalReevaluationJob : IScheduledJob
         var hit = hits.FirstOrDefault(h => string.Equals(h.SubjectEntity, subject.Entity, StringComparison.Ordinal) && h.SubjectId == subject.Id);
         if (hit is null || hit.Evidence.Count == 0) return;
 
-        var open = existing
+        var open = FillableSignal(policy, subject, existing);
+        if (open is null) return;
+
+        var written = await _suppression.EvidenceWithinPartitionAsync(policy.Code, [hit], ct).ConfigureAwait(false);
+        var lines = written.TryGetValue((hit.SubjectEntity, hit.SubjectId), out var filtered) ? filtered : hit.Evidence;
+        if (lines.Count == 0) return;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (await _writer.FillEmptyEvidenceAsync(open.Id, open.RowVersion, lines, policy.Code, ct).ConfigureAwait(false)) return;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // Best effort: the fill only adds evidence lines to a Signal that already exists, so a failure must never fail the trigger or
+                // redeliver it (the Signal is raised either way). The writer has already logged the failure and metered it (SignalEvidenceFillFailed
+                // or DataverseAccessDenied); this warning names no content.
+                _logger.LogWarning(
+                    "Policy {PolicyCode}: the evidence fill of Signal {SignalId} failed ({ExceptionType}); the Signal is unchanged and the trigger is not retried for it.",
+                    policy.Code, open.Id, ex.GetType().Name);
+                return;
+            }
+
+            // A lost version race (GitHub #4156): read the subject's episodes again and try once more on what is there now.
+            if (attempt >= EvidenceFillAttempts)
+            {
+                counts.ChangedSinceRead++;
+                _logger.LogWarning(
+                    "Policy {PolicyCode}: Signal {SignalId} kept changing while its empty evidence was filled ({Attempts} attempts); it is left for the next trigger.",
+                    policy.Code, open.Id, attempt);
+                return;
+            }
+
+            IReadOnlyList<ExistingSignal> reread;
+            try
+            {
+                reread = await ReadPolicySignalsAsync(policy.Code, counts, ct, subject, forRedactionSweep: true).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                counts.ChangedSinceRead++;
+                _logger.LogWarning(
+                    "Policy {PolicyCode}: Signal {SignalId} changed since it was read, and reading it again failed ({ExceptionType}); its evidence is not filled this time.",
+                    policy.Code, open.Id, ex.GetType().Name);
+                return;
+            }
+
+            open = FillableSignal(policy, subject, reread);
+            if (open is null) return;
+        }
+    }
+
+    /// <summary>GitHub #4156: how many times in all the trigger tries to fill an open Signal's empty evidence when the Signal keeps
+    /// changing between the read and the write (each retry reads the subject's episodes again).</summary>
+    internal const int EvidenceFillAttempts = 3;
+
+    /// <summary>The subject's newest OPEN Signal when its stored evidence was read and is empty and its version was read; otherwise null
+    /// (a Signal with any stored line, or unreadable evidence, is never filled).</summary>
+    private ExistingSignal? FillableSignal(PolicyRow policy, SubjectScope subject, IReadOnlyList<ExistingSignal> signals)
+    {
+        var open = signals
             .Where(s => s.IsOpen && string.Equals(s.SubjectEntity, subject.Entity, StringComparison.Ordinal) && s.SubjectId == subject.Id)
             .OrderByDescending(s => s.Episode)
             .FirstOrDefault();
         // A Signal whose stored evidence was not read, or is anything but an empty list, is left alone.
-        if (open?.LineageRow is not { } row || !IsEmptyStoredEvidence(row.GetAttributeValue<string>(SignalSuppressionService.EvidenceColumn))) return;
+        if (open?.LineageRow is not { } row || !IsEmptyStoredEvidence(row.GetAttributeValue<string>(SignalSuppressionService.EvidenceColumn))) return null;
 
         if (string.IsNullOrWhiteSpace(open.RowVersion))
         {
             _logger.LogWarning(
                 "Policy {PolicyCode}: Signal {SignalId} has empty stored evidence but no version was read, so it cannot be filled conditionally.",
                 policy.Code, open.Id);
-            return;
+            return null;
         }
 
-        var written = await _suppression.EvidenceWithinPartitionAsync(policy.Code, [hit], ct).ConfigureAwait(false);
-        var lines = written.TryGetValue((hit.SubjectEntity, hit.SubjectId), out var filtered) ? filtered : hit.Evidence;
-        if (lines.Count == 0) return;
-
-        try
-        {
-            if (!await _writer.FillEmptyEvidenceAsync(open.Id, open.RowVersion, lines, policy.Code, ct).ConfigureAwait(false)) counts.ChangedSinceRead++;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            // Best effort: the fill only adds evidence lines to a Signal that already exists, so a failure must never fail the trigger or
-            // redeliver it (the Signal is raised either way). The writer has already logged the failure and metered it (SignalEvidenceFillFailed
-            // or DataverseAccessDenied); this warning names no content.
-            _logger.LogWarning(
-                "Policy {PolicyCode}: the evidence fill of Signal {SignalId} failed ({ExceptionType}); the Signal is unchanged and the trigger is not retried for it.",
-                policy.Code, open.Id, ex.GetType().Name);
-        }
+        return open;
     }
 
     /// <summary>True for a stored evidence value that is nothing (blank) or an empty JSON list; any other value (lines, or something that
@@ -1616,28 +1665,14 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// (logged at Error with the counts); the callers count a policy failure. The result is sorted by policy code in memory, ordinal and
     /// case-insensitive (<see cref="StringComparer.OrdinalIgnoreCase"/>; task 204), because the cursor reads in id order. That is not Dataverse's
     /// collation, so codes with punctuation can come out in a different order than before; nothing depends on the order.
+    /// ebilling-r1 task 201 (ontology-r1 answer 2): the query is <see cref="FinanceSignalPolicies.ReadEnabledPoliciesAsync"/>, the one copy
+    /// the finance alert read also uses; this job's logger logs it, as before.
     /// </remarks>
     /// <param name="pageSize">Policies per read; a test lowers it. Production uses <see cref="SignalClosureService.NotInForcePageSize"/> (5,000).</param>
     /// <param name="maxPages">Pages before the read is reported truncated; a test lowers it.</param>
-    internal async Task<EnabledPolicies> ReadEnabledPoliciesAsync(
-        CancellationToken ct, int pageSize = SignalClosureService.NotInForcePageSize, int maxPages = SignalEvaluator.MaxPages)
-    {
-        var read = await SignalClosureService.ReadPolicyPagesAsync(
-            _entities, _logger, "enabled policies",
-            new ColumnSet("sprk_policycode", "sprk_lane", "sprk_severity", "sprk_shortname", "sprk_name",
-                "sprk_currentversion", "sprk_tenant", "sprk_matter", "sprk_countstowardsuppression", RuleDomains.PolicyDomainColumn),
-            query =>
-            {
-                query.Criteria.AddCondition("sprk_enabled", ConditionOperator.Equal, true);
-                query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
-                RuleDomains.AddOntologyPolicyAllowlist(query);
-            },
-            pageSize, maxPages, ct).ConfigureAwait(false);
-
-        var policies = read.Rows.Where(RuleDomains.IsOntologyPolicy).Select(ToPolicyRow)
-            .OrderBy(p => p.Code, StringComparer.OrdinalIgnoreCase).ToList();
-        return new EnabledPolicies(policies, read.IsComplete);
-    }
+    internal Task<EnabledPolicies> ReadEnabledPoliciesAsync(
+        CancellationToken ct, int pageSize = SignalClosureService.NotInForcePageSize, int maxPages = SignalEvaluator.MaxPages) =>
+        FinanceSignalPolicies.ReadEnabledPoliciesAsync(_entities, _logger, ct, pageSize, maxPages);
 
     /// <summary>The enabled policies read, and whether the read reached the end (false: a page faulted or the page bound was hit).</summary>
     internal sealed record EnabledPolicies(IReadOnlyList<PolicyRow> Policies, bool IsComplete);
@@ -1648,7 +1683,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         "sprk_matter", "sprk_enabled", "statecode", "sprk_countstowardsuppression", RuleDomains.PolicyDomainColumn,
     };
 
-    private static PolicyRow ToPolicyRow(Entity row)
+    internal static PolicyRow ToPolicyRow(Entity row)
     {
         var code = row.GetAttributeValue<string>("sprk_policycode") ?? string.Empty;
         var headline = row.GetAttributeValue<string>("sprk_shortname") is { Length: > 0 } s ? s

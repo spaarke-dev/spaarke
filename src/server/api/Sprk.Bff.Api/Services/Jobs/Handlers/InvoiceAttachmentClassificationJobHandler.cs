@@ -297,7 +297,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
 
             // Task 188 r4e: an app-only document write asks the refusal itself, so a document's access and D7 link columns are never
             // written here. The payload is the fixed classification columns, so a refusal means BuildFields changed: a fault, never success.
-            if (InheritedAccessPermission.RefuseAppOnlyWrite(Document, fields.Keys) is { } refusal)
+            if (InheritedAccessPermission.RefuseAppOnlyWrite(Document, fields.Keys, logger: _logger) is { } refusal)
             {
                 throw new InvalidOperationException(
                     $"The classification write was refused ({refusal.RefusalCode}); nothing was written.");

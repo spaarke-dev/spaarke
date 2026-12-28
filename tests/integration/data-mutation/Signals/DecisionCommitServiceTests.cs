@@ -208,6 +208,9 @@ public sealed partial class DecisionCommitServiceTests
 
         public List<string> CommunicationReads { get; } = new();
 
+        /// <summary>#4478: who the caller is (a resolved internal systemuser unless a test says otherwise).</summary>
+        public Sprk.Bff.Api.Tests.Domain.Signals.CallerDouble Reader { get; init; } = new();
+
         /// <summary>Task 225 fix round 1: the synchronizer's logger, when a test makes it fault (the one fault that escapes SyncChildAsync).</summary>
         public Microsoft.Extensions.Logging.ILogger<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>? SynchronizerLogger { get; set; }
 
@@ -756,7 +759,7 @@ public sealed partial class DecisionCommitServiceTests
             var records = new DecisionRecordWriter(WriterClient(), resolver, CoreAncestors(), EntitiesSeam ?? Entities.Object, RecordTypes, Clock, NullLogger<DecisionRecordWriter>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
             return new DecisionCommitService(access, plans, new DecisionActionExecutors(RealExecutors ?? Executors.Values.Cast<IDecisionActionExecutor>()), records, WriterClient(),
                 EntitiesSeam ?? Entities.Object, ProbeOverride ?? Probe.Object, Identity.Object, AssignedAccessTestDoubles.Representation(Links), LedgerStore ?? Ledger, FollowUps.Object, Lease, PlanReads,
-                Synchronizer(), new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance), UserSeam ?? User.Object,
+                Synchronizer(), new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance), UserSeam ?? User.Object, Reader.Resolver, Reader.SystemUsers,
                 Clock, Configuration ?? new ConfigurationBuilder().Build(), Logger ?? CommitLogger ?? NullLogger<DecisionCommitService>.Instance);
         }
 
@@ -815,14 +818,17 @@ public sealed partial class DecisionCommitServiceTests
 
         private static DecisionRecordRef[] DefaultWritten(string code) => code switch
         {
-            "revise-budget" => [new("sprk_budgetrevision", RevisionId), new("sprk_budget", Budget)],
-            "create-budget" => [new("sprk_budget", Budget)],
-            "add-todo" => [new("sprk_todo", TodoId)],
-            "send-budget-inquiry" => [new("sprk_servicerequest", ServiceRequestId), new("sprk_communication", CommunicationId)],
-            "send-email" => [new("sprk_communication", Guid.Parse("c0430000-0000-4000-8000-000000000055"))],
+            // #4478: the writers the real executors state (DecisionActionExecutorsTests pins them).
+            "revise-budget" => [ByApplication("sprk_budgetrevision", RevisionId), new("sprk_budget", Budget) { Writer = DecisionRefWriter.Caller }],
+            "create-budget" => [ByApplication("sprk_budget", Budget)],
+            "add-todo" => [ByApplication("sprk_todo", TodoId)],
+            "send-budget-inquiry" => [LandedServiceRequest, ByApplication("sprk_communication", CommunicationId)],
+            "send-email" => [ByApplication("sprk_communication", Guid.Parse("c0430000-0000-4000-8000-000000000055"))],
             _ => [],
         };
     }
+
+    private static DecisionRecordRef ByApplication(string entity, Guid id) => new(entity, id) { Writer = DecisionRefWriter.Application };
 
     internal static HttpContext Http(bool withClaims = true)
     {

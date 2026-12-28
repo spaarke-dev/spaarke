@@ -17,7 +17,7 @@ last-reviewed: 2026-11-05
 
 **Does**: closes out the Project Issue cleanly — sets Status, captures Closed Date, captures final task counts, closes the Issue, writes a local `.archived` marker file.
 
-**Does NOT**: delete the worktree. Spaarke operators **keep worktrees long after project archive** as long-lived dev environments. Worktree cleanup is a separate workflow (manual `git worktree remove`, or a dedicated cleanup skill if/when one exists).
+**Does NOT**: delete the worktree. Spaarke operators **keep worktrees long after project archive** as long-lived dev environments. Worktree cleanup is a separate workflow (`pwsh scripts/worktree/Remove-WorktreeSafe.ps1 -Path <path>`, never a bare `git worktree remove`, which deletes through junctions).
 
 **Spec deviation note**: This overrides the original D-18 / NFR-09 in `spec.md` which called for worktree deletion. The override is operator-driven (decision: 2026-06-25 walkthrough feedback).
 
@@ -115,6 +115,10 @@ Worktree: c:/code_files/spaarke-wt-{slug} (PRESERVED — not removed by this ski
 Remote branch: work/{slug} (still on origin)
 Issue: #N (closed)
 ```
+
+`scripts/worktree/Clean-DevMachine.ps1` reads this file from master. Once `projects/INDEX.md` no longer lists the project, it removes the worktree after 14 idle days if it is merged and clean, but only when `Final status`, `Worktree` (path and the exact "PRESERVED — not removed by this skill; clean up separately if desired" remark) and `Remote branch` are written as above. A worktree used again more than three days after the `Archived` date is kept. To keep the worktree for good, replace that remark with the reason.
+
+Then remove the project's row from `projects/INDEX.md` (its maintenance contract assigns this to this skill). While the row is there the project counts as open and its worktree is never cleaned up; leave the row only when the operator wants that.
 
 The folder + `.archived` mark this project as closed. The worktree remains usable — operator can revisit, re-run tools, or clean up at their own cadence (via a separate workflow, not this skill).
 

@@ -6,6 +6,7 @@
   "title": "File Response to Written Opinion of the ISA (ISA/237) (migrated legacy rule 708)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [
     708,

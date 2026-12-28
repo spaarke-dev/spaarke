@@ -100,6 +100,13 @@ public static class HandlerIds
     /// <summary>H9 -- BFF artifact-based deploy (CI-published blob).</summary>
     public const string H9 = "H9";
 
+    /// <summary>
+    /// H9b -- the document-pointer settings (#4203). Checks every document that has an item id and turns on the stamp BFF's
+    /// two DocumentPointer settings only when their checks hold; reports what is still owed. Never writes a document, never
+    /// turns a setting off. Runs after H9; H13 waits for it. Both models.
+    /// </summary>
+    public const string H9b = "H9b";
+
     /// <summary>H10 -- Dataverse App User + Graph app-role parity.</summary>
     public const string H10 = "H10";
 
@@ -168,6 +175,6 @@ public static class HandlerIds
     /// </summary>
     public static readonly IReadOnlyList<string> Dispatchable =
     [
-        H0, H05, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H10, H11, H11b, H11c, H12a, H12b, H12c, H13, H14,
+        H0, H05, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H9b, H10, H11, H11b, H11c, H12a, H12b, H12c, H13, H14,
     ];
 }

@@ -221,8 +221,8 @@ public class DecisionActionExecutorsTests
         writer.Org.Verify(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);
 
         outcome.Written.Should().Equal(
-            new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId),
-            new DecisionRecordRef("sprk_budget", BudgetId));
+            new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId) { Writer = DecisionRefWriter.Application },
+            new DecisionRecordRef("sprk_budget", BudgetId) { Writer = DecisionRefWriter.Caller });
     }
 
     /// <summary>An ownership resolver that records the context it was asked about and answers as the real one does for a
@@ -368,7 +368,7 @@ public class DecisionActionExecutorsTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
         outcome.ReasonCode.Should().Be(DecisionActionReasons.BudgetAmountNotWritten);
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId) { Writer = DecisionRefWriter.Application });
         outcome.PossiblyWritten.Should().BeEmpty("a 403 is a clear refusal: the amount was not written");
         user.Patches.Should().ContainSingle("one attempt, as the user, no retry");
         writer.Org.Verify(o => o.UpdateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -387,7 +387,7 @@ public class DecisionActionExecutorsTests
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
         outcome.Written.Should().BeEmpty();
         user.Patches.Should().BeEmpty("the amount follows the revision, never precedes it");
-        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId));
+        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId) { Writer = DecisionRefWriter.Application });
     }
 
     [Theory]
@@ -450,7 +450,7 @@ public class DecisionActionExecutorsTests
         var outcome = await executor.ExecuteAsync(Request([], EventItem), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(EventItem);
+        outcome.Written.Should().Equal(EventItem with { Writer = DecisionRefWriter.Application });
         cores.Verify(c => c.CompleteEventAsync(It.IsAny<HttpContext>(), ItemId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -467,7 +467,7 @@ public class DecisionActionExecutorsTests
         var outcome = await executor.ExecuteAsync(Request([], TodoItem), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(TodoItem);
+        outcome.Written.Should().Equal(TodoItem with { Writer = DecisionRefWriter.Caller });
         sent!.Value.GetProperty("statecode").GetInt32().Should().Be(1);
         sent.Value.GetProperty("statuscode").GetInt32().Should().Be(2);
         sent.Value.GetProperty("sprk_completedon").GetString().Should().Be("2026-10-09T12:00:00Z");
@@ -528,7 +528,7 @@ public class DecisionActionExecutorsTests
             Request(new() { ["dueDate"] = "2026-11-02", ["reason"] = "Client asked" }, EventItem), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(EventItem);
+        outcome.Written.Should().Equal(EventItem with { Writer = DecisionRefWriter.Caller });
         sent.Should().Be(new UpdateEventDueAssigneeRequest(new DateOnly(2026, 11, 2), null));
     }
 
@@ -631,7 +631,7 @@ public class DecisionActionExecutorsTests
             Request(new() { ["responseDate"] = "2026-10-30", ["reason"] = "Awaiting counsel" }, WorkAssignmentItem), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(WorkAssignmentItem);
+        outcome.Written.Should().Equal(WorkAssignmentItem with { Writer = DecisionRefWriter.Caller });
         user.Patches.Should().ContainSingle();
         user.Patches[0].Path.Should().Be($"sprk_workassignments({ItemId:D})");
         JsonDocument.Parse(user.Patches[0].Body).RootElement.EnumerateObject().Select(p => p.Name)
@@ -662,7 +662,7 @@ public class DecisionActionExecutorsTests
             Request(new() { ["response"] = "delivered-on-the-matter", ["note"] = "Sent by courier" }, WorkAssignmentItem), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(WorkAssignmentItem);
+        outcome.Written.Should().Equal(WorkAssignmentItem with { Writer = DecisionRefWriter.Caller });
         user.Patches.Should().ContainSingle();
         user.Patches[0].Path.Should().Be($"sprk_workassignments({ItemId:D})");
         var body = JsonDocument.Parse(user.Patches[0].Body).RootElement;
@@ -733,7 +733,7 @@ public class DecisionActionExecutorsTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
         sent.Should().ContainSingle().Which.To.Should().Equal("counsel@firm.example");
-        outcome.Written.Should().ContainSingle().Which.Entity.Should().Be("sprk_communication");
+        outcome.Written.Should().ContainSingle().Which.Should().Match<DecisionRecordRef>(r => r.Entity == "sprk_communication" && r.Writer == DecisionRefWriter.Application);
     }
 
     [Fact]
@@ -859,7 +859,7 @@ public class DecisionActionExecutorsTests
             CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_todo", created));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_todo", created) { Writer = DecisionRefWriter.Application });
         table.Should().Be("sprk_todo");
         var body = sent!.Value;
         body.GetProperty("sprk_name").GetString().Should().Be("Chase the revised budget");
@@ -889,7 +889,7 @@ public class DecisionActionExecutorsTests
             CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_event", created));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_event", created) { Writer = DecisionRefWriter.Application });
         table.Should().Be("sprk_event");
         sent!.Value.GetProperty("sprk_eventname").GetString().Should().Be("Budget call");
         sent.Value.GetProperty("sprk_duedate").GetString().Should().Be("2026-10-22");
@@ -1005,7 +1005,7 @@ public class DecisionActionExecutorsTests
             CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_workassignment", created));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_workassignment", created) { Writer = DecisionRefWriter.Application });
         table.Should().Be("sprk_workassignment");
         var body = sent!.Value;
         body.GetProperty("sprk_name").GetString().Should().Be("Review the revised budget");
@@ -1073,7 +1073,7 @@ public class DecisionActionExecutorsTests
         }, created);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_event", created)); // its id is in the step's written list
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_event", created) { Writer = DecisionRefWriter.Application }); // its id is in the step's written list
         table.Should().Be("sprk_event", "a Task is a sprk_event, not a sprk_todo and not a sprk_workassignment");
         var body = sent!.Value;
         body.GetProperty("sprk_eventname").GetString().Should().Be("Set up the budget for this matter");
@@ -1235,7 +1235,7 @@ public class DecisionActionExecutorsTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
         outcome.Code.Should().Be("create-budget");
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budget", created));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budget", created) { Writer = DecisionRefWriter.Application });
         table.Should().Be("sprk_budget");
         var body = sent!.Value;
         body.GetProperty("sprk_name").GetString().Should().Be("Budget 2026-10-09");
@@ -1528,7 +1528,7 @@ public class DecisionActionExecutorsTests
 
         var sent = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm));
         sent.Status.Should().Be(DecisionActionStatus.Done);
-        sent.Written.Should().Equal(new DecisionRecordRef("sprk_servicerequest", sr), new DecisionRecordRef("sprk_communication", comm));
+        sent.Written.Should().Equal(new DecisionRecordRef("sprk_servicerequest", sr) { Writer = DecisionRefWriter.Application }, new DecisionRecordRef("sprk_communication", comm) { Writer = DecisionRefWriter.Application });
 
         foreach (var refused in new[] { BudgetInquiryOutcome.NotConfirmed, BudgetInquiryOutcome.Invalid, BudgetInquiryOutcome.Refused })
         {
@@ -1543,13 +1543,13 @@ public class DecisionActionExecutorsTests
 
         var sendFailed = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.SendFailed, sr));
         sendFailed.Status.Should().Be(DecisionActionStatus.Failed);
-        sendFailed.Written.Should().Equal(new[] { new DecisionRecordRef("sprk_servicerequest", sr) }, "the row exists; the email did not go");
+        sendFailed.Written.Should().Equal(new[] { new DecisionRecordRef("sprk_servicerequest", sr) { Writer = DecisionRefWriter.Application } }, "the row exists; the email did not go");
         sendFailed.SendFailure.Should().Be(DecisionSendFailure.NotSent, "task 191: SendFailed means definitely not sent");
 
         var unknown = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.SendOutcomeUnknown, sr));
         unknown.Status.Should().Be(DecisionActionStatus.Failed);
         unknown.SendFailure.Should().Be(DecisionSendFailure.Unknown, "task 191: the email may have gone out");
-        unknown.Written.Should().Equal(new[] { new DecisionRecordRef("sprk_servicerequest", sr) });
+        unknown.Written.Should().Equal(new[] { new DecisionRecordRef("sprk_servicerequest", sr) { Writer = DecisionRefWriter.Application } });
         unknown.Detail.Should().Contain("may have been sent");
 
         sent.SendFailure.Should().BeNull();
@@ -1663,7 +1663,7 @@ public class DecisionActionExecutorsTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
         outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
-        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_servicerequest", sr));
+        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_servicerequest", sr) { Writer = DecisionRefWriter.Application });
         outcome.Written.Should().BeEmpty("it is not known to have landed");
         outcome.SendFailure.Should().BeNull("no send was attempted, and a send classification is what lets the route resume an inquiry");
         outcome.Detail.Should().Be($"The service request may have been created; check before trying again. Nothing was sent. ({DecisionActionReasons.WriteFailed})");
@@ -2296,7 +2296,7 @@ public class DecisionActionExecutorsTests
         var fiveHundred = await new RescheduleExecutor(Probe(CanWrite).Object, OpenEventUser(), cores.Object).ExecuteAsync(
             Request(new() { ["dueDate"] = "2026-11-02" }, TodoItem), CancellationToken.None);
         fiveHundred.Status.Should().Be(DecisionActionStatus.Failed);
-        fiveHundred.PossiblyWritten.Should().Equal(TodoItem);
+        fiveHundred.PossiblyWritten.Should().Equal(TodoItem with { Writer = DecisionRefWriter.Caller });
         fiveHundred.Written.Should().BeEmpty();
 
         // a core that never answers (the HTTP client's timeout surfaces as TaskCanceledException while the request lives)
@@ -2305,7 +2305,7 @@ public class DecisionActionExecutorsTests
         var timedOut = await new MarkCompleteExecutor(Probe(CanWrite).Object, OpenEventUser(), timing.Object, new FakeTimeProvider(Now)).ExecuteAsync(
             Request([], EventItem), CancellationToken.None);
         timedOut.Status.Should().Be(DecisionActionStatus.Failed);
-        timedOut.PossiblyWritten.Should().Equal(EventItem);
+        timedOut.PossiblyWritten.Should().Equal(EventItem with { Writer = DecisionRefWriter.Application });
         timedOut.Written.Should().BeEmpty();
 
         // a work assignment patch that answers 500
@@ -2313,7 +2313,7 @@ public class DecisionActionExecutorsTests
         var patched = await new ExtendResponseDateExecutor(Probe(CanWrite).Object, user).ExecuteAsync(
             Request(new() { ["responseDate"] = "2026-10-30" }, WorkAssignmentItem), CancellationToken.None);
         patched.Status.Should().Be(DecisionActionStatus.Failed);
-        patched.PossiblyWritten.Should().Equal(WorkAssignmentItem);
+        patched.PossiblyWritten.Should().Equal(WorkAssignmentItem with { Writer = DecisionRefWriter.Caller });
         patched.Written.Should().BeEmpty();
 
         // the narrow event write failing
@@ -2323,7 +2323,7 @@ public class DecisionActionExecutorsTests
         var eventFail = await new ReassignExecutor(Probe(CanWrite).Object, OpenEventUser(), eventCores.Object).ExecuteAsync(
             Request(ReassignParams(), EventItem), CancellationToken.None);
         eventFail.Status.Should().Be(DecisionActionStatus.Failed);
-        eventFail.PossiblyWritten.Should().Equal(EventItem);
+        eventFail.PossiblyWritten.Should().Equal(EventItem with { Writer = DecisionRefWriter.Caller });
         eventFail.Written.Should().BeEmpty();
 
         // the budget amount write answering 500: the revision AND the budget are possibly written
@@ -2333,15 +2333,40 @@ public class DecisionActionExecutorsTests
         var revise = await new ReviseBudgetExecutor(Probe(CanWrite).Object, budgetUser, writer.Build(), Owner().Object,
             new FakeTimeProvider(Now), NullLogger<ReviseBudgetExecutor>.Instance).ExecuteAsync(Request(ReviseParams()), CancellationToken.None);
         revise.Status.Should().Be(DecisionActionStatus.Failed);
-        revise.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId));
-        revise.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_budget", BudgetId));
+        revise.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId) { Writer = DecisionRefWriter.Application });
+        revise.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_budget", BudgetId) { Writer = DecisionRefWriter.Caller });
+    }
+
+    /// <summary>An executor whose author did not state who writes its subject.</summary>
+    private sealed class UndeclaredWriterExecutor(bool faults) : DecisionExecutorBase
+    {
+        public override string Code => "undeclared-writer";
+
+        public override Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct) =>
+            Task.FromResult<DecisionActionOutcome?>(null);
+
+        protected override Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct) =>
+            faults ? throw new TimeoutException("no answer") : Task.FromResult(DecisionActionOutcome.Done(Code, WrittenSubject(request)));
+    }
+
+    [Theory(DisplayName = "4478: an executor that does not state its subject's writer yields a ref whose writer is unknown")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SubjectWriter_NotStated_IsUnknown_WrittenOrPossiblyWritten(bool faults)
+    {
+        var outcome = await new UndeclaredWriterExecutor(faults).ExecuteAsync(Request([], EventItem), CancellationToken.None);
+
+        outcome.Status.Should().Be(faults ? DecisionActionStatus.Failed : DecisionActionStatus.Done);
+        var subject = (faults ? outcome.PossiblyWritten : outcome.Written).Should().ContainSingle().Which;
+        (subject.Entity, subject.Id).Should().Be((EventItem.Entity, EventItem.Id));
+        subject.Writer.Should().Be(DecisionRefWriter.Unknown);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
     // Round 3: confirmed vs possible writes; a timeout after the revision exists
     // ---------------------------------------------------------------------------------------------------------------
 
-    private static readonly DecisionRecordRef BudgetRef = new("sprk_budget", BudgetId);
+    private static readonly DecisionRecordRef BudgetRef = new("sprk_budget", BudgetId) { Writer = DecisionRefWriter.Caller };
 
     [Theory]
     [InlineData(500)]
@@ -2358,7 +2383,7 @@ public class DecisionActionExecutorsTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
         outcome.ReasonCode.Should().Be(DecisionActionReasons.BudgetAmountNotWritten);
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId) { Writer = DecisionRefWriter.Application });
         outcome.PossiblyWritten.Should().Equal(BudgetRef);
     }
 
@@ -2374,7 +2399,7 @@ public class DecisionActionExecutorsTests
             new FakeTimeProvider(Now), NullLogger<ReviseBudgetExecutor>.Instance).ExecuteAsync(Request(ReviseParams()), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId) { Writer = DecisionRefWriter.Application });
         outcome.PossiblyWritten.Should().Equal(BudgetRef);
     }
 
@@ -2428,7 +2453,7 @@ public class DecisionActionExecutorsTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
         writer.Attempted.Single().Id.Should().NotBe(Guid.Empty);
-        outcome.Written.Should().Contain(new DecisionRecordRef("sprk_budgetrevision", writer.Attempted.Single().Id));
+        outcome.Written.Should().Contain(new DecisionRecordRef("sprk_budgetrevision", writer.Attempted.Single().Id) { Writer = DecisionRefWriter.Application });
     }
 
     public static IEnumerable<object[]> UnansweredCreateFaults() =>
@@ -2450,7 +2475,7 @@ public class DecisionActionExecutorsTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
         outcome.Written.Should().BeEmpty();
-        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId));
+        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_budgetrevision", writer.RevisionId) { Writer = DecisionRefWriter.Application });
         user.Patches.Should().BeEmpty("the amount is never written when the revision is unconfirmed");
     }
 
@@ -2676,6 +2701,6 @@ public class DecisionActionExecutorsTests
             .ExecuteAsync(Request(new() { ["response"] = "no-longer-needed" }, WorkAssignmentItem), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
-        outcome.PossiblyWritten.Should().ContainSingle().Which.Should().Be(WorkAssignmentItem);
+        outcome.PossiblyWritten.Should().ContainSingle().Which.Should().Be(WorkAssignmentItem with { Writer = DecisionRefWriter.Caller });
     }
 }

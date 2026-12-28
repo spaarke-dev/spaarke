@@ -1,6 +1,6 @@
 # GitHub Actions → Azure OIDC Setup
 
-> **Created**: 2026-08-27
+> **Created**: 2026-08-27 · **Last updated**: 2026-12-23 (production identities, section 2.1; where secrets live, section 2.2)
 > **Applies to**: every workflow in `.github/workflows/` that calls `azure/login@v2`
 > **Symptom this fixes**: `AADSTS700213: No matching federated identity record found for presented assertion subject 'repo:spaarke-dev/spaarke:...'`
 
@@ -30,12 +30,39 @@ GitHub's assertion changes depending on **how the job runs**. A job that declare
 |---|---|
 | `repo:spaarke-dev/spaarke:ref:refs/heads/master` | `publish-provisioning-arm-artifacts`, `build-provisioning-sidecar`, `publish-dataverse-solutions-manifest` |
 | `repo:spaarke-dev/spaarke:environment:dev` | `deploy-spaarke-ai` |
-| `repo:spaarke-dev/spaarke:environment:staging` | `deploy-bff-api` |
-| `repo:spaarke-dev/spaarke:environment:production` | `deploy-bff-api`, `deploy-spaarke-ai` |
+| `repo:spaarke-dev/spaarke:environment:staging` | `deploy-promote` (target `staging`) |
+| `repo:spaarke-dev/spaarke:environment:production` | `deploy-bff-api`, `deploy-promote` (target `production`), `deploy-spaarke-ai` (production). **Moves to its own identity: section 2.1** |
 
 Only the first unblocks the currently-red workflow. **The rest will fail identically the first time they actually run** — create all four now rather than rediscovering this three more times.
 
 > **Never add `repo:spaarke-dev/spaarke:pull_request` (removed 2026-10-08, #1446).** No workflow signs in to Azure on a pull request (`build-provisioning-sidecar`, `publish-dataverse-solutions-manifest` skip `azure/login` there). With that subject trusted, any same-repo pull request could edit a workflow and sign in as this app with all of its Azure roles before review. Credential `gh-pull_request` was deleted from the app on 2026-10-08.
+
+### 2.1 Production signs in with its own identities (deploy window)
+
+Added 2026-12-23 (`ci-self-hosting-r1` task 026). GitHub's required reviewer and wait timer are not available for a private repository on a personal account, so the production gate moves to Azure:
+
+| GitHub environment | Its only trusted subject | Role, only while a window is open | Environment variables |
+|---|---|---|---|
+| `production` | `repo:spaarke-dev/spaarke:environment:production` | `Website Contributor` on the production resource group | `PROD_DEPLOY_CLIENT_ID`, `PROD_DEPLOY_SUBSCRIPTION_ID` |
+| `external-spa-prod` | `repo:spaarke-dev/spaarke:environment:external-spa-prod` | `Key Vault Secrets User` on the one secret that holds the Static Web Apps token | `PROD_DEPLOY_CLIENT_ID`, `PROD_DEPLOY_KEY_VAULT`, `PROD_DEPLOY_SWA_TOKEN_SECRET` |
+
+Rules for both identities:
+
+- One federated credential each. No client secret and no certificate, on the app registration or on its service principal, and no standing role. The window script refuses to run if it finds another trusted subject or a stored credential.
+- Only `scripts/deploy/Open-ProdDeployWindow.ps1` grants the role, and it removes it again. Use: [`production-release.md`](../procedures/production-release.md#production-deploy-window-github-workflows).
+- `PROD_DEPLOY_CLIENT_ID` in the `production` environment is the switch. While it is unset, the production jobs sign in with the shared app as before.
+- Any job that writes to a production resource declares `environment: production`, a staging slot of a production App Service and a rollback included. A job with no `environment:` presents the `master` subject and signs in as the shared app.
+- The gate holds only while the shared app, and every other identity that trusts this repository, has no way to write to production. When you add a role or a federated credential anywhere, check that first.
+
+Setup steps: `projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md`.
+
+### 2.2 Where each secret lives
+
+- **A deploy secret is an environment secret.** Add it with `gh secret set NAME --env ENVIRONMENT`, never at repository level. Only a job that declares that `environment:` can read it; in any other job it is an empty string, without an error.
+- **The CI tiers receive no secret.** `ci-router.yml` passes none to `ci-tier1-blocking.yml` and `ci-tier2-advisory.yml`. If a tier job ever needs one, pass it by name and declare it in the tier with `required: true`.
+- **Exception:** `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` stay at repository level. They are identifiers, not credentials, and the build and publish workflows that sign in with the `master` subject declare no environment.
+
+Which workflow reads which secret: `projects/ci-self-hosting-r1/notes/secrets-map.md`.
 
 ---
 
@@ -132,7 +159,10 @@ The FIC lets the workflow **prove who it is**. It grants **no permissions**. Eac
 | `publish-provisioning-arm-artifacts` | `Storage Blob Data Contributor` on the account in `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT` |
 | `publish-dataverse-solutions-manifest` | same storage account |
 | `build-provisioning-sidecar` | `AcrPush` on the registry in `SIDECAR_ACR_LOGIN_SERVER` |
-| `deploy-bff-api`, `deploy-spaarke-ai` | scope-appropriate role on the target resource group / subscription |
+| `deploy-bff-api`, `deploy-promote` (production) | `Website Contributor` on the target resource group, granted by the deploy window only (section 2.1) |
+| `deploy-spaarke-ai` | No Azure role on a target: it needs an application user in the target Dataverse environment |
+
+A production job without an open deploy window fails at the login itself, with `No subscriptions found`: its identity has no role anywhere (section 2.1). That is the gate working, not a broken credential.
 
 **If login succeeds and the next step returns 403, that is the RBAC gap — not a regression in this setup.** The two failure modes look similar in the log and are commonly conflated.
 

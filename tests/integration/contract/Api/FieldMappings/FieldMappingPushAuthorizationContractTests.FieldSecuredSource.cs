@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Xunit;
@@ -154,15 +155,19 @@ public partial class FieldMappingPushAuthorizationContractTests
     /// </summary>
     [Theory]
     [InlineData("sprk_externalobjectid")]
+    [InlineData("sprk_externalobjectidkey")] // #4409: the identity uniqueness mirror
+    [InlineData("azureactivedirectoryobjectid")] // #4409 review: a user's Entra object id
     [InlineData("adx_identity_passwordhash")]
     [InlineData("sprk_vendororg")]      // an invoice's firm
     [InlineData("sprk_primarycontact")] // a user's own contact
     [InlineData("sprk_documentfilingpending")] // task 154: a communication's email-document filing retry marker
+    [InlineData("sprk_isinternalonly")]
     public async Task Push_OnAFilingEdge_ARuleReadingAnAccessModelColumn_IsNotReadAppOnly_AndIsNamed(string accessColumn)
     {
         await using var host = await PushHost.StartAsync();
         host.Probe.Rights = AccessRights.Read;
         host.ExtraSourceAttributes.Add(accessColumn);
+        host.SourceColumnSecurity["sprk_clientreference"] = true; // the business column beside it is field-secured
         host.ArrangeHappyPathData(
             sourceValue: null,
             lookupsToSource: [FilingLookup],

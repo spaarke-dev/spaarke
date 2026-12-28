@@ -30,6 +30,9 @@ public class PlaybookUseMemoCallerGuardTests
         // The MCP start: the run decision, then the create decision, both before the create (DetachedPlaybookRunner.StartReservedAsync).
         "src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs",
         "src/server/api/Sprk.Bff.Api/Services/Ai/AnalysisStartService.cs",
+        // GET analysis chat context (#4309): one read-only decision per request, after the resolver; the request writes no
+        // playbook and is not long-lived.
+        "src/server/api/Sprk.Bff.Api/Api/Ai/AnalysisChatContextEndpoints.cs",
     };
 
     private static readonly Regex DecisionCall = new(

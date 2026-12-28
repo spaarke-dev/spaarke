@@ -6,11 +6,12 @@ using Xunit;
 
 namespace Spaarke.ArchTests;
 
-/// <summary>One { table, verb, depth } row of <c>config/billing-admin-role-grants.json</c>.</summary>
-internal sealed record BillingAdminGrant(string Table, string Verb, string Depth)
+/// <summary>One { table, verb, depth } row of <c>config/billing-admin-role-grants.json</c>; a <c>rateCardGrants</c> row also names the
+/// table's schema name.</summary>
+internal sealed record BillingAdminGrant(string Table, string Verb, string Depth, string? SchemaName = null)
 {
-    /// <summary>The privilege name as the role source spells it: <c>prv{Verb}{table}</c>.</summary>
-    internal string Privilege => $"prv{Verb}{Table}";
+    /// <summary>The privilege name as the role source spells it: <c>prv{Verb}{schemaName}</c>, or <c>prv{Verb}{table}</c> without one.</summary>
+    internal string Privilege => $"prv{Verb}{SchemaName ?? Table}";
 }
 
 /// <summary>
@@ -25,6 +26,7 @@ internal sealed record BillingAdminRoleGrants(
     IReadOnlyList<(string LogicalName, string SchemaName)> AdminTables,
     IReadOnlyList<(string Verb, string Depth)> AdminVerbs,
     IReadOnlyList<BillingAdminGrant> ProcedureGrants,
+    IReadOnlyList<BillingAdminGrant> RateCardGrants,
     string CoreUserRoleName,
     IReadOnlyList<BillingAdminGrant> CoreUserGrants,
     IReadOnlyList<string> StripRoles,
@@ -48,7 +50,7 @@ internal sealed record BillingAdminRoleGrants(
 
     /// <summary>
     /// The role's set beyond the platform defaults: privilege name (the role source's casing: the schema name on the rule and policy
-    /// tables, the logical name on the Procedure tables) -> depth.
+    /// tables and on the rate card tables, the logical name on the Procedure tables) -> depth.
     /// </summary>
     internal IReadOnlyDictionary<string, string> RoleSet
     {
@@ -61,7 +63,7 @@ internal sealed record BillingAdminRoleGrants(
                     set.Add($"prv{verb}{schema}", depth);
             }
 
-            foreach (var g in ProcedureGrants)
+            foreach (var g in ProcedureGrants.Concat(RateCardGrants))
                 set.Add(g.Privilege, g.Depth);
             return set;
         }
@@ -115,13 +117,14 @@ internal sealed record BillingAdminRoleGrants(
                 problems.Add($"{where} has depth '{depth}', not one of {string.Join(", ", Depths)}");
         }
 
-        List<BillingAdminGrant> Grants(JsonObject? o, string where, string name)
+        List<BillingAdminGrant> Grants(JsonObject? o, string where, string name, bool withSchemaName = false)
         {
             var list = new List<BillingAdminGrant>();
             foreach (var row in Rows(o, where, name))
             {
                 var r = row as JsonObject;
-                var g = new BillingAdminGrant(Text(r, $"{where}{name}[].", "table"), Text(r, $"{where}{name}[].", "verb"), Text(r, $"{where}{name}[].", "depth"));
+                var g = new BillingAdminGrant(Text(r, $"{where}{name}[].", "table"), Text(r, $"{where}{name}[].", "verb"), Text(r, $"{where}{name}[].", "depth"),
+                    withSchemaName ? Text(r, $"{where}{name}[].", "schemaName") : null);
                 Check($"{where}{name}", g.Verb, g.Depth);
                 list.Add(g);
             }
@@ -144,6 +147,7 @@ internal sealed record BillingAdminRoleGrants(
             Check("adminVerbs", verb, depth);
 
         var procedureGrants = Grants(file, "", "procedureGrants");
+        var rateCardGrants = Grants(file, "", "rateCardGrants", withSchemaName: true);
         var coreUser = Obj(file, "", "coreUser");
         var coreUserName = Text(coreUser, "coreUser.", "roleName");
         var coreGrants = Grants(coreUser, "coreUser.", "grants");
@@ -177,7 +181,7 @@ internal sealed record BillingAdminRoleGrants(
 
         return new BillingAdminRoleGrants(
             roleId.ToLowerInvariant(), Text(role, "role.", "name"), Text(role, "role.", "description"),
-            adminTables, adminVerbs, procedureGrants, coreUserName, coreGrants,
+            adminTables, adminVerbs, procedureGrants, rateCardGrants, coreUserName, coreGrants,
             stripRoles, stripPrivilege, stripDepth, procedureTables, storedFile.Single(), platformDefaults);
     }
 }
@@ -198,6 +202,8 @@ internal sealed record BillingAdminRoleGrants(
 /// <item><b>The feature matrix agrees.</b> Each row of <see cref="FeatureRolePrivilegeGuardTests.Requirements"/> asking the Billing
 /// Administrator for a privilege on a Procedure table names a <c>procedureGrants</c> row at the same depth
 /// (<see cref="FeatureRowFindings"/>).</item>
+/// <item><b>The rate card tables stay out of <c>adminTables</c></b> (ISS-084, uac-r2 ruling 2026-12-22), whose verbs include Write, Append and
+/// AppendTo; they get <c>rateCardGrants</c>, which is Create at Basic only (<see cref="RateCardFindings"/>).</item>
 /// </list>
 /// <see cref="ProcedureRolePrivilegeGuardTests"/> and <see cref="RuleSetRolePrivilegeGuardTests"/> read their agreed grants from the
 /// file too. Enforced by: this guard (the live files give no finding; each seeded bad input gives its finding).
@@ -225,10 +231,11 @@ public class BillingAdminRoleGrantsFileGuardTests
         Assert.Equal(3, g.AdminTables.Count);
         Assert.Equal(5, g.AdminVerbs.Count);
         Assert.NotEmpty(g.ProcedureGrants);
+        Assert.Equal(3, g.RateCardGrants.Count);
         Assert.NotEmpty(g.CoreUserGrants);
         Assert.NotEmpty(g.StripRoles);
         Assert.NotEmpty(g.PlatformDefaults);
-        Assert.Equal(g.AdminTables.Count * g.AdminVerbs.Count + g.ProcedureGrants.Count, g.RoleSet.Count);
+        Assert.Equal(g.AdminTables.Count * g.AdminVerbs.Count + g.ProcedureGrants.Count + g.RateCardGrants.Count, g.RoleSet.Count);
     }
 
     [Fact(DisplayName = "billing-admin grants file must-fire: a document that is not JSON, lacks a field or names an unknown verb or depth is refused")]
@@ -244,6 +251,10 @@ public class BillingAdminRoleGrantsFileGuardTests
             (Mutate(good, f => f["role"]!.AsObject().Remove("id")), "role.id"),
             (Mutate(good, f => f["role"]!["id"] = "not-a-guid"), "is not a GUID"),
             (Mutate(good, f => f["procedureGrants"] = new JsonArray()), "procedureGrants"),
+            (Mutate(good, f => f.Remove("rateCardGrants")), "rateCardGrants"),
+            (Mutate(good, f => f["rateCardGrants"] = new JsonArray()), "rateCardGrants"),
+            (Mutate(good, f => f["rateCardGrants"]![2]!.AsObject().Remove("schemaName")), "rateCardGrants[].schemaName"),
+            (Mutate(good, f => f["rateCardGrants"]![0]!["depth"] = "Everywhere"), "depth 'Everywhere'"),
             (Mutate(good, f => f.Remove("coreUser")), "coreUser"),
             (Mutate(good, f => f["procedureGrants"]![0]!.AsObject().Remove("depth")), "procedureGrants[].depth"),
             (Mutate(good, f => f["adminVerbs"]![1]!["depth"] = "deep"), "depth 'deep'"),
@@ -270,7 +281,7 @@ public class BillingAdminRoleGrantsFileGuardTests
     /// Agreements: ebilling-r1 task 120 (D-76, D-108, D-185 / #2285; owner EB-D-162: Read Deep; uac-r2 review of task 120: the markers
     /// at Basic, never Delete / Assign / Share), task 121 (D-76; uac-r2 e876f5b6ff, clarified ca894866e3: the Procedure grants and Core
     /// User's O-6 Reads; condition 2: the placement tables), task 084f (EB-D-220, uac-r2 agreed 2026-11-12: Read Deep on
-    /// sprk_procedureassignment), and SECURE-PROJECT-ENVIRONMENT-SETUP.md section 5.4 (the platform defaults).
+    /// sprk_procedureassignment), ISS-084 (uac-r2 ruling 2026-12-22: Create at Basic on the rate card tables), and SECURE-PROJECT-ENVIRONMENT-SETUP.md section 5.4 (the platform defaults).
     /// CHANGING THE FILE REQUIRES CHANGING THIS SNAPSHOT, so every grant change lands in tests/** and runs code-review + adr-check (root
     /// CLAUDE.md section 8) and is reviewed by uac-r2 (a Procedure or Core User grant needs its written agreement, cited in the row).
     /// </summary>
@@ -301,6 +312,9 @@ public class BillingAdminRoleGrantsFileGuardTests
         "Spaarke Billing Administrator: prvWritesprk_procedure at Global",
         "Spaarke Billing Administrator: prvReadsprk_procedureversion at Global",
         "Spaarke Billing Administrator: prvReadsprk_procedureassignment at Deep",
+        "Spaarke Billing Administrator: prvCreatesprk_ratecard at Basic",
+        "Spaarke Billing Administrator: prvCreatesprk_ratecardrate at Basic",
+        "Spaarke Billing Administrator: prvCreatesprk_Timekeeper at Basic",
         "core user role Spaarke Core User",
         "Spaarke Core User: prvReadsprk_procedure at Global",
         "Spaarke Core User: prvReadsprk_procedureversion at Global",
@@ -329,7 +343,7 @@ public class BillingAdminRoleGrantsFileGuardTests
         lines.AddRange(g.AdminTables.Select(t => $"admin table {t.LogicalName} (privileges spelled {t.SchemaName})"));
         foreach (var (_, schema) in g.AdminTables)
             lines.AddRange(g.AdminVerbs.Select(v => $"{g.RoleName}: prv{v.Verb}{schema} at {v.Depth}"));
-        lines.AddRange(g.ProcedureGrants.Select(p => $"{g.RoleName}: {p.Privilege} at {p.Depth}"));
+        lines.AddRange(g.ProcedureGrants.Concat(g.RateCardGrants).Select(p => $"{g.RoleName}: {p.Privilege} at {p.Depth}"));
         lines.Add($"core user role {g.CoreUserRoleName}");
         lines.AddRange(g.CoreUserGrants.Select(c => $"{g.CoreUserRoleName}: {c.Privilege} at {c.Depth}"));
         lines.AddRange(g.StripRoles.Select(r => $"strip {g.StripPrivilegeName} at {g.StripSourceDepth} from {r}"));
@@ -375,6 +389,10 @@ public class BillingAdminRoleGrantsFileGuardTests
             (f => f["adminTables"]![1]!["schemaName"] = "sprk_policy", "missing from the file: admin table sprk_policy (privileges spelled sprk_Policy)"),
             (f => ((JsonArray)f["procedureGrants"]!).Add(GrantJson("sprk_procedureversion", "Append", "Global")), "not in the agreed snapshot: Spaarke Billing Administrator: prvAppendsprk_procedureversion at Global"),
             (f => f["procedureGrants"]![4]!["depth"] = "Global", "not in the agreed snapshot: Spaarke Billing Administrator: prvReadsprk_procedureassignment at Global"),
+            (f => f["rateCardGrants"]![0]!["verb"] = "Write", "not in the agreed snapshot: Spaarke Billing Administrator: prvWritesprk_ratecard at Basic"),
+            (f => f["rateCardGrants"]![2]!["depth"] = "Deep", "not in the agreed snapshot: Spaarke Billing Administrator: prvCreatesprk_Timekeeper at Deep"),
+            (f => f["rateCardGrants"]![2]!["schemaName"] = "sprk_timekeeper", "missing from the file: Spaarke Billing Administrator: prvCreatesprk_Timekeeper at Basic"),
+            (f => ((JsonArray)f["rateCardGrants"]!).RemoveAt(1), "missing from the file: Spaarke Billing Administrator: prvCreatesprk_ratecardrate at Basic"),
             (f => ((JsonArray)f["coreUser"]!["grants"]!).Add(GrantJson("sprk_procedure", "Write", "Global")), "not in the agreed snapshot: Spaarke Core User: prvWritesprk_procedure at Global"),
             (f => f["coreUser"]!["roleName"] = "Spaarke Basic User", "not in the agreed snapshot: core user role Spaarke Basic User"),
             (f => ((JsonArray)f["procedureGrants"]!).Add(GrantJson("sprk_procedure", "Read", "Global")), "repeated in the file: Spaarke Billing Administrator: prvReadsprk_procedure at Global"),
@@ -424,6 +442,60 @@ public class BillingAdminRoleGrantsFileGuardTests
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------
+    // The rate card tables (ISS-084)
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>What the file gives on the rate card tables beyond the ruling, hard-coded so the rule does not rest on the snapshot alone:
+    /// one of the tables in <c>adminTables</c> (which would give it every <c>adminVerbs</c> verb), in <c>procedureGrants</c> or
+    /// <c>coreUser.grants</c>, or a <c>rateCardGrants</c> row that is not Create at Basic on one of the three tables.</summary>
+    internal static List<string> RateCardFindings(BillingAdminRoleGrants g)
+    {
+        static bool IsRateCardTable(string table) => RateCardRolePrivilegeGuardTests.Tables.Contains(table, StringComparer.OrdinalIgnoreCase);
+
+        return g.AdminTables.Where(t => IsRateCardTable(t.LogicalName) || IsRateCardTable(t.SchemaName))
+                .Select(t => $"adminTables names {t.LogicalName}: adminVerbs would give it Write, Append and AppendTo")
+            .Concat(g.ProcedureGrants.Where(p => IsRateCardTable(p.Table)).Select(p => $"procedureGrants names {p.Table}"))
+            .Concat(g.CoreUserGrants.Where(p => IsRateCardTable(p.Table)).Select(p => $"coreUser.grants names {p.Table}"))
+            .Concat(g.RateCardGrants.Where(r => r.Verb != "Create" || r.Depth != "Basic" || !IsRateCardTable(r.Table)
+                    || !string.Equals(r.Table, r.SchemaName, StringComparison.OrdinalIgnoreCase))
+                .Select(r => $"rateCardGrants gives {r.Privilege} at {r.Depth}: only Create at Basic on the three rate card tables is agreed"))
+            .ToList();
+    }
+
+    [Fact(DisplayName = "ISS-084: the rate card tables are never adminTables, and rateCardGrants is Create at Basic only")]
+    public void TheRateCardTablesGetOnlyCreateAtBasic()
+    {
+        var findings = RateCardFindings(BillingAdminRoleGrants.Live);
+        Assert.True(findings.Count == 0,
+            $"config/{BillingAdminRoleGrants.FileName} gives the Billing Administrator more than Create at Basic on a rate card table. At Basic, "
+            + "Write reaches imported rows owned by the administrator's default team, so a card could be published past the checks (uac-r2 ruling "
+            + "2026-12-22):\n  " + string.Join("\n  ", findings));
+    }
+
+    [Fact(DisplayName = "ISS-084 must-fire: a rate card table in adminTables or another list, and any rateCardGrants verb or depth but Create at Basic, is reported")]
+    public void RateCardFindingsFireOnEveryWiderGrant()
+    {
+        var good = BillingAdminRoleGrants.LiveJson();
+        Assert.Empty(RateCardFindings(BillingAdminRoleGrants.Parse(good))); // must-not-fire: the live file
+
+        List<string> With(Action<JsonObject> change) => RateCardFindings(BillingAdminRoleGrants.Parse(Mutate(good, change)));
+        foreach (var table in RateCardRolePrivilegeGuardTests.Tables)
+        {
+            Assert.StartsWith($"adminTables names {table}", Assert.Single(With(f => ((JsonArray)f["adminTables"]!).Add(
+                new JsonObject { ["logicalName"] = table, ["schemaName"] = table, ["reason"] = "seeded" }))), StringComparison.Ordinal);
+            JsonObject Row() => new() { ["table"] = table, ["verb"] = "Read", ["depth"] = "Basic", ["reason"] = "seeded" };
+            Assert.Single(With(f => ((JsonArray)f["procedureGrants"]!).Add(Row())));
+            Assert.Single(With(f => ((JsonArray)f["coreUser"]!["grants"]!).Add(Row())));
+        }
+
+        foreach (var verb in BillingAdminRoleGrants.Verbs.Where(v => v != "Create"))
+            Assert.Single(With(f => f["rateCardGrants"]![0]!["verb"] = verb));
+        foreach (var depth in BillingAdminRoleGrants.Depths.Where(d => d != "Basic"))
+            Assert.Single(With(f => f["rateCardGrants"]![2]!["depth"] = depth));
+        Assert.Single(With(f => f["rateCardGrants"]![1]!["schemaName"] = "sprk_ruleset"));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
     // The script reads the file
     // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -464,6 +536,9 @@ public class BillingAdminRoleGrantsFileGuardTests
             ("if ($name -eq \"prvCreatesprk_procedure\") { }", "privilege name"),
             // In-place widening of the grant variables, a depth literal, and a privilege name the file does not declare.
             ("$AdminVerbs += 'Delete'", "appended a literal"),
+            ("$RateCardTables = 'sprk_ratecard', 'sprk_timekeeper'", "assigned a literal"),
+            ("$RateCardTables['sprk_timekeeper'] = 'sprk_Timekeeper'", "entry set to a literal"),
+            ("Write-Host \"granting prvWritesprk_ratecard\"", "privilege name literal prvWritesprk_ratecard"),
             ("$wanted += [pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $g.Depth; Note = 'x' }", "appended a literal"),
             ("$AdminDepth['Write'] = 'Global'", "entry set to a literal"),
             ("$AdminDepth.Write = 'Global'", "entry set to a literal"),
@@ -636,7 +711,8 @@ public class BillingAdminRoleGrantsFileGuardTests
     /// them (<c>$wanted</c>, <c>$coreWanted</c>, <c>$procedureAllowedIds</c>: what the role and Core User are given).</summary>
     private const string GrantVariables =
         @"RoleId|RoleName|RoleDescription|AdminTables|AdminVerbs|AdminDepth|AdminProcedureGrants|CoreUserName|CoreProcedureGrants|StripRoles|"
-        + @"StripPrivilegeName|StripSourceDepth|ProcedureTables|StoredFileTable|PlatformDefaults|wanted|coreWanted|procedureAllowedIds";
+        + @"StripPrivilegeName|StripSourceDepth|ProcedureTables|StoredFileTable|PlatformDefaults|wanted|coreWanted|procedureAllowedIds|"
+        + @"AdminRateCardGrants|RateCardTables|rateCardAllowedIds";
 
     /// <summary>A grant variable assigned a literal: a quoted string, a non-empty hashtable, or an array of objects.</summary>
     private static readonly Regex GrantVariableLiteral = new(

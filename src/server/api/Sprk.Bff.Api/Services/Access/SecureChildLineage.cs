@@ -23,7 +23,8 @@ namespace Sprk.Bff.Api.Services.Access;
 /// canonical copy, an analysis's output file) are kept too — they can never widen what a child receives.</para>
 /// <para><b>Deliberately absent.</b> <c>sprk_servicerequest</c> lookups: a service request is a root of its own that the
 /// ownership resolver does not look through (<c>RecordOwnershipResolver.IsReparentableChild</c>), so a row filed only under
-/// a service request is never Secure-team-owned. Lookups to identity tables (contact, account, systemuser) are
+/// a service request is never Secure-team-owned. Likewise <c>sprk_importbatch</c> lookups (spaarke-data-onboarding-r1 task 036a,
+/// uac-r2 ruling 2026-12-08): both are <c>RecordOwnershipResolver.NonSecureCoreRoots</c>. Lookups to identity tables (contact, account, systemuser) are
 /// relationships, not parents.</para>
 /// <para>Pinned by <c>SecureChildLineageTests</c>: every codified child table has an entry, and every lookup targets a root
 /// or a codified child.</para>
@@ -150,9 +151,29 @@ internal static class SecureChildLineage
     private const string Matter = "sprk_matter";
     private const string WorkAssignment = "sprk_workassignment";
 
-    /// <summary>The three secure roots, from the ONE root table (never re-listed).</summary>
+    /// <summary>spaarke-ip-module-r1 task 030: the IP family, a secure root that is no external-grant root (task 031).</summary>
+    internal const string IpFamily = "sprk_ipfamily";
+
+    private const string IpRight = "sprk_ipright";
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the secure roots that are NOT external-grant roots. A row of one
+    /// carries <c>sprk_issecure</c> and the access columns like a matter, but no <c>sprk_externalrecordaccess</c> row can name it,
+    /// so an external caller never reaches it (<see cref="ExternalGrantRoot.TryTypeOf"/> answers false, and every external
+    /// reader fails closed on that).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> NonGrantRoots = [IpFamily];
+
+    /// <summary>The secure roots: the external-grant roots, from the ONE root table (never re-listed), and
+    /// <see cref="NonGrantRoots"/>.</summary>
     internal static readonly IReadOnlySet<string> Roots = new HashSet<string>(
-        Enum.GetValues<ExternalGrantRootType>().Select(ExternalGrantRoot.LogicalNameFor), StringComparer.OrdinalIgnoreCase);
+        Enum.GetValues<ExternalGrantRootType>().Select(ExternalGrantRoot.LogicalNameFor).Concat(NonGrantRoots),
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>spaarke-ip-module-r1 task 015/030: the typed IP regarding lookups on the activity-like children (live on
+    /// spaarkedev1): the family stamp and the right. Appended last, so no existing primary order changes.</summary>
+    private static readonly (string, string)[] IpRegarding =
+        [("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)];
 
     private static Table T(
         string logicalName, string entitySet, ExternalMarker external, params (string Column, string Target)[] lookups) =>
@@ -170,13 +191,10 @@ internal static class SecureChildLineage
         _ => 2,
     };
 
-    /// <summary>Document link targets this SECURE lineage map leaves out: identities and the email activity (relationships, not
-    /// parents), and a service request — which IS an ordinary ownership and filing parent (<c>RecordOwnershipResolver.FilingParentOf</c>;
-    /// the ordinary pass walks it), but a root of its own that the Secure lineage does not list (the class remarks).</summary>
-    private static readonly HashSet<string> DocumentLinksThatAreNotFiling = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "contact", "sprk_organization", "email", "sprk_servicerequest",
-    };
+    /// <summary>The filing lookups of an event, a communication or a document: the shared definition, which a data-onboarding load
+    /// reads too (its task 015 slice 4d-3).</summary>
+    private static (string Column, string Target)[] SharedFiling(string table) =>
+        [.. Spaarke.Dataverse.Invariants.RecordFilingLookups.ByTable[table]];
 
     // The "regarding" lookups most activity-like children share.
     private static (string, string)[] Regarding(params string[] targets) =>
@@ -190,6 +208,7 @@ internal static class SecureChildLineage
         T("sprk_analysis", "sprk_analysises", ExternalMarker.DocumentText,
             new[] { ("sprk_documentid", "sprk_document"), ("sprk_outputfileid", "sprk_document") }
                 .Concat(Regarding("sprk_budget", "sprk_communication", "sprk_document", "sprk_invoice", Matter, Project, WorkAssignment))
+                .Concat(IpRegarding)
                 .ToArray()),
         T("sprk_analysisoutput", "sprk_analysisoutputs", ExternalMarker.DocumentText,
             ("sprk_analysisid", "sprk_analysis")),
@@ -211,15 +230,14 @@ internal static class SecureChildLineage
         T("sprk_budgetbucket", "sprk_budgetbuckets", ExternalMarker.None,
             ("sprk_budget", "sprk_budget")),
         T("sprk_communication", "sprk_communications", ExternalMarker.Predicate(ExternalOwnRule.Communication065),
-            new[] { ("sprk_communicationthread", "sprk_communicationthread") }
-                .Concat(Regarding("sprk_analysis", "sprk_budget", "sprk_event", "sprk_invoice", Matter, Project, "sprk_reportcard", WorkAssignment))
-                .ToArray()) with
+            SharedFiling("sprk_communication")) with
         {
             // UAC task 194b R4: the thread's filing ranks AFTER the message's own lookups — the parents a record thread is
             // filed under are asked under the column that files the message there (RecordThreadFiling.FilingLookupsOf), after
             // what the message names itself (the reconciler's question, the re-file's and Repair's). The thread lookup itself
             // targets no ownership parent, so its rank decides nothing else.
             LookupOrder = Regarding("sprk_analysis", "sprk_budget", "sprk_event", "sprk_invoice", Matter, Project, "sprk_reportcard", WorkAssignment)
+                .Concat(IpRegarding)
                 .Select(l => l.Item1)
                 .Append("sprk_communicationthread")
                 .ToArray(),
@@ -241,6 +259,10 @@ internal static class SecureChildLineage
         // keep them; the stamp follows the subject, the typed core does not, so stamp == core is no reason to retire one.
         // ebilling-r1 task 026 (FR-15, D-94): + the invoice-line subject, sprk_regardinginvoiceline -> sprk_billingevent (live
         // spaarkedev1 2026-10-16). An explicit tuple: Regarding("sprk_billingevent") would build sprk_regardingbillingevent.
+        // spaarke-data-onboarding-r1 task 036a (uac-r2 ruling 2026-12-08): sprk_regardingimportbatch -> sprk_importbatch (the batch
+        // approval's subject, TodoRegardingBuilder.DecisionRecordRegardingLookupByEntity) is left out, like sprk_regardingservicerequest:
+        // an import batch is a non-secure core of its own family (RecordOwnershipResolver.NonSecureCoreRoots). The column is an
+        // ownership edge (RecordOwnershipResolver.OwnershipParentEntities, RecordFamilyEdges), not Secure lineage.
         T("sprk_decisionrecord", "sprk_decisionrecords", ExternalMarker.None,
             new[]
                 {
@@ -249,20 +271,18 @@ internal static class SecureChildLineage
                 }
                 .Concat(Regarding("sprk_communication", "sprk_document", "sprk_event", "sprk_invoice", Matter, Project,
                     "sprk_todo", WorkAssignment))
+                // spaarke-ip-module-r1 task 023 criterion 4: a non-routine close's record, filed under the IP right with the family
+                // stamp (live spaarkedev1 2026-12-09, Set-IpRegardingSchema.ps1). Appended last, so no existing primary order changes;
+                // a secure family makes the record secure like any other parent. Not on the Signal row (uac-r2, 2026-12-09).
+                .Concat(IpRegarding)
                 .ToArray()),
         // A document's record links come from the ONE declaration of that vocabulary (DocumentLinkFields — a second copy
         // drifts silently; DocumentLinkVocabularyGuardTests), minus the links that are relationships rather than filing
         // (contact, organization, vendor organization, email) and the service request (see the remarks); plus the three
         // document→document / →version lookups that are not record links.
         T("sprk_document", "sprk_documents", ExternalMarker.Predicate(ExternalOwnRule.DocumentNarrowing),
-            DocumentLinkFields.All
-                .Where(f => !DocumentLinksThatAreNotFiling.Contains(f.TargetEntityLogicalName))
-                .Select(f => (f.LogicalName, f.TargetEntityLogicalName))
-                .Concat(new[]
-                {
-                    ("sprk_canonicaldocument", "sprk_document"), ("sprk_currentversionid", "sprk_fileversion"),
-                    ("sprk_parentdocument", "sprk_document"),
-                })
+            SharedFiling("sprk_document")
+                .Append((Spaarke.Dataverse.Invariants.RecordFilingLookups.DocumentCurrentVersionColumn, "sprk_fileversion"))
                 .OrderBy(l => DocumentPrimaryRank(l.Item1)) // 194b: stable, so each group keeps its declaration order
                 .ToArray()),
         T("sprk_emailartifact", "sprk_emailartifacts", ExternalMarker.Never,
@@ -270,8 +290,7 @@ internal static class SecureChildLineage
         T("sprk_emailreviewlog", "sprk_emailreviewlogs", ExternalMarker.Never,
             ("sprk_communication", "sprk_communication")),
         T("sprk_event", "sprk_events", ExternalMarker.None,
-            Regarding("sprk_agreement", "sprk_analysis", "sprk_budget", "sprk_communication", "sprk_event", "sprk_invoice",
-                Matter, Project, "sprk_reportcard", WorkAssignment)),
+            SharedFiling("sprk_event")),
         T("sprk_eventlog", "sprk_eventlogs", ExternalMarker.None,
             ("sprk_event", "sprk_event")),
         T("sprk_fileversion", "sprk_fileversions", ExternalMarker.None,
@@ -308,10 +327,45 @@ internal static class SecureChildLineage
                 .Concat(Regarding(Matter, Project, WorkAssignment)).ToArray()),
         T("sprk_kpiassessment", "sprk_kpiassessments", ExternalMarker.None,
             ("sprk_matter", Matter), ("sprk_project", Project), ("sprk_reportcard", "sprk_reportcard")),
+        // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a, 2026-12-08): the IP family is a root (IpFamily, below), and
+        // every IP table with a write path is its child. Lookups from docs/data-model (task 012, 014), live on spaarkedev1.
+        // Never externally visible until task 031 decides external grants on a family: an external caller holds no grant on
+        // a family, so a row under one is never theirs. sprk_matterid on a right (and on the family) is left out: it CITES a
+        // matter (FR-28, set by hand) and files nothing (OwnershipParents.IsCitation). sprk_ipinventor is a person
+        // reused across families, filed under none, so it is not a child.
+        T(IpRight, "sprk_iprights", ExternalMarker.Never,
+            ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_parentrightid", IpRight)),
+        T("sprk_iprightlink", "sprk_iprightlinks", ExternalMarker.Never,
+            ("sprk_fromrightid", IpRight), ("sprk_regardingipfamily", IpFamily), ("sprk_torightid", IpRight)),
+        T("sprk_ipinventorlink", "sprk_ipinventorlinks", ExternalMarker.Never,
+            ("sprk_rightid", IpRight), ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily)),
+        T("sprk_ipownership", "sprk_ipownerships", ExternalMarker.Never,
+            ("sprk_rightid", IpRight), ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily)),
+        // spaarke-ip-module-r1 task 050 (uac-r2 conditions §3a): a trademark class row and a design item row are the right's children
+        // (sprk_rightid, and the family stamp sprk_regardingipfamily; docs/data-model/sprk_iptrademarkclass.md, sprk_ipdesignitem.md,
+        // live spaarkedev1). Never externally visible, like the right. A design item's sprk_representationdocumentid CITES a document
+        // and files nothing, so it is left out (the document is not the item's parent).
+        T("sprk_iptrademarkclass", "sprk_iptrademarkclasses", ExternalMarker.Never,
+            ("sprk_rightid", IpRight), ("sprk_regardingipfamily", IpFamily)),
+        T("sprk_ipdesignitem", "sprk_ipdesignitems", ExternalMarker.Never,
+            ("sprk_rightid", IpRight), ("sprk_regardingipfamily", IpFamily)),
+        // spaarke-ip-module-r1 task 060 (uac-r2 conditions §3a): a renewal period row is the right's child (sprk_rightid, and the
+        // family stamp sprk_regardingipfamily; docs/data-model/sprk_iprenewal.md). Never externally visible, like the right. Its
+        // sprk_designitemid CITES the design item the renewal is for and files nothing (the right is the parent), and
+        // sprk_decidedbyid is a user, so both are left out. sprk_invoiceid (task 060b) CITES the payer's invoice, an ownership-parent table that many renewals share; it is a OwnershipParents.IsCitation entry and left out here.
+        T("sprk_iprenewal", "sprk_iprenewals", ExternalMarker.Never,
+            ("sprk_rightid", IpRight), ("sprk_regardingipfamily", IpFamily)),
+        // spaarke-ip-module-r1 task 037b (b1): a family wizard commit run is the family's child (the family stamp
+        // sprk_regardingipfamily is its one parent; docs/data-model/sprk_ipwizardrun.md). Written by IpWizardRunWriter alone, as the
+        // application. Never externally visible. Its sprk_basisrightid CITES the right the members are created from and files
+        // nothing (a OwnershipParents.IsCitation entry); sprk_createdbyperson and sprk_completedbyid are users. All three
+        // are left out.
+        T("sprk_ipwizardrun", "sprk_ipwizardruns", ExternalMarker.Never,
+            ("sprk_regardingipfamily", IpFamily)),
         T("sprk_memo", "sprk_memos", ExternalMarker.None,
             Regarding("sprk_agreement", "sprk_analysis", "sprk_budget", "sprk_communication", "sprk_document", "sprk_event",
                     "sprk_invoice", Matter, Project, WorkAssignment)
-                .Concat(new[] { ("sprk_reportcard", "sprk_reportcard") }).ToArray()),
+                .Concat(new[] { ("sprk_reportcard", "sprk_reportcard") }).Concat(IpRegarding).ToArray()),
         // unified-access-control-r2 #2084 (owner round 102 item 4, agreed with spaarke-ontology-platform-r1): a rule scoped to a
         // matter is that matter's child, and its versions are the rule's (solution XML: sprk_policy_matter, sprk_policyversion_policy).
         // A rule with no matter has no lookup value, so it is never reached. sprk_policy.sprk_currentversion is left out: it names
@@ -325,14 +379,14 @@ internal static class SecureChildLineage
             ("sprk_policy", "sprk_policy")),
         // ebilling-r1 task 089a (procedure model 5.1, 5.2): a Procedure assignment or override is a secure child of the one
         // record it names (live spaarkedev1 2026-11-03: sprk_matter, sprk_project, sprk_workassignment, one set per row). Its
-        // other lookups cite and file nothing (RecordOwnershipResolver.CitationLookups): the Procedure, the pinned Procedure
+        // other lookups cite and file nothing (RecordOwnershipResolver.IsCitation): the Procedure, the pinned Procedure
         // Version and the excluded rule.
         T("sprk_procedureassignment", "sprk_procedureassignments", ExternalMarker.HardDeny,
             ("sprk_matter", Matter), ("sprk_project", Project), ("sprk_workassignment", WorkAssignment)),
         // ebilling-r1 task 089a (procedure model 5.2): a record-scoped rule set (sprk_scope Record or Firm record) is a secure
         // child of its record; one record lookup per core type (live spaarkedev1 2026-11-03), RemoveLink. A Procedure's or a
         // legacy set has none of them set, so it is never reached. sprk_procedure, sprk_firm and sprk_sourcedocument are not
-        // filing (a Procedure set carries the Procedure; a legacy uploaded set carries its source document, a CitationLookups entry).
+        // filing (a Procedure set carries the Procedure; a legacy uploaded set carries its source document, an OwnershipParents citation).
         T("sprk_ruleset", "sprk_rulesets", ExternalMarker.HardDeny,
             ("sprk_matter", Matter), ("sprk_project", Project), ("sprk_workassignment", WorkAssignment)),
         T("sprk_reportcard", "sprk_reportcards", ExternalMarker.None,
@@ -344,7 +398,7 @@ internal static class SecureChildLineage
         // sprk_corerecordid) IS a parent, read beside these lookups: a Signal has no typed project or work-assignment column, so
         // without it a project or work-assignment core was reached only through the subject's stamp (see the remarks). #2084:
         // the rule and its version are family tables now, but a
-        // Signal CITES the rule that raised it and is not filed under it (RecordOwnershipResolver.CitationLookups).
+        // Signal CITES the rule that raised it and is not filed under it (RecordOwnershipResolver.IsCitation).
         // ebilling-r1 task 026 (FR-15, D-94): + sprk_regardinginvoiceline -> sprk_billingevent, as on the Decision Record row.
         T("sprk_signal", "sprk_signals", ExternalMarker.None,
             new[]
@@ -365,11 +419,13 @@ internal static class SecureChildLineage
         // purpose: sprk_procedureversion and sprk_billingexport (a Procedure-source or export file is not a secure child, model 5.2 / F4-c,
         // so a row with no sprk_invoice is never reached), and sprk_sourcedocument / sprk_sourcecommunication (no root's walk reaches a
         // Stored File through its source; they stay in the row's own question as secure-if-any parents after the invoice, uac-r2 194b re-check K).
+        // Likewise sprk_importbatch (data-onboarding-r1 task 011, the parent of an onboarding report file) is deliberately NOT a secure-child
+        // parent of sprk_storedfile, the same as sprk_billingexport: a report file is reached by its batch's own access, not by a lineage walk.
         T("sprk_storedfile", "sprk_storedfiles", ExternalMarker.HardDeny,
             ("sprk_invoice", "sprk_invoice")),
         T("sprk_todo", "sprk_todos", ExternalMarker.None,
             Regarding("sprk_agreement", "sprk_analysis", "sprk_budget", "sprk_communication", "sprk_document", "sprk_event",
-                "sprk_invoice", Matter, Project, "sprk_reportcard", WorkAssignment)),
+                "sprk_invoice", Matter, Project, "sprk_reportcard", WorkAssignment).Concat(IpRegarding).ToArray()),
     }.ToDictionary(t => t.LogicalName, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
@@ -393,6 +449,11 @@ internal static class SecureChildLineage
 
     /// <summary>True for one of the three secure-root tables.</summary>
     internal static bool IsRoot(string? logicalName) => logicalName is not null && Roots.Contains(logicalName);
+
+    /// <summary>spaarke-ip-module-r1 task 030 fix (uac-r2 review F1): true for a root in <see cref="NonGrantRoots"/> (the IP
+    /// family), which no external caller ever reaches.</summary>
+    internal static bool IsNonGrantRoot(string? logicalName) =>
+        logicalName is not null && NonGrantRoots.Contains(logicalName, StringComparer.OrdinalIgnoreCase);
 
     // ── unified-access-control-r2 task 191b: the external markers (#2179 design v2 §3.3) ─────────────────────────────
 

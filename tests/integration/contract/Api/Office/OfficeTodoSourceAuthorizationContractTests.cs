@@ -213,6 +213,25 @@ public class OfficeTodoSourceAuthorizationContractTests
         factory.CreatedEntities.Should().BeEmpty("neither request may write a row");
     }
 
+    [Fact]
+    public async Task Post_Todo_WhenTheRightsCheckFaults_IsRefusedExactlyLikeADeniedRecord()
+    {
+        // Arrange — the same request twice: denied, then with the caller-rights check itself failing.
+        var factory = Fixture;
+        using var client = factory.CreateClient();
+        var request = new CreateTodoRequest { Name = "Probe", RegardingEntityType = "Matter", RegardingRecordId = MatterId };
+
+        // Act
+        var denied = await client.PostAsJsonAsync("/api/office/todo", request);
+        factory.RightsFault = new HttpRequestException("RetrievePrincipalAccess unavailable");
+        var faulted = await client.PostAsJsonAsync("/api/office/todo", request);
+
+        // Assert
+        faulted.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a check that could not be made is a refusal");
+        (await NormalizeAsync(faulted)).Should().Be(await NormalizeAsync(denied));
+        factory.CreatedEntities.Should().BeEmpty();
+    }
+
     // ---------------------------------------------------------------------------------------------
     // 6-7. The happy path is unchanged.
     // ---------------------------------------------------------------------------------------------
@@ -419,7 +438,7 @@ public class OfficeTodoSourceAuthorizationContractTests
 /// <c>SharedHostTest&lt;TFixture&gt;</c>.</para>
 /// <para><b>Reset before every test</b> in shared mode (<see cref="SharedHostFixture.BeginTest"/>): the grants, the
 /// existing-row set, the probe log, the privilege-question log and the generic-create list emptied;
-/// <see cref="HoldsCreateTodo"/> back to true and <see cref="PrivilegeFault"/> to none; a fresh <see cref="RecordCreation"/>;
+/// <see cref="HoldsCreateTodo"/> back to true and <see cref="PrivilegeFault"/> and <see cref="RightsFault"/> to none; a fresh <see cref="RecordCreation"/>;
 /// and, through the base factory, the ownership double, the distributed cache and the memory cache. The probe is registered once
 /// and reads those switches when it is called.</para>
 /// </remarks>
@@ -462,6 +481,7 @@ public class TodoSourceAccessTestWebAppFactory : OfficeTestWebAppFactory, IShare
         GenericCreates.Clear();
         HoldsCreateTodo = true;
         PrivilegeFault = null;
+        RightsFault = null;
         RecordCreation = _recordCreations!.UseNew();
     }
 
@@ -495,6 +515,9 @@ public class TodoSourceAccessTestWebAppFactory : OfficeTestWebAppFactory, IShare
 
     /// <summary>Set to make the privilege question throw (the fail-closed case).</summary>
     public Exception? PrivilegeFault { get; set; }
+
+    /// <summary>When set, the caller-rights question on a named record throws this (#2137).</summary>
+    public Exception? RightsFault { get; set; }
 
     /// <summary>Every table-privilege question the filter asked, in order.</summary>
     public List<string> PrivilegeQuestions { get; } = new();
@@ -617,6 +640,11 @@ public class TodoSourceAccessTestWebAppFactory : OfficeTestWebAppFactory, IShare
             lock (_probed)
             {
                 _probed.Add((entitySet, recordId));
+            }
+
+            if (_owner.RightsFault is not null)
+            {
+                return Task.FromException<Spaarke.Dataverse.AccessRights>(_owner.RightsFault);
             }
 
             return Task.FromResult(_readable.Contains((entitySet, recordId))

@@ -7,7 +7,7 @@ Status: done, uncommitted (the main session commits). Branch `work/spaarke-rules
 | Area | Files |
 |---|---|
 | Skeleton | `Infrastructure/DI/RulesModule.cs` plus 30 `RulesModule.{Area}.cs`; `Api/Rules/RulesEndpoints.cs` plus 30 `Rules{Area}Endpoints.cs`. One partial-method slot per area, one file per area, so a later task edits only its own area file. `Program.cs` gets `AddRulesModule()` and `MapRulesEndpoints()`, and is not touched again. |
-| Store | `Services/Rules/Store/`: `ReleaseImporter`, `RuleStore`, `CompiledIndexCache`, `CompiledRuleIndex`, `ReleaseBundleContent`, `IReleaseImportedHandler`, `ReleaseResponses`. |
+| Store | `Services/Rules/Store/`: `ReleaseImporter`, `RuleStore`, `CompiledIndexCache`, `IReleaseImportedHandler`, `ReleaseResponses`. `CompiledRuleIndex` and `ReleaseBundleContent` are in `Spaarke.Rules/Bundles/` since 414a. |
 | Routes | `POST /api/rules/releases` (multipart: `bundle`, `manifest`, optional `effectiveFrom`) and `GET /api/rules/releases/current`, both behind the existing `SystemAdmin` policy, in `Api/Rules/RulesStoreEndpoints.cs`. |
 | Identity | `ReleaseManifestRow.BundleFileIdFor` and `ManifestFileIdFor` (deterministic v5 ids in the rules engine's own namespace, beside task 302's `RuleSetIdFor`). |
 | Stored Files | ebilling-reviewed extension of the BFF file store for purposes 100000005 and 100000006 (see below). |

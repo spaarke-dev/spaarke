@@ -60,7 +60,7 @@ public class MappingSourceCallerMaskGuardTests
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> Allowlist = new Dictionary<string, string>
     {
-        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping/CreateTimeFieldMapping.cs"] =
+        ["src/server/shared/Spaarke.Dataverse/FieldMapping/CreateTimeFieldMapping.cs"] =
             "The engine itself: ApplyFillOnly is the guarded entry point, and it hands the source it was given to the private " +
             "ApplyAll — that is not a call site that reads a source.",
     };
@@ -75,16 +75,16 @@ public class MappingSourceCallerMaskGuardTests
     internal static readonly IReadOnlyDictionary<string, (int Uses, string Reason)> UnmaskedCallExemptions =
         new Dictionary<string, (int Uses, string Reason)>
         {
-            ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs|RecordCreationService.RepairMappingAsync"] = (1,
-                "Repair runs as the system principal with no caller to mask against (owner decision 2026-10-21, option 1; UAC-r2 " +
-                "concurs). Secure sources are never mapped into a row that isn't isolated (Repair source gate, fail closed). " +
-                "The source is the row's own filing parent (FR-03, checked against the parents the owner was decided over), so a " +
-                "field-secured source column is copied too (owner 2026-11-27, task 067), except a field-secured access-model column " +
-                "(AccessModelSourceColumns), which is neither read for mapping nor handed to the engine: Repair reads the source " +
-                "table's column metadata app-only (IGenericEntityService.GetColumnMetadataAsync, task 052a); metadata that cannot be " +
-                "read, or does not say, maps nothing " +
-                "(record_repair.mapping_source_metadata_unavailable). The document access and D7 link columns are refused through " +
-                "RefuseAppOnlyWrite. Repair has no production caller until task 052's scheduled pass (RecordRepairReachabilityTests)."),
+            ["src/server/shared/Spaarke.Dataverse/FieldMapping/FilingParentMapping.cs|FilingParentMapping.PlanFill"] = (1,
+                "The shared mapping member (onboarding task 015 slice 4d-4, moved from Repair) runs as the system principal with no " +
+                "caller to mask against (owner decision 2026-10-21, option 1; UAC-r2 concurs). Filing-parent sources only: the caller " +
+                "checks the source against the parents the row's owner was decided over, so a field-secured source column is copied too " +
+                "(owner 2026-11-27, task 067). An access-model column (AccessModelSourceColumns), field-secured or not, is neither " +
+                "read nor passed to the engine (#4409). Source metadata that does not say whether a mapped column is secured maps " +
+                "nothing, and so does a secure source unless the row is isolated with it, or a Restricted source unless the row is " +
+                "Restricted. alsoNeverFill is required, and the member's own floor (MappingFloor) adds to it. The callers are pinned " +
+                "by TheFilingParentMapping_IsCalledOnlyByRepairAndTheLoad; Repair runs in production through RecordRepairPassJob, and the load's " +
+                "call is in the invariant registry, for tables no load may write yet (RecordInvariants.ClosedToLoads)."),
             ["src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs|FieldMappingEndpoints.ApplyMappingRule"] = (1,
                 "The field-mapping push (field-mapping-server-write-path-r1 task 040) reads its source AS THE CALLER through the " +
                 "impersonated query (RetrieveSourceRecordValuesAsCallerAsync), so Dataverse has already applied the caller's " +
@@ -92,7 +92,8 @@ public class MappingSourceCallerMaskGuardTests
                 "the source by a listed Filing edge only, the same one row is then read app-only for exactly its mapped columns " +
                 "except the access-model columns (RetrieveFilingParentValuesAppOnlyAsync), after the caller's Read probe and the " +
                 "caller's own read returned it; every other push has no app-only read to mask. The entry is " +
-                "ApplyCopyOverwrite, which is internal to the BFF and is called here only. The call may be made from this one member."),
+                "ApplyCopyOverwrite, public since onboarding task 015 step 2 (the engine is in Spaarke.Dataverse); outside this one member a " +
+                "call is held only by this src/server/** scan. The call may be made from this one member."),
         };
 
     /// <summary>
@@ -105,7 +106,7 @@ public class MappingSourceCallerMaskGuardTests
     private static readonly string[] EngineMethods = ["Apply", "ApplyFillOnly", "ApplyCopyOverwrite"];
 
     /// <summary>
-    /// The engine call sites in the tree today (the unified record-creation service's step 3 and its Repair mode, and the
+    /// The engine call sites in the tree today (the unified record-creation service's step 3, Repair's shared mapping member, and the
     /// field-mapping push's rule step; the Office quick-create's own mapping step was deleted with the Office creation core,
     /// task 018c); the scan must see at least these.
     /// </summary>
@@ -138,6 +139,200 @@ public class MappingSourceCallerMaskGuardTests
             "  source = await MappingSourceCallerMask.ApplyAsync(callerClient, table, id, appRead, sourceColumns, logger, ct);\n" +
             "and pass that local (or a literal null). " + string.Join("\n", offenders));
     }
+
+    [Fact(DisplayName = "015 step 2: ApplyCopyOverwrite (public since the move) is called from the push's one member only")]
+    public void ApplyCopyOverwrite_IsCalledOnlyByThePush()
+    {
+        var callers = SourceScan.ServerSourceFiles()
+            .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Text: SourceScan.ReadText(f)))
+            .Where(f => !Allowlist.ContainsKey(f.Path))
+            // Any reference outside a comment line counts: a call, a method group or a delegate (field-mapping-r1 review nit).
+            .SelectMany(f => f.Text.Split('\n')
+                .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal))
+                .SelectMany(line => System.Text.RegularExpressions.Regex.Matches(line, @"\bApplyCopyOverwrite\b"))
+                .Select(_ => f.Path))
+            .ToArray();
+
+        Assert.True(callers.Length == 1 && callers[0] == "src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs",
+            "ApplyCopyOverwrite is public since onboarding task 015 step 2; a new caller needs field-mapping-r1's review and an " +
+            "UnmaskedCallExemptions entry or the mask. Callers: " + string.Join(", ", callers));
+    }
+
+    private const string FilingParentMapCaller =
+        "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs|RecordCreationService.RepairMappingAsync";
+
+    private const string LoadFile = "src/server/shared/Spaarke.Dataverse/Invariants/FieldMappingFromFilingParentJudgment.cs";
+
+    private const string LoadMapCaller = LoadFile + "|FieldMappingFromFilingParentJudgment.Apply";
+
+    /// <summary>
+    /// The two members that may call <c>FilingParentMapping.PlanFill</c>, each with the never-fill set it must pass and what it must
+    /// say of the access-conferring columns: Repair adds them; a load adds none on a create, and on an update adds them, but for the
+    /// empty ones the batch that created the row may fill before its release (uac-r2 rulings 0a.2, 0a.9 and 0c, 2026-12-24).
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, (string NeverFillSet, string Conferring)> FilingParentMapCallers =
+        new Dictionary<string, (string NeverFillSet, string Conferring)>
+        {
+            [FilingParentMapCaller] = ("ColumnsRepairNeverMaps", "ConferringColumns.Added"),
+            [LoadMapCaller] = ("ColumnsALoadNeverFills",
+                "isNew?ConferringColumns.NoneOnCreate:refillisnull?ConferringColumns.Added:ConferringColumns.AddedUnlessRefilled(refill)"),
+        };
+
+    [Fact(DisplayName = "015 slice 4d-4: FilingParentMapping.PlanFill is called only by Repair and the load, each with its never-filled columns")]
+    public void TheFilingParentMapping_IsCalledOnlyByRepairAndTheLoad()
+    {
+        var scans = SourceScan.ServerSourceFiles()
+            .Select(f => ScanFilingParentMap(SourceScan.Relative(f).Replace('\\', '/'), SourceScan.ReadText(f)))
+            .ToList();
+
+        Assert.Equal([FilingParentMapCaller, LoadMapCaller], scans.SelectMany(s => s.Callers).Order(StringComparer.Ordinal));
+        var violations = scans.SelectMany(s => s.Violations).ToList();
+        Assert.True(violations.Count == 0,
+            "FilingParentMapping.PlanFill copies a filing parent's values past the caller's column view. A new caller needs field-mapping-r1's " +
+            "and uac-r2's review, passes the columns it never fills, and states what it did about the columns that give access. " +
+            string.Join("\n", violations));
+    }
+
+    /// <summary>
+    /// The members of a file that name <c>FilingParentMapping.PlanFill</c>, and what is wrong with them: a member other than
+    /// <see cref="FilingParentMapCallers"/>, the method taken without a call, the type imported (<c>using static</c>, an alias or a
+    /// global using), and a call whose <c>AlsoNeverFill</c> is not a local built from its caller's set, that takes a column out of that
+    /// local again, or that states anything else about the access-conferring columns than its caller's pinned expression.
+    /// </summary>
+    internal static (IReadOnlyList<string> Callers, IReadOnlyList<string> Violations) ScanFilingParentMap(string path, string text)
+    {
+        if (!text.Contains("FilingParentMapping", StringComparison.Ordinal))
+            return ([], []);
+
+        var root = CSharpSyntaxTree.ParseText(text, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
+        var callers = new List<string>();
+        var violations = root.DescendantNodes().OfType<UsingDirectiveSyntax>()
+            .Where(u => LastName(u.NamespaceOrType) == "FilingParentMapping")
+            .Select(u => $"{path}:{Line(u)}: imports the type, which hides its calls")
+            .ToList();
+        foreach (var access in root.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+                     .Where(m => m.Name.Identifier.ValueText == "PlanFill" && LastName(m.Expression) == "FilingParentMapping"))
+        {
+            var scope = ScopeOf(access);
+            var member = $"{path}|{MemberKey(scope)}";
+            callers.Add(member);
+            if (!FilingParentMapCallers.TryGetValue(member, out var pinned))
+            {
+                violations.Add($"{path}:{Line(access)}: {member} is not a reviewed caller");
+                continue;
+            }
+
+            if (access.Parent is not InvocationExpressionSyntax call || call.Expression != access)
+            {
+                violations.Add($"{path}:{Line(access)}: takes the method without calling it");
+                continue;
+            }
+
+            if (!PassesItsNeverFillSet(call, scope, pinned.NeverFillSet))
+                violations.Add($"{path}:{Line(access)}: AlsoNeverFill is not a local built from {pinned.NeverFillSet}(...)");
+            if (call.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+                    .Where(a => a.Left is IdentifierNameSyntax { Identifier.ValueText: "Conferring" }).ToList() is not [{ Right: { } stated }]
+                || string.Concat(stated.DescendantTokens().Select(t => t.Text)) != pinned.Conferring)
+            {
+                violations.Add($"{path}:{Line(access)}: Conferring is not {pinned.Conferring}");
+            }
+        }
+
+        return (callers, violations);
+    }
+
+    private static bool PassesItsNeverFillSet(InvocationExpressionSyntax call, SyntaxNode scope, string set)
+    {
+        var passed = call.DescendantNodes().OfType<AssignmentExpressionSyntax>()
+            .Where(a => a.Left is IdentifierNameSyntax { Identifier.ValueText: "AlsoNeverFill" })
+            .ToList();
+        if (passed is not [{ Right: IdentifierNameSyntax local }])
+            return false;
+
+        var name = local.Identifier.ValueText;
+        var declared = scope.DescendantNodes().OfType<VariableDeclaratorSyntax>().Where(v => v.Identifier.ValueText == name).ToList();
+        return declared is [{ Initializer.Value: { } value }]
+               && IsWholeNeverFillSet(value, set)
+               // Afterwards the local only grows: it is read, or a column is added with TryAdd.
+               && scope.DescendantNodes().OfType<IdentifierNameSyntax>()
+                   .Where(i => i.Identifier.ValueText == name && i != local)
+                   .All(i => i.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "TryAdd" } m && m.Expression == i);
+    }
+
+    /// <summary>The set itself, or a dictionary copied from exactly it: a filtered or projected set is not the whole one.</summary>
+    private static bool IsWholeNeverFillSet(ExpressionSyntax value, string set) =>
+        IsNeverFillCall(value, set)
+        || (value is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: [{ Expression: { } first }, ..] } && IsNeverFillCall(first, set));
+
+    private static bool IsNeverFillCall(ExpressionSyntax value, string set) =>
+        value is InvocationExpressionSyntax call && LastName(call.Expression) == set;
+
+    private const string RepairFile = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs";
+
+    private static string RepairLike(string body, string member = "RepairMappingAsync", string usings = "") =>
+        usings + "partial class RecordCreationService { void " + member + "() { " + body + " } }";
+
+    private const string SanctionedMapCall =
+        "var never = new Dictionary<string, string>(ColumnsRepairNeverMaps(table)); never.TryAdd(c, r); " +
+        "var result = FilingParentMapping.PlanFill(new FilingParentMappingInput { Table = table, AlsoNeverFill = never, " +
+        "Conferring = ConferringColumns.Added }, warnings, logger);";
+
+    private const string SanctionedLoadCall =
+        "var refill = isNew ? null : SameBatchRefill.Of(row, context, refs); var never = ColumnsALoadNeverFills(row, plan, refill); " +
+        "var result = FilingParentMapping.PlanFill(new FilingParentMappingInput { AlsoNeverFill = never, Conferring = isNew " +
+        "? ConferringColumns.NoneOnCreate : refill is null ? ConferringColumns.Added : ConferringColumns.AddedUnlessRefilled(refill) }, [], logger);";
+
+    private static string LoadLike(string body, string member = "Apply") =>
+        "class FieldMappingFromFilingParentJudgment { void " + member + "() { " + body + " } }";
+
+    [Fact(DisplayName = "015 slice 4d-4 control: Repair's and the load's own calls pass, and a comment, a string or PlanSource is no call")]
+    public void TheFilingParentMapPin_StaysQuietOnTheReviewedCalls()
+    {
+        var (callers, violations) = ScanFilingParentMap(RepairFile, RepairLike(SanctionedMapCall));
+        Assert.Equal([FilingParentMapCaller], callers);
+        Assert.Empty(violations);
+
+        var (load, quiet) = ScanFilingParentMap(LoadFile, LoadLike(SanctionedLoadCall));
+        Assert.Equal([LoadMapCaller], load);
+        Assert.Empty(quiet);
+
+        var (other, none) = ScanFilingParentMap("src/server/x/Other.cs", RepairLike(
+            "// FilingParentMapping.PlanFill(input)\n var s = \"FilingParentMapping.PlanFill(input)\"; FilingParentMapping.PlanSource(rules, columns);"));
+        Assert.Empty(other);
+        Assert.Empty(none);
+    }
+
+    public static TheoryData<string, string, string> FilingParentMapBypasses() => new()
+    {
+        { "another member of the same file", RepairFile, RepairLike(SanctionedMapCall, member: "Other") },
+        { "another file", "src/server/x/Other.cs", RepairLike(SanctionedMapCall) },
+        { "fully qualified, in another file", "src/server/x/Other.cs",
+            RepairLike("Spaarke.Dataverse.FieldMapping.FilingParentMapping.PlanFill(input, warnings, logger);") },
+        { "a method group", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); var f = FilingParentMapping.PlanFill;") },
+        { "a static import", RepairFile, RepairLike("PlanFill(input, w, l);", usings: "using static Spaarke.Dataverse.FieldMapping.FilingParentMapping; ") },
+        { "an alias", RepairFile, RepairLike("M.PlanFill(input, w, l);", usings: "using M = Spaarke.Dataverse.FieldMapping.FilingParentMapping; ") },
+        { "an empty never-fill set", RepairFile,
+            RepairLike("FilingParentMapping.PlanFill(new FilingParentMappingInput { AlsoNeverFill = new Dictionary<string, string>() }, w, l);") },
+        { "a set built from something else", RepairFile, RepairLike(SanctionedMapCall.Replace("ColumnsRepairNeverMaps(table)", "Other(table)")) },
+        { "a filtered copy of the set", RepairFile,
+            RepairLike(SanctionedMapCall.Replace("ColumnsRepairNeverMaps(table)", "ColumnsRepairNeverMaps(table).Where(c => c.Value != r)")) },
+        { "a column taken out again", RepairFile, RepairLike(SanctionedMapCall.Replace("never.TryAdd(c, r);", "never.Remove(c);")) },
+        { "an input built elsewhere", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); FilingParentMapping.PlanFill(input, w, l);") },
+        { "Repair saying it added no access-conferring column", RepairFile,
+            RepairLike(SanctionedMapCall.Replace("ConferringColumns.Added", "ConferringColumns.NoneOnCreate")) },
+        { "Repair saying nothing of them", RepairFile, RepairLike(SanctionedMapCall.Replace(", Conferring = ConferringColumns.Added", "")) },
+        { "the load with Repair's set", LoadFile, LoadLike(SanctionedLoadCall.Replace("ColumnsALoadNeverFills(row, plan, refill)", "ColumnsRepairNeverMaps(table)")) },
+        { "the load saying it added none on an update", LoadFile,
+            LoadLike(SanctionedLoadCall.Replace("refill is null ? ConferringColumns.Added", "refill is null ? ConferringColumns.NoneOnCreate")) },
+        { "the load taking a column out again", LoadFile, LoadLike(SanctionedLoadCall.Replace("var result", "never.Remove(c); var result")) },
+        { "another member of the load", LoadFile, LoadLike(SanctionedLoadCall, member: "Judge") },
+        { "the load's call in another file", RepairFile, LoadLike(SanctionedLoadCall) },
+    };
+
+    [Theory(DisplayName = "015 slice 4d-4 control: any other caller, and a call without its caller's never-filled columns or statement, fires")]
+    [MemberData(nameof(FilingParentMapBypasses))]
+    public void TheFilingParentMapPin_Fires(string shape, string path, string code) =>
+        Assert.True(ScanFilingParentMap(path, code).Violations.Count > 0, shape);
 
     [Fact(DisplayName = "#2188: every per-member unmasked-call exemption is still used, names a member that exists and gives a reason")]
     public void EveryUnmaskedCallExemption_IsStillUsed()
@@ -292,9 +487,9 @@ public class MappingSourceCallerMaskGuardTests
 
     public static TheoryData<string, string> UsingItemBypasses() => new()
     {
-        { "an aliased <Using> item", """<Project><ItemGroup><Using Include="Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping" Alias="Engine" /></ItemGroup></Project>""" },
-        { "a static <Using> item", """<Project><ItemGroup><Using Include="Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
-        { "a <Using> item changed by Update", """<Project><ItemGroup><Using Update="Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
+        { "an aliased <Using> item", """<Project><ItemGroup><Using Include="Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping" Alias="Engine" /></ItemGroup></Project>""" },
+        { "a static <Using> item", """<Project><ItemGroup><Using Include="Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
+        { "a <Using> item changed by Update", """<Project><ItemGroup><Using Update="Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping" Static="true" /></ItemGroup></Project>""" },
         { "a props file that is not well-formed XML but names the engine", """<Project><Using Include="X.CreateTimeFieldMapping" """ },
     };
 
@@ -343,10 +538,10 @@ public class MappingSourceCallerMaskGuardTests
     /// point would take a source the scan never looks at. Reflection, not text, so a rename or a formatting trick cannot hide it.
     /// Not covered: properties and fields holding a source, a method's return type, nested types, and calls made by reflection.
     /// </summary>
-    [Fact(DisplayName = "#2188: CreateTimeFieldMapping's only non-private methods that can take a source are ApplyFillOnly and the internal ApplyCopyOverwrite")]
+    [Fact(DisplayName = "#2188: CreateTimeFieldMapping's only non-private methods that can take a source are ApplyFillOnly and ApplyCopyOverwrite (public since 015 step 2; its calls are held by the scan)")]
     public void TheEngine_OffersNoOtherPathThatTakesASourceEntity()
     {
-        var engine = typeof(Program).Assembly.GetType("Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping");
+        var engine = typeof(global::Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping);
         Assert.NotNull(engine);
 
         var carriers = new[]
@@ -365,9 +560,15 @@ public class MappingSourceCallerMaskGuardTests
 
         Assert.Contains(nonPrivate, m => m.Name == "ApplyFillOnly");
 
-        // Task 040: the push's Copy entry. Internal (never public), scanned as an engine call, and its one call site is exempted above.
-        var copyEntry = Assert.Single(nonPrivate, m => m.Name == "ApplyCopyOverwrite");
-        Assert.False(copyEntry.IsPublic, "ApplyCopyOverwrite is the push's entry and stays internal to the BFF assembly.");
+        // Task 040: the push's Copy entry, scanned as an engine call, with its one call site exempted above. Onboarding task 015
+        // step 2 moved the engine to Spaarke.Dataverse, which the BFF reaches only through public members (no InternalsVisibleTo
+        // for the BFF), so it is public now. What kept it safe while internal still holds: the syntax scan covers every caller
+        // under src/server/** (Spaarke.Dataverse included), so an unmasked call anywhere fails unless it is exempted above.
+        Assert.Single(nonPrivate, m => m.Name == "ApplyCopyOverwrite");
+        Assert.True(
+            SourceScan.ServerSourceFiles().Any(f => SourceScan.Relative(f).Replace('\\', '/')
+                .StartsWith("src/server/shared/Spaarke.Dataverse/", StringComparison.OrdinalIgnoreCase)),
+            "The caller scan must cover the shared library too, now that ApplyCopyOverwrite is public.");
 
         // Task 018c: Apply (the overwrite entry point) is gone; were it restored, it is one more way in and is reported here.
         var others = nonPrivate
@@ -567,14 +768,14 @@ public class MappingSourceCallerMaskGuardTests
         {
             "an engine imported with using static and called by its bare name",
             """
-            using static Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            using static Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             Apply(rules, target, appRead, p, w, l);
             """
         },
         {
             "(#2191 review, F a) the engine imported under a using alias and called through it",
             """
-            using Engine = Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            using Engine = Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             Engine.Apply(rules, target, appRead, p, w, l);
             """
         },
@@ -810,20 +1011,20 @@ public class MappingSourceCallerMaskGuardTests
         {
             "(UAC-r2 re-check, F3-2) the engine named through a :: alias-qualified name",
             """
-            using FM = Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+            using FM = Spaarke.Dataverse.FieldMapping;
             FM::CreateTimeFieldMapping.Apply(r, t, raw, p, w, l);
             """
         },
         {
             "(UAC-r2 re-check, F3-3) a global using alias of the engine",
             """
-            global using Engine = Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            global using Engine = Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             """
         },
         {
             "(UAC-r2 re-check, F3-3) a global using static of the engine",
             """
-            global using static Sprk.Bff.Api.Services.Dataverse.FieldMapping.CreateTimeFieldMapping;
+            global using static Spaarke.Dataverse.FieldMapping.CreateTimeFieldMapping;
             """
         },
         {

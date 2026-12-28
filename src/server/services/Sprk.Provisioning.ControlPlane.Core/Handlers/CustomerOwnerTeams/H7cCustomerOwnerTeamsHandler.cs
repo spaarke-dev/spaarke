@@ -20,14 +20,17 @@
 //   root with isinherited 0 and Read at Deep on exactly its file's tables — NEVER assigned here (choosing a billing admin
 //   is the customer's decision: the script's -AssignBillingRuleReader) — and the org setting it needs,
 //   EnableOwnershipAcrossBusinessUnits, an org-wide write made as its own step before any team or role write.
+//   Last: the Direct message setup, a required part of every environment (one unit, team and role per environment;
+//   CustomerOwnerTeamsProcedure.DirectMessage.cs). Created when missing, never repaired. H9 writes the two BFF settings that
+//   name it (DirectMessageSettings).
 //
 //   The steps live in CustomerOwnerTeamsProcedure, a port of scripts/Set-CustomerOwnerTeams.ps1 (the reference; the
 //   script stays the tool for EXISTING stamps, -Apply / -Verify). This class owns what every handler owns: the run row,
 //   its upstream guards, Level-3 idempotency, the §4C mapping and the Cosmos state write — modelled on H7b.
 //
 // DAG: [H7c] = { H7b } (H7b ← H6 ← H10: the package's tables, the Secure Record unit the procedure refuses as a customer
-//   unit, and H10's customer unit). H9 waits for it (the BFF serves the customer only after the teams exist); H13
-//   re-verifies both teams read-only (CustomerOwnerTeamsVerifier). TenancyModel-agnostic, as H7b (Model 1 and Model 2 run it).
+//   unit, and H10's customer unit). H9 waits for it (the BFF serves the customer only after the teams exist) and asserts from
+//   the run that it completed (CompletedIn); H13 re-verifies the teams and the Direct message setup read-only (CustomerOwnerTeamsVerifier). TenancyModel-agnostic, as H7b (Model 1 and Model 2 run it).
 //
 // AUTH: H7b's — the BFF app registration via the FR-39 chain (EnvVarValuesOptions, WorkerDataverseCredentialFactory),
 //   through H7b's seam ISecureRecordSetupDataverse. No new identity, option, app setting or secret.
@@ -62,7 +65,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
     /// <summary>Non-secret parameter key carrying the Entra tenant id (§4D I1).</summary>
     public const string TenantIdParameterKey = "tenantId";
 
-    /// <summary>Verified gate: both customer owner teams are in the declared state.</summary>
+    /// <summary>Verified gate: both customer owner teams and the Direct message setup are in the declared state.</summary>
     public const string SetupGateId = "h7c-customer-owner-teams";
 
     /// <summary>Version of the procedure, part of the idempotency hash.</summary>
@@ -70,9 +73,12 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
     /// 1 = #2429: the port of scripts/Set-CustomerOwnerTeams.ps1 (UAC-r2 194b, 2cd0f62e2c). 2 = the current script: the
     /// directly assigned Billing Rule Reader and the org setting (089d option R, with ISS-053's companion elements), the
     /// ontology writer's and the Direct-message units refused and excluded (tasks 269 and 198, R6), TEAM PLACE and the
-    /// tree's shape.
+    /// tree's shape. 3 = the Direct message setup is a required part of every environment.
     /// </remarks>
-    internal const string ProcedureVersion = "customer-owner-teams-procedure=2";
+    internal const string ProcedureVersion = "customer-owner-teams-procedure=3";
+
+    /// <summary>Concurrent run writes the record of a created part is merged over before H7c gives up (operator writes only).</summary>
+    private const int CreatedRecordAttempts = 5;
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;
@@ -210,12 +216,27 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
         // (4) The procedure. The ontology writer's unit H10 recorded (task 267; H7b S24 reads the same value): Guid.Empty =
         //     not recorded, and the procedure then finds it by name only (scripts/common/OntologyWriterUnit.ps1).
         var writerUnitId = Guid.TryParse(state.OntologyWriterBusinessUnitId, out var parsedWriterUnit) ? parsedWriterUnit : Guid.Empty;
+        var created = new DirectMessageRunRecord
+        {
+            CreatedUnitId = ParseCreatedId(state.DirectMessageCreatedUnitId),
+            CreatedTeamId = ParseCreatedId(state.DirectMessageCreatedTeamId),
+            CreatedRoleId = ParseCreatedId(state.DirectMessageCreatedRoleId),
+            SaveAsync = async record =>
+            {
+                (etag, var notSaved) = await SaveCreatedAsync(run, etag, record).ConfigureAwait(false);
+                return notSaved;
+            },
+        };
         var request = new CustomerOwnerTeamsRequest(
             new SecureRecordSetupTarget(state.DataverseEnvUrl!, tenantId, state.BffAppRegId!),
             roleSet,
             secureUnitName,
             customerUnitId,
-            writerUnitId);
+            writerUnitId)
+        {
+            // A resume finishes the Direct message parts THIS run created (kept across resumes); every other one is only read.
+            DirectMessageCreated = created,
+        };
         CustomerOwnerTeamsOutcome outcome;
         try
         {
@@ -236,7 +257,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
                 _ => CustomerOwnerTeamsRejectionCodes.DataverseInvocationFailed,
             };
             return await FailAsync(run, etag, FailureClass.Resumable, code,
-                $"{ex.Message} Every step reads before it writes — resuming re-runs H7c safely.", null, cancellationToken)
+                $"{ex.Message} {ex.ResumeAdvice ?? "Every step reads before it writes — resuming re-runs H7c safely."}", null, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -274,6 +295,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
                     customerBusinessUnitId = customerUnitId,
                     teams = applied.Teams,
                     roles = applied.Roles,
+                    directMessage = applied.DirectMessage,
                     orgSetting = new { name = CustomerOwnerRoleSet.CrossUnitOrgSetting, value = "true" },
                     notes = applied.Notes,
                     writes = applied.Actions,
@@ -292,6 +314,19 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
         return $"customer-owner-teams-{customerId}-{setHash}";
     }
 
+    /// <summary>
+    /// Whether H7c completed in <paramref name="run"/> with this build's procedure and declared files. A completion recorded by
+    /// another version does not count: it may not have made the Direct message setup H9's settings name.
+    /// </summary>
+    internal static bool CompletedIn(ProvisioningRun run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        var key = BuildIdempotencyKey(run.CustomerId, ComputeSetHash(CustomerOwnerRoleSet.Embedded));
+        return run.CompletedPhases.Any(cp =>
+            string.Equals(cp.Phase, HandlerIdentifier, StringComparison.Ordinal)
+            && string.Equals(cp.IdempotencyKey, key, StringComparison.Ordinal));
+    }
+
     /// <summary>The set's hash, salted with <see cref="ProcedureVersion"/>.</summary>
     internal static string ComputeSetHash(CustomerOwnerRoleSet roleSet)
     {
@@ -299,6 +334,38 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
         var bytes = System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(ProcedureVersion + "\n" + roleSet.SetHash()));
         return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
+    private static Guid? ParseCreatedId(string? value) => Guid.TryParse(value, out var id) && id != Guid.Empty ? id : null;
+
+    private static void SetCreatedIds(InterStepState state, DirectMessageRunRecord created)
+    {
+        state.DirectMessageCreatedUnitId = created.CreatedUnitId?.ToString("D");
+        state.DirectMessageCreatedTeamId = created.CreatedTeamId?.ToString("D");
+        state.DirectMessageCreatedRoleId = created.CreatedRoleId?.ToString("D");
+    }
+
+    /// <summary>
+    /// Saves what this run created, with <see cref="CancellationToken.None"/>: the part exists, so it is recorded even when the
+    /// Worker is stopping. When another writer advanced the run, the ids are merged over its document (they are H7c's own
+    /// fields) and H7c stops: it never goes on from a run it has not read. Returns the ETag to go on with, or why it stops.
+    /// </summary>
+    private async Task<(string ETag, string? NotSaved)> SaveCreatedAsync(ProvisioningRun run, string etag, DirectMessageRunRecord created)
+    {
+        SetCreatedIds(run.InterStepState, created);
+        var result = await _repository.ReplaceRunAsync(run, etag, CancellationToken.None).ConfigureAwait(false);
+        if (result is ReplaceRunResult.Success saved)
+        {
+            return (saved.ETag, null);
+        }
+        for (var attempt = 1; attempt < CreatedRecordAttempts && result is ReplaceRunResult.Conflict conflict; attempt++)
+        {
+            SetCreatedIds(conflict.Current.Run.InterStepState, created);
+            result = await _repository.ReplaceRunAsync(conflict.Current.Run, conflict.Current.ETag, CancellationToken.None).ConfigureAwait(false);
+        }
+        return (etag, result is ReplaceRunResult.Success
+            ? $"Another write advanced run '{run.RunId}' while H7c was creating the Direct message setup. What it created is recorded on the run."
+            : $"H7c could not record on run '{run.RunId}' what it created of the Direct message setup.");
     }
 
     private Task<HandlerResult> FailMissingAsync(ProvisioningRun run, string etag, string missing, string detail, CancellationToken ct)
@@ -370,6 +437,8 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
         // #2429 (H7c): recorded only on a verified success — H12b binds configuration-row owners to the second (FR-39).
         run.InterStepState.RestrictedContentOwnerTeamId = restricted.TeamId.ToString("D");
         run.InterStepState.CustomerConfigurationOwnerTeamId = configuration.TeamId.ToString("D");
+        // Verified: nothing of this run's own is left to finish, so a later H7c in this run treats every part as found.
+        SetCreatedIds(run.InterStepState, new DirectMessageRunRecord());
         run.GateStates[SetupGateId] = new GateEntry
         {
             Status = GateState.Verified,

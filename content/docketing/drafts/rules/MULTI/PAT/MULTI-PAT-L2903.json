@@ -6,6 +6,7 @@
   "title": "File National Stage Application (migrated legacy rule 2903)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [2903],
   "migrationConfidence": "low",
@@ -52,7 +53,6 @@
       "LA",
       "LC",
       "LK",
-      "LU",
       "LY",
       "ME",
       "MG",
@@ -61,7 +61,6 @@
       "MY",
       "NG",
       "NI",
-      "NR",
       "OA",
       "OM",
       "PA",
@@ -83,7 +82,7 @@
     "ipTypes": ["PATENT", "UTILITY_MODEL"]
   },
   "match": {
-    "trigger": "ASSET.FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.parent.officeSt3Code",

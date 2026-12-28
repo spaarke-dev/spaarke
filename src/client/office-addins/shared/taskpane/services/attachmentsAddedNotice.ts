@@ -44,13 +44,13 @@ export function readAttachmentsNotStored(value: unknown): string[] {
 
 /**
  * The confirmation title for an add that is QUEUED, or `null` when nothing is being added (the caller keeps its own title).
- * It never says "Added": the documents are created after this answer, and if they fail the user saves the email again.
+ * It never says "Added": the documents are created after this answer, and if they fail the user reopens the email and adds them again.
  */
 export function describeAttachmentsAdded(count: number | undefined): string | null {
   if (!count || count < 1) return null;
   return count === 1
-    ? "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, save the email again."
-    : `Adding ${count} attachments to the saved email. If they don't appear on the record in a few minutes, save the email again.`;
+    ? "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, reopen the email and add it again."
+    : `Adding ${count} attachments to the saved email. If they don't appear on the record in a few minutes, reopen the email and add them again.`;
 }
 
 /**
@@ -105,14 +105,13 @@ export function describeAttachmentsNotStored(names: readonly string[] | undefine
   if (!names || names.length < 1) return null;
   const list = names.join(', ');
   return names.length === 1
-    ? `This attachment could not be added because it was not saved with the email: ${list}. To include it, choose "Save again as a new document", which saves a second copy of the email.`
-    : `These attachments could not be added because they were not saved with the email: ${list}. To include them, choose "Save again as a new document", which saves a second copy of the email.`;
+    ? `This attachment could not be stored with this email and can't be added from here: ${list}.`
+    : `These attachments could not be stored with this email and can't be added from here: ${list}.`;
 }
 
 /**
  * Task 141 review: the warning for attachments no email save ever creates a document for (a calendar file, a blocked type,
- * an inline or signature image, an empty file), or `null` when there are none. Saving the email again would not save them,
- * so it is not suggested.
+ * an inline or signature image, an empty file), or `null` when there are none.
  */
 export function describeAttachmentsNotSaveable(names: readonly string[] | undefined): string | null {
   if (!names || names.length < 1) return null;

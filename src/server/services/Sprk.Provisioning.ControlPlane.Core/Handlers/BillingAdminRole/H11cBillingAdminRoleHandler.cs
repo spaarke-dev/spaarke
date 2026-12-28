@@ -438,6 +438,7 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
             .Concat(grants.ProcedureTables)
             .Append(grants.StoredFileTable)
             .Concat(grants.ProcedureGrants.Select(g => g.Table))
+            .Concat(grants.RateCardGrants.Select(g => g.Table))
             .Concat(grants.CoreUserGrants.Select(g => g.Table))
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -495,6 +496,21 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         }
         var procedureWanted = grants.ProcedureGrants.Select(g => Grantable(Privilege(g.Table, g.Verb), g.Depth)).ToList();
         wanted.AddRange(procedureWanted);
+        // ISS-084: the rate card markers, and nothing else on those tables.
+        var rateCardWanted = new List<Want>();
+        foreach (var g in grants.RateCardGrants)
+        {
+            var p = Privilege(g.Table, g.Verb);
+            var expected = $"prv{g.Verb}{g.SchemaName}";
+            if (!string.Equals(p.Name, expected, StringComparison.Ordinal))
+            {
+                throw new RefusalException(BillingAdminRoleRejectionCodes.MetadataMismatch,
+                    $"{g.Table}'s {g.Verb} privilege is named '{p.Name}', not '{expected}' (the casing RateCardImportEndpoints asks for). " +
+                    "Nothing was written.");
+            }
+            rateCardWanted.Add(Grantable(p, g.Depth));
+        }
+        wanted.AddRange(rateCardWanted);
         var coreWanted = grants.CoreUserGrants.Select(g => Grantable(Privilege(g.Table, g.Verb), g.Depth)).ToList();
 
         var procedurePrivileges = grants.ProcedureTables.SelectMany(t => tables[t].Values).ToList();
@@ -502,10 +518,13 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         var coreWantedIds = coreWanted.Select(w => w.Privilege.Id).ToHashSet();
         var procedureAllowedIds = procedureWanted.Select(w => w.Privilege.Id).ToHashSet();
         var coreForbidden = procedurePrivileges.Where(p => !coreWantedIds.Contains(p.Id)).Concat(storedFilePrivileges).ToList();
+        var rateCardPrivileges = grants.RateCardGrants.Select(g => g.Table).Distinct(StringComparer.Ordinal).SelectMany(t => tables[t].Values);
+        var rateCardAllowedIds = rateCardWanted.Select(w => w.Privilege.Id).ToHashSet();
         var adminVerbs = grants.AdminVerbs.Select(v => v.Verb).ToHashSet(StringComparer.Ordinal);
         var forbiddenForAdmin = grants.AdminTables
             .SelectMany(t => tables[t.LogicalName].Values.Where(p => !adminVerbs.Contains(p.Verb)))
             .Concat(procedurePrivileges.Where(p => !procedureAllowedIds.Contains(p.Id)))
+            .Concat(rateCardPrivileges.Where(p => !rateCardAllowedIds.Contains(p.Id)))
             .ToList();
 
         var stripPriv = tables.Values.SelectMany(t => t.Values)
@@ -895,7 +914,7 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         {
             throw new RefusalException(BillingAdminRoleRejectionCodes.BillingRoleForbiddenPrivilege,
                 $"{grants.RoleName} holds {Describe(forbidden, have)}: no other verb on the admin tables, and on the Procedure tables " +
-                "only the procedureGrants (D-76, uac-r2 081, 084f, 121). H11c removes nothing from the role.");
+                "only the procedureGrants (D-76, uac-r2 081, 084f, 121), and on the rate card tables only the rateCardGrants (ISS-084). H11c removes nothing from the role.");
         }
         var allowed = plan.Wanted.Select(w => w.Privilege.Id).ToHashSet();
         var platform = grants.PlatformDefaults.ToHashSet(StringComparer.Ordinal);

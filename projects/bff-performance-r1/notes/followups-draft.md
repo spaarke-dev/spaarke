@@ -107,5 +107,5 @@ A decision is recorded: build one option with its measured saving, or close as a
 - **NFR-03 seven-day re-read:** re-read the `by-regarding` call count one week after the panel went live on dev (2026-12-10 10:25 UTC),
   so on or after 2026-12-17, and record whether it is still the top route (expected: no, 5 s polls became ~30 s when idle and none
   while hidden). Query shape: `requests | where name has 'by-regarding' | summarize count() by bin(timestamp, 1h)` with `--offset 7d`.
-- **Test matters** MAT-000122 to MAT-000125 on dev are to be deleted with the wrap-up (owner OK for the runs; deletion is a live
+- **Test matters** MAT-000122 to MAT-000125 on dev are kept until the 2026-12-17 re-read (owner 2026-12-10), then deleted with the wrap-up (owner OK for the runs; deletion is a live
   action for the coordinator or the owner).

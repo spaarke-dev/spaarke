@@ -6,7 +6,7 @@
   "actionTypes": [
     {
       "code": "SYS.TASK.MISSED",
-      "label": "Task missed",
+      "label": "Task date passed",
       "kind": "system",
       "scope": { "offices": ["ANY"], "ipTypes": ["PATENT", "UTILITY_MODEL", "DESIGN", "TRADEMARK", "SPC"] }
     },
@@ -38,6 +38,12 @@
     {
       "code": "SYS.HELD_FIELD_CHANGE",
       "label": "Held field change",
+      "category": "review",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    },
+    {
+      "code": "SYS.DOCKET_CANDIDATE",
+      "label": "Docket candidate",
       "category": "review",
       "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
     }

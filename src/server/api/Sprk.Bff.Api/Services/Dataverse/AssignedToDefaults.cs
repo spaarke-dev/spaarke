@@ -44,8 +44,11 @@ internal static class AssignedToDefaults
         "sprk_matter", "sprk_project", "sprk_workassignment", "sprk_event",
     };
 
-    /// <summary>The core-ancestor lookups FR-26 stamps on a child row, in the order they are consulted.</summary>
-    private static readonly IReadOnlyList<(string Attribute, string Entity)> CoreLookups = new[]
+    /// <summary>
+    /// The core-ancestor lookups FR-26 stamps on a child row, in the order they are consulted. Internal for the engine's role read (rules
+    /// task 421, <c>TaskAssigneeRoles.CoreLookups</c>), which must consult the same record as this fallback.
+    /// </summary>
+    internal static readonly IReadOnlyList<(string Attribute, string Entity)> CoreLookups = new[]
     {
         ("sprk_regardingmatter", "sprk_matter"),
         ("sprk_regardingproject", "sprk_project"),

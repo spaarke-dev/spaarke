@@ -12,7 +12,7 @@ public enum BackfillSkipReason
     /// <summary>The communication's filing is Suggested (unconfirmed): nothing is written (owner Q1).</summary>
     Suggested,
 
-    /// <summary>The communication is no email (a chat or ACS message).</summary>
+    /// <summary>The communication is no email (a chat message).</summary>
     NotEmail,
 
     /// <summary>A document of the communication carries <c>sprk_restrictedbysubmission</c>: an invoice-submission email.</summary>

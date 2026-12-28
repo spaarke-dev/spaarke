@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -37,6 +38,21 @@ public sealed class DeadlineFamilyBlockTests
         Assert.Equal(["2027-06-01", "2027-06-01", "2027-06-01", "null"], tasks.Select(t => Iso(t.FinalDueDate)));
         Assert.Equal([ContentTaskClass.Mandatory, ContentTaskClass.Recommended, ContentTaskClass.Recommended, ContentTaskClass.Mandatory], tasks.Select(t => t.TaskClass!.Value));
         Assert.Equal(["USPTO 2026.1"], plan.CalendarVersions);
+        plan.Validate();
+    }
+
+    [Fact(DisplayName = "Task 421: a member's assignee roles ride on that member's Task only; unmapped members carry none")]
+    public void MemberAssignees_RideOnTheirTaskOnly()
+    {
+        var rule = Variant(NonFinal(), "US-PAT-OA-NONFINAL", r =>
+            r["members"]![0]!["assignees"] = JsonNode.Parse("{\"assignedTo\":\"assignedAttorney1\",\"assignedTo1\":\"assignedParalegal1\",\"assignedTo2\":\"assignedToExternal\"}"));
+
+        var plan = Evaluator.Evaluate(Context(Action(NonFinalAction, Mailed), UsPatent(), [Compile(rule)]));
+
+        Assert.Empty(plan.Diagnostics);
+        var tasks = plan.Intents.Cast<CreateTaskIntent>().ToDictionary(t => t.MemberKey, StringComparer.Ordinal);
+        Assert.Equal(new RuleTaskAssignees { AssignedTo = RuleAssigneeRole.AssignedAttorney1, AssignedTo1 = RuleAssigneeRole.AssignedParalegal1, AssignedTo2 = RuleAssigneeRole.AssignedToExternal }, tasks["ssp"].Assignees);
+        Assert.All(tasks.Where(t => t.Key != "ssp"), t => Assert.Null(t.Value.Assignees));
         plan.Validate();
     }
 

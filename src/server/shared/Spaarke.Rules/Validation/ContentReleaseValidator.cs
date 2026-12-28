@@ -5,13 +5,43 @@ using Spaarke.Rules.SignalMap;
 namespace Spaarke.Rules.Validation;
 
 /// <summary>
-/// Cross-file checks of one content release: the catalogs and the signal maps together (spec FR-06, FR-08; notes/schema-v1.md
-/// SV-24; task 102 hand-offs CM-2 and CM-6). It works on content the caller has already loaded (<see cref="CatalogSet.Load"/>,
-/// <see cref="SignalMapLoader"/>); a file that did not load has no document to check. Findings are <see cref="RuleDiagnostic"/>s with
-/// an empty rule key; <see cref="RuleDiagnostic.Pointer"/> is the pointer inside the file named by <see cref="RuleDiagnostic.Source"/>.
+/// The checks of one content release: <see cref="CheckRelease"/> is all of them, and the cross-file checks are the catalogs and the signal
+/// maps together (spec FR-06, FR-08; notes/schema-v1.md SV-24; task 102 hand-offs CM-2 and CM-6). It works on content the caller has already
+/// loaded (<see cref="CatalogSet.Load"/>, <see cref="SignalMapLoader"/>); a file that did not load has no document to check. The findings of
+/// the cross-file checks are <see cref="RuleDiagnostic"/>s with an empty rule key; <see cref="RuleDiagnostic.Pointer"/> is the pointer inside the file named by <see cref="RuleDiagnostic.Source"/>.
 /// </summary>
 public static class ContentReleaseValidator
 {
+    /// <summary>
+    /// Every check of one release: <see cref="RuleValidator"/> over each rule, then <see cref="CheckCatalog"/> and <see cref="CheckSignalMaps"/>
+    /// when the context has a catalog. The content CLI (<c>validate</c>, <c>build-bundle</c>, <c>assemble</c>) and the release import
+    /// (<c>POST /api/rules/releases</c>) both ask this one method, so a check added here or in the rule validator applies to both (task 405t).
+    /// </summary>
+    /// <param name="rules">The text of each rule as it was read, under the name of its file. A rule is never serialized again to get its text.</param>
+    /// <param name="context">The stage and the release's reference data; its <see cref="RuleValidationContext.Source"/> is replaced by each rule's file name.</param>
+    /// <param name="signalMaps">The release's signal maps, keyed by file.</param>
+    /// <returns>The findings: the rules' in the order given, then the catalogs', then the signal maps'.</returns>
+    public static RuleValidationReport CheckRelease(
+        IEnumerable<CatalogSource> rules, RuleValidationContext context, IReadOnlyList<KeyValuePair<string, SignalMapDocument>> signalMaps)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(signalMaps);
+        var findings = new List<RuleDiagnostic>();
+        foreach (var rule in rules)
+        {
+            findings.AddRange(RuleValidator.Validate(rule.Json, context.For(rule.Name)).Diagnostics);
+        }
+
+        if (context.Catalog is { } catalog)
+        {
+            findings.AddRange(CheckCatalog(catalog, "catalog").Diagnostics);
+            findings.AddRange(CheckSignalMaps(catalog, signalMaps).Diagnostics);
+        }
+
+        return new RuleValidationReport(findings);
+    }
+
     /// <summary>
     /// CM-6: a code that is both an Action type and a Task type. The two namespaces are separate in the catalog files, but the Task
     /// and the Action are stored as event types keyed by one code (<c>sprk_eventtype_ref.sprk_eventtypecode</c>, FR-06), and a rule

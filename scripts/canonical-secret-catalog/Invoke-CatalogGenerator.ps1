@@ -542,7 +542,7 @@ function Test-E3ClosedNoAppSettingsInvariant {
 
         Any secret whose exception_note contains 'E-3 CLOSED' MUST have empty
         app_settings. Rationale: these entries are ROLLBACK SLOTS ONLY. The KV
-        secret is retained during the auth-v4 soak window (through 2026-11-23)
+        secret is retained during the auth-v4 soak window (through 2027-03-23)
         but NO live BFF app-setting may reference it — the setting was removed
         by E-3 closure on 2026-08-24. A future edit that puts an app_settings
         entry back on such a secret would regenerate the Configure-AppServiceSettings

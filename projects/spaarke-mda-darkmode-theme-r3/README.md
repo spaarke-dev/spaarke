@@ -2,9 +2,9 @@
 
 > **Portfolio**: [Project #3375](https://github.com/spaarke-dev/spaarke/issues/3375) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#1299](https://github.com/spaarke-dev/spaarke/issues/1299) — _registered 2026-11-29 by /project-pipeline_
 
-> **Last Updated**: 2026-11-29
+> **Last Updated**: 2026-12-11
 >
-> **Status**: In Progress
+> **Status**: Complete
 
 ## Overview
 
@@ -24,10 +24,10 @@ R3 makes Spaarke's Light/Dark choice consistent and easy to find. It puts the sw
 
 | Metric | Value |
 |--------|-------|
-| **Phase** | Development (planning complete) |
-| **Progress** | 0% |
+| **Phase** | Complete |
+| **Progress** | 100% |
 | **Target Date** | — |
-| **Completed Date** | — |
+| **Completed Date** | 2026-12-11 |
 | **Owner** | Spaarke product engineering |
 
 ## Problem Statement
@@ -42,16 +42,16 @@ Fix the shared library first: step headers, `color-scheme`, thin scrollbars and 
 
 The project is considered **complete** when:
 
-- [ ] Every entity view and main form, and every full-page code page, has the Light/Dark switch; subgrids, wizards, modals and embedded surfaces have none (spec SC-1)
-- [ ] No surface offers "Auto", and a stored `auto` renders light (SC-2)
-- [ ] With Dark chosen, every Spaarke surface renders dark, including native scrollbars and controls; with Light, everything is light even with the OS dark (SC-3)
-- [ ] Wizard step titles and subtitles sit on separate lines in all 24 step files (SC-4)
-- [ ] A Dark choice on one device appears on another after one load; a stale Dataverse value never overrides a newer local choice (SC-5)
-- [ ] Record-launched create wizards open in `SprkModal` with one header, and fall back to `navigateTo` without the host, if spike A passed (SC-6)
-- [ ] The FR-24 guards run in CI and each fires on its control (SC-7, SC-8)
-- [ ] The rule documents agree; the ADR-006 amendment and ADR-021 table are merged (SC-9)
-- [ ] r2's status files reflect the deployed state (SC-10)
-- [ ] The header logo is black in Light and white in Dark (SC-11)
+- [x] Every entity view and main form, and every full-page code page, has the Light/Dark switch; subgrids, wizards, modals and embedded surfaces have none (spec SC-1) — verification-phase-1-4.md
+- [x] No surface offers "Auto", and a stored `auto` renders light (SC-2) — verification-phase-1-4.md
+- [x] With Dark chosen, every Spaarke surface renders dark, including native scrollbars and controls; with Light, everything is light even with the OS dark (SC-3) — verification-phase-1-4.md (D-046-1 fixed, rechecked 2026-12-10)
+- [x] Wizard step titles and subtitles sit on separate lines in all 24 step files (SC-4) — verification-phase-1-4.md
+- [x] A Dark choice on one device appears on another after one load; a stale Dataverse value never overrides a newer local choice (SC-5) — verification-phase-1-4.md (one-profile simulation)
+- [x] Record-launched create wizards open in `SprkModal` with one header, and fall back to `navigateTo` without the host, if spike A passed (SC-6) — spike A passed; verification-phase-6.md
+- [x] The FR-24 guards run in CI and each fires on its control (SC-7, SC-8) — themeGuards.test.ts runs in the shared-library jest suite in CI; task 050
+- [x] The rule documents agree; the ADR-006 amendment and ADR-021 table are merged (SC-9) — tasks 051, 062; ADR-006 rev 2.4 and ADR-021 rev 1.4 on master
+- [x] r2's status files reflect the deployed state (SC-10) — task 052
+- [x] The header logo is black in Light and white in Dark (SC-11) — verification-phase-1-4.md
 
 ## Scope
 
@@ -85,3 +85,10 @@ The project is considered **complete** when:
 | Theme sync | Extend `useTheme`, no new hook | spec FR-11 |
 
 Full log: `notes/decisions.md`.
+
+## Changelog
+
+| Date | Change |
+|------|--------|
+| 2026-11-29 | Project created by /project-pipeline (36 tasks). |
+| 2026-12-11 | Project complete. All graduation criteria pass; 064 cancelled by its own rule (no Fluent drift). Pre-close issue sweep: stale ribbon sources removed, ThemeEnforcer retired (dev and source), VisualHost charts follow the theme (1.4.46 on dev), worklist hover contrast fixed. |

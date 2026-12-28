@@ -234,7 +234,6 @@ public sealed class MetricsDistributedCacheRegistrationTests
                     ["DocumentIntelligence:AiSearchKey"] = "test-search-key",
                     ["DocumentIntelligence:RecordMatchingEnabled"] = "true",
                     ["Analysis:Enabled"] = "true",
-                    ["Analysis:UseStubResolver"] = "true",
                     ["ModelSelector:DefaultModel"] = "gpt-4o",
                     ["AzureOpenAI:Endpoint"] = "https://test.openai.azure.com/",
                     ["AzureOpenAI:ChatModelName"] = "gpt-4o",

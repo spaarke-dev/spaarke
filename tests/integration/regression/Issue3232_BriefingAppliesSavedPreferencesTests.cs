@@ -14,27 +14,33 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Logging;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Services.Ai.Narrators;
 using Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
 using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Regression;
 
-public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixture<BriefingProgramHostFactory>
+public sealed class Issue3232_BriefingAppliesSavedPreferencesTests
+    : SharedHostTest<Issue3232_BriefingAppliesSavedPreferencesTests.Host>, IClassFixture<Issue3232_BriefingAppliesSavedPreferencesTests.Host>
 {
     private static readonly Guid OidA = Guid.Parse("3232aaaa-0000-4000-8000-000000000001");
     private static readonly Guid OidB = Guid.Parse("3232bbbb-0000-4000-8000-000000000001");
 
+    // The briefing factory carries the doubles and what they recorded; the host is the one the factory derives in the fixture.
     private readonly BriefingProgramHostFactory _factory;
+    private readonly WebApplicationFactory<Program> _host;
 
-    public Issue3232_BriefingAppliesSavedPreferencesTests(BriefingProgramHostFactory factory)
+    public Issue3232_BriefingAppliesSavedPreferencesTests(Host fixture)
+        : base(fixture)
     {
-        _factory = factory;
-        _factory.Reset();
+        _factory = fixture.Briefing;
+        _host = fixture.Server;
         _factory.Seed(OidA);
         _factory.Seed(OidB);
         _factory.Briefing = TwoChannelBriefing();
@@ -46,7 +52,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task SavedWindows_AreAppliedWhenTheCallGivesNone()
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), """{"disabledChannels":[],"dueWithinDays":2,"timeWindow":"24h","autoPopup":false}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         var result = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -63,7 +69,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task SavedTimeWindow_MapsToHoursAsTheConsoleDoes(string timeWindow, int hours)
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), $$"""{"timeWindow":"{{timeWindow}}"}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -79,7 +85,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task SavedDueWithinDays_IsClampedByTheRoutesRules(int saved, int expected)
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), $$"""{"dueWithinDays":{{saved}}}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -90,7 +96,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task AnExplicitArgumentWins_PerWindow_OverTheSavedValue()
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), """{"dueWithinDays":2,"timeWindow":"24h"}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
         var token = BriefingProgramHostFactory.MintToken(OidA);
 
         await McpCall.CallAsync(client, GetBriefingTool.Name, new { dueWithinDays = 9 }, token);
@@ -109,7 +115,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task DisabledChannels_AreDroppedFromTheBriefing_ByTheConsolesKeys()
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), """{"disabledChannels":["matters","not-a-channel",7]}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         var result = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -125,7 +131,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task EveryChannelDisabled_IsAnEmptyBriefing_NotAnError()
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), """{"disabledChannels":["matters","documents"]}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         var result = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -138,7 +144,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     [Fact]
     public async Task NoSavedRow_IsTheConsolesDefaults_AndEveryChannel()
     {
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         var result = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -157,7 +163,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task AnUnusableRow_IsTheConsolesDefaults_AndTheBriefingStillSucceeds(string saved)
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), saved);
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         var result = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -172,9 +178,8 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
         const string leaky = "dataverse said: preferences of Jane Roe, dueWithinDays 2";
         _factory.SavePreferences(_factory.SystemUserOf(OidA), """{"dueWithinDays":2,"disabledChannels":["matters"]}""");
         _factory.PreferenceReadFault = new InvalidOperationException(leaky);
-        var logs = new PortfolioProgramHostFactory.CapturedLogs();
-        using var factory = _factory.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
-        using var client = factory.CreateClient();
+        var logs = Fixture.Logs;
+        using var client = _host.CreateClient();
 
         var result = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
 
@@ -194,7 +199,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
         var userA = _factory.SystemUserOf(OidA);
         var userB = _factory.SystemUserOf(OidB);
         _factory.SavePreferences(userA, """{"dueWithinDays":2,"disabledChannels":["matters"]}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         var forA = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
         var forB = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidB));
@@ -211,7 +216,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     [Fact]
     public async Task ACallerWithNoSpaarkeUser_ReadsNothing()
     {
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
 
         var result = await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(Guid.Parse("3232cccc-0000-4000-8000-000000000001")));
 
@@ -226,7 +231,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
     public async Task TheRestRoute_NeverReadsThePreference_NorFiltersChannels_NorChangesItsWindows()
     {
         _factory.SavePreferences(_factory.SystemUserOf(OidA), """{"dueWithinDays":2,"timeWindow":"24h","disabledChannels":["matters"]}""");
-        using var client = _factory.CreateClient();
+        using var client = _host.CreateClient();
         var token = BriefingProgramHostFactory.MintToken(OidA);
 
         // The Console sends its windows; the route uses them as given.
@@ -302,6 +307,65 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests : IClassFixtu
         ],
         GeneratedAtUtc = new DateTimeOffset(2026, 12, 6, 8, 0, 0, TimeSpan.Zero),
     };
+
+    /// <summary>
+    /// The class fixture (bff-test-host-sharing-r1 task 035): ONE host for every test, derived from the briefing factory with a
+    /// capturing logger provider attached once (the old failed-read test derived a second host for it). <see cref="Briefing"/> is never
+    /// started itself; the doubles it carries are the ones the host uses. The reset clears what a test leaves in them and the capture.
+    /// </summary>
+    public sealed class Host : SharedHostFixture, IDisposable
+    {
+        public Host()
+        {
+            Briefing = new BriefingProgramHostFactory();
+            Logs = new CapturedLogs();
+            Server = Briefing.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(Logs)));
+            Register(Briefing.Reset);
+            Register(Logs.Clear);
+        }
+
+        /// <summary>The factory whose doubles and records the tests read and set; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
+        public BriefingProgramHostFactory Briefing { get; }
+
+        /// <summary>The one host, derived from <see cref="Briefing"/> in this constructor.</summary>
+        public WebApplicationFactory<Program> Server { get; }
+
+        /// <summary>The formatted text of every entry the host wrote since the current test began.</summary>
+        public CapturedLogs Logs { get; }
+
+        public void Dispose()
+        {
+            Server.Dispose();
+            Briefing.Dispose();
+        }
+    }
+
+    /// <summary>Collects the formatted text of every log entry the host writes, until <see cref="Clear"/>.</summary>
+    public sealed class CapturedLogs : ILoggerProvider
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
+
+        public IReadOnlyCollection<string> Messages => _messages.ToArray();
+
+        public void Clear() => _messages.Clear();
+
+        public ILogger CreateLogger(string categoryName) => new Capture(_messages);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Capture(System.Collections.Concurrent.ConcurrentQueue<string> sink) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                sink.Enqueue(formatter(state, exception));
+        }
+    }
 }
 
 /// <summary>

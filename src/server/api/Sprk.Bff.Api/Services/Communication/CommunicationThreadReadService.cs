@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <summary>
 /// The BFF read model for the polling timeline (task 050 / FR-11): thread-read (a thread's messages) and
 /// unread-count (readable messages since a caller's last-seen marker). Both are the ~5s poll surface for every
-/// open form, so both are lightweight by construction — projected columns, paged, NO ACS call (Dataverse is the
+/// open form, so both are lightweight by construction — projected columns, paged, no channel-provider call (Dataverse is the
 /// record), and bounded to a FIXED number of impersonated queries per read regardless of message count (NFR-07 —
 /// no per-row fan-out). Thread-read issues at most three O(1) queries: the message page, one bulk attachment query
 /// for the visible page, and (R3 task 002 / FR-18) one thread-name projection for the inline label. For a caller who is
@@ -1197,8 +1197,8 @@ public sealed class CommunicationThreadReadService
     /// dropped (narrower, never wider); the count is logged once at Warning, and when every candidate faulted the call is a 503
     /// rather than an empty list. Each kept row carries <c>CounterpartName</c>, the other participant's full name, read only for
     /// the pair's ids after the membership check; a fault of that read leaves the names empty.
-    /// <para>A per-user master thread (<c>IsDefaultThread</c>) is not a 1:1 conversation and is left out, as the send path
-    /// treats it (<c>DirectMessageOwnerStep.IsOneToOneThreadAsync</c>).</para>
+    /// <para>A per-user master thread (<c>IsDefaultThread</c>) is not a 1:1 conversation and is left out, as the Direct owner step
+    /// treats it.</para>
     /// <para><b>Filling the page (review F2).</b> Rows are left out after the query, so one query page can keep few or none.
     /// The list therefore reads further pages, in the query's order, until <paramref name="pageSize"/> rows are kept, the rows
     /// run out, or <see cref="MaxDirectCandidatesPerRequest"/> candidate rows have been read. Each query asks for

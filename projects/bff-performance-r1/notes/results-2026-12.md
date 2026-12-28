@@ -11,7 +11,7 @@ App Insights app `6a76b012-…9559`, queried from PowerShell with `az monitor ap
 | NFR-01 Finish, files not on the email | 43.8 s | **10.5 s** | yes | browser click-to-result, Run A |
 | NFR-01 Finish, both files on the email | 36.1 s | **17.8 s** | yes | browser click-to-result, Run B |
 | NFR-02 `POST /api/communications/send` ≤ 6 s server | 17.7 s / 15.6 s | **5.5 s** (A) / **8.3 s** (B) | A yes; B no | `requests` duration. Run B still downloads and attaches the two files inline before sending; the tail is queued. The spec's shape (MAT-000120) is Run A's. |
-| NFR-03 `by-regarding` not the top route (7-day) | top route | still top | **no** | see "P4 finding" below |
+| NFR-03 `by-regarding` load | top route, 720 calls/h per open form | ~116 calls/h per idle form (2026-12-13) | **yes** | task 035 + "NFR-03 closed" below (10 Dec reading was "no", before task 035) |
 | SC-7 call-count budget tests | — | green in CI | yes | PR #3999 |
 
 `requests | where timestamp between (datetime(2026-12-10T04:40:28Z) .. datetime(2026-12-10T04:43:12Z)) | where name !has 'by-regarding' | project timestamp, name, resultCode, duration`
@@ -61,6 +61,35 @@ now working, not a change of rule. The still-open #3955 (membership sync on the 
 while hidden or under a dialog; at ~0.7 s p50 server time that is > 10 server-min/week on dev, above the diminishing-returns
 floor. **Owner: yes (2026-12-10) → task 035.**
 
+## NFR-03 closed on per-form evidence (2026-12-13, owner)
+
+Owner 2026-12-13: no 7-day wait. Dev traffic is too small for a route ranking to mean anything; judge NFR-03 on what one
+open form does, and use synthetic load where volume is needed.
+
+| Measure | Before | After | Evidence |
+|---|---:|---:|---|
+| `by-regarding` calls per open form, idle | 1 per 5 s (720/h) | 1 per ~31 s (~116/h); none under the panel modal or while hidden | task 035 live check on MAT-000125 (`notes/task-035-notes.md`); dev sessions 2026-12-13: median gap 31 s |
+| `by-regarding` share of dev API calls per day | 52–91 % (29 Nov–11 Dec) | 24 % (12 Dec), 16 % (13 Dec) | App Insights `requests`, healthz and `/` excluded; low-traffic days, indicative only |
+| Server time per call, same record | 642 ms p50 (MAT-000125, 10 Dec) | 605–626 ms p50 at every cadence | synthetic run below |
+
+**Result: met.** The idle poll load per open form is down ~84 %.
+
+**Synthetic run (2026-12-13 14:24–14:38Z, read-only, dev candidate 82).** Script:
+`az account get-access-token` for the BFF audience (pattern of `scripts/uat-rung-preview-harness.ps1`), then
+`GET /api/communications/by-regarding/sprk_matter/{MAT-000125}`: 12 calls 30 s apart, 60 calls 5 s apart, 30 back to back.
+All 200.
+
+| Phase | n | Server p50 | Server p95 | Client p50 |
+|---|---:|---:|---:|---:|
+| every 30 s (backed-off poll) | 13 | 626 ms | 1,078 ms | 1,017 ms |
+| every 5 s (old poll) | 58 | 615 ms | 1,130 ms | 968 ms |
+| back to back | 31 | 605 ms | 672 ms | 889 ms |
+
+About 14 Dataverse calls per request (~610 ms of the time). The rise in the route's overall p50 (390 → 657 ms) after
+11 Dec is the record mix, not a slowdown: before, the calls came from records at 370–575 ms; since 11 Dec almost all came
+from one matter (`dc091784…`, where the test emails are filed) at 657 ms. The same record costs the same before and
+after, and the poll cadence does not change the time per call.
+
 ## Remaining items under the stop rules
 
 | Item | Decision | Reason |
@@ -69,5 +98,5 @@ floor. **Owner: yes (2026-12-10) → task 035.**
 | P4 (`useRegardingPoll`) | done | built and tested; no dev form uses it for `by-regarding` today |
 | P4 extension to `CommunicationConversationPanel` | **keep — task 035** | owner yes 2026-12-10 (`notes/decisions.md#p4-panel`) |
 | NFR-02 with attachments (8.3 s) | drop | the remaining time is the inline download/attach the send needs before it can send; target met for the spec's shape |
-| NFR-03 7-day route check | keep (090) | re-read one week after the panel decision lands |
-| Test matters MAT-000122/123 (baseline), MAT-000124/125 (re-measure) | delete at 090 | owner OK for the runs; deletion with the wrap-up |
+| NFR-03 7-day route check | **closed 2026-12-13** | owner: no 7-day wait on dev; met on per-form evidence + synthetic run (section above) |
+| Test matters MAT-000122/123 (baseline), MAT-000124/125 (re-measure) | **kept** (owner 2026-12-13) | `notes/decisions.md#keep-test-matters-final` |

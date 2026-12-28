@@ -89,6 +89,16 @@ public sealed record SendCommunicationRequest
     public string[]? AttachmentDocumentIds { get; init; }
 
     /// <summary>
+    /// Spaarke-intake-pipeline-r1 task 043: the file version to attach for each entry of <see cref="AttachmentDocumentIds"/>, in the
+    /// same order, or <c>null</c> to attach the current files (the default; every other send is unchanged). Shared-mailbox email only;
+    /// every entry names its document, a version id and a drive item id. Anything else is refused before anything is sent. The
+    /// attachment size limit also applies to the bytes read. Internal and
+    /// <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it, a request body never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<CommunicationPostSendAttachment>? PinnedAttachments { get; init; }
+
+    /// <summary>
     /// For reply/forward sends: the parent message's RFC-2822 <c>Internet-Message-Id</c> (Email) or the
     /// parent message's <c>sprk_communication</c> id (Message — task 062). When provided, it is stamped
     /// onto <c>sprk_communication.sprk_inreplyto</c> to preserve reply-thread continuity (feeds the W1
@@ -112,10 +122,10 @@ public sealed record SendCommunicationRequest
     /// R1 "respond into the current thread" target (FR-12, task 062): the target
     /// <c>sprk_communicationthread</c> record id. When provided on a <see cref="Models.CommunicationType.Message"/>
     /// send, the outbound thread-resolution step stamps <c>sprk_communication.sprk_communicationthread</c>
-    /// directly to this id instead of running the ACS-thread find-or-create resolver (<c>ThreadResolver</c> /
+    /// directly to this id instead of running the thread find-or-create resolver (<c>ThreadResolver</c> /
     /// <c>MessagingThreadKeyStrategy</c>). R1 has no live channel (design §6.2/§8.5): the polling timeline
     /// reads persisted <c>sprk_communication</c> rows grouped by this lookup, so "respond into the thread"
-    /// is satisfied by the Dataverse stamp alone — ACS-thread-session reuse (posting into the SAME ACS chat
+    /// is satisfied by the Dataverse stamp alone — thread-session reuse (posting into the SAME provider chat
     /// thread for live delivery) is explicitly out of scope for R1 (deferred to R2). Also honored on Email
     /// sends (R3 FR-19): the outbound resolver pins the email to this thread (<c>AssignExplicitThreadAsync</c>)
     /// instead of find-or-create — same send path, not a new branch. When the request carries no association of its own, the
@@ -198,7 +208,8 @@ public sealed record SendCommunicationRequest
     /// instead of in the request. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the archive opt-in
     /// read and the attachment rows stay inline, and the job is queued after the attachment rows exist. Set by the decision senders
     /// (Assign Task, the budget inquiry, the decision's send-email / send-reminder) and, since bff-performance-r1 task 021 (FR-01), by
-    /// <c>POST /api/communications/send</c> for every email (with <see cref="ResolveThreadInline"/>). Email only, and never with system
+    /// <c>POST /api/communications/send</c> for every email (with <see cref="ResolveThreadInline"/>) and (#4504) every Message, whose job
+    /// runs its enrichment and communication-arrived alone: all its other steps decide the answer, so they stay inline. Never with system
     /// mail or server-send options (refused before anything is sent): a server send's in-memory attachments have no document whose
     /// version the job could read, so those sends keep their tail inline. Internal and
     /// <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it, a request body never can.

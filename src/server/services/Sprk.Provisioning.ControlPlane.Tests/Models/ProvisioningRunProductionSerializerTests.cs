@@ -192,6 +192,24 @@ public sealed class ProvisioningRunProductionSerializerTests
     [Theory]
     [InlineData("cosmos")]
     [InlineData("stj")]
+    public void OwedItems_RoundTrip_AndStayNullWhenAbsent(string serializer)
+    {
+        // #4203 (H9b): what Cosmos loses here, H13 and the hand-off report show as a plain success.
+        Func<ProvisioningRun, ProvisioningRun> roundTrip = serializer == "cosmos"
+            ? ProductionCosmosSerializer.RoundTrip
+            : r => JsonSerializer.Deserialize<ProvisioningRun>(JsonSerializer.Serialize(r))!;
+        var run = FullyPopulatedRun();
+        run.InterStepState.OwedItems = [new OwedItem("A__Setting", "run the check")];
+
+        roundTrip(run).InterStepState.OwedItems.Should().Equal(new OwedItem("A__Setting", "run the check"));
+
+        run.InterStepState.OwedItems = null;
+        roundTrip(run).InterStepState.OwedItems.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("cosmos")]
+    [InlineData("stj")]
     public void H9sSourceShaAndRequiredAncestorsMap_RoundTrip_AndStayNullWhenAbsent(string serializer)
     {
         // P3 (uac-r2 ruling 5): H11c reads both after H9 wrote them — what Cosmos loses, H11c sees as "missing" and gates on.

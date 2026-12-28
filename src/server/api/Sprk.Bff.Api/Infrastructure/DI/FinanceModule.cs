@@ -369,6 +369,11 @@ public static class FinanceModule
         // so the rollup path does not invalidate it.
         services.AddScoped<IFinanceSummaryService, FinanceSummaryService>();
 
+        // ebilling-r1 task 201 (EB-D-277): the matter's open spend, budget and utilization alerts the caller can see, read AS THE CALLER per
+        // request through SignalReadService (narrowed to the matter and the finance policies, FinanceSignalPolicies). Scoped like
+        // SignalReadService, which it takes. Never cached: the summary above is shared across users (ADR-009), the alerts are not.
+        services.AddScoped<IMatterFinanceAlertReader, MatterFinanceAlertReader>();
+
         // ============================================================================
         // Playbook Lookup — MOVED to AnalysisServicesModule
         // ============================================================================

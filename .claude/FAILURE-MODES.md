@@ -1347,7 +1347,7 @@ A test can also leave a host undisposed itself. Office save tests built their ho
 - Dispatch `deploy-external-spa.yml` only from a tag on the approved commit: `external-spa-<env>-<sha>`, or `external-spa-<env>-rollback-<sha>` for a rollback (steps: `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md`).
 - Before dispatching, tell the owner what master carries beyond the live SHA (`git log --oneline <live>..<sha> -- src/client/external-spa src/client/shared`). After it runs, check the run's `headSha` (`gh run list --workflow deploy-external-spa.yml`).
 - Read the latest run before naming a rollback target: another session may have deployed since (R4 lesson L-7).
-- The same trap applies to any dispatched deploy that builds from source. BFF dev deploys go through the uac-r2 gate by exact SHA (`docs/procedures/dev-bff-deploy-coordination.md`).
+- The same trap applies to any dispatched deploy that builds from source. BFF dev deploys go through the release coordinator by exact SHA (`docs/procedures/dev-bff-deploy-coordination.md`).
 
 **Enforced by:** `scripts/quality/Assert-SpaDeployRef.ps1`, the first step after checkout in `deploy-external-spa.yml`. It fails the run unless the ref is such a tag for the target environment and the checked-out commit starts with the tag's SHA. Controls (branch ref, other environment, SHA mismatch, malformed tag; must-not-fire for deploy, rollback, full-SHA and prod tags) are in `tests/scripts/Assert-SpaDeployRef.Tests.ps1` (CI `agent-guard-tests`). Telling the owner first is prose: it is a conversation, not a check a workflow can make.
 
