@@ -425,7 +425,7 @@ curl https://api.spaarke.com/ping        # Should return 200
 
 ### Production Deploy Window (GitHub workflows)
 
-Applies to a production deploy that runs in **GitHub Actions**: `deploy-bff-api.yml`, `deploy-promote.yml` (target `production`) and `deploy-external-spa.yml` (`prod`). It does not apply to the scripts above, which use the operator's own Azure sign-in.
+Applies to a production deploy that runs in **GitHub Actions**: `deploy-promote.yml` (target `production`) and `deploy-external-spa.yml` (`prod`). It does not apply to the scripts above, which use the operator's own Azure sign-in, nor to a customer's BFF: `publish-bff-artifact.yml` publishes a build; the control plane's H9 step deploys it ([customer deployment guide](../guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) §7.6).
 
 The workflows sign in as deploy identities that hold no Azure role. The owner opens a window for each deploy with `scripts/deploy/Open-ProdDeployWindow.ps1`: it shows the commit that is shipped, asks for a typed confirmation, waits 5 minutes, grants the role, holds it while the run deploys, and removes it. Without a window Azure refuses the run. Setup and limits: `projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md`.
 
@@ -448,7 +448,7 @@ gh workflow run deploy-promote.yml --ref master -f target_environment=production
 
 For the external SPA: `-GitHubEnvironment external-spa-prod -Role 'Key Vault Secrets User'` with the one secret as `-Scope` (`.../vaults/<vault>/secrets/<name>`).
 
-**Dispatch first, then open** (`deploy-bff-api.yml`: its build and tests take longer than the wait): dispatch, then run the same command with `-RunId <run id>` instead of `-Workflow` and `-Commit`. The window closes when that run completes. If its production job was refused before the window opened, the run has failed: open a new window with `-Workflow` and `-Commit`, and re-run the failed jobs while it is open.
+**Dispatch first, then open**: only for a run that takes longer to reach its production job than the 5-minute wait (no workflow does today). Dispatch, then run the same command with `-RunId <run id>` instead of `-Workflow` and `-Commit`. The window closes when that run completes. If its production job was refused before the window opened, the run has failed: open a new window with `-Workflow` and `-Commit`, and re-run the failed jobs while it is open.
 
 | Exit code | Meaning | Do |
 |---|---|---|

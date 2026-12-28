@@ -7,8 +7,8 @@
 # r3 gate results and size the manifest carries (ArtifactManifestVerifier), downloads `artifactBlobName` and
 # zip-deploys it to the stamp's staging slot. This workflow is that artifact's ONLY producer.
 #
-# Why a separate workflow: the producer used to be the Build job of deploy-bff-api.yml (task 116), which also
-# deploys the PLATFORM BFF to dev/production. That workflow is dispatch-only and BFF deploys are operator-driven,
+# Why a separate workflow: the producer used to be the Build job of deploy-bff-api.yml (task 116; deleted 2026-12-27), which
+# also deployed the PLATFORM BFF to dev/production. That workflow was dispatch-only and BFF deploys are operator-driven,
 # so it never ran after the store existed — the first live H9 (T186, 2026-10-16) found no latest.json. Publishing
 # a customer artifact must not require deploying the platform BFF, and vice versa.
 #

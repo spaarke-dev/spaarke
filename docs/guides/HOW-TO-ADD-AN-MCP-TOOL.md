@@ -1,6 +1,6 @@
 # How to Add an MCP Tool or Area
 
-> **Last Updated**: 2026-11-30 (the area chain includes `.RequireMcpOriginCheck()`)
+> **Last Updated**: 2026-12-25 (stage, review, commit; the model-callable write list)
 > **Purpose**: Add a tool to the `legal-operations` area of Spaarke's MCP server, or add a new area (`/mcp/{area}`), with the tests each needs.
 > **Audience**: A developer changing `Sprk.Bff.Api`.
 
@@ -25,7 +25,7 @@ The agent-facing summary of these rules is `.claude/skills/mcp-tool-handler/SKIL
 | Where tools live | `src/server/api/Sprk.Bff.Api/Api/Mcp/{Area}/{Group}/{Verb}{Object}Tool.cs` |
 | Tool name | `spaarke_{verb}_{object}`, lower snake case, unique across areas |
 | Startup validation | `Api/Mcp/McpToolAuthorization.cs` `ValidateTool` (a breaking tool stops the app from starting when `Mcp:Enabled` is true) |
-| Route and tool ledger | Rules, `McpRoutes` and the `McpTools` concatenation: `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs`. Tool rows: one partial per area, `RouteAuthorizationGuardTests.Mcp.{Area}.cs` (`Decisions`, `Search`, `Documents`, `Playbooks`, `Analysis`, `Tasks`, `Portfolio`, `Briefing`, `MatterSummary`, `Finance`, `Email`) |
+| Route and tool ledger | Rules, `McpRoutes` and the `McpTools` concatenation: `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs`. Tool rows: one partial per area, `RouteAuthorizationGuardTests.Mcp.{Area}.cs` (`Decisions`, `Search`, `Documents`, `Playbooks`, `Analysis`, `Tasks`, `Portfolio`, `Briefing`, `MatterSummary`, `Finance`, `Email`, `RecordsView`, `RecordsLookup`, `RecordsCreate`, `RecordsUpdate`) |
 | Error result | `McpToolResults.FromError(McpToolError, correlationId)` in `Api/Mcp/McpToolResults.cs`; decision tools pass a `DecisionToolError` to the overload that maps it |
 | Work over 30 s | `McpLongRunning.Started` / `McpLongRunning.Status` in `Api/Mcp/McpLongRunning.cs` (budget `McpLongRunning.Budget`) |
 | Copy from | read-only, model-visible: `ShowDecisionsTool.cs`; app-only read: `ListDecisionPageTool.cs`, `GetDecisionPlanTool.cs`, `SearchDecisionLookupTool.cs`; app-only write: `CompleteDecisionTool.cs` (all under `Api/Mcp/LegalOperations/Decisions/`) |
@@ -34,7 +34,7 @@ The agent-facing summary of these rules is `.claude/skills/mcp-tool-handler/SKIL
 
 ### Step 1: Decide the shape
 
-- **Read or write.** A read-only tool sets `ReadOnly = true`. Any tool that writes sets `ReadOnly = false` and **must** be app-only: the model never commits. Startup refuses a non-read-only tool that is not app-only.
+- **Read or write.** A read-only tool sets `ReadOnly = true`. Any tool that writes sets `ReadOnly = false` and is app-only: the model never commits. The one exception is a reversible write (a start, a small create, a staged draft): `Destructive = false`, `Idempotent = true`, a required `idempotencyKey` honoured through `McpIdempotency.RunOnceAsync`, and the tool's name in `McpToolAuthorization.ModelCallableWrites`. Startup refuses any other non-read-only tool that is not app-only. For a write the user must check first, use [stage, review, commit](#procedure-a-write-the-user-reviews-first).
 - **Visible to the model or only to the widget.** A tool only the widget calls is app-only: `Meta = new JsonObject { ["ui"] = new JsonObject { ["visibility"] = new JsonArray("app") } }`. A model-visible tool that renders a widget adds `["resourceUri"] = "ui://…"` and visibility `["model", "app"]`. A read-only tool that returns what only a widget may show (for example `spaarke_get_playbook_run_results`) also adds its name to `McpToolAuthorization.AppOnlyTools`, so startup refuses it if its visibility is ever anything but `["app"]`.
 - **Model-visible output is minimal.** Counts and slim rows only; anything privileged goes to the widget through an app-only tool, as the caller (ADR-015).
 
@@ -89,6 +89,24 @@ dotnet test tests/integration/auth/ --filter "FullyQualifiedName~Mcp"
 
 Then the contract, regression and data-mutation MCP tests you touched. Per §10, measure the publish-size delta against a fresh master build and check for new HIGH CVEs. Auth-touching changes go to the uac-r2 reviewer; changes under `Services/Signals/**` or `Api/Signals/**` go to the ontology project.
 
+## Procedure: a write the user reviews first
+
+Use this when the model collects the input and the user must check it before anything is saved. The record tools in `Api/Mcp/LegalOperations/Records/` are the reference; how they behave is in [the architecture document](../architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md#the-record-tools-create-view-and-update-a-matter-or-project).
+
+1. **Stage (model-visible).** Copy `CreateRecordTool.cs` or `UpdateRecordTool.cs`. The tool checks the arguments and the caller's rights, writes a draft and returns its id. It writes nothing to Dataverse or SPE, so it is a reversible write (Step 1). Its `resourceUri` opens the widget.
+2. **Say that the step is complete.** The result text says what the window is for, that the user finishes there, and that the tool must not be called again for it.
+3. **Keep the draft in `RecordDraftStore`.** It is bound to tenant, caller and draft id and expires after 4 hours. Do not add a second store, and do not keep an authorization decision in it.
+4. **Read it back (app-only).** Copy `GetRecordDraftTool.cs`. The widget reads the draft by id; file names and values reach the widget only.
+5. **Do slow work in a job.** A tool call has 30 seconds. Reading files runs in `RecordPrefillJobHandler`; the widget polls the draft for the stage. The message carries ids, never content.
+6. **Commit (app-only).** Copy `CommitRecordCreateTool.cs` or `SaveRecordChangesTool.cs`. Key the retry by the **draft id**, because two presses can send two keys. Check rights again, write through the service that owns the rule, and return an "outcome unknown" code instead of writing twice. Give it a discard action under the same key.
+7. **Add the tool names.** The staging tool goes in `ModelCallableWrites`. An app-only read that returns content for the widget goes in `AppOnlyTools`.
+
+**File arguments.** Take files as an array of `{ name, contentType, content }` with `content` in base64, as `CreateRecordTool` does, and check them with `RecordToolSupport.CheckFiles` before anything is stored. It measures the size before decoding. The route accepts 48 MiB, which fits 30 MB of files in base64. Messages name a file by its position, never by its name.
+
+**Ledger.** Each record group has its own partial (`RecordsView`, `RecordsLookup`, `RecordsCreate`, `RecordsUpdate`), so tasks in parallel do not edit one list.
+
+**Tests to copy.** `tests/integration/contract/Api/Mcp/Records/`, `tests/integration/auth/Mcp/Records/` and, for the commit, `tests/integration/data-mutation/Mcp/Records/`: another caller's draft, an expired draft, a double press, a refused right, a changed record, and no record text in the logs.
+
 ## Procedure: add a new area
 
 A new area is a new route on the same host, for example `/mcp/billing-review`. Do not create a second MCP server, host or service: that would need its own auth, deploy and registration (ADR-013 placement).
@@ -121,7 +139,7 @@ A new area is a new route on the same host, for example `/mcp/billing-review`. D
 | App does not start with `Mcp__Enabled=true`, "has no [Authorize]" | The attribute is missing from the tool class | Put `[Authorize]` on the class and build the tool from a method of that class |
 | "the [Authorize] the SDK enforces … is not the tool class's own" | The handler is in a helper class, or `Metadata` was set | Make the handler a static method of the tool class and pass it as an unqualified method group |
 | "does not set ReadOnly explicitly" or "has no title" | Annotation left out | Set `ReadOnly` and `Title` |
-| "is not read-only, so it must be app-only" | A write tool visible to the model | Set `visibility` to exactly `["app"]` |
+| "is not read-only, so it must be app-only" | A write tool visible to the model | Set `visibility` to exactly `["app"]`, or make it a reversible write and name it in `ModelCallableWrites` (Step 1) |
 | "is in McpToolAuthorization.AppOnlyTools" | A widget-only read tool declared model-visible, or with no visibility | Set `visibility` to exactly `["app"]` |
 | "names the '…' policy, which is not in AllowedToolPolicies" | A policy other than bare or `SystemAdmin` | Use an allowed policy; widening the set is a separate reviewed production change |
 | Arch test: "an MCP tool missing from McpTools" | No ledger entry | Add it (Step 3) |

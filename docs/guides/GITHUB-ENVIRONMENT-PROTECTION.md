@@ -22,7 +22,7 @@
 
 ## Staging Environment
 
-**Purpose**: Used by `deploy-promote.yml` for its `staging` target. No approval. `deploy-bff-api.yml` no longer uses it: its staging slot belongs to the production App Service, so that job runs in `production` (2026-12-23).
+**Purpose**: Used by `deploy-promote.yml` for its `staging` target. No approval.
 
 ### Protection Rules
 
@@ -65,8 +65,6 @@ The first two rows apply only while the repository is public; the deploy window 
 
 | Workflow | Job | Purpose |
 |----------|-----|---------|
-| `deploy-bff-api.yml` | `deploy-staging` | Deploy the build to the staging slot of the production App Service |
-| `deploy-bff-api.yml` | `swap-production`, `rollback` | Swap the staging slot to production, and back |
 | `deploy-promote.yml` | `deploy-prod` | Direct-target deploy to the Production App Service |
 | `deploy-spaarke-ai.yml` | `deploy-production` | Deploy the `sprk_spaarkeai` Dataverse web resource to production. **Not covered by the window**: Dataverse does not use Azure roles |
 
@@ -87,7 +85,7 @@ These secrets are already set at the repository level and available to all workf
 
 | Secret | Status | Used By | Purpose |
 |--------|--------|---------|---------|
-| `AZURE_CLIENT_ID` | Configured | Every workflow deploying to `staging`/`production` (`deploy-bff-api.yml`, `deploy-promote.yml`, `deploy-spaarke-ai.yml`) — `deploy-infrastructure.yml` no longer logs into Azure (task 249) | OIDC federated credential — app registration client ID |
+| `AZURE_CLIENT_ID` | Configured | Every workflow deploying to `staging`/`production` (`deploy-promote.yml`, `deploy-spaarke-ai.yml`) — `deploy-infrastructure.yml` no longer logs into Azure (task 249) | OIDC federated credential — app registration client ID |
 | `AZURE_TENANT_ID` | Configured | Same set | Azure AD tenant ID (`a221a95e-...`) |
 | `AZURE_SUBSCRIPTION_ID` | Configured | Same set | Target Azure subscription |
 
@@ -103,14 +101,6 @@ The production workflows use **OIDC federated credentials** via `azure/login@v2`
 - **Subject**: `repo:spaarke-dev/spaarke:environment:production` and `repo:spaarke-dev/spaarke:environment:staging`
 
 ### Secrets by Workflow
-
-#### deploy-bff-api.yml
-
-| Secret | Purpose |
-|--------|---------|
-| `AZURE_CLIENT_ID` | OIDC login (staging deploy, production swap, rollback) |
-| `AZURE_TENANT_ID` | OIDC login |
-| `AZURE_SUBSCRIPTION_ID` | OIDC login |
 
 #### deploy-promote.yml
 
@@ -185,6 +175,6 @@ gh api repos/spaarke-dev/spaarke/actions/secrets --jq '.secrets[].name'
 
 ## Compliance Notes
 
-- **FR-09**: Every workflow deploying to production (`deploy-bff-api.yml`, `deploy-promote.yml`, `deploy-spaarke-ai.yml`) references the `production` GitHub Environment, whose deploy identity can write only while a deploy window is open (not the Dataverse deploy of `deploy-spaarke-ai.yml`). (`deploy-infrastructure.yml` deploys nothing since task 249, 2026-10-02.)
+- **FR-09**: Every workflow deploying to production (`deploy-promote.yml`, `deploy-spaarke-ai.yml`) references the `production` GitHub Environment, whose deploy identity can write only while a deploy window is open (not the Dataverse deploy of `deploy-spaarke-ai.yml`). (`deploy-infrastructure.yml` deploys nothing since task 249, 2026-10-02.)
 - **NFR-05**: All deployment runs are logged in GitHub Actions history. Provisioning workflows upload logs as artifacts (90-day retention).
 - **FR-08**: No secrets are stored in code. All sensitive values are in GitHub Actions secrets or Azure Key Vault.

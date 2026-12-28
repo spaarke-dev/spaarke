@@ -7,6 +7,12 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-27 - `deploy-bff-api.yml` deleted
+
+- **The workflow deployed only to the shared production App Service**, decommissioned 2026-08-31 (owner, 2026-12-27: remove it). Customers get the BFF from `publish-bff-artifact.yml` plus the control plane's H9 step; dev from `scripts/Deploy-BffApi.ps1`.
+- Updated: `constraints/bff-extensions.md` F.4 (it still described a deploy on push to master), ADR-036 (the slot rule itself is unchanged), and the skills `azure-deploy` and `ci-cd`.
+- `settings.json` still asks before `gh workflow run deploy-bff-api*`. The rule is harmless and covers an old branch that still has the file.
+
 ###### 2026-12-27 - The machine cleanup removes a temporary folder only when its owner is known and finished
 
 - **`Clean-DevMachine.ps1`** (owner, 2026-12-27: "keep folders for open projects/sessions"; the runs of 12-26 and 12-27 had removed 26 merged `C:\wt\ip*` worktrees of the open IP module): a temporary worktree or scratch folder goes only when an archived session owned it, every session that started that one is archived, and no open project is involved. The owner comes from the note `session-worktrees.py` leaves and from the desktop app's session records. No known owner: kept, with the reason in the log. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
