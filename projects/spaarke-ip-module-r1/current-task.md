@@ -8,7 +8,7 @@
 | Field | Value |
 |-------|-------|
 | **Task** | European filing date (contract 1.12.0): national parts and the unitary patent take the filing date of the European patent |
-| **Step** | Part A (decision, writers, contract) done, read and tested. Part B (a corrected date follows) is with an implementer agent; three commits are in, its last tests run. Part C (screens) not started |
+| **Step** | Parts A, B and C are built. Review 1 is done; its fixes are with an agent in `C:\wt\ipeurev`, branch `ip-r1/european-review-fixes`. Then merge that and this branch, review 2 over everything, complete run |
 | **Where** | `C:\wt\ipmerge`, branch `ip-r1/european-filing-date`, LOCAL ONLY. Don't edit it until the agent has reported |
 | **Next Action** | (a) Read part B's diff from d3d100368d and its report. (b) Merge this work branch (ed5406bbeb or newer) and current master into it. (c) Part C by a fresh agent. (d) Two independent Opus passes, complete run with size, secret scan. (e) uac-r2 reads the exact head. (f) Tell rules-engine-r1 BEFORE landing (golden files get version 1.12.0). (g) Land here |
 | **Brief and plan** | Shared notes: `brief-european-filing-date.md`, `ip-european-filing-date-plan.md` (PRIVATE; later sections win) |
@@ -18,12 +18,12 @@
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The move of this branch to master, deploys and live steps each need a go |
 
 ## After the European filing date, in this order
-1. Lock of the base date columns: `ip-base-date-columns-lock-2026-12-28.md` (PRIVATE, agreed by uac-r2). One PR; field-mapping-r1 reviews the mapping part.
+1. Lock of the base date columns: `ip-base-date-columns-lock-2026-12-28.md` (PRIVATE, agreed by uac-r2). One PR; field-mapping-r1 reviews the mapping part. It includes points h and i (review 1 of the European filing date), with uac-r2's nine conditions at the end of the file; h must be in before this branch goes to master.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Design to rules-engine-r1 and uac-r2 together, before uac-r2's delete route.
-4. Registration, publication and design numbers together with the grant and registration dates: `ip-registration-number-task-2026-12-28.md` (PRIVATE until rre-408b says 511 is through; then file it). Tell rre-408b and data-onboarding-r1 when it has landed.
+4. Registration, publication and design numbers together with the grant and registration dates and the priority statement (`asset.priorityClaim.code`): `ip-registration-number-task-2026-12-28.md` (PRIVATE until rre-408b says 511 is through; then file it). Tell rre-408b and data-onboarding-r1 when it has landed.
 5. Slice A of the lapse design, contract text first (it holds `ClosingsAsync`, which rules-engine-r1 waits for): list at the end of `lapse-ip-answer-two-writes-2026-12-25.md`; binding notes `405ah-*` (PRIVATE). Then routine close and reopen, chain, leases, delete entry, raise, dialog (optional day the right ended), answer route.
-6. 064c-4: `ip-064c4-column-and-waiting-answer-2026-12-27.md` (PRIVATE until the code lands; sections 9, 11, 12 win). The engine's side is task 405ap in `C:\code_files\spaarke-wt-rre-t405`. Agreed 2026-12-28: `IIpRulesEngineGateway.ReadAppliedReleaseHashAsync(ct)` with the diff to us before the push; its slice S2a (entry type, reader) must be on this branch one build before our part; its writer S2b lands in one window with ours.
+6. 064c-4, the smaller version, agreed by all: `064c4-smaller-first-version-2026-12-28.md` (PRIVATE until the code lands). Starts when rules-engine-r1 sends the SHA with the shared function in Spaarke.Rules. No column.
 7. IpRenewalRow lock with the role lines for sprk_iprenewal and the two-way guard (DEF-51); 064c-2 with the shared check of renewal values (`ip-onboarding-renewal-values-2026-12-28.md`; tell data-onboarding-r1 its name before its slice 4f); 064c-3; 064c-5.
 8. Administrators' list step 2: own design, to uac-r2 and rules-engine-r1 first.
 9. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + 56; DEF-46 A to D; 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; DEF-63; page 043; task 031 (ask uac-r2 for the reasons of its two conditions first); #4023 before customers. On hold: 064f, 064g-2.
