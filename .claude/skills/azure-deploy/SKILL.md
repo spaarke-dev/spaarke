@@ -317,11 +317,11 @@ This skill documents **manual** Azure Infrastructure + Key Vault Secrets work. F
 | Workflow | Trigger | What It Deploys |
 |----------|---------|-----------------|
 | `.github/workflows/deploy-infrastructure.yml` ("Validate Bicep Infrastructure") | PR / push on `infrastructure/bicep/**`, or `workflow_dispatch` | **Nothing** — lints every Bicep file and compiles `customer.bicep` + the remaining stacks (task 249). Customer stamps are deployed by L2 handler H2a. |
-| `.github/workflows/deploy-bff-api.yml` | `workflow_dispatch` only (never on merge) | BFF API — staging slot → swap → verify, with auto-rollback; see `bff-deploy` skill |
+| `.github/workflows/publish-bff-artifact.yml` | `workflow_dispatch` only | **Nothing** — publishes the BFF build that the control plane's H9 step deploys to customers. Dev: `scripts/Deploy-BffApi.ps1`; see `bff-deploy` skill |
 | `.github/workflows/deploy-office-addins.yml` | Push to `master` on add-in paths: build only. Upload: `workflow_dispatch` with `commit_sha` (release coordinator) | Office Add-ins SWA — see `office-addins-deploy` skill |
 | `.github/workflows/deploy-promote.yml` | `workflow_dispatch` | Direct-target deploy to dev / staging / production (production needs reviewer approval) |
 
-**Note**: `deploy-staging.yml` and `deploy-to-azure.yml` never existed; `deploy-platform.yml` and `deploy-slot-swap.yml` were deleted (commit `902bebc49c`). Slot swaps are part of `deploy-bff-api.yml`. Full current list: [`docs/procedures/ci-cd-workflow.md`](../../../docs/procedures/ci-cd-workflow.md) (verified 2026-09-30).
+**Note**: `deploy-staging.yml` and `deploy-to-azure.yml` never existed; `deploy-platform.yml` and `deploy-slot-swap.yml` were deleted (commit `902bebc49c`). `deploy-bff-api.yml` was deleted 2026-12-27. Slot swaps are part of `scripts/Deploy-BffApi.ps1 -UseSlotDeploy` and of the control plane's H9 step. Full current list: [`docs/procedures/ci-cd-workflow.md`](../../../docs/procedures/ci-cd-workflow.md) (verified 2026-09-30).
 
 ### When to Use Manual vs Automated
 
@@ -408,4 +408,4 @@ Both scripts support `-SkipBuild` flag to deploy existing builds faster.
 | Key Vault secret stored but App Settings reference returns null | App Service's managed identity doesn't have `Get` permission on the Key Vault, OR the reference syntax `@Microsoft.KeyVault(SecretUri=...)` has a typo | Grant the App Service's system-assigned MI Key Vault Secrets User role. Verify reference syntax matches exactly (including the literal `@` and proper VaultName/SecretName fields). Test with `az webapp config appsettings list` to see resolved values. |
 | AI Foundry stack deploy fails with "Hub not found" mid-deploy | Resource dependencies aren't ordered correctly in the Bicep | The `ai-foundry-stack.bicep` example wires Hub → Project → Connections in correct order. Don't shortcut to deploy Project before Hub exists. |
 | Workflow `deploy-staging.yml` or `deploy-to-azure.yml` doesn't exist | Earlier docs referenced these by hopeful name; they were never created | Use the actual workflows listed in `## CI/CD Integration` (verified 2026-05-17). Fixed in this skill version. |
-| Deployment in slot 'staging' but production users still on old version | Slot swap step not run after staging validation | Slot deploys to `staging` are intentional — explicit `az webapp deployment slot swap` step is required to promote. `deploy-bff-api.yml` does the swap (and verifies, with rollback); `deploy-slot-swap.yml` no longer exists. |
+| Deployment in slot 'staging' but production users still on old version | Slot swap step not run after staging validation | Slot deploys to `staging` are intentional — explicit `az webapp deployment slot swap` step is required to promote. `scripts/Deploy-BffApi.ps1 -UseSlotDeploy` and the control plane's H9 step do the swap (and verify, with rollback). |

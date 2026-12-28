@@ -615,7 +615,7 @@ public class IntakeMailboxStep
 
     /// <summary>
     /// The records the row is filed under, at any depth; null when the row or one of them is Restricted. The walk of
-    /// <see cref="IsRestrictedAsync"/>, but every record on the way is ranked, not only the last one, and is named to the caller.
+    /// <see cref="IsRestrictedAsync"/>, but the stored level of every record on the way is ranked, an inherited one too, and each is named to the caller.
     /// </summary>
     private async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadUnrestrictedFilingAsync(
         Guid communicationId, (string Table, Guid Id) self, CancellationToken ct)
@@ -824,7 +824,7 @@ public class IntakeMailboxStep
     /// </summary>
     private async Task<bool> IsRestrictedAsync(Guid communicationId, IReadOnlyCollection<(string Table, Guid Id)> candidates, CancellationToken ct)
     {
-        var walk = new ParentLineageWalk(_entities, _columns, [InheritedAccessPermission.Column]);
+        var walk = ParentLineageWalk.ForAccessPermission(_entities, _columns);
         var row = (await walk.RowsAsync(CommunicationEntity, [communicationId], ct).ConfigureAwait(false)).FirstOrDefault()
             ?? throw new InvalidOperationException($"Email {communicationId:D} was not found.");
         if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))

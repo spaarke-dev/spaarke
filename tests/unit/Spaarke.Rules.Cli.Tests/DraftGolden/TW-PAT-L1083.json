@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "TW-PAT-L1083",
+  "description": "Draft - not counsel-verified. First office action for a Taiwanese applicant: two months, extended by two months to four. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-27",
+  "calendarKnownAt": "2026-12-27T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "TW",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-APP"
+  },
+  "cases": [
+    {
+      "key": "response-and-extension",
+      "title": "Two months; the two-month extension ends on the final date, four months",
+      "source": "records the draft, not the law: rule TW-PAT-L1083 (legacy rules 1077 and 1083), with the date of the extension corrected to four months",
+      "action": {
+        "typeCode": "ACTION.FIRST_OFFICE_ACTION_RECEIVED_TW_APPLICANT",
+        "baseDate": "2027-03-10"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_RESPONSE_TO_FIRST_OFFICE_ACTION_TW_APPLICANT",
+            "class": "Mandatory",
+            "computed": "2027-05-10",
+            "due": "2027-05-10",
+            "finalDue": "2027-07-10"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.FILE_RESPONSE_TO_FIRST_OFFICE_ACTION_TW_APPLICANT",
+            "class": "Mandatory",
+            "computed": "2027-07-10",
+            "due": "2027-07-10"
+          },
+          {
+            "member": "t2",
+            "taskType": "TASK.FILE_OFFICE_ACTION_RESPONSE_2_MO_EXT_TW_APPLICANT",
+            "class": "Recommended",
+            "computed": "2027-07-10",
+            "due": "2027-07-10",
+            "finalDue": "2027-07-10"
+          }
+        ]
+      }
+    }
+  ]
+}

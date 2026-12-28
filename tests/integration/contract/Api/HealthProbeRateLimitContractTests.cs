@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Tests.Api;
 /// a mandatory compensating control is required (round 12 item 1): they ARE rate limited per client IP. But the limit
 /// is the dedicated <c>"health-probe"</c> policy (120 per minute, sliding window, no queue —
 /// <c>RateLimitingModule.cs</c>), not the shared <c>"anonymous"</c> policy (10 per minute, fixed window). Under
-/// "anonymous" a 5-second deploy poller (<c>deploy-bff-api.yml</c> 12 x 5 s; <c>Deploy-BffApi.ps1</c> and the
+/// "anonymous" a 5-second deploy poller (<c>Deploy-BffApi.ps1</c> and the
 /// control plane's H9 probe 24 x 5 s) lost its 11th and 12th poll of a window to 429, so a production verify could
 /// roll back a good deploy; a 429 on the slot-swap warm-up ping STOPS the swap. Every other anonymous route keeps the
 /// strict policy.</para>
