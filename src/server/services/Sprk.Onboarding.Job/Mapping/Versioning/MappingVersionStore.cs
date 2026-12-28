@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse.Bulk;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job.Mapping.Versioning;
@@ -131,6 +132,28 @@ public sealed partial class MappingVersionStore(IStagingStore staging, MappingDe
         }
 
         return latest?.ToObjectFromJson<MappingVersion>();
+    }
+
+    /// <summary>The newest version for the customer and the source system of <paramref name="batch"/>, or null when none was saved.</summary>
+    /// <param name="batch">The batch, read with <see cref="ImportBatchStore.CustomerIdColumn"/> and <see cref="ImportBatchStore.SourceSystemColumn"/>.</param>
+    /// <param name="ct">Cancellation.</param>
+    public async Task<MappingVersion?> GetLatestAsync(ImportBatchSnapshot batch, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+
+        if (batch.Extra[ImportBatchStore.CustomerIdColumn] is not string customer || batch.Extra[ImportBatchStore.SourceSystemColumn] is not string system)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await GetLatestAsync(customer, system, ct).ConfigureAwait(false);
+        }
+        catch (ArgumentException)
+        {
+            return null; // no mapping can stand under a customer or a source system of another form
+        }
     }
 
     /// <summary>

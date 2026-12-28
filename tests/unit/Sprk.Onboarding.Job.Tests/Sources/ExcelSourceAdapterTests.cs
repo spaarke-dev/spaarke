@@ -31,6 +31,7 @@ public sealed class ExcelSourceAdapterTests : IDisposable
 
         sets.Select(s => s.Name).Should().Equal("People", "Matters");
         sets[0].Columns.Should().Equal("id", "name");
+        sets.Should().OnlyContain(s => !s.ColumnsFromData, "the header names every column");
         people.Select(r => r.Cells()).Should().BeEquivalentTo(
             [new object?[] { "1", "Ada" }, ["2", null]], o => o.WithStrictOrdering());
         people.Select(r => r.RowNumber).Should().Equal(1, 2);
@@ -278,6 +279,7 @@ public sealed class ExcelSourceAdapterTests : IDisposable
         var rows = await Adapter.RowsAsync("Sheet1", ("header", "false"));
 
         sets.Single().Columns.Should().Equal("column1", "column2", "column3");
+        sets.Single().ColumnsFromData.Should().BeTrue("a last column that no row uses is not among them");
         rows.Select(r => r.Cells()).Should().BeEquivalentTo(
             [new object?[] { "1", null, null }, [null, null, "3"]], o => o.WithStrictOrdering());
     }

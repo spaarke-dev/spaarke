@@ -31,7 +31,9 @@ internal sealed class CsvSourceAdapter(ISourceFiles files, ILogger<CsvSourceAdap
         {
             await using var table = await CsvTable.OpenAsync(files, part.File, part.FileName, settings, ct).ConfigureAwait(false);
             var columns = settings.Header ? table.Columns : await table.ColumnsOfFirstRowAsync(ct).ConfigureAwait(false);
-            sets.Add(new SourceSet(part.Set, columns));
+
+            // Without a header every row has the width of the first, so a further column does not exist, unless no row could be read.
+            sets.Add(new SourceSet(part.Set, columns, ColumnsFromData: columns.Count == 0));
         }
 
         return new SourceSchema(sets);
