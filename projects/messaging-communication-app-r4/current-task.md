@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-27 (#4734 and #4767 merged and live on dev)
+> **Last Updated**: 2026-12-27 (#4678 built, PR next)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,11 +8,11 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4734 (D29) and #4767 (D30) are done and live on dev: CommunicationTimeline 1.0.17, CommunicationMessageActions 1.0.16 |
-| **Next action** | #4678 (D27), once the owner says to start |
+| **Current step** | #4678 (D27) is built on this branch: a post from the external site or the Front Door is announced by the post-send job |
+| **Next action** | PR for #4678: uac-r2 review at the head, merge when green, then ask the release coordinator for a BFF deploy to dev |
 
 ## Open
-- #4678 (D27): before customers post from the external site.
+- #4678 (D27): merge and BFF deploy to dev, before customers post from the external site. Deploy note: no slot may keep running the previous BFF build on the same queue; it would enrich these posts.
 - #3902: closes once ACME has a BFF deploy (owner's go; customer environment; Direct message setup complete there first). Ask the owner at the end.
 - The leftover folder `C:/wtm7` is for the owner to delete.
 - Do not archive the project until the owner says so again (#3887 stays open).
