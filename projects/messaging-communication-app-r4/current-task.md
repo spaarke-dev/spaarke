@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-27 (#4678 built, PR next)
+> **Last Updated**: 2026-12-28 (#4678 merged, dev deploy requested)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,11 +8,12 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4678 (D27) is built on this branch: a post from the external site or the Front Door is announced by the post-send job |
-| **Next action** | PR for #4678: uac-r2 review at the head, merge when green, then ask the release coordinator for a BFF deploy to dev |
+| **Current step** | #4678 (D27) is merged (PR #4781, 74617e89ed); uac-r2 agreed at the head. The release coordinator was asked for a BFF deploy to dev |
+| **Next action** | When the coordinator reports the build live: read the external posts of the deploy minutes on dev for enrichment by the old build, then mark D27 live. A live test post needs the owner's go |
 
 ## Open
-- #4678 (D27): merge and BFF deploy to dev, before customers post from the external site. Deploy note: no slot may keep running the previous BFF build on the same queue; it would enrich these posts.
+- Told provisioning-r1 what ACME needs (2026-12-27); it reports back when ACME has the new BFF.
+- #4678 (D27): BFF deploy to dev, before customers post from the external site. Deploy note: no slot may keep running the previous BFF build on the same queue; it would enrich these posts.
 - #3902: closes once ACME has a BFF deploy (owner's go; customer environment; Direct message setup complete there first). Ask the owner at the end.
 - The leftover folder `C:/wtm7` is for the owner to delete.
 - Do not archive the project until the owner says so again (#3887 stays open).
