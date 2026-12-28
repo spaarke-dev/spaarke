@@ -3647,3 +3647,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 change tracking on sprk_iprenewal: a one-line PR to master ends that hold; the cut for ACME needn't wait for the IP branch.
 - 2026-12-28 merged: PR 4790 as 6899aa1dbb, PR 4794 as 901e4ac66a, PR 4795 as 3bd0440b8b (ends the change tracking hold on sprk_iprenewal).
 - 2026-12-28 #4636: consolidation-r1's rows and three proposals agreed with points (by message); code may start. Every route for a playbook run asks for its starter: own small PR.
+- 2026-12-28 PR 4797 (mcp-r3, wording when a project-matter link fails): AGREE at bff899ed7f102e2dfcf812655d320196068422b3 for the filing/access texts only.
