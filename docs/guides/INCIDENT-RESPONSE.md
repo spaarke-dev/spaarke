@@ -110,7 +110,8 @@ az webapp restart --subscription "$sub" --resource-group "$rg" --name "$app"
 curl "$api/healthz"
 curl "$api/healthz/dataverse"
 
-# 2. Check Dataverse directly via PAC CLI
+# 2. Check Dataverse directly via PAC CLI. It uses the signed-in profile, which can be another customer or dev:
+#    first check that the URL it prints is this customer's (https://spaarke-<customerId>.crm.dynamics.com)
 pac org who
 
 # 3. Show the identity the BFF uses for Dataverse (it must be an Application User in the customer's environment)
@@ -332,7 +333,8 @@ Roll forward instead: fix the content in dev, publish a higher version and impor
 [solution release process](../procedures/SPAARKE-SOLUTION-RELEASE-PROCESS.md).
 
 ```bash
-# See which versions are installed (reads only)
+# See which versions are installed (reads only). First check that "pac org who" prints this customer's URL
+pac org who
 pac solution list
 ```
 
@@ -347,7 +349,7 @@ not deploy that template by hand during an incident.
 
 **If an infrastructure change causes issues**:
 1. Correct the template on `master` and start an upgrade run for the customer (`/provision-environment`).
-2. For a single App Service setting: with the owner's approval, use `az webapp config appsettings set` to restore the previous value, then correct the template too, or the next run overwrites it.
+2. For a single App Service setting: with the owner's approval, use `az webapp config appsettings set` to restore the previous value. If the template or the provisioning run writes that setting, correct it there too, or the next run sets it back. Other settings are kept.
 3. For networking changes: May require manual Azure Portal intervention.
 
 ---
