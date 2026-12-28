@@ -50,7 +50,7 @@ public sealed class TriageGuidanceLiveSchemaTests
 
         names.Should().NotBeEmpty();
         guidance.Select(g => g.Name).Should().BeEquivalentTo(names.Select(n => n.Name),
-            "every active category behind the enum has authored guidance (the ten rows)");
+            "every active category behind the enum has authored guidance");
         guidance.Should().OnlyContain(g => !string.IsNullOrWhiteSpace(g.Guidance));
         guidance.Should().Contain(g => g.Name == "Fee / rate change" && g.Guidance!.Contains("Scope / budget change"),
             "the tie-breaker text that separates the two gated categories is what the prompt now carries");

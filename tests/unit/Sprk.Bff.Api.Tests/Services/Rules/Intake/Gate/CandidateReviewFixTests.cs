@@ -191,7 +191,7 @@ public sealed class CandidateReviewFixTests
         {
             await dispositions.ConfirmAsync(candidate.Id, candidate.Version, Caller, Guid.Empty, "c", CancellationToken.None),
             await dispositions.CorrectAsync(candidate.Id, candidate.Version, new CandidateCorrectionRequest(OtherCode, null, null), Caller, Guid.Empty, "c", CancellationToken.None),
-            await dispositions.DismissAsync(candidate.Id, Caller, Guid.Empty, CancellationToken.None),
+            await dispositions.DismissAsync(candidate.Id, candidate.Version, Caller, Guid.Empty, CancellationToken.None),
         };
 
         results.Should().OnlyContain(r => r.Outcome == DispositionOutcome.Refused && r.Code == GateCodes.CandidateInvalid);
@@ -218,7 +218,7 @@ public sealed class CandidateReviewFixTests
     public async Task DismissedCandidate_AbsorbsALateCopyAsASourceOnly()
     {
         var candidate = await Seed(Cand.Signal(channel: CandidateChannel.Email, signalRef: "mail-1"));
-        (await Dispositions().DismissAsync(candidate.Id, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
+        (await Dispositions().DismissAsync(candidate.Id, candidate.Version, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
 
         var late = await new CandidateIntake(_store, NullLogger<CandidateIntake>.Instance)
             .SubmitAsync(Cand.Signal(channel: CandidateChannel.OfficeFeed, signalRef: "feed-9"), CancellationToken.None);

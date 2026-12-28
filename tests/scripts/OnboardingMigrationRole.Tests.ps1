@@ -42,14 +42,13 @@ foreach ($t in 'sprk_mattertype_ref', 'sprk_practicearea_ref', 'sprk_eventtype_r
 }
 # uac-r2 2026-12-24: the tables the field mappings are read from, Read at Global and nothing else.
 foreach ($t in 'sprk_recordtype_ref', 'sprk_fieldmappingprofile', 'sprk_fieldmappingrule') { $script:Expected += New-Entry $t 'Read' 'Global' }
-$script:Expected += New-Entry 'systemuser' 'Read' 'Deep'
 $script:Expected += New-Entry 'team' 'Read' 'Global'
 $script:Expected += New-Entry 'businessunit' 'Read' 'Global'
 
 Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
-    It 'produces the 71 privileges and depths of the uac-r2 rulings, nothing else' {
+    It 'produces the 70 privileges and depths of the uac-r2 rulings, nothing else' {
         $plan = Get-ValidPlan
-        $plan.Count | Should Be 71
+        $plan.Count | Should Be 70
         Format-Plan $plan | Should Be (Format-Plan $script:Expected)
     }
 
@@ -59,7 +58,7 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
                 $t = $Matches[1]; $d = $Matches[3]
                 foreach ($v in ($Matches[2] -split ',\s*')) { New-Entry $t $v.Trim() $d }
             })
-        $rows.Count | Should Be 71
+        $rows.Count | Should Be 70
         Format-Plan $rows | Should Be (Format-Plan (Get-ValidPlan))
     }
 
@@ -92,13 +91,13 @@ Describe 'New-OnboardingMigrationRolePlan: exactly the ruled privileges' {
             Should Be 'sprk_recordtype_ref Read Global, sprk_fieldmappingprofile Read Global, sprk_fieldmappingrule Read Global'
     }
 
-    It 'gives systemuser no AppendTo (task 035)' {
-        @(Get-ValidPlan | Where-Object { $_.Table -eq 'systemuser' -and $_.Verb -ne 'Read' }).Count | Should Be 0
+    It 'holds nothing on systemuser (uac-r2 2026-12-27)' {
+        @(Get-ValidPlan | Where-Object { $_.Table -eq 'systemuser' }).Count | Should Be 0
     }
 
     It 'drops a table''s six privileges when the R1 list drops it' {
         $plan = New-OnboardingMigrationRolePlan -R1Tables @($r1 | Where-Object { $_ -ne 'sprk_communication' })
-        $plan.Count | Should Be 65
+        $plan.Count | Should Be 64
         @($plan | Where-Object { $_.Table -eq 'sprk_communication' }).Count | Should Be 0
     }
 
@@ -118,7 +117,7 @@ Describe 'prvOverrideCreatedOnCreatedBy: only with -IncludeCreatedOnOverride and
         $o.Count | Should Be 1
         $o[0].Depth | Should Be 'Global'
         $o[0].Reason | Should Match 'keep source dates'
-        $plan.Count | Should Be 72
+        $plan.Count | Should Be 71
     }
 
     It 'is refused without -Reason (blank counts as missing)' {
@@ -147,13 +146,16 @@ Describe 'Assert-OnboardingMigrationRolePlan: refusals (fail closed, named codes
         @{ Case = 'Assign on the batch table'; Entry = (New-Entry 'sprk_importbatch' 'Assign' 'Deep'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'Assign on sprk_processingjob at Global'; Entry = (New-Entry 'sprk_processingjob' 'Assign' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
         @{ Case = 'Create on a _ref table (Q-021-3 narrow default)'; Entry = (New-Entry 'sprk_mattertype_ref' 'Create' 'Global'); Code = 'onboarding.role.privilege_out_of_list' }
-        @{ Case = 'AppendTo on systemuser'; Entry = (New-Entry 'systemuser' 'AppendTo' 'Deep'); Code = 'onboarding.role.privilege_out_of_list' }
-        @{ Case = 'Write on systemuser'; Entry = (New-Entry 'systemuser' 'Write' 'Deep'); Code = 'onboarding.role.privilege_out_of_list' }
+        @{ Case = 'AppendTo on systemuser'; Entry = (New-Entry 'systemuser' 'AppendTo' 'Local'); Code = 'onboarding.role.table_out_of_list' }
+        @{ Case = 'Write on systemuser'; Entry = (New-Entry 'systemuser' 'Write' 'Local'); Code = 'onboarding.role.table_out_of_list' }
         @{ Case = 'a non-table privilege other than the override'; Entry = (New-Entry $null $null 'Global' 'prvPublishCustomization'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'a name that does not match its verb'; Entry = (New-Entry 'sprk_matter' 'Append' 'Deep' 'prvAppendTosprk_Matter'); Code = 'onboarding.role.privilege_out_of_list' }
         @{ Case = 'Assign at Global'; Entry = (New-Entry 'sprk_matter' 'Assign' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
         @{ Case = 'Read on an R1 table at Global'; Entry = (New-Entry 'contact' 'Read' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
-        @{ Case = 'systemuser Read at Global'; Entry = (New-Entry 'systemuser' 'Read' 'Global'); Code = 'onboarding.role.depth_out_of_list' }
+        @{ Case = 'systemuser Read at Basic'; Entry = (New-Entry 'systemuser' 'Read' 'Basic'); Code = 'onboarding.role.table_out_of_list' }
+        @{ Case = 'systemuser Read at Local'; Entry = (New-Entry 'systemuser' 'Read' 'Local'); Code = 'onboarding.role.table_out_of_list' }
+        @{ Case = 'systemuser Read at Deep'; Entry = (New-Entry 'systemuser' 'Read' 'Deep'); Code = 'onboarding.role.table_out_of_list' }
+        @{ Case = 'systemuser Read at Global'; Entry = (New-Entry 'systemuser' 'Read' 'Global'); Code = 'onboarding.role.table_out_of_list' }
     )
     It 'refuses <Case>' -TestCases $cases {
         param($Case, $Entry, $Code)

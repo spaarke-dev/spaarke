@@ -454,7 +454,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (await Resume()).Overdue.Should().Be(1);
 
         _candidates.Rights[Cand.Right] = right;
-        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Applied);
+        (await ConfirmNow(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Applied);
         (await Resume()).Should().Be(new CandidateResumeRun(0, 0, 0, 0, false, Overdue: 0));
     }
 
