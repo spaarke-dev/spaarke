@@ -2094,7 +2094,7 @@ Settings (App Service, section `OnboardingAdmin`; no stamp channel writes them y
 | `OnboardingAdmin__StagingBlobEndpoint` | The onboarding staging account's blob endpoint (`https://{account}.blob.core.windows.net`, managed identity only, never a key or SAS). The BFF identity needs Storage Blob Data Reader on the staging container. The BFF reads exactly one blob per batch, `{batchId}/reports/validation.json`, and never the staged rows. |
 | `OnboardingAdmin__StagingContainer` | Default `onboarding-staging`. |
 | `OnboardingAdmin__MaxReportBytes` | The largest validation report read, checked before the read. Default 4 MiB; at most 32 MiB. |
-| `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run) cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
+| `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run), created it, wrote its trigger policy request, or chose or cleared its fallback team cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
 
 The approved report is copied into the stored-file store (`Finance__FileStore__BlobEndpoint` and `Finance__FileStore__TenantId`,
 container `onboarding-reports`, purpose Import report, parent the batch). Without that store every approval answers 503 and
@@ -2113,7 +2113,7 @@ must grant:
 | `sprk_processingjob` | **Read**, at the depth needed to see the batch's stage runs | To see the stage runs filed under the batch. |
 | `sprk_processingjob` | **No** Create, Write, Delete or Assign | Stage runs are written by the BFF only; an approver who could write a run could alter the four-eyes evidence. `Spaarke Office Add In User` grants Create/Write on this table and must not be the approver role. |
 | `sprk_importbatch` | **No** Write | The batch's status and approval columns are written by the BFF only (one conditional update per move). An approver who could write the row could link an approval, or set the approved values, without the BFF's checks. |
-| `sprk_decisionrecord` | **No** Create | Approval records are written by the BFF only. The approval accepts only a record that regards the batch, is an Authorized `onboarding.batch.approve` and states the approved report hash, mapping version, policy hash and validation cycle (uac-r2 gate K-b); a person who could create records could still author one. |
+| `sprk_decisionrecord` | **No** Create | Approval records are written by the BFF only. The approval accepts only a record that regards the batch, is an Authorized `onboarding.batch.approve` and states the approved report hash, mapping version, policy hash, validation cycle and fallback team (or none) (uac-r2 gate K-b); a person who could create records could still author one. |
 
 The SpaarkeMaster role **Spaarke Onboarding Approver** (id `49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa`, owner OK 2026-12-09) grants exactly
 the three Read rows above at **User (Basic)** depth and nothing else; it ships with the solution and is an add-on to the holder's normal
@@ -2123,9 +2123,60 @@ owns. Business Unit (Local) is deliberately not used: on `sprk_storedfile` it wo
 unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`ProcedureRolePrivilegeGuardTests`) allows exactly that
 role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
 
+**Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
+Where data onboarding is used, the schema comes first, before the BFF build and before the job build. An environment that does not use
+data onboarding may take the BFF build without it: only the onboarding routes below need the columns. `sprk_importbatch` must hold three lookups: `sprk_fallbackteam` to
+`team`, `sprk_fallbackteamby` to `systemuser` and `sprk_approvedfallbackteam` to `team`.
+`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1` creates and field-secures them on DEV; where it ran before, run it again. Run it
+without a mode first (dry run), then with `-Apply`, then with `-Verify`, which must exit 0:
+
+```powershell
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <BFF application ids> -MigrationClientId <migration identity's application id>
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <ids> -MigrationClientId <id> -Apply -ConfirmBffAndJobLive
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <ids> -MigrationClientId <id> -Verify -OrdinaryUserId <systemuserid of an ordinary user>
+```
+
+`-ConfirmBffAndJobLive` confirms the order the script prints: the BFF with the stage-start route (task 042) and the job that refuses to
+extract an approved batch (task 031) are live first, then the script, then the BFF and job builds that read the three columns.
+
+In R1 the script writes on DEV only and refuses every other URL, except with `-Verify`. A customer environment gets the columns, with their
+field security, from a SpaarkeMaster release that holds them; none does yet. Until that release is imported there and `-Verify` exits 0,
+data onboarding is not used in that environment. Without the columns:
+
+- every approval answers 503 `ONBOARDING_APPROVAL_UNAVAILABLE`, the fallback team route below answers 503
+  `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE`, and the owner-answers and person-answers routes answer 503;
+- the extract stage of the job fails, and no batch can move to Approved or Loading, or from Approved back to Staged;
+- other reads and moves of a batch keep working.
+
+The BFF's application user needs **Read** on the three columns, granted as for `sprk_loadedby` below: the approval takes an empty one for
+empty only with a proven Read, and answers the same 503 otherwise. So do the fallback team route, with its own code, and the owner-answers
+route, for the chosen and the approved team; the person-answers route needs no proof of these columns. The BFF's application user also
+needs **Update** on all three: the route below writes the chosen team and the person, and every approval writes the approved team, with or
+without one. The approval accepts only a validation report that states the batch's fallback team, or that it has none (409
+`ONBOARDING_BATCH_CHANGED` otherwise). The job's validate stage, which writes that report, is not built yet (spaarke-data-onboarding-r1
+task 034), so until then no batch can be approved. A team without an enabled person, or whose people could not be counted, is refused at
+approval (409 `ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE`): choose another team and validate again.
+
+**Choosing the fallback team.** `PUT /api/admin/onboarding/batches/{batchId}/fallback-team` with the body `{ "teamId": "<team id>" }` stores
+the team, and `{ "teamId": null }` clears it. The team owns the rows of the load that name no record and have no creator who may own them;
+without a team those rows are refused. The caller is a member of the batch approver team (as for the trigger policy request); a batch the
+caller may not operate and one that does not exist are the same 404. The batch is Staged. The caller is recorded as the person who chose
+or cleared the team, and with four-eyes on may not approve the batch.
+
+The team is a non-default Owner team in the customer's business units. Its business unit and every unit above it are enabled. It is not in
+or below a business unit Spaarke keeps for its own use (Secure Record, ontology writer, External Collaborators), and is not the Secure
+Record or the Direct message owner team. Another team is refused (409 `ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED`). The BFF checks the team when
+it is chosen and again for every owner-answers call, and reads with its application user: the three columns above, `team`,
+`businessunit` (name, parent, disabled), `teammembership`, and `systemuser` (disabled, access mode, application id). It uses the settings
+`ExternalAccess__CustomerBusinessUnitId`, `SecureRecord__*` and `DirectMessage__*`; it adds none. What cannot be read, or a setting that
+names nothing, is 503 `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE` on this route and `onboarding.owner_answers.unavailable` for the rows of an
+import; the BFF log has the team's id and the reason. The answer states how many enabled people are in the team (service accounts and
+application users are not people), or null when that could not be read.
+
 **Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
 `POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers
-nothing until both of these exist, so the BFF may be deployed before them:
+nothing until both of these exist, so that BFF may be deployed before them. A later BFF, with the fallback team, may not: see the release
+order above.
 
 1. **Schema first.** `sprk_importbatch` holds the lookup `sprk_loadedby` to `systemuser` (task 049): the identity that claimed the batch.
    Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one. The column is

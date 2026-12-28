@@ -243,6 +243,17 @@ public partial class EngineEventRegardingLockTests
             .Should().Be((StatusCodes.Status409Conflict, EngineEventRegardingLock.HasDeadlinesReasonCode, "Action right and type are fixed"));
     }
 
+    [Fact(DisplayName = "#1821: an Action with deadlines is answered in the lock's own sentence; every other refusal says what was not saved, and why")]
+    public void TheHttpAnswersDetail()
+    {
+        static string? Detail(string code, string? reason) => ProblemDetailsHelper.RecordOwnerRefused(code, reason, "event")
+            .Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject.ProblemDetails.Detail;
+
+        Detail(EngineEventRegardingLock.HasDeadlinesReasonCode, "It has deadlines").Should().Be("It has deadlines.");
+        Detail(EngineEventRegardingLock.LockedReasonCode, "it is locked").Should().Be("The event was not saved: it is locked.");
+        Detail(EngineEventRegardingLock.LockedReasonCode, null).Should().Be("The event was not saved: no owner could be resolved.");
+    }
+
     [Fact(DisplayName = "408b: the codes are stable, and the unavailable code extends the lock code")]
     public void TheCodes()
     {

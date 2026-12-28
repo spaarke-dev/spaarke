@@ -607,6 +607,7 @@ public class SecureChildOwnershipWriterTests
 
             Service = new CommunicationProposalApplyService(
                 callers.Object, generic.Object, actions.Object, envelopes.Object, ownership,
+                new Sprk.Bff.Api.Tests.Services.Communication.SubmitAsRequestWorld(on: false).Accept(),
                 NullLogger<CommunicationProposalApplyService>.Instance);
         }
 
