@@ -3651,3 +3651,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4688 (System alerts list, step 1 code): AGREE for access at aca86a425d5c695c5f3f5bae1de2389ff5beed83, on a passing full CI run. The setting, the group and giving the role each need the owner's go per environment; each new producer that counts business records gets one read.
 - 2026-12-28 IP branch: joined head 22dac88e17ed02b1aa01ddf0bf485dd9638faad0 pushed; complete run reported with 0 failed (server 89,130, ArchTests 5,080), so the AGREE is final.
 - 2026-12-28 data-onboarding task 035 part 2: early read of d322acd50b, no objection to the resolver mark; the AGREE follows at the full SHA after both reviews and the complete run.
+- 2026-12-28 rules row 135: closes with tests, no engine change; two additions before the renewal rules are switched on (private list).
+- 2026-12-28 PR 4800 (form wizard host, silent sign-in option): AGREE for sign-in at 264cde41af91061bfadf450b4799b10e299d87da, on green checks.
+- 2026-12-28 PR 4802 (words of the docket review screen): AGREE at 33808109c5a6edd7f26540204f70c386273f8060, on green checks.
