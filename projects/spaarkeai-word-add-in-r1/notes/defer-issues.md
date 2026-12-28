@@ -1553,3 +1553,15 @@ The rebuilt email has no attachment text, so approval answers 422 `CITATION_NOT_
 | **GitHub Issue** | [#4808](https://github.com/spaarke-dev/spaarke/issues/4808) |
 
 `NdaIntakeHarness` reads only the code `container_ancestor_unverifiable`. When a read timed out, the run goes on with the draft's container instead of stopping or trying again.
+
+## ISS-058 — Office save: a first save reports attachments that were not saved
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next |
+| **Filed** | 2026-12-28 |
+| **Source** | Task 172 slice 2, uac-r2's read; read from code, not reproduced |
+| **GitHub Issue** | [#4848](https://github.com/spaarke-dev/spaarke/issues/4848) |
+
+The job still ends as Completed when no owner team is found or every attachment fails one by one. Only the log shows it.
