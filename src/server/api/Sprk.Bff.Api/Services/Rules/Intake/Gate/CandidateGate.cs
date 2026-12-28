@@ -92,7 +92,7 @@ internal static class GateCodes
     [
         RightMatchWeak, SignalTrustRed, AiBelowThreshold, AiConfidenceUnusable, PostCheckFailed, FactsConflict,
         NotFound, Dismissed, AlreadyConfirmed, EarlierCorrection, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Finishing, Unavailable, RecordRefused,
-        NotPermitted, ActionExists, ActionIdHeld, DateOnRight,
+        NotPermitted, ActionExists, ActionIdHeld, DateOnRight, RightClosed,
     ];
 }
 

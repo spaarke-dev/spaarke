@@ -471,13 +471,13 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _evaluations.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "500b must-fire: the resumer reads the right again: gone, closed, inactive or changed since the confirmation stops the candidate for good, with one error that names it")]
-    [InlineData("gone", "right_gone")]
-    [InlineData("closed", "right_closed")]
-    [InlineData("inactive", "right_closed")]
-    [InlineData("changed", "right_changed")]
-    [InlineData("no date", "right_changed")]
-    public async Task TheResumer_ReadsTheRightAgain(string how, string reason)
+    [Theory(DisplayName = "500b must-fire: the resumer reads the right again: gone, closed, inactive or changed since the confirmation ends the tries, with one error that names it; with a closed one the candidate waits again")]
+    [InlineData("gone", "right_gone", true)]
+    [InlineData("closed", "right_closed", false)]
+    [InlineData("inactive", "right_closed", false)]
+    [InlineData("changed", "right_changed", true)]
+    [InlineData("no date", "right_changed", true)]
+    public async Task TheResumer_ReadsTheRightAgain(string how, string reason, bool finishing)
     {
         TheActionCanBeRecorded();
         var candidate = _candidates.Seed(Confirmed());
@@ -494,13 +494,13 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _clock.Advance(TimeSpan.FromHours(1));
 
         (await Resume()).Should().Be(new CandidateResumeRun(1, 0, 1, 0, false));
-        (await Resume()).Should().Be(new CandidateResumeRun(1, 0, 0, 0, false));
+        (await Resume()).Should().Be(new CandidateResumeRun(finishing ? 1 : 0, 0, 0, 0, false));
 
         _creates.Should().BeEmpty();
         _evaluations.Should().BeEmpty();
         _resumerLog.Lines.Should().ContainSingle(l => l.StartsWith("Error "))
             .Which.Should().Contain(candidate.Id.ToString()).And.Contain(Cand.Right.ToString()).And.Contain(reason);
-        (await StoredCandidate(candidate.Id))!.IsFinishing.Should().BeTrue();
+        (await StoredCandidate(candidate.Id))!.IsFinishing.Should().Be(finishing);
         (await ActionStore().CasesAsync(CancellationToken.None)).Cases.Should()
             .Equal(new CandidateCase(candidate.Id, CandidateCaseKind.ConfirmationStopped, reason, Cand.Right));
 

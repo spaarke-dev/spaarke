@@ -48,8 +48,9 @@ internal enum CandidateRightState
 /// write fails or its end is not known, nothing is created. A refused create takes it back; a fault does not. So a later call that finds no row knows: a trusted mark
 /// "deleted by a person" sends the candidate back to waiting (<see cref="CandidateStop.ActionDeleted"/>). A begun create without a row and without a mark is left alone for
 /// <see cref="BegunGrace"/>, then stopped (<see cref="CandidateStop.ActionNotFound"/>), and sent back to waiting after <see cref="NotFoundFor"/>. "No row" is a read by id that
-/// says not found, and no row with the claim. Anything not known changes nothing. All of it happens under the lease, each write on the version read.</para>
-/// <para><b>The right, last.</b> Its state is read again directly before the create: a closed or missing one stops the confirmation, an unreadable one creates nothing.</para>
+/// says not found, and no row with the claim. An answer of Dataverse that it refused the create (4xx) is no fault: it created nothing. Anything not known changes nothing. All of it happens under the lease, each write on the version read.</para>
+/// <para><b>The right, last.</b> Its state is read again directly before the create: with a closed one the candidate waits again (<see cref="CandidateStop.RightClosed"/>), so
+/// it can be dismissed; a missing one stops the confirmation; an unreadable one creates nothing.</para>
 /// <para><b>A date of the right.</b> A type whose base date is one of the right's own dates (<see cref="IpCreatingActionBaseDate"/>) is entered on the right, so no
 /// Action of it is created here (<see cref="GateCodes.DateOnRight"/>).</para>
 /// <para><b>The lease.</b> <see cref="CandidateRightLease"/> of the right is held from the look for that row to the create; under it the candidate is read again,
@@ -217,18 +218,31 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
 
         var request = RequestFor(now, type.Kind == (int)EventTypeCatalogKind.Action ? type.Id : null);
         var (right, _) = await ReadRightAsync(now.RightId, ct).ConfigureAwait(false);
+        if (right == CandidateRightState.Gone)
+            return await StopAsync(now, CandidateStop.RightGone, lease, ct).ConfigureAwait(false);
         if (right != CandidateRightState.Open)
-            return await StopAsync(now, right == CandidateRightState.Gone ? CandidateStop.RightGone : CandidateStop.RightClosed, lease, ct).ConfigureAwait(false);
+            return await StoreStopAsync(now, Waiting(now, person, CandidateStop.RightClosed), CandidateStop.RightClosed, lease, ct).ConfigureAwait(false);
 
+        // From here to the end of the create the caller's own cancellation does not count: a closed browser would leave a create nobody knows the end of.
         await lease.ConfirmAsync(ct).ConfigureAwait(false);
-        var begun = await _store.ReplaceAsync(now with { ActionBegun = _time.GetUtcNow() }, now.Version, ct).ConfigureAwait(false);
+        var begun = await _store.ReplaceAsync(now with { ActionBegun = _time.GetUtcNow() }, now.Version, CancellationToken.None).ConfigureAwait(false);
         if (begun is not { Outcome: CandidateStoreOutcome.Replaced, Candidate: { } started })
         {
             _logger.LogInformation("[RULES-INTAKE] candidate {CandidateId}: it changed before its Action was created; nothing recorded.", candidate.Id);
             return Unavailable;
         }
 
-        var outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(RecordRequester.Of(systemUserId: person)), ct).ConfigureAwait(false);
+        RecordCreationOutcome outcome;
+        try
+        {
+            outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(RecordRequester.Of(systemUserId: person)), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is { } status && (int)status is >= 400 and < 500 && status != System.Net.HttpStatusCode.RequestTimeout)
+        {
+            _logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: Dataverse refused the create of its Action ({Status}).", candidate.Id, (int)status);
+            return Unavailable with { Stored = await TakeBackAsync(started).ConfigureAwait(false) };
+        }
+
         if (outcome.CreatedId is { } created)
             return new CandidateRecordResult(CandidateRecordState.Recorded, created, Stored: started);
 
@@ -238,7 +252,7 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
         if (outcome.Refusal?.Code is RecordCreationService.RecordIdTakenCode or RecordCreationService.EngineClaimHeldCode)
         {
             // A row had the id or the claim. When it is not there any more, it may have been this Action, deleted since: "begun" stays.
-            if (await JudgeHoldersAsync(candidate, ct).ConfigureAwait(false) is not { } taken)
+            if (await JudgeHoldersAsync(candidate, CancellationToken.None).ConfigureAwait(false) is not { } taken)
                 return Unavailable with { Stored = started };
             if (taken.State != CandidateRecordState.Refused)
                 return taken with { Stored = started };
@@ -249,10 +263,15 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
             return Unavailable with { Stored = started };
         }
 
-        // Refused, so this call created nothing.
-        var back = await _store.ReplaceAsync(started with { ActionBegun = null }, started.Version, ct).ConfigureAwait(false);
-        return answer with { Stored = back is { Outcome: CandidateStoreOutcome.Replaced, Candidate: { } again } ? again : started };
+        return answer with { Stored = await TakeBackAsync(started).ConfigureAwait(false) };
     }
+
+    /// <summary>The create was refused, so this call created nothing: takes "begun" back. When that write does not get through, "begun" stays.</summary>
+    private async Task<DocketCandidate> TakeBackAsync(DocketCandidate started) =>
+        await _store.ReplaceAsync(started with { ActionBegun = null }, started.Version, CancellationToken.None).ConfigureAwait(false)
+            is { Outcome: CandidateStoreOutcome.Replaced, Candidate: { } again }
+            ? again
+            : started;
 
     /// <summary>
     /// What an earlier create of the entry <paramref name="now"/> names came to, when no row holds one of the ids or the claim: null when there was none, so it may be
@@ -274,7 +293,7 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
         if (!await IsGoneAsync(_dataverse, id, ct).ConfigureAwait(false))
             return Unavailable;
         if (mark.State == ActionDeletedState.Found)
-            return await ToWaitingAsync(now, person, CandidateStop.ActionDeleted, lease, ct).ConfigureAwait(false);
+            return await StoreStopAsync(now, Waiting(now, person, CandidateStop.ActionDeleted), CandidateStop.ActionDeleted, lease, ct).ConfigureAwait(false);
 
         var since = _time.GetUtcNow() - now.ActionBegun!.Value;
         if (since < BegunGrace)
@@ -285,7 +304,7 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
 
         return since < NotFoundFor
             ? await StopAsync(now, CandidateStop.ActionNotFound, lease, ct).ConfigureAwait(false)
-            : await ToWaitingAsync(now, person, CandidateStop.ActionNotFound, lease, ct).ConfigureAwait(false);
+            : await StoreStopAsync(now, Waiting(now, person, CandidateStop.ActionNotFound), CandidateStop.ActionNotFound, lease, ct).ConfigureAwait(false);
     }
 
     /// <summary>Stops the confirmation, which stands. One that is stopped for the same reason already is not written again.</summary>
@@ -296,20 +315,20 @@ internal sealed class CandidateActionRecorder : ICandidateActionRecorder
         return await StoreStopAsync(now, now with { FinishTries = CandidateResumer.Stop, StopReason = reason }, reason, lease, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Ends the confirmation of <paramref name="person"/> without an Action: the candidate waits again, with the reason and whose confirmation it was.</summary>
-    private Task<CandidateRecordResult> ToWaitingAsync(DocketCandidate now, Guid person, string reason, CandidateRightLease lease, CancellationToken ct) => StoreStopAsync(
-        now,
-        now with
-        {
-            State = CandidateState.Pending,
-            DispositionedBy = null,
-            DispositionedAt = null,
-            KnownActionEventIds = null,
-            FinishTries = 0,
-            StopReason = reason,
-            StoppedConfirmation = new StoppedConfirmation(person, now.DispositionedAt ?? DateTimeOffset.UnixEpoch),
-        },
-        reason, lease, ct);
+    /// <summary>
+    /// The candidate <paramref name="now"/> when the confirmation of <paramref name="person"/> has ended without an Action: it waits again, with the reason and whose
+    /// confirmation it was.
+    /// </summary>
+    internal static DocketCandidate Waiting(DocketCandidate now, Guid person, string reason) => now with
+    {
+        State = CandidateState.Pending,
+        DispositionedBy = null,
+        DispositionedAt = null,
+        KnownActionEventIds = null,
+        FinishTries = 0,
+        StopReason = reason,
+        StoppedConfirmation = new StoppedConfirmation(person, now.DispositionedAt ?? DateTimeOffset.UnixEpoch),
+    };
 
     private async Task<CandidateRecordResult> StoreStopAsync(DocketCandidate now, DocketCandidate next, string reason, CandidateRightLease lease, CancellationToken ct)
     {

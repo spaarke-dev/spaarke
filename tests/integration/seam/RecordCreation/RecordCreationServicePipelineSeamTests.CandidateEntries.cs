@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
@@ -334,6 +335,93 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _creates.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "500b must-fire: only a create that Dataverse says it refused counts as not begun and is tried again; any other failure leaves its end unknown")]
+    [InlineData(429, true)]
+    [InlineData(403, true)]
+    [InlineData(400, true)]
+    [InlineData(408, false)]
+    [InlineData(500, false)]
+    [InlineData(503, false)]
+    [InlineData(null, false)]
+    public async Task ARefusalByDataverse_IsNoUnknownCreate(int? status, bool refused)
+    {
+        TheActionCanBeRecorded();
+        var candidate = _candidates.Seed(Cand.Candidate());
+        _beforeCreateOnly.Enqueue(() => throw new HttpRequestException("no", null, (System.Net.HttpStatusCode?)status));
+
+        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Unavailable);
+
+        var stored = await Now(candidate.Id);
+        (stored.IsFinishing, stored.StopReason, stored.ActionBegun is null).Should().Be((true, null, refused));
+        _clock.Advance(TimeSpan.FromHours(1));
+        await Resume();
+        stored = await Now(candidate.Id);
+        (stored.StopReason, stored.ActionEntry, _creates.Count).Should().Be(refused ? (null, 1, 1) : ("action_not_found", 1, 0));
+    }
+
+    [Fact(DisplayName = "500b must-fire: a person who leaves while the create runs does not leave a create whose end is unknown")]
+    public async Task TheCallersCancellation_DoesNotCutTheCreate()
+    {
+        TheActionCanBeRecorded();
+        var candidate = _candidates.Seed(Cand.Candidate());
+        using var gone = new CancellationTokenSource();
+
+        await CandidateDispositionsOver(Recorder()).ConfirmAsync(candidate.Id, 1, Cand.User(), Cand.Person, "corr", gone.Token);
+
+        _appOnly.Verify(a => a.CreateRecordFieldsOnlyAsync(
+            "sprk_event", ActionIdOf(candidate.Id), It.IsAny<Dictionary<string, object?>>(), It.Is<CancellationToken>(t => !t.CanBeCanceled)), Times.Once);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a begun create is judged before the right: closed or changed since, the candidate still says what became of its Action")]
+    [InlineData("closed", true)]
+    [InlineData("closed", false)]
+    [InlineData("changed", true)]
+    [InlineData("gone", true)]
+    public async Task ABegunCreate_IsJudgedBeforeTheRight(string how, bool marked)
+    {
+        TheActionCanBeRecorded();
+        var candidate = await WithADeletedAction(marked);
+        if (how == "changed")
+            _candidates.Rights[Cand.Right]["modifiedon"] = _clock.GetUtcNow().UtcDateTime;
+        else
+            TheRightIs(how);
+
+        (await Resume()).Stopped.Should().Be(1);
+
+        _creates.Should().BeEmpty();
+        (await Now(candidate.Id)).StopReason.Should().Be(marked ? "action_deleted" : "action_not_found");
+    }
+
+    [Fact(DisplayName = "500b must-fire: a stopped confirmation whose create had begun is judged by its Action too when its right is closed: it says that the Action was deleted")]
+    public async Task AStoppedBegunCreate_OnAClosedRight_SaysWhatBecameOfIt()
+    {
+        TheActionCanBeRecorded();
+        var candidate = _candidates.Seed(Confirmed(c => c with { FinishTries = CandidateResumer.Stop, StopReason = "tries_spent", ActionBegun = _clock.GetUtcNow() }));
+        await DeleteTheAction(ActionIdOf(candidate.Id));
+        TheRightIs("closed");
+        _clock.Advance(TimeSpan.FromHours(1));
+
+        (await Resume()).Stopped.Should().Be(1);
+
+        WaitsAgain(await Now(candidate.Id), "action_deleted");
+        _creates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "500b must-fire: a stopped candidate whose Action id another row holds since goes back to waiting, and the run counts it and logs it")]
+    public async Task AHeldId_AfterTheStop_IsCounted()
+    {
+        TheActionCanBeRecorded();
+        var candidate = await WithAnUnknownCreate();
+        _clock.Advance(TimeSpan.FromHours(1));
+        await Resume();
+        _candidates.Put(AnActionRow(ActionIdOf(candidate.Id), null, row => row["createdby"] = new EntityReference("systemuser", Cand.Person)));
+
+        (await Resume()).Stopped.Should().Be(1);
+
+        (await Now(candidate.Id)).State.Should().Be(CandidateState.Pending);
+        _resumerLog.Lines.Should().Contain(l => l.StartsWith("Error ") && l.Contains(GateCodes.ActionIdHeld));
+    }
+
     [Theory(DisplayName = "500b must-fire: an Action deleted without a mark counts as not found, and confirming again records the next entry")]
     [InlineData("the resumer")]
     [InlineData("a repeat of the confirm")]
@@ -457,11 +545,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (await CorrectTheDate(candidate.Id, 1, new DateOnly(2026, 12, 5))).Code.Should().Be(walled ? GateCodes.NotFound : GateCodes.NotPermitted);
     }
 
-    [Theory(DisplayName = "500b must-fire: a right that is closed between the confirm and the create gets no Action: the confirmation is stopped; once the right is reopened, confirming again records the one Action")]
-    [InlineData("closed", "right_closed")]
-    [InlineData("gone", "right_gone")]
-    [InlineData("not readable", null)]
-    public async Task ClosedBeforeTheCreate_CreatesNothing(string how, string? reason)
+    [Theory(DisplayName = "500b must-fire: a right that is closed between the confirm and the create gets no Action: the candidate waits again, or is stopped when the right is gone; once the right is reopened, confirming again records the one Action")]
+    [InlineData("closed", "right_closed", false)]
+    [InlineData("gone", "right_gone", true)]
+    [InlineData("not readable", null, true)]
+    public async Task ClosedBeforeTheCreate_CreatesNothing(string how, string? reason, bool finishing)
     {
         TheActionCanBeRecorded();
         var candidate = _candidates.Seed(Cand.Candidate());
@@ -478,13 +566,56 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         });
         _creates.Should().BeEmpty();
         var stored = await Now(candidate.Id);
-        (stored.IsFinishing, stored.StopReason, stored.ActionBegun).Should().Be((true, reason, null));
+        (stored.IsFinishing, stored.StopReason, stored.ActionBegun).Should().Be((finishing, reason, null));
 
         right.Attributes.Remove("sprk_lifecycle");
         _candidates.Rights[Cand.Right] = right;
         _candidates.BeforeRightRead = null;
         (await ConfirmNow(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Applied);
         OneActionFor(candidate.Id);
+    }
+
+    [Theory(DisplayName = "500b must-fire: whenever its right was closed, a confirmation without an Action waits again: its confirmer is told once, and it can be dismissed")]
+    [InlineData(null)]
+    [InlineData("tries_spent")]
+    [InlineData("right_changed")]
+    public async Task OnAClosedRight_AConfirmationWithoutAnAction_WaitsAgain(string? stopped)
+    {
+        TheActionCanBeRecorded();
+        _candidateAccess.ReadableUsers.UnionWith([Cand.Person, Cand.Reviewer]);
+        var candidate = _candidates.Seed(Confirmed(c => stopped is null ? c : c with { FinishTries = CandidateResumer.Stop, StopReason = stopped }));
+        _clock.Advance(TimeSpan.FromHours(1));
+        if (stopped is not null)
+        {
+            await Resume();
+            (await Now(candidate.Id)).StopReason.Should().Be(stopped, "the right is open");
+        }
+
+        TheRightIs("closed");
+        (await Resume()).Stopped.Should().Be(1);
+        await Resume();
+
+        var stored = await Now(candidate.Id);
+        WaitsAgain(stored, "right_closed");
+        _candidates.Told.Should().Equal(Cand.Person);
+        _creates.Should().BeEmpty();
+        (await CandidateDispositionsOver(Recorder()).DismissAsync(candidate.Id, stored.Version, Cand.User(), Cand.Reviewer, CancellationToken.None))
+            .Outcome.Should().Be(DispositionOutcome.Applied);
+        (await ActionStore().CasesAsync(CancellationToken.None)).Cases.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "500b must-not-fire: a stopped confirmation whose Action is there is not handed back when its right is closed")]
+    public async Task OnAClosedRight_AStoppedConfirmationWithAnAction_IsLeft()
+    {
+        TheActionCanBeRecorded();
+        var candidate = _candidates.Seed(Confirmed(c => c with { FinishTries = CandidateResumer.Stop, StopReason = "tries_spent" }));
+        _candidates.Put(AnActionRow(ActionIdOf(candidate.Id), $"cand-action:{candidate.Id:N}"));
+        TheRightIs("closed");
+        _clock.Advance(TimeSpan.FromHours(1));
+
+        (await Resume()).Stopped.Should().Be(0);
+
+        (await Now(candidate.Id)).IsFinishing.Should().BeTrue();
     }
 
     [Fact(DisplayName = "500b must-not-fire: on a closed right a confirmation whose Action is there is still finished, and a finished one keeps its answer")]

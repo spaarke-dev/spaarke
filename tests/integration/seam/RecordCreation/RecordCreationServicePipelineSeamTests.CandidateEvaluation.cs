@@ -71,9 +71,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _candidates.Seed(Cand.Candidate(Cand.Signal(right: _evaluatedRight, code: _evaluatedCode, officeDate: officeDate ?? new DateOnly(2026, 12, 9))));
 
     /// <summary>The Action the recorder created, as the evaluation reads it. <paramref name="change"/> is what happened to it since.</summary>
-    private Entity TheEvaluatedAction(Guid candidate, Action<Entity>? change = null)
+    private Entity TheEvaluatedAction(Guid candidate, Action<Entity>? change = null, int entry = 1)
     {
-        var (_, id, fields) = _creates.Single(c => c.Id == ActionIdOf(candidate));
+        var (_, id, fields) = _creates.Single(c => c.Id == ActionIdOf(candidate, entry));
         var row = CandidateWorld.RowOf(id, fields.Where(f => !f.Key.StartsWith("ownerid", StringComparison.Ordinal)).ToDictionary());
         row["sprk_basedate"] = DateTime.ParseExact(row.GetAttributeValue<string>("sprk_basedate"), "yyyy-MM-dd", CultureInfo.InvariantCulture);
         change?.Invoke(row);
@@ -122,6 +122,25 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var made = _tasks.Creates;
         (await Evaluate(job)).Status.Should().Be(JobStatus.Completed);
         _tasks.Creates.Should().Be(made);
+    }
+
+    [Fact(DisplayName = "500b must-fire, the whole way: an Action that was deleted and recorded again is evaluated like the first one")]
+    public async Task ASecondEntry_ToTasks()
+    {
+        await TheActionCanBeEvaluated();
+        var candidate = AWaitingCandidate();
+        _submitFaults.Enqueue(new TimeoutException("down"));
+        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Unavailable);
+        await DeleteTheAction(ActionIdOf(candidate.Id));
+        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Conflict);
+
+        (await ConfirmNow(candidate.Id)).ActionEventId.Should().Be(ActionIdOf(candidate.Id, 2));
+        TheEvaluatedAction(candidate.Id, entry: 2);
+        var outcome = await Evaluate(_evaluations.Should().ContainSingle().Subject);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        _tasks.Rows.Should().HaveCountGreaterThan(1);
+        _tasks.Rows.Values.Should().OnlyContain(t => t.Create.SourceActionId == ActionIdOf(candidate.Id, 2));
     }
 
     // ── Whose Action it is ───────────────────────────────────────────────────

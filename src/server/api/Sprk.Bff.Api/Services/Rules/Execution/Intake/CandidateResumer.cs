@@ -30,7 +30,10 @@ internal sealed record CandidateResumeRun(int Finishing, int Finished, int Stopp
 /// that reason, and stays among the store's cases (<see cref="ICandidateStore.CasesAsync"/>). The candidate stays "finishing" in the review
 /// queue, and a person who confirms it again finishes it. Until then every run counts it (<see cref="CandidateResumeRun.Overdue"/>).</para>
 /// <para><b>An Action that is not there.</b> The recorder stops such a confirmation itself. One stopped with <see cref="CandidateStop.ActionNotFound"/> is looked at in every
-/// run, without a try and without a look at the right: a late row finishes it, and a day after its create began it waits again. This class never asks for a next entry.</para>
+/// run, without a try and without a look at the right: a late row finishes it, and a day after its create began it waits again. This class never asks for a next entry. A
+/// confirmation whose create has begun is judged by the recorder, whatever the right says: it creates nothing for it.</para>
+/// <para><b>A closed right.</b> Nobody can confirm on it, so a confirmation without an Action waits for a person again, who can dismiss it; also one that was stopped
+/// before the right was closed.</para>
 /// <para><b>People are told of a stop</b> (<see cref="CandidateNotifier.TellStoppedAsync"/>) at the end of the run, from what is stored and not from what the run did,
 /// so a run that ends between the two loses nothing. A person who was told costs one read. Also for a candidate that waits again since. A run takes <see cref="NoticesPerRun"/> stopped confirmations; when there
 /// are more it begins at a place chosen anew, so each has the same chance in every run, whoever cannot be told. Where nobody can be, the case of
@@ -162,7 +165,7 @@ internal sealed class CandidateResumer
             if (candidate.StopReason == CandidateStop.ActionNotFound)
                 return StepOf(candidate, await _dispositions.FinishAsync(candidate, correlationId, ct).ConfigureAwait(false));
             if (candidate.FinishTries >= Stop)
-                return Step.Skipped;
+                return await LookAtStoppedAsync(candidate, correlationId, ct).ConfigureAwait(false);
             if (candidate.DispositionedBy is not { } person || person == Guid.Empty || candidate.DispositionedAt is not { } confirmedAt)
                 return await StopAsync(candidate, NoPerson, ct).ConfigureAwait(false);
             if (confirmedAt > _time.GetUtcNow() - Grace)
@@ -175,10 +178,12 @@ internal sealed class CandidateResumer
             if (counted is not { Outcome: CandidateStoreOutcome.Replaced, Candidate: { } claimed })
                 return Step.Skipped;
 
-            if (!await _recorder.HasHolderAsync(claimed.Id, ct).ConfigureAwait(false)
+            if (claimed.ActionBegun is null && !await _recorder.HasHolderAsync(claimed.Id, ct).ConfigureAwait(false)
                 && await RightRefusalAsync(claimed.RightId, confirmedAt, ct).ConfigureAwait(false) is { } reason)
             {
-                return await StopAsync(claimed, reason, ct).ConfigureAwait(false);
+                return reason == CandidateStop.RightClosed
+                    ? await HandBackAsync(claimed, person, ct).ConfigureAwait(false)
+                    : await StopAsync(claimed, reason, ct).ConfigureAwait(false);
             }
 
             var result = await _dispositions.FinishAsync(claimed, correlationId, ct).ConfigureAwait(false);
@@ -194,7 +199,7 @@ internal sealed class CandidateResumer
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: a try to finish it faulted ({ExceptionType}).", candidate.Id, ex.GetType().Name);
-            return Step.Failed;
+            return candidate.FinishTries >= Stop && candidate.StopReason != CandidateStop.ActionNotFound ? Step.Skipped : Step.Failed;
         }
     }
 
@@ -203,12 +208,41 @@ internal sealed class CandidateResumer
     {
         if (result.Outcome is DispositionOutcome.Applied or DispositionOutcome.AlreadyDone)
             return Step.Finished;
-        if (result.Candidate is { IsStopped: true } stopped)
+        if (result.Candidate is { IsStopped: true } stopped && (result.Outcome != DispositionOutcome.Refused || result.Code == GateCodes.RightClosed))
             return !stopped.IsFinishing ? Step.HandedBack : before.StopReason == stopped.StopReason ? Step.Skipped : Step.Stopped;
         if (result.Outcome != DispositionOutcome.Refused)
             return Step.Failed;
 
         _logger.LogError("[RULES-INTAKE] candidate {CandidateId}: its confirmation cannot be finished ({Code}); it waits for a person again.", before.Id, result.Code);
+        return Step.HandedBack;
+    }
+
+    /// <summary>A stopped confirmation: nothing is tried. Only when its right is closed and no Action is there does it wait for a person again.</summary>
+    private async Task<Step> LookAtStoppedAsync(DocketCandidate candidate, string correlationId, CancellationToken ct)
+    {
+        if (candidate.DispositionedBy is not { } person || person == Guid.Empty
+            || (await _recorder.ReadRightAsync(candidate.RightId, ct).ConfigureAwait(false)).State != CandidateRightState.Closed
+            || await _recorder.HasHolderAsync(candidate.Id, ct).ConfigureAwait(false))
+        {
+            return Step.Skipped;
+        }
+
+        return candidate.ActionBegun is null
+            ? await HandBackAsync(candidate, person, ct).ConfigureAwait(false)
+            : StepOf(candidate, await _dispositions.FinishAsync(candidate, correlationId, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// The right is closed and no create has begun: the candidate waits again. The write is conditional on the version read, and a create stores that it begins first, so
+    /// none can have begun since.
+    /// </summary>
+    private async Task<Step> HandBackAsync(DocketCandidate candidate, Guid person, CancellationToken ct)
+    {
+        var next = CandidateActionRecorder.Waiting(candidate, person, CandidateStop.RightClosed);
+        if ((await _store.ReplaceAsync(next, candidate.Version, ct).ConfigureAwait(false)).Outcome != CandidateStoreOutcome.Replaced)
+            return Step.Skipped;
+        _logger.LogError("[RULES-INTAKE] candidate {CandidateId} of right {RightId}: the confirmation of {PersonId} has no Action and is not tried again ({Reason}); a person has to decide again.",
+            candidate.Id, candidate.RightId, person, CandidateStop.RightClosed);
         return Step.HandedBack;
     }
 

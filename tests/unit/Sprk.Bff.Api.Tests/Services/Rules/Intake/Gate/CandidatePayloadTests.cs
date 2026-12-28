@@ -192,6 +192,23 @@ public sealed class CandidatePayloadTests
         JsonNode.DeepEquals(JsonNode.Parse(CandidatePayload.SerializeStored(read)), before).Should().BeTrue();
     }
 
+    [Fact(DisplayName = "500b must-fire: the entry, the begun create and the stopped confirmation round-trip; a payload without the members is a first entry with nothing begun")]
+    public void TheEntry_RoundTrips_AndMayBeAbsent()
+    {
+        var begun = new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero);
+        var stopped = new StoppedConfirmation(Cand.Person, begun);
+        var stored = CandidatePayload.SerializeStored(Realistic() with { ActionEntry = 3, ActionBegun = begun, StopReason = "action_deleted", StoppedConfirmation = stopped });
+        var full = CandidatePayload.TryParseStored(stored)!;
+        (full.ActionEntry, full.ActionBegun, full.StoppedConfirmation).Should().Be((3, begun, stopped));
+
+        var before = JsonNode.Parse(stored)!;
+        foreach (var member in new[] { "actionEntry", "actionBegun", "stoppedConfirmation" })
+            before["candidate"]!.AsObject().Remove(member).Should().BeTrue(member);
+
+        var read = CandidatePayload.TryParseStored(before.ToJsonString())!;
+        (read.ActionEntry, read.ActionBegun, read.StoppedConfirmation).Should().Be((1, null, null));
+    }
+
     [Theory(DisplayName = "500b must-fire: ids that no confirmation can have named make a payload no candidate")]
     [InlineData("none")]
     [InlineData("an empty id")]
