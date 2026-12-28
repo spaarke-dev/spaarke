@@ -4781,7 +4781,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         foreach (var source in sources)
         {
             // An id that names no document is Restricted too.
-            values.Add(await Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.OfSourceDocumentAsync(
+            values.Add(await Sprk.Bff.Api.Services.Dataverse.SourceDocumentAccessPermission.ReadAsync(
                 _genericEntityService, Guid.TryParse(source.DocumentId, out var sourceId) ? sourceId : Guid.Empty, _logger, ct));
         }
 
