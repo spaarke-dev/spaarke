@@ -7,7 +7,7 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing running. Build 107 `c439983a87` live on dev, watch PASSED; open on it: uac-r2 (one writing reconcile run), intake (next inbound email) |
+| **Active** | Nothing running. Build 107 `c439983a87` live on dev, watch PASSED; FINAL (uac-r2's job check passed); open on it: intake's next inbound email |
 | **Next action** | The other PCFs (6), a Console publish with #4810, removing the old checkouts, `C:/wtcon-4b9813e656` too. The PC is very slow: one heavy step at a time |
 | **Not to do** | No PC restart or antivirus change (owner: no restart until all running work is complete, looks in the morning). Nothing at ACME. Nothing on `sprk_event` on dev |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`) |
