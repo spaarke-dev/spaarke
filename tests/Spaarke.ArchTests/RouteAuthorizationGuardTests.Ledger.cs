@@ -3255,8 +3255,8 @@ public partial class RouteAuthorizationGuardTests
             + "ip_pct_filing_date_not_available for every one of them while the setting Ip:PctFilingDateCorrection:Enabled is off. On, the rights directly below that take their date from it (the phase rights of a PCT application, the validations and the unitary patent of a European patent) are listed AS THE CALLER before the write "
             + "(IpPctFilingDateCorrection.ReadableRightsBelowAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
             + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). A validation's creating Action, read app-only at its ids (ActionToMoveAsync, the same trust check), gets the same "
-            + "base date in the same transaction, or neither is written; the reason is logged as a code and the answer says NOT_YET only. The 200 answer names those rights by id with an outcome, and always the same two sentences: "
-            + "no application read reaches it, so it is the same with and without rights the caller can't read."),
+            + "base date in the same transaction, or neither is written; the reason is logged as a code and the answer says NOT_YET only. The 200 answer names those rights by id with an outcome, and always the same two sentences. "
+            + "The application's read of a validation's creating Action decides between FOLLOWED and NOT_YET for that right; the answer has nothing else of it."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync). IpRenewalByHand.CallerOfAsync (IpRenewalByHand.cs:92) identifies the caller (GetCallerSystemUserIdAsync, OBO WhoAmI), reads app-only the row's "

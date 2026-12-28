@@ -27,11 +27,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// body, another value or a date before 1753-01-01 (the earliest Dataverse stores) is 400 <see cref="IpErrorCodes.KeyChangeInvalid"/>.</para>
 /// <para><b>The filing date of a right on a phase route</b> (<see cref="Spaarke.Dataverse.Ip.IpInternationalFilingDate"/>), after Write and the stored status and
 /// before the rule below. The filing type's route and the right's stored parent are read as the caller. A person who can't open the parent changes
-/// no filing date: any body naming it is 400 <see cref="IpErrorCodes.FilingDateFromPct"/>, whatever the date. Otherwise the date is the one
+/// no filing date: a body naming it is 400 <see cref="IpErrorCodes.FilingDateFromPct"/>. Otherwise the date is the one
 /// recorded on the PCT application, or with none recorded a day before the entry date. A change of the entry date alone is checked against the
 /// stored filing date, unless that is the recorded one. A read that faults is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
-/// <para><b>The filing date of a validation or a unitary patent</b>: the same decision over its European patent. A parent the person can't open, or that is
-/// not there, is 400 <see cref="IpErrorCodes.FilingDateFromEuropean"/>; another date than the recorded one is 400 <see cref="IpErrorCodes.FilingDateNotEuropean"/>;
+/// <para><b>The filing date of a validation or a unitary patent</b>: the same decision over its European patent. A parent that can't be opened as the
+/// caller is 400 <see cref="IpErrorCodes.FilingDateFromEuropean"/>; another date than the recorded one is 400 <see cref="IpErrorCodes.FilingDateNotEuropean"/>;
 /// with none recorded, any date is taken. A change of the entry date alone is not asked.</para>
 /// <para><b>Another filing date of a PCT application or a European patent</b> (<see cref="IpPctFilingDateCorrection"/>). Its filing type's code is read as the
 /// caller. While the setting is off it is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> for every one of them. On: after the write, the rights
