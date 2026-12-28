@@ -113,7 +113,8 @@ internal static class IntakeRequesterThread
         return null;
     }
 
-    private static IEnumerable<string> Addresses(string? list) =>
+    /// <summary>The addresses of a stored list (<c>;</c> or <c>,</c> between them), trimmed.</summary>
+    internal static IEnumerable<string> Addresses(string? list) =>
         (list ?? string.Empty).Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
     /// <summary>True when the row was sent by <paramref name="mailbox"/>, or sent to it, or delivered to it (a received copy).</summary>
