@@ -951,3 +951,42 @@ Describe 'Lock mode makes the Procedure forms read-only (196)' {
         $script:FakePatches.Count | Should -Be 0
     }
 }
+
+Describe 'the SpaarkeMaster source holds the billing parts an administrator needs' {
+    BeforeAll {
+        $script:SourceEntities = Join-Path $PSScriptRoot '..' '..' 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities'
+        function Get-SourceXml([string[]]$Parts) {
+            return [xml][System.IO.File]::ReadAllText((Resolve-Path -LiteralPath ([System.IO.Path]::Combine([string[]](@($script:SourceEntities) + $Parts)))).Path)
+        }
+    }
+
+    It 'shows the four billing fields together on the <Folder> main form<Suffix>, before the Financials section' -ForEach @(
+        @{ Folder = 'sprk_Matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; Suffix = '' }
+        @{ Folder = 'sprk_Matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; Suffix = '_managed' }
+        @{ Folder = 'sprk_Project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Suffix = '' }
+        @{ Folder = 'sprk_Project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Suffix = '_managed' }
+    ) {
+        $form = Get-SourceXml $Folder, 'FormXml', 'main', "{$Id}$Suffix.xml"
+        $sections = @($form.SelectNodes("//section[.//control[@datafieldname='sprk_billingstatus']]"))
+        $sections.Count | Should -Be 1
+        @($sections[0].SelectNodes('.//control') | ForEach-Object { $_.GetAttribute('datafieldname') }) | Should -Be 'sprk_billingapproverrole', 'sprk_billingstatus', 'sprk_billingfirm', 'sprk_billingresponsible'
+        @($form.SelectNodes("//control[@datafieldname='sprk_billingfirm']")).Count | Should -Be 1 -Because 'the old two-field section is replaced, not kept beside the new one'
+        $sections[0].SelectSingleNode('following-sibling::section[1]').GetAttribute('name') | Should -Be 'tab_billing_section_financials'
+    }
+
+    It 'shows Needs Admin Attention, and never the firm notice text, on the submission form<Suffix>' -ForEach @(@{ Suffix = '' }, @{ Suffix = '_managed' }) {
+        $form = Get-SourceXml 'sprk_invoicesubmission', 'FormXml', 'main', "{c412f942-875e-45c4-9ea1-cae75a81f1b9}$Suffix.xml"
+        $fields = @($form.SelectNodes('//control') | ForEach-Object { $_.GetAttribute('datafieldname') })
+        @($fields | Where-Object { $_ -eq 'sprk_adminattention' }).Count | Should -Be 1
+        $fields | Should -Not -Contain 'sprk_firmnoticetext' -Because 'only the BFF reads and writes it (task 132)'
+        $fields | Should -Not -Contain 'sprk_findingsjson' -Because 'only the BFF reads and writes it (task 122)'
+    }
+
+    It 'has the view "Submissions needing attention" with the filter of Deploy-EbillingSubmissionAttentionSchema.ps1' {
+        $view = Get-SourceXml 'sprk_invoicesubmission', 'SavedQueries', '{a371c4e6-32cc-f111-a05b-7c1e520a989f}.xml'
+        $view.SelectSingleNode('//LocalizedName').GetAttribute('description') | Should -Be 'Submissions needing attention'
+        $filter = $view.SelectSingleNode('//fetch/entity/filter')
+        $filter.GetAttribute('type') | Should -Be 'or'
+        @($filter.SelectNodes('condition') | ForEach-Object { "$($_.GetAttribute('attribute')) $($_.GetAttribute('operator')) $($_.GetAttribute('value'))".Trim() }) | Should -Be 'sprk_adminattention not-null', 'sprk_processingstatus eq 100000004'
+    }
+}
