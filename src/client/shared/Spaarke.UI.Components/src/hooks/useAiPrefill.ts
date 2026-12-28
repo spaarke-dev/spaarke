@@ -87,10 +87,30 @@ export interface IAiPrefillSession {
   appliedFilesKey?: string;
   /** Pre-fill field names (for a lookup, its name field) the user has changed: a later run leaves them alone. */
   editedFields: Set<string>;
+  /** Pre-fill field names the last applied run filled (#4812): a remounted step shows its "AI" marks from these. */
+  filledFields?: string[];
 }
 
 export function createAiPrefillSession(): IAiPrefillSession {
   return { editedFields: new Set() };
+}
+
+/**
+ * The form fields a (re)mounted info step marks as AI-filled (#4812): what the last run filled, minus what the user
+ * changed since. A lookup is recorded under its name field; its id field is marked too when the form holds an id.
+ */
+export function getSessionAiFields<TForm extends object>(
+  session: IAiPrefillSession | undefined,
+  form: TForm
+): Set<keyof TForm> {
+  const marked = new Set<keyof TForm>();
+  for (const field of session?.filledFields ?? []) {
+    if (session?.editedFields.has(field)) continue;
+    marked.add(field as keyof TForm);
+    const idField = field.replace(/Name$/, 'Id') as keyof TForm;
+    if (form[idField]) marked.add(idField);
+  }
+  return marked;
 }
 
 /** Configuration for the useAiPrefill hook. */
@@ -334,7 +354,10 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
         onApplyRef.current(resolved, appliedNames);
         // The BFF answers an AI failure (timeout, exception) with 200 and no values: that is not "applied", so Back then
         // Next tries again. Counted before the edited fields were dropped. A host's own answer is final, even an empty one.
-        if (session && (hostFiles || fieldNames.length > 0)) session.appliedFilesKey = filesKey;
+        if (session && (hostFiles || fieldNames.length > 0)) {
+          session.appliedFilesKey = filesKey;
+          session.filledFields = appliedNames;
+        }
 
         setPrefilledFields(appliedNames);
         setStatus('success');

@@ -7,6 +7,7 @@
  *   - files changed: it runs again, fills the fields the user did not edit and leaves the edited ones (typed text, a
  *     picked or cleared lookup, a "Generate with AI" text), which get no "AI" tag;
  *   - a failed run runs again, without overwriting what was typed since;
+ *   - after a remount the AI values the user did not change keep their "AI" mark (#4812);
  *   - seeded values are not user edits, and reopening the wizard starts a new session.
  * The host-staged mode is pinned in `CreateRecordWizard.hostStagedFiles.test.tsx`.
  *
@@ -155,6 +156,8 @@ describe('Create wizards — the AI pre-fill keeps the user edits across Back th
     expect(textbox('Matter Description')).toHaveValue('AI summary');
     expect(picked('Matter Type')).toBe('Litigation');
     expect(picked('Practice Area')).toBe('Employment');
+    expect(aiTags()).toHaveLength(3); // Matter Type, Practice Area, Description: the cleared name lost its mark
+    expect(screen.getByText('AI Pre-filled')).toBeInTheDocument();
     expect(prefill.count()).toBe(1);
   });
 
@@ -211,6 +214,12 @@ describe('Create wizards — the AI pre-fill keeps the user edits across Back th
     await addFile();
     await next();
     await waitFor(() => expect(textbox('Project Name')).toHaveValue('AI project'));
+    expect(aiTags()).toHaveLength(3);
+
+    await back();
+    await next();
+    expect(aiTags()).toHaveLength(3); // nothing edited yet: Project Type, Name and Description keep their marks
+
     await userEvent.clear(textbox('Project Name'));
     await userEvent.click(screen.getByRole('button', { name: 'Clear Project Type' }));
 
@@ -220,6 +229,7 @@ describe('Create wizards — the AI pre-fill keeps the user edits across Back th
     expect(textbox('Project Name')).toHaveValue('');
     expect(textbox('Project Description')).toHaveValue('AI description');
     expect(picked('Project Type')).toBeNull();
+    expect(aiTags()).toHaveLength(1); // Description only
     expect(prefill.count()).toBe(1);
   });
 

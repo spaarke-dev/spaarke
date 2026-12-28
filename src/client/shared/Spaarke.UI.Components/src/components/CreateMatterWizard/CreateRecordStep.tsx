@@ -61,7 +61,7 @@ import {
   AI_DRAFT_UNAVAILABLE_MESSAGE,
 } from './matterService';
 import type { ILookupItem } from '../../types/LookupTypes';
-import { useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
+import { getSessionAiFields, useAiPrefill, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
 import { cleanGuid } from '../../services/PolymorphicResolverService';
 
 // ---------------------------------------------------------------------------
@@ -88,13 +88,6 @@ function buildInitialFormState(): ICreateMatterFormState {
     assignedOutsideCounselId: '',
     assignedOutsideCounselName: '',
     summary: '',
-  };
-}
-
-function buildInitialAiState(): IAiPrefillState {
-  return {
-    status: 'idle',
-    prefilledFields: new Set(),
   };
 }
 
@@ -317,10 +310,14 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
   // Start from the parent's values: on a first mount they are empty or the hand-off seed, on a remount (the user
   // navigated back) they are what the user left, a cleared Matter Name included (#4272).
   const hasInitialValues = initialFormValues && initialFormValues.matterName.trim() !== '';
-  const [state, dispatch] = React.useReducer(combinedReducer, undefined, () => ({
-    form: initialFormValues ? { ...initialFormValues } : buildInitialFormState(),
-    ai: buildInitialAiState(),
-  }));
+  // The "AI" marks come back from the wizard session in the same way (#4812).
+  const [state, dispatch] = React.useReducer(combinedReducer, undefined, (): ICombinedState => {
+    const initialForm = initialFormValues ? { ...initialFormValues } : buildInitialFormState();
+    return {
+      form: initialForm,
+      ai: { status: 'idle', prefilledFields: getSessionAiFields(prefillSession, initialForm) },
+    };
+  });
 
   const { form, ai } = state;
 

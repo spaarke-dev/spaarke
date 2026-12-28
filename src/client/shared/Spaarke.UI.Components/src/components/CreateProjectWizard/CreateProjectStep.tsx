@@ -57,7 +57,12 @@ import { SecureProjectSection } from './SecureProjectSection';
 import type { ILookupItem } from '../../types/LookupTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import type { IHostStagedFile, IUploadedFile } from '../FileUpload/fileUploadTypes';
-import { useAiPrefill, type IAiPrefillSession, type IResolvedPrefillFields } from '../../hooks/useAiPrefill';
+import {
+  getSessionAiFields,
+  useAiPrefill,
+  type IAiPrefillSession,
+  type IResolvedPrefillFields,
+} from '../../hooks/useAiPrefill';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -274,10 +279,11 @@ export const CreateProjectStep: React.FC<ICreateProjectStepProps> = ({
   const canGenerateDescription = !!authFetch && !!bffBaseUrl;
 
   // ── AI pre-fill state ───────────────────────────────────────────────────
-  const [aiState, setAiState] = React.useState<IAiPrefillState>({
+  // On a remount the "AI" marks come back from the wizard session (#4812).
+  const [aiState, setAiState] = React.useState<IAiPrefillState>(() => ({
     status: 'idle',
-    prefilledFields: new Set(),
-  });
+    prefilledFields: getSessionAiFields(prefillSession, formState),
+  }));
 
   // ── Service ref (stable across re-renders) ─────────────────────────────
   const serviceRef = React.useRef<ProjectService>(new ProjectService(dataService));
