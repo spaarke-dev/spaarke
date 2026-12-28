@@ -79,7 +79,7 @@ public sealed class DeletionBesideCandidatesTests
     public async Task ACandidatesAction_IsReadAsAPersonsAction()
     {
         var candidate = Guid.NewGuid();
-        var action = CandidateActionRecorder.ActionIdOf(candidate);
+        var action = CandidateActionRecorder.ActionIdOf(candidate, 1);
         _docket.Rows[action] = Written(new Entity(EngineEventColumns.Table, action)
         {
             [CreateTaskHandler.TypeCodeColumn] = Cand.Code,

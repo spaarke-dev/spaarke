@@ -1,7 +1,3 @@
-using Microsoft.Xrm.Sdk;
-using Microsoft.Xrm.Sdk.Query;
-using Spaarke.Dataverse;
-using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Intake;
@@ -9,7 +5,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Intake;
 /// <summary>What one run of <see cref="CandidateResumer"/> did, in counts.</summary>
 /// <param name="Finishing">The confirmed candidates without an Action that were met.</param>
 /// <param name="Finished">Those that now have it.</param>
-/// <param name="Stopped">Those this run stopped trying; each is logged as an error by its id and reason.</param>
+/// <param name="Stopped">Those that this run stopped trying or that wait for a person again; each is logged as an error by its id and reason.</param>
 /// <param name="Failed">Those whose try did not succeed; the next run tries again.</param>
 /// <param name="LeftOut">The store holds rows it could not answer with (<see cref="CandidatePage.LeftOut"/>).</param>
 /// <param name="Overdue">Those still without an Action after this run whose confirmation is older than <see cref="CandidateResumer.NormalTime"/>, or of no known time: the
@@ -33,8 +29,10 @@ internal sealed record CandidateResumeRun(int Finishing, int Finished, int Stopp
 /// <para><b>A stop</b> is kept in the payload with its reason (<see cref="DocketCandidate.StopReason"/>), so it is logged once, as an error with the candidate's id and
 /// that reason, and stays among the store's cases (<see cref="ICandidateStore.CasesAsync"/>). The candidate stays "finishing" in the review
 /// queue, and a person who confirms it again finishes it. Until then every run counts it (<see cref="CandidateResumeRun.Overdue"/>).</para>
+/// <para><b>An Action that is not there.</b> The recorder stops such a confirmation itself. One stopped with <see cref="CandidateStop.ActionNotFound"/> is looked at in every
+/// run, without a try and without a look at the right: a late row finishes it, and a day after its create began it waits again. This class never asks for a next entry.</para>
 /// <para><b>People are told of a stop</b> (<see cref="CandidateNotifier.TellStoppedAsync"/>) at the end of the run, from what is stored and not from what the run did,
-/// so a run that ends between the two loses nothing. A person who was told costs one read. A run takes <see cref="NoticesPerRun"/> stopped confirmations; when there
+/// so a run that ends between the two loses nothing. A person who was told costs one read. Also for a candidate that waits again since. A run takes <see cref="NoticesPerRun"/> stopped confirmations; when there
 /// are more it begins at a place chosen anew, so each has the same chance in every run, whoever cannot be told. Where nobody can be, the case of
 /// <see cref="ICandidateStore.CasesAsync"/> is all there is.</para>
 /// </remarks>
@@ -53,33 +51,29 @@ internal sealed class CandidateResumer
     internal const int NoticesPerRun = 50;
 
     internal const string NoPerson = "no_person";
-    internal const string RightGone = "right_gone";
-    internal const string RightClosed = "right_closed";
     internal const string RightChanged = "right_changed";
     internal const string TriesSpent = "tries_spent";
 
+    /// <summary>The number of tries that says "stopped".</summary>
+    internal const int Stop = MaxTries + 1;
+
     private const int PageSize = 500;
-    private const int Stop = MaxTries + 1;
-    private const string StateColumn = "statecode";
-    private const string ModifiedOnColumn = "modifiedon";
 
     private readonly ICandidateStore _store;
     private readonly CandidateDispositions _dispositions;
     private readonly CandidateActionRecorder _recorder;
     private readonly CandidateNotifier _notifier;
-    private readonly IGenericEntityService _dataverse;
     private readonly TimeProvider _time;
     private readonly ILogger<CandidateResumer> _logger;
 
     public CandidateResumer(
-        ICandidateStore store, CandidateDispositions dispositions, CandidateActionRecorder recorder, CandidateNotifier notifier, IGenericEntityService dataverse,
-        TimeProvider time, ILogger<CandidateResumer> logger)
+        ICandidateStore store, CandidateDispositions dispositions, CandidateActionRecorder recorder, CandidateNotifier notifier, TimeProvider time,
+        ILogger<CandidateResumer> logger)
     {
         _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _dispositions = dispositions ?? throw new ArgumentNullException(nameof(dispositions));
         _recorder = recorder ?? throw new ArgumentNullException(nameof(recorder));
-        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -89,7 +83,7 @@ internal sealed class CandidateResumer
         Finished,
         Stopped,
 
-        /// <summary>The recorder refused: the candidate waits for a person again. Counted as stopped.</summary>
+        /// <summary>The recorder refused, or its Action is not there: the candidate waits for a person again. Counted as stopped.</summary>
         HandedBack,
         Failed,
         Skipped,
@@ -109,12 +103,13 @@ internal sealed class CandidateResumer
         {
             var page = await _store.QueryAsync(new CandidateQuery(CandidateQueryScope.Finishing, PageSize, after), ct).ConfigureAwait(false);
             leftOut |= page.LeftOut;
+            stopped.AddRange(page.Items.Where(c => c is { IsStopped: true, IsFinishing: false }).Select(c => c.Id));
             foreach (var candidate in page.Items.Where(c => c.IsFinishing))
             {
                 met++;
                 var step = await TryAsync(candidate, correlationId, ct).ConfigureAwait(false);
                 steps[step] = steps.GetValueOrDefault(step) + 1;
-                if (step == Step.Stopped || candidate.StopReason is not null)
+                if (step is Step.Stopped or Step.HandedBack || candidate.StopReason is not null)
                     stopped.Add(candidate.Id);
                 if (step is not (Step.Finished or Step.HandedBack) && !(candidate.DispositionedAt > _time.GetUtcNow() - NormalTime))
                     overdue++;
@@ -144,7 +139,7 @@ internal sealed class CandidateResumer
             var id = stopped[(start + i) % stopped.Count];
             try
             {
-                if (await _store.FindAsync(id, ct).ConfigureAwait(false) is { IsFinishing: true, StopReason: not null } candidate
+                if (await _store.FindAsync(id, ct).ConfigureAwait(false) is { IsStopped: true } candidate
                     && (await _notifier.TellStoppedAsync(candidate, ct).ConfigureAwait(false)).Faults > 0)
                 {
                     faults++;
@@ -164,6 +159,8 @@ internal sealed class CandidateResumer
     {
         try
         {
+            if (candidate.StopReason == CandidateStop.ActionNotFound)
+                return StepOf(candidate, await _dispositions.FinishAsync(candidate, correlationId, ct).ConfigureAwait(false));
             if (candidate.FinishTries >= Stop)
                 return Step.Skipped;
             if (candidate.DispositionedBy is not { } person || person == Guid.Empty || candidate.DispositionedAt is not { } confirmedAt)
@@ -185,23 +182,34 @@ internal sealed class CandidateResumer
             }
 
             var result = await _dispositions.FinishAsync(claimed, correlationId, ct).ConfigureAwait(false);
-            if (result.Outcome is DispositionOutcome.Applied or DispositionOutcome.AlreadyDone)
-                return Step.Finished;
-            if (result.Outcome == DispositionOutcome.Refused)
+            var step = StepOf(claimed, result);
+            if (step == Step.Failed)
             {
-                _logger.LogError("[RULES-INTAKE] candidate {CandidateId}: its confirmation cannot be finished ({Code}); it waits for a person again.", candidate.Id, result.Code);
-                return Step.HandedBack;
+                _logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: try {Try} of {MaxTries} did not finish it ({Code}).",
+                    candidate.Id, claimed.FinishTries, MaxTries, result.Code);
             }
 
-            _logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: try {Try} of {MaxTries} did not finish it ({Code}).",
-                candidate.Id, claimed.FinishTries, MaxTries, result.Code);
-            return Step.Failed;
+            return step;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: a try to finish it faulted ({ExceptionType}).", candidate.Id, ex.GetType().Name);
             return Step.Failed;
         }
+    }
+
+    /// <summary>What <paramref name="result"/> means for <paramref name="before"/>. The recorder has logged a stop it stored.</summary>
+    private Step StepOf(DocketCandidate before, DispositionResult result)
+    {
+        if (result.Outcome is DispositionOutcome.Applied or DispositionOutcome.AlreadyDone)
+            return Step.Finished;
+        if (result.Candidate is { IsStopped: true } stopped)
+            return !stopped.IsFinishing ? Step.HandedBack : before.StopReason == stopped.StopReason ? Step.Skipped : Step.Stopped;
+        if (result.Outcome != DispositionOutcome.Refused)
+            return Step.Failed;
+
+        _logger.LogError("[RULES-INTAKE] candidate {CandidateId}: its confirmation cannot be finished ({Code}); it waits for a person again.", before.Id, result.Code);
+        return Step.HandedBack;
     }
 
     private async Task<Step> StopAsync(DocketCandidate candidate, string reason, CancellationToken ct)
@@ -217,22 +225,12 @@ internal sealed class CandidateResumer
     /// <summary>Why the right does not take the Action any more, read as the application now; null when it does.</summary>
     private async Task<string?> RightRefusalAsync(Guid rightId, DateTimeOffset confirmedAt, CancellationToken ct)
     {
-        var query = new QueryExpression(IpNumbering.RightTable)
-        {
-            ColumnSet = new ColumnSet(StateColumn, IpStatus.LifecycleColumn, ModifiedOnColumn),
-            TopCount = 1,
-        };
-        query.Criteria.AddCondition(IpNumbering.RightTable + "id", ConditionOperator.Equal, rightId);
-        if ((await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault() is not { } right)
-            return RightGone;
-        if (right.GetAttributeValue<OptionSetValue>(StateColumn)?.Value != 0
-            || right.GetAttributeValue<OptionSetValue>(IpStatus.LifecycleColumn)?.Value == IpStatus.ClosedLifecycle)
-        {
-            return RightClosed;
-        }
+        var (state, modifiedOn) = await _recorder.ReadRightAsync(rightId, ct).ConfigureAwait(false);
+        if (state != CandidateRightState.Open)
+            return state == CandidateRightState.Gone ? CandidateStop.RightGone : CandidateStop.RightClosed;
 
         // A right whose last change cannot be read counts as changed.
-        return right.GetAttributeValue<DateTime?>(ModifiedOnColumn) is { } modified
+        return modifiedOn is { } modified
                && new DateTimeOffset(DateTime.SpecifyKind(modified, DateTimeKind.Utc)) <= confirmedAt
             ? null
             : RightChanged;

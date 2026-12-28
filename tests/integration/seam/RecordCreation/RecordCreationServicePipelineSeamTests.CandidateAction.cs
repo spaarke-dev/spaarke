@@ -91,7 +91,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
                     _evaluations.Add(job);
                 return Task.CompletedTask;
             });
-        return new CandidateActionRecorder(Service(), _candidates.Mock.Object, ActionStore(), jobs.Object, _candidates.Lease, _recorderLog);
+        return new CandidateActionRecorder(Service(), _candidates.Mock.Object, ActionStore(), jobs.Object, _candidates.Lease, _clock, _recorderLog);
     }
 
     private CandidateDispositions CandidateDispositionsOver(CandidateActionRecorder recorder) =>
@@ -106,7 +106,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private Task<CandidateResumeRun> Resume()
     {
         var recorder = Recorder();
-        return new CandidateResumer(ActionStore(), CandidateDispositionsOver(recorder), recorder, _candidates.Notifier(_candidateAccess), _candidates.Mock.Object, _clock, _resumerLog)
+        return new CandidateResumer(ActionStore(), CandidateDispositionsOver(recorder), recorder, _candidates.Notifier(_candidateAccess), _clock, _resumerLog)
             .RunAsync("run", CancellationToken.None);
     }
 
@@ -116,7 +116,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         return change?.Invoke(candidate) ?? candidate;
     }
 
-    private static Guid ActionIdOf(Guid candidate) => CreateOnlyRecordId.ForCandidateAction(candidate).Value;
+    private static Guid ActionIdOf(Guid candidate, int entry = 1) => CreateOnlyRecordId.ForCandidateAction(candidate, entry).Value;
 
     /// <summary>A row as this application records a candidate's Action about the matched right, changed by <paramref name="change"/>.</summary>
     private static Entity AnActionRow(Guid id, string? claim, Action<Entity>? change = null)
@@ -329,6 +329,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Unavailable);
         _creates.Should().BeEmpty();
+        (await StoredCandidate(candidate.Id))!.ActionBegun.Should().BeNull("a refused create created nothing");
 
         _resolverFault = null;
         (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Applied);
@@ -344,10 +345,12 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         switch (step)
         {
             case "after the mark": _candidates.Lease.Fails = true; break;
-            case "before the create": _beforeCreateOnly.Enqueue(() => throw new HttpRequestException("down")); break;
+            case "before the create": // the second write says that the create begins
+                _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => throw new TimeoutException("down");
+                break;
             case "after the create": _submitFaults.Enqueue(new TimeoutException("down")); break;
             case "after the enqueue":
-                _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => throw new TimeoutException("down");
+                _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => throw new TimeoutException("down");
                 break;
         }
 
@@ -501,7 +504,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (await ActionStore().CasesAsync(CancellationToken.None)).Cases.Should()
             .Equal(new CandidateCase(candidate.Id, CandidateCaseKind.ConfirmationStopped, reason, Cand.Right));
 
-        // A person decides again, on the card as it is now: the one from before the stop does not take the confirmation over.
+        // The right is open again, and a person decides again, on the card as it is now: the one from before the stop does not take the confirmation over.
+        (right["statecode"], right["sprk_lifecycle"]) = (new OptionSetValue(0), null);
         _candidates.Rights[Cand.Right] = right;
         (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Conflict);
         _creates.Should().BeEmpty();

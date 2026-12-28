@@ -49,6 +49,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             ?? throw new InvalidOperationException("The release plans no Action of Tasks only.");
         _evaluatedRight = RulesFactTestSupport.RightIdOf(fixture);
         _evaluatedCode = trigger;
+        _candidates.Rights[_evaluatedRight] = new Entity("sprk_ipright", _evaluatedRight) { ["statecode"] = new OptionSetValue(0), ["modifiedon"] = ConfirmedAt.UtcDateTime.AddDays(-3) };
 
         _world.WithRecord("sprk_ipright", _evaluatedRight, Directory.ChildBu, isSecure: false, owningTeam: Directory.ChildTeam, extra: new()
         {
@@ -402,7 +403,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     {
         await TheActionCanBeEvaluated();
         var candidate = AWaitingCandidate();
-        _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => throw new TimeoutException("down");
+        _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => throw new TimeoutException("down");
         (await Confirm(candidate.Id)).Outcome.Should().NotBe(DispositionOutcome.Applied);
         _candidates.BeforeUpdate = null;
         (await StoredCandidate(candidate.Id))!.ActionEventId.Should().BeNull();

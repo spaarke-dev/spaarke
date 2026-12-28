@@ -39,7 +39,7 @@ internal delegate Task<CandidateReading> CandidateReader(Guid candidateId, Guid 
 /// evaluation asks this before it plans anything from such an Action (<see cref="Evaluation.Ip.IpActionEntry.CheckBaseDateAsync"/>).
 /// </summary>
 /// <remarks>
-/// <para><b>Whose Action it is</b> (<see cref="CandidateOf"/>): its id is the id derived from the candidate its claim names, the claim is written as
+/// <para><b>Whose Action it is</b> (<see cref="CandidateOf"/>): its id is one of the ids derived from the candidate its claim names, whatever the entry, the claim is written as
 /// <see cref="CandidateActionRecorder.ClaimOf"/> writes it, its origin is System, and this application created it on nobody's behalf. All of that is asked of columns
 /// the caller did read: a column that was not read proves nothing. Nothing of a candidate is read before.</para>
 /// <para><b>What it is compared with</b>: the payload of the candidate, read as the application by the store's own check (<see cref="CandidateRow.Check"/>). The
@@ -69,7 +69,7 @@ internal static class CandidateActionCheck
                && action.GetAttributeValue<EntityReference>(RunRecorder.CreatedOnBehalfByColumn) is null
                && action.GetAttributeValue<OptionSetValue>(EngineEventColumns.Source)?.Value == EngineEventRegardingLock.SystemSourceValue
                && CandidateActionRecorder.CandidateOfClaim(action.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is { } candidate
-               && CandidateActionRecorder.ActionIdOf(candidate) == action.Id
+               && CandidateActionRecorder.ActionIdsOf(candidate).Contains(action.Id)
             ? candidate
             : null;
     }
@@ -100,7 +100,7 @@ internal static class CandidateActionCheck
         [.. ProofColumns, EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, EvaluateActionJobHandler.TypeCodeColumn]);
 
     /// <summary>
-    /// The same comparison for an Action nobody is evaluating now: <paramref name="action"/>, the row at the id derived from <paramref name="candidateId"/>, read with
+    /// The same comparison for an Action nobody is evaluating now: <paramref name="action"/>, the row at an id derived from <paramref name="candidateId"/>, read with
     /// <see cref="ActionColumns"/>, on the type, the date and the right it has now. What the evaluation would refuse for another reason is not as confirmed either:
     /// a row that is not proven to be this candidate's, one that has engine stamps, no type or no date, or a type whose date belongs on the right. No right is
     /// another right.

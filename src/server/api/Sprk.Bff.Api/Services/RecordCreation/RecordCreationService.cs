@@ -3491,14 +3491,17 @@ internal sealed class CreateOnlyRecordId
     }
 
     /// <summary>
-    /// The id of the one Action a confirmed docket candidate records (spaarke-rules-engine-r1 task 500b): derived like <see cref="ForEngineDraft"/>, from the
-    /// candidate's id alone, so every attempt to record it names the same row.
+    /// The id of the Action a confirmed docket candidate records (spaarke-rules-engine-r1 task 500b): derived like <see cref="ForEngineDraft"/>, from the
+    /// candidate's id and the number of the entry, so every attempt to record that entry names the same row. The first entry's id is from the candidate's id alone.
     /// </summary>
-    public static CreateOnlyRecordId ForCandidateAction(Guid candidateId)
+    public static CreateOnlyRecordId ForCandidateAction(Guid candidateId, int entry)
     {
         if (candidateId == Guid.Empty)
             throw new ArgumentException("The candidate is required.", nameof(candidateId));
-        return Named($"rules-candidate-action|{candidateId:N}");
+        ArgumentOutOfRangeException.ThrowIfLessThan(entry, 1);
+        return Named(entry == 1
+            ? $"rules-candidate-action|{candidateId:N}"
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"rules-candidate-action|{candidateId:N}|{entry}"));
     }
 
     private static CreateOnlyRecordId Named(string name)

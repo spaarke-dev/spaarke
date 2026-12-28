@@ -321,6 +321,9 @@ public static partial class RulesEndpoints
                 var field = result.RightDateColumn == IpCreatingActionColumns.RightNationalPhaseEntryDate ? "national phase entry date" : "filing date";
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.DateOnRight,
                     $"This date is entered on the right itself, in its {field}, not confirmed here.{notApplied}", http);
+            case DispositionOutcome.Refused when result.Code == GateCodes.RightClosed:
+                return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.RightClosed,
+                    "The right is closed. Nothing was recorded. If the Action should be recorded, the right must be reopened first." + notApplied, http);
             case DispositionOutcome.Refused when result.Code == GateCodes.AssigneeInvalid:
                 // One text for every cause: it does not say why.
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.AssigneeInvalid,
