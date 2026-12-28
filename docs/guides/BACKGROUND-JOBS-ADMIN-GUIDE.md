@@ -2,7 +2,7 @@
 
 > **Status**: Shipped in R3 (2026-06-22); corrected 2026-09-13 to match the runtime as built ([ADR-036 Amendment A1 §2](../adr/ADR-036-background-job-infrastructure.md))
 > **Audience**: Spaarke operators, system administrators
-> **Last Updated**: 2026-09-13
+> **Last Updated**: 2026-12-27
 > **Related**:
 > - Architecture: [`docs/architecture/background-workers-architecture.md`](../architecture/background-workers-architecture.md), [`docs/architecture/spaarke-scheduling-architecture.md`](../architecture/spaarke-scheduling-architecture.md)
 > - ADR (concise): [`.claude/adr/ADR-036-background-job-infrastructure.md`](../../.claude/adr/ADR-036-background-job-infrastructure.md)
@@ -56,6 +56,7 @@ The **Spaarke.Scheduling framework** — shipped in R3 Part 2 — replaces that 
 - Job definitions are seeded **in code at registration** into the job store. The Dataverse entity **`sprk_backgroundjob`** (catalog of "what jobs exist", tunable by operators without code deploys) is the **target** store — deployed but unused today.
 - Each run is recorded in the store's run history (status, duration, error message, correlation id) — **in process memory today**. The Dataverse entity **`sprk_backgroundjobrun`** is the target durable history.
 - Admin endpoints **`/api/admin/jobs/*`** let operators list, inspect, trigger, enable, and disable jobs with HTTP calls — gated by the existing `SystemAdmin` policy. Each call acts on the instance that serves it (see the callout above).
+- Where the "System alerts" list is switched on, a failed run of any job opens an alert and the next successful run closes it: [System Alerts List](MONITORING-AND-ALERTING-GUIDE.md#system-alerts-list).
 
 This guide covers what an operator needs to do day-to-day. **You don't need to know any C#** to use the framework.
 
@@ -543,7 +544,7 @@ curl -s -H "Authorization: Bearer {token}" \
 1. *(Optional today — the tables are unused until the Dataverse store ships.)* Run the idempotent Dataverse schema scripts ([`Create-BackgroundJobEntity.ps1`](../../scripts/Create-BackgroundJobEntity.ps1) + [`Create-BackgroundJobRunEntity.ps1`](../../scripts/Create-BackgroundJobRunEntity.ps1)) against the target environment and add both entities to the active unmanaged Spaarke solution (per ADR-027).
 2. Deploy the BFF (no `appsettings.json` changes required — defaults are spec-correct).
 3. Run the [verifying the framework is healthy](#verifying-the-framework-is-healthy) smoke test.
-4. Deploy through a staging slot only with `scripts/Deploy-BffApi.ps1 -UseSlotDeploy`, the `deploy-bff-api.yml` workflow, or the L2 control plane's H9 provisioning deploy; all three set the slot guard (`Scheduling__RunScheduledJobs=false`, slot-sticky) before deploying, and H9 deploys nothing if it cannot. A slot deployed any other way runs scheduled jobs against production data. To set the guard by hand: `az webapp config appsettings set -g <rg> -n <app> --slot staging --slot-settings Scheduling__RunScheduledJobs=false`.
+4. Deploy through a staging slot only with `scripts/Deploy-BffApi.ps1 -UseSlotDeploy` or the L2 control plane's H9 provisioning deploy; both set the slot guard (`Scheduling__RunScheduledJobs=false`, slot-sticky) before deploying, and H9 deploys nothing if it cannot. A slot deployed any other way runs scheduled jobs against production data. To set the guard by hand: `az webapp config appsettings set -g <rg> -n <app> --slot staging --slot-settings Scheduling__RunScheduledJobs=false`.
 
 ---
 

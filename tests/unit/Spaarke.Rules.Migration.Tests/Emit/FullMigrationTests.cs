@@ -44,6 +44,7 @@ public class FullMigrationTests
     private const string Benelux = "14";
     private const string Estonia = "15";
     private const string Wipo = "16";
+    private const int SubjectField = 14;
 
     private static readonly AssemblyOutput NoSpike = new(new SortedDictionary<string, string>(StringComparer.Ordinal), string.Empty, []);
 
@@ -86,6 +87,7 @@ public class FullMigrationTests
             new { ID = ParentCountryField, IPFolioObjectName = "IPRight", IPFolioFieldName = "Parent Country Code" },
             new { ID = ProvisionalField, IPFolioObjectName = "IPRight", IPFolioFieldName = "Provisional" },
             new { ID = PriorityElseFilingField, IPFolioObjectName = "IPRight", IPFolioFieldName = "Priority Else Filing Date" },
+            new { ID = SubjectField, IPFolioObjectName = "Task/Action", IPFolioFieldName = "Subject" },
         });
         fixture.Write(AllowedTables.CountryMaster, new object[]
         {
@@ -757,6 +759,47 @@ public class FullMigrationTests
 
         OnlyRule(output, 3044)["members"]![0]!["taskType"]!.GetValue<string>().Should().Be("TASK.FILE_OFFICE_ACTION_RESPONSE_3_MO_DUE_DATE");
         FormulaOf(OnlyRule(output, 3044)).Should().Contain("P3M");
+    }
+
+    /// <summary>A miss tier on the Task of rule <paramref name="head"/>: when that is overdue, a Task so many months after the base date.</summary>
+    private static (object[] Rules, object[] Conditions, object[] Outcomes) MissTier(int id, int head, int months, string label) => (
+        [Rule(id, 2, "4")],
+        [
+            LegacyFixture.Condition(id * 10, id, SubjectField, "Answer Office Letter " + head),
+            LegacyFixture.Condition(id * 10 + 1, id, 3, "Today", valueType: 4),
+        ],
+        [
+            LegacyFixture.Outcome(id * 10, id, 2, label),
+            LegacyFixture.Outcome(id * 10 + 1, id, 2, label, field: 3, value: months.ToString(CultureInfo.InvariantCulture), valueType: 1, baseField: 2, baseFieldValueType: 8),
+        ]);
+
+    [Theory]
+    [InlineData(172, 4, "P3M")] // US first extension
+    [InlineData(1077, 5, "P4M")] // TW extension
+    [InlineData(173, 4, "P4M")] // control: a tier that is not in the table keeps its period
+    public void ATierWithAWrongPeriod_IsCorrected(int tier, int legacyMonths, string period)
+    {
+        var output = Run(ActTask(100), MissTier(tier, 100, legacyMonths, "Answer Office Letter - Extension"));
+
+        var member = OnlyRule(output, 100)["members"]!.AsArray().Should().HaveCount(2).And.Subject.Last()!;
+        member["formula"]![1]!["period"]!.GetValue<string>().Should().Be(period);
+    }
+
+    [Theory]
+    [InlineData(1464, "TASK.FILE_RESPONSE_TO_EXAMINERS_REPORT_FINAL_DUE_DATE", 2)]
+    [InlineData(100, "TASK.ANSWER_OFFICE_LETTER_100", 3)] // control: the final date of another rule is its head's Task again
+    public void AFinalDateThatIsAnotherTask_TakesThatTask_AndTheTierOfThatDateIsAbsorbed(int head, string finalTask, int count)
+    {
+        var (rules, conditions, outcomes) = ActTask(head);
+        var final = LegacyFixture.Outcome(head * 10 + 2, head, 2, "Answer Office Letter " + head, field: 4, value: "12", valueType: 1, baseField: 1, baseFieldValueType: 8);
+
+        var output = Run((rules, conditions, [.. outcomes, final]), MissTier(1471, head, 12, "File Response to Examiners Report (Final Due Date)"));
+
+        var members = OnlyRule(output, head)["members"]!.AsArray();
+        members.Should().HaveCount(count);
+        members[1]!["key"]!.GetValue<string>().Should().Be("bar");
+        members[1]!["taskType"]!.GetValue<string>().Should().Be(finalTask);
+        output.Ledger.Single(e => e.RuleId == 1471).Disposition.Should().Be(Dispositions.Tier);
     }
 
     [Fact]

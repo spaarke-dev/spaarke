@@ -100,8 +100,9 @@ internal static class PlaybookRunResultsReader
     /// value its work product saved onto that record, read AS THE CALLER (<see cref="IInsightsAi.ReadRecordTopicAsCallerAsync"/>, the
     /// Binding's topic). A record the caller cannot read is the uniform not-found (<c>null</c>). The value is the run's own when its
     /// <c>generatedAt</c> is at or after the run's start (<see cref="PlaybookRunResultsState.Available"/>); a completed run with an older
-    /// value (or none) did not save (<see cref="PlaybookRunResultsState.Unsaved"/>). A Binding that no longer resolves has nothing to read
-    /// (<see cref="PlaybookRunResultsState.None"/>, or Pending while the run runs).
+    /// value (or none) did not save (<see cref="PlaybookRunResultsState.Unsaved"/>). A Binding that no longer resolves, or that
+    /// saves nothing onto the record (any disposition but <see cref="BindingDisposition.WorkProduct"/>, e.g. a run started from chat, #4635),
+    /// has nothing to read (<see cref="PlaybookRunResultsState.None"/>, or Pending while the run runs): never "unsaved", since no save was due.
     /// </summary>
     internal static async Task<PlaybookRunResults?> ReadRecordSubjectAsync(
         HttpContext http,
@@ -117,7 +118,7 @@ internal static class PlaybookRunResultsReader
         var binding = http.RequestServices?.GetService<IConsumerRoutingService>() is { } routing
             ? await routing.GetBindingByIdAsync(bindingId, cancellationToken).ConfigureAwait(false)
             : null;
-        if (binding is null)
+        if (binding is not { Disposition: BindingDisposition.WorkProduct })
         {
             return Of(pending ? PlaybookRunResultsState.Pending : PlaybookRunResultsState.None, workingDocument: null);
         }

@@ -275,11 +275,22 @@ Options class: `CommunicationOptions` (`Configuration/CommunicationOptions.cs`)
 |---------|---------|----------|----------|-------------|
 | `Communication:DefaultMailbox` | -- | Env Var | No | Default sender mailbox |
 | `Communication:ArchiveContainerId` | -- | Env Var | Yes, for inbound mail | SPE container for the files and .eml archive of emails without a container of their own. Without it such an inbound email is filed but its job ends dead-lettered as unfinished |
+| `Communication:FiledEmailContainerSince` | -- | Env Var | No (off) | UTC time `yyyy-MM-ddTHH:mm:ssZ`. Files of an email created on or after it and filed to a record are stored in that record's container (its business unit's) instead of the archive, unless an Access Permission stricter than Standard applies to the file itself, to the email or to any record above it. Email filed only to a contact, an organization, a budget, an analysis, a report card or an IP record stays in the archive. Unset or malformed: off; a malformed value is logged as an error at start. Set it per environment only with the owner's go |
 | `Communication:OwnershipHoldAlertUserIds` | `[]` | Env Var | Recommended for inbound mail | Dataverse user ids of the administrators who are told when an inbound email is held, has missing files, or is not in Spaarke. When empty, the Error in the log and the dead-lettered message are the only signs |
 | `Communication:WebhookNotificationUrl` | -- | Env Var | Yes | Public HTTPS callback URL for Graph webhooks |
 | `Communication:WebhookClientState` | -- | Key Vault | Yes | Graph-native subscription validation secret (returned during Graph subscription challenge — separate from HMAC signing) |
 | `Communication:WebhookSigningKey` | -- | Key Vault | **Yes (Auth v2 Phase C)** | HMAC-SHA256 key for Graph webhook signature validation. Generate via `openssl rand -base64 48`. See [`auth-deployment-setup.md`](auth-deployment-setup.md) §3-§4. |
 | `Communication:ApprovedSenders` | `[]` | appsettings | Yes (min 1) | Approved sender configurations |
+
+### Repair pass (`RecordRepair:Pass`)
+
+Read by `RecordRepairPassJob` (`Services/RecordCreation/RecordRepairPassJob.cs`). Steps: [deployment guide §6.5.6](SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#656-repair-pass-start-recordrepair__pass__golive--off-until-the-owner-decides).
+
+| Setting | Default | Location | Required | Description |
+|---------|---------|----------|----------|-------------|
+| `RecordRepair:Pass:GoLive` | -- (off) | Env Var | No; the owner's go | The moment the pass is switched on (ISO 8601 with 7 decimals and an offset). The pass completes records created outside Spaarke at or after it. Unset: it reads and writes nothing. Never set an earlier moment |
+| `RecordRepair:Pass:ProductPrincipalIds` | -- | Env Var | Only after a change of BFF identity | Comma-separated Dataverse `systemuser` ids of earlier BFF identities; the pass never writes the records they created |
+| `RecordRepair:Pass:MaxRowsPerTable` | `200` | Env Var | No | Records per table in one run |
 
 ### Retired agent settings (`AgentToken:*`)
 
@@ -314,6 +325,8 @@ Options class: `LlamaParseOptions` (`Options/LlamaParseOptions.cs`)
 | `ScheduledRagIndexing:Enabled` | `false` | appsettings |
 | `ScheduledRagIndexing:IntervalMinutes` | `60` | appsettings |
 | `DemoProvisioning:DefaultEnvironment` | `Dev` | appsettings |
+| `SystemAlerts:Enabled` | `false`. Set to `true` on an environment after its `sprk_systemalert` table exists; the BFF then writes the "System alerts" list | Env Var |
+| `SystemAlerts:AdministratorTeamId` | Empty: nobody gets a bell. Per environment: the id of the Dataverse Access team whose members are told when an alert opens | Env Var |
 
 ---
 

@@ -272,7 +272,7 @@ public class BulkRecordWriterRegistryInputTests
     /// <summary>Who a row was created for, and who loads, are not columns of the source: a corrected call is judged, not refused as changed
     /// input.</summary>
     [Theory]
-    [InlineData("the creator is mapped", OwnerCheck.NoSourceCode)]
+    [InlineData("the creator is mapped", OwnerCheck.RefusedCode)]
     [InlineData("the loading identity is stated", UnchangedSinceLoadCheck.UndecidedCode)]
     public async Task ARefusalForWhatTheCallDidNotState_IsNotRecorded_AndTheCorrectedCallLoadsTheRow(string correction, string code)
     {

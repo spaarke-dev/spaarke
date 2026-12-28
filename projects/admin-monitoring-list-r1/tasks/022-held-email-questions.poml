@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Held e-mail: settle the two open questions</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>after 017</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api; design work</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Open design question</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Find out how an administrator can find every held e-mail from one row, and how the system can know that none is held; write the answer as a short note.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>A note that settles both questions, or puts one clear choice to the owner.</goal>
+  <context>
+    <background>spec.md "Unresolved Questions": without these answers FR-22 cannot be built and today's bell (FR-23) cannot go. Requirements: FR-22, FR-23.</background>
+    <relevant-files>
+      <file role="new">projects/admin-monitoring-list-r1/notes/022-held-email.md</file>
+      <file role="modify">projects/admin-monitoring-list-r1/spec.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingCommunicationJobHandler.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">Step 1 review and merge</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">This task writes no product code. It covers HoldAsync and every other caller that alerts administrators about an inbound e-mail.</constraint>
+    <constraint source="CLAUDE.md §11">The note prefers existing means (the failed-message part of the queue, existing tables) over a new store, and answers the three questions for anything new.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+    </files>
+    <patterns>
+      <pattern name="IncomingCommunicationJobHandler.cs" location="src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingCommunicationJobHandler.cs">Reference to follow for this task</pattern>
+      <pattern name="DeadLetterQueueService.cs" location="src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">List every path on which an inbound e-mail is held or left unfinished, with file and line.</step>
+    <step order="2">For each: where does it lie, how is it found, and what shows that it is solved?</step>
+    <step order="3">Describe one or two ways, with their cost, and recommend one.</step>
+    <step order="4">Put a choice to the owner if one is left; then update FR-22, FR-23 and task 023.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before planning a new table or screen for held e-mails, because the spec does not cover one. Finish the list of paths meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>spec.md "Unresolved Questions"</existing>
+    <extension>No. The note is longer than a spec entry.</extension>
+    <cost-of-doing-nothing>FR-22 and FR-23 stay blocked.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/022-held-email.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Every path is listed with file and line.</criterion>
+    <criterion testable="true">Both questions are answered, or one owner question with a recommendation is asked.</criterion>
+    <criterion testable="true">spec.md no longer lists an answered question as open.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

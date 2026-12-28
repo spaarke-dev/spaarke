@@ -1094,6 +1094,69 @@ safeRegisterWidget(
 );
 
 // ---------------------------------------------------------------------------
+// spaarke-rules-engine-r1 task 600 - Docket review queue
+//
+// The waiting docket suggestions with their review card (confirm, correct,
+// reassign, dismiss) over the review queue routes. The widget takes no mount
+// data. Access is the server's.
+// ---------------------------------------------------------------------------
+
+const DOCKET_REVIEW_QUEUE_OPT_OUT = assistantContractOptOut(
+  'Docket review queue - a person decides each suggestion on its card; the Assistant neither queries the queue through an ' +
+    'overview tool nor takes a decision on it (outside R3 FR-06/07 scope).'
+);
+
+safeRegisterWidget(
+  'docket-review-queue',
+  {
+    displayName: 'Docket review queue',
+    category: 'data',
+    icon: 'ClipboardTaskListLtrRegular',
+    // One queue: it is the same for the whole session.
+    allowMultiple: false,
+    // defaultOrder=249: after the Docket timeline (248).
+    defaultOrder: 249,
+    // FR-15 (task 050): explicit opt-out - see DOCKET_REVIEW_QUEUE_OPT_OUT.
+    assistantContract: DOCKET_REVIEW_QUEUE_OPT_OUT,
+  },
+  () =>
+    import('./DocketReviewQueueWidget').then(m => ({
+      default: m.DocketReviewQueueWidget as unknown as import('../../types/widget-types').WorkspaceWidgetComponent,
+    }))
+);
+
+// ---------------------------------------------------------------------------
+// spaarke-rules-engine-r1 task 609 - Docketing
+//
+// The person's rules notices, and the review queue above as its second view.
+// Opened by the Docketing button of the Console's Workspace header. It takes
+// no mount data.
+// ---------------------------------------------------------------------------
+
+const DOCKETING_OPT_OUT = assistantContractOptOut(
+  'Docketing - the notices are the person’s own and end only when the person dismisses them, and a person decides each ' +
+    'suggested Action; the Assistant neither queries nor acts on either (outside R3 FR-06/07 scope).'
+);
+
+safeRegisterWidget(
+  'docketing',
+  {
+    displayName: 'Docketing',
+    category: 'data',
+    icon: 'CalendarClockRegular',
+    allowMultiple: false,
+    // defaultOrder=250: after the Docket review queue (249).
+    defaultOrder: 250,
+    // FR-15 (task 050): explicit opt-out - see DOCKETING_OPT_OUT.
+    assistantContract: DOCKETING_OPT_OUT,
+  },
+  () =>
+    import('./DocketingWidget').then(m => ({
+      default: m.DocketingWidget as unknown as import('../../types/widget-types').WorkspaceWidgetComponent,
+    }))
+);
+
+// ---------------------------------------------------------------------------
 // ai-spaarke-ai-workspace-UI-r1 #7 (2026-06-08) — Metrics dashboards
 //
 // Each dashboard ("Matters Report", "Invoice Report", "Project Report", …) is

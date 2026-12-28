@@ -951,3 +951,98 @@ Describe 'Lock mode makes the Procedure forms read-only (196)' {
         $script:FakePatches.Count | Should -Be 0
     }
 }
+
+Describe 'Section mode on the core-record forms of the SpaarkeMaster source' {
+    BeforeAll {
+        $scriptPath = Join-Path $PSScriptRoot '..' '..' 'scripts' 'ebilling' 'Deploy-EbillingFormsViews.ps1'
+        $scriptAst = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $scriptPath).Path, [ref]$null, [ref]$null)
+        foreach ($fn in $scriptAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { Invoke-Expression $fn.Extent.Text }
+        function Invoke-Dv {
+            param([string]$Path, [string]$Method = 'GET', $Body)
+            if ($Method -eq 'GET' -and $Path -like 'systemforms?*') { return [pscustomobject]@{ value = @($script:FakeForm) } }
+            if ($Path -like 'systemforms(*)' -and $Method -eq 'PATCH') { $script:FakePatches += , $Body.formxml; $script:FakeForm.formxml = $Body.formxml; return $null }
+            throw "fake Invoke-Dv: unexpected call $Method $Path"
+        }
+        function Get-CoreFormXml([string]$Folder, [string]$Id) {
+            $path = Join-Path $PSScriptRoot '..' '..' 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $Folder 'FormXml' 'main' "{$Id}.xml"
+            return ([xml][System.IO.File]::ReadAllText($path)).SelectSingleNode('/forms/systemform/form').OuterXml
+        }
+        function Invoke-CoreRun([string]$Table, [string]$FormXml) {
+            $attrs = @{}
+            foreach ($c in @(@('sprk_billingfirm', 'Billing Firm'), @('sprk_billingresponsible', 'Billing Responsible'))) {
+                $attrs[$c[0]] = [pscustomobject]@{ LogicalName = $c[0]; AttributeType = 'Lookup'; DisplayName = @{ LocalizedLabels = @(@{ Label = $c[1] }) } }
+            }
+            $script:FakeForm = [pscustomobject]@{ formid = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; name = $script:Spec[$Table].FormName; formxml = $FormXml }
+            $script:FakePatches = @()
+            $script:Metas = @{ $Table = [pscustomobject]@{ Table = $Table; Otc = 10001; Pk = "${Table}id"; Prim = 'sprk_name'; Attrs = $attrs } }
+            $script:LabelCache = @{}
+            $script:EditedIds = [System.Collections.Generic.HashSet[string]]::new(); $script:Touched = [System.Collections.Generic.HashSet[string]]::new()
+            $script:Changes = [System.Collections.Generic.List[string]]::new(); $script:Unchanged = [System.Collections.Generic.List[string]]::new()
+            $script:Evidence = [ordered]@{}
+            Sync-Form $Table $script:Spec[$Table] 6>$null
+        }
+    }
+
+    It 'changes nothing on <Table>: its billing section is recognised whatever its name' -ForEach @(
+        @{ Table = 'sprk_matter'; Folder = 'sprk_Matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665' }
+        @{ Table = 'sprk_project'; Folder = 'sprk_Project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988' }
+    ) {
+        Invoke-CoreRun $Table (Get-CoreFormXml $Folder $Id)
+        $script:FakePatches.Count | Should -Be 0
+    }
+
+    It 'still adds section_ebilling to a form that shows neither field' {
+        $doc = [xml](Get-CoreFormXml 'sprk_Matter' '4fa382f2-c273-f011-b4cb-6045bdd6a665')
+        $sec = $doc.SelectSingleNode("//section[@name='tab_billing_section_6']"); [void]$sec.ParentNode.RemoveChild($sec)
+        Invoke-CoreRun 'sprk_matter' $doc.OuterXml
+        $script:FakePatches.Count | Should -Be 1
+        @(([xml]$script:FakePatches[0]).SelectNodes("//tab[@name='tab_billing']//section[@name='section_ebilling']//control")).Count | Should -Be 2
+    }
+
+    It 'refuses when two sections hold both fields' {
+        $doc = [xml](Get-CoreFormXml 'sprk_Matter' '4fa382f2-c273-f011-b4cb-6045bdd6a665')
+        $sec = $doc.SelectSingleNode("//section[@name='tab_billing_section_6']")
+        $copy = $sec.CloneNode($true); $copy.SetAttribute('name', 'copy'); [void]$sec.ParentNode.AppendChild($copy)
+        { Invoke-CoreRun 'sprk_matter' $doc.OuterXml } | Should -Throw '*2 sections hold all of*'
+        $script:FakePatches.Count | Should -Be 0
+    }
+}
+
+Describe 'the SpaarkeMaster source holds the billing parts an administrator needs' {
+    BeforeAll {
+        $script:SourceEntities = Join-Path $PSScriptRoot '..' '..' 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities'
+        function Get-SourceXml([string[]]$Parts) {
+            return [xml][System.IO.File]::ReadAllText((Resolve-Path -LiteralPath ([System.IO.Path]::Combine([string[]](@($script:SourceEntities) + $Parts)))).Path)
+        }
+    }
+
+    It 'shows the four billing fields together on the <Folder> main form<Suffix>, before the Financials section' -ForEach @(
+        @{ Folder = 'sprk_Matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; Suffix = '' }
+        @{ Folder = 'sprk_Matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; Suffix = '_managed' }
+        @{ Folder = 'sprk_Project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Suffix = '' }
+        @{ Folder = 'sprk_Project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Suffix = '_managed' }
+    ) {
+        $form = Get-SourceXml $Folder, 'FormXml', 'main', "{$Id}$Suffix.xml"
+        $sections = @($form.SelectNodes("//section[.//control[@datafieldname='sprk_billingstatus']]"))
+        $sections.Count | Should -Be 1
+        @($sections[0].SelectNodes('.//control') | ForEach-Object { $_.GetAttribute('datafieldname') }) | Should -Be 'sprk_billingapproverrole', 'sprk_billingstatus', 'sprk_billingfirm', 'sprk_billingresponsible'
+        @($form.SelectNodes("//control[@datafieldname='sprk_billingfirm']")).Count | Should -Be 1 -Because 'the old two-field section is replaced, not kept beside the new one'
+        $sections[0].SelectSingleNode('following-sibling::section[1]').GetAttribute('name') | Should -Be 'tab_billing_section_financials'
+    }
+
+    It 'shows Needs Admin Attention, and never the firm notice text, on the submission form<Suffix>' -ForEach @(@{ Suffix = '' }, @{ Suffix = '_managed' }) {
+        $form = Get-SourceXml 'sprk_invoicesubmission', 'FormXml', 'main', "{c412f942-875e-45c4-9ea1-cae75a81f1b9}$Suffix.xml"
+        $fields = @($form.SelectNodes('//control') | ForEach-Object { $_.GetAttribute('datafieldname') })
+        @($fields | Where-Object { $_ -eq 'sprk_adminattention' }).Count | Should -Be 1
+        $fields | Should -Not -Contain 'sprk_firmnoticetext' -Because 'only the BFF reads and writes it (task 132)'
+        $fields | Should -Not -Contain 'sprk_findingsjson' -Because 'only the BFF reads and writes it (task 122)'
+    }
+
+    It 'has the view "Submissions needing attention" with the filter of Deploy-EbillingSubmissionAttentionSchema.ps1' {
+        $view = Get-SourceXml 'sprk_invoicesubmission', 'SavedQueries', '{a371c4e6-32cc-f111-a05b-7c1e520a989f}.xml'
+        $view.SelectSingleNode('//LocalizedName').GetAttribute('description') | Should -Be 'Submissions needing attention'
+        $filter = $view.SelectSingleNode('//fetch/entity/filter')
+        $filter.GetAttribute('type') | Should -Be 'or'
+        @($filter.SelectNodes('condition') | ForEach-Object { "$($_.GetAttribute('attribute')) $($_.GetAttribute('operator')) $($_.GetAttribute('value'))".Trim() }) | Should -Be 'sprk_adminattention not-null', 'sprk_processingstatus eq 100000004'
+    }
+}

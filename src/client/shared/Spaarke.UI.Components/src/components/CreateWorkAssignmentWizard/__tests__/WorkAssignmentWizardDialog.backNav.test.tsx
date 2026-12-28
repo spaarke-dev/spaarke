@@ -58,8 +58,9 @@ jest.mock('../workAssignmentService', () => ({
   })),
 }));
 
+let mockHandoffFiles: unknown[] = [];
 jest.mock('../../CreateRecordWizard/useHandoffFileLeg', () => ({
-  useHandoffFileLeg: () => [],
+  useHandoffFileLeg: () => mockHandoffFiles,
 }));
 
 import WorkAssignmentWizardDialog from '../WorkAssignmentWizardDialog';
@@ -120,6 +121,7 @@ describe('WorkAssignmentWizardDialog — Back to Enter Info (task 038, fix round
 
   afterEach(() => {
     consoleInfo.mockRestore();
+    mockHandoffFiles = [];
   });
 
   it('keeps the name, the date and the chosen Assigned To when Enter Info is left and re-entered (no record selected)', async () => {
@@ -194,6 +196,67 @@ describe('WorkAssignmentWizardDialog — Back to Enter Info (task 038, fix round
     expect(nameInput().value).toBe('');
   });
 
+  it('Work to Assign keeps its record when it is left and re-entered, and so do the Enter Info edits', async () => {
+    const { SelectWorkStep: RealSelectWorkStep } = jest.requireActual('../SelectWorkStep');
+    await selectRecord('rec-a', async () => ({ name: 'From A' }));
+    const first = renderEnterInfo();
+    fireEvent.change(nameInput(), { target: { value: 'Edited for A' } });
+    first.unmount();
+
+    // Back: the real step mounts with the props the dialog gives it and reports its values.
+    renderWithProviders(<>{stepById('select-work').renderContent()}</>);
+    const step = renderWithProviders(<RealSelectWorkStep {...mockSelectWork.props} />);
+    await act(async () => undefined);
+    expect(screen.getByText('rec-a')).toBeInTheDocument();
+    step.unmount();
+
+    renderEnterInfo();
+    expect(nameInput().value).toBe('Edited for A');
+  });
+
+  it('a reopened dialog gives Work to Assign no record and remounts it (it may already show the old one)', async () => {
+    await selectRecord('rec-a', async () => ({}));
+    const keyOf = () => (stepById('select-work').renderContent() as React.ReactElement).key;
+    const before = keyOf();
+
+    dialog.rerender(<WorkAssignmentWizardDialog {...props()} open={false} />);
+    dialog.rerender(<WorkAssignmentWizardDialog {...props()} open />);
+
+    expect(keyOf()).not.toBe(before);
+    renderWithProviders(<>{stepById('select-work').renderContent()}</>);
+    expect(mockSelectWork.props.initialValues).toMatchObject({ recordType: '', recordId: '', recordName: '' });
+  });
+
+  it('a handed-off file that arrives late joins the files already added, and Add Files shows it', () => {
+    setFiles([FILE]);
+    const keyOf = () => (stepById('add-files').renderContent() as React.ReactElement).key;
+    const before = keyOf();
+
+    mockHandoffFiles = [{ ...FILE, id: 'f2', name: 'handed-off.pdf' }];
+    dialog.rerender(<WorkAssignmentWizardDialog {...props()} />);
+
+    expect(keyOf()).not.toBe(before);
+    renderWithProviders(<>{stepById('add-files').renderContent()}</>);
+    expect(mockAddFiles.props.initialUploadedFiles.map((f: { id: string }) => f.id)).toEqual(['f1', 'f2']);
+  });
+
+  it('Add Files keeps its files when it is left and re-entered, and starts empty after a reopen', () => {
+    const { AddFilesStep: RealAddFilesStep } = jest.requireActual('../AddFilesStep');
+    setFiles([FILE]);
+
+    // Back: the real step mounts with the props the dialog gives it, lists the file and reports it again.
+    renderWithProviders(<>{stepById('add-files').renderContent()}</>);
+    renderWithProviders(<RealAddFilesStep {...mockAddFiles.props} />);
+    expect(screen.getByText('brief.pdf')).toBeInTheDocument();
+    renderEnterInfo();
+    expect(aiCalls()).toBe(1); // the dialog still holds the file
+
+    dialog.rerender(<WorkAssignmentWizardDialog {...props()} open={false} />);
+    dialog.rerender(<WorkAssignmentWizardDialog {...props()} open />);
+    renderWithProviders(<>{stepById('add-files').renderContent()}</>);
+    expect(mockAddFiles.props.initialUploadedFiles).toEqual([]);
+  });
+
   describe('AI pre-fill across Back (fix round 2)', () => {
     it('runs on the first visit when files are present', () => {
       setFiles([FILE]);
@@ -231,6 +294,41 @@ describe('WorkAssignmentWizardDialog — Back to Enter Info (task 038, fix round
       expect(aiCalls()).toBe(1);
       first.unmount();
 
+      renderEnterInfo();
+
+      expect(aiCalls()).toBe(2);
+    });
+
+    // #4272: a cleared field is a user edit, even when it leaves the form empty again.
+    it('does not run again, or refill, after the user clears everything the AI filled', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ matterName: 'AI name' }),
+      } as never);
+      setFiles([FILE]);
+      const first = renderEnterInfo();
+      await waitFor(() => expect(screen.getByDisplayValue('AI name')).toBeInTheDocument());
+      fireEvent.change(nameInput(), { target: { value: '' } });
+      first.unmount();
+
+      renderEnterInfo();
+
+      expect(aiCalls()).toBe(1);
+      expect(nameInput().value).toBe('');
+    });
+
+    it('runs again once another record was chosen and cleared (the session starts over)', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ matterName: 'AI name' }),
+      } as never);
+      setFiles([FILE]);
+      const first = renderEnterInfo();
+      await waitFor(() => expect(screen.getByDisplayValue('AI name')).toBeInTheDocument());
+      first.unmount();
+
+      await selectRecord('rec-a', async () => ({}));
+      act(() => mockSelectWork.props.onFormValues({ recordType: '', recordId: '', recordName: '' }));
       renderEnterInfo();
 
       expect(aiCalls()).toBe(2);

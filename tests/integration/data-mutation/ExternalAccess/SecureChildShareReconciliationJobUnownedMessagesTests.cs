@@ -61,6 +61,7 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
 
     /// <summary>A listing of the Messages an application user owns throws while set.</summary>
     private bool _listingFaults;
+    private bool _recentListingFaults;
 
     /// <summary>What every owner write of a message throws while set.</summary>
     private Exception? _ownerWriteFault;
@@ -205,7 +206,7 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
         Int(first, "unownedKept").Should().Be(rowChanged ? 0 : 1);
         Int(first, "unownedFaulted").Should().Be(rowChanged ? 0 : 1);
         if (!rowChanged)
-            first.ErrorMessage.Should().Contain("could not be moved");
+            first.ErrorMessage.Should().Contain(", 1 not moved to the Direct team for a fault (a Message owned by an application user could not be moved)");
         Owner(Communication, message).Should().BeNull();
 
         _ownerWriteFault = null;
@@ -247,9 +248,24 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
         var run = await RunAsync(NewJob());
 
         run.Success.Should().BeFalse();
-        run.ErrorMessage.Should().Contain("could not be listed");
+        run.ErrorMessage.Should().Contain("(the Messages owned by an application user could not be listed)")
+            .And.NotContain("not moved to the Direct team", "no move faulted");
         foreach (var (table, id) in rows)
             ReadersOf(table, id).Should().BeEquivalentTo([Sender], "the rest of the pass still ran");
+    }
+
+    [Fact]
+    public async Task WhenBothListingsFault_TheRunNamesTheDirectTeamsOwn()
+    {
+        Message(readers: [Sender]);
+        _listingFaults = true;
+        _recentListingFaults = true;
+
+        var run = await RunAsync(NewJob());
+
+        run.Success.Should().BeFalse();
+        run.ErrorMessage.Should().Contain("(the recently changed Direct messages could not be listed)")
+            .And.NotContain("owned by an application user");
     }
 
     [Fact]
@@ -304,6 +320,8 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
         Int(run, "swept").Should().Be(Job.DirectSweepReserve);
         Int(run, "carried").Should().Be(
             Job.MaxDirectMessagesPerRun * 2 - (Job.MaxDirectMessagesPerRun - Job.DirectSweepReserve - Job.MaxUnownedMessagesPerRun));
+        _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(
+            $"past this run's budget of {Job.MaxDirectMessagesPerRun - Job.DirectSweepReserve - Job.MaxUnownedMessagesPerRun};", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -382,6 +400,8 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
     {
         if (query.LinkEntities.Count == 0)
         {
+            if (_recentListingFaults && query.EntityName == Communication && query.Criteria.Conditions.Any(c => c.AttributeName == "modifiedon"))
+                throw new InvalidOperationException("Test: this listing faults.");
             var answer = _world.Answer(query);
             foreach (var thread in answer.Entities.Where(_ => query.EntityName == Thread && _threadsReadAsRecordThreads))
                 thread["sprk_threadtype"] = new OptionSetValue(100000000);

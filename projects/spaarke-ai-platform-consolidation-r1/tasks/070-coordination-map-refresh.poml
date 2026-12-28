@@ -4,7 +4,7 @@
     <title>Coordination map and notice log refresh</title>
     <phase>Ongoing</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation only: one register file under coordination/; no code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -82,7 +82,9 @@
     <criterion testable="true">Negative: `git diff --name-only` for the PR lists only files under `coordination/`; the markdown link check reports no broken link in the file.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-29; design §10; coordination/README.md "Shared-change notices (owner, 2026-12-06)". The RC1 notice template lives on branch `work/spaarke-legal-ai-accelerator-r1` (`notes/shared-change-notice-rc1-2026-12-06.md`); cite it, do not copy it.</notes>
+  <notes>Spec FR-29; design §10; coordination/README.md "Shared-change notices (owner, 2026-12-06)". The RC1 notice template lives on branch `work/spaarke-legal-ai-accelerator-r1` (`notes/shared-change-notice-rc1-2026-12-06.md`); cite it, do not copy it.
+Completed 2026-12-27. Deviation: the rules engine row does not name it as owner of the Durable Task host. The owner made the host its own project on 2026-12-23 (spaarke-durable-workflow-host-r1, #4582), so the map says that. The register-only PR is not opened yet; the change is on the project branch.
+rework: none task 070</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -818,12 +818,12 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// Pure: <see cref="BulkWriteCodes.OwnerUnbound"/> unless <paramref name="captured"/> is a team or user with an id; then null,
+    /// Pure: <see cref="BulkWriteCodes.OwnerUnbound"/> unless <paramref name="captured"/> is a team with an id; then null,
     /// with a NEW reference to that owner in <paramref name="owner"/> (never a shared object).
     /// </summary>
     private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)
     {
-        if (captured is { Table: "team" or "systemuser" } bound && bound.Id != Guid.Empty)
+        if (captured is { Table: "team" } bound && bound.Id != Guid.Empty)
         {
             owner = new EntityReference(bound.Table, bound.Id);
             return null;

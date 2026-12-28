@@ -76,11 +76,12 @@ internal static class Answers
 /// <summary>The model answers of one live run, one line per item. An answer is reused only for exactly the request it was given for.</summary>
 internal sealed class Recording : IDisposable
 {
-    private sealed record Line(string Id, string Request, string Model, string Json, int[] Bytes, double[] LogProbs);
+    private sealed record Line(string Id, string Request, string Model, string Json, int[] Bytes, double[] LogProbs, string? AnsweredBy = null);
 
     private readonly Dictionary<string, Line> _lines = new(StringComparer.Ordinal);
     private readonly StreamWriter? _writer;
     private readonly Lock _gate = new();
+    private readonly HashSet<string> _answeredBy = new(StringComparer.Ordinal);
     private int _stale;
     private int _missing;
 
@@ -105,6 +106,9 @@ internal sealed class Recording : IDisposable
 
     /// <summary>The model that gave the recorded answers, or null when there are none.</summary>
     public string? Model => _lines.Values.Select(l => l.Model).Distinct().SingleOrDefault();
+
+    /// <summary>The models that gave the answers used in this run, as the service named them; "" for an answer recorded without one.</summary>
+    public IReadOnlyList<string> AnsweredBy => [.. _answeredBy.Order(StringComparer.Ordinal)];
 
     public static Recording Open(string path, bool append) =>
         append || File.Exists(path) ? new Recording(path, append) : throw new FileNotFoundException("no recording", path);
@@ -132,7 +136,8 @@ internal sealed class Recording : IDisposable
                 position += length;
             }
 
-            return new StructuredCompletion(line.Json, tokens);
+            Note(line.AnsweredBy);
+            return new StructuredCompletion(line.Json, tokens, line.AnsweredBy);
         }
 
         StructuredCompletion answer;
@@ -146,13 +151,23 @@ internal sealed class Recording : IDisposable
             throw;
         }
 
-        var recorded = new Line(id, hash, model, answer.Json, answer.Tokens.Select(t => t.Utf8.Length).ToArray(), answer.Tokens.Select(t => t.LogProbability).ToArray());
+        var recorded = new Line(id, hash, model, answer.Json, answer.Tokens.Select(t => t.Utf8.Length).ToArray(), answer.Tokens.Select(t => t.LogProbability).ToArray(), answer.Model);
         lock (_gate)
         {
             _writer!.WriteLine(JsonSerializer.Serialize(recorded));
         }
 
+        Note(answer.Model);
+
         return answer;
+    }
+
+    private void Note(string? answeredBy)
+    {
+        lock (_gate)
+        {
+            _answeredBy.Add(answeredBy ?? "");
+        }
     }
 
     public void Dispose() => _writer?.Dispose();

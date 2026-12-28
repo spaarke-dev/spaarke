@@ -438,7 +438,7 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
         _fixture.DataverseMock
             .Setup(d => d.RetrieveAsync(
                 "sprk_document", sourceDocumentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Callback<string, Guid, string[], CancellationToken>((_, _, cols, _) => retrievedColumns = cols)
+            .Callback<string, Guid, string[], CancellationToken>((_, _, cols, _) => retrievedColumns ??= cols) // the links are read first
             .ReturnsAsync(sourceEntity);
         _fixture.DataverseMock
             .Setup(d => d.RetrieveByAlternateKeyAsync(
@@ -496,9 +496,10 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
             "the email link was the 17th column the 2026-09-05 hoist missed");
     }
 
-    // Task 041 B-MED-3: link-inheritance is BEST-EFFORT — a failed source read must not fail the save.
+    // Task 041 B-MED-3, changed by unified-access-control-r2: when the source document cannot be read, the file is stored and no
+    // record is created; the next save asks again.
     [Fact]
-    public async Task CreateOnSave_WhenSourceRecordReadFails_StillCreatesTheDocumentUnassociated()
+    public async Task CreateOnSave_WhenSourceRecordReadFails_StoresTheFile_AndRecordsNothing()
     {
         const string containerId = "b!container-bu-pdf-2";
         var newDocumentId = Guid.NewGuid();
@@ -550,10 +551,13 @@ public sealed class ComposeCreateOnSaveEndpointContractTests
                 sourceDocumentRecordId = sourceDocumentId,
             });
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK,
-            "link inheritance is best-effort — a failed source read never fails the save");
-        createdEntity.Should().NotBeNull();
-        createdEntity!.Contains("sprk_matter").Should().BeFalse("no links could be inherited");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "the file itself is stored");
+        createdEntity.Should().BeNull("where the document belongs is not known");
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("partially-recorded");
+        using var saved = System.Text.Json.JsonDocument.Parse(body);
+        (saved.RootElement.TryGetProperty("documentRecordId", out var recordId) ? recordId.ValueKind : System.Text.Json.JsonValueKind.Null)
+            .Should().Be(System.Text.Json.JsonValueKind.Null, "no row was recorded");
     }
 
     // ── REWRITTEN for issue #858 (was: CreateOnSave_WhenContainerIdMissing_Returns400) ────────────

@@ -264,4 +264,65 @@ public partial class CommunicationServiceMessageSendCharacterizationTests
         (await RunJobAsync(service, late)).Status.Should().Be(JobStatus.Completed);
         _events.Should().BeEmpty();
     }
+
+    // ── #4678: a post from the external site or the Front Door ─────────────────────────────────────────────────────────
+
+    private Task<ThreadPostResult> PostUnderMatterAsync(CommunicationService service)
+    {
+        _messageRow = MessageRow(regardingMatter: Matter);
+        return service.PostToRecordThreadAsync(
+            "sprk_matter", Matter, "hello",
+            new CallerPrincipal
+            {
+                Plane = CallerPrincipalPlane.Workforce,
+                ContactId = Guid.NewGuid(),
+                SystemUserId = Sender,
+                Email = SenderAddress,
+                ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            },
+            CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task AThreadPost_AnswersBeforeItsAnnouncement_WhichTheJobRunsOnceAndAlone()
+    {
+        var service = DeferringService();
+
+        var posted = await PostUnderMatterAsync(service);
+
+        posted.CommunicationId.Should().Be(MessageId);
+        _arrivedReads.Should().BeEmpty("the author does not wait while everyone in the conversation is notified");
+        var job = _jobs.Should().ContainSingle().Which;
+
+        TheRowIsAsCreated();
+        _events.Clear();
+        (await RunJobAsync(service, job)).Status.Should().Be(JobStatus.Completed);
+        _events.Should().Equal("arrived");
+        _arrivedReads.Should().Equal(MessageId);
+
+        (await RunJobAsync(service, job)).Status.Should().Be(JobStatus.Completed);
+        _arrivedReads.Should().ContainSingle("a redelivered job does not announce it again");
+    }
+
+    [Theory]
+    [InlineData("throws")]
+    [InlineData("hangs")]
+    public async Task AThreadPost_WhoseJobCannotBeQueued_IsAnnouncedInTheRequest_AndALateJobDoesNothing(string queue)
+    {
+        var service = DeferringService(queue == "throws"
+            ? _ => throw new InvalidOperationException("Service Bus is down")
+            : ct => Task.Delay(Timeout.Infinite, ct));
+
+        (await PostUnderMatterAsync(service)).CommunicationId.Should().Be(MessageId);
+
+        _arrivedReads.Should().Equal(MessageId);
+        _events.Should().NotContain("enrich");
+
+        TheRowIsAsCreated();
+        var late = CommunicationPostSendJobHandler.CreateJob(
+            new CommunicationPostSendPayload(MessageId, null, Archive: false, Enrich: false, CreateThreadPrivate: false,
+                Message: new CommunicationPostSendMessage(Announce: true)), "late");
+        (await RunJobAsync(service, late)).Status.Should().Be(JobStatus.Completed);
+        _arrivedReads.Should().ContainSingle();
+    }
 }
