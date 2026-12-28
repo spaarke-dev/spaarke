@@ -233,10 +233,11 @@ public partial class RunRecorder
     /// <summary>
     /// The entries whose Action <see cref="CandidateRegisterCheck"/> compares next, each group the ones written longest ago first and at most
     /// <paramref name="most"/>: those that hold a difference, and the finished ones not written since <paramref name="before"/>. The entry of a refused row is
-    /// written in every run (<see cref="CandidatesToCheckAsync"/>), so a finished one of those is due by when its Action was last compared.
+    /// written in every run (<see cref="CandidatesToCheckAsync"/>), so a finished one of those is due by when its Action was last compared, and
+    /// at most <paramref name="mostRefused"/> of them are in the second group.
     /// </summary>
     internal virtual async Task<(IReadOnlyList<CandidateEntry> Changed, IReadOnlyList<CandidateEntry> Due)> ActionsToCheckAsync(
-        int most, DateTime before, CancellationToken ct)
+        int most, int mostRefused, DateTime before, CancellationToken ct)
     {
         var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
 
@@ -251,7 +252,9 @@ public partial class RunRecorder
         var holding = read.Where(e => e.Candidate.ActionMismatch is not null).ToList();
         var refused = read.Where(e => e.Candidate.ActionMismatch is null && !e.IsOpen && e.ActionComparedBefore(before)).ToList();
         var ids = holding.Concat(refused).Select(e => e.Candidate.CandidateId).ToHashSet();
-        return (holding, [.. refused, .. (await FirstAsync(due).ConfigureAwait(false)).Where(e => !ids.Contains(e.Candidate.CandidateId))]);
+
+        // They come first, so they are limited: however many there are, the others have their turn.
+        return (holding, [.. refused.Take(mostRefused), .. (await FirstAsync(due).ConfigureAwait(false)).Where(e => !ids.Contains(e.Candidate.CandidateId))]);
 
         async Task<List<CandidateEntry>> FirstAsync(QueryExpression query)
         {

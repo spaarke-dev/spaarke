@@ -70,6 +70,30 @@ internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnl
 /// <param name="Facts">The facts corrections have set (the whole list), or null when none named facts.</param>
 internal sealed record CandidateCorrection(Guid CorrectedBy, DateTimeOffset At, string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts);
 
+/// <summary>Whose confirmation it was that ended without an Action, and when it was made: kept while the candidate waits again, for the notice to that person.</summary>
+/// <param name="By">The system user who confirmed or corrected it.</param>
+/// <param name="At">When.</param>
+internal sealed record StoppedConfirmation(Guid By, DateTimeOffset At);
+
+/// <summary>Why the finishing of a confirmation was stopped, where the gate itself has to know the reason. The others are the resumer's.</summary>
+internal static class CandidateStop
+{
+    internal const string RightGone = "right_gone";
+    internal const string RightClosed = "right_closed";
+
+    /// <summary>A person deleted the Action of the confirmation. The candidate waits again.</summary>
+    internal const string ActionDeleted = "action_deleted";
+
+    /// <summary>
+    /// The create of the Action had begun and there is no Action: it is not known whether it was recorded or was deleted. The confirmation stands for a day, in
+    /// which a late row still finishes it; then the candidate waits again.
+    /// </summary>
+    internal const string ActionNotFound = "action_not_found";
+
+    /// <summary>Whether a person who decides after a stop for <paramref name="reason"/> asks for the Action to be recorded again, as the next entry.</summary>
+    internal static bool AsksForNextEntry(string? reason) => reason is ActionDeleted or ActionNotFound;
+}
+
 /// <summary>
 /// THE candidate Action (spaarke-rules-engine-r1 task 500; FR-28, FR-29; design 9, 9.0, 9.0a): the one contract every channel produces and
 /// every disposition works on. Stored as one <c>sprk_event</c> row of catalog type <see cref="TypeCode"/> (the 300 intake columns
@@ -95,6 +119,9 @@ internal sealed record DocketCandidate
 
     /// <summary>The room the payload always keeps for <see cref="StopReason"/>.</summary>
     internal const int StopReasonMaxLength = 40;
+
+    /// <summary>The most Actions one candidate can have had, one after the other (<see cref="ActionEntry"/>).</summary>
+    internal const int MaxActionEntries = 20;
 
     private static readonly Regex CodePattern = new("^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
@@ -159,9 +186,26 @@ internal sealed record DocketCandidate
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int FinishTries { get; init; }
 
-    /// <summary>Why finishing its confirmation is not tried again without a person (a code of the resumer, task 500b); null while it is, and after a person confirms.</summary>
+    /// <summary>
+    /// Why finishing its confirmation is not tried again without a person (<see cref="CandidateStop"/> or a code of the resumer, task 500b); null while it is, and after
+    /// a person decides. A candidate that waits again because its Action is not there keeps the reason until then.
+    /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? StopReason { get; init; }
+
+    /// <summary>
+    /// Which of its Actions a confirmation records: 1, and one more each time a person decides again after a stop that says the one before is not there
+    /// (<see cref="CandidateStop.AsksForNextEntry"/>). Nothing but that decision raises it.
+    /// </summary>
+    public int ActionEntry { get; init; } = 1;
+
+    /// <summary>When the create of the Action of <see cref="ActionEntry"/> began, stored before it; null when none did, or Dataverse refused it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ActionBegun { get; init; }
+
+    /// <summary>Set with <see cref="StopReason"/> on a candidate that waits again: the confirmation that was stopped.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StoppedConfirmation? StoppedConfirmation { get; init; }
 
     /// <summary>The candidate as the channels produced it, before a person's correction (without its plan; it never has an original of its own).</summary>
     public DocketCandidate? Original { get; init; }
@@ -199,6 +243,10 @@ internal sealed record DocketCandidate
     /// <summary>Whether a person confirmed or corrected it and its Action is not kept on it yet: "finishing".</summary>
     [JsonIgnore]
     public bool IsFinishing => IsTerminal && !IsFinished;
+
+    /// <summary>Whether a confirmation of it was stopped and nobody has decided since. It is finishing, or it waits again.</summary>
+    [JsonIgnore]
+    public bool IsStopped => !IsFinished && StopReason is not null;
 
     /// <summary>Whether <paramref name="code"/> is a well-formed Action type code.</summary>
     internal static bool IsWellFormedCode(string? code) =>
