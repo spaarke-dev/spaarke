@@ -15,7 +15,7 @@ CODES = [f"T{i}" for i in range(10)]
 
 
 def meta(backend="replay"):
-    return {"backend": backend, "actionVersion": "v", "model": "m", "answeredBy": ["m-2025-04-14"], "answeredFor": ["v"], "modelTier": "Fast", "candidates": CODES}
+    return {"backend": backend, "actionVersion": "v", "model": "m", "answeredBy": ["m-2025-04-14"], "answeredFor": ["v"], "lineEndings": ["linux"], "modelTier": "Fast", "candidates": CODES}
 
 
 def row(expected, predicted=None, score=0.9995, band="Yellow", notice=True):
@@ -61,6 +61,12 @@ class GateTests(unittest.TestCase):
         for version in (None, ""):  # One with reference knowledge has none.
             result = gate.thresholds({**meta(), "actionVersion": version, "answeredFor": [version]}, full())
             self.assertEqual((result["status"], result["highThresholds"]), ("notCalibrated", {}), version)
+
+    def test_answers_for_a_request_with_other_line_endings_never_calibrate(self):
+        for endings in (None, [], [""], ["windows"], ["linux", "windows"]):
+            result = gate.thresholds({**meta(), "lineEndings": endings}, full())
+            self.assertEqual((result["status"], result["highThresholds"]), ("notCalibrated", {}), endings)
+            self.assertTrue(all(r["reasons"] == ["otherLineEndings"] for r in result["redOnly"]), endings)
 
     def test_the_report_names_what_the_run_does_not_say(self):
         printed = io.StringIO()

@@ -109,7 +109,8 @@
                 "pooledGateNotMet",
                 "notMeasured",
                 "modelNotKnown",
-                "actionVersionNotKnown"
+                "actionVersionNotKnown",
+                "otherLineEndings"
               ]
             }
           }
