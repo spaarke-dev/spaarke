@@ -3649,3 +3649,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 #4636: consolidation-r1's rows and three proposals agreed with points (by message); code may start. Every route for a playbook run asks for its starter: own small PR.
 - 2026-12-28 PR 4797 (mcp-r3, wording when a project-matter link fails): AGREE at bff899ed7f102e2dfcf812655d320196068422b3 for the filing/access texts only.
 - 2026-12-28 PR 4688 (System alerts list, step 1 code): AGREE for access at aca86a425d5c695c5f3f5bae1de2389ff5beed83, on a passing full CI run. The setting, the group and giving the role each need the owner's go per environment; each new producer that counts business records gets one read.
+- 2026-12-28 IP branch: joined head 22dac88e17ed02b1aa01ddf0bf485dd9638faad0 pushed; complete run reported with 0 failed (server 89,130, ArchTests 5,080), so the AGREE is final.
+- 2026-12-28 data-onboarding task 035 part 2: early read of d322acd50b, no objection to the resolver mark; the AGREE follows at the full SHA after both reviews and the complete run.
