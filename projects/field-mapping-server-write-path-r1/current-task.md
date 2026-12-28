@@ -1,6 +1,6 @@
 # Current Task — field-mapping-server-write-path-r1
 
-> **Last updated**: 2026-12-26 (context-handoff). Desktop session `field-mapping-r1`. The owner uses Remote Control: end each turn with the question and its choices in plain text; no AskUserQuestion.
+> **Last updated**: 2026-12-28 (context-handoff). Desktop session `field-mapping-r1`. The owner uses Remote Control: end each turn with the question and its choices in plain text; no AskUserQuestion.
 > State only here; decisions in `notes/decisions.md`, standing rules in the project `CLAUDE.md` (merge rule in §3). Older state: git history of this file.
 
 ## Quick Recovery
@@ -10,7 +10,7 @@
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
 | **Status** | Every task done (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). Nothing in progress. |
 | **Last finished** | #4717 (PR #4721, 859f725d4d, BFF, 2026-12-26; the Release coordinator has it), #2625 (PR #4715, bfa5427373, BFF, 2026-12-26; the Release coordinator has it), #2485 (PR #4703, eb83671777, BFF; the Release coordinator has it), #2652 (PR #4698, 5e51fd3d6f, BFF; the Release coordinator has it), #4638 (PR #4697, e71cf61d31, 17 PCF lock files, no deploy), #4683 (PR #4694, 8729c3c13c; control plane, next deploy on the owner's go), #4682 (PR #4693, cbb43e0449), #4673 (PR #4692, 5825fb10d4), #4671 (PR #4689, 46dc6b0a68), #4657 (PR #4674, d7d73a5300) and #4672 (PR #4684, a28b41fc4c), all merged 2026-12-25; the Release coordinator has all six, #4693 also with web resource `sprk_fieldmapping_push.js`. |
-| **Next action** | No open code work. Waiting: the Release coordinator says when the next BFF build is live on dev (#4703, #4715, #4721; on hold behind the IP module's steps). Open issues, none startable (checked 2026-12-26): #2444 (uac-r2 adds the helper first), #3879 (word-add-in-r1), #2540 (no failing path; decision only when a client create appears), #2701 (check per environment before the Direct settings), #2633 (accepted gap), #2479 (known limit). #4343 (DI-068) stays closed: owner decision of 2026-12-25. |
+| **Next action** | No open code work. BFF build 107 (c439983a87, has #4703, #4715, #4721, #4787) is live on dev since 2026-12-28 12:51Z (Release coordinator). Open check for #4715/#4721: one real inbound email with an attachment, which the Release coordinator has asked the owner for. Review owed: the IP module's PR (both base dates mapping-protected). Open issues, none startable (checked 2026-12-26): #2444 (uac-r2 adds the helper first), #3879 (word-add-in-r1), #2540 (no failing path; decision only when a client create appears), #2701 (check per environment before the Direct settings), #2633 (accepted gap), #2479 (known limit). #4343 (DI-068) stays closed: owner decision of 2026-12-25. |
 
 ## Unread marks on dev: checked
 
@@ -19,7 +19,7 @@
 
 ## Dev
 
-- BFF build 102 live on dev since 2026-12-26 02:55Z at e25dd1a715 (Release coordinator): has #4674, #4684, #4689, #4692, #4693, #4698; web resource `sprk_fieldmapping_push` published 03:35Z. Not checked by us. #4703 goes with the next build (probably with the IP module, no date).
+- BFF build 102 live on dev since 2026-12-26 02:55Z at e25dd1a715 (Release coordinator): has #4674, #4684, #4689, #4692, #4693, #4698; web resource `sprk_fieldmapping_push` published 03:35Z. Not checked by us. Replaced by build 107 on 2026-12-28.
 - Only the Release coordinator deploys (`docs/procedures/release-coordination.md`).
 - Later: the server side of the unread problem (bound the retry wait, stop when the caller has gone), after the owner's NDA test and once the cause is confirmed.
 
