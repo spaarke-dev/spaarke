@@ -102,7 +102,7 @@ public class LastingRefusalTests
             [To("sprk_regardingmatter", Matter)], To("sprk_regardingmatter", Matter, OtherId));
         Stored("somebody changed it", Event, UnchangedSinceLoadCheck.ChangedCode, [("sprk_name", "n")], To("modifiedby", "systemuser", OtherId));
         New("its text says to load the row again", Event, ParentByIdCheck.NotByIdCode, To("sprk_regardingmatter", Project));
-        New("nothing says who owns it", Event, OwnerCheck.NoSourceCode, ("sprk_name", "n"));
+        New("nothing says who owns it", Event, OwnerCheck.RefusedCode, ("sprk_name", "n"));
         New("a rule that failed", Event, RecordInvariantRegistry.FaultCode, ("sprk_name", Faulty));
         return data;
     }
@@ -112,7 +112,7 @@ public class LastingRefusalTests
     public async Task ARefusalSomethingElseHasAPartIn_IsNotLasting(
         string because, string table, string code, (string, object?)[] row, (string, object?)[]? stored)
     {
-        var decision = await Decide(table, row, stored, code == OwnerCheck.NoSourceCode ? null : OwnerFixture.Creator);
+        var decision = await Decide(table, row, stored, code == OwnerCheck.RefusedCode ? null : OwnerFixture.Creator);
 
         (decision.Code, decision.IsLasting).Should().Be((code, false), $"{because}: {decision.Reason}");
     }
