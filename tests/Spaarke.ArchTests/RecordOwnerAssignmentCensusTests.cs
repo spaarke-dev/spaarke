@@ -607,6 +607,12 @@ public partial class RecordOwnerAssignmentCensusTests
             + "(RuleSetService.ContentOwnerContext, EB-D-168a: the restricted-content owner team); a refusal of either writes nothing. "
             + "A Procedure rule set names no core record, so it is not a secure child (model 5.2) and falls under the RuleSetService "
             + "waiver's conditions (WaivedRuleFamilyWritersNameNoRecordScope scans this file too)."),
+        // ── ebilling-r1 #4482: sprk_ratecard is registered (its publish stamp), so the typed writer that always created it is named here ──
+        new UnscannedWriter("RateCardImportService.cs",
+            "creates of a Draft sprk_ratecard with its rates (the import), and the copy planned for a Procedure's next version (PlanCopyForwardAsync)",
+            "ImportAsync asks IRecordOwnershipResolver with no parents (CardOwnerContext: a card is reusable, not a core record's child) and "
+            + "refuses before anything is written when no owner resolves; the copy takes the owner its caller resolved the same way. The card "
+            + "names no core record, so it is not a secure child."),
         // ── spaarke-ontology-platform-r1 task 042b (D-169): the gate Decision Record follows its communication's filing ──────
         new UnscannedWriter("GateDecisionRecordSharing.cs", "AssignRequest re-own of a filed communication's gate Decision Record",
             "Called once per communication re-file from SecureChildReconciler.AfterRefileAsync (after UAC's own steps; 042b round 2). "

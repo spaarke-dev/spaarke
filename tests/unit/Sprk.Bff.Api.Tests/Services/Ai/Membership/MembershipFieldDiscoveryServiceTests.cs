@@ -588,6 +588,30 @@ public class MembershipFieldDiscoveryServiceTests
         result.ExcludedFields.Should().Contain(e => e.Field == "owninguser" && e.Reason == "global-exclusion");
     }
 
+    [Theory]
+    [InlineData("sprk_procedureversion", false)]
+    [InlineData("sprk_procedureversion", true)]
+    [InlineData("sprk_procedure", false)]
+    [InlineData("sprk_procedure", true)]
+    [InlineData("sprk_ratecard", false)]
+    [InlineData("sprk_ratecard", true)]
+    public async Task DiscoverAsync_WhoPublishedReDatedOrRetired_IsNeverMembership(string table, bool forceIncluded)
+    {
+        // GitHub #4482 / ADR-034 MUST: recording who changed a Procedure or a rate card never makes that person a member of it.
+        string[] stamps = ["sprk_publishedby", "sprk_dateschangedby", "sprk_retiredby"];
+        var options = new MembershipOptions();
+        if (forceIncluded)
+            options.EntityOverrides[table] = new EntityOverride { IncludedFields = [.. stamps] };
+        new MembershipOptionsDefaults().PostConfigure(name: null, options: options);
+
+        var sut = new TestableMembershipFieldDiscoveryService(
+            options, [.. stamps.Select(s => Lookup(s, "systemuser")), Lookup("sprk_reviewer", "systemuser")]);
+        var result = await sut.DiscoverAsync(table, CancellationToken.None);
+
+        result.DiscoveredFields.Select(d => d.Field).Should().Equal("sprk_reviewer");
+        result.ExcludedFields.Where(e => e.Reason == "global-exclusion").Select(e => e.Field).Should().BeEquivalentTo(stamps);
+    }
+
     // ────────────────────────────────────────────────────────────────────
     // R7 W12 T130 follow-up (2026-06-30) — polymorphic Owner + Customer
     // fallback synthesis. Pins the ProjectLookupAttributeRows contract that

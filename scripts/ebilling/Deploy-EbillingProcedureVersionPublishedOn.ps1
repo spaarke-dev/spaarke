@@ -14,7 +14,7 @@
 
     THE COLUMN. sprk_procedureversion.sprk_publishedon, Date and Time, user local (an instant: stored UTC and shown in each viewer's zone; a
     time-zone-independent column would store a wall-clock literal, which is wrong for a moment in time), optional, no default, NOT
-    field-secured by this script. Empty on a Draft. Written only by the BFF; the generic writers are refused it
+    field-secured by this script (Set-EbillingProcedurePeopleFieldSecurity.ps1 may have locked it, #4482; -Backfill then needs a system administrator). Empty on a Draft. Written only by the BFF; the generic writers are refused it
     (RecordTableRule.WriterOnlyColumns on sprk_procedureversion).
 
     MODES (exactly one; a plain run is the writing one).
