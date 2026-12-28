@@ -142,7 +142,8 @@ public static class IpErrorCodes
     /// no owner team here, or more than one. Nothing was written. 503.</summary>
     public const string ChangeNotAvailable = IpRefusalCodes.ChangeNotAvailable;
 
-    /// <summary>The filing date of a PCT application or a European patent can't be changed in this environment now. Nothing was written. 503.</summary>
+    /// <summary>A stored filing date of a PCT application or a European patent can't be replaced or cleared in this environment now; a first date can be set.
+    /// Nothing was written. 503.</summary>
     public const string PctFilingDateNotAvailable = IpRefusalCodes.PctFilingDateNotAvailable;
 
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>

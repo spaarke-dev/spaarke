@@ -25,7 +25,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 public sealed partial class IpBaseDateChangeTests
 {
     private const string PctNotAvailableText = "The filing date of a PCT application or a European patent can't be changed right now, so nothing was changed. Ask your administrator.";
-    private const string OthersFollowText = "Rights that you can't open may also follow this date, and dates that depend on it are calculated again later.";
+    private const string OthersFollowText = "Other rights, also ones you can't open, may follow this date later, and dates that depend on it are calculated again.";
     private const string TasksKeepText = "Open Tasks keep their old dates until then.";
     private const string Corrected = """{"sprk_filingdate":"2026-04-01"}""";
 

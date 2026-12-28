@@ -36,9 +36,13 @@ internal sealed record IpDateToCopy(Guid SourceRightId, string SourceCode, DateO
 /// the rights below it: the phase rights of a PCT application, the validations and the unitary patent of a European patent.
 /// </summary>
 /// <remarks>
-/// <para><b>The setting</b> (<see cref="EnabledKey"/>, off by default, read for each request and each run). Off: a change of the filing date of any right
-/// that other rights can take theirs from (<see cref="IpInternationalFilingDate.GivesItsDate"/>: a PCT application, a European patent) is 503
+/// <para><b>The setting</b> (<see cref="EnabledKey"/>, off by default, read for each request and each run). Off: replacing or clearing the filing date of any
+/// right that other rights can take theirs from (<see cref="IpInternationalFilingDate.GivesItsDate"/>: a PCT application, a European patent) is 503
 /// <see cref="IpErrorCodes.PctFilingDateNotAvailable"/> with <see cref="NotAvailableDetail"/>, and the follow-up does nothing.</para>
+/// <para><b>A first date while it is off</b> (<see cref="IsFirstDate"/>). A right that holds no filing date gets one, by the base-date change and by the key-field
+/// change, on the version on which it held none. Nothing is read or copied below it, and the answer has nothing about other rights. Its change request says that
+/// no date was replaced and waits, for as long as it takes, for the first run after the setting and the job are on. The follow-up then gives the date the right
+/// holds at that time to the rights below it that hold none.</para>
 /// <para><b>One right</b> (<see cref="CopyAsync"/>, the request and <see cref="IpFactsChangedJob"/> alike). The right is read again; it gets the date only
 /// when it is still below the corrected one, still on a route that takes its date from there and holds the replaced date or none. The write is the
 /// application's, conditional on the version read, with the person who corrected the date (<see cref="IpKeyChangePerson"/>). The date is sent within the
@@ -117,14 +121,18 @@ internal static class IpPctFilingDateCorrection
     internal static readonly IReadOnlyList<IpKeyFieldChange.KeyChangeNotice> Notices =
     [
         new("ip_filing_date.others_follow",
-            "Rights that you can't open may also follow this date, and dates that depend on it are calculated again later."),
+            "Other rights, also ones you can't open, may follow this date later, and dates that depend on it are calculated again."),
         new("ip_filing_date.tasks_keep_dates", "Open Tasks keep their old dates until then."),
     ];
 
     /// <summary>Whether the setting is on: only for <c>true</c> (any case). Absent, empty or anything else is off.</summary>
     internal static bool IsOn(IConfiguration configuration) => bool.TryParse(configuration[EnabledKey], out var on) && on;
 
-    /// <summary>The refusal while the setting is off. Nothing was written.</summary>
+    /// <summary>Whether a change from <paramref name="stored"/> to <paramref name="next"/> gives a right its first filing date: the one change that is saved while the
+    /// setting is off. <paramref name="stored"/> is the date on the version the write is conditional on.</summary>
+    internal static bool IsFirstDate(DateOnly? stored, DateOnly? next) => stored is null && next is not null;
+
+    /// <summary>The refusal while the setting is off: a stored date would be replaced or cleared. Nothing was written.</summary>
     internal static IResult NotAvailable(string logTag, Guid id, ILogger logger, string traceId)
     {
         logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", logTag, id, IpErrorCodes.PctFilingDateNotAvailable, traceId);
