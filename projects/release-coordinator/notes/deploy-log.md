@@ -2,7 +2,7 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-28 — Dev BFF build 108 `7d5e4db55aa7352cfb450258750aa1e026e70858`: LIVE, watch running
+## 2026-12-28 — Dev BFF build 108 `7d5e4db55aa7352cfb450258750aa1e026e70858`: LIVE, watch PASSED, FINAL
 
 - **Content since 107:** #4805 (intake Accept, not reachable while `JobBSuggest` is unset), #4809 (onboarding fallback team), #4813 (Compose copies keep the access level), #4688 (system alerts, off), #4815 (chat playbook Actions write a run record), #4816, #4819 (AI marks, Copilot form). No setting, package or schema step.
 - **Checks:** full tests on this commit, run 52336053650, every shard passed; Router green; both schema verifies pass; 245 settings, same names as 107, must-be-off names absent; IP's stop condition not triggered; no import batch on dev.
@@ -10,7 +10,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Deploy:** `-SkipBuild` from `C:\wtbffe-7d5e4db55a`, 19:48:50Z to 19:50:31Z. Read-back 19:50:37Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401; 245 settings.
 - **Passed:** mcp-r3's Copilot create form (marks stay after Back then Next, no record created); intake's first read-only look. ai-consolidation's chat run (19:56:48Z): one playbook Action, exactly one run row, it names the signed-in person, no document text in it; not tested: a failing or cancelled Action, a coded Action, a chat opened on a record. uac-r2's access reconcile job: full pass 19:59:29Z, 1,615 rows, 0 changed, 0 failed.
 - **Rollback:** 107, snapshot `C:\wtbffe-7d5e4db55a\deploy\rollback\wwwroot-20261228T171327Z`; only for a real fault, `CommunicationPostSend` empty first. Not once data-onboarding's three batch columns are on dev, and not while `JobBSuggest` is on.
-- **Open:** the watch to 20:21Z; intake (approval and return of RQST-0031, the run list as administrator); after the first night: scheduled jobs still record their runs (ontology).
+- **Watch 19:50Z to 20:21Z: PASS.** 141 requests, no 5xx, no 403, no job failure; census errors and renewals reads as on 107; one handled time-out of the prompt safety scan (500 ms limit; also seen on 2026-12-23). Two HTTP 400 from Dataverse on one access table read: not from 108 (14 to 32 a day since at least 2026-12-15), handed to uac-r2.
+- **Open:** intake (approval and return of RQST-0031, the run list as administrator); after the first night: scheduled jobs still record their runs (ontology).
 
 ## 2026-12-28 — Eight PCF controls at `3967cbe1cf` (dev was behind since #4723): LIVE, look at the forms still open
 
