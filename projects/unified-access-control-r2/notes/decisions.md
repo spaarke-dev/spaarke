@@ -3725,3 +3725,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4840 (intake Console card) landed 68ac6470a1b59fc03e9f61224fa30b2eb769ac1c from the agreed head dd6acb25ce. PR 4844: checks not clean at 61c1113f8b (two source-scan tests); a new head comes to uac-r2.
 - 2026-12-28 PR 4845 landed c77a442bb3 (issue #4774 conditions 7 and 8 closed). Condition 9 and the paid runs wait: the interpret step isn't part of task 511.
 - 2026-12-28 word-add-in task 172 slice 2, PR 4847: AGREE at abedb4061b6f2ffff3d5bac693a17cf65bf870c4 on clean checks (own read of the server difference, nothing run). Communication:FiledEmailContainerSince stays unset; its switch-on conditions stand.
+- 2026-12-28 rules 500b, recalculation part: AGREE at 75a35d8d0ae2d9e3a8d220ee48ac7ee59d6f9374 for landing on work/spaarke-ip-module-r1 (own read, nothing run); Rules:DocketCandidates:Enabled stays off, one line more for its switch-on list.
