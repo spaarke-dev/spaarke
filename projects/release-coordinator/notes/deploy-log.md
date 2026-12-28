@@ -2,6 +2,18 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-28 — System alerts role on dev (admin-monitoring task 004, part B): LIVE
+
+- **Owner's go:** "Yes both", in admin monitoring's session (2026-12-27 21:09Z) and in uac-r2's (00:23Z), both read in the transcripts. Script `Set-SystemAlertRole.ps1` of `c0c97731af`.
+- **Result:** role "Spaarke System Alert Administrator" (5 rights), 4 rights on the alerts table for "Spaarke Ontology Service". Dry run as expected, apply 00:55Z, verify PASS 00:57Z, second apply 0 changes; all exit 0. Nobody was given the role.
+
+## 2026-12-28 — IP buttons: New and Save & New hidden for seven IP tables on dev: LIVE
+
+- **Owner's go:** "Yes all seven", here and in IP's session (00:25Z). File `IpRibbons_seven-tables_v2_2026-12-27.zip`, SHA-256 `f27cae0a...6024bcf2`; source merged in #4765.
+- **Before:** a fresh export equal to the approved state. **Import (scoped publish):** 00:37:12Z to 00:38:04Z, 100%, no failure or warning.
+- **Read-back:** 21 hides added, nothing removed, no table setting changed; the seven field locks and change tracking of nine tables still on. Not looked at in the app.
+- **Way back:** `C:\code_files\spaarke-restore-points\dev\ribbons-ip-20261228T002720Z\IpRibbons-before.zip`.
+
 ## 2026-12-27 — Trial run of SpaarkeMaster 1.6.0.0 on a temporary copy of ACME: PASSED (the real ACME is unchanged)
 
 - **Owner's go:** 17:15Z here (copy, import, follow-up steps, delete the copy) and 19:19Z in provisioning's session (its steps).
