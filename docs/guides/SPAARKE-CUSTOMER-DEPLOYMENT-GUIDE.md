@@ -948,6 +948,8 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   stamp's ontology writer managed identity (§7.2 H2a), never the stamp identity's. The BFF writes Signals and Decision
   Records only as this identity; when it is absent the writer credential fails closed and every such write is refused.
   H4b writes it on both slots; H13 trap T7 reads it back.
+- `RecordRepair__Pass__GoLive` — **off by default, set by hand only on the owner's go** ([§6.5.6](#656-repair-pass-start-recordrepair__pass__golive--off-until-the-owner-decides)).
+  The start of the repair pass, which completes records created outside Spaarke. Provisioning does not write it.
 
 #### 6.5.1 Customer identity (`Customer__Id`) — required per stamp
 
@@ -1467,6 +1469,42 @@ customer target environment the BFF provisions users into, built by `ContactIden
 there, so the contact is created with no owner by design (`ContactCreateOwner.NoneForForeignEnvironment`, used by the factory
 alone). The BFF's own environment is never treated that way: `RegistrationDataverseService.ContactBinderFor` returns the
 owner-aware binder for it, however its URL is spelled (`IsSameEnvironment`).
+
+#### 6.5.6 Repair pass start (`RecordRepair__Pass__GoLive`) — off until the owner decides
+
+The repair pass is a BFF job (`record-repair-pass`, `RecordRepairPassJob`) that runs every 5 minutes. It completes records
+created outside Spaarke (a native form, a quick create, an import): it fills empty mapped fields, sets the owner team and sets
+the link to the main record. Records Spaarke creates get all of this when they are created and do not need the pass.
+
+**It is off in every new environment.** Provisioning does not write the setting, and no run checks it. Turning it on in an
+environment needs the environment owner's go, because from then on the job writes to records by itself.
+
+| | |
+|---|---|
+| **Setting** | `RecordRepair__Pass__GoLive` (configuration key `RecordRepair:Pass:GoLive`), the same value on both slots |
+| **Value** | the moment the pass is switched on: a full ISO 8601 instant with 7 decimals and an offset, for example `2026-11-01T00:00:00.0000000+00:00` |
+| **Absent or empty** | the pass is off: it reads and writes nothing, and logs a Warning on every run (`[RECORD-REPAIR-PASS] RecordRepair:Pass:GoLive is not configured ...`). That warning is expected. Records created outside Spaarke then get no mapped values, owner team or main-record link from the pass |
+| **Any other form** | the pass stays off and each run fails with an Error in the log |
+| **Set** | the pass handles only records created at or after that moment. **Never set an earlier moment:** the pass would then change records that already exist, and Spaarke does no backfill |
+
+**Before turning it on**
+
+1. `ExternalAccess__CustomerBusinessUnitId` is set (§6.5.5). Without it the pass leaves contacts alone and every run ends `partial`.
+2. When an earlier BFF identity created records in this environment, its Dataverse `systemuser` id is in
+   `RecordRepair__Pass__ProductPrincipalIds` (comma-separated), so the pass does not touch records Spaarke made. The current
+   identities are found automatically.
+
+```powershell
+$goLive = [DateTimeOffset]::UtcNow.ToString("o")
+az webapp config appsettings set --resource-group <rg> --name <app-service-name> --settings "RecordRepair__Pass__GoLive=$goLive"
+az webapp config appsettings set --resource-group <rg> --name <app-service-name> --slot staging --settings "RecordRepair__Pass__GoLive=$goLive"
+```
+
+Changing an app setting restarts the BFF.
+
+**Check:** `GET /api/admin/jobs/record-repair-pass/status` shows the last run, and its log line starts with
+`[RECORD-REPAIR-PASS]`. **To turn it off,** remove the setting from both slots; records it already completed stay as they are.
+`RecordRepair__Pass__MaxRowsPerTable` (default 200) limits the records per table in one run; the rest follow in the next runs.
 
 ---
 
@@ -3778,6 +3816,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-24 | §6.0, §7.4 and §7.11: the Direct message setup (unit, owner team, two settings) is required on every environment and is still done after the run; §7.4 gives its order and commands. | `unified-access-control-r2` |
 | 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
 | 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |
+| 2026-12-27 | §6.5 and §6.5.6 (new): `RecordRepair__Pass__GoLive`, the start of the repair pass for records created outside Spaarke. Off by default; turning it on needs the owner's go. | `field-mapping-server-write-path-r1` |
 
 ---
 
