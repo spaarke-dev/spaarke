@@ -3630,3 +3630,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 spa-r4 D-25 (PR 4210): PASS at 6f3618bc63 (three grid-configuration ids on the external allow-list). The rows must exist in an environment before its portal deploy.
 - 2026-12-28 IP: base dates of a right become a field-security target before the first IP role holder and before the PCT date setting; shape to uac-r2 first. 064c-4 section 8 agreed with conditions (by message).
 - 2026-12-28 word-add-in 172 slice 1: container order agreed (narrowed = archive; else the record's container when the setting applies; else today's order); full SHA to uac-r2.
+- 2026-12-28 PR 2153 merged as bd39b306fec64838315c29ad8fe5ccb9fdeb896a after a second review (AGREE, no fix-now finding); small follow-ups in #4783. Both fixes go into dev build 106.
