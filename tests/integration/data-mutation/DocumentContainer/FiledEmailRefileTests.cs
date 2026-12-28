@@ -406,15 +406,19 @@ public class FiledEmailRefileTests
 
     [Theory(DisplayName = "Task 172 slice 2: another email's attachment record follows a file into the record's container only when that email is Standard")]
     [InlineData("standard", true)]
+    [InlineData("standard, older than the start date", true)]
+    [InlineData("standard, start date in the future", true)]
     [InlineData("narrowed", false)]
     [InlineData("setting off", true)]
     public async Task AnotherEmailsAttachmentRow_FollowsOnlyAStandardEmail(string other, bool follows)
     {
         // A document filed to the matter by hand, whose file moves in from another business unit's container.
-        var world = Environment(other == "setting off" ? null : Since);
+        var world = Environment(
+            other == "setting off" ? null : other.EndsWith("future", StringComparison.Ordinal) ? Later : Since,
+            isNew: !other.Contains("older", StringComparison.Ordinal));
         world.Rows[("sprk_document", T.DocumentId)] = R.Doc(T.DocumentId, T.PlainMatter, T.CustomerBContainer);
         var row = AttachmentRow(world, Email, T.CustomerBContainer);
-        if (other != "standard")
+        if (!other.StartsWith("standard", StringComparison.Ordinal))
         {
             Level(world.Rows[("sprk_communication", Email)], Restricted);
         }

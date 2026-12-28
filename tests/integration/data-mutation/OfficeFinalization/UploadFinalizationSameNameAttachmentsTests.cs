@@ -298,6 +298,8 @@ public class UploadFinalizationSameNameAttachmentsTests
                 })
                 .Returns(Task.CompletedTask);
             Documents = documents;
+            Jobs = jobs;
+            Submissions = jobSubmission;
 
             Worker = new UploadFinalizationWorker(
                 logger,
@@ -321,6 +323,11 @@ public class UploadFinalizationSameNameAttachmentsTests
 
         /// <summary>The Dataverse document double (a test may make a create fail).</summary>
         public Mock<IDocumentDataverseService> Documents { get; }
+
+        /// <summary>Task 172: the job service (the email artifact is created through it) and the queue of the follow-on jobs.</summary>
+        public Mock<IProcessingJobService> Jobs { get; }
+
+        public Mock<JobSubmissionService> Submissions { get; }
 
         /// <summary>Every job row update the worker wrote: status, stage, error message.</summary>
         public List<(int? Status, string? Stage, string? ErrorMessage)> JobUpdates { get; } = new();

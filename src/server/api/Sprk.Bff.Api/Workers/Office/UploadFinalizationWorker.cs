@@ -330,13 +330,6 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     cancellationToken);
             }
 
-            // Step 7: Create artifact records (EmailArtifact or AttachmentArtifact)
-            await CreateArtifactRecordsAsync(
-                payload,
-                documentId,
-                message.UserId,
-                cancellationToken);
-
             await UpdateJobStatusAsync(
                 message.JobId,
                 JobStatus.Running,
@@ -344,17 +337,28 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 60,
                 cancellationToken);
 
-            // Step 7.5: Process email attachments as child documents (if email with attachments)
+            // Step 7: Process email attachments as child documents (if email with attachments). Before the artifact, which a retry
+            // would create again.
+            string? attachmentsNotSaved = null;
             if (payload.ContentType == SaveContentType.Email && payload.EmailMetadata?.HasAttachments == true)
             {
-                await ProcessEmailAttachmentsAsync(
-                    driveId,
-                    itemId,
-                    documentId,
-                    payload,
-                    message.UserId,
-                    message.JobId,
-                    cancellationToken);
+                try
+                {
+                    await ProcessEmailAttachmentsAsync(
+                        driveId,
+                        itemId,
+                        documentId,
+                        payload,
+                        message.UserId,
+                        message.JobId,
+                        cancellationToken);
+                }
+                catch (EmlNotReadException ex) when (message.Attempt >= message.MaxAttempts)
+                {
+                    // Task 172: the last attempt. The email itself is saved, so the rest of its work is still done; the job ends Failed.
+                    attachmentsNotSaved = ex.Message;
+                    _logger.LogError(ex, "Job {JobId}: the attachments of document {DocumentId} were not saved", message.JobId, documentId);
+                }
 
                 await UpdateJobStatusAsync(
                     message.JobId,
@@ -364,8 +368,18 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     cancellationToken);
             }
 
-            // Step 8: Mark as processed (idempotency)
-            await MarkAsProcessedAsync(message.IdempotencyKey, documentId, cancellationToken);
+            // Step 7.5: Create artifact records (EmailArtifact or AttachmentArtifact)
+            await CreateArtifactRecordsAsync(
+                payload,
+                documentId,
+                message.UserId,
+                cancellationToken);
+
+            // Step 8: Mark as processed (idempotency). Not without its attachments: a dead-lettered message sent again must run.
+            if (attachmentsNotSaved is null)
+            {
+                await MarkAsProcessedAsync(message.IdempotencyKey, documentId, cancellationToken);
+            }
 
             // Step 9: Update job status to uploaded
             await UpdateJobStatusAsync(
@@ -380,7 +394,24 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             if (payload.TriggerAiProcessing)
             {
                 await QueueNextStageAsync(message, documentId, payload, driveId, itemId, cancellationToken);
+            }
 
+            if (attachmentsNotSaved is not null)
+            {
+                await UpdateJobStatusAsync(
+                    message.JobId,
+                    JobStatus.Failed,
+                    "Failed",
+                    0,
+                    cancellationToken,
+                    documentId,
+                    errorCode: "OFFICE_012",
+                    errorMessage: attachmentsNotSaved);
+                return JobOutcome.Failure("OFFICE_012", attachmentsNotSaved, retryable: false);
+            }
+
+            if (payload.TriggerAiProcessing)
+            {
                 // Task 093 (spaarkeai-word-add-in-r1, #1084 follow-on, found 2026-10-03): THIS job's work ends here. The
                 // follow-on AI work (profiling, and optionally RAG indexing / Insights ingest) runs on its own
                 // ADR-004 jobs and persists its OWN outcome on the DOCUMENT (sprk_filesummarystatus,
@@ -1229,24 +1260,36 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             }
 
             // Task 172: the .eml may have moved since the save queued this message. The attachments still go where the save chose.
-            (var emlDriveId, itemId) = await WhereTheEmlIsAsync(
-                parentDocumentId, driveId, itemId, payload.AttachmentsOnly,
-                scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>, cancellationToken);
+            EmlPlace eml;
+            Stream? emlStream;
+            try
+            {
+                eml = await WhereTheEmlIsAsync(
+                    parentDocumentId, driveId, itemId, payload.AttachmentsOnly,
+                    scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>, cancellationToken);
 
-            // Download the .eml file from SPE
-            var emlStream = await speFileStore.DownloadFileAsync(emlDriveId, itemId, cancellationToken);
+                // Download the .eml file from SPE
+                emlStream = await speFileStore.DownloadFileAsync(eml.DriveId, eml.ItemId, cancellationToken);
+            }
+            catch (Exception ex) when (!payload.AttachmentsOnly && ex is not EmlNotReadException && !cancellationToken.IsCancellationRequested)
+            {
+                throw new EmlNotReadException("The email's stored file could not be read, so its attachments were not saved.", ex);
+            }
+
             if (emlStream == null)
             {
-                if (!payload.AttachmentsOnly)
+                if (!payload.AttachmentsOnly && eml.HasDocument)
                 {
                     throw new EmlNotReadException("The email's stored file was not found, so its attachments were not saved.");
                 }
 
                 _logger.LogWarning(
                     "Failed to download .eml from SPE for attachment extraction. DriveId={DriveId}, ItemId={ItemId}",
-                    emlDriveId, itemId);
+                    eml.DriveId, eml.ItemId);
                 return NotCreatedNames(hashedPicks);
             }
+
+            itemId = eml.ItemId;
 
             // Task 138: the ONE selection (extract, drop noise, apply the user's selection, keep what can become a document),
             // shared with the save's "what is not yet saved" answer.
@@ -1292,8 +1335,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     parentDocumentId);
             }
 
+            // Task 172: also on a first save whose .eml moved: an earlier attempt's children moved with it, so the paths they were
+            // stored under are free again and would not refuse a second copy.
             List<DocumentEntity>? existingChildren = null;
-            if (payload.AttachmentsOnly)
+            if (payload.AttachmentsOnly || eml.Moved)
             {
                 // Task 138: a re-save adds only what the .eml does not already have. Read just before creating, so a
                 // second add of the same attachment that runs after this one creates nothing (two at the same moment
@@ -1448,7 +1493,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 parentDocumentId, uploadedCount, failedCount);
             return payload.AttachmentsOnly ? NotCreatedNames(notCreated) : Array.Empty<string>();
         }
-        catch (Exception ex) when (ex is not EmlNotReadException)
+        catch (Exception ex) when (payload.AttachmentsOnly || ex is not EmlNotReadException)
         {
             _logger.LogError(ex,
                 "Error processing attachments for document {DocumentId}",
@@ -1462,9 +1507,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// <summary>
     /// Task 172: where the <c>.eml</c> is now, by its document: the re-file pass may have moved it since the save queued its place.
     /// </summary>
-    /// <exception cref="EmlNotReadException">On a first save, it moved and the container the save chose is no longer one its files may be
-    /// in (its record became secure): no attachment may be stored there. An add asks that itself, right before it stores.</exception>
-    private async Task<(string DriveId, string ItemId)> WhereTheEmlIsAsync(
+    /// <exception cref="EmlNotReadException">The row's pointer could not be verified as its own (round 72 rule: before every app-only read
+    /// that follows a row's pointer). Or, on a first save, the container the save chose is no longer one its files may be in (its record
+    /// became secure): no attachment may be stored there. An add asks that itself, right before it stores.</exception>
+    private async Task<EmlPlace> WhereTheEmlIsAsync(
         Guid emlDocumentId, string savedDriveId, string savedItemId, bool attachmentsOnly,
         Func<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver> resolver, CancellationToken cancellationToken)
     {
@@ -1472,21 +1518,30 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         if (string.IsNullOrWhiteSpace(document?.GraphDriveId) || string.IsNullOrWhiteSpace(document.GraphItemId)
             || document.GraphItemId == savedItemId)
         {
-            return (savedDriveId, savedItemId);
+            return new EmlPlace(savedDriveId, savedItemId, Moved: false, HasDocument: document is not null);
+        }
+
+        var containers = resolver();
+        if (!await containers.IsDocumentPointerContainerAllowedAsync(
+                emlDocumentId, document.GraphDriveId, document.GraphItemId, cancellationToken))
+        {
+            throw new EmlNotReadException("The email's stored file could not be verified as its own, so its attachments were not saved.");
         }
 
         if (!attachmentsOnly
-            && await resolver().DeriveDocumentContainersAsync(emlDocumentId, cancellationToken) is var place
+            && await containers.DeriveDocumentContainersAsync(emlDocumentId, cancellationToken) is var place
             && (place.IsSecure || !place.Allows(savedDriveId)))
         {
             throw new EmlNotReadException("The email's files no longer belong where the save put them, so its attachments were not saved.");
         }
 
-        return (document.GraphDriveId, document.GraphItemId);
+        return new EmlPlace(document.GraphDriveId, document.GraphItemId, Moved: true, HasDocument: true);
     }
 
+    private readonly record struct EmlPlace(string DriveId, string ItemId, bool Moved, bool HasDocument);
+
     /// <summary>Task 172: a first save's attachments cannot be read. Unlike one failed attachment, it fails the job, which is retried.</summary>
-    private sealed class EmlNotReadException(string message) : Exception(message);
+    private sealed class EmlNotReadException(string message, Exception? inner = null) : Exception(message, inner);
 
     /// <summary>
     /// Task 168: <paramref name="ex"/>'s text, stack and inner errors included, without <paramref name="names"/> or the stored

@@ -768,15 +768,16 @@ public sealed partial class RecordContainerResolver
 
                 var both = Distinct([archive, filedTo]);
                 var primary = both.Count == 1
-                    ? archive
-                    : (await PrimaryOfFiledEmailAsync(place, archive, otherwise: archive, documents: [], ct).ConfigureAwait(false)).Container;
+                    ? new FiledEmailPrimary(archive, IsSettled: false)
+                    : await PrimaryOfFiledEmailAsync(place, archive, otherwise: archive, documents: [], ct).ConfigureAwait(false);
                 return new DocumentContainerDerivation(
-                    true, both, primary, IsSecure: false,
-                    "the communication's container or its record's (not secure)" + (primary is null ? LevelNotKnown : string.Empty))
+                    true, both, primary.Container, IsSecure: false,
+                    "the communication's container or its record's (not secure)" + (primary.Container is null ? LevelNotKnown : string.Empty))
                 {
-                    // Only the way back: an attachment row never keeps a file out of the archive.
-                    MovesTo = _filedEmailContainerSince is not null && IsSameContainerId(primary, archive) ? archive : null,
-                    IsPlaceUnknown = _filedEmailContainerSince is not null && primary is null,
+                    // Only the way back: an attachment row never keeps a file out of the archive. An older email's archive is not settled.
+                    MovesTo = _filedEmailContainerSince is not null && primary.IsSettled && IsSameContainerId(primary.Container, archive)
+                        ? archive : null,
+                    IsPlaceUnknown = _filedEmailContainerSince is not null && primary.Container is null,
                 };
             }
 
