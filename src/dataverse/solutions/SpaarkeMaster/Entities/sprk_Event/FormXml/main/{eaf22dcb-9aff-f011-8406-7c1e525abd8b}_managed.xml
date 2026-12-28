@@ -202,7 +202,7 @@
                     <row>
                       <cell id="{5afa31c7-a8eb-e95d-df18-987d9cf42c12}" showlabel="false" locklevel="0" colspan="1" rowspan="1">
                         <labels>
-                          <label description="" languagecode="1033" />
+                          <label description="Wizard host" languagecode="1033" />
                         </labels>
                         <control id="formwizardhost_sprk_eventname" classid="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}" datafieldname="sprk_eventname" disabled="true" uniqueid="{4ead4dc8-192c-574c-71d1-1d138e1bc42d}" />
                       </cell>
