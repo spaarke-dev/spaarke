@@ -37,18 +37,23 @@ internal static class IpInternationalFilingDateRule
     /// <summary>The rule's name.</summary>
     internal const string RuleCode = "IpInternationalFilingDate";
 
-    /// <summary>The refusal of a change by a person who can't open the right's parent: the whole text, whatever the change names.</summary>
+    /// <summary>The refusal of a change by a person who can't open the right's parent: the whole text, the same for every change of these fields.</summary>
     internal const string FromPctDetail = "The filing date comes from the PCT application, which you can't open.";
 
-    /// <summary>The same refusal for a validation or a unitary patent: the whole text, whatever the change names and whether or not the parent is there.</summary>
+    /// <summary>The same refusal for a validation or a unitary patent: the whole text, the same for every change of these fields.</summary>
     internal const string FromEuropeanDetail = "The filing date comes from the European patent, which you can't open.";
 
     /// <summary>The refusal of a filing type change that does not name the filing date, when that comes from elsewhere after it: the whole text.</summary>
     internal const string RequiredWithTypeDetail = "Give the filing date for the new filing type.";
 
-    /// <summary>The refusal of a filing type or parent change that would move the date the right's creating Action runs from.</summary>
+    /// <summary>The refusal of a filing type or parent change that would move the date the right's creating Action runs from, when that date is the right's own
+    /// before the change.</summary>
     internal const string HasActionDetail =
         "The right has an Action that runs from the filing date. Change the filing date on its own, in a separate change. Nothing was changed.";
+
+    /// <summary>The same refusal for a right that takes its filing date from its parent before the change.</summary>
+    internal const string HasActionFromParentDetail =
+        "The right has an Action that runs from the filing date, so a change that brings another filing date can't be saved here. Nothing was changed.";
 
     /// <summary>The server-log code of a read that faulted on the create (<see cref="PreWriteRefusal.LogCode"/>, Warning).</summary>
     internal const string ReadFaultCode = "ip_filing_date.read_fault";

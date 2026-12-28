@@ -89,6 +89,23 @@ public partial class IpKeyFieldChangeTests
         WrittenFilingDate().Should().Be("2024-06-01");
     }
 
+    /// <summary>The type after the change takes the date from its PCT application and gives it to its own validations: the setting holds for it too.</summary>
+    [Fact]
+    public async Task PctCorrection_ARightThatBecomesAPhaseRightThatIsAEuropeanPatent_IsBehindTheSetting_AndAnswersWithTheTwoSentences()
+    {
+        PhaseWorld(onPhase: false, PctOne, "2024-06-01");
+        _caller.Rows[TypeRow(PhaseType)]["sprk_code"] = "EP-PAT-EPCT";
+        _caller.Rows[TypeRow(PhaseType)]["sprk_route"] = 659490004;
+
+        Refused(await ChangePct(Body(Type(PhaseType)), on: false), "ip_pct_filing_date_not_available", StatusCodes.Status503ServiceUnavailable);
+        _jobs.Stored.Should().BeEmpty();
+
+        (await ChangePct(Body(Type(PhaseType)), on: true)).Should().BeOfType<Ok<IpKeyFieldChange.KeyChangeNotices>>().Subject.Value!
+            .Notices.Select(n => n.Code).Should().Equal("ip_filing_date.others_follow", "ip_filing_date.tasks_keep_dates");
+        WrittenFilingDate().Should().Be("2023-06-01");
+        _jobs.Single().Change.ReplacedDate.Should().Be(new DateOnly(2024, 6, 1));
+    }
+
     [Fact]
     public async Task PctCorrection_WithTheSettingOn_ARightThatBecomesOne_IsSavedWithItsRow_AndTheAnswerHasTheTwoSentences()
     {

@@ -63,8 +63,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// with the two sentences of a corrected date, and the rights below it follow with the follow-up (<see cref="IpFactsChangedJob"/>).</para>
 /// <para><b>The creating Action's date.</b> An Action that runs from the filing date is written by the application, not in the caller's write, so a
 /// change that would give the right another filing date beside one is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, unless the change leaves
-/// that Action behind (the right's creating code after it is another one). The filing date is changed first on its own route, which writes both in
-/// one transaction.</para>
+/// that Action behind (the right's creating code after it is another one). A date that is the right's own is changed first on its own route, which writes both
+/// in one transaction; for a right that takes it from its parent before the change, the refusal has a text of its own
+/// (<see cref="IpInternationalFilingDateRule.HasActionFromParentDetail"/>).</para>
 /// <para><b>A filing type with another creating code</b> (<c>NONE</c> included). The right's creating Action is read as the application before the
 /// write (<see cref="IpCreatingActionWriter.ReadActionsOfAsync"/>; a fault is 500 and nothing is changed). With an Action of the earlier type there,
 /// the change is saved and the answer says that it stays and isn't recalculated, or, with <see cref="RefusesTypeChangeBesideAction"/> on, it is 409
@@ -468,7 +469,8 @@ internal static class IpKeyFieldChange
         if (entity == IpFamilyInvariant.RightTable && (filingDate.Changes || FilingTypeChanged(change, stored.Values)))
         {
             (action, var actionRefusal) = await CreatingActionAsync(
-                    id, stored, values, filingDate, creatingAction ?? new CreatingActionStep(null), user, entities, logger, traceId, ct)
+                    id, stored, values, filingDate, phase is { OriginBefore: not IpFilingDateOrigin.Own }, creatingAction ?? new CreatingActionStep(null), user,
+                    entities, logger, traceId, ct)
                 .ConfigureAwait(false);
             if (actionRefusal is not null)
                 return actionRefusal;
@@ -1193,10 +1195,11 @@ internal static class IpKeyFieldChange
     /// The right's creating Action against the change, before anything is written: the rows at its four ids, read as the application
     /// (<see cref="IpCreatingActionWriter.ReadActionsOfAsync"/>), and the creating codes of the filing type before and after, read as the caller. The
     /// refusals are 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, 409 <see cref="IpErrorCodes.FilingTypeHasAction"/> and, for a read that
-    /// faults, 500. A right that is not active and has no Action asks for no code.
+    /// faults, 500. A right that is not active and has no Action asks for no code. <paramref name="dateFromParent"/>: the right takes its filing date from its
+    /// parent before the change.
     /// </summary>
     private static async Task<(ActionAfterChange Action, IResult? Refusal)> CreatingActionAsync(
-        Guid id, StoredRow storedRight, IReadOnlyDictionary<string, object?> values, FilingDateWrite filingDate, CreatingActionStep step,
+        Guid id, StoredRow storedRight, IReadOnlyDictionary<string, object?> values, FilingDateWrite filingDate, bool dateFromParent, CreatingActionStep step,
         IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
         var stored = storedRight.Values;
@@ -1238,7 +1241,8 @@ internal static class IpKeyFieldChange
                 && (column is null || string.Equals(own, after, StringComparison.Ordinal))))
         {
             return (ActionAfterChange.Nothing,
-                FilingDateRefused(id, IpErrorCodes.FilingDateHasAction, IpInternationalFilingDateRule.HasActionDetail, logger, traceId));
+                FilingDateRefused(id, IpErrorCodes.FilingDateHasAction,
+                    dateFromParent ? IpInternationalFilingDateRule.HasActionFromParentDetail : IpInternationalFilingDateRule.HasActionDetail, logger, traceId));
         }
 
         if (!typeChanged)
