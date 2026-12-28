@@ -10,12 +10,12 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None active. The DEV retest of PR #4797 (#4272) PASSED everywhere on 2026-12-28: Console, four wizard pages, and the Copilot create form on BFF build 107. |
-| **Step** | Results sent to the release coordinator and provisioning-r1 (information only; the ACME go is the owner's). Marked test records: MAT-000130, PRJ-000054, PRJ-000055. #4588's link-failure warning has automated tests only. |
-| **Next Action** | (1) Fix #4812 (AI marks lost after Back then Next; seed them from `IAiPrefillSession`) if the owner agrees. (2) The checks left below, then 049, 080 `[done]`, 090. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH. |
+| **Task** | #4812 (owner said "Fix the marks", 2026-12-28): AI marks lost after Back then Next. Branch `fix/mcp-r3-ai-marks`, pushed, NO PR yet. Paused for a PC restart. |
+| **Step** | Code and tests written. One adversarial review done; its finding 1 (marks lost when a second run fails or is empty) and test gap 2 are fixed in the last commit. 2,108 of 2,109 wizard tests passed. |
+| **Next Action** | (1) Rerun `npx jest InAppWizardHost.formHost` in `src/client/shared/Spaarke.UI.Components`: 1 test failed in the last run ("Unable to find role=dialog", openLookup yields only while pending), passed in the run before, and two reruns gave no result while the PC hung. Compare with master if it fails again. (2) eslint `CreateProjectStep.tsx` (one-line change after the last lint) and rerun `prefillRemount`. (3) Open the PR (closes #4812), bind it, read CI, merge when all green and the unit verdict is pass. (4) After the publish: retest on DEV pages; Copilot needs a BFF build (tell the release coordinator). |
 
-Branch: `task/mcp-r3-retest-notes` (from fresh master; notes only so far, no PR).
-Open owner question: fix #4812 now or later? The pre-ticked change question is closed: #4624 already lists it.
+DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055.
+The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
 Cowork file upload in the browser: use the input with id `upload-file-button`; the other one blocks Send.
 
 ## Facts for 080, read from code 2026-12-25

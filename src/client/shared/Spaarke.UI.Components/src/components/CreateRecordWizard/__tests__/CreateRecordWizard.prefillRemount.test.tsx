@@ -322,6 +322,39 @@ describe('Create wizards — the AI pre-fill keeps the user edits across Back th
 
       await waitFor(() => expect(textbox(box)).toHaveValue(`${aiName} 2`));
       expect(picked(label)).toBeNull();
+
+      const tags = aiTags().length;
+      await back();
+      await next();
+      expect(aiTags()).toHaveLength(tags); // the empty lookup gets no mark
+    }
+  );
+
+  it.each([
+    ['matter, failed run', matterWizard, MATTER_ANSWER, unavailable, 'Matter Name', 4],
+    ['matter, run without values', matterWizard, MATTER_ANSWER, ok({}), 'Matter Name', 4],
+    ['project, failed run', projectWizard, PROJECT_ANSWER, unavailable, 'Project Name', 3],
+    ['project, run without values', projectWizard, PROJECT_ANSWER, ok({}), 'Project Name', 3],
+  ])(
+    '%s after a file change: the earlier AI values keep their marks',
+    async (_kind, wizard, answer, second, box, n) => {
+      const prefill = prefillFetch(ok(answer), second);
+      renderWithProviders(wizard(prefill.fetch));
+
+      await addFile();
+      await next();
+      await waitFor(() => expect(aiTags()).toHaveLength(n));
+
+      await back();
+      await replaceFile();
+      await next();
+      await waitFor(() => expect(prefill.count()).toBe(2));
+
+      expect(await screen.findByRole('textbox', { name: box })).toHaveValue(
+        box === 'Matter Name' ? 'AI matter' : 'AI project'
+      );
+      expect(aiTags()).toHaveLength(n);
+      expect(screen.getByText('AI Pre-filled')).toBeInTheDocument();
     }
   );
 

@@ -151,7 +151,8 @@ function combinedReducer(state: ICombinedState, action: FormAction): ICombinedSt
     case 'AI_PREFILL_LOADING': {
       return {
         ...state,
-        ai: { status: 'loading', prefilledFields: new Set() },
+        // The marks stay: a run that fails or finds nothing leaves the earlier AI values in the form (#4812).
+        ai: { ...state.ai, status: 'loading' },
       };
     }
 
@@ -165,7 +166,7 @@ function combinedReducer(state: ICombinedState, action: FormAction): ICombinedSt
     case 'AI_PREFILL_ERROR': {
       return {
         ...state,
-        ai: { status: 'error', prefilledFields: new Set() },
+        ai: { ...state.ai, status: 'error' },
       };
     }
 
@@ -564,7 +565,7 @@ export const CreateRecordStep: React.FC<ICreateRecordStepProps> = ({
 
   // -- Derived --
   const isLoading = ai.status === 'loading';
-  const hasAnyPrefill = ai.prefilledFields.size > 0;
+  const hasAnyPrefill = !isLoading && ai.prefilledFields.size > 0;
 
   const isAiField = (field: keyof ICreateMatterFormState): boolean => ai.prefilledFields.has(field);
 

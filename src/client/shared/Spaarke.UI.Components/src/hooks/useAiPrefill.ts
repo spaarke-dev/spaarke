@@ -87,7 +87,7 @@ export interface IAiPrefillSession {
   appliedFilesKey?: string;
   /** Pre-fill field names (for a lookup, its name field) the user has changed: a later run leaves them alone. */
   editedFields: Set<string>;
-  /** Pre-fill field names the last applied run filled (#4812): a remounted step shows its "AI" marks from these. */
+  /** Pre-fill field names the last run that filled any did fill (#4812): a remounted step shows its "AI" marks from these. */
   filledFields?: string[];
 }
 
@@ -356,7 +356,7 @@ export function useAiPrefill(config: IAiPrefillConfig): IAiPrefillResult {
         // Next tries again. Counted before the edited fields were dropped. A host's own answer is final, even an empty one.
         if (session && (hostFiles || fieldNames.length > 0)) {
           session.appliedFilesKey = filesKey;
-          session.filledFields = appliedNames;
+          if (appliedNames.length > 0) session.filledFields = appliedNames;
         }
 
         setPrefilledFields(appliedNames);
