@@ -28,6 +28,14 @@
                         <control id="sprk_matternumber" classid="{F9A8A302-114E-466A-B582-6771B2AE0D92}" datafieldname="sprk_matternumber" uniqueid="{a884d28f-4d73-4ced-a282-baa851591f6f}" />
                       </cell>
                     </row>
+                    <row>
+                      <cell id="{4dcb4734-d6d9-b883-04b5-bf4bfbf53f92}" showlabel="false" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Wizard host" languagecode="1033" />
+                        </labels>
+                        <control id="formwizardhost_sprk_matternumber" classid="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}" datafieldname="sprk_matternumber" disabled="true" uniqueid="{d8cce44f-7258-ba3d-226d-3fc7adc2a65b}" />
+                      </cell>
+                    </row>
                   </rows>
                 </section>
                 <section showlabel="true" showbar="false" IsUserDefined="0" id="{e3a06b7a-abf6-43b5-bcb0-2f1a34a49ce7}" name="tab_overview_section_information" labelid="{30a94b32-d5b8-4a6f-acd7-d5432fd7a38f}" celllabelposition="Top" columns="1111" visible="false">
@@ -1391,6 +1399,28 @@
               <refreshEntityPathMap type="Multiple" static="true">{"sprk_matter":"matters","sprk_project":"projects"}</refreshEntityPathMap>
               <refreshOnSubgrids type="SingleLine.Text" static="true">subgrid_invoice,subgrid_budgets</refreshOnSubgrids>
               <reloadOnChange type="DateAndTime.DateAndTime">modifiedon</reloadOnChange>
+            </parameters>
+          </customControl>
+        </controlDescription>
+        <controlDescription forControl="{d8cce44f-7258-ba3d-226d-3fc7adc2a65b}">
+          <customControl id="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}">
+            <parameters>
+              <datafieldname>sprk_matternumber</datafieldname>
+            </parameters>
+          </customControl>
+          <customControl formFactor="0" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_matternumber</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="1" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_matternumber</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="2" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_matternumber</boundField>
             </parameters>
           </customControl>
         </controlDescription>

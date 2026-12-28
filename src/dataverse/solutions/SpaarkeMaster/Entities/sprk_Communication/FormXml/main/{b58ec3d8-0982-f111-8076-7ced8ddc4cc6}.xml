@@ -112,6 +112,14 @@
                         <control id="sprk_name" classid="{F9A8A302-114E-466A-B582-6771B2AE0D92}" datafieldname="sprk_name" uniqueid="{574e9540-1a57-43e5-ad0a-27f0933d1daa}" />
                       </cell>
                     </row>
+                    <row>
+                      <cell id="{c8a21489-d93b-a164-e720-784d6e90518c}" showlabel="false" locklevel="0" colspan="1" rowspan="1">
+                        <labels>
+                          <label description="Wizard host" languagecode="1033" />
+                        </labels>
+                        <control id="formwizardhost_sprk_name" classid="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}" datafieldname="sprk_name" disabled="true" uniqueid="{2cc038f2-5f3e-a308-8485-0bfc4086649d}" />
+                      </cell>
+                    </row>
                   </rows>
                 </section>
                 <section name="General_section_4" id="f8d82b0f-ce9f-4ae8-8567-26096ef3e159" IsUserDefined="0" locklevel="0" showlabel="true" showbar="false" layout="varwidth" celllabelalignment="Left" celllabelposition="Left" columns="11" labelwidth="115">
@@ -542,6 +550,28 @@
               <regardingRecordNameField type="SingleLine.Text">sprk_regardingrecordname</regardingRecordNameField>
               <title type="SingleLine.Text" static="true">RELATED RECORD</title>
               <showVersionFooter type="TwoOptions" static="true">true</showVersionFooter>
+            </parameters>
+          </customControl>
+        </controlDescription>
+        <controlDescription forControl="{2cc038f2-5f3e-a308-8485-0bfc4086649d}">
+          <customControl id="{4273EDBD-AC1D-40d3-9FB2-095C621B552D}">
+            <parameters>
+              <datafieldname>sprk_name</datafieldname>
+            </parameters>
+          </customControl>
+          <customControl formFactor="0" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_name</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="1" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_name</boundField>
+            </parameters>
+          </customControl>
+          <customControl formFactor="2" name="sprk_Spaarke.Wizards.FormWizardHost">
+            <parameters>
+              <boundField type="SingleLine.Text">sprk_name</boundField>
             </parameters>
           </customControl>
         </controlDescription>
