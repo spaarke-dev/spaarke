@@ -117,7 +117,7 @@ internal static class IpPctFilingDateCorrection
     internal static readonly IReadOnlyList<IpKeyFieldChange.KeyChangeNotice> Notices =
     [
         new("ip_filing_date.others_follow",
-            "Rights that you can't open may also follow this date, and dates that depend on it are calculated again later."),
+            "Other rights, also ones you can't open, may follow this date later, and dates that depend on it are calculated again."),
         new("ip_filing_date.tasks_keep_dates", "Open Tasks keep their old dates until then."),
     ];
 
