@@ -7,7 +7,7 @@
 
 | Field | Value |
 |---|---|
-| **Active** | The eight PCFs are LIVE and verified (16:51Z, deploy log). Build 108 builds locally; its full tests run (52336053650) |
+| **Active** | Build 108: full tests GREEN on the exact commit (run 52336053650, every shard, 16:56Z), Router green; 245 settings, same names as 107, must-be-off names absent, second schema verify PASS (~17:00Z); first schema verify and the local build (`build108.txt` in scratch) running. THE OWNER IS DOING THE NDA TEST as Tony Howe with intake (seen ~16:58Z): no deploy, do not message intake meanwhile |
 | **Next action** | After the owner signs in to the browser pane (asked ~16:55Z): look at a Document, Message and Matter form (`recs.py` in scratch prints the links). Then the gates for 108 (2 below), not while the owner's NDA test runs |
 | **Not to do** | Nothing at ACME. Nothing on `sprk_event` on dev. No ACME cut commit before #4482's fix is merged and checked on dev. No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
