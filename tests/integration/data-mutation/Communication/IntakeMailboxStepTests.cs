@@ -1434,6 +1434,127 @@ public sealed class IntakeMailboxStepTests
         world.Requests.Single().GetAttributeValue<string>("sprk_name").Should().Contain("brief");
     }
 
+    // ── The copies take over the email's Access Permission ──────────────────────────────────────────────────────
+
+    private static void HaveLevel(DoorWorld world, int? level) =>
+        world.Filed = email =>
+        {
+            if (level is { } value)
+                email["sprk_accesspermission"] = new OptionSetValue(value);
+        };
+
+    private static void ShouldBeAt(Spaarke.Dataverse.CreateDocumentRequest copy, int? level)
+    {
+        copy.AccessPermission.Should().Be(level);
+        copy.AccessInheritanceRecord.Should().Be(
+            level is { } own ? Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(own).Serialize() : null, "the level goes with its record");
+    }
+
+    private static string NameOf(Entity request) => request.GetAttributeValue<string>("sprk_name");
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(InheritedAccessPermission.Standard, null)]
+    [InlineData(InheritedAccessPermission.Limited, InheritedAccessPermission.Limited)]
+    public async Task EveryCopy_StartsWithTheEmailsLevel(int? emailLevel, int? copyLevel)
+    {
+        var world = new DoorWorld();
+        HaveLevel(world, emailLevel);
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.DocumentCreates.Should().HaveCount(3);
+        foreach (var copy in world.Intake.DocumentCreates)
+            ShouldBeAt(copy, copyLevel);
+        world.Intake.RunJobsSent.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(Nda, "NDA Assessment request")]
+    [InlineData(null, "Email request")]
+    public async Task ARequestWithLimitedCopies_IsNamedByItsTypeAndDay_NotAfterAFile(int? type, string expected)
+    {
+        var world = new DoorWorld();
+        world.SetMailbox(InboundMailWorld.MailboxId, intake: true, type);
+        HaveLevel(world, InheritedAccessPermission.Limited);
+
+        await world.Mail.DeliverAsync();
+
+        var request = world.Requests.Should().ContainSingle().Subject;
+        NameOf(request).Should().Be($"{expected} {request.GetAttributeValue<DateTime>("createdon"):yyyy-MM-dd}");
+    }
+
+    [Theory]
+    [InlineData("a fault")]
+    [InlineData("restricted")]
+    [InlineData("no known level")]
+    public async Task AnEmailWhoseLevelCannotBeToldWhenItIsCopied_CopiesNothing_AndIsRetried(string shape)
+    {
+        var world = new DoorWorld();
+        var isDown = true;
+        world.Intake.Bed.Dataverse.Mock.Setup(d => d.RetrieveAsync("sprk_communication", It.IsAny<Guid>(),
+                It.Is<string[]>(columns => isDown && columns.SequenceEqual(new[] { InheritedAccessPermission.Column })), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] _, CancellationToken _) => shape == "a fault"
+                ? Task.FromException<Entity>(new TimeoutException("down"))
+                : Task.FromResult(new Entity(table, id)
+                {
+                    [InheritedAccessPermission.Column] = new OptionSetValue(shape == "restricted" ? InheritedAccessPermission.Restricted : 42),
+                }));
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Intake.Uploads.Should().BeEmpty();
+        world.Intake.DocumentCreates.Should().BeEmpty();
+        world.Runs.Should().BeEmpty();
+
+        isDown = false;
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+        world.Intake.DocumentCreates.Should().HaveCount(3);
+        world.Runs.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(null, InheritedAccessPermission.Limited)]
+    [InlineData(InheritedAccessPermission.Limited, null)]
+    public async Task ACopyOfAReply_StartsWithTheReplysLevel_NotWithTheAnsweredEmails(int? firstLevel, int? replyLevel)
+    {
+        var world = new DoorWorld();
+        HaveLevel(world, firstLevel);
+        await world.Mail.DeliverAsync();
+        if (firstLevel is { } stored)
+            world.Mail.Communication["sprk_accesspermission"] = new OptionSetValue(stored);
+        world.EndRun(world.Runs.Single().Id);
+        var name = NameOf(world.Requests.Single());
+        world.Intake.DocumentCreates.Clear();
+        HaveLevel(world, replyLevel);
+
+        (await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true)).Status.Should().Be(JobStatus.Completed);
+
+        world.Runs.Should().HaveCount(2);
+        world.Intake.DocumentCreates.Should().NotBeEmpty();
+        foreach (var copy in world.Intake.DocumentCreates)
+            ShouldBeAt(copy, replyLevel);
+        NameOf(world.Requests.Single()).Should().Be(name, "a reply never names the request");
+    }
+
+    [Fact]
+    public async Task ARetryAfterTheEmailWasLoosened_StillNamesTheRequestNeutrally_WhenAnEarlierCopyIsLimited()
+    {
+        var world = new DoorWorld();
+        HaveLevel(world, InheritedAccessPermission.Limited);
+        var uploads = 0;
+        world.Intake.UploadFault = _ => ++uploads == 2 ? new InvalidOperationException("storage is down") : null;
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        HaveLevel(world, null);
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.DocumentCreates.Select(c => c.AccessPermission).Should().Equal(InheritedAccessPermission.Limited, null, null);
+        NameOf(world.Requests.Single()).Should().StartWith("NDA Assessment request ");
+    }
+
     // ── Attachments, replies and our own mail ─────────────────────────────────────────────────────────────────────────
 
     [Theory]

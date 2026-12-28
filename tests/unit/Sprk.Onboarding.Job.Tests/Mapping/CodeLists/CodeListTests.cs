@@ -4,6 +4,7 @@ using Sprk.Onboarding.Job.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Staging;
+using Sprk.Onboarding.Job.Tests.Stages.Validate;
 using Xunit;
 
 namespace Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
@@ -79,7 +80,7 @@ public sealed class CodeListTests : IDisposable
 
     private async Task<ValidationCheckResult> CheckAsync(Guid mapRun) => await _fixture.Get<ValidationCheckRegistry>().Find("unmappedCodeValues")!
         .CheckAsync(
-            new ValidationContext(Batch, mapRun, Guid.NewGuid(), ["sprk_matter"]),
+            ValidationContexts.Of(Batch, mapRun),
             _ => throw new InvalidOperationException("The failed field is the map stage's finding."), CancellationToken.None);
 
     private Task WriteAsync(Guid mapRun) => _fixture.Get<CodeListCounts>().WriteAsync(_fixture.Staging, Batch, mapRun, CancellationToken.None);

@@ -45,7 +45,7 @@ public class ReturnReleaseTests
     {
         var output = HeldOutput();
 
-        var plan = await Resolver().PlanReturnReleaseAsync([output], default);
+        var plan = await PlanAsync([output]);
         var released = await Resolver().ExecuteReturnReleaseAsync(plan, default);
 
         plan.IsHeld.Should().BeFalse();
@@ -70,7 +70,7 @@ public class ReturnReleaseTests
         var parented = HeldOutput(("sprk_matter", "sprk_matter", matter));
         var parentless = HeldOutput();
 
-        await Resolver().ExecuteReturnReleaseAsync(await Resolver().PlanReturnReleaseAsync([parented, parentless], default), default);
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([parented, parentless]), default);
         var writesAfterRelease = (_world.AccessPermissionWrites.Count, _world.AccessRecordWrites.Count);
 
         foreach (var document in new[] { parented, parentless })
@@ -105,7 +105,7 @@ public class ReturnReleaseTests
         refreshed.OwnUntilReturn.Should().BeTrue();
         refreshed.FloorPermission.Should().Be(Limited, "the record now carries the parents' floor");
 
-        await Resolver().ExecuteReturnReleaseAsync(await Resolver().PlanReturnReleaseAsync([output], default), default);
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output]), default);
 
         StoredLevel(output).Should().Be(Limited, "released to what the matter gives");
         RecordOf(output).OwnUntilReturn.Should().BeFalse();
@@ -130,7 +130,7 @@ public class ReturnReleaseTests
                 break;
         }
 
-        var plan = await Resolver().PlanReturnReleaseAsync([document], default);
+        var plan = await PlanAsync([document]);
         var released = await Resolver().ExecuteReturnReleaseAsync(plan, default);
 
         plan.IsHeld.Should().BeFalse();
@@ -151,7 +151,7 @@ public class ReturnReleaseTests
         if (reconciledFirst)
             await Resolver().RefreshInheritedAccessPermissionAsync(Document, output);
 
-        var plan = await Resolver().PlanReturnReleaseAsync([output], default);
+        var plan = await PlanAsync([output]);
         await Resolver().ExecuteReturnReleaseAsync(plan, default);
 
         plan.Rows.Should().ContainSingle().Which.Target.Should().Be(Restricted);
@@ -170,7 +170,7 @@ public class ReturnReleaseTests
         var underMatter = HeldOutput(("sprk_matter", "sprk_matter", matter));
         _world.FailingRowReadsOf("sprk_matter", matter).FailingQueriesOf("sprk_matter");
 
-        var plan = await Resolver().PlanReturnReleaseAsync([readable, underMatter], default);
+        var plan = await PlanAsync([readable, underMatter]);
 
         plan.IsHeld.Should().BeTrue();
         plan.Held.Should().BeOneOf(CoreAncestorResolver.ReturnReleaseHoldCodes.ParentsUndetermined, CoreAncestorResolver.ReturnReleaseHoldCodes.ReadFailed);
@@ -203,7 +203,7 @@ public class ReturnReleaseTests
                 break;
         }
 
-        var plan = await Resolver().PlanReturnReleaseAsync([first, second], default);
+        var plan = await PlanAsync([first, second]);
 
         plan.Held.Should().Be(code);
         plan.Rows.Should().BeEmpty("a held plan carries nothing to write");
@@ -216,7 +216,7 @@ public class ReturnReleaseTests
         // uac-r2 (f), the version check: the reconciler (or a person) wrote the second output between the plan and the write.
         var first = HeldOutput();
         var second = HeldOutput();
-        var plan = await Resolver().PlanReturnReleaseAsync([first, second], default);
+        var plan = await PlanAsync([first, second]);
         _world.Set(Document, second, "versionnumber", 2L);
 
         var execute = () => Resolver().ExecuteReturnReleaseAsync(plan, default);
@@ -235,14 +235,14 @@ public class ReturnReleaseTests
         var second = HeldOutput();
         _failWriteOf = second;
 
-        var execute = async () => await Resolver().ExecuteReturnReleaseAsync(await Resolver().PlanReturnReleaseAsync([first, second], default), default);
+        var execute = async () => await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([first, second]), default);
 
         await execute.Should().ThrowAsync<InvalidOperationException>();
         StoredLevel(first).Should().Be(Restricted, "the first update was rolled back with the failed one");
         StoredLevel(second).Should().Be(Restricted);
 
         _failWriteOf = null;
-        var released = await Resolver().ExecuteReturnReleaseAsync(await Resolver().PlanReturnReleaseAsync([first, second], default), default);
+        var released = await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([first, second]), default);
 
         released.Should().Be(2);
         StoredLevel(first).Should().Be(Standard);
@@ -254,10 +254,10 @@ public class ReturnReleaseTests
     {
         var first = HeldOutput();
         var second = HeldOutput();
-        await Resolver().ExecuteReturnReleaseAsync(await Resolver().PlanReturnReleaseAsync([first, second], default), default);
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([first, second]), default);
         _transactions.Clear();
 
-        var plan = await Resolver().PlanReturnReleaseAsync([first, second], default);
+        var plan = await PlanAsync([first, second]);
         var released = await Resolver().ExecuteReturnReleaseAsync(plan, default);
 
         plan.IsHeld.Should().BeFalse();
@@ -279,7 +279,7 @@ public class ReturnReleaseTests
         await Resolver().RefreshInheritedAccessPermissionAsync(Document, child);
         RecordOf(child).FloorPermission.Should().Be(Restricted, "until the Return, the parent's hold counts for the child");
 
-        var plan = await Resolver().PlanReturnReleaseAsync(parentFirst ? [parent, child] : [child, parent], default);
+        var plan = await PlanAsync(parentFirst ? [parent, child] : [child, parent]);
         await Resolver().ExecuteReturnReleaseAsync(plan, default);
 
         plan.Rows.Should().HaveCount(2).And.OnlyContain(r => r.Kind == CoreAncestorResolver.ReturnReleaseKind.Release);
@@ -296,7 +296,7 @@ public class ReturnReleaseTests
         var parent = HeldOutput();
         var child = HeldOutput(("sprk_parentdocument", Document, parent));
 
-        var plan = await Resolver().PlanReturnReleaseAsync(parentFirst ? [parent, child] : [child, parent], default);
+        var plan = await PlanAsync(parentFirst ? [parent, child] : [child, parent]);
         await Resolver().ExecuteReturnReleaseAsync(plan, default);
 
         StoredLevel(parent).Should().Be(Standard);
@@ -315,7 +315,7 @@ public class ReturnReleaseTests
         if (inThePlan)
             _world.Set(Document, parent, AccessInheritance.Column, AccessInheritance.OwnNarrowing(Restricted).Serialize());
 
-        var plan = await Resolver().PlanReturnReleaseAsync(inThePlan ? [child, parent] : [child], default);
+        var plan = await PlanAsync(inThePlan ? [child, parent] : [child]);
         await Resolver().ExecuteReturnReleaseAsync(plan, default);
 
         StoredLevel(parent).Should().Be(Restricted);
@@ -324,7 +324,324 @@ public class ReturnReleaseTests
         RecordOf(child).FloorPermission.Should().Be(Restricted);
     }
 
+    // ── The result of a review takes over the Access Permission of its source ───────────────────────────────────
+
+    [Fact]
+    public async Task ReturnRelease_WithALimitedSubject_ReleasesToLimited_WithItsOwnRecordInTheSameUpdate_AndTheReconcilerKeepsIt()
+    {
+        var matter = Root("sprk_matter", Standard);
+        var parented = HeldOutput(("sprk_matter", "sprk_matter", matter));
+        var parentless = HeldOutput();
+
+        var plan = await PlanAsync([parented, parentless], Subject(Limited));
+        (await Resolver().ExecuteReturnReleaseAsync(plan, default)).Should().Be(2);
+
+        var updates = _transactions.Should().ContainSingle().Subject.Cast<Microsoft.Xrm.Sdk.Messages.UpdateRequest>().ToList();
+        updates.Should().HaveCount(2).And.OnlyContain(u => u.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches && u.Target.RowVersion == "1");
+        foreach (var update in updates)
+            update.Target.Attributes.Keys.Should().BeEquivalentTo([Column, AccessInheritance.Column]);
+        foreach (var output in new[] { parented, parentless })
+        {
+            await Resolver().RefreshInheritedAccessPermissionAsync(Document, output);
+            StoredLevel(output).Should().Be(Limited, "the level is the output's own, so the reconciler keeps it");
+            RecordOf(output).OwnPermission.Should().Be(Limited);
+            RecordOf(output).OwnUntilReturn.Should().BeFalse("a plain own narrowing: the system hold is gone");
+        }
+    }
+
+    [Theory]
+    [InlineData(Standard, Limited, Limited)]
+    [InlineData(Limited, Standard, Limited)]
+    [InlineData(Standard, Standard, Standard)]
+    public async Task ReturnRelease_WithSeveralSubjects_TheStrictestCounts_ForEveryOutput(int first, int second, int expected)
+    {
+        var outputs = new[] { HeldOutput(), HeldOutput() };
+
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync(outputs, Subject(first), Subject(second)), default);
+
+        outputs.Select(StoredLevel).Should().OnlyContain(level => level == expected);
+    }
+
+    [Theory]
+    [InlineData(Limited, Restricted)]
+    [InlineData(Restricted, Standard)]
+    public async Task ReturnRelease_WithSeveralSubjects_OneRestricted_HoldsThePlan(int first, int second)
+    {
+        var plan = await PlanAsync([HeldOutput(), HeldOutput()], Subject(first), Subject(second));
+
+        plan.Held.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        plan.Rows.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReturnRelease_ALevelASubjectOnlyInherits_DoesNotCount(bool recorded)
+    {
+        var matter = Root("sprk_matter", Limited);
+        var subject = Row(Limited, ("sprk_matter", "sprk_matter", matter));
+        if (recorded)
+            _world.Set(Document, subject, AccessInheritance.Column, new AccessInheritance([], false, Limited, false, null).Serialize());
+        var output = HeldOutput();
+
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+
+        StoredLevel(output).Should().Be(Standard);
+        RecordOf(output).OwnPermission.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ReturnRelease_ASubjectWithAnOwnLevelUnderAStricterParent_GivesItsOwnLevel()
+    {
+        var matter = Root("sprk_matter", Restricted);
+        var subject = Row(Restricted, ("sprk_matter", "sprk_matter", matter));
+        _world.Set(Document, subject, AccessInheritance.Column, new AccessInheritance([], false, Restricted, false, Limited).Serialize());
+        var output = HeldOutput();
+
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+
+        StoredLevel(output).Should().Be(Limited);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_WithALimitedSubject_AnOutputUnderARestrictedMatter_StaysRestricted_AndIsLimitedOnceTheMatterLoosens()
+    {
+        var matter = Root("sprk_matter", Restricted);
+        var output = HeldOutput(("sprk_matter", "sprk_matter", matter));
+
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], Subject(Limited)), default);
+
+        StoredLevel(output).Should().Be(Restricted, "never below what its parent gives");
+        RecordOf(output).OwnPermission.Should().Be(Limited);
+
+        _world.Set("sprk_matter", matter, Column, new OptionSetValue(Standard));
+        await Resolver().RefreshInheritedAccessPermissionAsync(Document, output);
+
+        StoredLevel(output).Should().Be(Limited, "its own level stays when the parent loosens");
+    }
+
+    [Theory]
+    [InlineData("no subject is named")]
+    [InlineData("a subject that does not exist")]
+    [InlineData("a subject that cannot be read")]
+    [InlineData("a level that is no known level")]
+    [InlineData("a record that cannot be read")]
+    [InlineData("a record that cannot be read, on a Limited subject")]
+    [InlineData("a Limited subject whose parent cannot be read")]
+    public async Task ReturnRelease_WhenASubjectsLevelCannotBeTold_HoldsThePlan_AndTheRetryReleases(string shape)
+    {
+        var output = HeldOutput();
+        var matter = Root("sprk_matter", Standard);
+        var known = Subject(Standard);
+        var subject = shape == "a Limited subject whose parent cannot be read"
+            ? Row(Limited, ("sprk_matter", "sprk_matter", matter))
+            : Subject(shape.EndsWith("on a Limited subject", StringComparison.Ordinal) ? Limited : Standard);
+        switch (shape)
+        {
+            case "a subject that does not exist":
+                _world.Remove(Document, subject);
+                break;
+            case "a subject that cannot be read":
+                _world.FailingRowReadsOf(Document, subject);
+                break;
+            case "a level that is no known level":
+                _world.Set(Document, subject, Column, new OptionSetValue(42));
+                break;
+            case "a record that cannot be read":
+            case "a record that cannot be read, on a Limited subject":
+                _world.Set(Document, subject, AccessInheritance.Column, "{not json");
+                break;
+            case "a Limited subject whose parent cannot be read":
+                _world.FailingRowReadsOf("sprk_matter", matter).FailingQueriesOf("sprk_matter");
+                break;
+        }
+
+        var plan = shape == "no subject is named"
+            ? await Resolver().PlanReturnReleaseAsync([output], [], default)
+            : await PlanAsync([output], known, subject);
+
+        plan.Held.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown);
+        plan.Rows.Should().BeEmpty();
+        StoredLevel(output).Should().Be(Restricted);
+        RecordOf(output).OwnUntilReturn.Should().BeTrue("the hold stands, so the next attempt can release");
+
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], known), default);
+        StoredLevel(output).Should().Be(Standard);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_WithStandardSubjects_WritesWhatItAlwaysWrote_AndAsksNothingOfTheirParents()
+    {
+        var unreadable = Root("sprk_matter", Standard);
+        var subject = Row(Standard, ("sprk_matter", "sprk_matter", unreadable));
+        _world.FailingRowReadsOf("sprk_matter", unreadable).FailingQueriesOf("sprk_matter");
+        var output = HeldOutput();
+        var expected = RecordOf(output).WithoutOwnNarrowing().Serialize();
+
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+
+        StoredLevel(output).Should().Be(Standard);
+        _world.ValueOf<string>(Document, output, AccessInheritance.Column).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_WithARestrictedSubject_HoldsThePlan_AndALaterAttemptReleasesOnceTheSubjectIsLoosened()
+    {
+        var subject = Subject(Restricted);
+        var output = HeldOutput();
+
+        var plan = await PlanAsync([output], subject);
+
+        plan.Held.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        _transactions.Should().BeEmpty();
+        StoredLevel(output).Should().Be(Restricted);
+        RecordOf(output).OwnUntilReturn.Should().BeTrue();
+
+        SetOwn(subject, Limited);
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+        StoredLevel(output).Should().Be(Limited, "the level is read at the release");
+    }
+
+    [Fact]
+    public async Task ReturnRelease_ReRunAfterALimitedRelease_WritesNothing_AndCountsTheRowAtItsLevel()
+    {
+        var subject = Subject(Limited);
+        var output = HeldOutput();
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+        _transactions.Clear();
+
+        var plan = await PlanAsync([output], subject);
+
+        var row = plan.Rows.Should().ContainSingle().Subject;
+        row.LevelAfter.Should().Be(Limited);
+        row.Kind.Should().Be(CoreAncestorResolver.ReturnReleaseKind.AlreadyReleased, "it is what the first attempt left");
+        row.Withheld.Should().BeFalse();
+        (await Resolver().ExecuteReturnReleaseAsync(plan, default)).Should().Be(0);
+        _transactions.Should().BeEmpty();
+        StoredLevel(output).Should().Be(Limited);
+    }
+
+    [Theory]
+    [InlineData("released at Standard", Limited)]
+    [InlineData("released at Standard", Restricted)]
+    [InlineData("released at Limited", Restricted)]
+    [InlineData("released at Standard, Limited only by its parent", Limited)]
+    [InlineData("set to Standard by hand", Limited)]
+    public async Task ReturnRelease_AnOutputWithoutTheHold_LooserThanASubjectIsNow_HoldsThePlan_AndReleasesNoOther(string shape, int subjectNow)
+    {
+        var subject = Subject(shape == "released at Limited" ? Limited : Standard);
+        var first = shape == "released at Standard, Limited only by its parent"
+            ? HeldOutput(("sprk_matter", "sprk_matter", Root("sprk_matter", Limited)))
+            : HeldOutput();
+        if (shape == "set to Standard by hand")
+            _world.Set(Document, first, Column, new OptionSetValue(Standard));
+        else
+            await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([first], subject), default);
+        var before = StoredLevel(first);
+        var second = HeldOutput();
+        SetOwn(subject, subjectNow);
+
+        var plan = await PlanAsync([second, first], subject);
+
+        plan.Held.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject);
+        StoredLevel(first).Should().Be(before, "a row without the hold is never changed by the release");
+        StoredLevel(second).Should().Be(Restricted);
+    }
+
+    [Theory]
+    [InlineData(Standard, Limited, true)]
+    [InlineData(Standard, Restricted, true)]
+    [InlineData(Limited, Restricted, true)]
+    [InlineData(Limited, Limited, false)]
+    [InlineData(Standard, Standard, false)]
+    public async Task ReturnRelease_ARowSetByHand_IsWithheld_OnlyWhenStricterThanTheSubjects(int subjectLevel, int setTo, bool withheld)
+    {
+        var output = HeldOutput();
+        _world.Set(Document, output, AccessInheritance.Column, null);
+        _world.Set(Document, output, Column, new OptionSetValue(setTo));
+
+        var plan = await PlanAsync([output], Subject(subjectLevel));
+
+        plan.Rows.Should().ContainSingle().Which.Withheld.Should().Be(withheld);
+    }
+
+    // ── A run that finishes without documents ───────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("held", Standard, null)]
+    [InlineData("held", Restricted, null)]
+    [InlineData("narrowed to Limited by hand", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("narrowed to Limited by hand", Limited, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("narrowed to Limited by hand", Restricted, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("the hold lowered to Limited by hand", Limited, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("narrowed to Restricted by hand", Restricted, null)]
+    [InlineData("opened by hand", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("released", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("released", Limited, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("released under a Restricted parent", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned)]
+    [InlineData("an unreadable record", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.RecordUnreadable)]
+    [InlineData("an unknown level", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.StoredLevelUnknown)]
+    [InlineData("a row that is gone", Standard, CoreAncestorResolver.ReturnReleaseHoldCodes.ReadFailed)]
+    public async Task CheckNothingReturned_IsOkOnlyWhenEveryOutputIsStillClosed(string shape, int subjectLevel, string? expected)
+    {
+        var subject = Subject(subjectLevel);
+        var closed = HeldOutput();
+        var output = shape == "a row that is gone" ? Guid.NewGuid() : HeldOutput();
+        switch (shape)
+        {
+            case "narrowed to Limited by hand":
+                SetOwn(output, Limited);
+                break;
+            case "narrowed to Restricted by hand":
+                SetOwn(output, Restricted);
+                break;
+            case "the hold lowered to Limited by hand":
+                _world.Set(Document, output, Column, new OptionSetValue(Limited));
+                break;
+            case "opened by hand":
+                SetOwn(output, Standard);
+                break;
+            case "released":
+                await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+                break;
+            case "released under a Restricted parent":
+                _world.Set(Document, output, AccessInheritance.Column, new AccessInheritance([], false, Restricted, false, null).Serialize());
+                break;
+            case "an unreadable record":
+                _world.Set(Document, output, AccessInheritance.Column, "{not json");
+                break;
+            case "an unknown level":
+                _world.Set(Document, output, Column, new OptionSetValue(42));
+                break;
+        }
+
+        _transactions.Clear();
+
+        (await Resolver().CheckNothingReturnedAsync([closed, output], default)).Should().Be(expected);
+
+        _transactions.Should().BeEmpty();
+        StoredLevel(closed).Should().Be(Restricted);
+    }
+
     // ── harness ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The plan over the run's subject documents (none given: one Standard subject, as most runs have).</summary>
+    private Task<CoreAncestorResolver.ReturnReleasePlan> PlanAsync(IReadOnlyCollection<Guid> outputs, params Guid[] subjects) =>
+        Resolver().PlanReturnReleaseAsync(outputs, subjects.Length == 0 ? [Subject(Standard)] : subjects, default);
+
+    /// <summary>A document the run reviewed, at a level of its own.</summary>
+    private Guid Subject(int own)
+    {
+        var id = Row(own);
+        SetOwn(id, own);
+        return id;
+    }
+
+    private void SetOwn(Guid document, int own)
+    {
+        _world.Set(Document, document, Column, new OptionSetValue(own));
+        _world.Set(Document, document, AccessInheritance.Column, own == Standard ? null : AccessInheritance.OwnNarrowing(own).Serialize());
+    }
 
     private static string Hold() => AccessInheritance.OwnNarrowingUntilReturn(Restricted).Serialize();
 

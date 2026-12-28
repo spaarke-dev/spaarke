@@ -31,6 +31,10 @@ public static class IntakeStatusCycles
     /// <summary>The Return and Record stages moved the request to Returned.</summary>
     public const string Return = "return";
 
+    /// <summary>The Return and Record stages moved the request to Returned, and the run finished without documents by an administrator's
+    /// decision (<see cref="IntakeRunState.WithoutDocuments"/>). The email says so instead of the stage's ordinary sentence.</summary>
+    public const string ReturnWithoutDocuments = "return-without-documents";
+
     /// <summary>A rejection moved the request back to In review. A run is rejected at most once (the rejection ends it), so the run id is the cycle.</summary>
     public const string Reject = "reject";
 }
@@ -73,7 +77,7 @@ public enum IntakeStatusEmailOutcome
 /// address means no send); no Cc or Bcc. The email is a reply under the request's EARLIEST usable communication (its originating mail, or
 /// else the first status email, both regarding the request and held by the sending mailbox), so every status email of a request lands in
 /// one thread; with no usable parent it is sent unthreaded.</para>
-/// <para><b>Content (ADR-015).</b> The subject and body are built only from fixed text per stage, the request number and a link. No
+/// <para><b>Content (ADR-015).</b> The subject and body are built only from fixed text per stage change, the request number and a link. No
 /// request, run or document text can reach them: the builder takes no free text. Logs carry ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - <see cref="CommunicationService"/> (the send) and <see cref="IScheduledJobLease"/> (the atomic claim).
 /// <i>Extension</i> - neither knows when an intake request should be told or what it is told; the send is composed unchanged.
@@ -122,6 +126,12 @@ public class IntakeStatusNotifier
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    /// <summary>The fixed status sentence of a stage change: the stage's own, or the one of a run that finished without documents.</summary>
+    private static string? StatusText(IntakeStageChange change) =>
+        change is { Stage: IntakeRequestStages.Returned, CycleKey: IntakeStatusCycles.ReturnWithoutDocuments }
+            ? IntakeDoorReturnBase.WithoutDocumentsText
+            : StatusText(change.Stage);
+
     /// <summary>The fixed status sentence of a stage, or null when the stage has no status email. The ONLY text of the body besides the number and link.</summary>
     internal static string? StatusText(int stage) => stage switch
     {
@@ -141,7 +151,7 @@ public class IntakeStatusNotifier
     {
         ArgumentNullException.ThrowIfNull(change);
         var settings = _options.CurrentValue.StatusEmails;
-        if (!settings.Enabled || StatusText(change.Stage) is not { } statusText)
+        if (!settings.Enabled || StatusText(change) is not { } statusText)
         {
             return (IntakeStatusEmailOutcome.NotSent, null);
         }
