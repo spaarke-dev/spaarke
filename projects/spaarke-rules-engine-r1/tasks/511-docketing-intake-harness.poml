@@ -39,7 +39,7 @@
   <constraints>
     <constraint source="project">Scope: Services/Intake/** belongs to spaarke-intake-pipeline-r1. Edit only the new Docketing harness folder and add exactly one line to IntakeHarnessRegistry; run /conflict-check first. Scope: all edits under Services/Intake/.</constraint>
     <constraint source="project">Extraction (506) is used only when available; when the extraction flag is off the harness still produces a candidate from the unextracted report (no extracted fields). Scope: the harness mapping.</constraint>
-    <constraint source="project">Order: the match step is built and registers nothing. The prerequisite change of spaarke-intake-pipeline-r1 (its tasks 063c and 063d) is on master before the persist step merges, and before anything registers a docketing step.</constraint>
+    <constraint source="project">Order: the match step is built and registers nothing. Three changes are on master, in this order: 063c and 063d (consolidation-r1), then the prerequisite change of spaarke-intake-pipeline-r1 on top of them (a persist step may return nothing, and IntakeHarnessPersistResult has an optional list of unplaced items). The third one is on master before the persist step merges, and before anything registers a docketing step.</constraint>
     <constraint source="owner">The owner has answered whether associates' reports and client instructions share one "Docketing" request type before the harness is registered. "Not answered" is not a yes: no request type, registry line or DI registration goes in with a default.</constraint>
   </constraints>
 
