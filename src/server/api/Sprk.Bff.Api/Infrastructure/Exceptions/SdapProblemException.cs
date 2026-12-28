@@ -47,8 +47,9 @@ public sealed class SdapProblemException : Exception
         string title,
         string? detail = null,
         int statusCode = 400,
-        Dictionary<string, object>? extensions = null)
-        : base($"{code}: {title}")
+        Dictionary<string, object>? extensions = null,
+        Exception? innerException = null)
+        : base($"{code}: {title}", innerException)
     {
         Code = code;
         Title = title;

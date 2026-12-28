@@ -56,7 +56,7 @@ internal static class EmailDocumentClassifier
     private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
     private const string ParentDocumentColumn = "sprk_parentdocument";
     private const string EmailArchiveColumn = "sprk_isemailarchive";
-    private const string CommunicationTypeColumn = "sprk_communicationtype";
+    internal const string CommunicationTypeColumn = "sprk_communicationtype";
 
     /// <summary>
     /// #3880: whether <paramref name="communication"/> is a kind whose documents follow it — an Email or a Message
