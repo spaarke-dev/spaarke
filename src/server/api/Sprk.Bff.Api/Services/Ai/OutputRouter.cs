@@ -201,6 +201,7 @@ public sealed class OutputRouter : IOutputRouter
             Disposition = binding.Disposition.ToLedgerValue(),
             Payload = capped.Payload,
             SourceRefs = sourceRefs is { Count: > 0 } ? sourceRefs : null,
+            DocumentRef = SessionLedger.DocumentRefOf(session),
             CreatedAt = DateTimeOffset.UtcNow,
         };
 

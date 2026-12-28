@@ -62,6 +62,10 @@ public class StoredSessionOutput
     [JsonPropertyName("sourceRefs")]
     public List<string>? SourceRefs { get; set; }
 
+    /// <summary>The document the output belongs to (see <c>SessionOutput.DocumentRef</c>); null on entries without the value.</summary>
+    [JsonPropertyName("documentRef")]
+    public string? DocumentRef { get; set; }
+
     /// <summary>UTC timestamp the output was written to the ledger.</summary>
     [JsonPropertyName("createdAt")]
     public DateTimeOffset CreatedAt { get; set; }

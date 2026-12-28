@@ -500,22 +500,36 @@ public class AnalysisAuthorizationFilter : IEndpointFilter
         EndpointFilterInvocationContext context, EndpointFilterDelegate next, Guid analysisId)
     {
         var httpContext = context.HttpContext;
-        var targets = await ResolveAnalysisReadTargetsAsync(httpContext, analysisId, _logger, AnalysisReadUnavailable(httpContext));
+        return await DecideAnalysisReadAsync(httpContext, analysisId, _logger) switch
+        {
+            FinanceCheckVerdict.Allowed => await next(context),
+            FinanceCheckVerdict.Denied => FinanceAuthorizationFilter.UniformRecordNotFound(httpContext),
+            _ => AnalysisReadUnavailable(httpContext),
+        };
+    }
+
+    /// <summary>
+    /// The analysis-read rule and the document withholding for one analysis, with "refused" and "could not be decided" kept
+    /// apart: <see cref="AuthorizeAnalysisAccessReportingFaultsAsync"/> and the reopened tabs and drafts of a chat session.
+    /// </summary>
+    internal static async Task<FinanceCheckVerdict> DecideAnalysisReadAsync(HttpContext httpContext, Guid analysisId, ILogger? logger)
+    {
+        var targets = await ResolveAnalysisReadTargetsAsync(httpContext, analysisId, logger, AnalysisReadUnavailable(httpContext));
 
         // UniformNotFoundFailClosed: only a genuine denial is the 404. Any other refusal is a question that got no answer.
-        var refusal = await EvaluateOutsideFilterAsync(httpContext, targets, FinanceDenial.UniformNotFoundFailClosed, _logger);
+        var refusal = await EvaluateOutsideFilterAsync(httpContext, targets, FinanceDenial.UniformNotFoundFailClosed, logger);
         if (refusal is not null)
         {
             return refusal is IStatusCodeHttpResult { StatusCode: StatusCodes.Status404NotFound }
-                ? refusal
-                : AnalysisReadUnavailable(httpContext);
+                ? FinanceCheckVerdict.Denied
+                : FinanceCheckVerdict.Faulted;
         }
 
-        return await DecideWithholdingAsync(httpContext, analysisId, _logger, undecidedIs503: true) switch
+        return await DecideWithholdingAsync(httpContext, analysisId, logger, undecidedIs503: true) switch
         {
-            AnalysisWithholding.Shown => await next(context),
-            AnalysisWithholding.Withheld => FinanceAuthorizationFilter.UniformRecordNotFound(httpContext),
-            _ => AnalysisReadUnavailable(httpContext),
+            AnalysisWithholding.Shown => FinanceCheckVerdict.Allowed,
+            AnalysisWithholding.Withheld => FinanceCheckVerdict.Denied,
+            _ => FinanceCheckVerdict.Faulted,
         };
     }
 

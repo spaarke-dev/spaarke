@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Errors;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Workspace;
@@ -171,6 +172,7 @@ public static class ChatEndpoints
         group.MapDelete("/sessions/{sessionId}", DeleteSessionAsync)
             .AddSessionOwnershipFilter()
             .AddAiAuthorizationFilter()
+            .WithMetadata(new ReportsSessionStoreFaults())
             .WithName("DeleteChatSession")
             .WithSummary("Delete a chat session")
             .WithDescription(
@@ -178,12 +180,15 @@ public static class ChatEndpoints
                 "doc-upload caches), removes the session from Redis and Cosmos, and archives it in " +
                 "Dataverse. Chat history is retained as an audit trail. Returns 500 with errorCode " +
                 "'session.durable-erasure-incomplete' if the file bytes could not be confirmed erased — " +
-                "in that case NOTHING was deleted and the request can be retried (FR-B06).")
+                "in that case NOTHING was deleted and the request can be retried (FR-B06). Returns 503 " +
+                "'session.store-unavailable' if a store does not answer or a write of the session is still running; " +
+                "retrying completes it.")
             .Produces(204)
             .ProducesProblem(401)
             .ProducesProblem(403)
             .ProducesProblem(404)
-            .ProducesProblem(500);
+            .ProducesProblem(500)
+            .ProducesProblem(503);
 
         // GET /api/ai/chat/sessions/{sessionId}/restore — restore session state for three-pane UI
         group.MapGet("/sessions/{sessionId}/restore", RestoreSessionAsync)
@@ -221,28 +226,33 @@ public static class ChatEndpoints
             .AddSessionOwnershipFilter()
             .AddAiAuthorizationFilter()
             .RequireRateLimiting("ai-stream")
+            .WithMetadata(new ReportsSessionStoreFaults())
             .WithName("SaveSessionTabs")
             .WithSummary("Persist workspace tabs and active tab id for a session (NFR-09)")
-            .WithDescription("Write-through persistence of non-Home workspace tabs and active selection. Used by SpaarkeAi WorkspacePane on every tab mutation (debounced ~200ms client-side). Home tab is recreated by ensureHomeTab() and is not persisted.")
+            .WithDescription("Write-through persistence of non-Home workspace tabs and active selection. Used by SpaarkeAi WorkspacePane on every tab mutation (debounced ~200ms client-side). Home tab is recreated by ensureHomeTab() and is not persisted. The body lists every open tab. closedTabIds names every tab the person closed: a stored tab with an unsaved draft, or one the last read did not return in full, is removed only then. discardedDraftTabIds names tabs whose stored draft the person discarded or saved as a document. Nothing is stored on 400 session.too-many-tabs, 413 session.tab-draft-too-large (one draft), 413 session.tabs-too-large (the whole session) and 503 session.store-unavailable (retry).")
             .Produces(204)
             .ProducesProblem(400)
             .ProducesProblem(401)
             .ProducesProblem(404)
-            .ProducesProblem(429);
+            .ProducesProblem(413)
+            .ProducesProblem(429)
+            .ProducesProblem(503);
 
         // GET /api/ai/chat/sessions/{sessionId}/tabs — read persisted workspace tabs (NFR-09, task 065)
         group.MapGet("/sessions/{sessionId}/tabs", GetTabsAsync)
             .AddSessionOwnershipFilter()
             .AddAiAuthorizationFilter()
             .RequireRateLimiting("ai-stream")
+            .WithMetadata(new ReportsSessionStoreFaults())
             .WithName("GetSessionTabs")
             .WithSummary("Retrieve persisted workspace tabs and active tab id for a session")
-            .WithDescription("Returns the most recently persisted non-Home tabs and active tab id. Empty list for sessions that have never persisted tabs.")
+            .WithDescription("Returns the most recently persisted non-Home tabs and active tab id. Empty list for sessions that have never persisted tabs. A tab holds ids and settings; its content is loaded with the caller's current access. A tab with state 'unavailable' or 'try-again' has no data. 503 session.store-unavailable or session.tabs-not-recorded: retry the read and do not save tabs until it has succeeded.")
             .Produces<SessionTabsResponse>()
             .ProducesProblem(400)
             .ProducesProblem(401)
             .ProducesProblem(404)
-            .ProducesProblem(429);
+            .ProducesProblem(429)
+            .ProducesProblem(503);
 
         // POST /api/ai/chat/sessions/{sessionId}/suggest — proactive follow-on suggestions
         // (spaarkeai-assistant-enhancements-r2 FR-B3/B5, task 022). ONE grounded, contextType-
@@ -272,13 +282,15 @@ public static class ChatEndpoints
         group.MapGet("/sessions/{sessionId}/compose-outputs", GetComposeOutputsAsync)
             .AddSessionOwnershipFilter()
             .AddAiAuthorizationFilter()
+            .WithMetadata(new ReportsSessionStoreFaults())
             .WithName("GetSessionComposeOutputs")
             .WithSummary("Read stored compose-disposition draft outputs for a session (FR-04)")
             .WithDescription("Projects the session ledger's compose-disposition SessionOutputs (ADR-040 store-before-render). ComposeWorkspace re-reads these to materialize AI-drafted content into the editor. Returns an empty list until a compose Binding writes an output (the write half — BindingDisposition.Compose + OutputRouter case — is core spaarke-ai-architecture-redesign-r2 task 010).")
             .Produces<IReadOnlyList<ComposeLedgerOutputDto>>()
             .ProducesProblem(400)
             .ProducesProblem(401)
-            .ProducesProblem(404);
+            .ProducesProblem(404)
+            .ProducesProblem(503);
 
         // POST /api/ai/chat/sessions/{sessionId}/compose-outputs/supersede — FR-17 undo/replace
         // (spaarkeai-compose-r2 task 034). Retract a prior compose draft as a LEDGER SUPERSESSION:
@@ -758,6 +770,10 @@ public static class ChatEndpoints
                     Label: request.ActiveItem.Label ?? string.Empty);
             }
 
+            // A draft in the session ledger goes into this turn's prompt only when the person may have it now.
+            var heldBackDrafts = await SessionContentRestore.HeldBackDraftsAsync(
+                httpContext, session, SessionContentRestore.PromptWindowOf(session.Outputs), logger, cancellationToken);
+
             // Create agent for this session — pass the user's message for conversation-aware
             // document chunk re-selection (FR-03, R2-054). When a document exceeds the 30K
             // token budget, this enables the DocumentContextService to select chunks most
@@ -776,7 +792,8 @@ public static class ChatEndpoints
                 // F-1/F-2/F-7 envelope-convergence (D1): forward the session ledger so the provider performs
                 // the ONE per-turn ContextEnvelope bind (fingerprint write, ADR-040) and consumes the bound
                 // envelope for the interactive prompt. The endpoint's separate bind below is retired.
-                ledgerOutputs: session.Outputs,
+                // A held-back draft keeps its row (turn ordinal, key) and has no payload.
+                ledgerOutputs: heldBackDrafts.Count == 0 ? session.Outputs : SessionContentRestore.WithoutPayloads(session.Outputs!, heldBackDrafts),
                 // spaarkeai-compose-r2 "summarize this document" reinforcement: forward the active
                 // document's session-file id so the Session Files manifest marks the active file and
                 // names it the default target when the LLM omits fileIds. Deterministic scoping lives
@@ -813,7 +830,11 @@ public static class ChatEndpoints
             // question. Appended AFTER history, BEFORE the user turn: volatile content
             // rides the tail so the [system]+[history] prefix stays prompt-cache-stable
             // (NFR-04). Recent-window + per-output caps in ChatHistoryManager.
-            var ledgerOutputsContext = ConversationContextProducer.BuildLedgerOutputsContext(session.Outputs);
+            // A draft the person may not have now is left out; the rows of the window are otherwise unchanged.
+            var ledgerOutputsContext = ConversationContextProducer.BuildLedgerOutputsContext(
+                heldBackDrafts.Count == 0
+                    ? session.Outputs
+                    : SessionContentRestore.PromptWindowOf(session.Outputs).Where(output => !heldBackDrafts.Contains(output.Key)).ToList());
             if (ledgerOutputsContext is not null)
             {
                 var augmented = new List<AiChatMessage>(history.Count + 1);
@@ -1180,6 +1201,17 @@ public static class ChatEndpoints
                     CancellationToken.None);
             }
         }
+        catch (SdapProblemException ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+        {
+            // The session was deleted while the turn ran, so the turn is not kept. The stream is committed: the stable code goes
+            // in-band, the same shape as the errors above.
+            logger.LogInformation("SendMessage not saved: session={SessionId}, code={Code}", sessionId, ex.Code);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                await WriteChatSSEAsync(response, new ChatSseEvent("typing_end", null), CancellationToken.None);
+                await WriteChatSSEAsync(response, new ChatSseEvent("error", $"[{ex.Code}] {ex.Detail}"), CancellationToken.None);
+            }
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error during SendMessage: session={SessionId}", sessionId);
@@ -1524,8 +1556,18 @@ public static class ChatEndpoints
                 detail: "Tenant ID not found in token claims (tid).");
         }
 
-        // Verify session exists before deleting (returns 404 if not found)
-        var session = await sessionManager.GetSessionAsync(tenantId, sessionId, cancellationToken);
+        // Verify session exists before deleting (returns 404 if not found, 503 when the stores do not answer)
+        ChatSession? session;
+        try
+        {
+            session = await sessionManager.GetSessionReportingFaultsAsync(tenantId, sessionId, cancellationToken);
+        }
+        catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, cancellationToken))
+        {
+            logger.LogWarning(ex, "DeleteSession: session={SessionId}, code={Code}", sessionId, SessionPersistenceService.StoreUnavailableCode);
+            return SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
+        }
+
         if (session is null)
         {
             return ProblemDetailsHelper.FromLegacyError(StatusCodes.Status404NotFound, $"Session {sessionId} not found");
@@ -1534,7 +1576,16 @@ public static class ChatEndpoints
         logger.LogInformation(
             "DeleteSession: session={SessionId}, tenant={TenantId}", sessionId, tenantId);
 
-        var erasure = await sessionManager.DeleteSessionAsync(tenantId, sessionId, cancellationToken);
+        SessionFileErasureResult erasure;
+        try
+        {
+            erasure = await sessionManager.DeleteSessionAsync(tenantId, sessionId, cancellationToken);
+        }
+        catch (SdapProblemException ex)
+        {
+            logger.LogWarning("DeleteSession not completed: session={SessionId}, code={Code}", sessionId, ex.Code);
+            return TabsProblem(httpContext, ex.StatusCode, ex.Title, ex.Detail, ex.Code);
+        }
 
         // spaarkeai-compose-r8 FR-B06 (task 063). A 204 here is a statement that the session and its
         // uploaded files are gone. When the durable byte erasure could not be confirmed, that statement
@@ -1606,18 +1657,30 @@ public static class ChatEndpoints
                 detail: "Tenant ID not found in token claims (tid).");
         }
 
-        var session = await sessionManager.GetSessionAsync(tenantId, sessionId, cancellationToken);
+        ChatSession? session;
+        try
+        {
+            session = await sessionManager.GetSessionReportingFaultsAsync(tenantId, sessionId, cancellationToken);
+        }
+        catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, cancellationToken))
+        {
+            logger.LogWarning(ex, "GetComposeOutputs: session={SessionId}, code={Code}", sessionId, SessionPersistenceService.StoreUnavailableCode);
+            return SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
+        }
+
         if (session is null)
         {
             return ProblemDetailsHelper.FromLegacyError(StatusCodes.Status404NotFound, $"Session {sessionId} not found");
         }
 
-        var outputs = ProjectComposeOutputs(session.Outputs);
+        var states = await SessionContentRestore.DecideDraftsAsync(
+            httpContext, session, ReadableComposeOutputs(session.Outputs).Where(o => !IsComposeRetraction(o)), logger, cancellationToken);
+        var outputs = ProjectComposeOutputs(session.Outputs, states);
 
         // NFR-07: identifiers + count only — never payload content.
         logger.LogDebug(
-            "GetComposeOutputs: session={SessionId}, tenant={TenantId}, composeOutputs={Count}",
-            sessionId, tenantId, outputs.Count);
+            "GetComposeOutputs: session={SessionId}, tenant={TenantId}, composeOutputs={Count}, notReturned={NotReturned}",
+            sessionId, tenantId, outputs.Count, outputs.Count(o => o.State is not null));
 
         return Results.Ok(outputs);
     }
@@ -1628,29 +1691,24 @@ public static class ChatEndpoints
     /// store-before-render consumer fails loud downstream), so a partial draft is omitted rather
     /// than shipped. Pure + <c>internal</c> for unit testing (task 016 HOOK #1).
     /// </summary>
-    internal static IReadOnlyList<ComposeLedgerOutputDto> ProjectComposeOutputs(IReadOnlyList<SessionOutput>? ledger)
-    {
-        if (ledger is null || ledger.Count == 0)
-        {
-            return Array.Empty<ComposeLedgerOutputDto>();
-        }
+    /// <param name="ledger">The session's outputs.</param>
+    /// <param name="states">
+    /// The decision per ledger key (<see cref="SessionContentRestore.DecideDraftsAsync"/>): an output with a state is listed
+    /// without its draft. A retraction has no draft and is always returned.
+    /// </param>
+    internal static IReadOnlyList<ComposeLedgerOutputDto> ProjectComposeOutputs(
+        IReadOnlyList<SessionOutput>? ledger, IReadOnlyDictionary<string, string?>? states = null) =>
+        ReadableComposeOutputs(ledger)
+            .Select(output => states?.GetValueOrDefault(output.Key) is { } state
+                ? new ComposeLedgerOutputDto(
+                    output.Key, output.BindingId, output.Turn, output.Disposition, JsonSerializer.SerializeToElement<object?>(null), state)
+                : new ComposeLedgerOutputDto(output.Key, output.BindingId, output.Turn, output.Disposition, output.Payload))
+            .ToList();
 
-        var result = new List<ComposeLedgerOutputDto>();
-        foreach (var output in ledger)
-        {
-            if (!string.Equals(output.Disposition, ComposeDisposition.DispositionValue, StringComparison.Ordinal))
-            {
-                continue;
-            }
-            if (SessionLedger.IsTruncationMarker(output.Payload))
-            {
-                continue;
-            }
-            result.Add(new ComposeLedgerOutputDto(
-                output.Key, output.BindingId, output.Turn, output.Disposition, output.Payload));
-        }
-        return result;
-    }
+    private static IEnumerable<SessionOutput> ReadableComposeOutputs(IReadOnlyList<SessionOutput>? ledger) =>
+        (ledger ?? []).Where(output =>
+            string.Equals(output.Disposition, ComposeDisposition.DispositionValue, StringComparison.Ordinal)
+            && !SessionLedger.IsTruncationMarker(output.Payload));
 
     /// <summary>
     /// POST /api/ai/chat/sessions/{sessionId}/compose-outputs/supersede
@@ -1803,6 +1861,7 @@ public static class ChatEndpoints
             Payload = payload,
             // Provenance — the superseded key this entry corrects (ADR-040).
             SourceRefs = new[] { supersedesRef },
+            DocumentRef = prior.DocumentRef,
             CreatedAt = DateTimeOffset.UtcNow,
         };
 
@@ -2461,11 +2520,10 @@ public static class ChatEndpoints
     //   - All four BFF decision criteria from ADR-013 answer "BFF" → stays here.
 
     /// <summary>
-    /// Defensive upper bound on incoming tab count. UI cap is MAX_WORKSPACE_TABS = 8 (FR-13),
-    /// but we tolerate up to 50 in the payload to absorb FIFO eviction races and future cap
-    /// adjustments without forcing a BFF redeploy.
+    /// The most tabs a save may list. How many of them may be new is <see cref="SessionTabMerge.MaxNewTabs"/>: a browser saves
+    /// back every tab it was given, and held drafts add to those.
     /// </summary>
-    internal const int MaxTabsInRequest = 50;
+    internal const int MaxTabsInRequest = 200;
 
     /// <summary>
     /// PATCH /api/ai/chat/sessions/{sessionId}/tabs
@@ -2500,10 +2558,9 @@ public static class ChatEndpoints
 
         if (request.Tabs.Count > MaxTabsInRequest)
         {
-            return Results.Problem(
-                statusCode: 400,
-                title: "Validation Error",
-                detail: $"Tabs payload cannot exceed {MaxTabsInRequest} entries. Received {request.Tabs.Count}.");
+            return TabsProblem(
+                httpContext, StatusCodes.Status400BadRequest, "Too many tabs",
+                $"Tabs payload cannot exceed {MaxTabsInRequest} entries. Received {request.Tabs.Count}.", SessionTabMerge.TooManyTabsCode);
         }
 
         // Map wire DTOs to persistence DTOs. The wire shape (camelCase JsonElement) and the
@@ -2530,12 +2587,23 @@ public static class ChatEndpoints
             "SaveTabs: session={SessionId}, tenant={TenantId}, tabCount={TabCount}, activeTabId={ActiveTabId}",
             sessionId, tenantId, storedTabs.Count, request.ActiveTabId ?? "(null)");
 
-        var updated = await persistence.SaveTabsAsync(
-            sessionId,
-            tenantId,
-            storedTabs,
-            request.ActiveTabId,
-            cancellationToken);
+        bool updated;
+        try
+        {
+            updated = await persistence.SaveTabsAsync(
+                sessionId,
+                tenantId,
+                storedTabs,
+                request.ActiveTabId,
+                request.ClosedTabIds,
+                request.DiscardedDraftTabIds,
+                cancellationToken);
+        }
+        catch (SdapProblemException ex)
+        {
+            logger.LogWarning("SaveTabs refused: session={SessionId}, code={Code}", sessionId, ex.Code);
+            return TabsProblem(httpContext, ex.StatusCode, ex.Title, ex.Detail, ex.Code);
+        }
 
         if (!updated)
         {
@@ -2570,7 +2638,17 @@ public static class ChatEndpoints
                 detail: "Tenant ID not found in token claims (tid).");
         }
 
-        var session = await persistence.LoadSessionAsync(tenantId, sessionId, cancellationToken);
+        StoredSession? session;
+        try
+        {
+            session = await persistence.LoadSessionReportingFaultsAsync(tenantId, sessionId, cancellationToken);
+        }
+        catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, cancellationToken))
+        {
+            logger.LogWarning(ex, "GetTabs: session={SessionId}, code={Code}", sessionId, SessionPersistenceService.StoreUnavailableCode);
+            return SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
+        }
+
         if (session is null)
         {
             return Results.Problem(
@@ -2583,21 +2661,55 @@ public static class ChatEndpoints
             "GetTabs: session={SessionId}, tenant={TenantId}, tabCount={TabCount}",
             sessionId, tenantId, session.Tabs.Count);
 
-        // Project persistence DTOs back to the wire shape. Identical field names, so this is
-        // effectively a pass-through; we keep the explicit projection to make the wire contract
-        // visible at the endpoint boundary (System.Text.Json camelCase via [JsonPropertyName]).
-        var wireTabs = session.Tabs
-            .Select(t => new SessionTabDto(t.Id, t.WidgetType, t.WidgetData, t.DisplayName))
-            .ToList();
+        var restored = await SessionContentRestore.RestoreTabsAsync(httpContext, session.Tabs, logger, cancellationToken);
 
-        return Results.Ok(new SessionTabsResponse(wireTabs, session.ActiveTabId));
+        // The next save must know which tabs this browser did not get in full, so that is recorded before it can save. Tabs it
+        // got in full after a reopen that withheld them are recorded too; that one may fail, the tabs are then only kept longer.
+        var newlyWithheld = session.Tabs.Any(t => t.Withheld != StoredWorkspaceTab.WithheldNow && restored.WithheldTabIds.Contains(t.Id));
+        var returnedAgain = session.Tabs.Any(t => t.Withheld == StoredWorkspaceTab.WithheldNow && restored.ReturnedTabIds.Contains(t.Id));
+        if (newlyWithheld || returnedAgain)
+        {
+            var recorded = await persistence.RecordReturnedTabsAsync(
+                sessionId, tenantId, restored.WithheldTabIds, restored.ReturnedTabIds, cancellationToken);
+            if (!recorded && newlyWithheld)
+            {
+                logger.LogWarning("GetTabs: session={SessionId}, code={Code}", sessionId, TabsNotRecordedErrorCode);
+                return TabsProblem(
+                    httpContext, StatusCodes.Status503ServiceUnavailable, "Service Unavailable",
+                    "The open tabs could not be returned right now. Try again shortly.", TabsNotRecordedErrorCode);
+            }
+        }
+
+        return Results.Ok(new SessionTabsResponse(restored.Tabs, session.ActiveTabId));
     }
+
+    /// <summary>
+    /// ADR-019 stable errorCode of GET /sessions/{id}/tabs: which tabs were withheld could not be stored, so no tabs are
+    /// returned. The client retries the read and saves no tabs before one succeeded.
+    /// </summary>
+    internal const string TabsNotRecordedErrorCode = "session.tabs-not-recorded";
+
+    private static IResult TabsProblem(HttpContext httpContext, int statusCode, string title, string? detail, string errorCode) =>
+        Results.Problem(
+            statusCode: statusCode,
+            title: title,
+            detail: detail,
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = errorCode,
+                ["correlationId"] = httpContext.TraceIdentifier
+            });
 
     /// <summary>
     /// R3 task 011 (FR-03 re-point) — map the LIVE persisted tab shape
     /// (<see cref="StoredWorkspaceTab"/>, written by <c>SaveTabsAsync</c>) onto the
     /// <see cref="WorkspaceTab"/> shape <c>SprkChatAgentFactory.BuildWorkspaceStateBlock</c>
     /// consumes for the (now identity-only) workspace-state prompt block.
+    ///
+    /// <para>
+    /// The block gets what every reader of stored tabs gets (<see cref="SessionTabContentRules.ForReturn"/>): the general title
+    /// and the permitted members; a type without a row is left out.
+    /// </para>
     ///
     /// <para>
     /// Field mapping: <c>id → Id</c>, <c>widgetType → WidgetType</c>,
@@ -2636,7 +2748,10 @@ public static class ChatEndpoints
         var result = new List<WorkspaceTab>(storedTabs.Count);
         for (var i = 0; i < storedTabs.Count; i++)
         {
-            var t = storedTabs[i];
+            if (SessionTabContentRules.ForReturn(storedTabs[i]) is not { } t)
+            {
+                continue;
+            }
 
             // Lenient polymorphic deserialization: the persisted widgetData carries a `kind`
             // discriminator for the typed widgets (Summary/DocumentViewer/Dashboard/Table/Email),
@@ -3905,11 +4020,24 @@ public record ChatSessionMessageInfo(string Role, string Content, DateTimeOffset
 /// record for explicitness). The frontend agent and BFF agent share this exact contract —
 /// do not rename without coordinated update.
 /// </summary>
-/// <param name="Tabs">Non-Home workspace tabs in display order. Empty list clears the persisted tabs.</param>
+/// <param name="Tabs">
+/// Every open non-Home tab, in display order. A stored tab that is absent was closed, except a tab with an unsaved draft and a tab
+/// the last read did not return in full: those stay until <paramref name="ClosedTabIds"/> names them.
+/// </param>
 /// <param name="ActiveTabId">Active tab id at save time. May be "home" or one of the Tabs entries' Id. Null = no active selection persisted.</param>
+/// <param name="ClosedTabIds">
+/// Optional. Every tab the person closed. It removes the stored tab with this id, also when <paramref name="Tabs"/> lists a new
+/// tab under the same id.
+/// </param>
+/// <param name="DiscardedDraftTabIds">
+/// Optional. Tabs whose stored unsaved draft the person discarded, or saved as a document. Send it with the first save that
+/// carries the document: a stored draft that is not named stays, in a held tab of its own.
+/// </param>
 public record SessionTabsRequest(
     [property: System.Text.Json.Serialization.JsonPropertyName("tabs")] IReadOnlyList<SessionTabDto> Tabs,
-    [property: System.Text.Json.Serialization.JsonPropertyName("activeTabId")] string? ActiveTabId);
+    [property: System.Text.Json.Serialization.JsonPropertyName("activeTabId")] string? ActiveTabId,
+    [property: System.Text.Json.Serialization.JsonPropertyName("closedTabIds")] IReadOnlyList<string>? ClosedTabIds = null,
+    [property: System.Text.Json.Serialization.JsonPropertyName("discardedDraftTabIds")] IReadOnlyList<string>? DiscardedDraftTabIds = null);
 
 /// <summary>
 /// Response body for GET /api/ai/chat/sessions/{sessionId}/tabs (NFR-09, task 065).
@@ -3923,19 +4051,26 @@ public record SessionTabsResponse(
 /// <summary>
 /// Wire DTO for a single persisted workspace tab — shared by PATCH request and GET response.
 ///
-/// Identical field shape to <see cref="Sprk.Bff.Api.Services.Ai.Sessions.StoredWorkspaceTab"/>;
-/// the endpoint handler maps between the two explicitly to make the wire contract visible at
-/// the HTTP boundary.
+/// The endpoint handlers map between this and
+/// <see cref="Sprk.Bff.Api.Services.Ai.Sessions.StoredWorkspaceTab"/>; what is kept of <see cref="WidgetData"/> is decided by
+/// <see cref="Sprk.Bff.Api.Services.Ai.Sessions.SessionTabContentRules"/>.
 /// </summary>
 /// <param name="Id">Tab identifier (client-generated, stable across persist/restore).</param>
 /// <param name="WidgetType">Widget kind to re-resolve via the client widget registry on restore.</param>
-/// <param name="WidgetData">Opaque widget payload pass-through. Null if the widget has no state.</param>
-/// <param name="DisplayName">Tab title displayed in the workspace tab strip.</param>
+/// <param name="WidgetData">The widget's ids and settings. Null if the widget has no state, or when <paramref name="State"/> is set.</param>
+/// <param name="DisplayName">Tab title displayed in the workspace tab strip; the general title of the widget type on return.</param>
+/// <param name="State">
+/// Response only. Absent for a tab returned in full. <c>unavailable</c>: what the tab shows is no longer available to the
+/// caller; <c>try-again</c>: that could not be checked now, or the document is being moved.
+/// </param>
 public record SessionTabDto(
     [property: System.Text.Json.Serialization.JsonPropertyName("id")] string Id,
     [property: System.Text.Json.Serialization.JsonPropertyName("widgetType")] string WidgetType,
     [property: System.Text.Json.Serialization.JsonPropertyName("widgetData")] System.Text.Json.JsonElement? WidgetData,
-    [property: System.Text.Json.Serialization.JsonPropertyName("displayName")] string DisplayName);
+    [property: System.Text.Json.Serialization.JsonPropertyName("displayName")] string DisplayName,
+    [property: System.Text.Json.Serialization.JsonPropertyName("state")]
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? State = null);
 
 /// <summary>
 /// SSE event payload for chat streaming.

@@ -334,7 +334,8 @@ public sealed class ContextBinder : IContextBinder
         return entry.Payload.Clone();
     }
 
-    private static bool TryReadLedgerResolutionKey(JsonElement args, out string key)
+    /// <summary>The key of the ledger row that <paramref name="args"/> name as the operand.</summary>
+    internal static bool TryReadLedgerResolutionKey(JsonElement args, out string key)
     {
         key = string.Empty;
         if (!args.TryGetProperty(LedgerResolutionMember, out var refEl) ||

@@ -991,15 +991,18 @@ public class ChatContextAuthorizationContractTests
         /// <param name="logs">Receives the host's log lines, for a test that states what an operator sees.</param>
         /// <param name="sessionStore">Wires the real session persistence service over <see cref="SessionStore"/>.</param>
         /// <param name="tenantCache">The cache in place of the in-memory one, for a test that states a Redis fault.</param>
+        /// <param name="services">Adds or replaces services of the host, for a test that needs one of the real ones.</param>
         public static async Task<ChatAuthHost> StartAsync(
-            ILoggerProvider? logs = null, bool sessionStore = false, ITenantCache? tenantCache = null)
+            ILoggerProvider? logs = null, bool sessionStore = false, ITenantCache? tenantCache = null,
+            Action<ChatAuthHost, IServiceCollection>? services = null)
         {
             var host = new ChatAuthHost();
-            await host.InitializeAsync(logs, sessionStore, tenantCache);
+            await host.InitializeAsync(logs, sessionStore, tenantCache, services);
             return host;
         }
 
-        private async Task InitializeAsync(ILoggerProvider? logs, bool sessionStore, ITenantCache? tenantCache)
+        private async Task InitializeAsync(
+            ILoggerProvider? logs, bool sessionStore, ITenantCache? tenantCache, Action<ChatAuthHost, IServiceCollection>? services)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Logging.ClearProviders();
@@ -1086,6 +1089,7 @@ public class ChatContextAuthorizationContractTests
             builder.Services.AddSingleton((ChatContextMappingService)RuntimeHelpers.GetUninitializedObject(typeof(ChatContextMappingService)));
             builder.Services.AddSingleton(new Mock<IPlaybookOrchestrationService>(MockBehavior.Strict).Object);
 
+            services?.Invoke(this, builder.Services);
             builder.WebHost.UseTestServer();
             _app = builder.Build();
             _app.UseRouting();
@@ -1191,6 +1195,14 @@ public class ChatContextAuthorizationContractTests
         {
             using var scope = _app!.Services.CreateScope();
             return await scope.ServiceProvider.GetRequiredService<ChatSessionManager>().GetSessionAsync(Tenant, sessionId);
+        }
+
+        /// <summary>Changes the stored session the way the server's own writers do.</summary>
+        public async Task ChangeSessionAsync(string sessionId, Func<ChatSession, ChatSession> change)
+        {
+            using var scope = _app!.Services.CreateScope();
+            var sessions = scope.ServiceProvider.GetRequiredService<ChatSessionManager>();
+            await sessions.UpdateSessionCacheAsync(change((await sessions.GetSessionAsync(Tenant, sessionId))!), CancellationToken.None);
         }
 
         public void VerifyNoSessionCreated() =>

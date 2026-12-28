@@ -79,6 +79,10 @@ public class ChatSessionLedgerRoundTripTests
         var upsertCaptured = new TaskCompletionSource<StoredSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         var hotContainer = new Mock<Container>();
         hotContainer
+            .Setup(c => c.ReadItemAsync<StoredSession>(
+                It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new CosmosException("Not found", HttpStatusCode.NotFound, 0, "", 0));
+        hotContainer
             .Setup(c => c.UpsertItemAsync(
                 It.IsAny<StoredSession>(),
                 It.IsAny<PartitionKey?>(),
@@ -335,6 +339,7 @@ public class ChatSessionLedgerRoundTripTests
                     Payload = payload,
                     WidgetId = null,
                     SourceRefs = new[] { "f-1", "d-1" },
+                    DocumentRef = "0f8fad5b-d9cb-469f-a165-70867728950e",
                     CreatedAt = t0.AddMinutes(4)
                 },
                 new()
@@ -467,6 +472,7 @@ public class ChatSessionLedgerRoundTripTests
             actual.Disposition.Should().Be(expected.Disposition);
             actual.WidgetId.Should().Be(expected.WidgetId);
             actual.SourceRefs.Should().BeEquivalentTo(expected.SourceRefs, o => o.WithStrictOrdering());
+            actual.DocumentRef.Should().Be(expected.DocumentRef);
             actual.CreatedAt.Should().Be(expected.CreatedAt);
             actual.Payload.GetRawText().Should().Be(expected.Payload.GetRawText(),
                 "the schema-validated payload must round-trip byte-identical");

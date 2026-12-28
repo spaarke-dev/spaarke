@@ -61,6 +61,7 @@ public class OutputRouterTests
         routed.Entry.Payload.GetRawText().Should().Be("""{"summary":"stored summary"}""");
         routed.Entry.SourceRefs.Should().BeEquivalentTo(new[] { "file-1" });
         routed.Session.Outputs.Should().ContainSingle(o => o.Key == routed.Entry.Key);
+        routed.Entry.DocumentRef.Should().NotBeNull().And.Be(SessionLedger.DocumentRefOf(session), "a new entry says which document it belongs to, or none");
     }
 
     [Fact]

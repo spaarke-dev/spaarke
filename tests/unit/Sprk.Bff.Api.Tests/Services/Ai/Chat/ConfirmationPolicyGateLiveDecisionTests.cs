@@ -88,6 +88,7 @@ public class ConfirmationPolicyGateLiveDecisionTests
             "an auto-executed invocation writes NO pending suspend marker");
         var outputs = (await sessionManager.GetSessionAsync(TenantId, sessionId))!.Outputs ?? [];
         outputs.Should().ContainSingle(o => o.BindingId == "loop", "the executed outcome is stored as a loop@t{n} ledger output (ADR-040)");
+        outputs.Single().DocumentRef.Should().NotBeNull("a new entry says which document it belongs to, or none");
     }
 
     // =====================================================================================

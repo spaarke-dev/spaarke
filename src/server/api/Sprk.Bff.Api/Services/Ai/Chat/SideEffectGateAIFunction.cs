@@ -711,6 +711,7 @@ public sealed class SideEffectGateAIFunction : AIFunction
                 Turn = turn,
                 Disposition = _declaredClass == ToolSideEffectClass.Communicate ? "email" : "record",
                 Payload = capped.Payload,
+                DocumentRef = SessionLedger.DocumentRefOf(session),
                 CreatedAt = DateTimeOffset.UtcNow,
             };
 

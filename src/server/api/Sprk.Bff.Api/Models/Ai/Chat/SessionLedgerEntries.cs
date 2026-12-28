@@ -38,6 +38,32 @@ public static class SessionLedger
     /// </summary>
     public static string BuildOutputKey(string bindingId, int turn) => $"{bindingId}@t{turn}";
 
+    /// <summary><see cref="SessionOutput.DocumentRef"/> of an output that belongs to no document.</summary>
+    public const string NoDocument = "none";
+
+    /// <summary>
+    /// The value a new output of <paramref name="session"/> carries in <see cref="SessionOutput.DocumentRef"/>: the document
+    /// the server read as the caller when it became the active document, else the session's own document (authorized on every
+    /// turn), else <see cref="NoDocument"/>.
+    /// </summary>
+    /// <remarks>
+    /// Null when the session's document is a stored file without a document record: such an output is decided by the session's
+    /// document, like an output that carries no value.
+    /// </remarks>
+    public static string? DocumentRefOf(ChatSession session)
+    {
+        if (DocumentRecordOf(session.ActiveDocument?.SprkDocumentId) is { } active)
+        {
+            return active.ToString("D");
+        }
+
+        return string.IsNullOrWhiteSpace(session.DocumentId) ? NoDocument : DocumentRecordOf(session.DocumentId)?.ToString("D");
+    }
+
+    /// <summary><paramref name="documentId"/> as a document record id, or null when it is not one.</summary>
+    internal static Guid? DocumentRecordOf(string? documentId) =>
+        Guid.TryParse(documentId?.Trim(), out var id) && id != Guid.Empty ? id : null;
+
     /// <summary>
     /// ADR-040 inline payload cap (UTF-8 bytes of the payload's raw JSON text). Payloads
     /// over this cap are ENFORCED at write time — replaced by a deterministic truncation
@@ -165,6 +191,12 @@ public sealed record SessionOutput
     /// <summary>Citations / document ids / ledger keys this output was grounded on.</summary>
     public IReadOnlyList<string>? SourceRefs { get; init; }
 
+    /// <summary>
+    /// The document this output belongs to, set by the server (<see cref="SessionLedger.DocumentRefOf"/>): a document record
+    /// id or <see cref="SessionLedger.NoDocument"/>. Null: decided by the session's own document or Analysis.
+    /// </summary>
+    public string? DocumentRef { get; init; }
+
     /// <summary>UTC timestamp the output was written to the ledger.</summary>
     public DateTimeOffset CreatedAt { get; init; }
 }
@@ -183,12 +215,23 @@ public sealed record SessionOutput
 /// camelCase policy applies only to this record's OUTER property names, not the nested element.
 /// </para>
 /// </summary>
+/// <param name="Key">The addressable ledger key.</param>
+/// <param name="BindingId">The Binding that produced the output.</param>
+/// <param name="Turn">The session turn.</param>
+/// <param name="Disposition">Always <c>compose</c>.</param>
+/// <param name="Payload">The draft; JSON <c>null</c> when <paramref name="State"/> is set.</param>
+/// <param name="State">
+/// Absent when the draft is returned. <c>unavailable</c>: the caller may not read what the draft belongs to, or it is gone;
+/// <c>try-again</c>: that could not be checked now. The ledger entry stays in both cases.
+/// </param>
 public sealed record ComposeLedgerOutputDto(
     string Key,
     string BindingId,
     int Turn,
     string Disposition,
-    JsonElement Payload);
+    JsonElement Payload,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? State = null);
 
 /// <summary>
 /// Request body for the FR-17 undo/replace supersession seam

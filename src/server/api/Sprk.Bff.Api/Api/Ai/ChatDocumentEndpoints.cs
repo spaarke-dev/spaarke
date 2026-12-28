@@ -819,6 +819,14 @@ public static class ChatDocumentEndpoints
                     ex.ErrorCode, documentId);
                 return ex.AsFeatureDisabled503();
             }
+            catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+            {
+                logger.LogInformation(
+                    "Document upload not kept: SessionId={SessionId}, DocumentId={DocumentId}, Code={Code}",
+                    sessionId, documentId, DeletedSessionMarker.SessionDeletedCode);
+                await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, documentId);
+                return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
             catch (Exception ex)
             {
                 // Non-fatal: legacy Redis writes already succeeded. Log the failure and let
@@ -1185,6 +1193,14 @@ public static class ChatDocumentEndpoints
             var updatedFiles = (session.UploadedFiles ?? Array.Empty<ChatSessionFile>()).Append(newFile).ToList();
             var updatedSession = session with { UploadedFiles = updatedFiles };
             await sessionManager.UpdateSessionCacheAsync(updatedSession, ct);
+        }
+        catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+        {
+            logger.LogInformation(
+                "Ingested archive not kept: SessionId={SessionId}, FileId={FileId}, Code={Code}",
+                sessionId, fileId, DeletedSessionMarker.SessionDeletedCode);
+            await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, fileId);
+            return DeletedSessionMarker.SessionDeletedProblem(httpContext);
         }
         catch (Exception ex)
         {

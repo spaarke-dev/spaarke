@@ -529,6 +529,7 @@ public sealed class TypedHandlerResumeExecutor
                 Disposition = "record",
                 Payload = capped.Payload,
                 SourceRefs = citations is { Count: > 0 } ? citations : null,
+                DocumentRef = SessionLedger.DocumentRefOf(session),
                 CreatedAt = DateTimeOffset.UtcNow,
             };
 
