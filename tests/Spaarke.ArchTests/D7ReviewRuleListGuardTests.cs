@@ -57,6 +57,18 @@ public sealed class D7ReviewRuleListGuardTests
             "Owner decision relayed by intake-pipeline-r1, 2026-12-25 (home state only). The prompt takes any state the draft names; intake corrects it in its prompt PR.",
         ["nda.review.no-outside-authority | Replan"] =
             "Agreed gap (intake, 2026-12-24): intake adds the wording to the re-plan prompt in its own prompt PR.",
+        ["nda.review.no-clause-by-design | Skill"] =
+            "Agreed gap (accelerator, 2026-12-27): the accelerator adds the wording to the skill in its own PR.",
+        ["nda.review.no-repeated-wording | Plan"] =
+            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
+        ["nda.review.no-repeated-wording | Replan"] =
+            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
+        ["nda.review.drafted-wording-flagged | Plan"] =
+            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
+        ["nda.review.drafted-wording-flagged | Replan"] =
+            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
+        ["nda.review.business-confirmations | Plan"] =
+            "Agreed gap (intake, 2026-12-24): intake adds the wording to the prompt in its own prompt PR.",
         ["nda.review.house-positions | Plan"] =
             "Intake r2 scope: the server does not receive the attorney's house positions yet.",
     };

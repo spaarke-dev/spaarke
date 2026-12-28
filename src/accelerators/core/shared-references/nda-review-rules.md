@@ -136,6 +136,30 @@ Skill: SKILL.md "the attorney's position replaces the playbook's, fallback inclu
 Plan: missing
 Replan: n/a: the first pass decides which position applies
 
+## rule: nda.review.no-clause-by-design
+Rule: Where the standard says on purpose that a topic has no model language (n/a), never insert a clause for it: delete or narrow the draft's text, or only comment. The attorney's house position on the topic still wins, and a playbook that merely lacks model language keeps nda.review.drafted-wording-flagged.
+Skill: missing
+Plan: "never insert a clause for it"
+Replan: "never insert a clause for it"
+
+## rule: nda.review.no-repeated-wording
+Rule: Leave out model language sentences that the clause already states.
+Skill: SKILL.md "Do not re-insert wording that is already in the clause: add only what is missing."
+Plan: missing
+Replan: missing
+
+## rule: nda.review.drafted-wording-flagged
+Rule: When an edit writes new words for a topic without model language, its comment says that the wording was drafted.
+Skill: SKILL.md "When a topic has no model language, the comment says the wording was drafted"
+Plan: missing
+Replan: missing
+
+## rule: nda.review.business-confirmations
+Rule: Business facts get a comment that asks for confirmation, never an edit: effective date, legal names, notice details and signatory authority under nda.housekeeping, venue under nda.governing-law-venue.
+Skill: SKILL.md "comment-only entries (omit `replace`) for business confirmations"
+Plan: missing
+Replan: n/a: a replacement adds no new finding
+
 ## one side only
 Parts of a text that state no shared rule, each with its opening words and the reason. The check fails on any other part, so a new
 rule cannot be added to one text unnoticed. `undecided` marks a real difference that the owners still have to settle.
@@ -144,7 +168,6 @@ rule cannot be added to one text unnoticed. `undecided` marks a real difference 
 - Skill: "Write the result to `review.json`" | the skill's own output file
 - Skill: "Write `edit-plan.json`" | the skill's own output file
 - Skill: "`after` + `insert` for pure additions" | the shape of an edit
-- Skill: "comment-only entries (omit `replace`) for business confirmations" | undecided: the server prompt does not ask for confirmations of dates, names or venue
 - Skill: "a bookmark per touched section" | the server writes bookmarks from data
 - Skill: "one `summary` row per commented change" | the server numbers summary rows from data
 - Skill: "`review_basis`, `provenance`" | the server writes these from data

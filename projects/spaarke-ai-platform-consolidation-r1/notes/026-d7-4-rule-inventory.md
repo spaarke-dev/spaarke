@@ -55,7 +55,9 @@ either. The state rule is the owner's own decision and was already worded before
 
 The accelerator agrees the list and the skill side, with one wording change, applied: the fallback rule now names the skill's exception
 for the Aggressive approach (`SKILL.md` step 4). The server has no such setting, so the owner's decision C2 stands for the prompts.
-It confirmed all 21 skill quotes. Read in its session's closing report; the message itself had not arrived.
+It confirmed all 21 skill quotes. Differences 1, 3, 4 and 5 above are now rules on the list (25 rules), each with a baseline entry where a
+text does not state it yet. Its optional wording for the governing-law state rule was not taken: the owner's wording stays, and "only
+where the line calls for it" already covers the one-sided standards, which name whose home state.
 
 Three skill corrections follow in the accelerator's own pull request, and this merge does not wait for them: the governing-law state
 rule, no inserted clause for topics that have none by design, and business confirmations that also cover notice details and
