@@ -525,6 +525,8 @@ Per the [two-tier naming policy (NFR-03 / NFR-10)](../architecture/AI-SEARCH-IND
 | **OpenAI embedding deployment** | `text-embedding-3-large` (3072-dim) | `text-embedding-3-large` | `text-embedding-3-large` |
 | **Service Bus namespace** | (env-specific — verify per FR-21 #3) | TBD | TBD |
 
+**The Prod column is not a live environment.** The former shared production resources (`spaarke-search-prod`, `sprk-platform-prod-kv`, `spaarke-bff-prod`) were deleted on 2026-08-31. Production is per customer, with the names in the [naming convention](../architecture/AZURE-RESOURCE-NAMING-CONVENTION.md#per-customer-resources).
+
 **Per `NFR-05`**: this project explicitly excludes prod work — that column is a placeholder for future environment factory work (`spaarke-environment-factory-r1` is the downstream consumer of this guide). Do NOT run `Deploy-AllIndexes.ps1` against prod or demo during the `spaarke-ai-azure-setup-dev-r1` project execution window.
 
 ### Per-customer (sub-tenant) variables

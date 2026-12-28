@@ -7,6 +7,11 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-28 - Examples no longer name the deleted production app
+
+- **`spaarke-bff-prod` and `api.spaarke.com`** went with the shared production stack on 2026-08-31 (owner, 2026-12-28: clean up). Updated: the skills `deploy-new-release` (URL examples) and `provision-environment` (consent URL example), and `constraints/webresource.md` (no production entry; a customer's API address is in `sprk_BffApiBaseUrl`; dev address corrected).
+- The incident, monitoring, rotation, release and quick-start guides under `docs/` were corrected in the same change.
+
 ###### 2026-12-27 - `deploy-bff-api.yml` deleted
 
 - **The workflow deployed only to the shared production App Service**, decommissioned 2026-08-31 (owner, 2026-12-27: remove it). Customers get the BFF from `publish-bff-artifact.yml` plus the control plane's H9 step; dev from `scripts/Deploy-BffApi.ps1`.
