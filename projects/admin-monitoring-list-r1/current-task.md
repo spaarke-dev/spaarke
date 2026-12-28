@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 004 - Create the parts on dev |
 | **Step** | Prepared (`notes/004-dev-schema.md`): role script written, three dry runs clean at `c0c97731af`, sent to uac-r2 |
-| **Status** | A (table, views, form, menu entry) is live on dev and verified. B (role and rights): dry run clean at `c0c97731af`, sent to uac-r2, which asks the owner itself |
-| **Next Action** | When uac-r2 confirms the owner's yes: send the release coordinator the role commands (new full export of that commit; -Apply, -Verify, second -Apply), then -Verify again here and record it. Then 005 (change tracking on; wait and retry in the screens script) and 017. Raw output stays out of git, issues and the PR. Do not change the role script before B has run |
+| **Status** | A (table, views, form, menu entry) is live on dev and verified; the list opens in the app. B (role and rights): owner's yes given here and to uac-r2, 2026-12-27; commands sent to the release coordinator, result not in yet |
+| **Next Action** | When B reports: run `Set-SystemAlertRole.ps1 -Verify` here from the export `C:/tmp/aml004/full`, wait for uac-r2's count of the business-unit copies, record both in `notes/004-dev-schema.md`, close 004. Then 005 (change tracking on; wait and retry in the screens script) and 017. Giving the role to people is a separate yes. Raw output stays out of git, issues and the PR. Do not change the role script before B has run |
 
 ## State
 
