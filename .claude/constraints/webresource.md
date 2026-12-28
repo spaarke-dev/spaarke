@@ -103,14 +103,13 @@ Spaarke.MyModule._getApiBaseUrl = function () {
     try {
         var clientUrl = Xrm.Utility.getGlobalContext().getClientUrl();
         if (clientUrl.indexOf("spaarkedev1.crm.dynamics.com") !== -1)
-            return "https://spe-api-dev-67e2xz.azurewebsites.net";
+            return "https://spaarke-bff-dev.azurewebsites.net";
         if (clientUrl.indexOf("spaarkeuat.crm.dynamics.com") !== -1)
             return "https://spaarke-bff-uat.azurewebsites.net";
-        if (clientUrl.indexOf("spaarkeprod.crm.dynamics.com") !== -1)
-            return "https://spaarke-bff-prod.azurewebsites.net";
+        // No production entry: each customer has its own API address, in the Dataverse environment variable sprk_BffApiBaseUrl.
         return "https://localhost:5001";
     } catch (e) {
-        return "https://spe-api-dev-67e2xz.azurewebsites.net";
+        return "https://spaarke-bff-dev.azurewebsites.net";
     }
 };
 ```

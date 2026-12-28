@@ -2059,7 +2059,7 @@ Interactive-mode sub-flows below assume a live operator; batch mode returns befo
     Example (shape only — real values substituted at runtime):
       https://login.microsoftonline.com/<customer-tenant-guid>/adminconsent
         ?client_id=<multitenant-bff-app-id>
-        &redirect_uri=https%3A%2F%2Fspaarke-bff-prod.azurewebsites.net%2Fapi%2Fonboarding%2Fconsent-callback
+        &redirect_uri=https%3A%2F%2Fsprk-<customerId>-prod-api.azurewebsites.net%2Fapi%2Fonboarding%2Fconsent-callback
         &state=<runId>
 
   The customer admin clicks, signs in with a Global Admin account, and consents.

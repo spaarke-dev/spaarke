@@ -220,20 +220,53 @@ public class ChatSessionManager
     /// <param name="sessionId">Session ID to look up.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The <see cref="ChatSession"/> or <c>null</c> if not found.</returns>
-    public virtual async Task<ChatSession?> GetSessionAsync(
+    public virtual Task<ChatSession?> GetSessionAsync(
         string tenantId,
         string sessionId,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        ReadSessionAsync(tenantId, sessionId, reportReadFaults: false, ct);
+
+    /// <summary>
+    /// <see cref="GetSessionAsync"/> for a caller that must tell "not there" from "could not be read": a session-store
+    /// (Cosmos DB) read that fails is thrown. A session the store does not hold is read on as in
+    /// <see cref="GetSessionAsync"/>, and a Redis fault that the session store can answer is not a failed read.
+    /// </summary>
+    /// <param name="tenantId">Tenant ID (multi-tenant isolation).</param>
+    /// <param name="sessionId">Session ID to look up.</param>
+    /// <param name="ct">Cancellation token.</param>
+    internal Task<ChatSession?> GetSessionReportingFaultsAsync(
+        string tenantId,
+        string sessionId,
+        CancellationToken ct = default) =>
+        ReadSessionAsync(tenantId, sessionId, reportReadFaults: true, ct);
+
+    private async Task<ChatSession?> ReadSessionAsync(
+        string tenantId,
+        string sessionId,
+        bool reportReadFaults,
+        CancellationToken ct)
     {
+        // A reporting read with a session store behind the cache lets the store answer when Redis faults.
+        var storeAnswersForCache = reportReadFaults && _persistence is not null;
+
         // Hot path: Redis cache (ADR-009 — Redis first). Tenant-scoped key produced by
         // ITenantCache: tenant:{tenantId}:session:{sessionId}:v1 (spaarke-redis-cache-remediation-r1 FR-05).
-        var cached = await _cache.GetAsync<ChatSession>(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
-        if (cached is not null)
+        try
         {
-            _logger.LogDebug("Cache HIT for session {SessionId} (tenant={TenantId})", sessionId, tenantId);
-            // Refresh sliding TTL on access
-            await _cache.RefreshAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
-            return cached;
+            var cached = await _cache.GetAsync<ChatSession>(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
+            if (cached is not null)
+            {
+                _logger.LogDebug("Cache HIT for session {SessionId} (tenant={TenantId})", sessionId, tenantId);
+                // Refresh sliding TTL on access
+                await _cache.RefreshAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
+                return cached;
+            }
+        }
+        catch (Exception ex) when (storeAnswersForCache && ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Redis read failed for session {SessionId} (tenant={TenantId}) — reading the session store",
+                sessionId, tenantId);
         }
 
         // Warm path: Cosmos DB fallback (decision D-06 — checked before Dataverse on Redis miss).
@@ -253,9 +286,11 @@ public class ChatSessionManager
             StoredSession? storedSession = null;
             try
             {
-                storedSession = await _persistence.LoadSessionAsync(tenantId, sessionId, ct);
+                storedSession = reportReadFaults
+                    ? await _persistence.LoadSessionReportingFaultsAsync(tenantId, sessionId, ct)
+                    : await _persistence.LoadSessionAsync(tenantId, sessionId, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!reportReadFaults && ex is not OperationCanceledException)
             {
                 _logger.LogWarning(ex,
                     "Cosmos DB read failed for session {SessionId} (tenant={TenantId}) — " +
@@ -267,7 +302,7 @@ public class ChatSessionManager
             {
                 // Map StoredSession back to ChatSession and re-warm the Redis hot cache
                 var cosmosSession = MapStoredSessionToChatSession(storedSession);
-                await CacheSessionAsync(cosmosSession, ct);
+                await RewarmCacheAsync(cosmosSession, storeAnswersForCache, ct);
 
                 _logger.LogDebug(
                     "Cosmos DB HIT for session {SessionId} — Redis re-warmed (tenant={TenantId})",
@@ -286,8 +321,26 @@ public class ChatSessionManager
         }
 
         // Re-warm the cache so subsequent requests hit Redis
-        await CacheSessionAsync(session, ct);
+        await RewarmCacheAsync(session, storeAnswersForCache, ct);
         return session;
+    }
+
+    /// <summary>
+    /// <see cref="CacheSessionAsync"/> after a read; <paramref name="faultIsIgnored"/> keeps a session that was read when
+    /// Redis cannot take it back.
+    /// </summary>
+    private async Task RewarmCacheAsync(ChatSession session, bool faultIsIgnored, CancellationToken ct)
+    {
+        try
+        {
+            await CacheSessionAsync(session, ct);
+        }
+        catch (Exception ex) when (faultIsIgnored && ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Redis write failed for session {SessionId} (tenant={TenantId}) — continuing without hot cache",
+                session.SessionId, session.TenantId);
+        }
     }
 
     /// <summary>
