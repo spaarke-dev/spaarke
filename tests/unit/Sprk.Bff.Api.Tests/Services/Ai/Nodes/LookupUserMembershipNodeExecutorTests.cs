@@ -369,7 +369,7 @@ public class LookupUserMembershipNodeExecutorTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_MissingUserId_ReturnsValidationError()
+    public async Task ExecuteAsync_MissingUserId_FailsCoded_NoResolverCall()
     {
         // Arrange — context has no UserId set, no previous outputs with userId
         var context = CreateContext(
@@ -382,13 +382,67 @@ public class LookupUserMembershipNodeExecutorTests
 
         // Assert
         result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(NodeErrorCodes.ValidationFailed);
+        result.ErrorCode.Should().Be(LookupUserMembershipNodeExecutor.NoRunUserCode);
         result.ErrorMessage.Should().Contain("UserId");
         _resolverMock.Verify(
             r => r.ResolveAsync(It.IsAny<Guid>(), It.IsAny<string>(),
                 It.IsAny<MembershipResolveOptions>(), It.IsAny<CancellationToken>()),
             Times.Never,
             "resolver should NOT be called when UserId is missing");
+    }
+
+    // ── #4179: the run's user comes from the run context alone ──────────────────────────────
+
+    [Fact]
+    public async Task ExecuteAsync_APreviousOutputCarryingAUserId_IsNotARunUser()
+    {
+        // must fire: a userId in an earlier node's output never stands in for the run's user.
+        var context = CreateContext(
+            configJson: """{"entityType":"sprk_matter"}""",
+            outputVariable: "myMatters",
+            userId: null,
+            previous: new Dictionary<string, NodeOutput>
+            {
+                ["lookup"] = NodeOutput.Ok(Guid.NewGuid(), "lookup", new { userId = Guid.NewGuid().ToString() }),
+            });
+
+        var result = await _executor.ExecuteAsync(context, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(LookupUserMembershipNodeExecutor.NoRunUserCode);
+        _resolverMock.Verify(
+            r => r.ResolveAsync(It.IsAny<Guid>(), It.IsAny<string>(),
+                It.IsAny<MembershipResolveOptions>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_TheContextUser_IsResolved_EvenWithAPreviousOutputCarryingAnotherUserId()
+    {
+        // must not fire: the run's user resolves as before, and an earlier output's userId does not replace it.
+        var runUser = Guid.NewGuid();
+        _resolverMock
+            .Setup(r => r.ResolveAsync(runUser, "sprk_matter", It.IsAny<MembershipResolveOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BuildEmptyResponse("sprk_matter", runUser));
+        var context = CreateContext(
+            configJson: """{"entityType":"sprk_matter"}""",
+            outputVariable: "myMatters",
+            userId: runUser,
+            previous: new Dictionary<string, NodeOutput>
+            {
+                ["lookup"] = NodeOutput.Ok(Guid.NewGuid(), "lookup", new { userId = Guid.NewGuid().ToString() }),
+            });
+
+        var result = await _executor.ExecuteAsync(context, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _resolverMock.Verify(
+            r => r.ResolveAsync(runUser, "sprk_matter", It.IsAny<MembershipResolveOptions>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _resolverMock.Verify(
+            r => r.ResolveAsync(It.Is<Guid>(g => g != runUser), It.IsAny<string>(),
+                It.IsAny<MembershipResolveOptions>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Fact]
@@ -549,7 +603,8 @@ public class LookupUserMembershipNodeExecutorTests
     private static NodeExecutionContext CreateContext(
         string? configJson,
         string? outputVariable,
-        Guid? userId = null)
+        Guid? userId = null,
+        IReadOnlyDictionary<string, NodeOutput>? previous = null)
     {
         var nodeId = Guid.NewGuid();
         var actionId = Guid.NewGuid();
@@ -577,7 +632,8 @@ public class LookupUserMembershipNodeExecutorTests
             ExecutorType = ExecutorType.LookupUserMembership,
             Scopes = new ResolvedScopes([], [], []),
             TenantId = "test-tenant",
-            UserId = userId
+            UserId = userId,
+            PreviousOutputs = previous ?? new Dictionary<string, NodeOutput>()
         };
     }
 
