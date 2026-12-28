@@ -600,112 +600,18 @@ public class IntakeMailboxStep
         return await ReadUnrestrictedFilingAsync(communicationId, (IntakeRunStore.RequestEntity, requestId), ct).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Which lookups file a record under another for <see cref="ReadUnrestrictedFilingAsync"/>: the one lineage map, and the two kinds of
-    /// record it leaves out, a request (the links the container rules follow) and a project or work assignment (their own filing lookups).
-    /// </summary>
-    private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> RequestFiling =
-        new Dictionary<string, IReadOnlyDictionary<string, string>>(ParentLineage.ChildFiling, StringComparer.OrdinalIgnoreCase)
-        {
-            [IntakeRunStore.RequestEntity] = RecordContainerResolver.ChildAncestorLinks.For(IntakeRunStore.RequestEntity)!.FollowedLinks
-                .ToDictionary(l => l.LinkColumn, l => l.Target, StringComparer.OrdinalIgnoreCase),
-            [SecureRootInheritance.WorkAssignment] = SecureRootInheritance.TypedLookupsOf(SecureRootInheritance.WorkAssignment)
-                .ToDictionary(l => l.Column, l => l.Table, StringComparer.OrdinalIgnoreCase),
-        };
-
-    /// <summary>
-    /// The records the row is filed under, at any depth; null when the row or one of them is Restricted. The walk of
-    /// <see cref="IsRestrictedAsync"/>, but the stored level of every record on the way is ranked, an inherited one too, and each is named to the caller.
-    /// </summary>
+    /// <summary>The records the row is filed under, at any depth; null when the row or one of them is Restricted (<see cref="FiledAccessLevel"/>).</summary>
     private async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadUnrestrictedFilingAsync(
         Guid communicationId, (string Table, Guid Id) self, CancellationToken ct)
     {
-        var walk = new ParentLineageWalk(_entities, _columns,
-            [InheritedAccessPermission.Column, CoreAncestorResolver.RegardingRecordIdColumn, CoreAncestorResolver.RegardingRecordTypeColumn], RequestFiling);
-        var seen = new HashSet<(string Table, Guid Id)> { self };
-        IReadOnlyList<(string Table, Guid Id)> level = [self];
-        for (var depth = 0; level.Count > 0; depth++)
-        {
-            if (depth > ParentLineageWalk.MaxDepth)
-            {
-                throw Unfinished("too_deep");
-            }
-
-            var next = new List<(string Table, Guid Id)>();
-            foreach (var (table, id) in level)
-            {
-                if ((await walk.RowsAsync(table, [id], ct).ConfigureAwait(false)).FirstOrDefault() is not { } row)
-                {
-                    throw Unfinished("record_missing");
-                }
-
-                if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
-                {
-                    return null;
-                }
-
-                var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
-                next.AddRange(parents.Where(seen.Add));
-                var (paired, isUnknown) = await PairParentOfAsync(row, parents, ct).ConfigureAwait(false);
-                if (isUnknown)
-                {
-                    throw Unfinished("pair_unknown");
-                }
-
-                if (paired is { } parent && seen.Add(parent))
-                {
-                    next.Add(parent);
-                }
-            }
-
-            level = next;
-        }
-
-        seen.Remove(self);
-        return [.. seen];
-
-        IntakeMailUnfinishedException Unfinished(string reason)
+        var filed = await FiledAccessLevel.ReadAsync(_entities, _columns, self, ct).ConfigureAwait(false);
+        if (filed is FiledAccessLevel.Answer.NotTold(var reason))
         {
             _logger.LogWarning("Email door: {Table} {RecordId}: whether it is under a restricted record is not known ({Reason})", self.Table, self.Id, reason);
-            return new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
-        }
-    }
-
-    /// <summary>
-    /// The record a request's or a project's regarding pair names when no lookup repeats it, the two tables whose pair files a record on its
-    /// own. The container rules have accepted the request's pair, so one without a type repeats a contact or an organization.
-    /// </summary>
-    private async Task<((string Table, Guid Id)? Parent, bool IsUnknown)> PairParentOfAsync(
-        Entity row, IReadOnlyList<(string Table, Guid Id)> typed, CancellationToken ct)
-    {
-        var text = row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn);
-        var type = row.GetAttributeValue<EntityReference>(CoreAncestorResolver.RegardingRecordTypeColumn)?.Id;
-        if (row.LogicalName != IntakeRunStore.RequestEntity)
-        {
-            var (parent, undetermined) = await SecureRootInheritance.PairParentAsync(_entities, row.LogicalName, text, type, ct).ConfigureAwait(false);
-            return (parent is null ? null : (parent.EntityLogicalName, parent.RecordId), undetermined is not null);
+            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
         }
 
-        if (string.IsNullOrWhiteSpace(text) || type is not { } typeId)
-        {
-            return (null, false);
-        }
-
-        if (!Guid.TryParse(text.Trim(), out var id))
-        {
-            return (null, true);
-        }
-
-        if (typed.Any(p => p.Id == id))
-        {
-            return (null, false);
-        }
-
-        var named = (await _entities.RetrieveAsync(SecureRootInheritance.RecordTypeRefEntity, typeId, ["sprk_recordlogicalname"], ct).ConfigureAwait(false))
-            .GetAttributeValue<string>("sprk_recordlogicalname")?.Trim().ToLowerInvariant();
-        return string.IsNullOrEmpty(named) || RecordContainerResolver.ChildAncestorLinks.KindOf(named) is not { } kind
-            ? (null, true)
-            : (kind == RecordContainerResolver.ChildAncestorLinks.RecordKind.Party ? null : (named, id), false);
+        return (filed as FiledAccessLevel.Answer.Told)?.Above;
     }
 
     /// <summary>
