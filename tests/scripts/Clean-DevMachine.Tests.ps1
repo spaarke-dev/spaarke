@@ -486,13 +486,14 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
             Add-Temp 'wt-ebilling-2' 'fix/something'
             Add-Owner $f $script:T['wt-ebilling-2'] @{} 50
             Publish-File $f 'projects/unified-access-control-r2/README.md' 'dormant: not in INDEX.md, not archived'
+            Publish-File $f 'projects/paused-report-r1/.archived' (Get-Marker 'C:/none/y' 'work/paused-report-r1' -Status 'Paused')
             Publish-File $f 'projects/old-wizard-r1/.archived' (Get-Marker 'C:/none/x' 'work/old-wizard-r1')
-            foreach ($case in @('midname', 'feat/ip-r1-x'), @('ip-r1-leaf', 'fix/leaf'), @('initials', 'fix/uac-2152-check'), @('wt-unified-access-control', 'fix/z')) {
+            foreach ($case in @('midname', 'feat/ip-r1-x'), @('ip-r1-leaf', 'fix/leaf'), @('initials', 'fix/uac-2152-check'), @('oneword', 'module/task-5'), @('ebilling.old', 'fix/y'), @('halted', 'fix/paused-report-x'), @('wt-unified-access-control', 'fix/z')) {
                 Add-Temp $case[0] $case[1]
                 Add-Owner $f $script:T[$case[0]] @{} 50
             }
             Add-Temp 'titled'
-            Add-Owner $f $script:T.titled @{ title = 'IP module task 4: reminders' } 50
+            Add-Owner $f $script:T.titled @{ title = 'Reminders for the IP module.' } 50
             Add-Session $f 'coordinator' @{ sessionId = 'local_coordinator'; cwd = $f.Main; isArchived = $true; shellFolders = @('C:/none/spaarke-wt-ebilling-r1') }
             Add-Temp 'coordinated'
             Add-Owner $f $script:T.coordinated @{ spawnedFrom = @{ sessionId = 'local_coordinator' } } 50
@@ -567,6 +568,9 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
         @{ name = 'midname'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
         @{ name = 'ip-r1-leaf'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
         @{ name = 'initials'; why = 'belongs to an open project: named after unified-access-control-r2' }
+        @{ name = 'oneword'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'ebilling.old'; why = 'belongs to an open project: named after ebilling-r1' }
+        @{ name = 'halted'; why = 'belongs to an open project: named after paused-report-r1' }
         @{ name = 'wt-unified-access-control'; why = 'belongs to an open project: named after unified-access-control-r2' }
         @{ name = 'titled'; why = 'belongs to an open project: its archived session \S+ also worked on spaarke-ip-module-r1' }
         @{ name = 'coordinated'; why = 'belongs to an open project: its archived session \S+, or the session that started it \(local_coordinator\), also worked on C:\\none\\spaarke-wt-ebilling-r1' }

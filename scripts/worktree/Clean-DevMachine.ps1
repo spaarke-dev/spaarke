@@ -28,7 +28,7 @@
          have worked on an open project (its folder, its branch, or a branch or title named after it), and the folder
          must not have been used more than a day after its last activity. A branch or folder named after an open
          project (ip-r1/x for spaarke-ip-module-r1) also keeps it. Open here: in INDEX.md, or a folder projects/<name>
-         without .archived on origin/master. No known owner: kept, and the log says so;
+         on origin/master without an .archived that says Completed or Cancelled. No known owner: kept, and the log says so;
       5. idle at least -MinIdleDays, or -ProjectMinIdleDays for a project worktree: newest of the HEAD commit and the
          newest reflog entry;
       6. HEAD is on origin/master, or GitHub shows a MERGED pull request that contains it (`gh api`). A detached
@@ -432,12 +432,12 @@ function Get-ProjectRegister([string]$main) {
         # a field given twice contradicts itself: joined, it matches nothing below
         $register.Markers[$name][$field] = @(@($register.Markers[$name][$field], $value) | Where-Object { $_ }) -join ' | '
     }
-    # open: every project in INDEX.md, and every project folder without a marker (INDEX.md leaves dormant ones out)
+    # open: every project in INDEX.md, and every project folder whose marker does not say it is finished, or that has
+    # none (INDEX.md leaves dormant ones out)
     $dirs = @(& git -C $main ls-tree -d --name-only refs/remotes/origin/master projects/ 2>$null)
     if ($LASTEXITCODE -ne 0 -or -not $dirs) { throw 'cannot list projects/ on origin/master' }
-    $archived = @(& git -C $main ls-tree -r --name-only refs/remotes/origin/master projects/ 2>$null | Where-Object { $_ -match '^projects/[^/]+/\.archived$' } | ForEach-Object { ($_ -split '/')[1] })
     foreach ($name in $register.Names) { if ($name -notmatch '[/\s]') { [void]$register.Open.Add($name) } }
-    foreach ($name in $dirs | ForEach-Object { ($_ -split '/')[1] }) { if ($name -notin $archived) { [void]$register.Open.Add($name) } }
+    foreach ($name in $dirs | ForEach-Object { ($_ -split '/')[1] }) { if (-not $register.Markers.ContainsKey($name) -or "$($register.Markers[$name]['Final status'])" -notmatch '^(?:Completed|Cancelled)$') { [void]$register.Open.Add($name) } }
     return $register
 }
 
@@ -491,15 +491,20 @@ function Get-ReflogTime([string]$worktree) {
 function Get-NamedProject([string[]]$names) {
     # The project not marked finished that a branch, folder or session title is named after, or $null. A name fits when it
     # holds the project's name without "spaarke" and the release number (feat/ebilling-menu), one of its words with its
-    # release (ip-r1/x, fix/messaging-r4-y), or its initials when there are three or more (uac: unified-access-control).
+    # release (ip-r1/x, fix/messaging-r4-y), or its initials when there are three or more (uac: unified-access-control),
+    # or when it starts with "<words of the project>/" (ontology/x). A dot counts only between digits (r4.5).
+    $kinds = 'fix', 'feat', 'feature', 'docs', 'chore', 'test', 'tests', 'ci', 'build', 'refactor', 'perf', 'style', 'spike', 'task', 'claude', 'release', 'deploy', 'revert', 'work'
     foreach ($name in $names) {
         if (-not $name) { continue }
-        $text = '-' + (($name.ToLowerInvariant() -replace '[^a-z0-9.]+', '-').Trim('-')) + '-'
+        $text = '-' + (($name.ToLowerInvariant() -replace '\.(?!\d)|(?<!\d)\.|[^a-z0-9.]+', '-' -replace '-+', '-').Trim('-')) + '-'
+        $prefix = if ($name -match '^([^/]+)/') { @($Matches[1].ToLowerInvariant() -split '[^a-z0-9.]+' | Where-Object { $_ }) }
+        if ($prefix.Count -eq 1 -and $prefix[0] -in $kinds) { $prefix = $null }
         foreach ($project in $register.Open) {
             $core = ($project.ToLowerInvariant() -replace '^spaarke(?:ai)?-' -replace '-r\d+(?:\.\d+)?$' -replace '[^a-z0-9.]+', '-').Trim('-')
             if (-not $core) { continue }
             if ($text.Contains("-$core-")) { return $project }
             $words = @($core -split '-')
+            if ($prefix -and -not ($prefix | Where-Object { $_ -notin $words -and $_ -notmatch '^r\d' })) { return $project }
             if ($project -match '-(r\d+(?:\.\d+)?)$') {
                 $release = $Matches[1].ToLowerInvariant()
                 if ($words | Where-Object { $text.Contains("-$_-$release-") }) { return $project }
