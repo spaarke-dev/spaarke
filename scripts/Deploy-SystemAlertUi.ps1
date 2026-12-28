@@ -557,9 +557,9 @@ try {
     else { Write-Ok "'$EntryTitle' is in $MenuGroupId" }
 
     if ($tableInfo -and ($viewPlan.Count -gt 0 -or $formPlan)) {
-        $own = @(@($viewPlan | ForEach-Object { if ($_.Saved) { $_.Saved.savedqueryid } }) + @($(if ($formPlan) { $formPlan.formid })) | Where-Object { $_ })
-        $collateral = @(Get-EntityPublishCollateral -Context $ctx -Entity $Table -ExcludeIds $own)
-        if ($collateral.Count -gt 0) { Stop-Refused "publishing $Table would also publish changes this script does not make: $($collateral -join '; '). Publish or discard them, then run again." }
+        # The views and the form this run rewrites are not left out: a change someone saved on them would be overwritten.
+        $collateral = @(Get-EntityPublishCollateral -Context $ctx -Entity $Table)
+        if ($collateral.Count -gt 0) { Stop-Refused "$Table has unpublished changes ($($collateral -join '; ')); this run would overwrite or publish them. They can be someone's work, or an earlier run of this script that stopped before publishing. Publish or discard them, then run again." }
     }
 
     if (-not $Apply) {

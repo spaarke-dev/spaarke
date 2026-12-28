@@ -18,6 +18,8 @@ A second look at only these fixes found two more, also fixed:
 | A job that leaves its loop early at a stop and returns a success closed an open alert, also past `MaxRunDuration` | F1, F4 (FR-08) | The host records a run past the maximum as failed whatever the job returns, and marks a stopped run as cancelled also when it returns a success |
 | No test failed if the store's log line got the exception's message back | F2 | The test asserts that the message is absent |
 
+The automated review on GitHub found one more, also fixed: `scripts/Deploy-SystemAlertUi.ps1` left the views and the form it rewrites out of its check for unpublished changes, so `-Apply` could overwrite someone's saved work on them. Any unpublished change on the table now stops the run. Test: `tests/scripts/Deploy-SystemAlertUi.Tests.ps1` (Pester 5; no CI job runs it, as with `Set-SystemAlertRole.Tests.ps1`). What the script writes is unchanged, so dev needs nothing.
+
 ## Known limits
 
 - A run that finishes all its work in the moment it is stopped is treated as stopped. The next run closes the alert.
