@@ -12,8 +12,8 @@ internal sealed record SolutionColumn(
     IReadOnlyDictionary<int, int> StateByStatus,
     IReadOnlySet<string> Options);
 
-/// <summary>One lookup of a table, as the solution source states it.</summary>
-internal sealed record SolutionLookup(string NavigationProperty, string TargetTable);
+/// <summary>One lookup of a table, as the solution source states it; <paramref name="Targets"/>: how many tables it can point at.</summary>
+internal sealed record SolutionLookup(string NavigationProperty, string TargetTable, int Targets = 1);
 
 /// <summary>One table's metadata: its <c>Entity.xml</c> and the relationships in which it is the referencing table.</summary>
 internal sealed record SolutionTable(
@@ -67,7 +67,7 @@ internal static class SolutionSource
             table,
             entity.Element("EntitySetName")?.Value ?? string.Empty,
             entity.Descendants("attribute").Select(ReadColumn).ToDictionary(c => c.Name, StringComparer.Ordinal),
-            Lookups.Value[table].GroupBy(l => l.Column).ToDictionary(g => g.Key, g => g.First().Lookup, StringComparer.Ordinal),
+            Lookups.Value[table].GroupBy(l => l.Column).ToDictionary(g => g.Key, g => g.First().Lookup with { Targets = g.Select(l => l.Lookup.TargetTable).Distinct().Count() }, StringComparer.Ordinal),
             entity.Descendants("EntityKey").ToDictionary(
                 key => Lower(key, "LogicalName"),
                 key => (IReadOnlyList<string>)[.. key.Descendants("AttributeName").Select(a => a.Value.ToLowerInvariant())],

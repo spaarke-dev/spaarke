@@ -29,6 +29,9 @@ namespace Sprk.Bff.Api.Api.Rules;
 // Dispositions go through CandidateDispositions only. Errors are ProblemDetails with a stable errorCode (ADR-019); logs carry ids and codes (ADR-015).
 public static partial class RulesEndpoints
 {
+    private const string VersionRule =
+        " Body: version, as the card gave it (400 without it); 409 rules.candidate.conflict when the candidate has changed since, and nothing is changed: read the card again. A repeat of a decision that is already stored is answered as such whatever version it names.";
+
     static partial void RegisterReviewQueueRoutes(RouteGroupBuilder group)
     {
         group.MapGet("/review-queue", ListReviewQueue)
@@ -71,7 +74,7 @@ public static partial class RulesEndpoints
             .RequireReadableCandidate()
             .WithName("GetRulesReviewCard")
             .WithSummary("One docket candidate's review card")
-            .WithDescription("Internal users only; the caller needs Read on the candidate's right. Sources, evidence spans, facts with their grounding, and the stored plan labelled as a preview. A fact value is shown only when the caller can read the email or document it was read from, or typed it in a correction (otherwise valueState withheld, with no span, and the plan body and hash with it). A source reference and the source document id are returned only when the caller can read them. Evidence text is withheld: the spans carry positions only. method and confidence are null for a candidate from an office feed. The reviewer is checked when the card is opened (reviewerState): assigned; none, with needsOwner while it waits; or unknown, when the check did not answer.")
+            .WithDescription("Internal users only; the caller needs Read on the candidate's right. Sources, evidence spans, facts with their grounding, and the stored plan labelled as a preview. A fact value is shown only when the caller can read the email or document it was read from, or typed it in a correction (otherwise valueState withheld, with no span, and the plan body and hash with it). A source reference and the source document id are returned only when the caller can read them. Evidence text is withheld: the spans carry positions only. method and confidence are null for a candidate from an office feed. The reviewer is checked when the card is opened (reviewerState): assigned; none, with needsOwner while it waits; or unknown, when the check did not answer. version is what a disposition of this card sends back. stopReason is null while a finishing candidate is being finished; otherwise it was stopped and has to be confirmed again: right_changed, right_closed, right_gone, tries_spent, no_person, or stopped for any other reason.")
             .Produces<ReviewCard>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -83,7 +86,8 @@ public static partial class RulesEndpoints
             .RequireConfirmableCandidate()
             .WithName("ConfirmRulesCandidate")
             .WithSummary("Confirm a docket candidate")
-            .WithDescription($"Internal users only; the caller needs Write on the candidate's right, what creating an event under it needs, and every fact value readable (403 rules.review.source_withheld). Records the candidate's Action once and queues its evaluation, which creates the Tasks: the answer carries the Action's id. A repeat is a 200 alreadyDone with the same id. 409 rules.candidate.action_exists, with actionEventIds, when Actions of the same type and date that the caller can read are already on the right: nothing is recorded. To record a further one, repeat the call with exactly those ids (any order). Body, optional: knownActionEventIds. The right is read again on every call: 409 with the current actionEventIds when they are not the ones named, also when ids are named and none is found (actionEventIds is then empty). 503 rules.candidate.unavailable when they cannot all be read, or are more than {FactResolverCandidateAccess.MaxActions}.")
+            .WithDescription($"Internal users only; the caller needs Write on the candidate's right, what creating an event under it needs, and every fact value readable (403 rules.review.source_withheld). Records the candidate's Action once and queues its evaluation, which creates the Tasks: the answer carries the Action's id. A repeat is a 200 alreadyDone with the same id. 409 rules.candidate.action_exists, with actionEventIds, when Actions of the same type and date that the caller can read are already on the right: nothing is recorded. To record a further one, repeat the call with exactly those ids (any order), as knownActionEventIds. The right is read again on every call: 409 with the current actionEventIds when they are not the ones named, also when ids are named and none is found (actionEventIds is then empty). 503 rules.candidate.unavailable when they cannot all be read, or are more than {FactResolverCandidateAccess.MaxActions}."
+                + VersionRule)
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/correct", CorrectCandidate)
@@ -91,7 +95,8 @@ public static partial class RulesEndpoints
             .RequireConfirmableCandidate()
             .WithName("CorrectRulesCandidate")
             .WithSummary("Correct a docket candidate and confirm it")
-            .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm. knownActionEventIds as for confirm, for the corrected type and date.")
+            .WithDescription("Internal users only; the caller needs what confirm needs, and each span in the body names a source part they can read; a fact may be typed without one. Body: actionTypeCode, officeDate and/or facts (the whole list); at least one. The original is kept beside the correction, then the corrected Action is recorded as by confirm. knownActionEventIds as for confirm, for the corrected type and date. When another correction was stored before, that one stands and the values of this call are not applied: 409 rules.candidate.earlier_correction once it is recorded, 503 rules.candidate.finishing until then."
+                + VersionRule)
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/reassign", ReassignCandidate)
@@ -99,7 +104,8 @@ public static partial class RulesEndpoints
             .RequireWritableCandidate()
             .WithName("ReassignRulesCandidate")
             .WithSummary("Move a docket candidate to another reviewer")
-            .WithDescription("Internal users only; the caller needs Write on the candidate's right. Body: ownerId, an internal user who may review it (422 rules.candidate.assignee_invalid otherwise, also for the current reviewer; the answer does not say why). 503 rules.candidate.unavailable when that could not be told: try again.")
+            .WithDescription("Internal users only; the caller needs Write on the candidate's right. Body: ownerId, an internal user who may review it (422 rules.candidate.assignee_invalid otherwise, also for the current reviewer; the answer does not say why). 503 rules.candidate.unavailable when that could not be told: try again."
+                + VersionRule)
             .ProducesDisposition();
 
         group.MapPost("/review-queue/{id:guid}/dismiss", DismissCandidate)
@@ -107,7 +113,8 @@ public static partial class RulesEndpoints
             .RequireWritableCandidate()
             .WithName("DismissRulesCandidate")
             .WithSummary("Dismiss a docket candidate")
-            .WithDescription("Internal users only; the caller needs Write on the candidate's right. Ends a waiting candidate and creates nothing.")
+            .WithDescription("Internal users only; the caller needs Write on the candidate's right. Ends a waiting candidate and creates nothing."
+                + VersionRule)
             .ProducesDisposition();
     }
 
@@ -231,9 +238,11 @@ public static partial class RulesEndpoints
             return ReviewerUnknown(http);
         if (CandidateAuthorization.AuthorizedCandidate(http) is not { } checkedCandidate || checkedCandidate.Id != id)
             return ProblemDetailsHelper.UniformRecordNotFound(http);
+        if (!ReviewVersion.TryRead(body?.Version, checkedCandidate, out var version))
+            return VersionMissing(http);
 
         return DispositionAnswer(
-            await Dispositions(http).ConfirmAsync(id, checkedCandidate.Version, http.User, reviewer, http.TraceIdentifier, ct, body?.KnownActionEventIds), http);
+            await Dispositions(http).ConfirmAsync(id, version, http.User, reviewer, http.TraceIdentifier, ct, body?.KnownActionEventIds), http);
     }
 
     internal static async Task<IResult> CorrectCandidate(Guid id, [FromBody] CandidateCorrectionRequest? body, HttpContext http, CancellationToken ct)
@@ -246,25 +255,35 @@ public static partial class RulesEndpoints
             return InvalidReviewRequest("Each fact needs a name of letters and digits that starts with a small letter.", http);
         if (CandidateAuthorization.AuthorizedCandidate(http) is not { } checkedCandidate || checkedCandidate.Id != id)
             return ProblemDetailsHelper.UniformRecordNotFound(http);
+        if (!ReviewVersion.TryRead(body.Version, checkedCandidate, out var version))
+            return VersionMissing(http);
 
         return DispositionAnswer(
-            await Dispositions(http).CorrectAsync(id, checkedCandidate.Version, body, http.User, reviewer, http.TraceIdentifier, ct), http);
+            await Dispositions(http).CorrectAsync(id, version, body, http.User, reviewer, http.TraceIdentifier, ct), http);
     }
 
     internal static async Task<IResult> ReassignCandidate(Guid id, [FromBody] ReviewReassignRequest? body, HttpContext http, CancellationToken ct)
     {
         if (body?.OwnerId is not { } owner || owner == Guid.Empty)
             return InvalidReviewRequest("The request needs the new ownerId.", http);
+        if (CandidateAuthorization.AuthorizedCandidate(http) is not { } checkedCandidate || checkedCandidate.Id != id)
+            return ProblemDetailsHelper.UniformRecordNotFound(http);
+        if (!ReviewVersion.TryRead(body.Version, checkedCandidate, out var version))
+            return VersionMissing(http);
 
-        return DispositionAnswer(await Dispositions(http).ReassignAsync(id, owner, http.User, ct), http);
+        return DispositionAnswer(await Dispositions(http).ReassignAsync(id, version, owner, http.User, ct), http);
     }
 
-    internal static async Task<IResult> DismissCandidate(Guid id, HttpContext http, CancellationToken ct)
+    internal static async Task<IResult> DismissCandidate(Guid id, [FromBody] ReviewDismissRequest? body, HttpContext http, CancellationToken ct)
     {
         if (Closer(http) is not { } reviewer)
             return ReviewerUnknown(http);
+        if (CandidateAuthorization.AuthorizedCandidate(http) is not { } checkedCandidate || checkedCandidate.Id != id)
+            return ProblemDetailsHelper.UniformRecordNotFound(http);
+        if (!ReviewVersion.TryRead(body?.Version, checkedCandidate, out var version))
+            return VersionMissing(http);
 
-        return DispositionAnswer(await Dispositions(http).DismissAsync(id, http.User, reviewer, ct), http);
+        return DispositionAnswer(await Dispositions(http).DismissAsync(id, version, http.User, reviewer, ct), http);
     }
 
     /// <summary>The reviewer the internal-caller filter published, or null.</summary>
@@ -275,8 +294,14 @@ public static partial class RulesEndpoints
     /// <summary>The one mapping of a disposition's result to an HTTP answer.</summary>
     private static IResult DispositionAnswer(DispositionResult result, HttpContext http)
     {
+        // For a correct that met an earlier stored one: a refusal or a conflict is about that one.
+        var notApplied = result.EarlierCorrectionStands
+            ? " An earlier correction of this candidate was stored, and this answer is about that one. The values you just sent were not applied." : string.Empty;
         switch (result.Outcome)
         {
+            case DispositionOutcome.Applied or DispositionOutcome.AlreadyDone when result.EarlierCorrectionStands:
+                return ReviewProblem(StatusCodes.Status409Conflict, GateCodes.EarlierCorrection,
+                    "An earlier correction of this candidate is stored and recorded. The values you just sent were not applied.", http);
             case DispositionOutcome.Applied or DispositionOutcome.AlreadyDone when result.Candidate is { } candidate:
                 return Results.Ok(new ReviewDispositionResponse(
                     candidate.Id,
@@ -288,14 +313,14 @@ public static partial class RulesEndpoints
                 return ProblemDetailsHelper.UniformRecordNotFound(http);
             case DispositionOutcome.Conflict:
                 return ReviewProblem(StatusCodes.Status409Conflict, result.Code ?? GateCodes.Conflict,
-                    "The candidate changed while this was applied. Read it again and retry.", http);
+                    "The candidate changed while this was applied. Read it again and retry." + notApplied, http);
             case DispositionOutcome.Refused when result.Code == GateCodes.NotPermitted:
                 return ReviewProblem(StatusCodes.Status403Forbidden, GateCodes.NotPermitted,
                     "You cannot record an event under this candidate's right, so you cannot confirm or correct it.", http);
             case DispositionOutcome.Refused when result.Code == GateCodes.DateOnRight:
                 var field = result.RightDateColumn == IpCreatingActionColumns.RightNationalPhaseEntryDate ? "national phase entry date" : "filing date";
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.DateOnRight,
-                    $"This date is entered on the right itself, in its {field}, not confirmed here.", http);
+                    $"This date is entered on the right itself, in its {field}, not confirmed here.{notApplied}", http);
             case DispositionOutcome.Refused when result.Code == GateCodes.AssigneeInvalid:
                 // One text for every cause: it does not say why.
                 return ReviewProblem(StatusCodes.Status422UnprocessableEntity, GateCodes.AssigneeInvalid,
@@ -319,7 +344,10 @@ public static partial class RulesEndpoints
                     GateCodes.CorrectionInvalid or GateCodes.CandidateInvalid => StatusCodes.Status400BadRequest,
                     _ => StatusCodes.Status422UnprocessableEntity,
                 };
-                return ReviewProblem(status, result.Code ?? GateCodes.RecordRefused, "The candidate as it stands does not take this.", http);
+                return ReviewProblem(status, result.Code ?? GateCodes.RecordRefused, "The candidate as it stands does not take this." + notApplied, http);
+            case DispositionOutcome.Unavailable when result is { EarlierCorrectionStands: true, Candidate.IsFinishing: true }:
+                return ReviewProblem(StatusCodes.Status503ServiceUnavailable, GateCodes.Finishing,
+                    "An earlier correction is stored and is being finished. The values you just sent were not applied.", http);
             case DispositionOutcome.Unavailable when result.Candidate is { IsFinishing: true }:
                 return ReviewProblem(StatusCodes.Status503ServiceUnavailable, GateCodes.Finishing,
                     "The decision is stored and is being finished. Do not enter it again.", http);
@@ -335,6 +363,9 @@ public static partial class RulesEndpoints
 
     private static IResult InvalidReviewRequest(string detail, HttpContext http) =>
         ReviewProblem(StatusCodes.Status400BadRequest, ReviewQueueCodes.InvalidRequest, detail, http);
+
+    private static IResult VersionMissing(HttpContext http) =>
+        InvalidReviewRequest("The request needs the version of the card it decides on.", http);
 
     private static IResult InvalidContinuation(HttpContext http) =>
         ReviewProblem(StatusCodes.Status400BadRequest, ReviewQueueCodes.InvalidContinuation,

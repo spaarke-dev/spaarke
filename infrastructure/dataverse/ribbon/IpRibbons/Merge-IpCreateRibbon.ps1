@@ -16,7 +16,8 @@
       * adds a Spaarke "New <label>" button: on the form after Refresh (MainTab.ModernClient, Sequence 18), on the home grid first
         (MainTab.Management, Sequence 5) when gridButton, and on the subgrid (MainTab.Management, Sequence 5) when subgridButton.
         Every command carries sprk.CreatePrivilege.<t>.DisplayRule (Create at Basic depth), as every create button does (task 180).
-    For -Entity with hideWrites: hides the subgrid Add New / Add Existing / New and every Delete (Mscrm.Form.<t>.Delete,
+    For -Entity with hideWrites: hides the subgrid Add New / Add Existing / New, the New of the home grid and of the form (New and
+    Save & New) and every Delete (Mscrm.Form.<t>.Delete,
     Mscrm.HomepageGrid.<t>.DeleteMenu, Mscrm.SubGrid.<t>.Delete, Mscrm.SubGrid.<t>.BulkDelete), with no replacement.
 
     Idempotent: every earlier sprk.IpCreate.* node is removed first, and a hide whose Location is already hidden is not added twice.
@@ -152,6 +153,7 @@ if ($entry.wizardNew) {
 }
 elseif ($entry.hideWrites) {
     foreach ($location in "Mscrm.SubGrid.$t.AddNewStandard", "Mscrm.SubGrid.$t.AddExistingStandard", "Mscrm.SubGrid.$t.NewRecord",
+        "Mscrm.HomepageGrid.$t.NewRecord", "Mscrm.Form.$t.NewRecord", "Mscrm.Form.$t.SaveAndNew",
         "Mscrm.Form.$t.Delete", "Mscrm.HomepageGrid.$t.DeleteMenu", "Mscrm.SubGrid.$t.Delete", "Mscrm.SubGrid.$t.BulkDelete") { Add-Hide $location }
 }
 

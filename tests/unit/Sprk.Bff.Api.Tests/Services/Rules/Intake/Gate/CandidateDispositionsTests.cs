@@ -75,7 +75,7 @@ public sealed class CandidateDispositionsTests
         var first = await Seed(Cand.Signal(code: IpCreatingActionBaseDate.FilingCode));
         var second = await Seed(Cand.Signal(signalRef: "feed-2", code: IpCreatingActionBaseDate.NationalPhaseEntryCode));
 
-        (await Dispositions().DismissAsync(first.Id, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
+        (await Dispositions().DismissAsync(first.Id, first.Version, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
         (await Dispositions().CorrectAsync(second.Id, second.Version, new CandidateCorrectionRequest(Cand.Code, null, null), Caller, Cand.Person, "c", CancellationToken.None))
             .Outcome.Should().Be(DispositionOutcome.Applied);
     }
@@ -236,7 +236,7 @@ public sealed class CandidateDispositionsTests
     {
         var candidate = await Seed();
 
-        var result = await Dispositions().DismissAsync(candidate.Id, Caller, Cand.Person, CancellationToken.None);
+        var result = await Dispositions().DismissAsync(candidate.Id, candidate.Version, Caller, Cand.Person, CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Applied);
         _recorder.Calls.Should().Be(0);
@@ -252,14 +252,14 @@ public sealed class CandidateDispositionsTests
         var confirmed = await Seed(Cand.Signal(signalRef: "s2", code: "US.PAT.OA.FINAL.MAILED"));
         var dispositions = Dispositions();
 
-        await dispositions.DismissAsync(dismissed.Id, Caller, Cand.Person, CancellationToken.None);
-        (await dispositions.DismissAsync(dismissed.Id, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
+        await dispositions.DismissAsync(dismissed.Id, dismissed.Version, Caller, Cand.Person, CancellationToken.None);
+        (await dispositions.DismissAsync(dismissed.Id, dismissed.Version, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
         var confirmAfter = await dispositions.ConfirmAsync(dismissed.Id, dismissed.Version, Caller, Cand.Person, "c", CancellationToken.None);
         confirmAfter.Outcome.Should().Be(DispositionOutcome.Refused);
         confirmAfter.Code.Should().Be(GateCodes.Dismissed);
 
         await dispositions.ConfirmAsync(confirmed.Id, confirmed.Version, Caller, Cand.Person, "c", CancellationToken.None);
-        var dismissAfter = await dispositions.DismissAsync(confirmed.Id, Caller, Cand.Person, CancellationToken.None);
+        var dismissAfter = await dispositions.DismissAsync(confirmed.Id, confirmed.Version, Caller, Cand.Person, CancellationToken.None);
         dismissAfter.Outcome.Should().Be(DispositionOutcome.Refused);
         dismissAfter.Code.Should().Be(GateCodes.AlreadyConfirmed);
         _recorder.Recorded.Should().ContainSingle().Which.Id.Should().Be(confirmed.Id);
@@ -413,7 +413,7 @@ public sealed class CandidateDispositionsTests
         var candidate = await Seed();
         _access.NotRecordable.Add(candidate.RightId);
 
-        (await Dispositions().DismissAsync(candidate.Id, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
+        (await Dispositions().DismissAsync(candidate.Id, candidate.Version, Caller, Cand.Person, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.Applied);
         _access.RecordChecks.Should().BeEmpty();
     }
 
@@ -627,13 +627,13 @@ public sealed class CandidateDispositionsTests
         var candidate = await Seed();
         _access.ReadableUsers.Add(Cand.Reviewer);
 
-        var result = await Dispositions().ReassignAsync(candidate.Id, Cand.Reviewer, Caller, CancellationToken.None);
+        var result = await Dispositions().ReassignAsync(candidate.Id, candidate.Version, Cand.Reviewer, Caller, CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Applied);
         _store.All.Single().OwnerId.Should().Be(Cand.Reviewer);
         _store.All.Single().State.Should().Be(CandidateState.Pending);
         _recorder.Calls.Should().Be(0);
-        (await Dispositions().ReassignAsync(candidate.Id, Cand.Reviewer, Caller, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
+        (await Dispositions().ReassignAsync(candidate.Id, candidate.Version, Cand.Reviewer, Caller, CancellationToken.None)).Outcome.Should().Be(DispositionOutcome.AlreadyDone);
     }
 
     [Fact(DisplayName = "500: reassign to an empty id, or to someone who cannot read the right, is refused (an item must not be handed to a person who cannot see it)")]
@@ -644,7 +644,7 @@ public sealed class CandidateDispositionsTests
 
         foreach (var assignee in new[] { Guid.Empty, Cand.Reviewer })
         {
-            var result = await dispositions.ReassignAsync(candidate.Id, assignee, Caller, CancellationToken.None);
+            var result = await dispositions.ReassignAsync(candidate.Id, candidate.Version, assignee, Caller, CancellationToken.None);
             result.Outcome.Should().Be(DispositionOutcome.Refused);
             result.Code.Should().Be(GateCodes.AssigneeInvalid);
         }
@@ -659,7 +659,7 @@ public sealed class CandidateDispositionsTests
         _access.ReadableUsers.Add(Cand.Reviewer);
         await Dispositions().ConfirmAsync(done.Id, done.Version, Caller, Cand.Person, "c", CancellationToken.None);
 
-        var result = await Dispositions().ReassignAsync(done.Id, Cand.Reviewer, Caller, CancellationToken.None);
+        var result = await Dispositions().ReassignAsync(done.Id, done.Version, Cand.Reviewer, Caller, CancellationToken.None);
 
         result.Outcome.Should().Be(DispositionOutcome.Refused);
         result.Code.Should().Be(GateCodes.AlreadyConfirmed);
@@ -681,8 +681,8 @@ public sealed class CandidateDispositionsTests
         {
             await dispositions.ConfirmAsync(candidate.Id, candidate.Version, Caller, Cand.Person, "c", CancellationToken.None),
             await dispositions.CorrectAsync(candidate.Id, candidate.Version, new CandidateCorrectionRequest("US.PAT.OA.FINAL.MAILED", null, null), Caller, Cand.Person, "c", CancellationToken.None),
-            await dispositions.ReassignAsync(candidate.Id, Cand.Reviewer, Caller, CancellationToken.None),
-            await dispositions.DismissAsync(candidate.Id, Caller, Cand.Person, CancellationToken.None),
+            await dispositions.ReassignAsync(candidate.Id, candidate.Version, Cand.Reviewer, Caller, CancellationToken.None),
+            await dispositions.DismissAsync(candidate.Id, candidate.Version, Caller, Cand.Person, CancellationToken.None),
         };
 
         results.Should().OnlyContain(r => r.Outcome == DispositionOutcome.NotFound && r.Candidate == null && r.Code == GateCodes.NotFound);

@@ -16,6 +16,16 @@
         <Button Id="sprk.IpRenewalActions.sprk_iprenewal.Outcome" Command="sprk.IpRenewalActions.sprk_iprenewal.Outcome.Command" Alt="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.Alt" LabelText="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.LabelText" ToolTipTitle="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpRenewalActions.sprk_iprenewal.Outcome.ToolTipDescription" Image32by32="/_imgs/ribbon/Edit_32.png" Image16by16="/_imgs/ribbon/Edit_16.png" ModernImage="Accept" Sequence="23" TemplateAlias="o1" />
       </CommandUIDefinition>
     </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_iprenewal.Delete.Hide" Location="Mscrm.Form.sprk_iprenewal.Delete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_iprenewal.NewRecord.Hide" Location="Mscrm.Form.sprk_iprenewal.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_iprenewal.SaveAndNew.Hide" Location="Mscrm.Form.sprk_iprenewal.SaveAndNew" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_iprenewal.DeleteMenu.Hide" Location="Mscrm.HomepageGrid.sprk_iprenewal.DeleteMenu" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_iprenewal.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_iprenewal.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_iprenewal.AddExistingStandard.Hide" Location="Mscrm.SubGrid.sprk_iprenewal.AddExistingStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_iprenewal.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_iprenewal.AddNewStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_iprenewal.BulkDelete.Hide" Location="Mscrm.SubGrid.sprk_iprenewal.BulkDelete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_iprenewal.Delete.Hide" Location="Mscrm.SubGrid.sprk_iprenewal.Delete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_iprenewal.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_iprenewal.NewRecord" />
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>

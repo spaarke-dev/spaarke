@@ -54,7 +54,8 @@ The engine — and every rung — operates over a channel-neutral **`NormalizedM
 6. **Email create-task (Job C)** — extracts implied follow-up tasks; routed via `email-create-task`. A task with no due date found in a **received** message is created at once; one with a due date, or found in a **sent** message (a reply quotes the request it answers; this includes an email saved from Outlook by the person who sent it), stays a PENDING proposal until a person confirms it (#4448).
 7. **Email attachment-action** — extracts an action stated only in an attachment and feeds the same Job C create leg (no forked create).
 8. **Email regarding-intent** — annotates the persisted triage summary with the regarding-vs-related cross-reference + the gated "create new record" proposal (proposal-only, human-confirmed).
-9. **Assessment event** — emit the `communication_assessed` structured signal (§14).
+9. **Email submit-request** — for a received email that triage puts in the category "Request for legal review" (outcome not Dismiss) and that only ordinary (non-intake) mailboxes received: one PENDING "Submit as request" suggestion, `sprk_targetfield` = `__submit_request__:email`, at most one per email ever. No AI call; it creates no request. Off unless `IntakePipeline:Doors:JobBSuggest` is true (spaarke-intake-pipeline-r1 task 041). The queue feed shows it as kind `submit-as-request`.
+10. **Assessment event** — emit the `communication_assessed` structured signal (§14).
 
 > A former **"Categorization"** step (originally #2) was a permanently-empty no-op — it had no persistence target, and content-class + urgency are produced by rung 5 and persisted by **email-triage** (step 4). It was **removed 2026-09-03** (email-communication-intelligence-r2, closing task-010 ESCALATION E1) to stop it reading as "broken" on every pipeline review.
 

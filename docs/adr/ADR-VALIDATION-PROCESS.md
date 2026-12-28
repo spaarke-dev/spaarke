@@ -64,7 +64,7 @@ Validation runs automatically on:
 - Every push to `master` branch
 
 **Execution Flow:**
-1. **Tier 1 `arch-tests` (`ci-tier1-blocking.yml`) runs the full NetArchTest suite** (`tests/Spaarke.ArchTests/`)
+1. **Tier 1 `arch-tests` (`ci-tier1-blocking.yml`) runs the full NetArchTest suite** (`tests/Spaarke.ArchTests/`), in three parallel parts
    - Blocking: a violation fails `Router` and blocks the merge
 2. **Tier 2 `adr-compliance` (`ci-tier2-advisory.yml`) runs the same suite again, advisory**
    - Results uploaded as artifacts
@@ -114,7 +114,7 @@ dotnet test tests/Spaarke.ArchTests/ --filter "FullyQualifiedName~ADR007"
 ### Result Reporting
 
 **CI/CD Results:**
-- Test results logged in the Tier 1 "Arch Tests (full suite, blocking)" and Tier 2 "ADR Compliance (NetArchTest)" jobs
+- Test results logged in the Tier 1 "Arch Tests (`i` / `e-r` / `rest`, blocking)" and Tier 2 "ADR Compliance (NetArchTest)" jobs
 - Failed tests show violation details with file paths
 - Test artifacts uploaded for download (`.trx` files)
 - Build status displayed on PR

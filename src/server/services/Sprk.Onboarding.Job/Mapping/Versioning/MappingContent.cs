@@ -75,12 +75,12 @@ internal static class MappingContent
             AddText(users.Departed.PlaceholderUpn is { } upn ? $"Placeholder {Json(upn)}" : nameof(MappedUserKind.Contact), "users", "departedPolicy");
             foreach (var (user, mapped) in users.Map)
             {
-                AddText($"{mapped.Kind} {Json(mapped.Key)}", "users", "map", user);
+                AddText(mapped.Key is { } key ? $"{mapped.Kind} {Json(key)}" : $"{mapped.Kind}", "users", "map", user);
             }
 
-            foreach (var (table, column) in users.DefaultPersonFields)
+            foreach (var (entity, column) in users.Creators)
             {
-                Add(column, "users", "defaultPersonField", table);
+                Add(column, "users", "creators", entity);
             }
         }
 

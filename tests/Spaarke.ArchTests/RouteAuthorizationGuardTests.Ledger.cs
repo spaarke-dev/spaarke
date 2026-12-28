@@ -676,6 +676,11 @@ public partial class RouteAuthorizationGuardTests
             + "on an app-only token, and one enabled application user), then the batch must be one that identity claimed, or a Staged "
             + "one nobody else claimed; every other batch is one 404. Reads only; answers a team id or a code, never a person or the "
             + "Secure team."),
+        new GovernedFile("Api/Onboarding/PersonAnswersEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/onboarding/batches/{batchId}/person-answers (spaarke-data-onboarding-r1 task 035): the import job asks who the "
+            + "entries of a users map are, behind AddOwnerAnswersAuthorizationFilter and the owner-answers route's own batch gate "
+            + "(OwnerAnswersEndpoints.OpenAsync); every other batch is the same one 404. Reads only; answers a contact id, a user id or "
+            + "a code, never a name, and one code for a user that is missing, ambiguous, an application or outside the customer's units."),
         new GovernedFile("Api/ExternalAccess/PersonAccessAdministrationEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/v1/external-access/remove-person and /reinstate-person: person-level removal and reinstatement of external "
             + "access, behind AddExternalAccessAdministratorAuthorizationFilter (membership of the standing-grant administrators "
@@ -1587,7 +1592,10 @@ public partial class RouteAuthorizationGuardTests
     // onboarding files (above) and the IP module's five. 170 + 2 + 5 = 177. Both sides' rows are kept.
     // 177 -> 178 (2026-12-26, spaarke-rules-engine-r1 task 501, FR-29). Net +1: Api/Rules/RulesReviewQueueEndpoints.cs ADDED --
     // /api/rules/review-queue under the /api/rules group (the candidate review queue). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 178;
+    // 178 -> 179 (2026-12-26, spaarke-data-onboarding-r1 task 035). Net +1: Api/Onboarding/PersonAnswersEndpoints.cs ADDED --
+    // POST /api/onboarding/batches/{batchId:guid}/person-answers. Classified by GovernedFiles (RouteLevelGate) and AdminOnlyRoutes behind
+    // the existing AddOwnerAnswersAuthorizationFilter; OwnerAnswersRoleGuardTests pins the role to the two routes.
+    private const int ExpectedEndpointFileCount = 179;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -2329,6 +2337,14 @@ public partial class RouteAuthorizationGuardTests
             {
                 "POST /api/onboarding/batches/{batchId:guid}/owner-answers",
             }),
+        new AdminOnlyGroup("Api/Onboarding/PersonAnswersEndpoints.cs", OwnerAnswersRole,
+            "ONBOARDING IMPORT JOB behind the same application role (no user acts; spaarke-data-onboarding-r1 task 035): who the people of a "
+            + "users map are. The batch check is the owner-answers route's own code. Answers contact and user ids and codes only; no name, no "
+            + "record. Tests: tests/integration/auth/Onboarding/PersonAnswersRouteAuthTests.cs.",
+            new[]
+            {
+                "POST /api/onboarding/batches/{batchId:guid}/person-answers",
+            }),
         new AdminOnlyGroup("Api/ExternalAccess/PersonAccessAdministrationEndpoints.cs", ExternalAccessAdministrator,
             "PERSON-LEVEL external-access administration: remove a person (marker, revoke every grant, evict caches, clear the "
             + "invite state) and reinstate one (clear the marker only). The person is not a record the route names, so the "
@@ -2678,8 +2694,8 @@ public partial class RouteAuthorizationGuardTests
             "Every filter (thread, regarding, participant) narrows a query run AS the caller "
             + "(CommunicationThreadReadService.cs:908)."),
         new HandlerDecision("GET /api/communications/queue-feed", "GetQueueFeedAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationQueueFeedService.GetQueueFeedAsync" },
-            "The feed's communications are queried AS the caller (CommunicationQueueFeedService.cs:151); the "
-            + "app-only proposal read (:233) is keyed only by those visible ids."),
+            "The feed's communications are queried AS the caller (CommunicationQueueFeedService.cs:177); the "
+            + "app-only proposal read (:273) is keyed only by those visible ids."),
         // Task 171: the read goes through ComposeSpeAccess.DownloadForComposeAsync — APP-ONLY exactly when
         // ComposeDocumentAuthorizationFilter authorized the item's sprk_document row (read) and verified its pointer;
         // otherwise (no row — Compose Path B) ON BEHALF OF the caller, where SPE decides both caller-chosen ids.
@@ -3528,7 +3544,8 @@ public partial class RouteAuthorizationGuardTests
             ["OwnerAnswersAuthorizationFilter"] =
                 "The import job's door (spaarke-data-onboarding-r1 task 015 slice 4e-2). Decides from the token's claims (the "
                 + "Onboarding.OwnerAnswers application role, app-only) and from one read of the caller's own systemuser row — one of the "
-                + "admin mechanisms. Which batch it may ask about is the endpoint's own check (OwnerAnswersEndpoints.Decide).",
+                + "admin mechanisms. Which batch it may ask about is the endpoint's own check (OwnerAnswersEndpoints.Decide, for "
+                + "the owner-answers and the person-answers route).",
             ["ReportingAuthorizationFilter"] =
                 "Power BI embed surface. Decides from role claims checked against configuration — a module role, not a record "
                 + "decision; it earns no Rule A credit (NonDecidingAttachments).",

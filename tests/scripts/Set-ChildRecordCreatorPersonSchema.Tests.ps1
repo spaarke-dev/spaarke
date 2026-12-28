@@ -331,7 +331,12 @@ Describe 'a simulated run' {
             if ($path -match '^EntityDefinitions\(LogicalName=''(\w+)''\)\?\$select=EntitySetName') { return @{ EntitySetName = "$($Matches[1])s" } }
             if ($path -like "solutions?*uniquename eq '*'") {
                 $n = $path -replace ".*uniquename eq '([^']+)'.*", '$1'
-                return @{ value = @(@{ solutionid = (SimCp-Guid "sol-$n"); uniquename = $n }) }
+                # 'customer*': SpaarkeMaster arrived managed and the development solution was never delivered. 'dev-no-ontology' is a
+                # development environment (unmanaged) that should have it.
+                if ($n -eq 'OntologyPlatformSolution' -and $global:SimCpScenario -in 'customer', 'customer-master-gap', 'dev-no-ontology') { return @{ value = @() } }
+                if ($n -eq 'SpaarkeMaster' -and $global:SimCpScenario -eq 'customer-no-master') { return @{ value = @() } }
+                if ($n -eq 'OntologyPlatformSolution' -and $global:SimCpScenario -eq 'customer-no-master') { return @{ value = @() } }
+                return @{ value = @(@{ solutionid = (SimCp-Guid "sol-$n"); uniquename = $n; ismanaged = ($global:SimCpScenario -like 'customer*') }) }
             }
             if ($path -like 'solutioncomponents?*') {
                 $sid = $path -replace '.*_solutionid_value eq ([0-9a-fA-F-]+).*', '$1'
@@ -350,7 +355,7 @@ Describe 'a simulated run' {
                 }
                 elseif ($sid -eq (SimCp-Guid 'sol-SpaarkeMaster')) {
                     # SpaarkeMaster holds the budget revision, decision record and signal tables AND the D-136 narrow profile.
-                    $rows += $budgetRevisionTable
+                    if ($global:SimCpScenario -ne 'customer-master-gap') { $rows += $budgetRevisionTable }
                     $rows += $decisionRecordTable
                     $rows += $signalTable
                     foreach ($t in $global:SimCpMasterOnlyTables) { $rows += @{ objectid = (SimCp-Guid "table-$t"); componenttype = 1; rootcomponentbehavior = 0 } }
@@ -449,6 +454,38 @@ Describe 'a simulated run' {
         SimCp-Reset; $global:SimCpScenario = 'not-in-ontology'
         $run = Invoke-SimulatedVerify
         $run.Text | Should -Match 'MISSING\s+sprk_budgetrevision\.sprk_createdbyperson in OntologyPlatformSolution'
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+    }
+
+    It 'customer: passes without the development solution when SpaarkeMaster is installed managed, and says so once' {
+        SimCp-Reset; $global:SimCpScenario = 'customer'
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Not -Match "FAIL\s+solution 'OntologyPlatformSolution'"
+        @([regex]::Matches($run.Text, "INFO\s+solution 'OntologyPlatformSolution' is not installed")).Count | Should -Be 1
+        $run.Text | Should -Match 'OK\s+sprk_budgetrevision\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'OK\s+sprk_decisionrecord\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'OK\s+sprk_signal\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'VERIFY PASS'
+        $run.ExitCode | Should -Be 0
+    }
+
+    It 'customer: still fails when the managed SpaarkeMaster does not carry a column' {
+        SimCp-Reset; $global:SimCpScenario = 'customer-master-gap'
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match 'MISSING\s+sprk_budgetrevision\.sprk_createdbyperson in SpaarkeMaster'
+        $run.Text | Should -Match 'VERIFY FAIL'
+        $run.ExitCode | Should -Be 1
+    }
+
+    It 'still fails without the development solution where SpaarkeMaster is <State>' -ForEach @(
+        @{ State = 'unmanaged (a development environment)'; Scenario = 'dev-no-ontology' }
+        @{ State = 'not installed'; Scenario = 'customer-no-master' }
+    ) {
+        SimCp-Reset; $global:SimCpScenario = $Scenario
+        $run = Invoke-SimulatedVerify
+        $run.Text | Should -Match "FAIL\s+solution 'OntologyPlatformSolution' \(which carries sprk_signal\) not found"
+        $run.Text | Should -Not -Match 'is not expected here'
         $run.Text | Should -Match 'VERIFY FAIL'
         $run.ExitCode | Should -Be 1
     }

@@ -87,46 +87,78 @@ public static class OwnerAnswersEndpoints
         _ => (Gate.Open, "loading"),
     };
 
-    private static async Task<IResult> AnswerAsync(
-        Guid batchId, HttpContext http, ImportBatchStore batches, IGenericEntityService dataverse, OwnerAnswersService service,
-        ILoggerFactory loggers, CancellationToken ct)
+    /// <summary>A route call the gate has judged.</summary>
+    /// <param name="Read">The batch, when the call is open.</param>
+    /// <param name="Reason">Why it is open, for the log.</param>
+    /// <param name="Refusal">The answer that ends the call; null when it is open.</param>
+    internal readonly record struct OpenedBatch(ImportBatchLoaderRead Read, string Reason, IResult? Refusal)
+    {
+        /// <summary>The status the answers are given under.</summary>
+        internal string AnswerStatus =>
+            Read.Batch.Status == ImportBatchStatus.Loading ? OwnerAnswersContract.LoadingStatus : OwnerAnswersContract.StagedStatus;
+    }
+
+    /// <summary>
+    /// The gate of a call about a batch, behind <see cref="OwnerAnswersAuthorizationFilter"/>: the caller, the batch with its loader, the
+    /// proof an empty loader needs, and <see cref="Decide"/>. One code for this route and <see cref="PersonAnswersEndpoints"/>.
+    /// </summary>
+    /// <param name="answers">What the route answers, for the log.</param>
+    /// <param name="extraColumns">Batch columns the route needs beside those of the gate, from the same read.</param>
+    internal static async Task<OpenedBatch> OpenAsync(
+        string answers, Guid batchId, IReadOnlyCollection<string> extraColumns, HttpContext http, ImportBatchStore batches,
+        IGenericEntityService dataverse, ILogger logger, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
-        var logger = loggers.CreateLogger(typeof(OwnerAnswersEndpoints).FullName!);
         if (OwnerAnswersAuthorizationFilter.CallerOf(http) is not { } caller)
         {
-            return OwnerAnswersAuthorizationFilter.Unavailable(http);
+            return Refused(OwnerAnswersAuthorizationFilter.Unavailable(http));
         }
 
         ImportBatchLoaderRead? read;
         bool emptyLoaderIsProven;
         try
         {
-            read = await batches.ReadWithLoaderAsync(batchId, ct).ConfigureAwait(false);
+            read = await batches.ReadWithLoaderAsync(batchId, extraColumns, ct).ConfigureAwait(false);
             emptyLoaderIsProven = DependsOnAnEmptyLoader(read)
                 && await new SecuredColumnReadProof(dataverse, ImportBatchStore.EntityName, ImportBatchStore.LoadedByColumn, logger)
                     .IsProvenAsync(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogError("Owner answers for batch {BatchId}: the batch could not be read ({Fault})", batchId, ex.GetType().Name);
-            return OwnerAnswersAuthorizationFilter.Unavailable(http);
+            logger.LogError("{Answers} for batch {BatchId}: the batch could not be read ({Fault})", answers, batchId, ex.GetType().Name);
+            return Refused(OwnerAnswersAuthorizationFilter.Unavailable(http));
         }
 
         var (gate, reason) = Decide(read, caller, emptyLoaderIsProven);
         if (gate == Gate.NotFound)
         {
-            logger.LogInformation("Owner answers for batch {BatchId} refused to {CallerId} ({Reason})", batchId, caller, reason);
-            return ImportBatchAuthorizationFilter.BatchNotFound(http);
+            logger.LogInformation("{Answers} for batch {BatchId} refused to {CallerId} ({Reason})", answers, batchId, caller, reason);
+            return Refused(ImportBatchAuthorizationFilter.BatchNotFound(http));
         }
 
         if (gate == Gate.Unavailable)
         {
-            logger.LogError("Owner answers for batch {BatchId}: the batch could not be read ({Fault})", batchId, reason);
-            return OwnerAnswersAuthorizationFilter.Unavailable(http);
+            logger.LogError("{Answers} for batch {BatchId}: the batch could not be read ({Fault})", answers, batchId, reason);
+            return Refused(OwnerAnswersAuthorizationFilter.Unavailable(http));
         }
 
-        if (await ReadBodyAsync(http.Request, ct).ConfigureAwait(false) is not { } body)
+        return new OpenedBatch(read!, reason, null);
+
+        static OpenedBatch Refused(IResult refusal) => new(null!, "", refusal);
+    }
+
+    private static async Task<IResult> AnswerAsync(
+        Guid batchId, HttpContext http, ImportBatchStore batches, IGenericEntityService dataverse, OwnerAnswersService service,
+        ILoggerFactory loggers, CancellationToken ct)
+    {
+        var logger = loggers.CreateLogger(typeof(OwnerAnswersEndpoints).FullName!);
+        var opened = await OpenAsync("Owner answers", batchId, [], http, batches, dataverse, logger, ct).ConfigureAwait(false);
+        if (opened.Refusal is { } refusal)
+        {
+            return refusal;
+        }
+
+        if (await ReadBodyAsync(http.Request, OwnerAnswersRequestReader.MaxBodyBytes, ct).ConfigureAwait(false) is not { } body)
         {
             return Problem(http, StatusCodes.Status413PayloadTooLarge, "Payload Too Large", TooLargeCode, "The request is too large; ask fewer questions.");
         }
@@ -141,17 +173,14 @@ public static class OwnerAnswersEndpoints
         var answers = await service.AnswerAsync(questions, ct).ConfigureAwait(false);
         logger.LogInformation(
             "Owner answers for batch {BatchId} ({Status}): {Owned} owned, {Secure} secure, {Refused} refused",
-            batchId, reason, answers.Count(a => a.State == OwnerAnswersContract.OwnedState),
+            batchId, opened.Reason, answers.Count(a => a.State == OwnerAnswersContract.OwnedState),
             answers.Count(a => a.State == OwnerAnswersContract.SecureState), answers.Count(a => a.State == OwnerAnswersContract.RefusedState));
-        return Results.Ok(new OwnerAnswersResponse(
-            read!.Batch.Status == ImportBatchStatus.Loading ? OwnerAnswersContract.LoadingStatus : OwnerAnswersContract.StagedStatus,
-            answers, service.ConferringColumns(questions)));
+        return Results.Ok(new OwnerAnswersResponse(opened.AnswerStatus, answers, service.ConferringColumns(questions)));
     }
 
-    /// <summary>The body, or null when it is larger than the bound; never more than the bound is held.</summary>
-    private static async Task<ReadOnlyMemory<byte>?> ReadBodyAsync(HttpRequest request, CancellationToken ct)
+    /// <summary>The body, or null when it is larger than <paramref name="bound"/> bytes; never more than the bound is held.</summary>
+    internal static async Task<ReadOnlyMemory<byte>?> ReadBodyAsync(HttpRequest request, int bound, CancellationToken ct)
     {
-        const int bound = OwnerAnswersRequestReader.MaxBodyBytes;
         if (request.ContentLength > bound)
         {
             return null;
@@ -171,7 +200,7 @@ public static class OwnerAnswersEndpoints
         }
     }
 
-    private static IResult Problem(HttpContext http, int status, string title, string code, string detail) =>
+    internal static IResult Problem(HttpContext http, int status, string title, string code, string detail) =>
         Results.Problem(title: title, detail: detail, statusCode: status, extensions: new Dictionary<string, object?>
         {
             ["errorCode"] = code,

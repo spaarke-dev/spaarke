@@ -100,6 +100,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private Task<DispositionResult> Confirm(Guid id, int version = 1) =>
         CandidateDispositionsOver(Recorder()).ConfirmAsync(id, version, Cand.User(), Cand.Person, "corr", CancellationToken.None);
 
+    /// <summary>Confirms the candidate as it is stored now.</summary>
+    private async Task<DispositionResult> ConfirmNow(Guid id) => await Confirm(id, (await StoredCandidate(id))!.Version);
+
     private Task<CandidateResumeRun> Resume()
     {
         var recorder = Recorder();
@@ -498,9 +501,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         (await ActionStore().CasesAsync(CancellationToken.None)).Cases.Should()
             .Equal(new CandidateCase(candidate.Id, CandidateCaseKind.ConfirmationStopped, reason, Cand.Right));
 
-        // A person decides again.
+        // A person decides again, on the card as it is now: the one from before the stop does not take the confirmation over.
         _candidates.Rights[Cand.Right] = right;
-        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Applied);
+        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Conflict);
+        _creates.Should().BeEmpty();
+        (await ConfirmNow(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Applied);
         OneActionFor(candidate.Id);
         (await ActionStore().CasesAsync(CancellationToken.None)).Cases.Should().BeEmpty();
     }

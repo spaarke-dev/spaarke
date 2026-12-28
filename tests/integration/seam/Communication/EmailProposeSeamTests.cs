@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Communication;
 /// (d) a propose failure NEVER fails the enrichment path (NFR-04);
 /// (e) proposals are stored PENDING only — the target record is NOT written by this task (application is 031).
 /// </summary>
-public sealed class EmailProposeSeamTests
+public sealed partial class EmailProposeSeamTests
 {
     private const string CommunicationEntity = "sprk_communication";
     private const string MatterEntity = "sprk_matter";
@@ -132,6 +132,7 @@ public sealed class EmailProposeSeamTests
             TestRoutingGate.Disabled(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
     }
 

@@ -96,13 +96,14 @@ internal static class CandidateActionCheck
     }
 
     /// <summary>The reader of one candidate: the column metadata, then one query.</summary>
-    internal static CandidateReader ReaderOver(IGenericEntityService dataverse)
+    internal static CandidateReader ReaderOver(IGenericEntityService dataverse, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
-        return (candidateId, app, ct) => ReadAsync(dataverse, candidateId, app, ct);
+        ArgumentNullException.ThrowIfNull(logger);
+        return (candidateId, app, ct) => ReadAsync(dataverse, logger, candidateId, app, ct);
     }
 
-    private static async Task<CandidateReading> ReadAsync(IGenericEntityService dataverse, Guid candidateId, Guid app, CancellationToken ct)
+    private static async Task<CandidateReading> ReadAsync(IGenericEntityService dataverse, ILogger logger, Guid candidateId, Guid app, CancellationToken ct)
     {
         try
         {
@@ -112,7 +113,7 @@ internal static class CandidateActionCheck
             var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(CandidateColumns), TopCount = 1 };
             query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.Equal, candidateId);
             var rows = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
-            return rows.Count == 0 ? new CandidateReading(null) : ReadingOf(rows[0], app);
+            return rows.Count == 0 ? new CandidateReading(null) : ReadingOf(rows[0], app, logger);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -120,15 +121,22 @@ internal static class CandidateActionCheck
         }
     }
 
-    /// <summary>What <paramref name="row"/>, a candidate's row read with <see cref="CandidateColumns"/>, says.</summary>
-    private static CandidateReading ReadingOf(Entity row, Guid app)
+    /// <summary>
+    /// What <paramref name="row"/>, a candidate's row read with <see cref="CandidateColumns"/>, says. The payload alone says it: a copy of the state that differs from
+    /// it is logged and changes nothing.
+    /// </summary>
+    private static CandidateReading ReadingOf(Entity row, Guid app, ILogger logger)
     {
         var (checkedRow, reason) = CandidateRow.Check(row, app);
         if (reason is CandidateRow.PayloadMissing or CandidateRow.VersionMissing)
             return new CandidateReading(null, "RowIncomplete"); // it was not read whole: nothing is known of it
 
+        if (checkedRow is { Candidate.State: var state } && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value is var copy && copy != (int)state)
+        {
+            logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: its state column says {Copy} and its payload {State}; the payload counts.", row.Id, copy, (int)state);
+        }
+
         return checkedRow?.Candidate is { State: CandidateState.Confirmed or CandidateState.Corrected, DispositionedBy: { } person } candidate && person != Guid.Empty
-               && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)candidate.State
             ? new CandidateReading(candidate)
             : new CandidateReading(null);
     }
