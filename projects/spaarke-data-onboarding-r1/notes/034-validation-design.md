@@ -86,7 +86,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Delivers:** `Checks/DedupeCheck.cs`, `Dedupe/DedupeKeyBuilder.cs`, and the actions `drop`, `repoint`, `match` and `skip` in the accepted rows.
 - Within the source: flag, keep the first, or keep the last. The mapping has whole-row survivorship only; there is no merge by field.
 - Against Dataverse: the same source key is an update and no duplicate. A dedupe-key match without a source key follows the rule: flag or skip.
-- **`againstDataverse: update` on a key match blocks for now.** `BulkWriteRow` carries a source id and no record id, so the writer cannot update that record. Task 037 adds it, or the rule stays blocked.
+- **`againstDataverse: update` on a key match blocks for now.** `BulkWriteRow` carries a source id and no record id, so the writer cannot update that record. Task 037 adds it (D-ON-28; section 9, O2).
 - A match that ties a contact or an organization to an existing record blocks the rows whose access-giving column names it, until slice 10 (C38).
 
 **Tests, must fire:** in-source duplicate contact; duplicate against an existing organization; a child of a dropped row names the survivor; two existing records match one row.
@@ -517,18 +517,30 @@ A first load asks little: tops name no parent, so their questions differ by crea
 
 ### For the owner (product)
 - **O1. Rows that are refused in a table that is not marked "all or nothing".** (a) The batch can still be approved; the rows are left out and listed. (b) Any refused row holds the whole batch. **Recommended: (a).** A few bad rows in an old system should not stop everything, the approver sees the number and the list, and a table can be marked "all or nothing" where it matters.
-- **O2. Records that Spaarke already has and that match an imported one by name.** (a) Never update them in the first release: skip the imported row or list it for a decision. (b) Allow the import to update them. **Recommended: (a).** A name is weak proof, and an update changes a record people already use.
+- **O2. Records that Spaarke already has and that match an imported one by name or email.** **Answered 2026-12-28 (D-ON-28): the import may update them.** Rules (agreed with uac-r2, 2026-12-28):
+  1. No update through a match ever writes the owner, also with a confirmed pair (U2). For the rest, a confirmed pair follows the rules of a record found by its source key; U2 points 4, 5 and 7 stay.
+  2. An update through an unconfirmed match does not write: Secure and Access Permission with their record columns; any filing or parent lookup; any column that names a person or organization with access; the state; and on a contact or organization any column by which somebody is recognised or signed in (email addresses, user name, the link to a user, identity ids, the organization's email domains). A differing email stays as it is and is listed in the report. A target column that is on no list is not written; a guard test covers new columns.
+  3. Another row of the batch that names the matched record in an access-giving column or as its filing parent is blocked until the pair is confirmed.
+  4. An existing record that is Secure, or stands under a Secure one, is not updated through an unconfirmed match: blocked and listed.
+  5. Only where the mapping says `againstDataverse: update`. Exactly one record matches one row; anything else is flagged.
+  6. The report counts these updates apart from creates and from updates by source key, and lists the pairs. The accepted row holds record id and row version; the content hash covers them.
+  7. The load writes by record id on the row version of the approved report. A record that changed since is never written; the row is left out and listed.
+  8. The source key is stored only with a confirmed pair, only when the record has none, in the same conditional write. A key that another record holds refuses the row.
+  9. A record that was there before the batch is never deleted when the batch is undone, and its updated values are not put back. The report (with the number of such records) and the guide say so before the approval.
+  uac-r2 reads slice 5 and the part of 037 that updates by record id: one Opus pass each, full SHA, a test per item of rule 2.
 
-### For ip-module-r1
-- **I1.** The duplicate check for rights is built in task 070, when the IP tables get their descriptors, and not in 034. It calls `IpIdentityRules.Derive`, which already joins the two numbers and the discriminator, instead of a copy of that rule. Agreed?
-- **I2.** Rights without an application number and without an international number have no identity number. 070 lists them and does not compare them. Is a list enough?
+### Answered by ip-module-r1, 2026-12-28
+- **I1.** Agreed: the duplicate check for rights is built in task 070, through `IpIdentityRules.Plan`, not `Derive`.
+- **I2.** A list is enough for rights without an identity number; its columns and count are in POML 070.
 
 ### Decided by the main session, 2026-12-28
 - **M1.** Yes: a profile section over 512 KiB is left out of the report, with its size and hash in its place (section 3.3).
 - **M2.** Accepted: validate cannot run in an environment before the fallback-team columns are there. On DEV they wait for 042.
+- **Slices 1 and 2 are one pull request:** nothing reads slice 1 before the map stage exists.
+- **An older run that is still Queued or Running** does not change which run is the last. Task 042 starts no second run while the first may still work, and closes its row (constraint there). Rows and counts carry the run id, so an older run cannot mix into a newer one.
 - **M3, M4.** POML 064 and POML 037 have the new names.
 - **O1 is settled by POML 034** (constraint on the report): only a rejected row in a table marked all-or-nothing blocks. Answer (a).
-- **O2** is asked of the owner. Until the answer an `update` match blocks, as slice 5 says.
+- **O2** is answered (D-ON-28). An `update` match blocks until task 037 can write by record id.
 
 ## 10. Not determined
 - The time and memory of a Mid batch: only estimates, no run.

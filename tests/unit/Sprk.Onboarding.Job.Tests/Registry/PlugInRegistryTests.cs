@@ -92,7 +92,7 @@ public class PlugInRegistryTests
 
         public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments) => throw new NotSupportedException();
 
-        public Task<ValidationCheckResult> CheckAsync(Guid batchId, Func<RowFinding, ValueTask> report, CancellationToken ct) =>
+        public Task<ValidationCheckResult> CheckAsync(ValidationContext context, Func<RowFinding, ValueTask> report, CancellationToken ct) =>
             throw new NotSupportedException();
 
         public Task<JsonObject> ProfileAsync(Guid batchId, CancellationToken ct) => throw new NotSupportedException();

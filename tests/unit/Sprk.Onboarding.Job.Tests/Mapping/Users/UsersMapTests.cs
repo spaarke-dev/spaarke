@@ -15,6 +15,8 @@ namespace Sprk.Onboarding.Job.Tests.Mapping.Users;
 public sealed class UsersMapTests : IDisposable
 {
     private static readonly Guid Batch = Guid.Parse("03500000-0000-4000-8000-000000000001");
+    private static readonly Guid MapRun = Guid.Parse("03500000-0000-4000-8000-0000000000a1");
+    private static readonly Guid LaterMapRun = Guid.Parse("03500000-0000-4000-8000-0000000000a2");
 
     private readonly MappingFixture _fixture = new();
     private readonly PersonAnswersRoute _route = new();
@@ -55,7 +57,7 @@ public sealed class UsersMapTests : IDisposable
 
     private Task<IReadOnlyDictionary<string, UserOutcome>> PrepareAsync(
         MappingDefinition definition, OwnerAnswerUse use = OwnerAnswerUse.Write) =>
-        _users.PrepareAsync(definition, Batch, use, CancellationToken.None);
+        _users.PrepareAsync(definition, Batch, MapRun, use, CancellationToken.None);
 
     private List<(string? Upn, string? SourceKey)> Asked =>
         [.. _route.Calls.SelectMany(call => call.Request.Entries).Select(entry => (entry.Upn, entry.SourceKey))];
@@ -321,7 +323,7 @@ public sealed class UsersMapTests : IDisposable
         Apply("zed");
         Apply("Amy");
 
-        await _counts.WriteAsync(_fixture.Staging, Batch, CancellationToken.None);
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
         var result = await CheckAsync();
 
         result.Blocks.Should().BeTrue();
@@ -332,7 +334,7 @@ public sealed class UsersMapTests : IDisposable
     [Fact]
     public async Task Check_EveryUserTaken_DoesNotBlock()
     {
-        await _counts.WriteAsync(_fixture.Staging, Batch, CancellationToken.None);
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
 
         var result = await CheckAsync();
 
@@ -378,7 +380,8 @@ public sealed class UsersMapTests : IDisposable
         _route.Undecided("P-2", "another-word");
         _route.Undecided("P-3", "read-failed");
         _route.Undecided("departed@example.test", "configuration");
-        await _fixture.Staging.WriteRowsAsync(Batch, StagingArea.Mapped, UserMapCounts.StagedTable, 0, Rows(), overwrite: true, CancellationToken.None);
+        await _fixture.Staging.WriteRowsAsync(
+            Batch, StagingArea.Mapped, StagingPaths.MappedTable(MapRun, UserMapCounts.StagedTable), 0, Rows(), overwrite: true, CancellationToken.None);
 
         await FluentActions.Awaiting(() => PrepareAsync(Definition(
         [
@@ -396,9 +399,10 @@ public sealed class UsersMapTests : IDisposable
             + "record-incomplete=1. The report's section unresolvedUsers names what to repair before the stage runs again.");
         _fixture.Logs.Lines.Should().NotContain(line => line.Contains("HALF", StringComparison.OrdinalIgnoreCase) || line.Contains("P-1", StringComparison.Ordinal));
 
-        // The next run that maps its rows replaces them.
-        await _counts.WriteAsync(_fixture.Staging, Batch, CancellationToken.None);
-        (await CheckAsync()).Blocks.Should().BeFalse();
+        // A later run that maps its rows has counts of its own.
+        await _counts.WriteAsync(_fixture.Staging, Batch, LaterMapRun, CancellationToken.None);
+        (await CheckAsync(LaterMapRun)).Blocks.Should().BeFalse();
+        (await CheckAsync()).Blocks.Should().BeTrue();
 
         static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Rows()
         {
@@ -452,6 +456,20 @@ public sealed class UsersMapTests : IDisposable
         outcomes.Values.Count(outcome => outcome.Code is null).Should().Be(4, "it refuses nothing");
     }
 
-    private Task<ValidationCheckResult> CheckAsync() => _fixture.Get<ValidationCheckRegistry>().Find("unresolvedUsers")!
-        .CheckAsync(Batch, _ => throw new InvalidOperationException("The failed field is the map stage's finding."), CancellationToken.None);
+    [Fact]
+    public async Task CheckAsync_TheMapRunWroteNoCounts_ThrowsThoughAnOlderRunDid()
+    {
+        await _counts.WriteAsync(_fixture.Staging, Batch, MapRun, CancellationToken.None);
+
+        var check = () => CheckAsync(LaterMapRun);
+
+        (await check.Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be(StageCodes.StagedRowsDiffer);
+    }
+
+    private Task<ValidationCheckResult> CheckAsync() => CheckAsync(MapRun);
+
+    private Task<ValidationCheckResult> CheckAsync(Guid mapRun) => _fixture.Get<ValidationCheckRegistry>().Find("unresolvedUsers")!
+        .CheckAsync(
+            new ValidationContext(Batch, mapRun, Guid.NewGuid(), ["sprk_matter"]),
+            _ => throw new InvalidOperationException("The failed field is the map stage's finding."), CancellationToken.None);
 }

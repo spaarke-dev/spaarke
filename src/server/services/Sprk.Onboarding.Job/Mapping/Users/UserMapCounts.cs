@@ -4,14 +4,14 @@ namespace Sprk.Onboarding.Job.Mapping.Users;
 
 /// <summary>
 /// The source users a run could not take while the rows were mapped: how often each failed a row, by code. A name is compared without
-/// regard to case, and the first spelling met is kept. The map stage writes the counts to staging and
+/// regard to case, and the first spelling met is kept. The map stage writes the counts to staging under its run id and
 /// <see cref="UnresolvedUsersCheck"/> reads them there, as the code lists' counts go. A run that stopped because the BFF could not tell who
 /// an entry is has mapped no row: it writes the entries with their cause in the same place, without a count.
 /// </summary>
 /// <remarks>They are customer values: staging only, never a log line (NFR-07).</remarks>
 public sealed class UserMapCounts
 {
-    /// <summary>The name in the mapped area under which the counts stand. It is no table of Dataverse.</summary>
+    /// <summary>The name under which the counts of a map run stand (<see cref="StagingPaths.MappedTable"/>). It is no table of Dataverse.</summary>
     internal const string StagedTable = "user_ref_values";
 
     internal const string UserColumn = "user";
@@ -37,8 +37,8 @@ public sealed class UserMapCounts
         }
     }
 
-    /// <summary>Writes the counts of the batch, replacing those of an earlier run of the stage.</summary>
-    public async Task WriteAsync(IStagingStore staging, Guid batchId, CancellationToken ct)
+    /// <summary>Writes the counts of the map run <paramref name="mapRunId"/> of the batch.</summary>
+    public async Task WriteAsync(IStagingStore staging, Guid batchId, Guid mapRunId, CancellationToken ct)
     {
         List<Dictionary<string, object?>> rows;
         lock (_gate)
@@ -51,24 +51,26 @@ public sealed class UserMapCounts
             }))];
         }
 
-        await WriteAsync(staging, batchId, rows, ct).ConfigureAwait(false);
+        await WriteAsync(staging, batchId, mapRunId, rows, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Writes the entries of the map that were not told, each with its cause, replacing what an earlier run of the stage wrote.</summary>
+    /// <summary>Writes the entries of the map that were not told, each with its cause, under the run <paramref name="runId"/> that asked.</summary>
     internal static Task WriteUndecidedAsync(
-        IStagingStore staging, Guid batchId, IEnumerable<(string User, string Cause)> entries, CancellationToken ct) =>
-        WriteAsync(staging, batchId, [.. entries.Select(entry => new Dictionary<string, object?>
+        IStagingStore staging, Guid batchId, Guid runId, IEnumerable<(string User, string Cause)> entries, CancellationToken ct) =>
+        WriteAsync(staging, batchId, runId, [.. entries.Select(entry => new Dictionary<string, object?>
         {
             [UserColumn] = entry.User,
             [CodeColumn] = entry.Cause,
         })], ct);
 
-    private static async Task WriteAsync(IStagingStore staging, Guid batchId, List<Dictionary<string, object?>> rows, CancellationToken ct)
+    private static async Task WriteAsync(
+        IStagingStore staging, Guid batchId, Guid runId, List<Dictionary<string, object?>> rows, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(staging);
 
         rows.Add(new Dictionary<string, object?> { [RowsColumn] = (long)rows.Count });
-        await staging.WriteRowsAsync(batchId, StagingArea.Mapped, StagedTable, 0, rows.ToAsyncEnumerable(), overwrite: true, ct)
+        await staging.WriteRowsAsync(
+                batchId, StagingArea.Mapped, StagingPaths.MappedTable(runId, StagedTable), 0, rows.ToAsyncEnumerable(), overwrite: true, ct)
             .ConfigureAwait(false);
     }
 }

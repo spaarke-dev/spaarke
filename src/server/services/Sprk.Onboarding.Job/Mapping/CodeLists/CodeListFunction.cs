@@ -5,7 +5,7 @@ namespace Sprk.Onboarding.Job.Mapping.CodeLists;
 
 /// <summary>
 /// <c>code_list(column, {const: list})</c>: what the definition's code list gives for the value (spec FR-07). A missing or blank value
-/// gives null, which is no code and not an unmapped one. A value the list lacks takes the list's default; without one the row's field
+/// gives null, which is no code and not an unmapped one; it is counted as blank. A value the list lacks takes the list's default; without one the row's field
 /// has no value. <see cref="CodeListTranslator.PrepareAsync"/> comes first.
 /// </summary>
 internal sealed class CodeListFunction(CodeListTranslator translator, CodeListCounts counts) : ITransformFunction
@@ -40,6 +40,7 @@ internal sealed class CodeListFunction(CodeListTranslator translator, CodeListCo
         var rule = $"{FunctionName}:{list.List.Name}";
         if (TransformValues.Trimmed(arguments[0]) is not { } source)
         {
+            counts.AddBlank(list.List);
             return TransformResult.Of(null, rule);
         }
 

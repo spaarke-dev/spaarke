@@ -15,11 +15,12 @@ internal sealed class UnresolvedUsersCheck(IStagingStore staging) : IValidationC
     public string SectionName => "unresolvedUsers";
 
     /// <exception cref="StageRefusedException">The counts are not whole: a map stage that broke off must not read as "all resolved".</exception>
-    public async Task<ValidationCheckResult> CheckAsync(Guid batchId, Func<RowFinding, ValueTask> report, CancellationToken ct)
+    public async Task<ValidationCheckResult> CheckAsync(ValidationContext context, Func<RowFinding, ValueTask> report, CancellationToken ct)
     {
+        var staged = StagingPaths.MappedTable(context.MapRunId, UserMapCounts.StagedTable);
         var counts = new List<(string User, string Code, long? Count)>();
         long? stated = null;
-        await foreach (var row in staging.ReadRowsAsync(batchId, StagingArea.Mapped, UserMapCounts.StagedTable, ct: ct).ConfigureAwait(false))
+        await foreach (var row in staging.ReadRowsAsync(context.BatchId, StagingArea.Mapped, staged, ct: ct).ConfigureAwait(false))
         {
             if (stated is not null)
             {

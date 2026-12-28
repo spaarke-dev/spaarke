@@ -39,6 +39,8 @@ public sealed class CodeListTests : IDisposable
         """;
 
     private static readonly Guid Batch = Guid.Parse("03300000-0000-4000-8000-000000000001");
+    private static readonly Guid MapRun = Guid.Parse("03300000-0000-4000-8000-0000000000a1");
+    private static readonly Guid LaterMapRun = Guid.Parse("03300000-0000-4000-8000-0000000000a2");
 
     private readonly MappingFixture _fixture = new();
     private readonly Guid _patent;
@@ -75,13 +77,17 @@ public sealed class CodeListTests : IDisposable
 
     private TransformResult Apply(string list, object? value) => _fixture.Functions.Find("code_list")!.Apply([value, list]);
 
-    private async Task<ValidationCheckResult> CheckAsync() => await _fixture.Get<ValidationCheckRegistry>().Find("unmappedCodeValues")!
-        .CheckAsync(Batch, _ => throw new InvalidOperationException("The failed field is the map stage's finding."), CancellationToken.None);
+    private async Task<ValidationCheckResult> CheckAsync(Guid mapRun) => await _fixture.Get<ValidationCheckRegistry>().Find("unmappedCodeValues")!
+        .CheckAsync(
+            new ValidationContext(Batch, mapRun, Guid.NewGuid(), ["sprk_matter"]),
+            _ => throw new InvalidOperationException("The failed field is the map stage's finding."), CancellationToken.None);
+
+    private Task WriteAsync(Guid mapRun) => _fixture.Get<CodeListCounts>().WriteAsync(_fixture.Staging, Batch, mapRun, CancellationToken.None);
 
     private async Task<ValidationCheckResult> WriteAndCheckAsync()
     {
-        await _fixture.Get<CodeListCounts>().WriteAsync(_fixture.Staging, Batch, CancellationToken.None);
-        return await CheckAsync();
+        await WriteAsync(MapRun);
+        return await CheckAsync(MapRun);
     }
 
     [Fact]
@@ -109,7 +115,7 @@ public sealed class CodeListTests : IDisposable
     }
 
     [Fact]
-    public async Task Apply_MissingOrBlankValue_GivesNoCodeAndCountsNothing()
+    public async Task Apply_MissingOrBlankValue_GivesNoCodeAndCountsAsBlankPerList()
     {
         await PrepareAsync();
 
@@ -119,7 +125,22 @@ public sealed class CodeListTests : IDisposable
             Apply("matter_type", value).Value.Should().BeNull("a missing value takes no default");
         }
 
+        Apply("status", "");
+
         var result = await WriteAndCheckAsync();
+        result.Content.ToJsonString().Should().Be(
+            """{"matter_type":{"unmapped":[],"defaulted":[],"blank":3},"status":{"unmapped":[],"defaulted":[],"blank":4}}""");
+        result.Blocks.Should().BeFalse("a blank value is no unmapped one");
+    }
+
+    [Fact]
+    public async Task CheckAsync_EveryValueListed_HasAnEmptySection()
+    {
+        await PrepareAsync();
+        Apply("status", "OPEN");
+
+        var result = await WriteAndCheckAsync();
+
         result.Content.ToJsonString().Should().Be("{}");
         result.Blocks.Should().BeFalse();
     }
@@ -216,8 +237,8 @@ public sealed class CodeListTests : IDisposable
 
         result.Blocks.Should().BeTrue();
         result.Content.ToJsonString().Should().Be(
-            """{"matter_type":{"unmapped":[],"defaulted":[{"value":"Widget","count":2}]}"""
-            + ""","status":{"unmapped":[{"value":"LOST","count":1},{"value":"gone","count":1},{"value":"lost","count":2}],"defaulted":[]}}""");
+            """{"matter_type":{"unmapped":[],"defaulted":[{"value":"Widget","count":2}],"blank":0}"""
+            + ""","status":{"unmapped":[{"value":"LOST","count":1},{"value":"gone","count":1},{"value":"lost","count":2}],"defaulted":[],"blank":0}}""");
         _fixture.Logs.Lines.Should().NotContain(line => line.Contains("lost", StringComparison.Ordinal) || line.Contains("Widget", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -230,18 +251,32 @@ public sealed class CodeListTests : IDisposable
         var result = await WriteAndCheckAsync();
 
         result.Blocks.Should().BeFalse();
-        result.Content.ToJsonString().Should().Be("""{"status":{"unmapped":[],"defaulted":[{"value":"lost","count":1}]}}""");
+        result.Content.ToJsonString().Should().Be("""{"status":{"unmapped":[],"defaulted":[{"value":"lost","count":1}],"blank":0}}""");
     }
 
     [Fact]
-    public async Task CheckAsync_AfterTheStageRanAgain_ReadsTheNewCounts()
+    public async Task CheckAsync_TwoMapRuns_ReadsTheCountsOfTheRunItIsGivenOnly()
     {
         await PrepareAsync();
         Apply("status", "lost");
-        await WriteAndCheckAsync();
+        await WriteAsync(MapRun);
         Apply("status", "lost");
+        await WriteAsync(LaterMapRun);
 
-        (await WriteAndCheckAsync()).Content.ToJsonString().Should().Contain("""{"value":"lost","count":2}""");
+        (await CheckAsync(LaterMapRun)).Content.ToJsonString().Should().Contain("""{"value":"lost","count":2}""");
+        (await CheckAsync(MapRun)).Content.ToJsonString().Should().Contain("""{"value":"lost","count":1}""");
+    }
+
+    [Fact]
+    public async Task CheckAsync_TheMapRunWroteNoCounts_ThrowsThoughAnOlderRunDid()
+    {
+        await PrepareAsync();
+        Apply("status", "OPEN");
+        await WriteAsync(MapRun);
+
+        var check = () => CheckAsync(LaterMapRun);
+
+        (await check.Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be(StageCodes.StagedRowsDiffer);
     }
 
     // A list name stands for a row of counts; a number for the last row that states how many stand before it.
@@ -257,9 +292,10 @@ public sealed class CodeListTests : IDisposable
             var rows = stored.Select(row => row is long stated
                 ? new Dictionary<string, object?> { ["rows"] = stated }
                 : new Dictionary<string, object?> { ["list"] = row, ["outcome"] = "unmapped", ["value"] = "lost", ["count"] = 1L });
-            await _fixture.Staging.WriteRowsAsync(Batch, StagingArea.Mapped, "code_list_values", 0, rows.ToAsyncEnumerable());
+            await _fixture.Staging.WriteRowsAsync(
+                Batch, StagingArea.Mapped, StagingPaths.MappedTable(MapRun, "code_list_values"), 0, rows.ToAsyncEnumerable());
         }
 
-        (await FluentActions.Invoking(CheckAsync).Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be(StageCodes.StagedRowsDiffer);
+        (await FluentActions.Awaiting(() => CheckAsync(MapRun)).Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be(StageCodes.StagedRowsDiffer);
     }
 }
