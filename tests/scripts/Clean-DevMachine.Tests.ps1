@@ -93,6 +93,7 @@ BeforeAll {
         Set-Content -LiteralPath "$($f.Main)\.gitignore" -Value @(
             'node_modules/', 'bin/', 'dist/', 'deploy/', '*.log', '.env', '.vscode/', 'shots/', '.claude/settings.local.json')
         Add-File "$($f.Main)\projects\INDEX.md" "| Project | Branch | Worktree Path |`n|---|---|---|`n| ``open-r1`` | ``work/open-r1`` | ``C:/none/spaarke-wt-open-r1`` |"
+        Add-File "$($f.Main)\projects\open-r1\README.md"
         New-Item -ItemType Directory -Path "$root\transcripts" | Out-Null
         Invoke-Git $f.Main @('add', '-A') | Out-Null
         Invoke-Git $f.Main @('commit', '-q', '-m', 'init') | Out-Null
@@ -484,6 +485,24 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
             Add-Owner $f $script:T.menu @{} 50
             Add-Temp 'wt-ebilling-2' 'fix/something'
             Add-Owner $f $script:T['wt-ebilling-2'] @{} 50
+            Publish-File $f 'projects/unified-access-control-r2/README.md' 'dormant: not in INDEX.md, not archived'
+            Publish-File $f 'projects/old-wizard-r1/.archived' (Get-Marker 'C:/none/x' 'work/old-wizard-r1')
+            foreach ($case in @('midname', 'feat/ip-r1-x'), @('ip-r1-leaf', 'fix/leaf'), @('initials', 'fix/uac-2152-check'), @('wt-unified-access-control', 'fix/z')) {
+                Add-Temp $case[0] $case[1]
+                Add-Owner $f $script:T[$case[0]] @{} 50
+            }
+            Add-Temp 'titled'
+            Add-Owner $f $script:T.titled @{ title = 'IP module task 4: reminders' } 50
+            Add-Session $f 'coordinator' @{ sessionId = 'local_coordinator'; cwd = $f.Main; isArchived = $true; shellFolders = @('C:/none/spaarke-wt-ebilling-r1') }
+            Add-Temp 'coordinated'
+            Add-Owner $f $script:T.coordinated @{ spawnedFrom = @{ sessionId = 'local_coordinator' } } 50
+            Add-Temp 'oddfolders'
+            Add-Owner $f $script:T.oddfolders @{ shellFolders = @(@{ path = 'C:/x' }) } 50
+            Add-Temp 'oddbranches'
+            Add-Owner $f $script:T.oddbranches @{ writtenBranches = @(@{ branch = 'x' }) } 50
+            # must remove: named after a project that is marked finished
+            Add-Temp 'finishedname' 'fix/old-wizard-r1-x'
+            Add-Owner $f $script:T.finishedname @{} 50
             Add-Temp 'nobody'
             Add-Temp 'visited'
             Add-Owner $f $f.Main @{ shellFolders = @($script:T.visited) } 50
@@ -535,7 +554,7 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
     }
     AfterAll { Remove-Fixture $script:F }
 
-    It 'removes a worktree that only archived sessions owned: <name>' -ForEach @(@{ name = 'gone' }, @{ name = 'wrote' }, @{ name = 'added' }) {
+    It 'removes a worktree that only archived sessions owned: <name>' -ForEach @(@{ name = 'gone' }, @{ name = 'wrote' }, @{ name = 'added' }, @{ name = 'finishedname' }) {
         $script:R.Code | Should -Be 0 -Because $script:R.Out
         Test-Path -LiteralPath $script:T[$name] | Should -BeFalse -Because $script:R.Out
     }
@@ -545,6 +564,14 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
         @{ name = 'ipowned'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
         @{ name = 'menu'; why = 'belongs to an open project: named after ebilling-r1' }
         @{ name = 'wt-ebilling-2'; why = 'belongs to an open project: named after ebilling-r1' }
+        @{ name = 'midname'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'ip-r1-leaf'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'initials'; why = 'belongs to an open project: named after unified-access-control-r2' }
+        @{ name = 'wt-unified-access-control'; why = 'belongs to an open project: named after unified-access-control-r2' }
+        @{ name = 'titled'; why = 'belongs to an open project: its archived session \S+ also worked on spaarke-ip-module-r1' }
+        @{ name = 'coordinated'; why = 'belongs to an open project: its archived session \S+, or the session that started it \(local_coordinator\), also worked on C:\\none\\spaarke-wt-ebilling-r1' }
+        @{ name = 'oddfolders'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open \(\?\)' }
+        @{ name = 'oddbranches'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open \(\?\)' }
         @{ name = 'nobody'; why = 'cannot tell who it belongs to: no archived session or finished project names it' }
         @{ name = 'visited'; why = 'cannot tell who it belongs to: no archived session or finished project names it' }
         @{ name = 'byopen'; why = 'belongs to an open session: local_open added it' }
@@ -555,8 +582,8 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
         @{ name = 'chained'; why = 'belongs to archived session \S+, but the session that started it is still open \(local_open\)' }
         @{ name = 'orphan'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open' }
         @{ name = 'oddlink'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open' }
-        @{ name = 'sharedfolder'; why = 'belongs to an open project: its archived session \S+ also worked in C:\\none\\spaarke-wt-ebilling-r1' }
-        @{ name = 'sharedgit'; why = 'belongs to an open project: its archived session \S+ also worked in C:\\none\\spaarke-wt-ebilling-r1' }
+        @{ name = 'sharedfolder'; why = 'belongs to an open project: its archived session \S+ also worked on C:\\none\\spaarke-wt-ebilling-r1' }
+        @{ name = 'sharedgit'; why = 'belongs to an open project: its archived session \S+ also worked on C:\\none\\spaarke-wt-ebilling-r1' }
         @{ name = 'sharedbranch'; why = 'belongs to an open project: its archived session \S+ also worked on spaarke-ip-module-r1' }
         @{ name = 'usedlater'; why = 'cannot tell who it belongs to: used after the last activity of its archived session' }
         @{ name = 'undated'; why = 'cannot tell who it belongs to: used after the last activity of its archived session' }
@@ -591,6 +618,14 @@ Describe 'Clean-DevMachine.ps1 unreadable project register' {
         $r = Invoke-Clean $script:F
         $r.Code | Should -Be 1 -Because $r.Out
         Test-Reported $r $script:Temporary 'cannot tell which projects are open: projects/INDEX.md lists no project'
+    }
+
+    It 'keeps every worktree and exits 1 when there is no project folder at all' {
+        Invoke-Git $script:F.Main @('rm', '-q', '-r', 'projects/open-r1') | Out-Null
+        Publish-File $script:F 'projects/INDEX.md' '| `open-r1` | `work/open-r1` | `C:/none/spaarke-wt-open-r1` |'
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: cannot list projects/'
     }
 
     It 'keeps every worktree and exits 1 when INDEX.md is gone' {

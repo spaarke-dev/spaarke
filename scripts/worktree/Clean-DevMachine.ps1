@@ -24,10 +24,11 @@
       4. for every other worktree: its owner is known and finished. A folder is NEVER removed because nobody claims it
          (owner, 2026-12-27, after 26 merged worktrees of an open project were removed). Its owner is the session that
          ran `git worktree add` (noted by scripts/quality/session-worktrees.py), or else the session that had it as its
-         home or wrote a branch in it. That session must be archived, every session that started it must be archived
-         too, it must not have used an open project's folder or branch, and the folder must not have been used more
-         than a day after its last activity. A branch or folder named after a project in INDEX.md (ip-r1/x for
-         spaarke-ip-module-r1) also keeps it. No known owner: kept, and the log says so;
+         home or wrote a branch in it. That session, and every session that started it, must be archived and must not
+         have worked on an open project (its folder, its branch, or a branch or title named after it), and the folder
+         must not have been used more than a day after its last activity. A branch or folder named after an open
+         project (ip-r1/x for spaarke-ip-module-r1) also keeps it. Open here: in INDEX.md, or a folder projects/<name>
+         without .archived on origin/master. No known owner: kept, and the log says so;
       5. idle at least -MinIdleDays, or -ProjectMinIdleDays for a project worktree: newest of the HEAD commit and the
          newest reflog entry;
       6. HEAD is on origin/master, or GitHub shows a MERGED pull request that contains it (`gh api`). A detached
@@ -73,6 +74,10 @@
       - most folders under -ScratchRoot are written by commands that never made them the current folder, so no session
         record names them: they stay until someone deletes them. The same goes for a temporary worktree whose session
         was deleted, or that was added by a script file before or without the hook above;
+      - an open project behind an abbreviation nobody can derive ("rre" for rules-engine) is recognised only by the
+        folders, branches and titles of the archived session and the sessions that started it;
+      - an open session that added a worktree from a script file and only used it through `git -C` has left no trace in
+        it: when an archived session is on record there too, the merged, clean and idle rules alone protect it;
       - an open project in a folder and on a branch with other names is known only by its row in projects/INDEX.md;
       - -WhatIf does not fetch origin/master, so a real run can remove a few more worktrees than the preview listed.
 
@@ -338,26 +343,29 @@ function Get-SessionFolder([string]$root) {
         $homes += $folders.Count
         $id = "$($session['sessionId'] ? $session['sessionId'] : [IO.Path]::GetFileNameWithoutExtension($file))"
         $archived = $session['isArchived'] -is [bool] -and $session['isArchived']
-        $entry = @{ Id = $id; Archived = $archived; Starters = @(); Branches = @(); Last = [long]0; Folders = [Collections.Generic.List[string]]::new() }
+        $entry = @{ Id = $id; Archived = $archived; Starters = @(); Branches = @(); Last = [long]0; Title = "$($session['title'])"; Folders = [Collections.Generic.List[string]]::new() }
         if ($session.ContainsKey('isArchived') -or $folders) {
             $sessions[$id] = $entry
             foreach ($key in 'cliSessionId', 'lastAssistantCliSessionId') { if ($session[$key]) { $sessionByCli["$($session[$key])"] = $entry } }
         }
         if ($archived) {
-            # Evidence for a removal, so anything unexpected here only means less evidence. A starter link in another
-            # shape becomes a starter nobody knows, which keeps the folder.
+            # Evidence for a removal, and against one. A starter link, folder or branch entry in a shape not known here
+            # becomes a starter nobody knows ("?"), which keeps the session's folders.
             if ($session['lastActivityAt'] -is [long]) { $entry.Last = [long][Math]::Floor($session['lastActivityAt'] / 1000) }
             $entry.Starters = @(
                 if ($session['spawnedFrom']) { $session['spawnedFrom'] -is [Collections.IDictionary] ? "$($session['spawnedFrom']['sessionId'])" : '?' }
                 if ($session['startChain']) { $session['startChain'] -is [Collections.IDictionary] ? "$($session['startChain']['firstSessionId'])" : '?' }
             )
-            $wrote = @($session['writtenBranches'] | Where-Object { $_ -is [string] -and $_.Contains([char]0) })
+            $wrote = @(foreach ($e in $session['writtenBranches']) { if ($e -is [string] -and $e.Contains([char]0)) { $e } else { $entry.Starters += '?' } })
             $entry.Branches = @($wrote | ForEach-Object { $_.Split([char]0)[1] })
-            $worked = @(@($session['shellFolders']) + @($session['cwdMoves'] | Where-Object { $_ -is [Collections.IDictionary] } | ForEach-Object { $_['directory'] }) +
-                @($session['gitAnchors'] | Where-Object { $_ -is [Collections.IDictionary] } | ForEach-Object { $_['gitRoot'] }))
+            $worked = @(
+                foreach ($e in $session['shellFolders']) { , $e }
+                foreach ($e in $session['cwdMoves']) { , ($e -is [Collections.IDictionary] ? $e['directory'] : $null) }
+                foreach ($e in $session['gitAnchors']) { , ($e -is [Collections.IDictionary] ? $e['gitRoot'] : $null) }
+            )
             foreach ($list in @{ Kind = 'home'; Of = $folders }, @{ Kind = 'wrote'; Of = @($wrote | ForEach-Object { $_.Split([char]0)[0] }) }, @{ Kind = 'worked'; Of = $worked }) {
                 foreach ($folder in $list.Of) {
-                    if ($folder -isnot [string]) { continue }
+                    if ($folder -isnot [string]) { $entry.Starters += '?'; continue }
                     $folder = $folder -replace '^\\\\\?\\(?=[A-Za-z]:)' -replace '^/(?:mnt/)?([A-Za-z])(?=/|$)', '$1:/'
                     if ($folder -notmatch '^[A-Za-z]:[\\/]') { continue }
                     $entry.Folders.Add((ConvertTo-NormalPath $folder))
@@ -407,7 +415,7 @@ function Get-ProjectRegister([string]$main) {
     $index = @(& git -C $main show refs/remotes/origin/master:projects/INDEX.md 2>$null)
     if ($LASTEXITCODE -ne 0) { throw 'cannot read projects/INDEX.md on origin/master' }
     $new = { , [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
-    $register = @{ Folders = & $new; Branches = & $new; Names = & $new; Markers = @{} }
+    $register = @{ Folders = & $new; Branches = & $new; Names = & $new; Open = & $new; Markers = @{} }
     foreach ($line in $index) {
         if ($line -match '^\|\s*`([^`]+)`') { [void]$register.Names.Add($Matches[1]) }
         foreach ($m in [regex]::Matches($line, '[A-Za-z]:[\\/][^`|<>"*?\s]+')) { [void]$register.Folders.Add((ConvertTo-NormalPath $m.Value.TrimEnd('.', ',', ';', ')'))) }
@@ -424,6 +432,12 @@ function Get-ProjectRegister([string]$main) {
         # a field given twice contradicts itself: joined, it matches nothing below
         $register.Markers[$name][$field] = @(@($register.Markers[$name][$field], $value) | Where-Object { $_ }) -join ' | '
     }
+    # open: every project in INDEX.md, and every project folder without a marker (INDEX.md leaves dormant ones out)
+    $dirs = @(& git -C $main ls-tree -d --name-only refs/remotes/origin/master projects/ 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $dirs) { throw 'cannot list projects/ on origin/master' }
+    $archived = @(& git -C $main ls-tree -r --name-only refs/remotes/origin/master projects/ 2>$null | Where-Object { $_ -match '^projects/[^/]+/\.archived$' } | ForEach-Object { ($_ -split '/')[1] })
+    foreach ($name in $register.Names) { if ($name -notmatch '[/\s]') { [void]$register.Open.Add($name) } }
+    foreach ($name in $dirs | ForEach-Object { ($_ -split '/')[1] }) { if ($name -notin $archived) { [void]$register.Open.Add($name) } }
     return $register
 }
 
@@ -475,33 +489,49 @@ function Get-ReflogTime([string]$worktree) {
 
 # --- owners of temporary folders ---------------------------------------------------------------------------------------
 function Get-NamedProject([string[]]$names) {
-    # The project in projects/INDEX.md that a branch or folder is named after, or $null: its name without "spaarke" and
-    # the release number appears in it (feat/ebilling-menu), or it starts with a short form (ip-r1/x: "ip" and "r1").
-    $kinds = 'fix', 'feat', 'feature', 'docs', 'chore', 'test', 'tests', 'ci', 'build', 'refactor', 'perf', 'style', 'spike', 'task', 'claude', 'release', 'deploy', 'revert', 'work'
-    foreach ($project in $register.Names) {
-        $words = $project.ToLowerInvariant() -split '[^a-z0-9.]+'
-        $core = $project.ToLowerInvariant() -replace '^spaarke(?:ai)?-' -replace '-r\d+(?:\.\d+)?$'
-        foreach ($name in $names) {
-            if (-not $name) { continue }
-            if ($name -match "(?:^|[^A-Za-z0-9])$([regex]::Escape($core))(?:$|[^A-Za-z0-9])") { return $project }
-            if ($name -notmatch '^([^/]+)/') { continue }
-            $prefix = $Matches[1].ToLowerInvariant()
-            if ($prefix -notin $kinds -and -not ($prefix -split '[^a-z0-9.]+' | Where-Object { $_ -notin $words })) { return $project }
+    # The project not marked finished that a branch, folder or session title is named after, or $null. A name fits when it
+    # holds the project's name without "spaarke" and the release number (feat/ebilling-menu), one of its words with its
+    # release (ip-r1/x, fix/messaging-r4-y), or its initials when there are three or more (uac: unified-access-control).
+    foreach ($name in $names) {
+        if (-not $name) { continue }
+        $text = '-' + (($name.ToLowerInvariant() -replace '[^a-z0-9.]+', '-').Trim('-')) + '-'
+        foreach ($project in $register.Open) {
+            $core = ($project.ToLowerInvariant() -replace '^spaarke(?:ai)?-' -replace '-r\d+(?:\.\d+)?$' -replace '[^a-z0-9.]+', '-').Trim('-')
+            if (-not $core) { continue }
+            if ($text.Contains("-$core-")) { return $project }
+            $words = @($core -split '-')
+            if ($project -match '-(r\d+(?:\.\d+)?)$') {
+                $release = $Matches[1].ToLowerInvariant()
+                if ($words | Where-Object { $text.Contains("-$_-$release-") }) { return $project }
+            }
+            if ($words.Count -ge 3 -and $text.Contains("-$(-join ($words | ForEach-Object { $_[0] }))-")) { return $project }
         }
     }
     return $null
 }
 
-function Get-OpenStarter($session) {
-    # Why a session that started $session, directly or further up, may still want its folders; $null when all are archived.
-    $seen = @{ $session.Id = $true }
-    $queue = [Collections.Generic.Queue[string]]::new([string[]]$session.Starters)
+function Get-OpenProjectOf($session) {
+    # The open project an archived session worked on, as far as its record shows: folder, branch or title.
+    foreach ($folder in $openFolders) { if ($session.Folders | Where-Object { Test-AtOrUnder $_ $folder }) { return $folder } }
+    $listed = $session.Branches | Where-Object { $register.Branches.Contains($_) } | Select-Object -First 1
+    return ($listed ? $listed : (Get-NamedProject (@($session.Branches) + $session.Title)))
+}
+
+function Get-OpenReason($session) {
+    # Why the folders of an archived session may still be wanted, or $null: it, or a session that started it, directly or
+    # further up, is not archived, is unknown, or worked on an open project.
+    $seen = @{}
+    $queue = [Collections.Generic.Queue[string]]::new()
+    $queue.Enqueue($session.Id)
     while ($queue.Count) {
         $id = $queue.Dequeue()
         if ($seen[$id]) { continue }
         $seen[$id] = $true
-        if (-not $sessions.ContainsKey($id)) { return "cannot tell whether the session that started it is still open ($id)" }
-        if (-not $sessions[$id].Archived) { return "the session that started it is still open ($id)" }
+        $own = $id -eq $session.Id
+        if (-not $sessions.ContainsKey($id)) { return "belongs to archived session $($session.Id), but cannot tell whether the session that started it is still open ($id)" }
+        if (-not $sessions[$id].Archived) { return "belongs to archived session $($session.Id), but the session that started it is still open ($id)" }
+        $project = Get-OpenProjectOf $sessions[$id]
+        if ($project) { return "belongs to an open project: its archived session $($session.Id)$($own ? '' : ", or the session that started it ($id),") also worked on $project" }
         foreach ($next in $sessions[$id].Starters) { $queue.Enqueue($next) }
     }
     return $null
@@ -512,7 +542,7 @@ function Get-OwnerReason([string]$path, [string]$branch, [string]$created, [stri
     # the Claude Code session that added it, when known. Sets $script:OwnerLast to their last activity (Unix time).
     $script:OwnerLast = [long]0
     $project = Get-NamedProject $branch, (Split-Path -Leaf $path)
-    if ($project) { return "belongs to an open project: named after $project, which projects/INDEX.md lists" }
+    if ($project) { return "belongs to an open project: named after $project, which is not marked finished" }
     $owners = @{}
     if ($created) {
         $by = $sessionByCli[$created]
@@ -523,13 +553,8 @@ function Get-OwnerReason([string]$path, [string]$branch, [string]$created, [stri
     foreach ($f in $archivedFolders) { if ($f.Kind -in $kinds -and (Test-AtOrUnder $f.Path $path)) { $owners[$f.Session.Id] = $f.Session } }
     if (-not $owners.Count) { return 'cannot tell who it belongs to: no archived session or finished project names it' }
     foreach ($owner in $owners.Values) {
-        $open = Get-OpenStarter $owner
-        if ($open) { return "belongs to archived session $($owner.Id), but $open" }
-        $in = $openFolders | Where-Object { $folder = $_; $owner.Folders | Where-Object { Test-AtOrUnder $_ $folder } } | Select-Object -First 1
-        if ($in) { return "belongs to an open project: its archived session $($owner.Id) also worked in $in" }
-        $listed = $owner.Branches | Where-Object { $register.Branches.Contains($_) } | Select-Object -First 1
-        $project = $listed ? $listed : (Get-NamedProject $owner.Branches)
-        if ($project) { return "belongs to an open project: its archived session $($owner.Id) also worked on $project" }
+        $open = Get-OpenReason $owner
+        if ($open) { return $open }
         $script:OwnerLast = [Math]::Max($script:OwnerLast, $owner.Last)
     }
     return $null
@@ -582,26 +607,36 @@ $here = @((Get-Location).ProviderPath, $PSScriptRoot)
 $safe = Join-Path $PSScriptRoot 'Remove-WorktreeSafe.ps1'
 $pwsh = (Get-Process -Id $PID).Path
 
-$problem = $null                     # set: something that could name a worktree to keep is unreadable, so all are kept
+$problem = $null                     # set: something that could name a folder to keep is unreadable, so all are kept
 $sessionHomes = @()
 $sessionWorked = @()
-$sessions = @{}                      # id -> archived, starters, branches, folders, last activity
+$sessions = @{}                      # id -> archived, starters, branches, folders, title, last activity
 $sessionByCli = @{}                  # the same entries by Claude Code's own session id
 $archivedFolders = @()
 $openFolders = @()                   # folders of open projects
 $transcripts = @{}
 $register = $null
-try {
-    if ($SessionRoot) {
-        $folders = @(Get-SessionFolder $SessionRoot)
-        $archivedFolders = @($folders | Where-Object { $_.Session.Archived })
-        $folders = @($folders | Where-Object { -not $_.Session.Archived })
-        $sessionHomes = @($folders | Where-Object { $_.Kind -eq 'home' } | ForEach-Object { $_.Path } | Select-Object -Unique)
-        $sessionWorked = @($folders | Where-Object { $_.Kind -ne 'home' } | ForEach-Object { $_.Path } | Select-Object -Unique)
+$script:SessionsRead = [DateTime]::MinValue
+function Update-Session {
+    # Reads the session records again when they are older than 30 s: a session can be reopened during a run. When they
+    # cannot be read, $problem keeps everything from then on.
+    if ($script:problem -or ([DateTime]::UtcNow - $script:SessionsRead).TotalSeconds -le 30) { return }
+    try {
+        if ($SessionRoot) {
+            $script:sessions = @{}
+            $script:sessionByCli = @{}
+            $folders = @(Get-SessionFolder $SessionRoot)
+            $script:archivedFolders = @($folders | Where-Object { $_.Session.Archived })
+            $folders = @($folders | Where-Object { -not $_.Session.Archived })
+            $script:sessionHomes = @($folders | Where-Object { $_.Kind -eq 'home' } | ForEach-Object { $_.Path } | Select-Object -Unique)
+            $script:sessionWorked = @($folders | Where-Object { $_.Kind -ne 'home' } | ForEach-Object { $_.Path } | Select-Object -Unique)
+        }
+        if ($TranscriptRoot) { $script:transcripts = Get-TranscriptFolder $TranscriptRoot }
+        $script:SessionsRead = [DateTime]::UtcNow
     }
-    if ($TranscriptRoot) { $transcripts = Get-TranscriptFolder $TranscriptRoot }
+    catch { $script:problem = "cannot tell which folders a Claude session uses: $($_.Exception.Message)" }
 }
-catch { $problem = "cannot tell which folders a Claude session uses: $($_.Exception.Message)" }
+Update-Session
 try {
     if (-not $WhatIfPreference) {
         & git -C $main fetch -q origin master 2>$null | Out-Null
@@ -754,6 +789,7 @@ foreach ($wt in ($worktreeCandidates | ForEach-Object { $_.Wt })) {
         $look = $looks[$wt.Path]
         if ($look -and $look.Reason) { Write-Kept "worktree $($wt.Path) : $($look.Reason)"; continue }
         $wt.Merged = [bool]($look -and $look.Merged)
+        Update-Session
         $reason = Get-WorktreeKeepReason $wt
         if ($reason) { Write-Kept "worktree $($wt.Path) : $reason"; continue }
         $a = @('-NoProfile', '-NonInteractive', '-File', $safe, '-Path', $wt.Path)
@@ -798,6 +834,7 @@ foreach ($d in $candidates) {
         if ($onPath | Where-Object { Test-AtOrUnder $_ $path }) { Write-Kept "scratch $path : is on PATH"; continue }
         if ($registered | Where-Object { Test-AtOrUnder $_ $path }) { Write-Kept "scratch $path : holds a registered git worktree"; continue }
         if ($here | Where-Object { Test-AtOrUnder $_ $path }) { Write-Kept "scratch $path : this script is running from it"; continue }
+        Update-Session
         $keep = if ($problem) { $problem }
         elseif (@($sessionHomes) + $sessionWorked | Where-Object { Test-AtOrUnder $_ $path }) { 'a Claude session that is not archived has worked in it' }
         else { Get-OwnerReason $path '' '' 'home', 'wrote', 'worked' }
