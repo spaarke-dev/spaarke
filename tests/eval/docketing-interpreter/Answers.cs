@@ -190,8 +190,8 @@ internal sealed class Recording : IDisposable
 }
 
 /// <summary>
-/// Everything one request holds except the model. The prompt has the line endings a Linux server sends, whatever system the eval runs on:
-/// the shared prompt builder follows the operating system.
+/// Everything one request holds except the model. The prompt has Linux line endings on every system: the scored run of the
+/// Action runner sees to that, and the eval refuses any other.
 /// </summary>
 internal sealed record ModelRequest(string Prompt, string Rest)
 {
@@ -231,8 +231,13 @@ internal class ModelStub : DispatchProxy
             throw new NotSupportedException(method?.Name);
         }
 
-        var prompt = ((string)args![0]!).Replace("\r\n", "\n", StringComparison.Ordinal);
-        args[0] = prompt; // A live call sends the same text that is recorded.
+        // Not repaired here: the interpreter must send the same request from every system, or a threshold would hold for another one.
+        var prompt = (string)args![0]!;
+        if (prompt.Contains('\r'))
+        {
+            throw new InvalidOperationException("the prompt holds Windows line endings");
+        }
+
         return _answer(new ModelRequest(prompt, $"{args[1]}\n{args[2]}\n{args[4]}\n{args[5]}"), client => (Task<StructuredCompletion>)method.Invoke(client, args)!);
     }
 }

@@ -31,6 +31,7 @@ public sealed class UsersMapResolver(PersonAnswersClient people, IStagingStore s
     /// <summary>Asks who the map's users are. A second call asks again and replaces every outcome.</summary>
     /// <param name="definition">The definition the batch pins; its source system is the batch's.</param>
     /// <param name="batchId">The batch.</param>
+    /// <param name="runId">The stage run that asks: entries that were not told stand in staging under it.</param>
     /// <param name="use">What the outcomes are for: <see cref="OwnerAnswerUse.Write"/> takes only answers given while the batch loads.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The outcome of each source user of the map, by name without regard to case.</returns>
@@ -38,7 +39,7 @@ public sealed class UsersMapResolver(PersonAnswersClient people, IStagingStore s
     /// the entries stand with their cause in staging, for the report: the cause says whether something is to be repaired before the stage
     /// runs again.</exception>
     public async Task<IReadOnlyDictionary<string, UserOutcome>> PrepareAsync(
-        MappingDefinition definition, Guid batchId, OwnerAnswerUse use, CancellationToken ct)
+        MappingDefinition definition, Guid batchId, Guid runId, OwnerAnswerUse use, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(definition);
 
@@ -64,7 +65,7 @@ public sealed class UsersMapResolver(PersonAnswersClient people, IStagingStore s
                 .Append((User: UserCodes.PlaceholderEntry, Question: placeholder is null ? null : PersonQuestion.User(placeholder)))
                 .Where(entry => entry.Question is { } question && answers.GetValueOrDefault(question) is { State: PersonAnswerState.Undecided })
                 .Select(entry => (entry.User, CauseOf(answers[entry.Question!.Value])));
-            await UserMapCounts.WriteUndecidedAsync(staging, batchId, entries, ct).ConfigureAwait(false);
+            await UserMapCounts.WriteUndecidedAsync(staging, batchId, runId, entries, ct).ConfigureAwait(false);
             logger.LogWarning("Users not resolved: {Undecided} of {Asked} undecided ({Code}): {Causes}. {Next}",
                 undecided.Count, answers.Count, UserCodes.Undecided, CountsOf(undecided),
                 undecided.TrueForAll(UserCodes.IsPassing)
