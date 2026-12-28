@@ -2,12 +2,13 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-28 — Dev BFF build 106: `bd39b306fe` (master): LIVE, watch running until 10:21Z
+## 2026-12-28 — Dev BFF build 106: `bd39b306fe` (master): LIVE, watch PASSED
 
 - **Commit:** `bd39b306fec64838315c29ad8fe5ccb9fdeb896a`, 25 merges after 105; among them #4757, #4759, #4760, #4761, #4781, #4196, #2153. Agreed at this commit by uac-r2, rules-engine and intake.
 - **Checks:** full unit tests green (run 52213630394, 0 failed in every shard log), both schema `-Verify` PASS, 245 settings, no must-be-off switch set, IP's stop condition not triggered. Read again 09:41Z: no running engine execution, no fresh intake run, queues empty.
 - **Built** 05:49Z, **deployed** with `-SkipBuild` 09:49:04Z to 09:51:23Z; process start 09:50:44Z. A first attempt at 03:55Z stopped in the build, before anything was sent: this PC held every newly created program at its first start. The upload starts no such program, so it did not wait for a full all-clear.
 - **Read-back 09:52:59Z:** ProductVersion carries the commit, on master, healthz 200, Dataverse 200, anonymous 401; the same 245 setting names; the document "modified by person" check PASS.
+- **Watch:** PASS, 09:50:30Z to 10:21:30Z. 42 requests, no 5xx, no 403, no exception, no job failure, no failed dependency; no-access job 6 runs ok; census errors 48, the same as on 105. Very light traffic: playbook queries (#4196), inbound mail and external posts were not seen; uac-r2, intake and messaging check them.
 - **Rollback:** build 105, `C:\wtbffe-bd39b306fe\deploy\rollback\wwwroot-20261228T032735Z`; floor and steps in `notes/conditions.md`.
 
 ## 2026-12-28 — System alerts role on dev (admin-monitoring task 004, part B): LIVE
