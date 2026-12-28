@@ -2,6 +2,7 @@ using System.Data;
 using System.ServiceModel;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -10,6 +11,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Onboarding;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Onboarding;
@@ -84,7 +86,8 @@ public sealed class OnboardingBatchCreateServiceTests
                     return Task.CompletedTask;
                 });
             var store = new ImportBatchStore(Entities.Object, new FakeTimeProvider(Now), NullLogger<ImportBatchStore>.Instance);
-            Service = new OnboardingBatchCreateService(Entities.Object, Ownership.Object, store, NullLogger<OnboardingBatchCreateService>.Instance);
+            Service = new OnboardingBatchCreateService(Entities.Object, Ownership.Object, store, new ConfigurationBuilder().Build(),
+                DirectMessageOwnerTeamDouble.Unconfigured(), NullLogger<OnboardingBatchCreateService>.Instance);
         }
     }
 

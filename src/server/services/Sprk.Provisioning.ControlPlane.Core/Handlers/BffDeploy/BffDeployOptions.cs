@@ -13,7 +13,7 @@
 //   ArtifactManifestVerifier + BlobArtifactDownloader + KuduZipDeployer
 //   collaborators. ProvisioningArtifactsContainerUri naming matches task
 //   123's BicepInfraDeployOptions.ProvisioningArtifactsContainerUri EXACTLY
-//   (same underlying blob container — deploy-bff-api.yml pushes BOTH the
+//   (same underlying blob container — publish-bff-artifact.yml pushes the
 //   BFF zip/manifest AND publish-provisioning-arm-artifacts.yml pushes the
 //   ARM JSON to the SAME `provisioning-artifacts` container; this handler
 //   constructs its OWN BlobContainerClient rather than sharing H2a's DI
@@ -131,7 +131,7 @@ public sealed class BffDeployOptions
     /// <summary>
     /// Base URI of the `provisioning-artifacts` blob container (e.g.
     /// <c>https://{account}.blob.core.windows.net/provisioning-artifacts</c>).
-    /// Same underlying container <c>publish-bff-artifact.yml</c> (T186 L42; task 116 had it in deploy-bff-api.yml) +
+    /// Same underlying container <c>publish-bff-artifact.yml</c> (T186 L42) +
     /// task 117's <c>publish-provisioning-arm-artifacts.yml</c> both push to
     /// — naming matches <c>BicepInfraDeployOptions.ProvisioningArtifactsContainerUri</c>
     /// EXACTLY. Required — <see cref="Validate"/> throws if blank.

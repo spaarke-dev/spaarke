@@ -190,7 +190,8 @@ public partial class RouteAuthorizationGuardTests
             + "caller's own Read on the batch is asked with their token and a missing or unreadable batch is one 404. Task 048 adds POST "
             + "/api/admin/onboarding/batches (create; membership of the same team, every refusal 403) and PUT "
             + "/api/admin/onboarding/batches/{batchId}/trigger-policy (membership AND the batch owned by that team; a non-member, an unknown "
-            + "batch and a foreign one are the same 404), behind the same filter with OnboardingCapability.OperateBatch."),
+            + "batch and a foreign one are the same 404), behind the same filter with OnboardingCapability.OperateBatch. Task 035 adds PUT "
+            + "/api/admin/onboarding/batches/{batchId}/fallback-team, authorized as the trigger-policy route is."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -1528,6 +1529,7 @@ public partial class RouteAuthorizationGuardTests
     // through CallerRecordAccessProbe, then one app-only teammembership read), so it passes Rule B.
     // 163 unchanged (2026-12-09, spaarke-data-onboarding-r1 task 048): two routes added to Api/Admin/OnboardingAdminEndpoints.cs
     // (POST /batches, PUT /batches/{batchId:guid}/trigger-policy), no file added. AdminOnlyRoutes and the mechanism text updated.
+    // Unchanged again (2026-12-27, the same project, task 035): PUT /batches/{batchId:guid}/fallback-team added to that file.
     // 162 -> 163 (2026-12-09, spaarke-rules-engine-r1 task 210, FR-13). Net +1: Api/Rules/RulesStoreEndpoints.cs ADDED --
     // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
     // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
@@ -2251,6 +2253,7 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/onboarding/batches/{batchId:guid}/approve",
                 "POST /api/admin/onboarding/batches",
                 "PUT /api/admin/onboarding/batches/{batchId:guid}/trigger-policy",
+                "PUT /api/admin/onboarding/batches/{batchId:guid}/fallback-team",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
@@ -4044,9 +4047,9 @@ public partial class RouteAuthorizationGuardTests
             + "the validationToken handshake (ComposeSyncEndpoints.cs:104-110) only echoes the token."),
         Permanent("POST /api/communications/incoming-webhook", PermanentBasis.AnonymousByDesign, "167",
             "Graph mail-notification webhook. Mandatory control: RequireWebhookSignature at "
-            + "CommunicationEndpoints.cs:513, which fails closed with no key or header "
-            + "(WebhookSignatureFilter.cs:93-117), and RequireRateLimiting(\"webhook-graph\") at :517 (defense in depth); "
-            + "the validationToken handshake (CommunicationEndpoints.cs:1291-1301) only echoes the token."),
+            + "CommunicationEndpoints.cs:579, which fails closed with no key or header "
+            + "(WebhookSignatureFilter.cs:93-117), and RequireRateLimiting(\"webhook-graph\") at :583 (defense in depth); "
+            + "the validationToken handshake (CommunicationEndpoints.cs:1433-1443) only echoes the token."),
 
         // ---------- the task-167 UNOWNED-NEW findings — ASSIGNED at the integration (2026-10-05) ----------
         // The 21 of notes/task-167-every-route-authorization-guard.md §3, each given to the task whose surface it is

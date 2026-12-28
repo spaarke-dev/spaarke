@@ -503,6 +503,23 @@ public partial class CommunicationPostSendTests
         h.Bells.Should().ContainSingle();
     }
 
+    /// <summary>Task 172: the container refusal that carries a failed read decided nothing; without one it is final.</summary>
+    [Theory]
+    [InlineData(true, JobStatus.Failed, 0)]
+    [InlineData(false, JobStatus.Poisoned, 1)]
+    public async Task TheJob_AContainerThatCannotBeVerified_IsRetried_OnlyWhenARecordCouldNotBeRead(bool readFailed, JobStatus status, int bells)
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext());
+        var job = h.PostSendJobs.Single();
+        h.UploadFault = new SdapProblemException("container_ancestor_unverifiable", "Cannot be verified", "its filing", 409,
+            innerException: readFailed ? new TimeoutException("Dataverse unavailable") : null);
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(status);
+
+        h.Bells.Should().HaveCount(bells);
+    }
+
     [Fact]
     public async Task TheJob_ASharedMailboxSendWithNoSender_RaisesNoBell()
     {
@@ -1274,6 +1291,42 @@ public partial class CommunicationPostSendTests
             .Should().BeEquivalentTo(SourceDocuments.Select(d => d.Name), "the missing copy is made; the first is not made again");
         h.UploadPaths.Should().HaveCount(1 + SourceDocuments.Length).And.OnlyHaveUniqueItems();
     }
+
+    [Fact]
+    public async Task Copies_TheRedelivery_ReadsTheSourcesAccessPermissionThen_AndLeavesTheFirstCopyAlone()
+    {
+        // Task 172: the first run copies the first attachment; its second copy fails. The second source is Restricted before the
+        // redelivery makes the missing copy, which takes that over.
+        var request = WithAttachments(AssignTaskShape(defer: false), archiveToSpe: true);
+        var (_, h, job, _) = await InlineAndJobAsync(request);
+        const int limited = 100000001, restricted = 100000002;
+        SetAccessPermission(h, SourceDocuments[0].Id, limited);
+        SetAccessPermission(h, SourceDocuments[1].Id, limited);
+        var uploads = 0;
+        h.UploadGate = () => Interlocked.Increment(ref uploads) == 3
+            ? throw new HttpRequestException("the process stopped")
+            : Task.CompletedTask;
+        var handler = h.Handler();
+        await handler.ProcessAsync(job, CancellationToken.None);
+        h.AttachmentDocuments.Should().ContainSingle("the precondition: one copy was made");
+        h.UploadGate = null;
+        h.Idempotency.Forget();
+        SetAccessPermission(h, SourceDocuments[1].Id, restricted);
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var levels = h.AttachmentDocuments.ToDictionary(
+            d => d.Entity.GetAttributeValue<string>("sprk_filename"),
+            d => d.Entity.GetAttributeValue<OptionSetValue>("sprk_accesspermission")?.Value);
+        levels.Should().BeEquivalentTo(new Dictionary<string, int?>
+        {
+            [SourceDocuments[0].Name] = limited,
+            [SourceDocuments[1].Name] = restricted,
+        });
+    }
+
+    private static void SetAccessPermission(Harness h, Guid documentId, int level) =>
+        h.Rows[documentId] = new Entity("sprk_document", documentId) { ["sprk_accesspermission"] = new OptionSetValue(level) };
 
     [Fact]
     public async Task Copies_TwoAttachmentsShareAName_TheFirstFailedAndTheSecondWasMade_TheRedeliveryMakesTheFirst_AndNoSecondOfTheSecond()

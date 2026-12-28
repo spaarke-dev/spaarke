@@ -75,7 +75,9 @@ public record JobRunResult(
     string? ErrorMessage,
     int? ProcessedItems,
     TimeSpan Duration,
-    string? ResultJson = null);             // Handler-specific output (e.g., fan-out children correlationIds — see Q1 below)
+    string? ResultJson = null,              // Handler-specific output (e.g., fan-out children correlationIds — see Q1 below)
+    bool Skipped = false,          // set by the host: the tick was not dispatched
+    bool Cancelled = false);       // set by the host: the run did not succeed and was being stopped
 
 public enum JobRunTrigger { Scheduled = 1, ManualAdmin = 2, OnStartup = 3 }
 ```
@@ -328,8 +330,8 @@ misstated ADR-001 and is withdrawn.
   - **Manual trigger.** Triggering a job that is already running gets 409.
 - **Rule 2.** `ScheduledJobHostOptions.RunScheduledJobs` reads `Scheduling:RunScheduledJobs`. Every path that
   deploys to a staging slot sets `Scheduling__RunScheduledJobs=false` on the slot as a slot setting, before the
-  deploy, so it never swaps into production: `scripts/Deploy-BffApi.ps1 -UseSlotDeploy`,
-  `.github/workflows/deploy-bff-api.yml`, and the L2 control plane's H9 provisioning deploy
+  deploy, so it never swaps into production: `scripts/Deploy-BffApi.ps1 -UseSlotDeploy`
+  and the L2 control plane's H9 provisioning deploy
   (`H9BffDeployHandler`, #987). `infrastructure/bicep/modules/deployment-slot.bicep` sets it when it creates a slot.
 - **Rule 6.** Jobs register with `AddScheduledJob<TJob>(cron, enabled)`, and `ScheduledJobRegistry` and
   `InMemoryBackgroundJobStore` read the registrations in their constructors. The three per-job bootstrap hosted

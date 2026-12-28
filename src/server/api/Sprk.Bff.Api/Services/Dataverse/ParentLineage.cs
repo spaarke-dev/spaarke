@@ -102,12 +102,17 @@ internal enum ParentTopsStatus
     Undetermined,
 }
 
-/// <summary>One record at the top of a filing: it has no parent of its own. <paramref name="Row"/> carries the walk's value columns that its table has.</summary>
+/// <summary>One record a walk reached: at the top of a filing (<see cref="ParentTops.Tops"/>: it has no parent of its own), or on the way
+/// there (<see cref="ParentTops.OnTheWay"/>). <paramref name="Row"/> carries the walk's value columns that its table has.</summary>
 internal sealed record ParentTop(string Table, Guid Id, Entity Row);
 
 /// <summary>The outcome of <see cref="ParentLineageWalk.TopsAsync"/>.</summary>
 internal sealed record ParentTops(ParentTopsStatus Status, IReadOnlyList<ParentTop> Tops, string? Reason)
 {
+    /// <summary>Every record between the row and the tops (each has a parent of its own), never the row itself. Set only by
+    /// <see cref="ParentLineageWalk.TopsAsync"/> with <see cref="ParentTopsStatus.Found"/>.</summary>
+    internal IReadOnlyList<ParentTop> OnTheWay { get; init; } = [];
+
     internal static readonly ParentTops NoParent = new(ParentTopsStatus.NoParent, [], null);
 
     internal static ParentTops Undetermined(string reason) => new(ParentTopsStatus.Undetermined, [], reason);
@@ -115,7 +120,7 @@ internal sealed record ParentTops(ParentTopsStatus Status, IReadOnlyList<ParentT
 
 /// <summary>
 /// One walk session UP a row's filing to the records at its top — the records that have no parent of their own — reading
-/// the requested value columns from them. Caches every row it reads, so many rows of one operation (a reconcile pass)
+/// the requested value columns from every record on the way too. Caches every row it reads, so many rows of one operation (a reconcile pass)
 /// share their parents' reads. Not thread-safe; one per operation.
 /// </summary>
 /// <remarks>
@@ -147,7 +152,7 @@ internal sealed class ParentLineageWalk
 
     /// <param name="dataverse">Reads (app-only).</param>
     /// <param name="probe">Which columns a table has (CoreAncestorResolver's metadata probe).</param>
-    /// <param name="valueColumns">The columns read from each top record (e.g. <c>sprk_accesspermission</c>).</param>
+    /// <param name="valueColumns">The columns read from each record of the filing (e.g. <c>sprk_accesspermission</c>).</param>
     /// <param name="filing">Which lookups file a row under what; default <see cref="ParentLineage.ChildFiling"/>.</param>
     internal ParentLineageWalk(
         IGenericEntityService dataverse,
@@ -160,6 +165,17 @@ internal sealed class ParentLineageWalk
         _valueColumns = valueColumns ?? throw new ArgumentNullException(nameof(valueColumns));
         _filing = filing ?? ParentLineage.ChildFiling;
     }
+
+    /// <summary>
+    /// The walk <see cref="InheritedAccessPermission.ResolveAsync"/> takes: it reads each record's Access Permission and, where
+    /// the table has it, the record of its own narrowing (<see cref="AccessInheritance.Column"/>).
+    /// </summary>
+    internal static ParentLineageWalk ForAccessPermission(
+        IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe probe) =>
+        new(dataverse, probe, [InheritedAccessPermission.Column, AccessInheritance.Column]);
+
+    /// <summary>Whether this walk asks for <paramref name="column"/> on each record whose table has it.</summary>
+    internal bool AsksFor(string column) => _valueColumns.Contains(column, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The filing map this walk follows.</summary>
     internal IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Filing => _filing;
@@ -247,6 +263,7 @@ internal sealed class ParentLineageWalk
 
             var frontier = start;
             var tops = new List<ParentTop>();
+            var onTheWay = new List<ParentTop>();
             for (var depth = 1; frontier.Count > 0; depth++)
             {
                 if (depth > MaxDepth)
@@ -267,6 +284,7 @@ internal sealed class ParentLineageWalk
                         continue;
                     }
 
+                    onTheWay.Add(new ParentTop(node.Table, node.Id, row));
                     foreach (var parent in above)
                     {
                         if (visited.Add(parent))
@@ -279,7 +297,7 @@ internal sealed class ParentLineageWalk
 
             return tops.Count == 0
                 ? ParentTops.Undetermined("its filing loops back on itself and reaches no record without a parent")
-                : new ParentTops(ParentTopsStatus.Found, tops, null);
+                : new ParentTops(ParentTopsStatus.Found, tops, null) { OnTheWay = onTheWay };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -474,7 +492,8 @@ internal sealed class ParentLineageWalk
 
 /// <summary>
 /// The Access Permission a To Do, Event, Communication or Document takes from the records it is filed under (owner round
-/// 81, extended by round 84): the MOST RESTRICTIVE <c>sprk_accesspermission</c> of the records at the top of its filing.
+/// 81, extended by round 84): the MOST RESTRICTIVE of the <c>sprk_accesspermission</c> of the records at the top of its filing
+/// and the OWN narrowing of every communication and document on the way there.
 /// </summary>
 /// <remarks>
 /// <para><b>Display only on To Do and Event; on Communication, two readers.</b> No access decision reads a To Do's or an
@@ -491,8 +510,10 @@ internal sealed class ParentLineageWalk
 /// <see cref="DecideDocument"/>). Since #4311 (owner, 2026-12-15) a COMMUNICATION narrows the same way, by the same decision
 /// (<see cref="RecordTables"/>); this replaces D7's "a filed communication's value equals its roots'".</para>
 /// <para><b>The rule.</b> Restricted over Limited over Standard; a null value, or a top whose table has no such column,
-/// counts as Standard. A row with no non-null filing lookup has no inherited value: its own value is the user's and is
-/// never overwritten. Written by the shared stamp path (<see cref="CoreAncestorResolver"/>) and kept in step by
+/// counts as Standard. The own level of every record on the way counts: a communication or document between the row and the tops
+/// (<see cref="RecordTables"/>) gives the narrowing set on it, never a level it only inherited (<see cref="OwnLevelOnTheWay"/>). Any
+/// other table on the way records no own narrowing and gives nothing itself. A row with no
+/// non-null filing lookup has no inherited value: its own value is the user's and is never overwritten. Written by the shared stamp path (<see cref="CoreAncestorResolver"/>) and kept in step by
 /// <c>SecureChildReconciliationJob</c>, both through this one class.</para>
 /// </remarks>
 internal static class InheritedAccessPermission
@@ -581,12 +602,17 @@ internal static class InheritedAccessPermission
     internal sealed record Answer(ParentTopsStatus Status, int? Value, IReadOnlyList<ParentTop> Tops, string? Reason)
     {
         /// <summary>
-        /// #3705 (main-session round): every top was READ and at least one ranks as Restricted (<see cref="RanksAsRestricted"/>:
-        /// Restricted, or a value that is no known level). Read-only for the share bar and the reconciler's bar: an answer whose
-        /// tops include an unknown value stays <see cref="ParentTopsStatus.Undetermined"/>, so no writer copies anything from
+        /// #3705 (main-session round): every top AND every record on the way was READ, and at least one level that counts ranks as
+        /// Restricted (<see cref="RanksAsRestricted"/>: Restricted, or a value that is no known level): a top's, or the own level
+        /// of a communication or document on the way. Read-only for the share bar and the reconciler's bar: an answer that
+        /// includes an unknown value stays <see cref="ParentTopsStatus.Undetermined"/>, so no writer copies anything from
         /// it. False for a read fault, a missing top, or a depth or loop limit (nothing was read to rank).
         /// </summary>
         internal bool AnyTopRanksAsRestricted { get; init; }
+
+        /// <summary>The records on the way whose own narrowing decided <see cref="Value"/>: it is stricter than what the tops
+        /// give. Empty when the tops decided it.</summary>
+        internal IReadOnlyList<ParentTop> DecidedOnTheWay { get; init; } = [];
 
         /// <summary>Task 022b: the row has no parent, or every parent was read and what they give is a KNOWN level other than
         /// Restricted (Standard or Limited).</summary>
@@ -608,30 +634,113 @@ internal static class InheritedAccessPermission
 
     /// <summary>
     /// The inherited value for a row whose filing parents are <paramref name="parents"/>, through <paramref name="walk"/>
-    /// (which must read <see cref="Column"/>). <see cref="ParentTopsStatus.Found"/> carries the value.
+    /// (<see cref="ParentLineageWalk.ForAccessPermission"/>): the most restrictive of the tops' values and the own narrowing of
+    /// every communication and document on the way. <see cref="ParentTopsStatus.Found"/> carries the value.
     /// </summary>
+    /// <param name="walk">Reads <see cref="Column"/> and <see cref="AccessInheritance.Column"/>.</param>
+    /// <param name="parents">The row's non-null filing parents.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="self">The row being decided, when it exists: its own level never counts here.</param>
+    /// <param name="holdsBeingLifted">The documents whose until-return hold (<see cref="AccessInheritance.OwnUntilReturn"/>) the
+    /// caller lifts in the same transaction as this row's write (the Return release): that hold is not counted while it stands
+    /// untouched. Any other narrowing of theirs counts.</param>
+    /// <exception cref="ArgumentException"><paramref name="walk"/> does not ask for both columns.</exception>
     internal static async Task<Answer> ResolveAsync(
         ParentLineageWalk walk, IReadOnlyCollection<(string Table, Guid Id)> parents, CancellationToken ct,
-        (string Table, Guid Id)? self = null)
+        (string Table, Guid Id)? self = null, IReadOnlySet<Guid>? holdsBeingLifted = null)
     {
         ArgumentNullException.ThrowIfNull(walk);
+        if (!walk.AsksFor(Column) || !walk.AsksFor(AccessInheritance.Column))
+            throw new ArgumentException(
+                $"The walk must ask for {Column} and {AccessInheritance.Column} (ParentLineageWalk.ForAccessPermission).", nameof(walk));
+
         var tops = await walk.TopsAsync(parents, ct, self).ConfigureAwait(false);
         if (tops.Status != ParentTopsStatus.Found)
             return new Answer(tops.Status, null, tops.Tops, tops.Reason);
 
-        var values = tops.Tops.Select(t => t.Row.GetAttributeValue<OptionSetValue>(Column)?.Value).ToList();
-        var value = MostRestrictive(values);
-        var anyRestricted = values.Any(RanksAsRestricted);
-        return value is null
-            ? new Answer(ParentTopsStatus.Undetermined, null, tops.Tops,
-                "a record at the top of its filing holds an Access Permission that is not Standard, Limited or Restricted")
-            { AnyTopRanksAsRestricted = anyRestricted }
-            : new Answer(ParentTopsStatus.Found, value, tops.Tops, null) { AnyTopRanksAsRestricted = anyRestricted };
+        var ofTheTops = tops.Tops.Select(t => LiftedHoldOn(t, holdsBeingLifted) is { } lifted ? lifted.FloorPermission : StoredOn(t)).ToList();
+        var topThreads = tops.Tops.Where(t => IsThread(t.Table)).Select(t => t.Id).ToHashSet();
+        var onTheWay = new List<(ParentTop Record, int? Own)>();
+        foreach (var record in tops.OnTheWay.Where(n => RecordsOwnNarrowing(n.Table)))
+        {
+            // #3707: a message with no parent but a thread with no regarding is filed under nothing, so its stored level is its own,
+            // also while its record still says that the level came from a filing it has left.
+            var filedUnderNothing = topThreads.Count > 0
+                && string.Equals(record.Table, RestrictedFilingShareBar.CommunicationTable, StringComparison.OrdinalIgnoreCase)
+                && (await walk.ParentsOfAsync(record.Row, ct).ConfigureAwait(false)).All(p => IsThread(p.Table) && topThreads.Contains(p.Id));
+            onTheWay.Add((record, filedUnderNothing ? StoredOn(record) : OwnLevelOnTheWay(record, holdsBeingLifted)));
+        }
+
+        var topsGive = MostRestrictive(ofTheTops);
+        // An unknown level on the way leaves the answer open, except below a Restricted top: nothing is stricter than that.
+        var value = MostRestrictive(ofTheTops.Concat(onTheWay.Select(n => n.Own))) ?? (topsGive == Restricted ? Restricted : null);
+        var anyRestricted = ofTheTops.Concat(onTheWay.Select(n => n.Own)).Any(RanksAsRestricted);
+        if (value is null)
+        {
+            var unknownOnTheWay = onTheWay.Where(n => MostRestrictive([n.Own]) is null).Select(n => n.Record);
+            return new Answer(ParentTopsStatus.Undetermined, null, tops.Tops, topsGive is null
+                ? "a record at the top of its filing holds an Access Permission that is not Standard, Limited or Restricted"
+                : $"a record on its filing ({Describe(unknownOnTheWay)}) holds an Access Permission that is not Standard, Limited or Restricted")
+            { AnyTopRanksAsRestricted = anyRestricted };
+        }
+
+        return new Answer(ParentTopsStatus.Found, value, tops.Tops, null)
+        {
+            AnyTopRanksAsRestricted = anyRestricted,
+            DecidedOnTheWay = value == topsGive ? [] : onTheWay.Where(n => n.Own == value).Select(n => n.Record).ToList(),
+        };
     }
 
-    /// <summary>A short "table id" list of the tops, for logs and the job report.</summary>
+    /// <summary>
+    /// What a communication or document on the way to the tops gives of its OWN (null: nothing), by the one classification
+    /// (<see cref="AccessInheritance.OwnPermissionOf(int, int?, AccessInheritance?, int)"/>): a level its record says it only
+    /// inherited does not count, so one kept from a record it has since left gives nothing. A provisional narrowing counts while the
+    /// row holds it. With no record, the backfill rule. When its record cannot be read, its stored level counts; so does a stored
+    /// level that is no known level, which leaves the answer undetermined.
+    /// </summary>
+    /// <remarks>
+    /// <b>The floor.</b> The classification's floor is what the record's own parents give it. Standard is passed instead, with the same
+    /// answer, because everything above the record counts in this answer too: a stored level above that floor is classified the same
+    /// against either, and one at or below it adds nothing whichever way it is classified. So no level is worked out per record, and
+    /// a loop in the filing needs no rule of its own. Held by
+    /// <c>ParentLineageTests.OwnLevelOnTheWay_AgainstTheStandardFloor_GivesTheAnswerOfTheRecordsOwnFloor</c>.
+    /// </remarks>
+    private static int? OwnLevelOnTheWay(ParentTop record, IReadOnlySet<Guid>? holdsBeingLifted)
+    {
+        var stored = StoredOn(record);
+        var storedRank = SecureRootInheritance.RankOf(stored);
+        var (narrowing, unreadable) = AccessInheritance.Parse(record.Row.GetAttributeValue<string>(AccessInheritance.Column));
+        if (storedRank < 0 || unreadable)
+            return stored;
+        return LiftedHoldOn(record, holdsBeingLifted) is not null
+            ? null
+            : AccessInheritance.OwnPermissionOf(storedRank, stored, narrowing, floorRank: 0);
+    }
+
+    /// <summary>The record of a document in <paramref name="holdsBeingLifted"/> whose until-return hold still stands untouched, or null.</summary>
+    private static AccessInheritance? LiftedHoldOn(ParentTop record, IReadOnlySet<Guid>? holdsBeingLifted) =>
+        holdsBeingLifted?.Contains(record.Id) == true
+        && string.Equals(record.Table, "sprk_document", StringComparison.OrdinalIgnoreCase)
+        && AccessInheritance.Parse(record.Row.GetAttributeValue<string>(AccessInheritance.Column)).Value is { OwnUntilReturn: true } held
+        && held.IsUntouched(StoredOn(record))
+            ? held
+            : null;
+
+    private static bool IsThread(string table) =>
+        string.Equals(table, Spaarke.Dataverse.Invariants.RecordFilingLookups.ThreadTable, StringComparison.OrdinalIgnoreCase);
+
+    private static int? StoredOn(ParentTop record) => record.Row.GetAttributeValue<OptionSetValue>(Column)?.Value;
+
+    /// <summary>A short "table id" list of records of a filing, for logs and the job report.</summary>
     internal static string Describe(IEnumerable<ParentTop> tops) =>
         string.Join(", ", tops.Select(t => $"{t.Table} {t.Id:D}"));
+
+    /// <summary>Where <paramref name="answer"/>'s level comes from, ids only: its tops and, when their own narrowing decided it, the
+    /// records on the way.</summary>
+    internal static string Describe(Answer answer) =>
+        answer.DecidedOnTheWay.Count == 0
+            ? Describe(answer.Tops)
+            : $"{Describe(answer.Tops)}; decided on the way by {Describe(answer.DecidedOnTheWay)}";
 
     /// <summary>
     /// Task 189 (D7 T7a, #2126): the tables whose rows RECORD their own narrowing in <see cref="AccessInheritance.Column"/>.
@@ -642,7 +751,7 @@ internal static class InheritedAccessPermission
     /// <para>Known limit (#4311, accepted 2026-12-15, as task 189's): a communication created before its record column existed
     /// has no record, so the first decision reads a stored value stricter than its parents as the communication's OWN
     /// (<see cref="AccessInheritance.OwnPermissionOf"/>), including one that was only inherited from a stricter parent it
-    /// has since left. It then stays at that level until someone lowers it by hand. Fail closed: too strict, never too open.</para>
+    /// has since left. It then stays at that level until someone lowers it by hand, and so do the records filed below it. Fail closed: too strict, never too open.</para>
     /// <para>The record column is field-secured to the BFF's writer profile on communications (scripts/Set-AccessInheritanceSchema.ps1),
     /// so it is written only as the app: the app-only creates (RecordCreationService, CommunicationService, the inbound create
     /// fields of IncomingAssociationResolver) and the refresh and reconcile writers. A caller's payload naming it is refused
@@ -1838,5 +1947,41 @@ internal static class InheritedAccessPermission
             WriteValue = raise,
             RaiseOnly = true,
         };
+    }
+}
+
+/// <summary>Task 172 (word-add-in-r1): the Access Permission of a document whose content is copied into a new one.</summary>
+internal static class SourceDocumentAccessPermission
+{
+    /// <summary>
+    /// Task 172 (word-add-in-r1): the level ONE document carries itself, for a new document made from its content: Standard, Limited or
+    /// Restricted. Read as the app. A document that cannot be read or does not exist, and an unknown level, are Restricted (fail
+    /// closed). Never throws, cancellation aside.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): moved out of <c>CommunicationService</c>, so every path that copies a document's
+    /// content asks the same question the same way. Not in <see cref="InheritedAccessPermission"/>, which decides and never reads
+    /// Dataverse itself.</remarks>
+    internal static async Task<int> ReadAsync(
+        IGenericEntityService dataverse, Guid documentId, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        if (documentId == Guid.Empty)
+            return InheritedAccessPermission.Restricted;
+
+        try
+        {
+            var row = await dataverse.RetrieveAsync("sprk_document", documentId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+            return row is null
+                ? InheritedAccessPermission.Restricted
+                : InheritedAccessPermission.MostRestrictive([row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value])
+                    ?? InheritedAccessPermission.Restricted;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "The Access Permission of source document {DocumentId} could not be read; what is made from it counts as Restricted "
+                + "(fail closed).", documentId);
+            return InheritedAccessPermission.Restricted;
+        }
     }
 }

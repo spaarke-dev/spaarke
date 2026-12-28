@@ -79,10 +79,9 @@
     KNOWN LIMIT. Someone who saves an unpublished edit to a target form in the seconds between the pending check and this run's
     PATCH loses it: the PATCH replaces the unpublished text, and the pre-publish re-check compares against what was read back.
 
-    THE SOLUTION SOURCE is NOT edited here. The SpaarkeMaster forms must not name the RecordSection control before SpaarkeMaster
-    contains it (an import into an environment without the control would fail). The package-scope rule takes every unmanaged
-    sprk_ custom control, so the next SpaarkeMaster assemble and export from dev (release owner) brings the control and these forms
-    together.
+    THE SOLUTION SOURCE is NOT edited here, but it holds the same shape: the SpaarkeMaster source has carried the RecordSection control
+    and both placed forms since 2026-12-28. Change the layout here and in the source in one change; the tests compare the two (T6 of
+    tests/scripts/Set-EbillingFinancialsSection.Tests.ps1). A form must never name a control that SpaarkeMaster lacks: its import fails.
 
     ROLLBACK. Before the first PATCH the published formxml of each edited form is saved to -BackupDirectory (path printed); PATCH it
     back and publish the table to undo.
@@ -113,7 +112,7 @@
     (EB-D-280: Pending Invoice Count, Accrued Spend and Total Incurred Spend in the layout, the editable Accruals section, the column
     pre-check; the -Apply on dev runs only after the owner's OK). Exit codes: 0 = done / report / verified,
     1 = error, verification failed, or stopped after the first write (re-run), 2 = refused before the first write. Other
-    environments get the forms through SpaarkeMaster after the next assemble and export from dev (see THE SOLUTION SOURCE).
+    environments get the forms through SpaarkeMaster (see THE SOLUTION SOURCE).
 #>
 
 using module .\EbillingSchema.psm1

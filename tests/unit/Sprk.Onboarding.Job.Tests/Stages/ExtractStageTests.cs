@@ -173,6 +173,7 @@ public class ExtractStageTests
     {
         "sprk_approval" => new EntityReference("sprk_decisionrecord", StageFixture.OtherId),
         "sprk_approvedmappingversion" => 1,
+        "sprk_approvedfallbackteam" => new EntityReference("team", StageFixture.OtherId),
         _ => "aaaa",
     };
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Role id="{615fe5ba-9ce5-48d9-a460-1c28f54c11d0}" name="Spaarke System Alert Administrator" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <IsCustomizable>1</IsCustomizable>
+  <IsAutoAssigned>0</IsAutoAssigned>
+  <AppliesTo>All users</AppliesTo>
+  <Description>Spaarke System Alert administrator (admin-monitoring-list-r1): reads and updates the System alerts list, and sets Handled By on a row. Rights on the System Alert table, plus Read and Append To on User for Handled By. The rows are created by the application. For named administrators only, as an add-on to their normal Spaarke user role.</Description>
+  <SummaryOfCoreTablePermissions>Read, write, append</SummaryOfCoreTablePermissions>
+  <RolePrivileges>
+    <RolePrivilege name="prvAppendsprk_systemalert" level="Global" />
+    <RolePrivilege name="prvAppendToUser" level="Global" />
+    <RolePrivilege name="prvReadsprk_systemalert" level="Global" />
+    <RolePrivilege name="prvReadUser" level="Global" />
+    <RolePrivilege name="prvWritesprk_systemalert" level="Global" />
+  </RolePrivileges>
+</Role>

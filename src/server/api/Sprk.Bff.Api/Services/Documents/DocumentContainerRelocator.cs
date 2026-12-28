@@ -922,6 +922,13 @@ public sealed class DocumentContainerRelocator
                     .With(prior);
         }
 
+        // word-add-in-r1 task 172: decided, but not where a move goes (a filed email whose Access Permission could not be told).
+        if (string.IsNullOrWhiteSpace(expectedTargetContainer) && string.IsNullOrWhiteSpace(derivation.PrimaryContainer))
+        {
+            return DocumentRelocationOutcome.Of(
+                documentId, RelocationState.Undecidable, sourceDrive, sourceItem, null, null, derivation.Reason).With(prior);
+        }
+
         var target = string.IsNullOrWhiteSpace(expectedTargetContainer)
             ? derivation.PrimaryContainer!
             : expectedTargetContainer.Trim();
@@ -984,7 +991,9 @@ public sealed class DocumentContainerRelocator
         var moved = await MoveAsync(documentId, row, sourceDrive, sourceItem, target,
             new ReplayPlan(history.Steps, facts, history.Witness, facts.Name ?? row.GetAttributeValue<string>(FileNameColumn)),
             prior.Ledger, LedgerSourceState.Pending, ct,
-            recheck: token => RecheckBeforeRepointAsync(documentId, sourceDrive, sourceItem, target, token)).ConfigureAwait(false);
+            recheck: token => RecheckBeforeRepointAsync(
+                documentId, sourceDrive, sourceItem, target, token, mustBePrimary: string.IsNullOrWhiteSpace(expectedTargetContainer)))
+            .ConfigureAwait(false);
         if (moved.Failure is not null)
         {
             return moved.Failure.With(prior);
@@ -1088,10 +1097,11 @@ public sealed class DocumentContainerRelocator
     /// still allow <paramref name="target"/>, and the widening guard must still let the move through (the filing or the
     /// owner may have changed while the bytes were copied). Otherwise the move stops there: the caller removes its copy
     /// and writes nothing (<see cref="RelocationState.CheckedOut"/> or <see cref="RelocationState.Failed"/>; a later call
-    /// decides again). A read that faults stops it the same way.
+    /// decides again). A read that faults stops it the same way. <paramref name="mustBePrimary"/>: the move itself chose the target, so
+    /// it must still be where the document belongs; a filed email narrowed meanwhile still ALLOWS its record's container (task 172).
     /// </summary>
     private async Task<DocumentRelocationOutcome?> RecheckBeforeRepointAsync(
-        Guid documentId, string sourceDrive, string sourceItem, string target, CancellationToken ct)
+        Guid documentId, string sourceDrive, string sourceItem, string target, CancellationToken ct, bool mustBePrimary = false)
     {
         if (await RecheckFileUnchangedAsync(documentId, sourceDrive, sourceItem, target, ct).ConfigureAwait(false) is { } changed)
         {
@@ -1099,7 +1109,8 @@ public sealed class DocumentContainerRelocator
         }
 
         var now = await _resolver.DeriveDocumentContainersAsync(documentId, ct).ConfigureAwait(false);
-        if (!now.Decided || !now.Allows(target))
+        if (!now.Decided || !now.Allows(target)
+            || (mustBePrimary && !string.Equals(now.PrimaryContainer?.Trim(), target.Trim(), StringComparison.Ordinal)))
         {
             return DocumentRelocationOutcome.Of(documentId, RelocationState.Failed, sourceDrive, sourceItem, target, null,
                 $"its derived container changed while the file was copied (now: {now.Reason}); the copy was removed and "
@@ -1718,7 +1729,8 @@ public sealed class DocumentContainerRelocator
         else
         {
             var derivation = await _resolver.DeriveDocumentContainersAsync(documentId, ct).ConfigureAwait(false);
-            if (derivation.Decided && !RecordContainerResolver.IsSameContainerId(release.TargetContainer, derivation.PrimaryContainer))
+            if (derivation is { Decided: true, PrimaryContainer: not null }
+                && !RecordContainerResolver.IsSameContainerId(release.TargetContainer, derivation.PrimaryContainer))
             {
                 why = $"the row derives to another container now ({derivation.PrimaryContainer})";
             }

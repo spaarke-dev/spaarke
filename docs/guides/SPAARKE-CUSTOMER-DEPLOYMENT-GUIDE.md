@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-12-23
+> **Last Updated**: 2026-12-24
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -616,7 +616,7 @@ Columns added by this project (FR-26 / design.md §6.1 — the 12 v3.3 columns, 
 - `sprk_tenantid` (populated from H0.5 or run params)
 - `sprk_bffversion`, `sprk_solutionversion`, `sprk_ClientCacheBustToken` (§14A upgrade compat)
 - `sprk_credentialmode` (T225b secret-free marker, written by H4)
-- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the customer's Copilot agent auth config id; the operator writes it at the post-Ready Copilot gate, §7.12)
+- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the retired per-customer Copilot agent's auth config id; no longer written, §7.12)
 
 All of them are added by `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1` (idempotent; prereq PRQ-E-14 checks them). Run it **before** deploying any control-plane build that carries the T257 H13 (it promotes `sprk_bffappid`); otherwise Dataverse rejects H13's whole promoted-columns PATCH and the registry goes stale.
 
@@ -2093,7 +2093,7 @@ Settings (App Service, section `OnboardingAdmin`; no stamp channel writes them y
 | `OnboardingAdmin__StagingBlobEndpoint` | The onboarding staging account's blob endpoint (`https://{account}.blob.core.windows.net`, managed identity only, never a key or SAS). The BFF identity needs Storage Blob Data Reader on the staging container. The BFF reads exactly one blob per batch, `{batchId}/reports/validation.json`, and never the staged rows. |
 | `OnboardingAdmin__StagingContainer` | Default `onboarding-staging`. |
 | `OnboardingAdmin__MaxReportBytes` | The largest validation report read, checked before the read. Default 4 MiB; at most 32 MiB. |
-| `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run) cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
+| `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run), created it, wrote its trigger policy request, or chose or cleared its fallback team cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
 
 The approved report is copied into the stored-file store (`Finance__FileStore__BlobEndpoint` and `Finance__FileStore__TenantId`,
 container `onboarding-reports`, purpose Import report, parent the batch). Without that store every approval answers 503 and
@@ -2112,7 +2112,7 @@ must grant:
 | `sprk_processingjob` | **Read**, at the depth needed to see the batch's stage runs | To see the stage runs filed under the batch. |
 | `sprk_processingjob` | **No** Create, Write, Delete or Assign | Stage runs are written by the BFF only; an approver who could write a run could alter the four-eyes evidence. `Spaarke Office Add In User` grants Create/Write on this table and must not be the approver role. |
 | `sprk_importbatch` | **No** Write | The batch's status and approval columns are written by the BFF only (one conditional update per move). An approver who could write the row could link an approval, or set the approved values, without the BFF's checks. |
-| `sprk_decisionrecord` | **No** Create | Approval records are written by the BFF only. The approval accepts only a record that regards the batch, is an Authorized `onboarding.batch.approve` and states the approved report hash, mapping version, policy hash and validation cycle (uac-r2 gate K-b); a person who could create records could still author one. |
+| `sprk_decisionrecord` | **No** Create | Approval records are written by the BFF only. The approval accepts only a record that regards the batch, is an Authorized `onboarding.batch.approve` and states the approved report hash, mapping version, policy hash, validation cycle and fallback team (or none) (uac-r2 gate K-b); a person who could create records could still author one. |
 
 The SpaarkeMaster role **Spaarke Onboarding Approver** (id `49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa`, owner OK 2026-12-09) grants exactly
 the three Read rows above at **User (Basic)** depth and nothing else; it ships with the solution and is an add-on to the holder's normal
@@ -2122,9 +2122,60 @@ owns. Business Unit (Local) is deliberately not used: on `sprk_storedfile` it wo
 unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`ProcedureRolePrivilegeGuardTests`) allows exactly that
 role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
 
+**Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
+Where data onboarding is used, the schema comes first, before the BFF build and before the job build. An environment that does not use
+data onboarding may take the BFF build without it: only the onboarding routes below need the columns. `sprk_importbatch` must hold three lookups: `sprk_fallbackteam` to
+`team`, `sprk_fallbackteamby` to `systemuser` and `sprk_approvedfallbackteam` to `team`.
+`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1` creates and field-secures them on DEV; where it ran before, run it again. Run it
+without a mode first (dry run), then with `-Apply`, then with `-Verify`, which must exit 0:
+
+```powershell
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <BFF application ids> -MigrationClientId <migration identity's application id>
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <ids> -MigrationClientId <id> -Apply -ConfirmBffAndJobLive
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <ids> -MigrationClientId <id> -Verify -OrdinaryUserId <systemuserid of an ordinary user>
+```
+
+`-ConfirmBffAndJobLive` confirms the order the script prints: the BFF with the stage-start route (task 042) and the job that refuses to
+extract an approved batch (task 031) are live first, then the script, then the BFF and job builds that read the three columns.
+
+In R1 the script writes on DEV only and refuses every other URL, except with `-Verify`. A customer environment gets the columns, with their
+field security, from a SpaarkeMaster release that holds them; none does yet. Until that release is imported there and `-Verify` exits 0,
+data onboarding is not used in that environment. Without the columns:
+
+- every approval answers 503 `ONBOARDING_APPROVAL_UNAVAILABLE`, the fallback team route below answers 503
+  `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE`, and the owner-answers and person-answers routes answer 503;
+- the extract stage of the job fails, and no batch can move to Approved or Loading, or from Approved back to Staged;
+- other reads and moves of a batch keep working.
+
+The BFF's application user needs **Read** on the three columns, granted as for `sprk_loadedby` below: the approval takes an empty one for
+empty only with a proven Read, and answers the same 503 otherwise. So do the fallback team route, with its own code, and the owner-answers
+route, for the chosen and the approved team; the person-answers route needs no proof of these columns. The BFF's application user also
+needs **Update** on all three: the route below writes the chosen team and the person, and every approval writes the approved team, with or
+without one. The approval accepts only a validation report that states the batch's fallback team, or that it has none (409
+`ONBOARDING_BATCH_CHANGED` otherwise). The job's validate stage, which writes that report, is not built yet (spaarke-data-onboarding-r1
+task 034), so until then no batch can be approved. A team without an enabled person, or whose people could not be counted, is refused at
+approval (409 `ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE`): choose another team and validate again.
+
+**Choosing the fallback team.** `PUT /api/admin/onboarding/batches/{batchId}/fallback-team` with the body `{ "teamId": "<team id>" }` stores
+the team, and `{ "teamId": null }` clears it. The team owns the rows of the load that name no record and have no creator who may own them;
+without a team those rows are refused. The caller is a member of the batch approver team (as for the trigger policy request); a batch the
+caller may not operate and one that does not exist are the same 404. The batch is Staged. The caller is recorded as the person who chose
+or cleared the team, and with four-eyes on may not approve the batch.
+
+The team is a non-default Owner team in the customer's business units. Its business unit and every unit above it are enabled. It is not in
+or below a business unit Spaarke keeps for its own use (Secure Record, ontology writer, External Collaborators), and is not the Secure
+Record or the Direct message owner team. Another team is refused (409 `ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED`). The BFF checks the team when
+it is chosen and again for every owner-answers call, and reads with its application user: the three columns above, `team`,
+`businessunit` (name, parent, disabled), `teammembership`, and `systemuser` (disabled, access mode, application id). It uses the settings
+`ExternalAccess__CustomerBusinessUnitId`, `SecureRecord__*` and `DirectMessage__*`; it adds none. What cannot be read, or a setting that
+names nothing, is 503 `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE` on this route and `onboarding.owner_answers.unavailable` for the rows of an
+import; the BFF log has the team's id and the reason. The answer states how many enabled people are in the team (service accounts and
+application users are not people), or null when that could not be read.
+
 **Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
 `POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers
-nothing until both of these exist, so the BFF may be deployed before them:
+nothing until both of these exist, so that BFF may be deployed before them. A later BFF, with the fallback team, may not: see the release
+order above.
 
 1. **Schema first.** `sprk_importbatch` holds the lookup `sprk_loadedby` to `systemuser` (task 049): the identity that claimed the batch.
    Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one. The column is
@@ -2887,139 +2938,26 @@ BFF to run its read-only isolation census — the same code as the BFF's 15-minu
 and refuses `Ready` unless the answer is `isolated` (§7.10). Any human who reaches the `Secure Record` unit quarantines
 the run with the census findings in its error detail; fix each finding, never by moving a user into `Secure Record`.
 
-### 7.12 Phase 12 — Per-customer Copilot agent (operator, then the customer's IT; after Ready)
+### 7.12 Phase 12 — Copilot access (the per-customer agent is retired)
 
-Each customer gets its own Microsoft Copilot agent, "Spaarke AI", bound to that customer's BFF only (owner, §9 Q2,
-2026-09-28). The owner accepted the design on 2026-10-09:
-[`t257-copilot-agent-design.md`](../../projects/customer-provisioning-orchestration-r1/notes/t257-copilot-agent-design.md)
-§3 and §5.
+**Do not deploy a per-customer Copilot agent.** The "Spaarke AI" agent (T257) was retired on 2026-11-25. Its template
+workflow, package and render scripts are no longer in the repository. Skip the post-Ready Copilot gate and record it as
+retired in the run.
 
-**Where it runs.** The customer's IT installs the agent in the customer's **home** tenant, the same way they install
-the Word and Outlook add-ins. Model 1 users are guests in Spaarke's tenant, and Microsoft documents no way for a guest
-to use an agent from the tenant where they are a guest. **Never publish a customer's agent in Spaarke's own catalog.**
-That catalog holds only the agents for Spaarke's own environments (`scripts/Deploy-CopilotAgent.ps1`).
+**Current procedure.** Copilot reaches Spaarke through the "Spaarke MCP" connector and the "Spaarke" plugin package:
+[`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md). What each surface gets is in
+[`SPAARKE-AI-SURFACES-AND-PACKAGING.md`](../architecture/SPAARKE-AI-SURFACES-AND-PACKAGING.md). The runbook's values are
+the dev environment's, and it has not yet been followed from scratch (#3509). It does not yet give the steps for a
+customer whose users are guests in Spaarke's tenant: settle those with the owner before offering that customer Copilot.
 
-**How it reaches only that customer's BFF:**
-- The agent signs the user in to **Spaarke's** tenant. This is the same guest identity the add-ins use (`tid` =
-  Spaarke, `acct` = 1).
-- Sign-in uses OAuth 2.0 + PKCE through one shared client app per control-plane environment, "Spaarke Copilot Agent -
-  {Env}" (naming: `docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md` §Entra ID App Registrations). It is a public
-  client with no secret. Dev: "Spaarke Copilot Agent - Dev", `3a36eac4-10c5-4b90-9a83-913138a466af` (created 2026-10-09).
-- The client gets a token for `api://{customerBffAppId}/user_impersonation`. H3 pre-authorizes the client on every
-  customer BFF app, so no user sees a consent prompt.
-- Each customer has its own **auth config**, which binds that scope and the BFF's base URL. A package can't reach
-  another customer's BFF.
-- What the user sees is decided by the stamp's Dataverse roles, as for every other client.
+**Leftovers in the control plane (removal tracked in #3173).** They are still in the code, so do not remove them by hand:
 
-The package has no `permissions`, `webApplicationInfo`, bot or knowledge capability. As a result:
-- it needs no Copilot licence and no metering, so users with a Microsoft 365 plan that includes Copilot Chat can use
-  it;
-- updates install without a consent prompt.
-
-**One-time platform setup (operator, Spaarke's tenant).** Each step is a live action and needs the owner's OK.
-
-1. **Create the client app "Spaarke Copilot Agent - {Env}"** (e.g. `Spaarke Copilot Agent - Dev`) in the Entra admin center
-   or through Graph (`POST /applications`, then `POST /oauth2PermissionGrants` with `consentType: AllPrincipals` for the
-   admin consent — this works where `az ad app permission admin-consent` does not):
-   - single tenant (Spaarke);
-   - platform **Single-page application**, redirect URI `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`;
-   - **no client secret and no certificate** (ADR-028 A4; the project's no-secret rule);
-   - API permissions: Microsoft Graph delegated `openid`, `profile` and `offline_access`, then **Grant admin consent**.
-     `az ad app permission admin-consent` fails for this (see the project gotchas).
-   - Add **no** permission for any customer BFF: H3's pre-authorization covers it.
-   - If the first live test hits `AADSTS9002327` (cross-origin SPA redemption), add the same redirect under "Mobile and
-     desktop applications" and remove the SPA one (design §2, item 3a).
-2. **Add the registry columns** on the admin environment:
-   `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1 -EnvironmentDomain <admin env host>`. The script is idempotent
-   and adds `sprk_bffappid` and `sprk_copilotauthconfigid`.
-   - Do this **before any** control-plane deploy that carries the T257 H13 (step 3, or any later L2 release). H13
-     promotes `sprk_bffappid`, and Dataverse rejects the whole promoted-columns PATCH if the column is missing.
-   - Prereq PRQ-E-14 checks all three columns before every run.
-3. **Add its id to the control plane.** Set `param copilotAgentClientAppId = '<application id>'` in
-   `infrastructure/bicep/parameters/platform-controlplane-{env}.bicepparam`. Then redeploy the control plane
-   (`scripts/provisioning/Deploy-ControlPlane.ps1 -Swap`).
-   - The Worker then emits the client as the next `EntraAppRegOptions__PreAuthorizedClientAppIds__N`, and every H3 run
-     pre-authorizes it.
-   - A stamp provisioned **before** this redeploy gets the client on its next run, because H3 reconciles the list
-     exactly.
-4. **Publish the template.** Run `publish-copilot-agent-template.yml` on `master` with `publish: true`. It writes
-   `copilot-agent-template-{version}.zip` and `copilot-agent-template-latest.json` to `provisioning-artifacts`.
-
-**Per customer (after `Setup Status = Ready`; the `/provision-environment` post-Ready Copilot gate):**
-
-5. **Check the pre-authorization (read-only).**
-   `az ad app show --id <bffAppRegId> --query "api.preAuthorizedApplications[].appId"` must list the Spaarke Copilot
-   Agent client id.
-6. **Create the customer's auth config.** This is a delegated step under the operator's own Microsoft 365 sign-in; no
-   API exists for it yet (design §2, item 2). In the Teams developer portal, go to Tools → OAuth client registration →
-   **New** and set:
-   - registration name `spaarke-copilot-{customerId}`. If one with that name already exists, reuse it; never create a
-     second one;
-   - base URL: the customer's BFF, `https://{sprk_appservicename}.azurewebsites.net`;
-   - "Restrict usage by org": **Any Microsoft 365 organization**, because the agent runs in the customer's tenant;
-   - "Restrict usage by app": **Any Teams app**. The first live test (design §3, step 8) tries restricting it to the
-     customer's derived manifest id;
-   - client id: the Spaarke Copilot Agent client id. **Leave the client secret empty**;
-   - authorization endpoint `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/authorize`;
-   - token and refresh endpoints `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/token`;
-   - scope `api://{bffAppRegId}/user_impersonation offline_access`;
-   - PKCE **on**.
-
-   **The portal form cannot save these values (T186 ACME, 2026-10-28):** it marks the client secret required, and the
-   Spaarke Copilot Agent client has no secret (SPA redirect + PKCE), so a dummy value would make every sign-in fail.
-   Use the Agents Toolkit `oauth/register` instead, which takes no secret when `isPKCEEnabled: true`. Copy
-   `provisioning-runs/acme-b6941254-ac1b-42a6-8b12-dec7587090fc/copilot-auth-config/m365agents.yml` into the
-   customer's run record, change the name, base URL and scope, then run (operator's own Microsoft 365 sign-in):
-   `npm install -g @microsoft/m365agentstoolkit-cli`, `atk auth login m365 --tenant {SpaarkeTenantId}`,
-   `atk provision --env {customerId} --folder {that folder}`. The id lands in `env/.env.{customerId}` as
-   `SPAARKE_COPILOT_AUTH_CONFIG_ID` — commit that file: the toolkit skips creation only while that variable has a
-   value, so a run from a fresh folder creates a second auth config. Scope is comma-separated there; `appId` is
-   required by the driver and unused with `AnyApp`. The portal's **Client password authentication method** does not
-   apply (no secret). The portal still shows, edits and deletes the auth config. **Sign in with the Spaarke work
-   account**, not a personal Microsoft account. The same address can be both (ACME: the operator's @spaarke.com
-   address also exists as a personal account); when Microsoft asks which one, pick **Work or school account**. The
-   browser also reuses an already signed-in account, and `--tenant` stops neither. A personal account fails `oauth/register` with `Request failed with status code 401`;
-   `~/.fx/account/homeId.cache.appStudio` then ends in the consumer tenant `9188040d-6c67-4c5b-b112-36a304b66dad`.
-   Fix: `atk auth logout m365`, sign in again choosing the work account, re-run `atk provision` (safe — nothing was
-   created).
-7. **Record the id** on the customer's registry row. PATCH `sprk_copilotauthconfigid` on `sprk_dataverseenvironment`
-   with your own identity (`pac data update` or the Web API). The id is not a secret; re-renders and decommission read
-   it from the row.
-   - If the row has no `sprk_bffappid`, set it in the same PATCH. This happens for a stamp that reached Ready before
-     T257, or when H13's promoted-columns PATCH failed. The value is the run's `interStepState.bffAppRegId`, or the
-     `appId` of the stamp's BFF app registration.
-   - Without it, the render refuses the row, and `-AllActive` skips the row and exits non-zero.
-8. **Render the package.** Everything here is read-only except the local file it writes.
-   - Download `copilot-agent-template-latest.json` and the template it names (`az storage blob download --auth-mode login`).
-   - Run:
-
-     ```powershell
-     scripts/copilot-agent/Render-CopilotAgentPackage.ps1 -TemplatePath <zip> -TemplateManifestPath <latest.json> `
-         -OutputFolder <folder> -CustomerId <customerId> -AdminEnvironmentUrl <admin env URL>
-     ```
-
-   - The result is `spaarke-copilot-{customerId}-{version}.zip`. Its manifest id is UUIDv5 of the customerId, so every
-     version updates the same app in the customer's catalog.
-9. **Send the package to the customer's IT** with
-   [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md). They upload it in **their**
-   Microsoft 365 admin center (Agents → Upload custom agent) and assign it to the staff they invited as guests.
-10. **Verify** with one invited guest:
-    - The guest opens Copilot in their home tenant → Spaarke AI → "What are my overdue tasks?" → signs in.
-    - The BFF log shows `tid` = Spaarke, `acct` = 1, `azp` = the Spaarke Copilot Agent client and `aud` = this
-      customer's BFF app.
-    - Record the result in `runs/{runId}.md`.
-
-**Releases.** Change the agent only when its instructions or its OpenAPI surface change; tool behaviour lives in the
-BFF.
-1. Bump `version` in `src/solutions/CopilotAgent/appPackage/manifest.json`.
-2. Merge, then publish the template.
-3. Render for every active, Ready customer: `Render-CopilotAgentPackage.ps1 -AllActive -AdminEnvironmentUrl <admin env URL> ...`.
-4. Send each package to that customer's IT. Users get the update without a prompt.
-
-**Decommission.**
-1. The customer's IT removes the app.
-2. The operator deletes the auth config in the Teams developer portal, which is the only place to delete one.
-3. The registry row is deactivated, never deleted.
+- H13 still promotes `sprk_bffappid`, and prereq PRQ-E-14 still checks `sprk_copilotauthconfigid`. Keep running the
+  registry schema script in §4.5.
+- `copilotAgentClientAppId` in
+  [`platform-controlplane.bicep`](../../infrastructure/bicep/platform-controlplane.bicep) still pre-authorizes the old
+  agent's client app on each customer BFF when it is set.
+- No step writes `sprk_copilotauthconfigid` any more.
 
 ### 7.13 Phase 13 — Microsoft's Legal plugins in the customer's tenant (customer's IT; after Ready)
 
@@ -3861,7 +3799,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | PCF controls (build + push workflow) | [`PCF-DEPLOYMENT-GUIDE.md`](PCF-DEPLOYMENT-GUIDE.md) |
 | AI Document Intelligence module | [`AI-DEPLOYMENT-GUIDE.md`](AI-DEPLOYMENT-GUIDE.md) |
 | Email / Communication Service | [`COMMUNICATION-DEPLOYMENT-GUIDE.md`](COMMUNICATION-DEPLOYMENT-GUIDE.md) |
-| Per-customer Copilot agent (T257) | §7.12 above; for the customer's IT: [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md) |
+| Copilot connector "Spaarke MCP" and plugin package (§7.12) | [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md) |
 | Office add-ins | [`office-addins-deployment-checklist.md`](office-addins-deployment-checklist.md) |
 | AI playbook deploy recipe | [`ai-guide-playbook-deploy-recipe.md`](ai-guide-playbook-deploy-recipe.md) |
 | Cross-cutting verification quick-reference | [`DEPLOYMENT-VERIFICATION-GUIDE.md`](DEPLOYMENT-VERIFICATION-GUIDE.md) |

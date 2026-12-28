@@ -81,7 +81,7 @@
     },
     {
       "key": "bar",
-      "taskType": "TASK.FILE_RESPONSE_TO_EXAMINERS_REPORT_6_MO_REMINDER",
+      "taskType": "TASK.FILE_RESPONSE_TO_EXAMINERS_REPORT_FINAL_DUE_DATE",
       "class": "Mandatory",
       "closureGroup": "MAIN",
       "closeMode": "confirm",
@@ -134,32 +134,6 @@
     {
       "key": "t3",
       "taskType": "TASK.FILE_DIVISIONAL_APPLICATION",
-      "class": "Recommended",
-      "closureGroup": "MAIN",
-      "closeMode": "confirm",
-      "activation": {
-        "on": "trigger"
-      },
-      "gate": "Auto",
-      "formula": [
-        {
-          "op": "anchor",
-          "kind": "actionBaseDate"
-        },
-        {
-          "op": "plus",
-          "period": "P1Y"
-        },
-        {
-          "op": "roll",
-          "mode": "none"
-        }
-      ],
-      "finalDueMember": "bar"
-    },
-    {
-      "key": "t4",
-      "taskType": "TASK.FILE_RESPONSE_TO_EXAMINERS_REPORT_FINAL_DUE_DATE",
       "class": "Recommended",
       "closureGroup": "MAIN",
       "closeMode": "confirm",

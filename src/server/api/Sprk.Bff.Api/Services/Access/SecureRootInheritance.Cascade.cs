@@ -302,7 +302,8 @@ public static class AccessFollowsParent
 /// <see cref="InheritedAccessPermission.DecideDocument"/>, and it differs from the work assignment and project rule in
 /// three ways:</para>
 /// <list type="bullet">
-/// <item>The floor is the task 173 value (the tops of the filing), and the Secure fields are always false.</item>
+/// <item>The floor is what its parents give it (<see cref="InheritedAccessPermission.ResolveAsync"/>: the tops of the filing, and the
+/// own narrowing of every communication and document on the way), and the Secure fields are always false.</item>
 /// <item>A re-file follows the new parents.</item>
 /// <item>The column is NOT field-secured there. The stored value is max(own, inherited), and the inherited part is
 /// recomputed from the parents and never read from the record. So an edit of the value or of the record can only remove the
@@ -444,7 +445,7 @@ internal sealed record AccessInheritance(
     /// <remarks>
     /// <para><b>The release.</b> While the stored value is unchanged since the record was written, a provisional own
     /// narrowing counts as NO own value when <paramref name="communicationLinked"/> is true, so the value follows the live
-    /// floor (which, once the document is linked, is its communication's tops). Otherwise it stands and stays provisional
+    /// floor (which, once the document is linked, is what its communication gives it). Otherwise it stands and stays provisional
     /// (<paramref name="stillProvisional"/>).</para>
     /// <para><b>Hand edits keep round 87.</b> A stored value that differs is set outside the writers and is classified as
     /// above: whatever it becomes, it is never provisional again, so a Restricted a user sets stays Restricted after the
@@ -472,7 +473,7 @@ internal sealed record AccessInheritance(
             if (record.OwnProvisional)
             {
                 if (communicationLinked)
-                    return null; // round 122: linked, so the save-time Restricted gives way to the communication's tops
+                    return null; // round 122: linked, so the save-time Restricted gives way to what the communication gives
                 stillProvisional = true;
             }
 
@@ -483,6 +484,11 @@ internal sealed record AccessInheritance(
             return storedPermission;
         return ownRank <= storedRank ? own : null;
     }
+
+    /// <summary>Whether <paramref name="stored"/> is unchanged since this record was written: max(own, last floor).</summary>
+    internal bool IsUntouched(int? stored) =>
+        SecureRootInheritance.RankOf(stored) == Math.Max(
+            SecureRootInheritance.RankOf(OwnPermission), SecureRootInheritance.RankOf(FloorPermission));
 
     /// <summary>
     /// Task 189 (D7 T7a): the record a BFF writer stores BESIDE an own narrowing it sets on a document, in the same payload.

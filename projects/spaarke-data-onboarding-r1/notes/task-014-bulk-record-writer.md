@@ -47,7 +47,7 @@ with no `ownerid` bind, `onboarding.owner_unbound`, and binds the owner as given
   optimistic concurrency needs the per-request `UpdateRequest.ConcurrencyBehavior` with `Entity.RowVersion`
   ("Optimistic concurrency", Dataverse developer guide). A `ConcurrencyVersionMismatch` (0x80060882 / -2147088254) is
   rejected `onboarding.concurrent_edit`: never retried blindly, not recorded, re-read next run.
-- **Owner.** `RequireOwner` accepts only an `EntityReference` to `team` or `systemuser` with a non-empty id; otherwise the row
+- **Owner.** `RequireOwner` accepts only an `EntityReference` to `team` with a non-empty id; otherwise the row
   is rejected `onboarding.owner_unbound` before the registry and is never sent. Until task 015 binds owners, every Create
   row is refused this way (Update rows still go).
 - **Send guard.** Every bulk send method takes a `RegistryClearedChunk`, which only `EvaluateChunkAsync` creates, after its
