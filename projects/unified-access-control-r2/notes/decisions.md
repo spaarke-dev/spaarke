@@ -3723,3 +3723,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 ebilling #4482, PR 4841: AGREE at bee54bdf68be0e05ed302764c9985f32014f5fb5 (own read; ebilling's one Opus pass). Merge only after the dev columns, the lock and ebilling's publish test on build 108. In every environment: columns and locks before the BFF build. Dev preview of the columns: created 9, skipped 0.
 - 2026-12-28 rules 511: every match is staged as weak, so a person checks each one; one short Opus pass with two questions, then SHA to uac-r2 (private note).
 - 2026-12-28 PR 4840 (intake Console card) landed 68ac6470a1b59fc03e9f61224fa30b2eb769ac1c from the agreed head dd6acb25ce. PR 4844: checks not clean at 61c1113f8b (two source-scan tests); a new head comes to uac-r2.
+- 2026-12-28 PR 4845 landed c77a442bb3 (issue #4774 conditions 7 and 8 closed). Condition 9 and the paid runs wait: the interpret step isn't part of task 511.
