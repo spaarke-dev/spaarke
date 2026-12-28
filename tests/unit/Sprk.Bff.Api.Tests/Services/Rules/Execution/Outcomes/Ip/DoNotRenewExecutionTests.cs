@@ -773,6 +773,9 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>IP cannot answer, as the real handler reports it: the apply throws.</summary>
         public bool Unavailable { get; init; }
 
+        /// <summary>What happens to the period between IP's writes and the executor's next step.</summary>
+        public Action? AfterRaise { get; init; }
+
         public IntentKind Kind => _real.Kind;
 
         public bool CanDraft => _real.CanDraft;
@@ -787,6 +790,7 @@ public sealed partial class DoNotRenewExecutionTests
             if (Unavailable)
                 throw new TimeoutException("ip");
             var result = await _real.RaiseAsync(context, proof, ct);
+            AfterRaise?.Invoke();
             (result.Applied || result.FailsRun).Should().BeTrue("the stand-in replaces the standing of an answer, never a refusal");
             return Last = result.Applied && standing is { } replaced ? result with { PeriodStanding = replaced } : result;
         }

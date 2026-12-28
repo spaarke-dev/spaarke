@@ -49,7 +49,7 @@ internal static class ReviewQueueStatus
 
 /// <summary>
 /// Why the finishing of a stored confirmation was stopped, as the card says it: the resumer's own code when it is one of these, otherwise <see cref="Other"/>.
-/// The first three say only what a reader of the right can see on it.
+/// The first three say only what a reader of the right can see on it; the two about the Action say neither who nor when.
 /// </summary>
 internal static class ReviewStopReason
 {
@@ -58,12 +58,13 @@ internal static class ReviewStopReason
 
     private static readonly HashSet<string> Shown = new(StringComparer.Ordinal)
     {
-        CandidateResumer.RightChanged, CandidateResumer.RightClosed, CandidateResumer.RightGone, CandidateResumer.TriesSpent, CandidateResumer.NoPerson,
+        CandidateResumer.RightChanged, CandidateStop.RightClosed, CandidateStop.RightGone, CandidateResumer.TriesSpent, CandidateResumer.NoPerson,
+        CandidateStop.ActionDeleted, CandidateStop.ActionNotFound,
     };
 
-    /// <summary>Null when it was not stopped: the candidate waits, is being finished, or is done.</summary>
+    /// <summary>Null when it was not stopped: the candidate waits, is being finished, or is done. One that waits again after a stop has the reason too.</summary>
     internal static string? Of(DocketCandidate candidate) =>
-        candidate is not { IsFinishing: true, StopReason: { } reason } ? null : Shown.Contains(reason) ? reason : Other;
+        candidate is not { IsStopped: true, StopReason: { } reason } ? null : Shown.Contains(reason) ? reason : Other;
 }
 
 /// <summary>The version of a candidate as the card gives it and the four dispositions take it back: text that says nothing to its holder.</summary>
@@ -106,6 +107,7 @@ internal static class ReviewReviewer
 /// <param name="OwnerId">The reviewer: in the list as stored, on the card only when they may review it now.</param>
 /// <param name="NeedsOwner">It waits and has no reviewer.</param>
 /// <param name="ReceivedOn">The day the earliest source was received.</param>
+/// <param name="StopReason">Why the finishing of its confirmation was stopped (<see cref="ReviewStopReason"/>); null when it was not.</param>
 internal sealed record ReviewQueueItem(
     Guid CandidateId,
     Guid RightId,
@@ -118,7 +120,8 @@ internal sealed record ReviewQueueItem(
     bool NeedsOwner,
     DateOnly? ReceivedOn,
     int? AgeDays,
-    IReadOnlyList<string> Channels);
+    IReadOnlyList<string> Channels,
+    string? StopReason = null);
 
 /// <summary>A page of the queue. There is deliberately no total.</summary>
 /// <param name="Items">The candidates.</param>
@@ -156,7 +159,8 @@ internal sealed record ReviewCardPlan(string Label, string? PlanHash, string Rel
 /// <summary>The card of one candidate.</summary>
 /// <param name="Candidate">The candidate, with its reviewer as checked now.</param>
 /// <param name="Version">What a disposition of this card sends back (<see cref="ReviewVersion"/>).</param>
-/// <param name="StopReason">Null while a finishing candidate is being finished; otherwise why that was stopped (<see cref="ReviewStopReason"/>): it has to be confirmed again.</param>
+/// <param name="StopReason">Null while a finishing candidate is being finished; otherwise why that was stopped (<see cref="ReviewStopReason"/>): it needs a person's decision.
+/// With status open: its confirmation ended without an Action, and it waits again.</param>
 /// <param name="ReviewerState">One of <see cref="ReviewReviewer"/>.</param>
 /// <param name="Method">How the Action type was recognised; null, as <paramref name="Confidence"/>, for a candidate from an office feed.</param>
 /// <param name="Confidence">The interpreter's confidence, when it chose the Action type.</param>

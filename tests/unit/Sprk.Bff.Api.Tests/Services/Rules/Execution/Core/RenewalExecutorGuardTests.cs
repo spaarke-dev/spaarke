@@ -290,7 +290,6 @@ public sealed class RenewalExecutorGuardTests
     [Theory(DisplayName = "405n must-fire: a period whose row is finished when a Task is about to be created gets no Task, whatever W3 answered; one that is open or on hold gets them")]
     [InlineData(IpFactCodes.OutcomePaid, true)]
     [InlineData(IpRenewalDecisionRules.OutcomeNotPayable, true)]
-    [InlineData(IpRenewalDecisionRules.OutcomeCancelled, true)]
     [InlineData(IpFactCodes.OutcomeNotPaid, true)]
     [InlineData(IpFactCodes.OutcomeOnHold, false)]
     [InlineData(null, false)]
@@ -307,12 +306,47 @@ public sealed class RenewalExecutorGuardTests
         {
             result.Intents!.Should().HaveCount(3).And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled);
             _world.Members.Should().BeEmpty();
+            SaidOf(result, tasksOnly).Should().NotContain(d => d.Severity == RunDiagnosticSeverity.Review, "a settled period is information only");
         }
         else
         {
             _world.Members.Should().Equal(Instruction, Due, Grace);
         }
     }
+
+    [Theory(DisplayName = "Row 135: a period whose own row is cancelled is finished with no agreed meaning: nothing is claimed or created for it, its intents say that a person must look, and the rest of the plan runs, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelledPeriod_IsShown_AndNothingOfItIsMade(bool switchedOn)
+    {
+        await _world.RunAsync(_world.Make().Only(Raise), Run);
+        _world.Write(_world.Renewal, IpRenewalDecisionRules.OutcomeColumn, new OptionSetValue((int)IpRenewalDecisionRules.OutcomeCancelled));
+        _world.SwitchedOn = switchedOn;
+        var plan = _world.Make(version: 4, other: true); // made from the row as it is now
+        var (version, transactions, claims) = (_world.Renewal.RowVersion, _world.Transactions, Claims());
+
+        var result = await _world.RunAsync(plan, NewRun, finalDelivery: true);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        if (switchedOn)
+            result.Intents![0].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOutcomeUnknown);
+        else
+            result.Intents![0].State.Should().Be(nameof(IntentState.HeldNoHandler));
+        result.Intents!.Skip(1).Take(3).Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOutcomeUnknown);
+        result.Intents![4].State.Should().Be(nameof(IntentState.Applied));
+        _world.Members.Should().Equal(Reminder);
+        Claims().Should().Be(claims + 1, "only the other rule's Task is claimed");
+        (_world.Renewal.RowVersion, _world.Transactions, _world.Renewals.Count).Should().Be((version, transactions, 1));
+        var said = SaidOf(result, plan);
+        said.Should().ContainSingle(d => d.Severity == RunDiagnosticSeverity.Review)
+            .Which.Should().BeEquivalentTo(new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review));
+        RunDiagnostics.StatusOf(said).Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+
+        int Claims() => _world.Events.Values.Count(r => r.Contains(EngineEventColumns.IntentKey));
+    }
+
+    private static IReadOnlyList<RunDiagnostic> SaidOf(PlanExecutionResult result, RenewalWorld.MadePlan plan) =>
+        RunDiagnostics.WithExecution([], result.Intents, plan.Inputs, result.Reviews, out _);
 
     [Fact(DisplayName = "405n must-fire (uac-r2 2026-12-22): a period that stands abandoned under the standing instruction gets no Task from an ordinary plan, with a code of its own, though nobody asks W3 (asked: DoNotRenewExecutionTests)")]
     public async Task AnOrdinaryPlan_OverAStandingAbandonment_CreatesNothing()

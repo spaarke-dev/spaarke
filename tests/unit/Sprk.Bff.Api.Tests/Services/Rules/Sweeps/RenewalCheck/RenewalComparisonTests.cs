@@ -90,6 +90,7 @@ public sealed class RenewalComparisonTests
         Tasks = [DueTask, GraceTask, InstructionTask],
         Rows = [Row],
         LastRecordedPeriod = 1,
+        ParentLastPaidPeriod = null,
         SkippedThroughPeriod = null,
         UnreadableHistory = null,
         UnreadableParentHistory = null,
@@ -577,7 +578,8 @@ public sealed class RenewalComparisonTests
 
         var abandoned = Whole with { Expected = None(ExpectedRenewalCodes.Abandoned), Rows = [Row with { Outcome = RenewalPeriodOutcome.Abandoned }] };
         Assert.Equal(3, Only(RenewalCheckCodes.OpenTasksLeft, abandoned).RowIds.Count);
-        Only(RenewalCheckCodes.OpenTasksLeft, Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.Cancelled }] });
+        var cancelled = Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.Cancelled }] };
+        Assert.Equal([RenewalCheckCodes.OpenTasksLeft, RenewalCheckCodes.CouldNotPlan], Codes(cancelled));
 
         // An ordinary plan creates its Tasks although IP already shows the period paid: every open one is named.
         var paid = Only(RenewalCheckCodes.OpenTasksLeft, Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.Paid }] });
@@ -895,16 +897,17 @@ public sealed class RenewalComparisonTests
             var input = Whole with { Expected = expected, Rows = [decided], Run = Applied, Remembered = RenewalMemory.None };
             foreach (var task in new[] { DueTask, GraceTask })
             {
-                var result = Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = Closed(task) });
+                var result = OfThePeriod(RenewalCheckCodes.ContradictsPayment, input with { Tasks = Closed(task) });
                 Assert.Equal((N, RenewalCheckNext.Show), (result.Period, result.Next));
                 Assert.Equal([task.Id], result.RowIds);
                 Assert.Equal([ContentCompletionOutcome.Completed], result.TaskOutcomes);
             }
 
-            Assert.Equal(2, Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = Closed(DueTask, GraceTask) }).RowIds.Count);
+            Assert.Equal(2, OfThePeriod(RenewalCheckCodes.ContradictsPayment, input with { Tasks = Closed(DueTask, GraceTask) }).RowIds.Count);
 
-            // Must not fire: a Task closed in another way, the instruction Task, and a Task that is not trusted.
-            var fine = expected.Status == ExpectedRenewalStatus.Planned ? RenewalCheckCodes.Equal : RenewalCheckCodes.NothingDue;
+            // Must not fire: a Task closed in another way, the instruction Task, and a Task that is not trusted. An expected period that is cancelled is still shown.
+            var fine = expected.Status != ExpectedRenewalStatus.Planned ? RenewalCheckCodes.NothingDue
+                : outcome == RenewalPeriodOutcome.Cancelled ? RenewalCheckCodes.CouldNotPlan : RenewalCheckCodes.Equal;
             foreach (var other in new ContentCompletionOutcome?[] { ContentCompletionOutcome.Abandoned, ContentCompletionOutcome.NotApplicable, ContentCompletionOutcome.Missed, null })
             {
                 Only(fine, input with { Tasks = Closed(other, DueTask, GraceTask) });
@@ -932,18 +935,27 @@ public sealed class RenewalComparisonTests
             var input = Whole with { Expected = expected, Rows = [Row with { Outcome = outcome }], Run = Applied, Remembered = RenewalMemory.None };
             foreach (var task in native)
             {
-                var result = Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [task] });
+                var result = OfThePeriod(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [task] });
                 Assert.Equal((N, RenewalCheckNext.Show), (result.Period, result.Next));
                 Assert.Equal([task.Id], result.RowIds);
                 Assert.Equal([null], result.TaskOutcomes);
             }
 
             // One result for the period, with the outcome of each Task beside its id; one closed in another way is not named.
-            Assert.Equal([null, null], Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = native }).TaskOutcomes);
-            var both = Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [native[0], .. Closed(GraceTask)] });
+            Assert.Equal([null, null], OfThePeriod(RenewalCheckCodes.ContradictsPayment, input with { Tasks = native }).TaskOutcomes);
+            var both = OfThePeriod(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [native[0], .. Closed(GraceTask)] });
             Assert.Equal([(Id(1), null), (Id(2), ContentCompletionOutcome.Completed)], both.RowIds.Zip(both.TaskOutcomes));
-            Assert.Equal([Id(1)], Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [native[0], .. Closed(ContentCompletionOutcome.Abandoned, GraceTask)] }).RowIds);
+            Assert.Equal([Id(1)], OfThePeriod(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [native[0], .. Closed(ContentCompletionOutcome.Abandoned, GraceTask)] }).RowIds);
         }
+    }
+
+    /// <summary>The one result beside the one that says the expected period is cancelled (task row 135), which only that outcome of a planned period adds.</summary>
+    private static RenewalCheckResult OfThePeriod(string code, RenewalComparisonInput input)
+    {
+        var results = Compare(input).Results;
+        var cancelled = input.Expected.Status == ExpectedRenewalStatus.Planned && input.Rows.Any(r => r is { Trusted: true, Outcome: RenewalPeriodOutcome.Cancelled });
+        Assert.Equal(cancelled ? [code, RenewalCheckCodes.CouldNotPlan] : [code], results.Select(r => r.Code));
+        return results[0];
     }
 
     [Fact(DisplayName = "A native completion explains a payment IP records, and it contradicts nothing where IP has no outcome, on the instruction Task or on a Task that is not trusted")]
@@ -1259,6 +1271,95 @@ public sealed class RenewalComparisonTests
         Assert.Equal([Id(101)], result.RowIds);
         Assert.Equal(RememberedN, Compare(input).Remember);
         Assert.DoesNotContain(RenewalCheckCodes.CouldNotPlan, Codes(Whole with { Rows = [Row, unknown with { Period = N - 1, Trusted = false }] }));
+    }
+
+    [Fact(DisplayName = "Row 135: the expected period whose own row is cancelled is shown with the evaluation's code and the row's id, on every pass alike; nothing is said of it as agreeing")]
+    public void ACancelledExpectedPeriod_IsShown()
+    {
+        var input = Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.Cancelled }], Tasks = [] };
+
+        var first = Compare(input);
+
+        var expected = new RenewalCheckResult(RenewalCheckCodes.CouldNotPlan) { Reason = ExecutorCodes.PeriodOutcomeUnknown, Period = N, RowIds = [Id(100)] };
+        Assert.Equivalent(expected, Assert.Single(first.Results), strict: true);
+        Assert.Equivalent(expected, Assert.Single(Compare(input with { Remembered = first.Remember }).Results), strict: true);
+        Assert.Equal(N, first.Remember.ExpectedPeriod);
+    }
+
+    [Theory(DisplayName = "Row 135: a cancelled row of another period, or one this application did not create, changes nothing")]
+    [InlineData(N - 1, true)]
+    [InlineData(N + 1, true)]
+    [InlineData(N - 1, false)]
+    public void ACancelledRowOfAnotherPeriod_ChangesNothing(int period, bool trusted)
+    {
+        var other = Row with { Id = Id(101), Period = period, Outcome = RenewalPeriodOutcome.Cancelled, Trusted = trusted };
+
+        Assert.Equal(Codes(Whole), Codes(Whole with { Rows = [Row, other] }));
+    }
+
+    private static readonly RenewalRowState CancelledBelow = Row with { Id = Id(101), Period = N - 1, Outcome = RenewalPeriodOutcome.Cancelled };
+
+    private static RenewalCheckResult HeldByTheCancelled => new(RenewalCheckCodes.CouldNotPlan)
+    {
+        Reason = ExecutorCodes.NeighbourOutcomeUnknown,
+        Period = N,
+        RowIds = [Id(101)],
+    };
+
+    [Fact(DisplayName = "Row 135: a cancelled period before the expected one, with nothing settled at or after it, is said with the evaluation's code and the row, beside what else is found")]
+    public void ACancelledRowBelow_WithNothingLaterSettled_IsSaid()
+    {
+        var alone = Compare(Whole with { Rows = [CancelledBelow, Row], LastRecordedPeriod = null });
+        Assert.Equivalent(HeldByTheCancelled, Assert.Single(alone.Results), strict: true);
+
+        var beside = Compare(Whole with { Tasks = [], Rows = [CancelledBelow], LastRecordedPeriod = null }).Results;
+        Assert.Equal([RenewalCheckCodes.CouldNotPlan, RenewalCheckCodes.Start], beside.Select(r => r.Code));
+        Assert.Equivalent(HeldByTheCancelled, beside[0], strict: true);
+    }
+
+    [Theory(DisplayName = "Row 135: the cancelled period holds nothing back once it, or a later period, is paid at the parent or not payable, or the reinstatements leave it behind")]
+    [InlineData("paid at the parent")]
+    [InlineData("covered by a not payable block")]
+    [InlineData("at the skip limit")]
+    public void ACancelledRowBelow_ThatIsSettledSince_ChangesNothing(string how)
+    {
+        var input = Whole with { Rows = [CancelledBelow, Row], LastRecordedPeriod = null };
+        input = how switch
+        {
+            "paid at the parent" => input with { ParentLastPaidPeriod = N - 1 },
+            "covered by a not payable block" => input with { Rows = [CancelledBelow, Row, Row with { Id = Id(102), Period = 0, PeriodsCovered = N, Outcome = RenewalPeriodOutcome.NotPayable }] },
+            _ => input with { SkippedThroughPeriod = N - 1 },
+        };
+
+        Assert.DoesNotContain(Compare(input).Results, r => r.Reason == ExecutorCodes.NeighbourOutcomeUnknown);
+    }
+
+    [Fact(DisplayName = "Row 135: of every outcome only Cancelled holds a later period back, and of an earlier period's own outcomes only Not payable settles it")]
+    public void EveryOutcome_HoldsBackOrSettles_AsItsOwn()
+    {
+        foreach (var outcome in Enum.GetValues<RenewalPeriodOutcome>())
+        {
+            bool HeldBack(params RenewalRowState[] rows) =>
+                Compare(Whole with { Rows = [.. rows, Row], LastRecordedPeriod = null }).Results.Any(r => r.Reason == ExecutorCodes.NeighbourOutcomeUnknown);
+
+            Assert.Equal((outcome, outcome == RenewalPeriodOutcome.Cancelled), (outcome, HeldBack(CancelledBelow with { Outcome = outcome })));
+
+            var block = Row with { Id = Id(102), Period = 0, PeriodsCovered = N, Outcome = outcome };
+            Assert.Equal((outcome, outcome != RenewalPeriodOutcome.NotPayable), (outcome, HeldBack(CancelledBelow, block)));
+        }
+    }
+
+    [Theory(DisplayName = "Row 135: a cancelled row that covers several periods holds back until the last one it covers is settled")]
+    [InlineData(1, 2, true)]
+    [InlineData(1, 1, false)]
+    [InlineData(2, 2, false)]
+    public void ACancelledRowOverSeveralPeriods_HoldsBackThroughItsLast(int recorded, int covered, bool heldBack)
+    {
+        var cancelled = CancelledBelow with { PeriodsCovered = covered }; // period 1; period 2 is expected
+
+        var said = Compare(Whole with { Rows = [cancelled, Row], LastRecordedPeriod = recorded }).Results;
+
+        Assert.Equal(heldBack, said.Any(r => r.Reason == ExecutorCodes.NeighbourOutcomeUnknown));
     }
 
     // ── a reinstated right (task 405d): N is planned, and N - 1 is at the skip limit ─────────────────────────────────

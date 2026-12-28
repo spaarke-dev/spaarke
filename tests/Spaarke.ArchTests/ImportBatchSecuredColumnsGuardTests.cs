@@ -15,7 +15,7 @@ namespace Spaarke.ArchTests;
 /// <para><b>Signal and limits.</b> (a) derives each column from the method's parameter names by the table's naming rule (<c>sprk_</c> plus the
 /// name in lower case, a lookup's <c>Id</c> suffix dropped), so a new compared value must be listed before the build passes. For the
 /// Decision Record it derives them, by the same rule, from the batch values the store's two "as written" methods read (IL). (b) reads the
-/// script's three top-level assignments as text; any form other than a plain list of quoted names, or a second assignment, fails.
+/// script's four top-level assignments as text; any form other than a plain list of quoted names, or a second assignment, fails.
 /// What the script then does with the lists is its own Pester suite's. Enforced by: this guard (ArchTests in CI and the Stop hook).</para>
 /// </remarks>
 public class ImportBatchSecuredColumnsGuardTests
@@ -61,7 +61,7 @@ public class ImportBatchSecuredColumnsGuardTests
         var compared = typeof(ImportBatchStateMachine).GetMethod(nameof(ImportBatchStateMachine.ApprovedFieldsMatch))!
             .GetParameters().Select(p => ColumnOf(p.Name!)).ToList();
 
-        Assert.Equal(7, compared.Distinct(StringComparer.Ordinal).Count()); // a value is compared or dropped: check the lists, then this count
+        Assert.Equal(9, compared.Distinct(StringComparer.Ordinal).Count()); // a value is compared or dropped: check the lists, then this count
         Assert.Empty(compared.Except(ImportBatchSecuredColumns.All, StringComparer.Ordinal));
     }
 
@@ -117,6 +117,7 @@ public class ImportBatchSecuredColumnsGuardTests
         AssertSameColumns(ImportBatchSecuredColumns.Approval, ListIn(script, "ApprovalColumns"), "ApprovalColumns");
         AssertSameColumns(ImportBatchSecuredColumns.Shared, ListIn(script, "SharedColumns"), "SharedColumns");
         AssertSameColumns([ImportBatchSecuredColumns.LoadedBy], ListIn(script, "LoadedByColumn"), "LoadedByColumn");
+        AssertSameColumns(ImportBatchSecuredColumns.FallbackTeam, ListIn(script, "FallbackTeamColumns"), "FallbackTeamColumns");
     }
 
     [Fact(DisplayName = "Task 049 guard control (must fire): a missing, extra or renamed column, and an assignment that is not a plain list, are seen")]

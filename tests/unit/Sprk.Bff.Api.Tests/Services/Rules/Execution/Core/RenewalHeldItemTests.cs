@@ -694,6 +694,70 @@ public sealed class RenewalHeldItemTests
         Shown(result).Should().Equal(code == ExecutorCodes.PeriodSettled ? [(RenewalItemCodes.NotNeeded, item.Id)] : [(ExecutorCodes.RenewalSuperseded, item.Id)]);
     }
 
+    [Theory(DisplayName = "Row 135: the held item of a period whose own row is cancelled is neither updated nor confirmed: nothing of the period is made or claimed, the run says that a person must look, and the item stays as it is")]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task AnItemOfACancelledPeriod_IsLeft(bool ordinary, bool switchedOn)
+    {
+        var item = await HoldAsync(raised: true);
+        _world.SwitchedOn = switchedOn;
+        _world.Write(_world.Renewal, IpRenewalDecisionRules.OutcomeColumn, new OptionSetValue((int)IpRenewalDecisionRules.OutcomeCancelled));
+        _world.Grant = RenewalWorld.NewGrant; // the dates differ: the item of an open period would be updated
+        var before = Copy(item);
+
+        var (result, _) = await PassAsync(Held(_world.Make().Only(Raise, Due)), ordinary: ordinary);
+
+        if (switchedOn)
+            result.Intents![0].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOutcomeUnknown);
+        else
+            result.Intents![0].State.Should().Be(nameof(IntentState.HeldNoHandler));
+        result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOutcomeUnknown);
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+        if (switchedOn) // off, the comparison holds back no confirmation, whatever became of the period
+        {
+            (await ConfirmAsync(item)).Refusal!.ErrorCode.Should().Be(RenewalItemCodes.OutOfDate);
+            Untouched(before, item);
+        }
+
+        // A check pass whose plan holds nothing of the period shows the item as not updated, never as not needed.
+        Shown((await PassAsync(_world.Make().Only(), "check-2")).Result).Should().Equal((ExecutorCodes.HeldItemNotUpdated, item.Id));
+    }
+
+    [Theory(DisplayName = "Row 135: the held item of a period after a cancelled one is neither updated nor confirmed, in both positions of the renewal switch: nothing of the period is made, and the run says that a person must look")]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task AnItemAfterACancelledPeriod_IsLeft(bool ordinary, bool switchedOn)
+    {
+        var item = await HoldAsync(raised: true);
+        _world.SwitchedOn = switchedOn;
+        var four = _world.RenewalOf(4);
+        var three = new Entity(four.LogicalName, Spaarke.Dataverse.Ip.IpRenewalRowId.RowIdOf(RenewalWorld.RightId, null, 3)) { RowVersion = "1" };
+        foreach (var (column, value) in four.Attributes)
+            three[column] = value;
+        three["sprk_periodnumber"] = 3;
+        three[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpRenewalDecisionRules.OutcomeCancelled);
+        _world.Renewals[three.Id] = three;
+        _world.Grant = RenewalWorld.NewGrant; // the dates differ: the item of a period that may be written would be updated
+        var before = Copy(item);
+
+        var (result, _) = await PassAsync(Held(_world.Make().Only(Raise, Due)), ordinary: ordinary);
+
+        result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.NeighbourOutcomeUnknown);
+        Shown(result).Should().Contain((ExecutorCodes.NeighbourOutcomeUnknown, three.Id));
+        Untouched(before, item);
+        Items().Should().ContainSingle();
+        _world.Members.Should().BeEmpty();
+
+        (await ConfirmAsync(item)).Refusal!.ErrorCode.Should().Be(RenewalItemCodes.OutOfDate);
+        Untouched(before, item);
+    }
+
     [Theory(DisplayName = "405n: the lease is lost before the write, or the write itself faults: nothing is written, and the pass is retried or still owed")]
     [InlineData("lease", ExecutorCodes.RenewalLeaseUnavailable, false)]
     [InlineData("lease", ExecutorCodes.RenewalLeaseUnavailable, true)]

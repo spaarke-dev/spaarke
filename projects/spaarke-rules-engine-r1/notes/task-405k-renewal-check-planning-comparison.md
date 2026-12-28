@@ -25,7 +25,7 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 
 | Brief | Code | Next |
 |---|---|---|
-| 1 | `equal` (reason `period_decided` when IP's own row is not payable or cancelled) | nothing |
+| 1 | `equal` (reason `period_decided` when IP's own row is not payable) | nothing |
 | 2 | `start`: no row, or the period was planned again and has no run yet | Start |
 | 3 | `run_not_applied`; the reason is the run's refusal code, or `run_not_finished` for a run in progress 90 minutes after its last write | ByRefusalCode (405o's table) |
 | 4 | `look_again` | LookAgain |
@@ -182,7 +182,8 @@ Each was put in, the tests run, and the file restored byte for byte.
 - **Rule window.** In an ordinary run a rule whose version window does not contain the date is `RuleNotMatched` even when a fact is missing too. `ExpectedRenewal` asks again without the window, so the check names the missing fact.
 - **A cycle counted from the Action's own date** has no stand-in. No content rule does this, and the pinning test fails if one starts to.
 - **A closed or turned-off right** gets only `right_not_planned`, `open_tasks_left`, `task_changed_outside` and `nothing_due`. A look-alike and a closed Task of it are not returned by this function.
-- **A period IP decided as not payable or cancelled** while the planner still expects it is `equal` with reason `period_decided`: the brief's set has no result for it.
+- **A period IP decided as not payable** while the planner still expects it is `equal` with reason `period_decided`: the brief's set has no result for it.
+- **A cancelled period** has no agreed meaning for the next one. The expected period's own cancelled row is `could_not_plan` with `period_outcome_unknown`; a cancelled period before it that nothing settles is `could_not_plan` with `neighbour_outcome_unknown` and the row's id, beside what else is found.
 - **A paid block** is compared with the Tasks of its first period only: a later period it covers has no row of its own, so `contradicts_payment` is not said for it.
 - **A payment made in grace.** `contradicts_payment` is not said when another due or grace Task of the period was completed: that one explains the payment.
 - **A due Task closed as Missed** gives no result while its grace Task is open: a date that passed is not a person's answer. Once the grace Task is closed too, the period is `needs_confirming`.
@@ -206,7 +207,9 @@ What `RenewalComparison` answers for the expected period N, and for the right:
 | State | Code (reason, member) | Next |
 |---|---|---|
 | Row open or on hold, every Task there, same dates | `equal` | nothing |
-| Row decided (paid, abandoned, not payable, cancelled, lapsed), Tasks closed and not contradicting | `equal` (`period_decided`) | nothing |
+| Row decided (paid, abandoned, not payable, lapsed), Tasks closed and not contradicting | `equal` (`period_decided`) | nothing |
+| The expected period's row cancelled | `could_not_plan` (`period_outcome_unknown`, the row's id) | Show |
+| A cancelled period before the expected one, nothing at or after it settled | `could_not_plan` (`neighbour_outcome_unknown`, the cancelled rows' ids), beside what else is found | Show |
 | Row open or on hold, **whatever later period is recorded** | never settled: compared like any open period | as below |
 | Row open, a Task gone, and the run recorded it as created | `deleted` (the member), one for each | Show |
 | Row open, a Task not there, and no run says it was created | `task_missing` (the member; none for do not renew), one for each | Show, Start |

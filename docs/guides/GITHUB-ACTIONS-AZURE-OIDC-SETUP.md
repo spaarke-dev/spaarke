@@ -31,7 +31,7 @@ GitHub's assertion changes depending on **how the job runs**. A job that declare
 | `repo:spaarke-dev/spaarke:ref:refs/heads/master` | `publish-provisioning-arm-artifacts`, `build-provisioning-sidecar`, `publish-dataverse-solutions-manifest` |
 | `repo:spaarke-dev/spaarke:environment:dev` | `deploy-spaarke-ai` |
 | `repo:spaarke-dev/spaarke:environment:staging` | `deploy-promote` (target `staging`) |
-| `repo:spaarke-dev/spaarke:environment:production` | `deploy-bff-api`, `deploy-promote` (target `production`), `deploy-spaarke-ai` (production). **Moves to its own identity: section 2.1** |
+| `repo:spaarke-dev/spaarke:environment:production` | `deploy-promote` (target `production`), `deploy-spaarke-ai` (production). **Moves to its own identity: section 2.1** |
 
 Only the first unblocks the currently-red workflow. **The rest will fail identically the first time they actually run** — create all four now rather than rediscovering this three more times.
 
@@ -159,7 +159,7 @@ The FIC lets the workflow **prove who it is**. It grants **no permissions**. Eac
 | `publish-provisioning-arm-artifacts` | `Storage Blob Data Contributor` on the account in `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT` |
 | `publish-dataverse-solutions-manifest` | same storage account |
 | `build-provisioning-sidecar` | `AcrPush` on the registry in `SIDECAR_ACR_LOGIN_SERVER` |
-| `deploy-bff-api`, `deploy-promote` (production) | `Website Contributor` on the target resource group, granted by the deploy window only (section 2.1) |
+| `deploy-promote` (production) | `Website Contributor` on the target resource group, granted by the deploy window only (section 2.1) |
 | `deploy-spaarke-ai` | No Azure role on a target: it needs an application user in the target Dataverse environment |
 
 A production job without an open deploy window fails at the login itself, with `No subscriptions found`: its identity has no role anywhere (section 2.1). That is the gate working, not a broken credential.

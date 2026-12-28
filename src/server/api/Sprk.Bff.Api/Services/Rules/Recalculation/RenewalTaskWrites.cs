@@ -190,7 +190,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
 
     /// <summary>The code of a comparison that lets nothing be written: for a rollback first how the period ended, then what became of the inputs.</summary>
     private string CodeOf(RenewalInputsNow now) =>
-        (IsRollback || now.Row == IpRenewalPeriodRowState.UnknownOutcome ? PlanExecutor.CodeOf(now.Row) : null) ?? PlanExecutor.CodeOf(now.Inputs);
+        (IsRollback || now.Row is IpRenewalPeriodRowState.UnknownOutcome or IpRenewalPeriodRowState.Cancelled ? PlanExecutor.CodeOf(now.Row) : null) ?? PlanExecutor.CodeOf(now.Inputs);
 
     private RenewalTurn Left(ChangeSetItem item, string code)
     {

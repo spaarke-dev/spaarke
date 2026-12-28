@@ -35,7 +35,8 @@ internal static class ReviewCardBuilder
             candidate.OwnerId is null && ReviewQueueStatus.IsWaiting(candidate),
             received,
             received is { } day ? Math.Max(0, today.DayNumber - day.DayNumber) : null,
-            candidate.Sources.Select(s => s.Channel.ToString()).Distinct(StringComparer.Ordinal).ToList());
+            candidate.Sources.Select(s => s.Channel.ToString()).Distinct(StringComparer.Ordinal).ToList(),
+            ReviewStopReason.Of(candidate));
     }
 
     /// <param name="candidate">The candidate.</param>

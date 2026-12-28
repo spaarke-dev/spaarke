@@ -6,8 +6,8 @@ namespace Spaarke.Dataverse.Onboarding;
 /// </summary>
 /// <remarks>
 /// <para>Enforced by: <c>ImportBatchSecuredColumnsGuardTests</c> (these lists equal the script's, and hold every column
-/// <see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/> compares or the store holds against the approval's Decision Record). The
-/// person lookups are not here: the schema script secures them.</para>
+/// <see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/> compares or the store holds against the approval's Decision Record). Of the
+/// person lookups only the two the security script creates are here; the schema script secures the others.</para>
 /// <para>Component justification (CLAUDE.md §11): Existing: the column names on <see cref="ImportBatchStore"/>, reused here. Extension:
 /// the store's own lists say which move writes a column, not who may write it. Cost of doing nothing: the script and the tests would each
 /// keep their own list, and a compared column could stay unsecured without a failing test.</para>
@@ -36,6 +36,11 @@ public static class ImportBatchSecuredColumns
     /// <summary>The identity that loads the batch. Only the BFF writes it; the migration identity reads it.</summary>
     public const string LoadedBy = ImportBatchStore.LoadedByColumn;
 
+    /// <summary>The fallback team as chosen, who chose or cleared it, and the team as approved. Only the BFF writes them; the migration
+    /// identity reads them.</summary>
+    public static IReadOnlyList<string> FallbackTeam { get; } =
+        [ImportBatchStore.FallbackTeamColumn, ImportBatchStore.FallbackTeamByColumn, ImportBatchStore.ApprovedFallbackTeamColumn];
+
     /// <summary>Every column above.</summary>
-    public static IReadOnlyList<string> All { get; } = [.. Approval, .. Shared, LoadedBy];
+    public static IReadOnlyList<string> All { get; } = [.. Approval, .. Shared, LoadedBy, .. FallbackTeam];
 }

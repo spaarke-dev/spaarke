@@ -8,7 +8,7 @@
 //   Deploys the BFF API to the customer's Azure App Service using a blue-
 //   green slot-swap flow with re-swap rollback on smoke-test failure.
 //   RE-SCOPED (task 132): consumes the CI-published artifact
-//   (task 116's deploy-bff-api.yml pushes `bff-api-{buildId}.zip` +
+//   (publish-bff-artifact.yml pushes `bff-api-{buildId}.zip` +
 //   `latest.json` to the `provisioning-artifacts` blob container) instead of
 //   running the dotnet-publish build step at provision time. Flow: (1) resolve + verify
 //   the artifact manifest (pure C# metadata check — the r3-era gates already
@@ -164,7 +164,7 @@
 //   verifies).
 //
 // COMPONENT JUSTIFICATION (CLAUDE.md §11):
-//   Existing: task 116's deploy-bff-api.yml CI publish (E3) + the EXISTING
+//   Existing: the publish-bff-artifact.yml CI publish (task 116, E3) + the EXISTING
 //     HttpHealthProbe (already real, reused unchanged) + the EXISTING
 //     rollback-re-swap logic (already correct, reused unchanged).
 //   Extension: this task extends the artifact-consumption side of task 116's
@@ -226,8 +226,7 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
     /// turns scheduled dispatch off on a host, in App Service form (<c>:</c> →
     /// <c>__</c>). MUST match <c>Sprk.Bff.Api</c>'s
     /// <c>SchedulingModule.RunScheduledJobsSetting</c> (<c>Scheduling:RunScheduledJobs</c>)
-    /// and the name <c>scripts/Deploy-BffApi.ps1</c>,
-    /// <c>.github/workflows/deploy-bff-api.yml</c> and
+    /// and the name <c>scripts/Deploy-BffApi.ps1</c> and
     /// <c>infrastructure/bicep/modules/deployment-slot.bicep</c> set.
     /// </summary>
     public const string ScheduledJobsSlotGuardSettingName = "Scheduling__RunScheduledJobs";
@@ -575,8 +574,8 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         //     non-sticky settings (T186 L46 — what a swap carries; settings only
         //     customer.bicep writes reach production alone) (idempotent) — the
         //     ARM equivalent of the `az webapp config appsettings set
-        //     --slot-settings` step Deploy-BffApi.ps1 -UseSlotDeploy and
-        //     deploy-bff-api.yml run before their own staging deploys.
+        //     --slot-settings` step Deploy-BffApi.ps1 -UseSlotDeploy
+        //     runs before its own staging deploy.
         //     FAIL CLOSED: if the guard cannot be confirmed, no zip-deploy — a
         //     slot without it runs the BFF's scheduled jobs against the
         //     customer's production data. Placed after the manifest + download

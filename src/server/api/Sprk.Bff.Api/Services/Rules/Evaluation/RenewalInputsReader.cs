@@ -72,6 +72,12 @@ internal enum RenewalInputsAnswer
 
     /// <summary>Another period of the right has an outcome this build does not know, so its history cannot be compared. Another read would say the same.</summary>
     NeighbourUnknown,
+
+    /// <summary>
+    /// An earlier period of the right is cancelled and nothing at or after it is settled (<c>RenewalInputsReader.CancelledBefore</c>): a cancelled period
+    /// has no agreed meaning for the next one. Nothing is written, in both positions of the renewal switch. Another read would say the same.
+    /// </summary>
+    CancelledBefore,
 }
 
 /// <summary>Which planner made a plan, next to this version's own.</summary>
@@ -96,7 +102,7 @@ internal readonly record struct RenewalPlanComparison(RenewalInputsAnswer Inputs
 /// <param name="Row">What the period's own row says.</param>
 /// <param name="Inputs">What became of the plan's inputs.</param>
 /// <param name="NotCounted">The rule and the fact's name, for <see cref="RenewalInputsAnswer.FactNotCounted"/>.</param>
-/// <param name="UnknownRows">The ids of the rows, for <see cref="RenewalInputsAnswer.NeighbourUnknown"/>; never what they hold.</param>
+/// <param name="UnknownRows">The ids of the rows, for <see cref="RenewalInputsAnswer.NeighbourUnknown"/> and <see cref="RenewalInputsAnswer.CancelledBefore"/>; never what they hold.</param>
 /// <param name="ActionCode">Task 405ag: why the plan is not written for the run's right now (<see cref="RunActionNow.Code"/>). For the write of a plan only.</param>
 internal readonly record struct RenewalInputsNow(
     IpRenewalPeriodRowState Row, RenewalInputsAnswer Inputs, RenewalFactNotCounted? NotCounted = null, IReadOnlyList<Guid>? UnknownRows = null, string? ActionCode = null);
@@ -173,6 +179,7 @@ internal class RenewalInputsReader
     private const string LastPaidFact = "asset.renewal.lastPaidPeriod";
     private const string OpenPeriodFact = "asset.renewal.openPeriodNumber";
     private const string LastNotPayableFact = "asset.renewal.lastNotPayablePeriod";
+    private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
 
     private readonly IGenericEntityService _entities;
     private readonly IServiceProvider _services;
@@ -424,7 +431,8 @@ internal class RenewalInputsReader
 
     /// <summary>
     /// What <see cref="PlanExecutionRequest.RenewalInputs"/> are worth now for one period of one rule, from one read, and what the period's own row says. A
-    /// read that faults is thrown. A row with an outcome this build does not know is answered as such, and nothing is compared.
+    /// read that faults is thrown. A row with an outcome this build does not know is answered as such, and nothing is compared. A period after a cancelled one
+    /// that nothing settles is answered as such whatever the recorded inputs say; the period's own cancelled row answers by itself.
     /// </summary>
     /// <param name="request">The plan's run, its recorded inputs and the background run to read the facts as.</param>
     /// <param name="ruleKey">The rule whose plan holds the period.</param>
@@ -441,6 +449,8 @@ internal class RenewalInputsReader
         var row = now is null ? IpRenewalPeriodRowState.NoRow : StateAt(now, period);
         if (row == IpRenewalPeriodRowState.UnknownOutcome)
             return new RenewalInputsNow(row, RenewalInputsAnswer.NotComputable);
+        if (now is not null && row != IpRenewalPeriodRowState.Cancelled && CancelledBefore(now, period) is { } cancelled)
+            return new RenewalInputsNow(row, RenewalInputsAnswer.CancelledBefore, UnknownRows: cancelled);
 
         if (WithoutReading(request.RenewalInputs, ruleKey, period) is { } known)
             return known with { Row = row };
@@ -521,6 +531,41 @@ internal class RenewalInputsReader
     /// <summary>The ids of the rows of the right's other periods whose outcome this build does not know, by period; null when there are none.</summary>
     private static List<Guid>? UnknownNeighbours(RenewalInputsRead read, int period) =>
         read.Rows.Where(r => r.Period != period && IpRenewalRowReader.OutcomeOf(r.Row) is null).OrderBy(r => r.Period).Select(r => r.Row.Id).ToList() is { Count: > 0 } ids ? ids : null;
+
+    /// <summary>The rule below for one read: its rows, what its facts say is settled, and its skip limit.</summary>
+    private static List<Guid>? CancelledBefore(RenewalInputsRead read, int period) => CancelledBefore(
+        period,
+        read.Rows.Select(r => (r.Row.Id, r.Period, r.Row.PeriodsCovered, IpRenewalRowReader.OutcomeOf(r.Row))),
+        // What the planner counts as done, and the last paid, which is among the recorded.
+        new[] { LastRecordedFact, LastPaidFact, ParentPaidFact, LastNotPayableFact }.Max(name => read.Facts.TryGet(name, out var value) ? value.Integer : null),
+        read.SkippedThroughPeriod);
+
+    /// <summary>
+    /// The ids, by period, of the cancelled periods that hold <paramref name="period"/> back; null when none does. A cancelled period has no agreed meaning
+    /// for the next one, so a later period is not written until the last period the cancelled row covers, or a later one, is settled. A cancelled row that the right's
+    /// reinstatements leave behind holds nothing back. THE one rule, for a write and for the daily check.
+    /// </summary>
+    /// <param name="period">The period that would be written, by its first term.</param>
+    /// <param name="rows">The right's TRUSTED rows.</param>
+    /// <param name="settledThrough">The last period that is recorded, paid at the parent or not payable; null when none is.</param>
+    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements; null when there is none.</param>
+    internal static List<Guid>? CancelledBefore(
+        int period, IEnumerable<(Guid Id, int Period, int? PeriodsCovered, RenewalPeriodOutcome? Outcome)> rows, long? settledThrough, int? skippedThroughPeriod) =>
+        rows.Select(r => (r.Id, r.Period, r.Outcome, Through: IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered)))
+            .Where(r => r.Outcome is { } outcome && IsCancelled(outcome) && r.Period < period && !(r.Through <= settledThrough)
+                        && !IpRenewalRowReader.IsPeriodSkipped(r.Period, r.Through, skippedThroughPeriod))
+            .OrderBy(r => r.Period).Select(r => r.Id).ToList() is { Count: > 0 } ids ? ids : null;
+
+#pragma warning disable CS8524 // Unnamed enum values only, which IpRenewalRowReader.OutcomeOf never gives. A new member does not build (CS8509) until it is named here (task 405ah).
+    /// <summary>The period's own outcome is Cancelled, which has no agreed meaning for a later period.</summary>
+    internal static bool IsCancelled(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.Cancelled => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel
+            or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned
+            or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid => false,
+    };
+#pragma warning restore CS8524
 
     /// <summary>
     /// The inputs of <paramref name="plan"/> from one read; null when a fingerprint cannot be computed or <paramref name="slotOf"/> gives a rule no slot. A

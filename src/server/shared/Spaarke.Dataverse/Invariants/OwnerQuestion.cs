@@ -78,6 +78,10 @@ public sealed class OwnerQuestion : IEquatable<OwnerQuestion>
     /// <summary>The regarding pair's record; null when the row holds no pair.</summary>
     public Guid? PairRecordId { get; }
 
+    /// <summary>Whether the row names a record, as a parent or by its pair. One that names none belongs to the team of the person it is
+    /// created for, to the customer's own team (a contact), or to the batch's fallback team.</summary>
+    public bool NamesARecord => !Parents.IsEmpty || PairRecordId is not null;
+
     /// <summary>The person the row is created for; null when a parent decides the owner, or when none was mapped.</summary>
     public Guid? ActingUserId { get; }
 

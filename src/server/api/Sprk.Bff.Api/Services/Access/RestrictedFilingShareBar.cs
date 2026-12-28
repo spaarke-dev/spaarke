@@ -303,7 +303,7 @@ internal sealed class RestrictedFilingShareBar
 
         // #4311: the message's record of its own narrowing too, where the table has the column (the walk reads only the value
         // columns the probe finds, so an environment without it reads none).
-        var walk = new ParentLineageWalk(_dataverse, _probe, [InheritedAccessPermission.Column, AccessInheritance.Column]);
+        var walk = ParentLineageWalk.ForAccessPermission(_dataverse, _probe);
         var row = (await walk.RowsAsync(CommunicationTable, [communicationId], ct).ConfigureAwait(false)).FirstOrDefault();
         if (row is null)
         {
@@ -357,7 +357,7 @@ internal sealed class RestrictedFilingShareBar
             .ConfigureAwait(false);
         if (answer.Status == ParentTopsStatus.NoParent)
             return Parentless();
-        // #3705: every top was read and one ranks as Restricted (Restricted, or a value that is no known level): a settled bar,
+        // #3705: every record that counts was read and one ranks as Restricted (or holds no known level): a settled bar,
         // for the removal and the grant alike. A read fault, a missing top or a depth/loop limit stays undecided below.
         if (answer.AnyTopRanksAsRestricted)
             return true;
