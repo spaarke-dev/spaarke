@@ -1,8 +1,9 @@
 // KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
 //   - Category: unit (module-boundary doubles only, ADR-038 §4)
 //   - Justification: spaarkeai-word-add-in-r1 task 172 — the separate copy of a sent attachment takes over its OWN source document's
-//     Access Permission in its create (with its record), and the most restrictive of that and what its communication and records
-//     give wins, also for a copy that is not filed like its communication. The REAL CoreAncestorResolver decides (RefreshWorld).
+//     Access Permission in its create (with its record), and the most restrictive of that and what its filing
+//     gives wins, also for a copy that is not filed like its communication. Where a test passes a RefreshWorld,
+//     the REAL CoreAncestorResolver decides.
 
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -21,6 +22,7 @@ public partial class OutboundAttachmentArchiveTests
     [InlineData(SendMode.SharedMailbox, Limited, Limited)]
     [InlineData(SendMode.SharedMailbox, Standard, null)]
     [InlineData(SendMode.SharedMailbox, null, null)]
+    [InlineData(SendMode.SharedMailbox, 999, Restricted)]
     [InlineData(SendMode.User, Restricted, Restricted)]
     public async Task TheCopyOfASentAttachment_TakesOverItsSourcesAccessPermission(SendMode mode, int? source, int? expected)
     {
@@ -71,15 +73,16 @@ public partial class OutboundAttachmentArchiveTests
     [InlineData(Limited, Restricted, Restricted, Limited)]
     [InlineData(Restricted, Limited, Restricted, Restricted)]
     [InlineData(Standard, Limited, Limited, null)]
-    public async Task TheMostRestrictiveWins_AndOnlyTheSourcesIsRecordedAsItsOwn(int source, int communication, int expected, int? own)
+    public async Task TheMostRestrictiveWins_AndOnlyTheSourcesIsRecordedAsItsOwn(int source, int matter, int expected, int? own)
     {
-        // Filed like its Resolved email; the email itself is narrowed.
+        // Filed like its Resolved email: the matter the email is filed to is narrowed.
         var exhibit = Doc("drive-bu-north", "item-exhibit", "exhibit.pdf");
         var refresh = new RefreshWorld();
+        refresh.Rows[("sprk_matter", FiledMatterId)] = Narrowed("sprk_matter", FiledMatterId, matter);
         var h = await BuildAsync([exhibit], (world, communicationId) =>
         {
             WithAccessPermission(world, exhibit, source);
-            refresh.Rows[("sprk_communication", communicationId)] = Narrowed("sprk_communication", communicationId, communication);
+            refresh.Rows[("sprk_communication", communicationId)] = FiledToTheMatter(communicationId);
         }, refresh: refresh);
 
         await h.Sut.SendAsync(Filed(Request(SendMode.SharedMailbox, exhibit)));
@@ -91,7 +94,7 @@ public partial class OutboundAttachmentArchiveTests
     [InlineData(Limited, Restricted, Restricted, Limited)]
     [InlineData(Restricted, Limited, Restricted, Restricted)]
     [InlineData(Standard, Restricted, Restricted, null)]
-    public async Task TheCopyOfASecureSource_NotFiledLikeTheEmail_StillTakesTheMostRestrictive(int source, int communication, int expected, int? own)
+    public async Task TheCopyOfASecureSource_NotFiledLikeTheEmail_StillTakesTheMostRestrictive(int source, int emailsMatter, int expected, int? own)
     {
         var secureMatter = Guid.NewGuid();
         var privileged = Doc("drive-secure-m1", "item-privileged", "privileged.docx");
@@ -102,7 +105,8 @@ public partial class OutboundAttachmentArchiveTests
             FiledTo(world, privileged, secureMatter);
             world.Rows[("sprk_document", privileged.Id)]["sprk_accesspermission"] = new OptionSetValue(source);
             refresh.Rows[("sprk_matter", secureMatter)] = Narrowed("sprk_matter", secureMatter, Standard);
-            refresh.Rows[("sprk_communication", communicationId)] = Narrowed("sprk_communication", communicationId, communication);
+            refresh.Rows[("sprk_matter", FiledMatterId)] = Narrowed("sprk_matter", FiledMatterId, emailsMatter);
+            refresh.Rows[("sprk_communication", communicationId)] = FiledToTheMatter(communicationId);
         }, refresh: refresh);
 
         await h.Sut.SendAsync(Filed(Request(SendMode.SharedMailbox, privileged)));
@@ -112,6 +116,28 @@ public partial class OutboundAttachmentArchiveTests
         ShouldHold(copy, expected, own);
     }
 
+    [Theory]
+    [InlineData(Limited, Limited)]
+    [InlineData(Standard, null)]
+    public async Task WhenWhatItsFilingGivesCannotBeDecided_TheCopyKeepsItsOwnLevelOnly_AndNeverRestrictedAsItsOwn(int source, int? own)
+    {
+        // The matter does not come back from the read. The reconciler's half: ChildAccessPermissionReconcileTests,
+        // Run_AnAttachmentCopyCreatedWithItsOwnLevelOnly_TakesWhatItsFilingGives.
+        var exhibit = Doc("drive-bu-north", "item-exhibit", "exhibit.pdf");
+        var refresh = new RefreshWorld();
+        refresh.Rows.Remove(("sprk_matter", FiledMatterId));
+        var h = await BuildAsync([exhibit], (world, communicationId) =>
+        {
+            WithAccessPermission(world, exhibit, source);
+            refresh.Rows[("sprk_communication", communicationId)] = FiledToTheMatter(communicationId);
+        }, refresh: refresh);
+
+        await h.Sut.SendAsync(Filed(Request(SendMode.SharedMailbox, exhibit)));
+
+        ShouldCarryItsOwn(CopyOf(h, "exhibit.pdf"), own);
+    }
+
+    /// <summary>The email is filed to nothing and is in no thread, so its own level is the one at the top of the copy's filing.</summary>
     [Fact]
     public async Task TheCopyOfAnUnfiledEmailsAttachment_StillTakesTheMostRestrictive()
     {
@@ -130,6 +156,9 @@ public partial class OutboundAttachmentArchiveTests
 
     private static Entity Narrowed(string table, Guid id, int level) =>
         new(table, id) { ["sprk_accesspermission"] = new OptionSetValue(level) };
+
+    private static Entity FiledToTheMatter(Guid communicationId) =>
+        new("sprk_communication", communicationId) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", FiledMatterId) };
 
     private static Entity CopyOf(Harness h, string fileName) =>
         h.ArchivedAttachments.Should().ContainSingle(a => a.Entity.GetAttributeValue<string>("sprk_filename") == fileName).Subject.Entity;

@@ -577,6 +577,34 @@ internal static class InheritedAccessPermission
     internal static int? MostRestrictive(IEnumerable<int?> values) =>
         Spaarke.Dataverse.Invariants.AccessPermissionLevels.MostRestrictive(values);
 
+    /// <summary>
+    /// Task 172 (word-add-in-r1): the level ONE document carries itself, for a new document made from its content: Standard, Limited or
+    /// Restricted. Read as the app. A document that cannot be read or does not exist, and an unknown level, are Restricted (fail
+    /// closed). Never throws, cancellation aside.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): moved out of <c>CommunicationService</c>, so every path that copies a document's
+    /// content asks the same question the same way.</remarks>
+    internal static async Task<int> OfSourceDocumentAsync(
+        IGenericEntityService dataverse, Guid documentId, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        if (documentId == Guid.Empty)
+            return Restricted;
+
+        try
+        {
+            var row = await dataverse.RetrieveAsync("sprk_document", documentId, [Column], ct).ConfigureAwait(false);
+            return row is null ? Restricted : MostRestrictive([row.GetAttributeValue<OptionSetValue>(Column)?.Value]) ?? Restricted;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "The Access Permission of source document {DocumentId} could not be read; what is made from it counts as Restricted "
+                + "(fail closed).", documentId);
+            return Restricted;
+        }
+    }
+
     /// <summary>What a row's parents give it.</summary>
     internal sealed record Answer(ParentTopsStatus Status, int? Value, IReadOnlyList<ParentTop> Tops, string? Reason)
     {

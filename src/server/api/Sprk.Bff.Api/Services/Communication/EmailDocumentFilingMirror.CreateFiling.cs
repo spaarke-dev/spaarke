@@ -178,8 +178,9 @@ public sealed partial class EmailDocumentFilingMirror
 
         /// <summary>
         /// Task 172: the copy of a sent attachment. A document created NOT filed like C (left as built, or C not confirmed) still
-        /// gets the decided Access Permission in its create: the most restrictive of its own and its parents' (C included), as a
-        /// filed one does. Where that cannot be decided it is created as built and the reconciliation job looks at it again.
+        /// gets the decided Access Permission in its create: the most restrictive of its own and what its filing gives it, as a
+        /// filed one does. Where that cannot be decided it is created as built, with its own level only, never with Restricted as
+        /// its own (that would stay for good); one Warning names it, and the reconciliation job sets what its filing gives.
         /// </summary>
         internal bool DecidesAccessWhenNotFiled { get; init; }
 
@@ -277,22 +278,33 @@ public sealed partial class EmailDocumentFilingMirror
 
             if (plan.Outcome == CreateFilingOutcome.Filed)
                 Apply(document, plan);
-            else if (DecidesAccessWhenNotFiled)
-                await ApplyAccessOnlyAsync(document, communicationId, ct).ConfigureAwait(false);
+
+            var accessLeftToReconciler = plan.Outcome != CreateFilingOutcome.Filed && DecidesAccessWhenNotFiled
+                && !await ApplyAccessOnlyAsync(document, communicationId, ct).ConfigureAwait(false);
 
             var documentId = await _appOnly.CreateAsync(document, ct).ConfigureAwait(false);
+            if (accessLeftToReconciler)
+            {
+                _logger.LogWarning(
+                    "Email-document create: document {DocumentId} of communication {CommunicationId} was created with its own Access "
+                    + "Permission only: what its filing gives it could not be decided. The reconciliation job sets it.",
+                    documentId, communicationId);
+            }
+
             return await AfterCreateAsync(documentId, communicationId, current, plan).ConfigureAwait(false);
         }
 
-        private async Task ApplyAccessOnlyAsync(Entity document, Guid communicationId, CancellationToken ct)
+        /// <returns>Whether it was decided; when not, nothing is written on <paramref name="document"/>.</returns>
+        private async Task<bool> ApplyAccessOnlyAsync(Entity document, Guid communicationId, CancellationToken ct)
         {
             var access = await DecideAccessOnlyAsync(document, communicationId, ct).ConfigureAwait(false);
             if (!access.IsDecided)
-                return;
+                return false;
             if (access.Permission is { } level)
                 document[InheritedAccessPermission.Column] = new OptionSetValue(level);
             if (access.Record is { } record)
                 document[AccessInheritance.Column] = record;
+            return true;
         }
 
         /// <summary>

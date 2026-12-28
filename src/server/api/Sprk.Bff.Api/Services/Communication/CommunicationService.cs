@@ -4617,7 +4617,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         // The embedded bytes must not widen access (uac-r2): the .eml takes its sources' most restrictive own value.
         var embeddedNarrowing = sentSources is { Count: > 0 }
-            ? await EmbeddedSourcesAccessPermissionAsync(sentSources, communicationId, ct)
+            ? await EmbeddedSourcesAccessPermissionAsync(sentSources, ct)
             : null;
 
         var emlResult = _channelDispatcher.ResolveArchiver(request.CommunicationType)
@@ -4775,37 +4775,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// closed). Returns <see langword="null"/> when every source is Standard (nothing is written: the .eml's value stands).
     /// </summary>
     private async Task<int?> EmbeddedSourcesAccessPermissionAsync(
-        IReadOnlyList<OutboundAttachmentSource> sources, Guid communicationId, CancellationToken ct)
+        IReadOnlyList<OutboundAttachmentSource> sources, CancellationToken ct)
     {
-        const int restricted = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
         var values = new List<int?>(sources.Count);
         foreach (var source in sources)
         {
-            if (!Guid.TryParse(source.DocumentId, out var sourceId) || sourceId == Guid.Empty)
-            {
-                values.Add(restricted);
-                continue;
-            }
-
-            try
-            {
-                var row = await _genericEntityService.RetrieveAsync(
-                    "sprk_document", sourceId, [Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column], ct);
-                values.Add(row is null
-                    ? restricted
-                    : row.GetAttributeValue<OptionSetValue>(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column)?.Value);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex,
-                    "A sent attachment's source document Access Permission could not be read; the stored file that carries it is " +
-                    "created Restricted (fail closed) | CommunicationId: {CommunicationId}", communicationId);
-                values.Add(restricted);
-            }
+            // An id that names no document is Restricted too.
+            values.Add(await Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.OfSourceDocumentAsync(
+                _genericEntityService, Guid.TryParse(source.DocumentId, out var sourceId) ? sourceId : Guid.Empty, _logger, ct));
         }
 
-        // An unknown level is never ranked by guess: it fails closed to Restricted.
-        var level = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(values) ?? restricted;
+        var level = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.MostRestrictive(values);
         return level == Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Standard ? null : level;
     }
 
@@ -5257,7 +5237,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                 // Task 172: the copy takes over its own source's Access Permission, as the .eml that embeds the same bytes does.
                 StageEmbeddedAttachmentNarrowing(
-                    attachmentDoc, await EmbeddedSourcesAccessPermissionAsync([sources[i]], communicationId, ct));
+                    attachmentDoc, await EmbeddedSourcesAccessPermissionAsync([sources[i]], ct));
 
                 var driveId = communicationDriveId;
                 var copyOwner = docOwner;
