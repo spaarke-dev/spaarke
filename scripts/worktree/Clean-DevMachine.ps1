@@ -488,25 +488,32 @@ function Get-ReflogTime([string]$worktree) {
 }
 
 # --- owners of temporary folders ---------------------------------------------------------------------------------------
+function ConvertTo-Word([string]$text) {
+    # Lower case, words joined by "-". A dot counts only between digits (r4.5). Names that are compared both go through
+    # here: cleaning them up in two ways makes a project go unrecognised.
+    return ($text.ToLowerInvariant() -replace '\.(?!\d)|(?<!\d)\.|[^a-z0-9.]+', '-' -replace '-+', '-').Trim('-')
+}
+
 function Get-NamedProject([string[]]$names) {
     # The project not marked finished that a branch, folder or session title is named after, or $null. A name fits when it
     # holds the project's name without "spaarke" and the release number (feat/ebilling-menu), one of its words with its
     # release (ip-r1/x, fix/messaging-r4-y), or its initials when there are three or more (uac: unified-access-control),
-    # or when it starts with "<words of the project>/" (ontology/x). A dot counts only between digits (r4.5).
+    # or when it starts with "<words of the project>/" (ontology/x).
     $kinds = 'fix', 'feat', 'feature', 'docs', 'chore', 'test', 'tests', 'ci', 'build', 'refactor', 'perf', 'style', 'spike', 'task', 'claude', 'release', 'deploy', 'revert', 'work'
     foreach ($name in $names) {
         if (-not $name) { continue }
-        $text = '-' + (($name.ToLowerInvariant() -replace '\.(?!\d)|(?<!\d)\.|[^a-z0-9.]+', '-' -replace '-+', '-').Trim('-')) + '-'
-        $prefix = if ($name -match '^([^/]+)/') { @($Matches[1].ToLowerInvariant() -split '[^a-z0-9.]+' | Where-Object { $_ }) }
-        if ($prefix.Count -eq 1 -and $prefix[0] -in $kinds) { $prefix = $null }
+        $text = "-$(ConvertTo-Word $name)-"
+        $prefix = @(if ($name -match '^([^/]+)/') { (ConvertTo-Word $Matches[1]) -split '-' | Where-Object { $_ } })
+        if ($prefix.Count -eq 1 -and $prefix[0] -in $kinds) { $prefix = @() }
         foreach ($project in $register.Open) {
-            $core = ($project.ToLowerInvariant() -replace '^spaarke(?:ai)?-' -replace '-r\d+(?:\.\d+)?$' -replace '[^a-z0-9.]+', '-').Trim('-')
+            $full = ConvertTo-Word $project
+            $core = $full -replace '^spaarke(?:ai)?-' -replace '-r\d+(?:\.\d+)?$'
             if (-not $core) { continue }
             if ($text.Contains("-$core-")) { return $project }
             $words = @($core -split '-')
-            if ($prefix -and -not ($prefix | Where-Object { $_ -notin $words -and $_ -notmatch '^r\d' })) { return $project }
-            if ($project -match '-(r\d+(?:\.\d+)?)$') {
-                $release = $Matches[1].ToLowerInvariant()
+            if ($prefix.Count -and -not ($prefix | Where-Object { $_ -notin ($full -split '-') -and $_ -notmatch '^(?:r\d|spaarke)' })) { return $project }
+            if ($full -match '-(r\d+(?:\.\d+)?)$') {
+                $release = $Matches[1]
                 if ($words | Where-Object { $text.Contains("-$_-$release-") }) { return $project }
             }
             if ($words.Count -ge 3 -and $text.Contains("-$(-join ($words | ForEach-Object { $_[0] }))-")) { return $project }

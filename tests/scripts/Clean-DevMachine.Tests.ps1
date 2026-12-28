@@ -486,9 +486,11 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
             Add-Temp 'wt-ebilling-2' 'fix/something'
             Add-Owner $f $script:T['wt-ebilling-2'] @{} 50
             Publish-File $f 'projects/quiet-entry-log-r2/README.md' 'dormant: not in INDEX.md, not archived'
+            Publish-File $f 'projects/net.js-host-r1/README.md' 'a project name with a dot'
+            Publish-File $f 'projects/made-up-test-tool-r1/README.md' 'holds the word test, which is no project prefix'
             Publish-File $f 'projects/paused-report-r1/.archived' (Get-Marker 'C:/none/y' 'work/paused-report-r1' -Status 'Paused')
             Publish-File $f 'projects/old-wizard-r1/.archived' (Get-Marker 'C:/none/x' 'work/old-wizard-r1')
-            foreach ($case in @('midname', 'feat/ip-r1-x'), @('ip-r1-leaf', 'fix/leaf'), @('initials', 'fix/qel-2152-check'), @('oneword', 'module/task-5'), @('ebilling.old', 'fix/y'), @('halted', 'fix/paused-report-x'), @('wt-quiet-entry-log', 'fix/z')) {
+            foreach ($case in @('midname', 'feat/ip-r1-x'), @('ip-r1-leaf', 'fix/leaf'), @('initials', 'fix/qel-2152-check'), @('oneword', 'module/task-5'), @('dotted', 'feat/net.js-host'), @('fullprefix', 'spaarke-ip/x'), @('ebilling.old', 'fix/y'), @('halted', 'fix/paused-report-x'), @('wt-quiet-entry-log', 'fix/z')) {
                 Add-Temp $case[0] $case[1]
                 Add-Owner $f $script:T[$case[0]] @{} 50
             }
@@ -504,6 +506,8 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
             # must remove: named after a project that is marked finished
             Add-Temp 'finishedname' 'fix/old-wizard-r1-x'
             Add-Owner $f $script:T.finishedname @{} 50
+            Add-Temp 'plainkind' 'test/plain'
+            Add-Owner $f $script:T.plainkind @{} 50
             Add-Temp 'nobody'
             Add-Temp 'visited'
             Add-Owner $f $f.Main @{ shellFolders = @($script:T.visited) } 50
@@ -555,7 +559,7 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
     }
     AfterAll { Remove-Fixture $script:F }
 
-    It 'removes a worktree that only archived sessions owned: <name>' -ForEach @(@{ name = 'gone' }, @{ name = 'wrote' }, @{ name = 'added' }, @{ name = 'finishedname' }) {
+    It 'removes a worktree that only archived sessions owned: <name>' -ForEach @(@{ name = 'gone' }, @{ name = 'wrote' }, @{ name = 'added' }, @{ name = 'finishedname' }, @{ name = 'plainkind' }) {
         $script:R.Code | Should -Be 0 -Because $script:R.Out
         Test-Path -LiteralPath $script:T[$name] | Should -BeFalse -Because $script:R.Out
     }
@@ -569,6 +573,8 @@ Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
         @{ name = 'ip-r1-leaf'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
         @{ name = 'initials'; why = 'belongs to an open project: named after quiet-entry-log-r2' }
         @{ name = 'oneword'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'dotted'; why = 'belongs to an open project: named after net.js-host-r1' }
+        @{ name = 'fullprefix'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
         @{ name = 'ebilling.old'; why = 'belongs to an open project: named after ebilling-r1' }
         @{ name = 'halted'; why = 'belongs to an open project: named after paused-report-r1' }
         @{ name = 'wt-quiet-entry-log'; why = 'belongs to an open project: named after quiet-entry-log-r2' }
