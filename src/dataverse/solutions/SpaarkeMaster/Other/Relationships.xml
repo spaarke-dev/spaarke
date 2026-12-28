@@ -397,6 +397,8 @@
   <EntityRelationship Name="lk_sprk_spendsnapshot_modifiedby" />
   <EntityRelationship Name="lk_sprk_storedfile_createdby" />
   <EntityRelationship Name="lk_sprk_storedfile_modifiedby" />
+  <EntityRelationship Name="lk_sprk_systemalert_createdby" />
+  <EntityRelationship Name="lk_sprk_systemalert_modifiedby" />
   <EntityRelationship Name="lk_sprk_timekeeper_createdby" />
   <EntityRelationship Name="lk_sprk_timekeeper_modifiedby" />
   <EntityRelationship Name="lk_sprk_todo_createdby" />
@@ -463,6 +465,7 @@
   <EntityRelationship Name="organization_sprk_registrationrequest" />
   <EntityRelationship Name="organization_sprk_reportingentity" />
   <EntityRelationship Name="organization_sprk_reportingview" />
+  <EntityRelationship Name="organization_sprk_systemalert" />
   <EntityRelationship Name="organization_sprk_triagecategory" />
   <EntityRelationship Name="organization_sprk_userentityassociation" />
   <EntityRelationship Name="organization_sprk_usertype_ref" />
@@ -1231,6 +1234,7 @@
   <EntityRelationship Name="sprk_systemuser_sprk_spendsignal_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_spendsnapshot_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_storedfile_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_systemalert_handledby" />
   <EntityRelationship Name="sprk_systemuser_sprk_todo_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_workassignment_createdbyperson" />
   <EntityRelationship Name="sprk_SystemUser_SystemUser_Contact" />

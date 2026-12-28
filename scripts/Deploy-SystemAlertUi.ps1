@@ -653,7 +653,17 @@ try {
     }
     else { Write-Ok 'nothing to publish' }
 
-    Invoke-Checks $tableInfo $app $siteMapId $solution.solutionid
+    # Published views, form and site map can read back as before for some minutes (seen on dev), so the read-back is repeated
+    # before it counts as a failure. Problems of the writing itself stay.
+    $writeProblems = @($script:Problems)
+    for ($try = 1; ; $try++) {
+        $script:Problems.Clear()
+        foreach ($p in $writeProblems) { $script:Problems.Add($p) }
+        Invoke-Checks $tableInfo $app $siteMapId $solution.solutionid
+        if ($publish.Count -eq 0 -or $script:Problems.Count -eq $writeProblems.Count -or $try -ge 6) { break }
+        Write-Host "`nThe read-back differs; publishing can still be running. Reading again in 60 seconds ($try of 5)." -ForegroundColor DarkYellow
+        Start-Sleep -Seconds 60
+    }
     Exit-WithResult "APPLIED ($($script:Changed.Count) change(s)); read-back clean."
 }
 catch [RefusedException] {

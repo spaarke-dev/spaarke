@@ -13,6 +13,7 @@ BeforeAll {
     $global:SarTest_NewId = '615fe5ba-9ce5-48d9-a460-1c28f54c11d0'
     $global:SarTest_AppId = '00000000-0000-4000-8000-0000000000a1'
     $global:SarTest_AppCopy = '00000000-0000-4000-8000-0000000000a2'
+    $global:SarTest_NewCopy = '00000000-0000-4000-8000-0000000000b2'
     $global:SarTest_Five = 'prvAppendsprk_systemalert', 'prvAppendToUser', 'prvReadsprk_systemalert', 'prvReadUser', 'prvWritesprk_systemalert'
     $global:SarTest_Four = 'prvAppendsprk_systemalert', 'prvCreatesprk_systemalert', 'prvReadsprk_systemalert', 'prvWritesprk_systemalert'
 
@@ -29,7 +30,7 @@ BeforeAll {
     }
     # Both roles as they should be after a run.
     function Set-Done {
-        $global:SarTest_Roles[$global:SarTest_NewId] = @{ Name = 'Spaarke System Alert Administrator'; Held = @($global:SarTest_Five | ForEach-Object { SarTest_Right $_ }) }
+        foreach ($id in $global:SarTest_NewId, $global:SarTest_NewCopy) { $global:SarTest_Roles[$id] = @{ Name = 'Spaarke System Alert Administrator'; Held = @($global:SarTest_Five | ForEach-Object { SarTest_Right $_ }) } }
         $global:SarTest_InSolution = $true
         foreach ($id in $global:SarTest_AppId, $global:SarTest_AppCopy) { $global:SarTest_Roles[$id].Held += @($global:SarTest_Four | ForEach-Object { SarTest_Right $_ }) }
     }
@@ -47,6 +48,7 @@ Describe 'Set-SystemAlertRole.ps1 (mocked Dataverse)' {
         $global:SarTest_InSolution = $false
         $global:SarTest_AddWorks = $true
         $global:SarTest_AddLoses = $null
+        $global:SarTest_ChildUnits = 1
         $global:SarTest_Writes = [System.Collections.Generic.List[string]]::new()
         # The application's role and its business-unit copy, with rights that must stay.
         $global:SarTest_Roles = @{}
@@ -61,7 +63,7 @@ Describe 'Set-SystemAlertRole.ps1 (mocked Dataverse)' {
                 $json = [Text.Encoding]::UTF8.GetString($Body) | ConvertFrom-Json
                 if ($u -match '/roles$') {
                     $global:SarTest_Writes.Add("create $($json.roleid)")
-                    $global:SarTest_Roles[$json.roleid] = @{ Name = $json.name; Held = @(SarTest_Right 'prvReadSdkMessage') }
+                    foreach ($id in $json.roleid, $global:SarTest_NewCopy) { $global:SarTest_Roles[$id] = @{ Name = $json.name; Held = @(SarTest_Right 'prvReadSdkMessage') } }
                     $global:SarTest_InSolution = $Headers['MSCRM.SolutionUniqueName'] -eq 'SpaarkeMaster'
                     return $null
                 }
@@ -69,7 +71,7 @@ Describe 'Set-SystemAlertRole.ps1 (mocked Dataverse)' {
                     $id = $Matches[1]
                     $global:SarTest_Writes.Add("add $id $(@($json.Privileges.PrivilegeName | Sort-Object) -join ',')")
                     if ($global:SarTest_AddWorks) {
-                        foreach ($target in @($id) + @(if ($id -eq $global:SarTest_AppId) { $global:SarTest_AppCopy })) {
+                        foreach ($target in @($id) + @(if ($id -eq $global:SarTest_AppId) { $global:SarTest_AppCopy } else { $global:SarTest_NewCopy })) {
                             $global:SarTest_Roles[$target].Held = @($global:SarTest_Roles[$target].Held | Where-Object PrivilegeName -NE $global:SarTest_AddLoses) +
                             @($json.Privileges | ForEach-Object { SarTest_Right $_.PrivilegeName $_.Depth })
                         }
@@ -80,6 +82,7 @@ Describe 'Set-SystemAlertRole.ps1 (mocked Dataverse)' {
                 throw "Test: unexpected write ($u)."
             }
             if ($Method -ne 'Get') { throw "Test: unexpected write ($Method $u)." }
+            if ($u -match '/businessunits\?.* ne null') { return @{ value = @(1..$global:SarTest_ChildUnits | ForEach-Object { [pscustomobject]@{ businessunitid = [guid]::NewGuid().ToString() } }) } }
             if ($u -match '/businessunits\?') { return @{ value = @([pscustomobject]@{ businessunitid = $global:SarTest_Unit }) } }
             if ($u -match '/solutions\?') { return @{ value = @([pscustomobject]@{ solutionid = $global:SarTest_Unit; ismanaged = $false }) } }
             if ($u -match '/solutioncomponents\?') {
@@ -92,11 +95,11 @@ Describe 'Set-SystemAlertRole.ps1 (mocked Dataverse)' {
             }
             if ($u -match 'RetrieveRolePrivilegesRole.*@p=([0-9a-f-]+)$') { return @{ RolePrivileges = @($global:SarTest_Roles[$Matches[1]].Held) } }
             if ($u -match '/roles\?.*_parentrootroleid_value eq ([0-9a-f-]+)') {
-                return @{ value = @(if ($Matches[1] -eq $global:SarTest_AppId) { [pscustomobject]@{ roleid = $global:SarTest_AppCopy } }) }
+                return @{ value = @([pscustomobject]@{ roleid = $(if ($Matches[1] -eq $global:SarTest_AppId) { $global:SarTest_AppCopy } else { $global:SarTest_NewCopy }) }) }
             }
             if ($u -match "/roles\?.*name eq '([^']+)'") {
                 $name = $Matches[1]
-                return @{ value = @($global:SarTest_Roles.GetEnumerator() | Where-Object { $_.Key -ne $global:SarTest_AppCopy -and ($_.Value.Name -eq $name -or ($u -match 'roleid eq' -and $_.Key -eq $global:SarTest_NewId)) } |
+                return @{ value = @($global:SarTest_Roles.GetEnumerator() | Where-Object { $_.Key -notin $global:SarTest_AppCopy, $global:SarTest_NewCopy -and ($_.Value.Name -eq $name -or ($u -match 'roleid eq' -and $_.Key -eq $global:SarTest_NewId)) } |
                         ForEach-Object { [pscustomobject]@{ roleid = $_.Key; name = $_.Value.Name } })
                 }
             }
@@ -175,6 +178,7 @@ Describe 'Set-SystemAlertRole.ps1 (mocked Dataverse)' {
         @{ Case = 'extra right'; Arrange = { $global:SarTest_Roles[$global:SarTest_NewId].Held += SarTest_Right 'prvDeletesprk_systemalert' }; Text = 'prvDeletesprk_systemalert at Global, outside its set' }
         @{ Case = 'missing right'; Arrange = { $global:SarTest_Roles[$global:SarTest_NewId].Held = @($global:SarTest_Roles[$global:SarTest_NewId].Held | Select-Object -Skip 1) }; Text = 'does not hold prvAppendsprk_systemalert' }
         @{ Case = 'business-unit copy behind'; Arrange = { $global:SarTest_Roles[$global:SarTest_AppCopy].Held = @() }; Text = 'business-unit copy' }
+        @{ Case = 'a business unit without its copy'; Arrange = { $global:SarTest_ChildUnits = 2 }; Text = '1 business-unit copies, 2 business units below the root' }
         @{ Case = 'not in the solution'; Arrange = { $global:SarTest_InSolution = $false }; Text = 'is not in SpaarkeMaster' }
     ) {
         Set-Done

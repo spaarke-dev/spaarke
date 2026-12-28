@@ -205,6 +205,12 @@
         <SubArea Id="subarea_b3b059ad" Icon="/_imgs/imagestrips/transparent_spacer.gif" Entity="environmentvariablevalue" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA" />
         <SubArea Id="subarea_338d0fc2" Icon="/_imgs/imagestrips/transparent_spacer.gif" Entity="sprk_registrationrequest" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA" />
         <SubArea Id="subarea_4c0fbf7b" Icon="/_imgs/imagestrips/transparent_spacer.gif" Entity="sprk_dataverseenvironment" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA" />
+        <SubArea Id="subarea_sprk_systemalert" Icon="/_imgs/imagestrips/transparent_spacer.gif" Entity="sprk_systemalert" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="System alerts" />
+          </Titles>
+          <Privilege Entity="sprk_systemalert" Privilege="Read" />
+        </SubArea>
       </Group>
       <Group Id="group_events" ResourceId="SitemapDesigner.NewGroup" DescriptionResourceId="SitemapDesigner.NewGroup" IntroducedVersion="7.0.0.0" IsProfile="false" ToolTipResourseId="SitemapDesigner.Unknown">
         <Titles>

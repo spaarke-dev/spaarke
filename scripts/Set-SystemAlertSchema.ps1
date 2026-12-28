@@ -117,15 +117,18 @@ function New-IntDef([string]$Schema, [string]$Display, [string]$Description) {
 }
 
 # ── Apply helpers ────────────────────────────────────────────────────────────────────────────────────────────────
-function Set-TableAudit {
+# Audit and change tracking of the table. The app designer switches change tracking on for a table it adds to an app, so the
+# specification says on: every environment then reads the same.
+function Set-TableFlags {
     $path = "EntityDefinitions(LogicalName='$Table')"
     $e = Get-DvOrNull $path -Retries 4
     if (-not $e) { throw "$Table was not found." }
-    if ($e.IsAuditEnabled.Value -eq $true) { $State.Skipped.Add("$Table audit"); Write-Host "  skipped  audit on $Table (already enabled)" -ForegroundColor Yellow; return }
-    if ($DryRun) { $State.Changed.Add("$Table audit"); Write-Host "  WOULD ENABLE audit on $Table" -ForegroundColor Cyan; return }
+    if ($e.IsAuditEnabled.Value -eq $true -and $e.ChangeTrackingEnabled -eq $true) { $State.Skipped.Add("$Table audit and change tracking"); Write-Host "  skipped  audit and change tracking on $Table (already enabled)" -ForegroundColor Yellow; return }
+    if ($DryRun) { $State.Changed.Add("$Table audit and change tracking"); Write-Host "  WOULD ENABLE audit and change tracking on $Table" -ForegroundColor Cyan; return }
     $e.IsAuditEnabled.Value = $true
+    $e.ChangeTrackingEnabled = $true
     Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $e -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
-    $State.Changed.Add("$Table audit"); Write-Host "  CHANGED  audit enabled on $Table" -ForegroundColor Green
+    $State.Changed.Add("$Table audit and change tracking"); Write-Host "  CHANGED  audit and change tracking enabled on $Table" -ForegroundColor Green
 }
 
 # Brings the audit flag of an existing column to the specification: read, PUT, read back. Writes nothing when it is equal.
@@ -221,7 +224,7 @@ function Get-ColumnDifference($c, $a, [switch]$SkipPrimaryLength) {
 }
 
 function Get-TableMetadata {
-    Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled" -Retries 2
+    Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled,ChangeTrackingEnabled" -Retries 2
 }
 
 function Get-TableDifference($ent) {
@@ -245,6 +248,7 @@ function Read-Checks($ent) {
     foreach ($d in $differences) { Report 'FAIL' $d }
     if ($differences.Count -eq 0) { Report 'OK' "table $Table ($Ownership, primary name $PrimaryColumn)" }
     if ($ent.IsAuditEnabled.Value -ne $true) { Report 'FAIL' "$Table audit is off, expected on" } else { Report 'OK' "$Table audit on" }
+    if ($ent.ChangeTrackingEnabled -ne $true) { Report 'FAIL' "$Table change tracking is off, expected on" } else { Report 'OK' "$Table change tracking on" }
 
     Write-Host '  -- columns, choices and audit flags' -ForegroundColor White
     $found = @()
@@ -337,7 +341,7 @@ try {
         Write-Host ''
         Write-Host '2. Table and columns' -ForegroundColor Cyan
         $State.Created.Add("table $Table")
-        Write-Host "  WOULD CREATE table $Table (organization-owned), audit on" -ForegroundColor Cyan
+        Write-Host "  WOULD CREATE table $Table (organization-owned), audit and change tracking on" -ForegroundColor Cyan
         foreach ($c in $Columns) {
             $State.Created.Add($c.N)
             Write-Host "  WOULD CREATE $(Format-Column $c)$(if ($c.N -eq $PrimaryColumn) { ', primary name' })" -ForegroundColor Cyan
@@ -352,7 +356,7 @@ try {
             -PrimaryLength 200 -Ownership $Ownership -PrimarySchema 'sprk_Name'
         Set-PrimaryNameLength -Table $Table -Column $PrimaryColumn -Wanted 200
         Set-PrimaryNameRequired -Table $Table -Column $PrimaryColumn
-        Set-TableAudit
+        Set-TableFlags
 
         Write-Host ''
         Write-Host '3. Columns' -ForegroundColor Cyan

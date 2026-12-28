@@ -231,6 +231,7 @@
       <RootComponent type="1" schemaName="sprk_spendsignal" behavior="0" />
       <RootComponent type="1" schemaName="sprk_spendsnapshot" behavior="0" />
       <RootComponent type="1" schemaName="sprk_storedfile" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_systemalert" behavior="0" />
       <RootComponent type="1" schemaName="sprk_timekeeper" behavior="0" />
       <RootComponent type="1" schemaName="sprk_todo" behavior="0" />
       <RootComponent type="1" schemaName="sprk_triagecategory" behavior="0" />

@@ -2,7 +2,7 @@
 
 > **Project**: admin-monitoring-list-r1 (task 001; spec FR-01, NFR-05)
 > **Created**: 2026-12-26
-> **Status**: Draft (schema script and the BFF service that writes the rows exist; the table is created per environment). Use and settings: [System Alerts List](../guides/MONITORING-AND-ALERTING-GUIDE.md#system-alerts-list)
+> **Status**: On dev since 2026-12-27, and in the SpaarkeMaster source; other environments get it with the package. Use and settings: [System Alerts List](../guides/MONITORING-AND-ALERTING-GUIDE.md#system-alerts-list)
 > **Schema script**: [`scripts/Set-SystemAlertSchema.ps1`](../../scripts/Set-SystemAlertSchema.ps1) (dry run by default; `-Apply`; `-Verify`)
 
 ## Purpose
@@ -17,6 +17,7 @@ One shared list, "System alerts", for administrators: **one row per problem** in
 | Ownership | Organization-owned |
 | Primary name | `sprk_name` (Title, text 200) |
 | Auditing | On for the table; per column as listed below |
+| Change tracking | On |
 | Row id | Calculated by the BFF from `sprk_key`, so the same problem always has the same row. No alternate key |
 | State | `sprk_alertstatus` holds the status; the row stays Active (`statecode` / `statuscode` are not used) |
 | Solution | SpaarkeMaster |

@@ -173,8 +173,14 @@ function Read-State {
 }
 
 # The problems of the root role and of every business-unit copy.
+$script:CopyCounts = [ordered]@{}
+function Write-CopyCounts { foreach ($name in $script:CopyCounts.Keys) { Write-Host "  '$name': $($script:CopyCounts[$name])" -ForegroundColor DarkGray } }
 function Get-RoleProblems([string]$RoleId, [string]$Name, [object[]]$Wanted, [object[]]$Allowed) {
     $copies = @((Invoke-DvGet "roles?`$select=roleid&`$filter=_parentrootroleid_value eq $RoleId and roleid ne $RoleId").value)
+    # One copy per business unit below the root: a copy that does not exist yet would otherwise pass unseen.
+    $units = @((Invoke-DvGet 'businessunits?$select=businessunitid&$filter=_parentbusinessunitid_value ne null').value)
+    $script:CopyCounts[$Name] = "$($copies.Count) business-unit copies, $($units.Count) business units below the root"
+    if ($copies.Count -ne $units.Count) { "'$Name' has $($script:CopyCounts[$Name])" }
     Get-RightProblems (Get-HeldRights $RoleId) $Wanted $Allowed "'$Name'"
     foreach ($copy in $copies) { Get-RightProblems (Get-HeldRights $copy.roleid) $Wanted $Allowed "'$Name' (business-unit copy $($copy.roleid))" }
 }
@@ -216,6 +222,7 @@ try {
         }
         if ($script:AppRoleId) { $gaps += @(Get-RoleProblems $script:AppRoleId $AppRole.Name $AppRights $null) }
         $gaps = @($gaps | Select-Object -Unique)
+        Write-CopyCounts
         foreach ($g in $gaps) { Write-Host "  GAP  $g" -ForegroundColor Red }
         if ($gaps.Count -gt 0) { Write-Host "`nVERIFY FAIL ($($gaps.Count) gap(s))" -ForegroundColor Red; exit 1 }
         Write-Host "`nVERIFY PASS: '$($NewRole.Name)' holds exactly its $($NewRole.Rights.Count) rights, and '$($AppRole.Name)' holds its $($AppRights.Count) rights on $Table." -ForegroundColor Green
@@ -265,6 +272,7 @@ try {
         }
         if ($problems.Count -gt 0) { Stop-Step "step 2, the application's role" $problems; exit 1 }
     }
+    Write-CopyCounts
     Write-Host "`nDONE. Both roles were read back; run -Verify to confirm." -ForegroundColor Green
     exit 0
 }

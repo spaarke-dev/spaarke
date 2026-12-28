@@ -1327,7 +1327,7 @@ or the Graph PowerShell `New-MgStorageFileStorageContainer` cmdlet (round 41 ite
 ### `Set-SystemAlertSchema.ps1`, `Set-SystemAlertRole.ps1` and `Deploy-SystemAlertUi.ps1`
 
 **Purpose:** The "System alerts" list for administrators (admin-monitoring-list-r1 tasks 001, 003 and 004). The first creates the table `sprk_systemalert`. The second creates the role "Spaarke System Alert Administrator" from its role file and adds the four rights on the table to the application's own role; it gives no role to anyone. The third creates the two views, the main form, the app component and the entry in the ADMIN area. The table comes first.
-**Last Used:** 2026-12-27: dry run and `-Verify` only, read-only against dev. Not yet applied to an environment.
+**Last Used:** 2026-12-27: applied on dev by the release coordinator; `-Verify` passes for all three.
 
 ```powershell
 .\Set-SystemAlertSchema.ps1            # dry run

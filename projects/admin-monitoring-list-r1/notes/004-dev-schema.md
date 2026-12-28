@@ -26,7 +26,7 @@ After each step: the script's read-back, then `-Verify`, and a second `-Apply` t
 - Dry run as agreed (exit 0), `-Apply` exit 0, `-Verify` PASS, a second `-Apply` wrote nothing. This session repeated `-Verify`: PASS.
 - The new role holds its five rights and the nine that Dataverse adds by itself. The application's role went from 65 to 69 rights: the four of this task.
 - Nobody was given the role. No setting changed, and no other environment was touched.
-- uac-r2 counts the business-unit copies of the role.
+- Business-unit copies: 7 for each of the two roles, one per business unit below the root (read-only, this session). uac-r2 counts them as well.
 
 ## Choices in the role script
 
