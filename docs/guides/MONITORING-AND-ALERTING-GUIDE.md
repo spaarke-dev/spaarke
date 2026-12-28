@@ -1,10 +1,19 @@
 # Monitoring and Alerting Setup Guide
 
-> **Last Updated**: 2026-10-04 (analysis-export metrics and alert removed with the deleted export route, task 162)
+> **Last Updated**: 2026-12-28 (names now those of a customer environment). 2026-10-04 (analysis-export metrics and alert removed with the deleted export route, task 162)
 >
 > **Scope**: Spaarke production environment monitoring via Azure Application Insights, Log Analytics, and Azure Monitor alerts.
 >
-> **Prerequisite**: Platform deployed via `Deploy-Platform.ps1` (task 020), which provisions the monitoring stack.
+> **Prerequisite**: A customer environment deployed by the provisioning control plane.
+
+> ⚠️ **What exists today (checked 2026-12-28).** The shared production stack this guide was written for was deleted on
+> 2026-08-31. A customer environment gets its own Application Insights and Log Analytics (`customer.bicep`, module
+> `monitoring.bicep`). It does **not** get the alert rules, action group or dashboard: `customer.bicep` does not deploy
+> `alerts.bicep` or `dashboard.bicep`. Until someone deploys them for a customer, the [Alert Rules](#alert-rules) and
+> [Dashboard Setup](#dashboard-setup) sections describe a design, and **nobody is notified when a metric goes wrong**.
+>
+> In the commands below, replace `{customerId}` and run them against the customer's own subscription
+> (`--subscription <customer subscription id>`).
 
 ---
 
@@ -24,15 +33,15 @@
 
 ## Architecture Overview
 
-The Spaarke monitoring stack consists of three Azure resources deployed by `infrastructure/bicep/modules/monitoring.bicep`:
+The Spaarke monitoring stack was designed as the resources below. Customer environments have Application Insights and Log Analytics, deployed by `infrastructure/bicep/modules/monitoring.bicep`:
 
 ```
 ┌──────────────────────────────────────────────────┐
 │              Azure Monitor                        │
 │  ┌─────────────────────┐  ┌────────────────────┐ │
 │  │  Application Insights│  │  Log Analytics     │ │
-│  │  (spaarke-appins-    │  │  (spaarke-laws-    │ │
-│  │   prod)              │──│   prod)            │ │
+│  │  (sprk-{customerId}- │  │  (sprk-{customerId}│ │
+│  │   prod-insights)     │──│   -prod-logs)      │ │
 │  │                      │  │  Retention: 90 days│ │
 │  │  - Request telemetry │  │  - Raw log storage │ │
 │  │  - Custom metrics    │  │  - KQL queries     │ │
@@ -50,16 +59,16 @@ The Spaarke monitoring stack consists of three Azure resources deployed by `infr
          │
 ┌────────┴──────────┐
 │  BFF API           │
-│  (spaarke-bff-prod)│
+│  (sprk-{id}-prod-api)
 │                    │
 │  Connection string │
-│  from Key Vault:   │
-│  ApplicationInsights│
-│  --ConnectionString │
+│  from app setting  │
+│  APPLICATIONINSIGHTS│
+│  _CONNECTION_STRING │
 └────────────────────┘
 ```
 
-**Data flow**: BFF API sends telemetry to Application Insights via the connection string stored in Key Vault. Application Insights ingests data into the connected Log Analytics workspace. Alert rules evaluate metrics from Application Insights. The Azure Dashboard visualizes key metrics.
+**Data flow**: BFF API sends telemetry to Application Insights via the connection string in its app settings. Application Insights ingests data into the connected Log Analytics workspace. Alert rules evaluate metrics from Application Insights. The Azure Dashboard visualizes key metrics.
 
 ---
 
@@ -69,32 +78,18 @@ The Spaarke monitoring stack consists of three Azure resources deployed by `infr
 
 | Property | Value |
 |----------|-------|
-| Resource Name | `spaarke-appins-prod` |
-| Resource Group | `spe-infrastructure-westus2` |
+| Resource Name | `sprk-{customerId}-prod-insights` |
+| Resource Group | `rg-spaarke-{customerId}-prod` |
 | Type | `web` |
 | Ingestion Mode | `LogAnalytics` |
-| Workspace | `spaarke-laws-prod` |
+| Workspace | `sprk-{customerId}-prod-logs` |
 | SKU | `PerGB2018` (pay-per-GB) |
 | Retention | 90 days |
 
 ### Connection String
 
-The BFF API connects to Application Insights via a connection string stored in Key Vault:
-
-```
-Key Vault: sprk-platform-prod-kv
-Secret Name: ApplicationInsights--ConnectionString
-```
-
-The BFF API loads this automatically via `appsettings.Production.json`:
-
-```json
-{
-  "ApplicationInsights": {
-    "ConnectionString": "@Microsoft.KeyVault(SecretUri=https://sprk-platform-prod-kv.vault.azure.net/secrets/ApplicationInsights--ConnectionString)"
-  }
-}
-```
+`customer.bicep` sets the App Service setting `APPLICATIONINSIGHTS_CONNECTION_STRING` and also stores the value in
+the customer's Key Vault (`sprk-{customerId}-prod-kv`) as `AppInsights-ConnectionString`.
 
 ### Verifying Telemetry Ingestion
 
@@ -103,8 +98,8 @@ After deployment, confirm telemetry is flowing:
 ```bash
 # Check App Insights for recent requests (last 5 minutes)
 az monitor app-insights query \
-  --app spaarke-appins-prod \
-  --resource-group spe-infrastructure-westus2 \
+  --app sprk-{customerId}-prod-insights \
+  --resource-group rg-spaarke-{customerId}-prod \
   --analytics-query "requests | where timestamp > ago(5m) | count"
 ```
 
@@ -237,31 +232,31 @@ All alerts are deployed via `infrastructure/bicep/modules/alerts.bicep`. The act
 
 ### Configuring the Action Group
 
-The default action group sends email notifications. To customize:
+No action group exists for customer environments yet. Once one is deployed with `alerts.bicep`, customize it with:
 
 ```bash
 # Update action group email
 az monitor action-group update \
-  --name "spaarke-prod-action-group" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<action group>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --add-action email "Ops Team" ops@spaarke.com
 
 # Add SMS notification
 az monitor action-group update \
-  --name "spaarke-prod-action-group" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<action group>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --add-action sms "On-Call" 1 5551234567
 
 # Add webhook (e.g., for Slack/Teams)
 az monitor action-group update \
-  --name "spaarke-prod-action-group" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<action group>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --add-action webhook "Slack" "https://hooks.slack.com/services/..."
 ```
 
 ### Adding Custom Alerts
 
-To add a new alert rule, add it to `infrastructure/bicep/modules/alerts.bicep` and redeploy the platform:
+To add a new alert rule, add it to `infrastructure/bicep/modules/alerts.bicep` and deploy that module to the customer's resource group (no pipeline does this today):
 
 ```bicep
 resource customAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
@@ -299,7 +294,7 @@ resource customAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
 
 ## Dashboard Setup
 
-The production dashboard is deployed via `infrastructure/bicep/modules/dashboard.bicep` and is named **SDAP AI Monitoring Dashboard**.
+The dashboard is defined in `infrastructure/bicep/modules/dashboard.bicep` as **SDAP AI Monitoring Dashboard**. It is not deployed to any customer environment yet.
 
 ### Dashboard Layout
 
@@ -326,7 +321,7 @@ The dashboard has 4 rows:
 **Add a new chart**:
 1. Click **Edit** on the dashboard
 2. Click **+ Add** and select **Metrics chart**
-3. Select the `spaarke-appins-prod` resource
+3. Select the `sprk-{customerId}-prod-insights` resource
 4. Choose the metric namespace and metric name
 5. Configure aggregation and time range
 6. Save the dashboard
@@ -344,14 +339,14 @@ For customer-specific dashboards, clone the existing dashboard and add customer 
 ```bash
 # Export current dashboard
 az portal dashboard show \
-  --name "spaarke-prod-dashboard" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<dashboard>" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --output json > dashboard-template.json
 
 # Modify and re-import with customer filters
 az portal dashboard create \
-  --name "spaarke-prod-dashboard-{customerId}" \
-  --resource-group spe-infrastructure-westus2 \
+  --name "<dashboard>-{customerId}" \
+  --resource-group rg-spaarke-{customerId}-prod \
   --input-path dashboard-template.json
 ```
 
@@ -499,7 +494,7 @@ customMetrics
 # Create a budget alert for the monitoring resource group
 az consumption budget create \
   --budget-name "monitoring-monthly" \
-  --resource-group spe-infrastructure-westus2 \
+  --resource-group rg-spaarke-{customerId}-prod \
   --amount 100 \
   --category cost \
   --time-grain monthly \
@@ -509,7 +504,7 @@ az consumption budget create \
 # Add notification at 80% threshold
 az consumption budget create \
   --budget-name "monitoring-monthly" \
-  --resource-group spe-infrastructure-westus2 \
+  --resource-group rg-spaarke-{customerId}-prod \
   --amount 100 \
   --category cost \
   --time-grain monthly \
@@ -525,8 +520,8 @@ az consumption budget create \
 3. **Daily cap**: Set a daily ingestion cap in Application Insights to prevent cost overruns:
    ```bash
    az monitor app-insights component update \
-     --app spaarke-appins-prod \
-     --resource-group spe-infrastructure-westus2 \
+     --app sprk-{customerId}-prod-insights \
+     --resource-group rg-spaarke-{customerId}-prod \
      --ingestion-access Enabled \
      --query-access Enabled
    ```
@@ -558,13 +553,13 @@ For any alert:
 
 1. **Check the BFF API health endpoint**:
    ```bash
-   curl -s https://api.spaarke.com/healthz | jq .
-   curl -s https://api.spaarke.com/healthz/dataverse | jq .
+   curl -s https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
+   curl -s https://sprk-{customerId}-prod-api.azurewebsites.net/healthz/dataverse
    ```
 
 2. **Check App Service status**:
    ```bash
-   az webapp show --name spaarke-bff-prod --resource-group spe-infrastructure-westus2 --query state
+   az webapp show --name sprk-{customerId}-prod-api --resource-group rg-spaarke-{customerId}-prod --query state
    ```
 
 3. **Check recent errors in Application Insights**:
@@ -612,9 +607,9 @@ For any alert:
 #### High AI Failure Rate
 
 1. Check Azure OpenAI service health: https://status.azure.com
-2. Verify API key in Key Vault is valid:
+2. Verify the customer's managed identity (`mi-spaarke-{customerId}-prod`) still has its role on the OpenAI account:
    ```bash
-   az keyvault secret show --vault-name sprk-platform-prod-kv --name AzureOpenAI--ApiKey --query value -o tsv | head -c 5
+   az role assignment list --scope $(az cognitiveservices account show --name sprk-{customerId}-prod-openai --resource-group rg-spaarke-{customerId}-prod --query id -o tsv) -o table
    ```
 3. Check for rate limiting (HTTP 429):
    ```kql
@@ -630,7 +625,7 @@ For any alert:
 
 1. Check Redis connectivity:
    ```bash
-   az redis show --name sprk-platform-prod-redis --resource-group spe-infrastructure-westus2 --query provisioningState
+   az resource show --name sprk-{customerId}-prod-redis --resource-group rg-spaarke-{customerId}-prod --resource-type Microsoft.Cache/redisEnterprise --query properties.provisioningState
    ```
 2. Check Redis memory usage (should be < 80%)
 3. Review eviction policy -- if keys are being evicted, consider increasing Redis size
@@ -686,4 +681,4 @@ When the BFF API emits a new custom metric:
 
 ---
 
-*This guide covers the monitoring stack deployed by task 020 (Deploy shared platform). For incident response procedures, see [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md). For secret rotation, see [SECRET-ROTATION-PROCEDURES.md](SECRET-ROTATION-PROCEDURES.md).*
+*For incident response procedures, see [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md). For secret rotation, see [SECRET-ROTATION-PROCEDURES.md](SECRET-ROTATION-PROCEDURES.md).*
