@@ -43,7 +43,7 @@ internal static class IpFilingDateFact
         if (IpInternationalFilingDate.IsOrigin(origin, parentType?.Code) && parent?.FilingDate is { } recorded)
             return filed == recorded ? new(filed, origin == IpFilingDateOrigin.EuropeanPatent ? BasisParentRecorded : BasisPctRecorded) : default;
 
-        // "Not loaded" is not "none recorded". The two are kept apart for the application only: a person's answer never shows a parent they can't read.
+        // A person's answer never shows a parent they can't read.
         var notLoaded = right.ParentId is not null && (parent is null || (parent.FilingTypeId is not null && parentType is null));
         if (asApplication && notLoaded)
             return default;

@@ -47,7 +47,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// this row replaces. So the rows are closed from the youngest to the oldest. The rows of other rights, rows of other facts and rows that can't be used hold
 /// nothing back. Which row is the youngest is taken from the run's list; while the changed right was itself changed so late that the list may not have the row of
 /// it, no pass closes a row either (<see cref="Run.ListIsBehind"/>). A row older than <see cref="RareAfter"/> starts no pass while it waits for a younger one,
-/// but copies with every run, and starts its pass with the first run after that.</para>
+/// but copies with every run. Its closing pass starts when the younger ones are closed, at the latest at its next daily pass.</para>
 /// <para><b>A row that can't finish.</b> From <see cref="RareAfter"/> after the row's creation a new pass starts at most once in <see cref="RareInterval"/>:
 /// the start of a complete pass that could not close the row is kept in it (<see cref="IpFactsChange.LastPassOn"/>), and a pass that is under way for that long is
 /// given up, at any place, for a new one. Until then it goes on with every run, without copying again. The row stays open and on the administrators' list

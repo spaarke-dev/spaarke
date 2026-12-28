@@ -51,9 +51,9 @@ internal sealed record IpDateToCopy(Guid SourceRightId, string SourceCode, DateO
 /// earlier difference is not settled here. With no Action there only the right is written; none is made.</para>
 /// <para><b>Why a right is not there yet</b> is one of the <c>ip_date_copy.</c> codes, for the log and the follow-up's row only. The answer of a request
 /// says <c>NOT_YET</c>.</para>
-/// <para><b>The request</b> (<see cref="ReadableRightsBelowAsync"/>, <see cref="CopyForCallerAsync"/>). The rights directly below are listed and read as the
-/// caller, in the order of their ids, up to <see cref="MaxRightsPerRequest"/> rights and <see cref="RequestTimeLimit"/>. The answer
-/// has these rights only, each with its outcome. The creating Action of a validation is read as the application, and what it holds can make the outcome
+/// <para><b>The request</b> (<see cref="ReadableRightsBelowAsync"/>, <see cref="CopyForCallerAsync"/>). The rights directly below are read
+/// in the order of their ids, up to <see cref="MaxRightsPerRequest"/> rights and <see cref="RequestTimeLimit"/>. The answer
+/// has these rights only, each with its outcome. The creating Action of a validation is read too, and what it holds can make the outcome
 /// <c>NOT_YET</c> instead of <c>FOLLOWED</c>. The validations and the unitary patent of a European patent that is itself a phase right follow with the follow-up.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpBaseDateChange"/> changes the dates of the one right a request names.
 /// (2) Extension: the scheduled follow-up makes the same copy without a request or a caller. (3) Cost of doing nothing: a right entered from the PCT, or
