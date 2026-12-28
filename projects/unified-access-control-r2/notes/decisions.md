@@ -3641,3 +3641,7 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4790 (attachment copies take over their source document's Access Permission) at cb2e7d1d02: NOT YET, one required fix (the reading method gets a class of its own; the guard stays as it is). Only the difference is read next.
 - 2026-12-28 #4636 (restored tabs): consolidation-r1's shape AGREED with conditions (by message); two Opus passes, then the full SHA.
 - 2026-12-28 IP branch a819ac465e: merge 85bd27f900 and corrections f0d01f6cba read, AGREE.
+- 2026-12-28 PR 4790: AGREE at e66f1e1fc39065b71356a1a664ac0a8c8e4c53a3 (last unit group still running then).
+- 2026-12-28 PR 4794 (task 600): AGREE at 4247dec62ff0b0279d9adbe87b2f6ad1f1d23f41, 18 files equal to the agreed 41b6025b69.
+- 2026-12-28 joined head for the IP branch 22dac88e17ed02b1aa01ddf0bf485dd9638faad0 (master 36cd7eb08e + ReadDeletedByPersonAsync): AGREE, with the complete run green.
+- 2026-12-28 change tracking on sprk_iprenewal: a one-line PR to master ends that hold; the cut for ACME needn't wait for the IP branch.
