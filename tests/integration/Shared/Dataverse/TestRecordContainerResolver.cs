@@ -172,6 +172,18 @@ internal static class TestRecordContainerResolver
         => ForBusinessUnitContainers(c => Array.IndexOf(containers, c) >= 0);
 
     /// <summary>
+    /// <see cref="ForBusinessUnitContainers(Func{string, bool})"/> with every container accepted, in a world that also holds the
+    /// ordinary (not secure) record an Office finalization message is filed to: its add is stored only when that record can be
+    /// read (word-add-in-r1 task 172). <paramref name="associationType"/> is the message's spelling; no record: none is added.
+    /// </summary>
+    public static RecordContainerResolver ForOfficeAddFiledTo(string? associationType, Guid? associationId)
+    {
+        var world = new DocumentPointerWorld { RootClaims = _ => true };
+        world.AddOrdinaryRecord(associationType, associationId);
+        return world.Build();
+    }
+
+    /// <summary>
     /// The full document-pointer world (task 166 r1 / r2). Defaults: one root business unit claiming nothing; any
     /// document not in <see cref="Rows"/> is <see cref="Document"/> (created by <see cref="PointerWorldCreator"/>, owned
     /// by the root); any item not in <see cref="Items"/> was uploaded by <see cref="PointerWorldCreator"/>.
@@ -192,6 +204,19 @@ internal static class TestRecordContainerResolver
 
         /// <summary>Dataverse rows the check reads (documents, the records they link, systemusers).</summary>
         public Dictionary<(string, Guid), Entity> Rows { get; } = new();
+
+        /// <summary>Adds an ordinary (not secure) record owned by the root business unit; nothing when no record is named.</summary>
+        public void AddOrdinaryRecord(string? associationType, Guid? id)
+        {
+            if (DocumentAssociationMap.ToLogicalName(associationType) is { } table && id is { } recordId)
+            {
+                Rows[(table, recordId)] = new Entity(table, recordId)
+                {
+                    ["sprk_issecure"] = false,
+                    ["owningbusinessunit"] = new EntityReference("businessunit", PointerWorldRootBusinessUnit),
+                };
+            }
+        }
 
         /// <summary>Drive items and who created them: (drive, item) → creator (null = not in that drive).</summary>
         public Dictionary<(string Drive, string Item), SpeItemCreator?> Items { get; } = new();
