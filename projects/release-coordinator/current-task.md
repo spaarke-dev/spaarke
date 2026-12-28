@@ -59,11 +59,14 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-28 19:47Z)
+## Open for the owner (survey of the sessions, 2026-12-28 21:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
-1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; build 108, the pages and the engine image wait for it.
+1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; the engine image waits for it.
+2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, build 109 with it and the ACME release wait for it.
+3. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: confirm the renewal dates A to E (table of 19:58Z in that session: UK, European divisional, Europe and Germany from PCT); holds the release of those rules only.
+4. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: merge #4838 (green 21:48Z, uac-r2 agreed, alerts stay off; recommend yes).
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: one description text on the event table on dev, then publish the table (recommend yes, not urgent). "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: a plan for Azure alert emails for customer environments (recommend yes, a plan only); the production window test (recommend yes, when convenient). I tell it when #4827's checks are green.
@@ -74,11 +77,14 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707). Also: a second paid measurement (#4774), and updating the interpreter's Action row on dev.
+14. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`, new since "leave it": the "Docketing" request type for associates' reports and client instructions (task 511), and leaving Secure and Restricted application numbers out of USPTO lookups (recommend yes, as built). Its 408b-2 and 006: do not raise again.
 16. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: gitleaks (00:24Z a yes there, install not seen). Answered 00:24Z to 00:36Z: messaging (#4678, being built), intake (the person who accepted replies), ai-consolidation (goes on).
 18. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` #4482: answered, "Fix it first". ai-consolidation: "Open both" (13:48Z), working (#4815, #4816). word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: a signed-in, read-only count on dev of stored attachment copies more open than their source (recommend yes).
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "You take it" (15:55Z), paused; it asks "carry on" or test another account first (recommend carry on). Here: sign in to the browser pane for the look at the PCFs. One ordinary email with an attachment to the dev mailbox.
+Nudged 21:50Z (one message each, not again for the same stop): intake (#4844 green, merge), word-add-in (#4847 green, merge), mcp-r3 (its live checks fall under the test data rule).
+
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
 ## Pull request
