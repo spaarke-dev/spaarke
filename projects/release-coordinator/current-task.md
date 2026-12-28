@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 108 is FINAL (watch passed). uac-r2 runs the #4482 schema step on dev since ~20:28Z: no deploy, import or publish until its DONE |
-| **Next action** | On uac-r2's DONE: Console and wizard pages (2), built and checked. Then the engine image when intake says the test has ended |
+| **Active** | Nothing is deploying. Build 108 final; Console and wizard pages of `f74ba49091` live since 20:47Z; uac-r2's #4482 columns and locks on dev (DONE 20:46Z) |
+| **Next action** | Wait for: intake's word that the NDA test has ended (then the engine image, 3); ebilling's publish test and the merge SHA of #4841 (then build 109, time agreed with ebilling); the owner's sign-in in the browser pane (then look at the PCF forms and the Docketing tab) |
 | **Not to do** | Nothing at ACME. No export of `sprk_event` from dev (hold on the cut itself lifted, `notes/conditions.md`). No ACME cut commit before #4482's fix is merged and checked on dev; no build with it before uac-r2's column step. No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -16,7 +16,7 @@
 ## Queue, in this order
 
 1. **Tomorrow, after the first night on 108:** check that the scheduled jobs still record their runs, tell ontology. uac-r2 has my finding on the refused access table read (looks or files, tells me).
-2. **FIRST uac-r2's schema step for #4482** (STARTED 20:26Z; no publish, import or deploy of mine until its DONE). **Then the Console publish, NOT by the workflow** (it takes master's tip, which has #4840, and #4840 needs a server after 108; intake's condition): bundle of `f74ba49091` built by GitHub (run 52341766326), checked, in `C:/wtcon-4b9813e656/src/solutions/SpaarkeAi/dist`, sha12 `264c764a19ba`. From that checkout: `saveweb.py save` for the five pages (restore points), `scripts/Assert-AuthRedirectPages.ps1`, `scripts/Deploy-SpaarkeAi.ps1`, then `Deploy-WizardCodePages.ps1 -DataverseUrl https://spaarkedev1.crm.dynamics.com -Name <names>` (sha12: matter `91ceebef0310`, project `25385e143a9e`, work assignment `48a3a089ece9`, summarize files `912c8e752343`); read back live hash = build. Intake agreed 20:25Z: may go before the approval of RQST-0031. After it: the "Docketing" button opens a tab with Notices and Suggested Actions (tell rre-601, rules-engine); LIVE to mcp-r3 (retests the marks), specialist-legal-agents.
+2. **Look at the Docketing tab** in the real Console (button opens a tab with Notices and Suggested Actions, keyboard included); rules-engine asked too. mcp-r3 retests the AI marks. Results into the deploy log.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
 5. **Server build 109**, not urgent: rre-414's docket interpreter, complete at `c77a442bb3b34ebdd50b4d41f06670c9f8b1b5d0` (#4818, #4823, #4832, #4843, #4845; #4833, #4836 eval and CI only); `Rules:Interpreter:*` stays unset. #4839 (onboarding), #4840 (intake's card, `68ac6470a1`: server FIRST, then `sprk_communicationreconciliation`, `sprk_spaarkeai`, LegalWorkspace; no Console publish from the workflow before that server is live), #4844 (intake, open). Also on master since 108: #4826 (shared access-level walk), #4828, #4829. ebilling's #4482 (#4841) and its columns: `notes/conditions.md`. Ask every owning project at the exact SHA.

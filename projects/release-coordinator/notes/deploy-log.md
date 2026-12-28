@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-28 — Console and four wizard pages from `f74ba49091ef93b806aa8fa190e9bbd376b710a5`: LIVE on dev
+
+- **Content:** #4810 (review screen), #4819 (AI marks stay), #4820 (Docketing button and tab). NOT #4840 (intake's card): it needs a server after build 108, so the workflow (which takes master's tip) was not used.
+- **Source:** Console bundle built by GitHub for this commit (run 52341766326), checked again; wizard pages built in `C:\wtcon-4b9813e656`. Published with `Deploy-SpaarkeAi.ps1` and `Deploy-WizardCodePages.ps1 -Name`, 20:47:20Z to 20:47:46Z, after uac-r2's schema step was done.
+- **Read-back, live hash = build:** Console `264c764a19ba`, matter `91ceebef0310`, project `25385e143a9e`, work assignment `48a3a089ece9`, summarize files `912c8e752343`.
+- **Rollback:** the five pages of before, saved 20:47Z in the restore points (`*-20261228T105107Z`, `*-20261228T11404*Z`).
+- **Open:** a look at the Docketing tab in the real Console (needs a signed-in browser pane); mcp-r3's retest of the marks.
+
 ## 2026-12-28 — Dev BFF build 108 `7d5e4db55aa7352cfb450258750aa1e026e70858`: LIVE, watch PASSED, FINAL
 
 - **Content since 107:** #4805 (intake Accept, not reachable while `JobBSuggest` is unset), #4809 (onboarding fallback team), #4813 (Compose copies keep the access level), #4688 (system alerts, off), #4815 (chat playbook Actions write a run record), #4816, #4819 (AI marks, Copilot form). No setting, package or schema step.
