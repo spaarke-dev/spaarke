@@ -732,6 +732,179 @@ public class CommunicationQueueFeedServiceTests
         RequestQueries(world).Should().Be(0);
     }
 
+    // ── a dismissed suggestion whose request Accept can still finish ────────────────────────────────────────
+
+    /// <summary>A dismissal lands between Accept's last question and its create, and the attempt stops: a request, no run, "Dismissed".</summary>
+    private static async Task<SubmitAsRequestWorld> DismissedWhileBeingAcceptedAsync()
+    {
+        var world = WorldWithNamedAttachments();
+        world.BeforeTheRequestIsCreated = () => world.DismissAsync(SubmitAsRequestWorld.Robin);
+        await world.LeaveARequestWithoutARunAsync();
+        world.Decisions.Should().ContainSingle();
+        return world;
+    }
+
+    private async Task<IReadOnlyList<QueueFeedItem>> ItemsAsync(SubmitAsRequestWorld world) =>
+        (await Feed(world, new WorldQuery(world)).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None)).Items;
+
+    [Fact]
+    public async Task GetQueueFeedAsync_DismissedSuggestionWhoseRequestCanStillBeFinished_StaysUntilAcceptFinishesIt()
+    {
+        var world = await DismissedWhileBeingAcceptedAsync();
+        var other = Guid.NewGuid();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.Communication, other));
+        world.Dataverse.Seed(SubmitRequestRow(other));
+        var before = RequestQueries(world);
+
+        var items = await ItemsAsync(world);
+
+        var item = items.Single(i => i.CommunicationId == SubmitAsRequestWorld.Email);
+        item.Kind.Should().Be(QueueFeedItemKinds.SubmitAsRequest);
+        item.ReviewLogId.Should().Be(SubmitAsRequestWorld.Suggestion, "Accept is posted to the suggestion itself");
+        item.RequestExists.Should().BeTrue();
+        item.AttachmentNames.Should().Equal(SubmitAsRequestWorld.FirstName, SubmitAsRequestWorld.SecondName);
+        item.AttachmentCount.Should().Be(3);
+        items.Single(i => i.CommunicationId == other).RequestExists.Should().BeFalse("the open suggestion of another email is asked too");
+        var reads = world.Dataverse.Mock.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => (QueryExpression)i.Arguments[0])
+            .Where(q => q.EntityName == "sprk_servicerequest")
+            .Skip(before)
+            .ToList();
+        reads.Should().HaveCount(2, "one for the dismissed suggestions, one for the open ones; no email is asked twice");
+        reads[0].ColumnSet.Columns.Should().BeEquivalentTo("sprk_intakechannel", "sprk_intakestage", "statecode");
+        reads[1].Criteria.Conditions.Single().Values.Should().Equal(IntakeRequestSubmitService.MailRequestIdFor(other));
+
+        await world.AcceptAsync(SubmitAsRequestWorld.Alex);
+
+        (await ItemsAsync(world)).Should().NotContain(i => i.CommunicationId == SubmitAsRequestWorld.Email);
+    }
+
+    public enum NothingToFinish
+    {
+        NoRequest,
+        NoRequestAndTheReadFails,
+        TheReadFails,
+        TheRequestIsInactive,
+        TheRequestIsClosed,
+        TheRequestIsOfTheEmailDoor,
+        AppliedToo,
+    }
+
+    [Theory]
+    [InlineData(NothingToFinish.NoRequest)]
+    [InlineData(NothingToFinish.NoRequestAndTheReadFails)]
+    [InlineData(NothingToFinish.TheReadFails)]
+    [InlineData(NothingToFinish.TheRequestIsInactive)]
+    [InlineData(NothingToFinish.TheRequestIsClosed)]
+    [InlineData(NothingToFinish.TheRequestIsOfTheEmailDoor)]
+    [InlineData(NothingToFinish.AppliedToo)]
+    public async Task GetQueueFeedAsync_DismissedSuggestionWithNothingToFinish_StaysGone(NothingToFinish why)
+    {
+        SubmitAsRequestWorld world;
+        if (why is NothingToFinish.NoRequest or NothingToFinish.NoRequestAndTheReadFails)
+        {
+            world = WorldWithNamedAttachments();
+            await world.DismissAsync();
+        }
+        else
+        {
+            world = await DismissedWhileBeingAcceptedAsync();
+        }
+
+        switch (why)
+        {
+            case NothingToFinish.NoRequestAndTheReadFails or NothingToFinish.TheReadFails:
+                world.Unlisted("sprk_servicerequest");
+                break;
+            case NothingToFinish.TheRequestIsInactive:
+                world.EndTheRequest();
+                break;
+            case NothingToFinish.TheRequestIsClosed:
+                world.Set("sprk_servicerequest", SubmitAsRequestWorld.RequestId, "sprk_intakestage", new OptionSetValue(IntakeRequestStages.Closed));
+                break;
+            case NothingToFinish.TheRequestIsOfTheEmailDoor:
+                world.Set("sprk_servicerequest", SubmitAsRequestWorld.RequestId, "sprk_intakechannel", new OptionSetValue(IntakeChannels.Email));
+                break;
+            case NothingToFinish.AppliedToo:
+                // An Accept that finished just before the dismissal's row was written: Applied, then Dismissed.
+                world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.ReviewLog, Guid.NewGuid())
+                {
+                    ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+                    ["sprk_action"] = new OptionSetValue(ActionApplied),
+                    ["sprk_targetentity"] = SubmitAsRequest.TargetEntity,
+                    ["sprk_targetfield"] = SubmitAsRequest.TargetField,
+                    ["createdon"] = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+                });
+                break;
+        }
+
+        var items = await ItemsAsync(world);
+
+        items.Should().NotContain(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_SuggestionProposedAgainAfterADismissal_IsTheNewRow()
+    {
+        var world = await DismissedWhileBeingAcceptedAsync();
+        var again = SubmitRequestRow(SubmitAsRequestWorld.Email);
+        again["createdon"] = DateTime.UtcNow.AddDays(1);
+        world.Dataverse.Seed(again);
+
+        var items = await ItemsAsync(world);
+
+        items.Single(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest).ReviewLogId.Should().Be(again.Id);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_DismissedFieldProposal_StaysGone_AndAsksForNoRequest()
+    {
+        var world = WorldWithNamedAttachments();
+        await world.LeaveARequestWithoutARunAsync();
+        world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.ReviewLog, Guid.NewGuid())
+        {
+            ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+            ["sprk_action"] = new OptionSetValue(ActionApplied),
+            ["sprk_targetentity"] = SubmitAsRequest.TargetEntity,
+            ["sprk_targetfield"] = SubmitAsRequest.TargetField,
+            ["createdon"] = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+        });
+        foreach (var (action, day) in new[] { (ActionProposed, 3), (ActionDismissed, 4) })
+        {
+            world.Dataverse.Seed(new Entity(SubmitAsRequestWorld.ReviewLog, Guid.NewGuid())
+            {
+                ["sprk_communication"] = new EntityReference("sprk_communication", SubmitAsRequestWorld.Email),
+                ["sprk_action"] = new OptionSetValue(action),
+                ["sprk_targetentity"] = "sprk_matter",
+                ["sprk_targetfield"] = "sprk_closingdate",
+                ["createdon"] = new DateTime(2026, 1, day, 0, 0, 0, DateTimeKind.Utc),
+            });
+        }
+
+        var before = RequestQueries(world);
+
+        var items = await ItemsAsync(world);
+
+        items.Should().BeEmpty();
+        RequestQueries(world).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task GetQueueFeedAsync_ExternalCaller_GetsNoDismissedSuggestionBack()
+    {
+        var world = await DismissedWhileBeingAcceptedAsync();
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_isinternalonly", false);
+        world.Set(SubmitAsRequestWorld.Communication, SubmitAsRequestWorld.Email, "sprk_communicationthread", new EntityReference("sprk_communicationthread", OpenThread));
+        world.Dataverse.Seed(new Entity("sprk_communicationthread", OpenThread) { ["sprk_privacystate"] = new OptionSetValue(PrivacyOpen) });
+        var before = RequestQueries(world);
+
+        var result = await Feed(world, new WorldQuery(world), isExternalCaller: true).GetQueueFeedAsync(regarding: null, top: null, Caller(), CancellationToken.None);
+
+        result.Items.Should().NotContain(i => i.Kind == QueueFeedItemKinds.SubmitAsRequest);
+        RequestQueries(world).Should().Be(before);
+    }
+
     /// <summary>
     /// The impersonated reads over the in-memory world: the caller's id only, the <c>$select</c>ed columns only, an <c>$filter</c> of
     /// <c>column eq id</c> terms joined by <c>or</c>, and <c>$orderby=createdon asc</c>. <see cref="Hidden"/> rows are ones the caller may not read.

@@ -42,7 +42,7 @@ function deferred<T = unknown>() {
 
 /** A fetch whose reads answer with `items` and whose POSTs answer with `post()`. */
 function fetchWith(items: unknown[], post: () => Promise<unknown> = () => ok({})) {
-  return jest.fn((_url: string, init?: RequestInit) => ((init?.method === 'POST' ? post() : feed(...items)) as never));
+  return jest.fn((_url: string, init?: RequestInit) => (init?.method === 'POST' ? post() : feed(...items)) as never);
 }
 
 const tree = (fetch: jest.Mock, communicationId = EMAIL_A) => (
@@ -68,7 +68,11 @@ describe('SubmitAsRequestCard', () => {
     const region = await screen.findByRole('region', { name: HEADING });
     expect(fetch).toHaveBeenCalledWith(`/communications/queue-feed?communicationId=${EMAIL_A}`);
     const files = within(region).getByRole('list', { name: 'Files stored in Spaarke' });
-    expect(within(files).getAllByRole('listitem').map(li => li.textContent)).toEqual(['contract.docx', 'terms.pdf']);
+    expect(
+      within(files)
+        .getAllByRole('listitem')
+        .map(li => li.textContent)
+    ).toEqual(['contract.docx', 'terms.pdf']);
     expect(region).toHaveTextContent(COPIES);
     expect(region).toHaveTextContent('Dismiss removes this suggestion for everyone who can see the email.');
     expect(region).not.toHaveTextContent('are stored in Spaarke; the others');
@@ -136,12 +140,54 @@ describe('SubmitAsRequestCard', () => {
     expect(region).not.toHaveTextContent('manual triage');
   });
 
-  it('tells apart a suggestion whose request already exists', async () => {
+  it('offers only Accept for a suggestion whose request already exists, also one somebody dismissed', async () => {
     render(tree(fetchWith([item({ requestExists: true })])));
     const region = await card();
-    expect(region).toHaveTextContent('A request already exists for this email, but this suggestion is still open.');
-    expect(region).toHaveTextContent(`Accept completes the submission. No second request is made. ${REPLY}`);
+    expect(region).toHaveTextContent('A request already exists for this email.');
+    expect(region).toHaveTextContent(
+      `Accept completes the submission and copies any stored file that is not on the request yet. No second request is made. ${REPLY}`
+    );
     expect(region).not.toHaveTextContent('Accepting creates a request');
+    expect(accept()).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+    expect(region).not.toHaveTextContent('Dismiss removes');
+  });
+
+  it('promises no copy when the request exists and no file is stored', async () => {
+    render(tree(fetchWith([item({ requestExists: true, attachmentNames: [], attachmentCount: 0 })])));
+    const region = await card();
+    expect(region).toHaveTextContent(`Accept completes the submission. No second request is made. ${REPLY}`);
+    expect(region).not.toHaveTextContent('copies');
+  });
+
+  it('offers Dismiss once Accept answers that the request has ended', async () => {
+    const ended = 'The request of this email has ended. Dismiss the suggestion.';
+    const fetch = jest.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith('/apply')) return Promise.reject(apiError(409, ended, 'INTAKE_REQUEST_ENDED')) as never;
+      return (init?.method === 'POST' ? ok({}) : feed(item({ requestExists: true }))) as never;
+    });
+    render(tree(fetch));
+    await card();
+
+    fireEvent.click(accept());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(ended));
+    expect(screen.getByTestId('submit-as-request-card')).toHaveTextContent('Dismiss removes this suggestion');
+    fireEvent.click(dismiss());
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Suggestion dismissed'));
+  });
+
+  it('keeps Dismiss away after another refusal of Accept on an existing request', async () => {
+    const detail = 'You cannot submit this email as a request.';
+    render(
+      tree(fetchWith([item({ requestExists: true })], () => Promise.reject(apiError(403, detail, 'INTAKE_FORBIDDEN'))))
+    );
+    await card();
+
+    fireEvent.click(accept());
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(detail));
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
   });
 
   it('Accept: busy on both buttons, nothing claimed before the answer, then "Submitted as a request"', async () => {
@@ -237,7 +283,9 @@ describe('SubmitAsRequestCard', () => {
   it('never shows the slow answer of the previous email on the next one', async () => {
     const slow = deferred();
     const fetch = jest.fn((url: string) =>
-      url.endsWith(EMAIL_A) ? (slow.promise as never) : feed(item({ communicationId: EMAIL_B, attachmentNames: ['b.docx'] }))
+      url.endsWith(EMAIL_A)
+        ? (slow.promise as never)
+        : feed(item({ communicationId: EMAIL_B, attachmentNames: ['b.docx'] }))
     );
     const view = render(tree(fetch));
     view.rerender(tree(fetch, EMAIL_B));

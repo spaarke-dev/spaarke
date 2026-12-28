@@ -7,7 +7,8 @@
  *   • Read    → `GET /communications/queue-feed?communicationId={id}`, the `submit-as-request` item. No item, or a failed
  *     read ⇒ no card.
  *   • Accept  → `POST /communications/proposals/{reviewLogId}/apply` (no override value).
- *   • Dismiss → `POST /communications/proposals/{reviewLogId}/dismiss`.
+ *   • Dismiss → `POST /communications/proposals/{reviewLogId}/dismiss`. Not offered while the email has a request (the
+ *     server refuses it), until Accept answers that the request has ended.
  *
  * Never optimistic: the card changes only on the server's answer. `authenticatedFetch` THROWS on a non-2xx answer, so every
  * refusal is handled in a `catch`. Each email gets its own instance (keyed by id), so a late answer for the previous email can
@@ -25,6 +26,9 @@ const SUBMIT_AS_REQUEST_KIND = 'submit-as-request';
 
 /** The server's code for "this email already is a request": an end state, not an error. */
 const ALREADY_SUBMITTED_CODE = 'INTAKE_ALREADY_SUBMITTED';
+
+/** Accept's answer when the email's request ended with nothing done on it: Dismiss is then what works. */
+const REQUEST_ENDED_CODE = 'INTAKE_REQUEST_ENDED';
 
 /** The 500 answers whose text is written for the person (the others are faults). */
 const EXPLAINED_FAULT_CODES: ReadonlySet<string> = new Set(['AUDIT_WRITE_FAILED', 'INTAKE_OWNER_UNRESOLVED']);
@@ -95,7 +99,10 @@ function refusalText(err: unknown): string | null {
 /** What Accept will do, said before the click. */
 function beforeAccept({ requestExists, fileNames }: Suggestion): string {
   const reply = 'You reply to the sender yourself; Spaarke sends no email.';
-  if (requestExists) return `Accept completes the submission. No second request is made. ${reply}`;
+  if (requestExists) {
+    const copies = fileNames?.length === 0 ? '' : ' and copies any stored file that is not on the request yet';
+    return `Accept completes the submission${copies}. No second request is made. ${reply}`;
+  }
   if (fileNames?.length === 0) return `Accepting creates a request. Your team can open it. ${reply}`;
   return `Accepting creates a request and copies these files to it. Your team can open it. ${reply}`;
 }
@@ -142,6 +149,7 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
   const [busy, setBusy] = React.useState<Decision | null>(null);
   const [ending, setEnding] = React.useState<Ending | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
+  const [requestEnded, setRequestEnded] = React.useState(false);
   const statusRef = React.useRef<HTMLDivElement>(null);
   // Read through a ref: the email is read once when opened, also in a host that passes a new fetch function on each render
   // (a re-read after Accept would find no item and take the answer off the screen).
@@ -190,12 +198,16 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
       );
       setEnding(decision === 'accept' ? 'submitted' : 'dismissed');
     } catch (err) {
-      if (problemOf(err)?.code === ALREADY_SUBMITTED_CODE) setEnding('submitted');
+      const code = problemOf(err)?.code;
+      if (code === REQUEST_ENDED_CODE) setRequestEnded(true);
+      if (code === ALREADY_SUBMITTED_CODE) setEnding('submitted');
       else setProblem(refusalText(err) ?? TRY_AGAIN);
     } finally {
       setBusy(null);
     }
   };
+
+  const offersDismiss = !suggestion.requestExists || requestEnded;
 
   return (
     <section className={s.card} aria-labelledby={headingId} data-testid="submit-as-request-card">
@@ -204,22 +216,24 @@ const EmailSuggestion: React.FC<SubmitAsRequestCardProps> = ({
       </Text>
       {!ending && (
         <>
-          {suggestion.requestExists && (
-            <Text weight="semibold">A request already exists for this email, but this suggestion is still open.</Text>
-          )}
+          {suggestion.requestExists && <Text weight="semibold">A request already exists for this email.</Text>}
           <SubmittableFiles suggestion={suggestion} />
           <Text>{beforeAccept(suggestion)}</Text>
           <div className={s.actions}>
             <Button appearance="primary" disabledFocusable={busy !== null} onClick={() => void decide('accept')}>
               Accept
             </Button>
-            <Button disabledFocusable={busy !== null} onClick={() => void decide('dismiss')}>
-              Dismiss
-            </Button>
+            {offersDismiss && (
+              <Button disabledFocusable={busy !== null} onClick={() => void decide('dismiss')}>
+                Dismiss
+              </Button>
+            )}
           </div>
-          <Text size={200} className={s.hint}>
-            Dismiss removes this suggestion for everyone who can see the email.
-          </Text>
+          {offersDismiss && (
+            <Text size={200} className={s.hint}>
+              Dismiss removes this suggestion for everyone who can see the email.
+            </Text>
+          )}
         </>
       )}
       {/* Always present, so that a screen reader announces what appears in it. */}

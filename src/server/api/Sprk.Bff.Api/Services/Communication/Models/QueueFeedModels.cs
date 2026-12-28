@@ -22,9 +22,9 @@ public static class QueueFeedItemKinds
     /// supplied by the human at apply time.</summary>
     public const string CreateTask = "create-task";
 
-    /// <summary>An OPEN "Submit as request" suggestion (spaarke-intake-pipeline-r1 task 041, FR-18): the email asks for a legal review and
-    /// came to an ordinary mailbox. At most one per email. The item carries no field, value or citation: only the email, the
-    /// <see cref="QueueFeedItem.ReviewLogId"/> and <see cref="QueueFeedItem.TargetEntity"/> (<c>sprk_servicerequest</c>, no record yet).</summary>
+    /// <summary>An open "Submit as request" suggestion (spaarke-intake-pipeline-r1 task 041, FR-18): the email asks for a legal review and
+    /// came to an ordinary mailbox. At most one per email. Also a dismissed one, while Accept can still finish its email's request. The item
+    /// carries no field, value or citation: only the email, the <see cref="QueueFeedItem.ReviewLogId"/> and <see cref="QueueFeedItem.TargetEntity"/> (<c>sprk_servicerequest</c>, no record yet).</summary>
     public const string SubmitAsRequest = "submit-as-request";
 }
 
@@ -110,8 +110,9 @@ public static class QueueFeedItemKinds
 /// attachments (those that would be copied), read as the caller; empty when none is stored. Null when not known, and for other kinds.</param>
 /// <param name="AttachmentCount">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — the number of attachments the email came
 /// with (<c>sprk_attachmentcount</c>; 0 when it came with none). Null when not known, and for other kinds.</param>
-/// <param name="RequestExists">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether the email already has a request,
-/// while the suggestion is still open. Null when not known, and for other kinds.</param>
+/// <param name="RequestExists">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether the email already has a request.
+/// Null when not known, and for other kinds. A dismissed suggestion is returned only while Accept can still finish its email's request, and
+/// then with true.</param>
 public sealed record QueueFeedItem(
     Guid CommunicationId,
     string Kind,

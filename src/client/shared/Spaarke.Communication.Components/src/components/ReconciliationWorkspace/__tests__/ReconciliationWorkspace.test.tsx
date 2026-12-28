@@ -326,7 +326,11 @@ describe('ReconciliationWorkspace', () => {
       attachmentCount: 1,
       requestExists: false,
     });
-    const answer = (items: unknown[]) => ({ ok: true, status: 200, json: async () => ({ items, count: items.length }) });
+    const answer = (items: unknown[]) => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ items, count: items.length }),
+    });
     const reads = () =>
       mockAuthenticatedFetch.mock.calls.map(c => String(c[0])).filter(url => url.includes('?communicationId='));
 
