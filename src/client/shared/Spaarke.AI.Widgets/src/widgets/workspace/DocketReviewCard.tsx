@@ -70,7 +70,14 @@ import {
   type ReviewDisposition,
   type ReviewFailure,
 } from './DocketReviewQueueWidgetModel';
-import { forgetDraft, keepDraft, keptDraft, markDraftSent } from './DocketReviewQueueWidgetDrafts';
+import {
+  draftSaveEnded,
+  draftSaveStarted,
+  forgetDraft,
+  keepDraft,
+  keptDraft,
+  useDraftSaving,
+} from './DocketReviewQueueWidgetDrafts';
 import type { ReviewQueueService } from './DocketReviewQueueWidgetService';
 import { useName, type ReviewNames } from './DocketReviewQueueWidgetNames';
 import { CardFacts, CardPlan, CardSource } from './DocketReviewCardParts';
@@ -322,7 +329,25 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
     if (closed > 0) (correctRef.current ?? noticeRef.current)?.focus();
   }, [closed]);
 
-  const typed = draft !== null && isTyped(draft);
+  /** A save of this correction is running, sent from here or from a card that has left the page. */
+  const draftSaving = useDraftSaving(candidateId);
+  const saveSeen = React.useRef(draftSaving);
+  const ownSave = React.useRef(false);
+  React.useEffect(() => {
+    const ended = saveSeen.current && !draftSaving;
+    saveSeen.current = draftSaving;
+    if (!ended) return;
+    if (ownSave.current) {
+      ownSave.current = false;
+      return;
+    }
+    // Another card's save was answered: what is on screen is from before it.
+    setDraft(keptDraft(candidateId));
+    setStale(true);
+    void load().then(() => setEnded(count => count + 1));
+  }, [draftSaving, candidateId, load]);
+
+  const typed = draft !== null && isTyped(draft) && !draftSaving;
   // Before the person can act on what is shown: Back asks only while there is something to lose.
   React.useLayoutEffect(() => {
     callbacks.current.onTypedChange?.(typed);
@@ -346,20 +371,20 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
     send: () => Promise<ReviewCall<ReviewDisposition>>,
     correction: CorrectionRequest | null = null
   ) => {
-    if (sending.current || stale) return;
+    if (sending.current || stale || draftSaving) return;
     sending.current = true;
     setBusy(true);
     setNotice(null);
     callbacks.current.onSendingChange?.(true);
-    if (decision === 'correct') markDraftSent(candidateId);
+    if (decision === 'correct') {
+      ownSave.current = true;
+      draftSaveStarted(candidateId);
+    }
     const result = await send();
     callbacks.current.onSendingChange?.(false);
     // The list learns of a decision, taken or not, also when this card is no longer open.
     if (result.ok) callbacks.current.onDecided?.(result.value);
-    if (decision === 'correct') {
-      if (result.ok) forgetDraft(candidateId);
-      else if (mounted.current && draft) keepDraft(candidateId, draft);
-    }
+    if (decision === 'correct') draftSaveEnded(candidateId, result.ok);
     if (!mounted.current) {
       if (!result.ok && card) {
         callbacks.current.onNotSaved?.({
@@ -501,7 +526,8 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const decidable = open || confirmAgain;
   const formOpen = draft !== null;
   const withheld = hasWithheld(card);
-  const blocked = busy || stale;
+  const saving = busy || draftSaving;
+  const blocked = saving || stale;
   const confirmReasons = [withheld ? reasonId : null, formOpen ? formReasonId : null].filter(Boolean).join(' ');
   const confirmOff = blocked || withheld || formOpen;
   /** "Record another one" repeats a call: a confirm like any confirm, a correction only while its values still fit the card. */
@@ -594,7 +620,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
           draft={draft}
           editable={open && !withheld && version !== null && draftStillFits(draft, card)}
           busy={blocked}
-          saving={busy}
+          saving={saving}
           focusKey={formFocus}
           onChange={next => {
             setDraft(next);
@@ -725,7 +751,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
             </Button>
           </div>
         ) : null}
-        {busy ? <Spinner size="tiny" label="Saving..." /> : null}
+        {saving ? <Spinner size="tiny" label="Saving..." /> : null}
       </div>
 
       {question ? (

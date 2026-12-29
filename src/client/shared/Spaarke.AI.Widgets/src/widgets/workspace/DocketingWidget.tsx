@@ -16,7 +16,7 @@ import { createXrmNavigationService, getXrm } from '@spaarke/ui-components';
 import { useAiSession } from '../../providers/useAiSession';
 import type { WorkspaceWidgetProps } from '../../types/widget-types';
 import { DocketReviewQueueWidget, DOCKET_REVIEW_QUEUE_WIDGET_TYPE } from './DocketReviewQueueWidget';
-import { hasKeptDraft } from './DocketReviewQueueWidgetDrafts';
+import { suggestionToResume } from './DocketReviewQueueWidgetDrafts';
 import { candidateNotices } from './DocketReviewQueueWidgetModel';
 import { createReviewQueueService } from './DocketReviewQueueWidgetService';
 import { DocketingNotices, type DocketingNoticesHost } from './DocketingNotices';
@@ -65,7 +65,7 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
   const styles = useStyles();
   const id = React.useId();
   const { authenticatedFetch, bffBaseUrl } = useAiSession();
-  const [view, setView] = React.useState<View>(() => (hasKeptDraft() ? 'suggested' : 'notices'));
+  const [view, setView] = React.useState<View>(() => (suggestionToResume() ? 'suggested' : 'notices'));
   const suggestedVisited = React.useRef(false);
   if (view === 'suggested') suggestedVisited.current = true;
 

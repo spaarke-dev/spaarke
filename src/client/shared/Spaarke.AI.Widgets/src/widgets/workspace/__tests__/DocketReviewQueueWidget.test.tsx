@@ -89,13 +89,19 @@ afterEach(() => {
 const QUEUE = 'GET ';
 const ATTENTION = 'GET /attention';
 
-function setup(routes: Record<string, Reply | Reply[]>, overrides: Partial<ReviewHost> = {}) {
+function setup(
+  routes: Record<string, Reply | Reply[]>,
+  overrides: Partial<ReviewHost> = {},
+  Around: React.ElementType = React.Fragment
+) {
   const bff = fakeBff(routes);
   const host = hostOf(bff, overrides);
   const view = render(
-    <FluentProvider theme={webLightTheme}>
-      <DocketReviewQueueWidgetView host={host} />
-    </FluentProvider>
+    <Around>
+      <FluentProvider theme={webLightTheme}>
+        <DocketReviewQueueWidgetView host={host} />
+      </FluentProvider>
+    </Around>
   );
   return { bff, host, ...view };
 }
@@ -500,10 +506,13 @@ describe('the queue and the card', () => {
     const plain = { [QUEUE]: { body: page([item()]) }, [`GET ${ONE}`]: { body: card() } };
     const save = () => click(screen.getByRole('button', { name: 'Save correction and record' }));
 
-    it('is there again, takes no focus, and is still asked about before it is dropped', async () => {
+    it.each([
+      ['', React.Fragment],
+      [' (effects run twice)', React.StrictMode],
+    ])('is there again, takes no focus, and is still asked about before it is dropped%s', async (_, around) => {
       (await typeDate(plain)).unmount();
 
-      const second = setup(plain);
+      const second = setup(plain, {}, around);
       expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
       expect(document.body).toHaveFocus();
       await click(backButton());
@@ -540,7 +549,7 @@ describe('the queue and the card', () => {
       expect(screen.queryByLabelText('Office date')).not.toBeInTheDocument();
     });
 
-    it('waits behind the message in the list when it was not saved', async () => {
+    it('is there again, with the message, when it was not saved', async () => {
       const { wait, release } = held();
       const routes = { ...plain, [`POST ${ONE}/correct`]: { ...problem(503, 'x'), wait } };
       const first = await typeDate(routes);
@@ -550,9 +559,58 @@ describe('the queue and the card', () => {
 
       setup(routes);
       expect(await screen.findByTestId('docket-review-not-saved')).toBeInTheDocument();
-      await waitFor(() => expect(rows()).toHaveLength(1));
-      await openRow();
       expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
+    });
+
+    it.each([
+      ['saved', { body: disposition({ status: 'corrected' }) }, 'corrected', 0],
+      ['refused', problem(503, 'x'), 'open', 1],
+    ] as const)(
+      'is read-only while its save still runs, and is shown as it ended: %s',
+      async (_, reply, status, left) => {
+        const { wait, release } = held();
+        const routes = {
+          [QUEUE]: { body: page([item()]) },
+          [`GET ${ONE}`]: [{ body: card() }, { body: card() }, { body: card({}, { status }) }],
+          [`POST ${ONE}/correct`]: { ...reply, wait },
+        };
+        const { bff, unmount } = await typeDate(routes);
+        await save();
+        unmount();
+
+        render(
+          <FluentProvider theme={webLightTheme}>
+            <DocketReviewQueueWidgetView host={hostOf(bff)} />
+          </FluentProvider>
+        );
+        await waitFor(() => expect(rows()).toHaveLength(1));
+        await openRow();
+        expect(await screen.findByLabelText('Office date')).toHaveAttribute('readonly');
+        expect(screen.getByText('Saving...')).toBeInTheDocument();
+        await save();
+        expect(bff.calls('POST', `${ONE}/correct`)).toHaveLength(1);
+
+        await release();
+        await waitFor(() => expect(screen.queryByText('Saving...')).not.toBeInTheDocument());
+        expect(screen.queryAllByLabelText('Office date')).toHaveLength(left);
+        expect(screen.queryAllByTestId('docket-review-not-saved')).toHaveLength(left);
+        await click(backButton());
+        expect(screen.queryAllByRole('alertdialog')).toHaveLength(left);
+      }
+    );
+
+    it('comes back with the message of another decision that was not taken, until a later one is', async () => {
+      const { wait, release } = held();
+      const first = await typeDate({ ...plain, [`POST ${ONE}/reassign`]: { ...problem(503, 'x'), wait } });
+      await click(screen.getByRole('button', { name: 'Assign to me' }));
+      first.unmount();
+      await release();
+
+      setup({ ...plain, [`POST ${ONE}/correct`]: { body: disposition({ status: 'corrected' }) } });
+      expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
+      expect(screen.getByTestId('docket-review-not-saved')).toBeInTheDocument();
+      await save();
+      expect(screen.queryByTestId('docket-review-not-saved')).not.toBeInTheDocument();
     });
 
     it('is there again after a save that failed on screen', async () => {
