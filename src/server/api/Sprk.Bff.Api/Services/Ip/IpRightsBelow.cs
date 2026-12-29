@@ -14,7 +14,7 @@ internal sealed record IpRightBelow(Guid Id, Guid? FilingTypeId, Guid? OfficeId)
 /// The rights directly below a right in a person's request: the application lists them, and the person's own read says which of them they can open. A right they
 /// can't open is never named or counted in an answer or a log: the caller of these reads refuses with one text, or leaves the right to the follow-up.
 /// </summary>
-/// <remarks>Component justification (CLAUDE.md �11). Existing: the key-field change and the copy of a corrected date each listed them with the person's own filter
+/// <remarks>Component justification (CLAUDE.md §11). Existing: the key-field change and the copy of a corrected date each listed them with the person's own filter
 /// on the parent. Extension: both need the same two questions, and neither is the other's part. Cost of doing nothing: the two lists could answer differently for
 /// one right. A static class that takes its dependencies (ADR-010). A read that faults, or a list that is not complete, throws.</remarks>
 internal static class IpRightsBelow
