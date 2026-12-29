@@ -3902,3 +3902,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 build 111 (a8c6a2a4927c437d3b1103babf5d5d74808765b4) LIVE on dev since 22:54:30Z, Console from 58a80c01f2 since 22:52:05Z (Release coordinator's read-back clean).
 - 2026-12-29 IP D1 after the second pass: agreed with conditions by message; full SHA to come. Release step per environment: read the stamp job's report for its two report-only tables, then set CoreAncestor:StampReconciliation:ReportOnlyTables with the owner's go (dev: done 2026-10-15).
 - 2026-12-29 PR 4919 (portal reuses its /me answer for 60 s): AGREE for 02eaeee0e9e5aec30a32f00952938bdadffe2702 plus one change (a 401 or 403 also forgets it) and its test; landed SHA to come.
+- 2026-12-29 onboarding 034 slice 9: the bulk writer's flow suppression is built in the same PR, stated by each caller; I read that shared change with the slice.
