@@ -92,6 +92,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Rules/Closures/ClosureRightSource.cs"] = (EventReading.OneById, 2, "the source Action of a closed Task"),
         ["api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Confirm.cs"] = (EventReading.EngineCheck, 3, "the item a person confirms: it needs the rule's stamps"),
         ["api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.cs"] = (EventReading.EngineCheck, 3, "the Tasks of a block: they need the rule's stamps"),
+        ["api/Sprk.Bff.Api/Services/Rules/Connectors/ConnectorPollService.cs"] = (EventReading.NamesOnly, 1, "the table of a new candidate row, whose Access Permission it asks for"),
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/ActionPlanEvaluator.cs"] = (EventReading.OneById, 1, "the Action of a run"),
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/EngineOpenBlockReader.cs"] = (EventReading.OwnCondition, 2, "rows of a block; a candidate has no block"),
         ["api/Sprk.Bff.Api/Services/Rules/Evaluation/EvaluateActionJobHandler.cs"] = (EventReading.OneById, 1, "the Action of a job"),

@@ -133,6 +133,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Intake.Gate.FactResolverCandidateAccess.FindReadableActionsAsync"] = "a query's filter, as the caller; the ids it finds are shown to that caller and compared with the ones they name, and give no right",
         [Rules + "Execution.Intake.CandidateEventCreator.BodyOf"] = "writes: the body of a new candidate row",
         [Rules + "Execution.Intake.CandidateEventCreator.CreateAsync"] = "writes: seals the new candidate row in its one create",
+        [Rules + "Connectors.ConnectorPollService.PermissionCanBeToldAsync"] = "no row (task 502): the filing a new candidate row would have, asked for its Access Permission; it reads and writes no event",
         [Rules + "Execution.Intake.DataverseCandidateStore.ReadRightAsync"] = "a query's filter; CandidateRow.Check checks every row it answers",
         [Rules + "Execution.Intake.CandidateRow.HasOnlyTheType"] = "leaves out only: a row with a candidate's type and no seal, key or payload is an ordinary event and is skipped; CandidateRow.Check checks every other row",
         [Rules + "Execution.Intake.DataverseCandidateStore.RefuseForeignHolderAsync"] = "refuses only: any row at a new candidate's key stops the create and is logged by its id",

@@ -126,7 +126,7 @@ internal sealed class ConnectorPollService
     {
         var filed = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
         {
-            [EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, rightId),
+            [EngineEventRegardingLock.RightColumn] = new EntityReference(IpRightParents.RightTable, rightId),
         };
         var answer = await _filing.ResolveInheritedAccessPermissionAsync(EngineEventColumns.Table, filed, ct).ConfigureAwait(false);
         return answer is { Status: ParentTopsStatus.Found, Unknown: false };
