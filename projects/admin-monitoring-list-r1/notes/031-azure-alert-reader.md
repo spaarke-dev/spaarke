@@ -24,6 +24,7 @@ Placement: in the BFF, for the reasons in `design.md` §9. One more check in the
 - The read covers the last 30 days. A fired alert older than that is not returned: its row stays as it is, unless a newer resolved alert of the same code is returned, which closes it.
 - Pages are read one after another; an alert that changes during the read can be missed or counted twice until the next run.
 - An alert that fires and is resolved between two runs gets no row.
+- Azure never reports a stateless alert (for example of an activity log rule) as resolved. All known rules resolve; under `azure:other` such an alert keeps the row open, and its text says to set it to Acknowledged.
 - Not checked against Azure (task 032): that the call accepts a resource group as scope, and which read permissions it needs (note 030 section 3).
 
 ## Tests

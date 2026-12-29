@@ -90,8 +90,12 @@ public sealed class SystemAlertCodesTests
     [InlineData(ExecutorCodes.SealRefused, true)]
     [InlineData(EvaluateActionJobHandler.EngineActionUntrustedCode, true)]
     [InlineData(EvaluateActionJobHandler.RightMismatchCode, true)]
+    [InlineData(EvaluateActionJobHandler.CandidateMismatchCode, true)]
+    [InlineData(EvaluateActionJobHandler.BaseDateMismatchCode, true)]
+    [InlineData("rules.evaluate.missed_task_identity", true)]
     [InlineData(EngineOpenBlockCodes.IdentityMismatch, true)]
     [InlineData("rules.release.none", false)]
+    [InlineData(EvaluateActionJobHandler.CandidateUnavailableCode, false)]
     public void BelongsToTheGeneralCode_Control_TellsTheTwoApart(string code, bool expected) =>
         BelongsToTheGeneralCode(code).Should().Be(expected);
 

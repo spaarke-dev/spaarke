@@ -149,7 +149,9 @@ public sealed class SystemAlertCode
 
     /// <summary><c>azure:other</c>: a fired alert of a rule that has no code of its own. The rule's name is in the log only.</summary>
     public static readonly SystemAlertCode AzureOther = Azure(
-        "other", SystemAlertSeverity.Warning, "Azure reported an alert", "See which rule fired.");
+        "other", SystemAlertSeverity.Warning, "Azure reported an alert", "See which rule fired.",
+        closing: "The alert closes by itself when Azure reports it resolved. Azure never does so for some rules: then set this alert to "
+            + "Acknowledged, and close it when Azure no longer lists it.");
 
     private SystemAlertCode(
         SystemAlertArea area, string kind, SystemAlertSeverity severity, AlertSubjectKind subjectKind, string title, string whatToDo, string? link)
@@ -186,14 +188,14 @@ public sealed class SystemAlertCode
 
     public override string ToString() => Name;
 
-    private static SystemAlertCode Azure(string kind, SystemAlertSeverity severity, string title, string firstStep) => Define(
+    private static SystemAlertCode Azure(string kind, SystemAlertSeverity severity, string title, string firstStep,
+        string closing = "The alert closes by itself when Azure reports it resolved.") => Define(
         SystemAlertArea.Azure,
         kind,
         severity,
         AlertSubjectKind.None,
         title,
-        firstStep + " Open Azure Monitor alerts for this environment for details. "
-            + "The alert closes by itself when Azure reports it resolved.");
+        firstStep + " Open Azure Monitor alerts for this environment for details. " + closing);
 
     private static SystemAlertCode Define(
         SystemAlertArea area,
@@ -223,7 +225,8 @@ public sealed class SystemAlertReason
     public static readonly SystemAlertReason RunFailed = Define("run-failed");
 
     // The reason codes of a failed rules run (FR-24) that are shown under their own name. Only listed codes are; every other code shares
-    // rules:run-stopped-other. Agree a new line with the owner of the rules engine first. These are the codes the engine itself uses.
+    // rules:run-stopped-other. A new line needs a yes of spaarke-rules-engine-r1 and of uac-r2 first.
+    // These are the codes the engine itself uses.
 
     static SystemAlertReason()
     {
@@ -238,6 +241,11 @@ public sealed class SystemAlertReason
 
             // What a run reads
             "rules.action.incomplete",
+            "rules.evaluate.base_date_unavailable",
+            "rules.evaluate.candidate_unavailable",
+            "rules.evaluate.completed_task_unavailable",
+            "rules.evaluate.missed_task_unavailable",
+            "rules.event_type.read_failed",
             "rules.facts.contract_version",
             "rules.facts.family_unreadable",
             "rules.facts.fault",

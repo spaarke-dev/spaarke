@@ -326,7 +326,7 @@ The code `jobs:failed` covers every job on the scheduler, without code in the jo
 
 #### Failed rules runs
 
-The application log has one line for every `rules.evaluate` run that ended without success, with the exact code, the run id and the job id, whether or not alerts are on. Search it for `no retry will be made` at the times the row shows (event 50503, `RunFailed`). A job whose payload names no run has the job id only.
+The application log has one line for every `rules.evaluate` run that ended without success, with the exact code, the run id and the job id, whether or not alerts are on. Search it for `no retry will be made` at the times the row shows (event 50503, `RunFailed`). A job whose payload names no run has the job id only. For `rules.release.unavailable`, one name for several causes, the cause is in another line: search for `Rules release` and `is not loadable`, or for an error of the release read.
 
 - A run that will be tried again, one that another delivery completed, and one whose Action was deleted raise no alert.
 - Correcting the cause does not close the row, because a later success of another run says nothing about the failed one.
@@ -358,6 +358,7 @@ Where `SystemAlerts:AzureResourceGroupId` is set, `system-alert-sweep` also read
 - **Closes** when Azure returns alerts of the code and all are resolved. An answer without an alert of the code leaves the row as it is.
 - **A read that is refused, fails or is not complete** changes no Azure row. The queue checks still run, and the run of the job fails.
 - An alert that fires and is resolved between two runs gets no row.
+- **Azure never reports some alerts as resolved**, such as those of activity log rules. None of the rules in the table is of that kind, but one shown as `azure:other` can be. Set that row to Acknowledged, or each run opens it again with a new bell. Azure lists the alert for 30 days; close the row after that.
 
 A new alert rule shows as `azure:other` until it has its own entry in `AzureAlertReader` and a code in `SystemAlertCodes.cs`.
 
