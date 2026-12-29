@@ -3824,3 +3824,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 system alerts: PR 4872 LANDED 28fdba1338fb9fc3edfa7e78c440575d65ab9ef6 (compared, identical to the agreed head c6ee5dada9). Not deployed; SystemAlerts:Enabled stays off.
 - 2026-12-29 consolidation-r1 #4636, PR 4884: AGREE at 4aeb5d57924d3364dba0f782a96706ec7f6bbb86 (replaces 7617f32913; by reading). Owner said yes to the PR in that session (reported). Landed SHA to come.
 - 2026-12-29 consolidation-r1 #4636: PR 4884 LANDED 58a80c01f25b9a8b7cc935758c5d6cf94057a43f (compared, identical to the agreed head 4aeb5d5792). Not deployed; server and Console go out in one window; access checks on dev after it.
+- 2026-12-29 build with PR 4884, order settled: Console first, then the server, one window; way back: server first, then the Console. The AGREE on the build waits for its exact SHA and for the rollback answer of consolidation-r1.
