@@ -6,10 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | none active. 21 of 30 done; PR 4688, 4838, 4872 and 4889 are on master |
+| **Task** | 023c, held e-mail: clickable list. 21 of 30 done; PR 4688, 4838, 4872 and 4889 are on master |
 | **Step** | 023b (held e-mail: list, send again, remove) merged on 2026-12-29 (merge commit 2bb283572d) |
 | **Status** | 023b is not deployed (planned for the dev build after 111) and not tried on a real queue |
-| **Next Action** | 023c, when the owner says to start: its short shape goes to uac-r2 before any code. Branch `work/admin-monitoring-list-r1-step2d` |
+| **Next Action** | Wait for the answer of uac-r2 on `notes/023c-held-email-list.md` (sent 2026-12-29), then build 023c on `work/admin-monitoring-list-r1-step2d`. No code before that |
 
 ## State
 
