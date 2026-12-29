@@ -163,7 +163,8 @@ public sealed partial class IpBaseDateChangeTests
             case "no_version": action.Attributes.Remove("versionnumber"); break;
             // The right's own change reads its Action and asks for the application's identity first; the copy does so after it.
             case "actions_not_read":
-                _beforeTransaction = () => _app.Setup(a => a.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+                _beforeTransaction = () => _app.Setup(a => a.RetrieveMultipleAsync(
+                        It.Is<QueryExpression>(q => q.EntityName == "sprk_event" && IpCreatingActionRaiseTests.EventIdsAsked(q).Contains(action.Id)), It.IsAny<CancellationToken>()))
                     .ThrowsAsync(new TimeoutException("down"));
                 break;
             case "no_identity":
@@ -217,17 +218,21 @@ public sealed partial class IpBaseDateChangeTests
         Warnings($"Code: ip_date_copy.{(what == "fault" ? "fault" : "version_moved")} ").Should().ContainSingle();
     }
 
-    /// <summary>A right that already has the date is there; its Action's own difference is an older matter and stays as it is.</summary>
-    [Fact]
-    public async Task PartCorrection_AValidationThatHasTheDateAlready_KeepsItsAction()
+    /// <summary>A right that already has the date is there; its Action follows when it still runs from the replaced date. Another difference is an older matter
+    /// and stays as it is.</summary>
+    [Theory]
+    [InlineData(14, true)]
+    [InlineData(13, false)]
+    public async Task PartCorrection_AValidationThatHasTheDateAlready_GetsItsActionFromTheReplacedDateOnly(int day, bool moved)
     {
         EuropeanWorld();
         Below(Phase(1), date: "2026-04-01", type: ValidationType);
         var action = ActionOf(Phase(1));
+        action["sprk_basedate"] = new DateTime(2026, 3, day);
 
         Saved(await Correct()).Rights.Should().Equal(Row(Phase(1), "FOLLOWED"));
 
-        action["sprk_basedate"].Should().Be(StoredActionDate);
+        action["sprk_basedate"].Should().Be(moved ? CorrectedDate : new DateTime(2026, 3, day));
         _phaseWrites.Should().BeEmpty();
     }
 

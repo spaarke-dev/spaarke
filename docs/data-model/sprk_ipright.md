@@ -85,7 +85,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 
 | Display name | Logical name | Notes |
 |---|---|---|
-| Filing Date | `sprk_filingdate` | On the two PCT phase routes: the filing date of the PCT application (the parent right). On the validation and the unitary route (`XX-PAT-VAL`, `EP-PAT-UP`): the filing date of the European patent (the parent right). Set and checked by the server (`IpInternationalFilingDate`). Written by the application only, after create through the typed changes; a field mapping never fills it |
+| Filing Date | `sprk_filingdate` | On the two PCT phase routes: the filing date of the PCT application (the parent right). On the validation and the unitary route (`XX-PAT-VAL`, `EP-PAT-UP`): the filing date of the European patent (the parent right). Set and checked by the server (`IpInternationalFilingDate`). Written by the application only, at create and after it through the typed changes, which go by the stored date as the application reads it; a field mapping never fills it |
 | Earliest Priority Date | `sprk_earliestprioritydate` | |
 | Publication Date | `sprk_publicationdate` | |
 | Grant Date | `sprk_grantdate` | Patents |

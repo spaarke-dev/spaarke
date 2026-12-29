@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -89,6 +90,68 @@ public partial class IpKeyFieldChangeTests
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Caller.ToString("D") };
         ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
         _jobs = new IpJobRows(_appOnly, Application);
+        // The application's one transaction: a change that gives the right another filing date.
+        _appOnly.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken token) => TransactionAsync(requests, token));
+    }
+
+    /// <summary>The committed transactions of the application, each with its requests in order.</summary>
+    private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
+
+    /// <summary>The version each creating Action has when the transaction comes to it; one that is not here has the version its update names.</summary>
+    private readonly Dictionary<Guid, string> _actionVersions = [];
+
+    /// <summary>As Dataverse: all of it or nothing, each update on the version it names. What a test does at the write (<see cref="ScriptedCaller.OnPatch"/>,
+    /// <see cref="ScriptedCaller.OnSend"/>, <see cref="ScriptedCaller.PatchStatus"/>) holds for the application's write as for the caller's own.</summary>
+    private async Task TransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken token)
+    {
+        _caller.OnPatch?.Invoke();
+        if (_caller.OnSend is { } send)
+            await send(token);
+        if (_caller.PatchStatus == StatusCodes.Status412PreconditionFailed)
+            throw new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
+        if (_caller.PatchStatus >= 400)
+            throw new InvalidOperationException($"Scripted {_caller.PatchStatus}.");
+        foreach (var update in requests.OfType<UpdateRequest>())
+        {
+            update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
+            var stored = update.Target.Id == RightId
+                ? Convert.ToString(_caller.Rows[$"sprk_iprights({RightId:D})"]["versionnumber"], System.Globalization.CultureInfo.InvariantCulture)
+                : _actionVersions.GetValueOrDefault(update.Target.Id, update.Target.RowVersion);
+            if (update.Target.RowVersion != stored)
+                throw new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
+        }
+
+        _jobs.Commit(requests);
+        _transactions.Add(requests);
+    }
+
+    /// <summary>The right as the one committed transaction writes it, by the application, on the version read, with the person who asked for it.</summary>
+    private Entity WrittenByTheApplication()
+    {
+        _caller.Patches.Should().BeEmpty("the one write is the application's");
+        var right = _transactions.Should().ContainSingle().Subject.OfType<UpdateRequest>().Select(u => u.Target)
+            .Should().ContainSingle(t => t.LogicalName == "sprk_ipright").Subject;
+        right.Id.Should().Be(RightId);
+        right.RowVersion.Should().Be(Version.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        right[IpKeyChangePerson.Column].Should().Be(new EntityReference("systemuser", Caller));
+        return right;
+    }
+
+    /// <summary>No write of a record, by the caller or by the application.</summary>
+    private void NothingWritten()
+    {
+        _caller.Patches.Should().BeEmpty();
+        _transactions.Should().BeEmpty();
+    }
+
+    /// <summary>A new change in the same test: what was written before it is not counted.</summary>
+    private void ForgetWrites()
+    {
+        _caller.Patches.Clear();
+        _transactions.Clear();
+        _jobs.Stored.Clear();
+        _jobs.Order.Clear();
     }
 
     /// <summary>The application's read of right <paramref name="id"/>: the row as stored (<see cref="ScriptedCaller.Rows"/>, never what a column
@@ -107,7 +170,7 @@ public partial class IpKeyFieldChangeTests
     internal static Entity StoredAsApplication(ScriptedCaller caller, string table, Guid id, string[] columns)
     {
         string[] status = ["sprk_stageid", "sprk_lifecycle", "sprk_closedreasonid", "versionnumber"], dates = ["sprk_filingdate", "sprk_nationalphaseentrydate"];
-        new string[][] { [.. status, .. dates], status, ["sprk_filingdate", "versionnumber"] }.Any(columns.ToHashSet().SetEquals).Should().BeTrue(
+        new string[][] { [.. status, .. dates], status, ["sprk_filingdate", "versionnumber"], ["sprk_nationalphaseentrydate", "versionnumber"] }.Any(columns.ToHashSet().SetEquals).Should().BeTrue(
             "the comparison with the stored dates, the status after a write without an answer, and the date a right holds: nothing else");
         var stored = caller.Rows[$"sprk_iprights({id:D})"];
         object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
@@ -934,6 +997,9 @@ public partial class IpKeyFieldChangeTests
 
         /// <summary>Records the caller may not append to (RetrievePrincipalAccess answers read only).</summary>
         public HashSet<Guid> NoAppendTo { get; } = new();
+
+        /// <summary>The columns whose definition says they are field-secured.</summary>
+        public HashSet<string> Secured { get; } = new();
         public HashSet<string> Denied { get; } = new();
 
         /// <summary>Right columns (their Web API names) a column profile keeps from the caller: null in their answer, with no error.</summary>
@@ -959,6 +1025,14 @@ public partial class IpKeyFieldChangeTests
             Reads.Add(relativePath);
             if (OnGet?.Invoke(relativePath) is { } scripted)
                 return Task.FromResult(scripted);
+            if (relativePath.StartsWith("EntityDefinitions(LogicalName='", StringComparison.Ordinal) && relativePath.Contains(")/Attributes?", StringComparison.Ordinal))
+            {
+                return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+                {
+                    value = ColumnsAsked(relativePath).Select(c => new { LogicalName = c, IsSecured = Secured.Contains(c) }),
+                })));
+            }
+
             if (relativePath.StartsWith("EntityDefinitions(LogicalName='", StringComparison.Ordinal))
             {
                 var table = relativePath["EntityDefinitions(LogicalName='".Length..relativePath.IndexOf('\'', "EntityDefinitions(LogicalName='".Length)];
@@ -1010,6 +1084,11 @@ public partial class IpKeyFieldChangeTests
                 values = values.ToDictionary(v => v.Key, v => Masked.Contains(v.Key) || MaskedOn.Contains((row, v.Key)) ? null : v.Value);
             return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(values)));
         }
+
+        /// <summary>The columns a question about column definitions names.</summary>
+        public static List<string> ColumnsAsked(string path) =>
+            [.. System.Text.RegularExpressions.Regex.Matches(Uri.UnescapeDataString(path[path.IndexOf("$filter=", StringComparison.Ordinal)..]), "LogicalName eq '([^']+)'")
+                .Select(m => m.Groups[1].Value)];
 
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, long expectedVersion, CancellationToken cancellationToken)
         {

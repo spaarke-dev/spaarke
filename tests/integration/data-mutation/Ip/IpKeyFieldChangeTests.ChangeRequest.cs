@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models;
@@ -12,7 +13,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 (PCT filing date, slice 3): another parent, filing type or filing date of a right creates its change request row
-/// (<c>sprk_processingjob</c>, job type 10) before the caller's write. No row, no change; a change that fails leaves the row and nothing else.
+/// (<c>sprk_processingjob</c>, job type 10): with another filing date in the application's one transaction, else before the caller's write. No row, no change;
+/// a caller's write that fails leaves the row and nothing else.
 /// </summary>
 public partial class IpKeyFieldChangeTests
 {
@@ -25,12 +27,15 @@ public partial class IpKeyFieldChangeTests
         _caller.OnPatch = () => _jobs.Order.Add("change");
     }
 
+    /// <summary>Another filing type with the date the right holds: the caller's own write, after its row.</summary>
+    private static Dictionary<string, object?> TypeAlone => Body(Type(FilingType), Filed("2023-06-01"));
+
     [Theory]
     [InlineData("parent", "PARENT,DATE", "2023-06-01")]
     [InlineData("type", "FILING_TYPE,DATE", "2023-06-01")]
     [InlineData("both", "PARENT,FILING_TYPE,DATE", "2023-06-01")]
     [InlineData("type, the date stays", "FILING_TYPE", null)]
-    public async Task ChangeRequest_AnotherParentOrFilingType_HasItsRow_BeforeTheWrite(string what, string kinds, string? replaced)
+    public async Task ChangeRequest_AnotherParentOrFilingType_HasItsRow_InTheWriteOfTheDate_OrBeforeTheCallersOwn(string what, string kinds, string? replaced)
     {
         ChangeRequestWorld();
 
@@ -39,10 +44,13 @@ public partial class IpKeyFieldChangeTests
             "parent" => Body(Parent(PctTwo)),
             "type" => Body(Type(FilingType), Filed("2024-06-01")),
             "both" => Body(Parent(PctTwo), Type(FilingType), Filed("2024-06-01")),
-            _ => Body(Type(FilingType), Filed("2023-06-01")),
+            _ => TypeAlone,
         })).Should().BeOfType<NoContent>();
 
-        _jobs.Order.Should().Equal("row", "change");
+        if (replaced is null)
+            _jobs.Order.Should().Equal("row", "change");
+        else
+            _transactions.Should().ContainSingle().Which.Select(r => r.GetType()).Should().Equal(typeof(UpdateRequest), typeof(CreateRequest));
         var change = _jobs.Single().Change;
         change.RightId.Should().Be(RightId);
         change.PersonId.Should().Be(Caller, "the request's checked identity");
@@ -118,9 +126,33 @@ public partial class IpKeyFieldChangeTests
             default: There(r => r["sprk_payload"] = "{}"); break;
         }
 
-        Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)
+        Refused(await Change(TypeAlone), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)
             .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
         _jobs.Order.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ChangeRequest_OfAnotherDate_WhoseTeamCantBeRead_TheChangeIsNotMade()
+    {
+        ChangeRequestWorld();
+        _jobs.TeamReadFault = new TimeoutException("down");
+
+        Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+        _jobs.Stored.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(StatusCodes.Status412PreconditionFailed, StatusCodes.Status409Conflict)]
+    [InlineData(StatusCodes.Status500InternalServerError, StatusCodes.Status503ServiceUnavailable)]
+    public async Task ChangeRequest_OfAnotherDateThatFails_IsNotThereEither(int status, int answered)
+    {
+        ChangeRequestWorld();
+        _caller.PatchStatus = status;
+
+        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(answered);
+
+        NothingWritten();
+        _jobs.Stored.Should().BeEmpty();
     }
 
     [Fact]
@@ -130,7 +162,7 @@ public partial class IpKeyFieldChangeTests
         ChangeRequestWorld();
         _jobs.BeforeCreate = row => _jobs.Seed(row.Id, r => r["sprk_payload"] = row["sprk_payload"]);
 
-        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
+        (await Change(TypeAlone)).Should().BeOfType<NoContent>();
         _jobs.Order.Should().Equal("change");
         _jobs.Single();
     }
@@ -144,7 +176,7 @@ public partial class IpKeyFieldChangeTests
         ChangeRequestWorld();
         _caller.PatchStatus = status;
 
-        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<ProblemHttpResult>();
+        (await Change(TypeAlone)).Should().BeOfType<ProblemHttpResult>();
 
         _jobs.Single().Change.RightId.Should().Be(RightId);
         _appOnly.Invocations.Where(i => i.Method.Name is not (nameof(IGenericEntityService.RetrieveAsync) or nameof(IGenericEntityService.RetrieveMultipleAsync)
@@ -160,12 +192,12 @@ public partial class IpKeyFieldChangeTests
         _jobs.BeforeCreate = _ =>
         {
             _jobs.BeforeCreate = null;
-            other = Change(Body(Parent(PctTwo))).GetAwaiter().GetResult();
+            other = Change(TypeAlone).GetAwaiter().GetResult();
             _caller.PatchStatus = StatusCodes.Status412PreconditionFailed; // the first write moved the version
             StoredRightRow["versionnumber"] = Version + 1;
         };
 
-        Problem(await Change(Body(Parent(PctTwo))), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+        Problem(await Change(TypeAlone), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
 
         other.Should().BeOfType<NoContent>();
         _jobs.Stored.Should().HaveCount(2, "the one of the request that failed stays, and is closed by the follow-up");

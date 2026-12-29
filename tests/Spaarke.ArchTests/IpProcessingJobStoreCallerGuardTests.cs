@@ -5,7 +5,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-ip-module-r1 (PCT filing date, slice 3): a change request row of the IP store is created by the two typed changes of a right only, each by its
-/// own method: the base-date change in its transaction, the key-field change before its write. No create of a right, job or other route makes one.
+/// own method: the base-date change in its transaction (the application's write of a key-field change and a late move of a creating Action take the row from it,
+/// <c>IpBaseDateChange.ChangeRowAsync</c>), the key-field change before the caller's own write. No create of a right, job or other route makes one.
 /// Only the follow-up (<see cref="IpFactsChangedJob"/>) lists the open rows and updates one. Only the administrators' list (<c>IpUnfinishedList</c>) reads what is
 /// not finished: it is behind the administrator role, writes nothing, and trims the rights to the caller.
 /// Enforced by: this guard, with a control that must fire.

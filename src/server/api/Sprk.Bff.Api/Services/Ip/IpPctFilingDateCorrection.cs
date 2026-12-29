@@ -53,6 +53,10 @@ internal sealed record IpDateToCopy(Guid SourceRightId, string SourceCode, DateO
 /// base-date change does (<see cref="IpBaseDateChange"/>). The right is <see cref="IpDateCopyOutcome.NotYet"/> and nothing is written when there are two
 /// Actions, when one is not the application's own for this right or could not be read, and when its base date is not the date the right holds now: an
 /// earlier difference is not settled here. With no Action there only the right is written; none is made.</para>
+/// <para><b>An Action that was created in between</b> (<see cref="IpLateActionMove.MoveLateActionAsync"/>, for the base-date change too). After a validation was written without an
+/// Action, or when it has the date already, an Action of it that runs from the replaced date is moved, while the validation holds the new one, in a transaction of
+/// its own with a change request of its own. When that does not succeed the right has its date and is <see cref="IpDateCopyOutcome.NotYet"/>: the follow-up tries
+/// again.</para>
 /// <para><b>Why a right is not there yet</b> is one of the <c>ip_date_copy.</c> codes, for the log and the follow-up's row only. The answer of a request
 /// says <c>NOT_YET</c>.</para>
 /// <para><b>The request</b> (<see cref="ReadableRightsBelowAsync"/>, <see cref="CopyForCallerAsync"/>). The rights directly below are read
@@ -195,8 +199,8 @@ internal static class IpPctFilingDateCorrection
     /// <see cref="IpDateCopyOutcome.NotYet"/>, and one the caller can't read any more, or that does not take its date from there any more, is left out.
     /// </summary>
     internal static async Task<IReadOnlyList<RightOutcome>> CopyForCallerAsync(
-        IDataverseUserClient user, IGenericEntityService entities, IReadOnlyList<Guid> rights, IpDateToCopy copy, WriteTimeLimit limit, TimeProvider clock,
-        ILogger logger, CancellationToken ct)
+        IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, IReadOnlyList<Guid> rights, IpDateToCopy copy, WriteTimeLimit limit,
+        TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         using var requestLimit = new CancellationTokenSource(RequestTimeLimit, clock);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(requestLimit.Token, ct);
@@ -209,7 +213,7 @@ internal static class IpPctFilingDateCorrection
             {
                 try
                 {
-                    (outcome, _) = await CopyAsync(read, entities, rights[i], copy, limit, logger, stop.Token, readAsCaller: true).ConfigureAwait(false);
+                    (outcome, _) = await CopyAsync(read, entities, configuration, rights[i], copy, limit, logger, stop.Token, readAsCaller: true).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -233,8 +237,8 @@ internal static class IpPctFilingDateCorrection
     /// <param name="readAsCaller">Whether <paramref name="read"/> is the caller's: the date the right holds is then read once more, as the application, after the
     /// caller's own read of the right, and must be of the same version.</param>
     internal static async Task<(IpDateCopyOutcome? Outcome, string? NotYetCode)> CopyAsync(
-        IpRecordLookup read, IGenericEntityService entities, Guid rightId, IpDateToCopy copy, WriteTimeLimit limit, ILogger logger, CancellationToken ct,
-        bool readAsCaller = false)
+        IpRecordLookup read, IGenericEntityService entities, IConfiguration configuration, Guid rightId, IpDateToCopy copy, WriteTimeLimit limit, ILogger logger,
+        CancellationToken ct, bool readAsCaller = false)
     {
         (IpDateCopyOutcome?, string?) NotYet(string code, Exception? ex = null)
         {
@@ -266,15 +270,23 @@ internal static class IpPctFilingDateCorrection
 
             if (readAsCaller)
             {
-                if (await IpKeyFieldChange.StoredFilingDateAsApplicationAsync(rightId, entities, ct).ConfigureAwait(false) is not { } stored)
+                if (await IpKeyFieldChange.StoredBaseDateAsApplicationAsync(rightId, IpBaseDateMap.FilingDateColumn, entities, ct).ConfigureAwait(false) is not { } stored)
                     return NotYet(NotReadCode);
                 if (stored.Version != versionRead)
                     return NotYet(VersionMovedCode);
-                held = stored.FilingDate;
+                held = stored.Date;
             }
 
+            // A validation that has the date, now or already: its creating Action that still runs from the replaced one follows.
+            async Task<(IpDateCopyOutcome?, string?)> FollowedAsync() =>
+                from == IpFilingDateOrigin.EuropeanPatent && copy is { Date: { } now, Replaced: { } was } && was != now
+                && await IpLateActionMove.MoveLateActionAsync(read, entities, configuration,
+                    new IpSavedDate(rightId, type!.Value, IpBaseDateMap.FilingDateColumn, was, now, copy.PersonId), limit, logger, ct).ConfigureAwait(false) is { } left
+                    ? NotYet(left)
+                    : (IpDateCopyOutcome.Followed, null);
+
             if (Settled(held, copy) is { } settled)
-                return (settled, null);
+                return settled == IpDateCopyOutcome.Followed ? await FollowedAsync().ConfigureAwait(false) : (settled, null);
 
             var decision = IpInternationalFilingDate.Decide(
                 from, IpPctParent.Of(copy.SourceCode, copy.Date), namesFilingDate: false, held, entryDate: null);
@@ -282,7 +294,7 @@ internal static class IpPctFilingDateCorrection
             UpdateRequest? action = null;
             if (from == IpFilingDateOrigin.EuropeanPatent)
             {
-                (action, var notYet) = await ActionToMoveAsync(read, entities, rightId, type!.Value, held, date, ct).ConfigureAwait(false);
+                (action, var notYet) = await ActionToMoveAsync(read, entities, rightId, type!.Value, IpBaseDateMap.FilingDateColumn, held, date, ct).ConfigureAwait(false);
                 if (notYet is not null)
                     return NotYet(notYet);
             }
@@ -290,20 +302,22 @@ internal static class IpPctFilingDateCorrection
             var fields = new Dictionary<string, object>(StringComparer.Ordinal) { [IpBaseDateMap.FilingDateColumn] = date };
             IpKeyChangePerson.Set(fields, copy.PersonId);
             var version = versionRead.ToString(CultureInfo.InvariantCulture);
-            using var send = limit.StartSend(ct);
-            if (action is null)
+            using (var send = limit.StartSend(ct))
             {
-                await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, rightId, version, fields, send.Token).ConfigureAwait(false);
-            }
-            else
-            {
-                var right = new Entity(IpFamilyInvariant.RightTable, rightId) { RowVersion = version };
-                right.Attributes.AddRange(fields);
-                await entities.ExecuteTransactionAsync(
-                    [new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, action], send.Token).ConfigureAwait(false);
+                if (action is null)
+                {
+                    await entities.UpdateIfRowVersionMatchesAsync(IpFamilyInvariant.RightTable, rightId, version, fields, send.Token).ConfigureAwait(false);
+                }
+                else
+                {
+                    var right = new Entity(IpFamilyInvariant.RightTable, rightId) { RowVersion = version };
+                    right.Attributes.AddRange(fields);
+                    await entities.ExecuteTransactionAsync(
+                        [new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, action], send.Token).ConfigureAwait(false);
+                }
             }
 
-            return (IpDateCopyOutcome.Followed, null);
+            return action is null ? await FollowedAsync().ConfigureAwait(false) : (IpDateCopyOutcome.Followed, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -312,12 +326,13 @@ internal static class IpPctFilingDateCorrection
     }
 
     /// <summary>
-    /// The update of the creating Action that runs from the right's filing date, to <paramref name="date"/>, for the right's own transaction; neither when the
-    /// filing type's Action does not run from it or none is there; or why the right can't get the date (see the class remarks). The Action is looked for at
-    /// every id it can have for the type's code, as the application, and one with that code at another id counts too. Its state is not asked.
+    /// THE one decision whether a right's creating Action may be moved to another date: the update of the Action that runs from the right's <paramref name="column"/>,
+    /// to <paramref name="date"/>, for the caller's transaction; neither when the filing type's Action does not run from it or none is there; or why the right can't
+    /// get the date (see the class remarks). The Action is looked for at every id it can have for the type's code, as the application, and one with that code at
+    /// another id counts too. Its state is not asked.
     /// </summary>
-    private static async Task<(UpdateRequest? Move, string? NotYetCode)> ActionToMoveAsync(
-        IpRecordLookup read, IGenericEntityService entities, Guid rightId, Guid filingTypeId, DateOnly? held, DateTime date, CancellationToken ct)
+    internal static async Task<(UpdateRequest? Move, string? NotYetCode)> ActionToMoveAsync(
+        IpRecordLookup read, IGenericEntityService entities, Guid rightId, Guid filingTypeId, string column, DateOnly? held, DateTime date, CancellationToken ct)
     {
         try
         {
@@ -327,7 +342,7 @@ internal static class IpPctFilingDateCorrection
             var mapping = IpBaseDateMap.Resolve(code);
             if (mapping.Kind is IpBaseDateMapKind.NoCode or IpBaseDateMapKind.Unknown)
                 return (null, ActionNotReadCode);
-            if (mapping.Column != IpBaseDateMap.FilingDateColumn)
+            if (mapping.Column != column)
                 return (null, null);
 
             var actions = (await IpCreatingActionWriter.ReadActionsOfAsync(entities, rightId, ct).ConfigureAwait(false))

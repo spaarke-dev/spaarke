@@ -159,9 +159,7 @@ internal static class CallerWriteAuthorization
         var columnFilter = string.Join(" or ", asked.Select(c => $"LogicalName eq '{c}'"));
         if (asked.Length > 0 || item.Columns.Count == 0)
         {
-            var attributes = await user.GetAsync(
-                $"EntityDefinitions(LogicalName='{table}')/Attributes?$select=LogicalName,IsSecured&$filter={Uri.EscapeDataString(columnFilter)}", ct)
-                .ConfigureAwait(false);
+            var attributes = await SecurityOfColumnsAsync(user, table, columnFilter, ct).ConfigureAwait(false);
             if (!attributes.IsSuccess)
                 return new Outcome { ClientFailure = attributes };
 
@@ -175,6 +173,32 @@ internal static class CallerWriteAuthorization
         }
 
         return Outcome.Allowed;
+    }
+
+    private static Task<DataverseUserResponse> SecurityOfColumnsAsync(IDataverseUserClient user, string table, string columnFilter, CancellationToken ct) =>
+        user.GetAsync($"EntityDefinitions(LogicalName='{table}')/Attributes?$select=LogicalName,IsSecured&$filter={Uri.EscapeDataString(columnFilter)}", ct);
+
+    /// <summary>
+    /// The first of <paramref name="columns"/> of <paramref name="table"/> under field-level security, for an UPDATE the application makes for a caller; it exempts
+    /// nothing, so the caller of this method names the columns it asks about. <c>Answered</c> is false when the definitions were not read, or say nothing about one
+    /// of the columns: nothing may be written then.
+    /// </summary>
+    internal static async Task<(bool Answered, string? Secured)> SecuredColumnOfAsync(
+        IDataverseUserClient user, string table, IReadOnlyCollection<string> columns, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(columns);
+        if (columns.Count == 0)
+            return (true, null);
+        var answer = await SecurityOfColumnsAsync(user, table, string.Join(" or ", columns.Select(c => $"LogicalName eq '{c}'")), ct).ConfigureAwait(false);
+        if (answer is not { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } body }
+            || !body.TryGetProperty("value", out var attributes) || attributes.ValueKind != JsonValueKind.Array)
+        {
+            return (false, null);
+        }
+
+        var named = attributes.EnumerateArray().Select(a => a.TryGetProperty("LogicalName", out var name) ? name.GetString() : null);
+        return SecuredColumnIn(body) is { } secured ? (true, secured) : (!columns.Except(named, StringComparer.OrdinalIgnoreCase).Any(), null);
     }
 
     /// <summary>(2) of <see cref="CheckCallerMayCreateAsync"/>, for a pair whose id is a record id (or absent).</summary>

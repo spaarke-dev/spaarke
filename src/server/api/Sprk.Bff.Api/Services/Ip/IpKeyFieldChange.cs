@@ -1,7 +1,9 @@
+using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
@@ -9,6 +11,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -29,6 +32,13 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IDataverseUserClient"/>), so Dataverse applies their Read, Write, Append and AppendTo; a row they cannot read and a
 /// row that does not exist get one 404. The checks read the records the row names as the caller
 /// (<see cref="OwnedChildWrite.CallerDisplayRecords"/>).</para>
+/// <para><b>With another filing date, as the application.</b> A change that gives the right another filing date is one write of the application: the changed
+/// fields, the derived columns, the date and the person (<see cref="IpKeyChangePerson"/>), a closed set of columns (<see cref="ApplicationColumns"/>), on the version
+/// read before the checks, in one transaction with its change request. What Dataverse would ask of the person is asked as the person directly before it
+/// (<see cref="CallerMayMakeChangeAsync"/>): a missing right is 403 <c>record_creation.denied</c>, a question without an answer 503, nothing written. A version that
+/// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, never sent again; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>.</para>
+/// <para><b>The stored base dates</b> are the application's read of them, after the person's own read of the right: for every comparison, for whether the right
+/// holds a filing date, and for the date a change request names as replaced. One that is stored and is no date is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
 /// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
 /// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: one 403
 /// <c>record_creation.denied</c>), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
@@ -56,15 +66,15 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// application is set in the same write. A filing type change into or out of the phase routes, on a right that holds a filing date, with no
 /// recorded date to set, names <c>sprk_filingdate</c> beside the type (a date or <c>null</c>): else 400
 /// <see cref="IpErrorCodes.FilingDateRequiredWithType"/>. A validation and a unitary patent take the date of their European patent by the same rules, with
-/// 400 <see cref="IpErrorCodes.FilingDateFromEuropean"/> for a stored parent the person can't open. The body takes that column only with a filing type or parent change. The write is the
-/// caller's own, so its audit row names them (<see cref="IpKeyChangePerson"/>).</para>
+/// 400 <see cref="IpErrorCodes.FilingDateFromEuropean"/> for a stored parent the person can't open. The body takes that column only with a filing type or parent change.</para>
 /// <para><b>A PCT application or a European patent</b> (<see cref="IpPctFilingDateCorrection"/>). A change that gives another filing date to a right that is
 /// one before or after it is behind that setting: off, replacing or clearing a stored date is 503 <see cref="IpErrorCodes.PctFilingDateNotAvailable"/>, and the
 /// first date of a right that holds none, on the version read, is saved like any other change and has no sentence of its own; on, a right that is one after it answers 200
 /// with the two sentences of a corrected date, and the rights below it follow with the follow-up (<see cref="IpFactsChangedJob"/>).</para>
-/// <para><b>The creating Action's date.</b> An Action that runs from the filing date is written by the application, not in the caller's write, so a
-/// change that would give the right another filing date beside one is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, unless the change leaves
-/// that Action behind (the right's creating code after it is another one). A date that is the right's own is changed first on its own route, which writes both
+/// <para><b>The creating Action's date.</b> A validation that gets another European patent, and with it another filing date, takes its creating Action along in the
+/// same transaction, when the parent is all that changes and its one Action may be moved (<see cref="ActionToTakeAlongAsync"/>). Any other
+/// change that would give the right another filing date beside an Action that runs from it is 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, unless the change
+/// leaves that Action behind (the right's creating code after it is another one). A date that is the right's own is changed first on its own route, which writes both
 /// in one transaction; for a right that takes it from its parent before the change, the refusal has a text of its own
 /// (<see cref="IpInternationalFilingDateRule.HasActionFromParentDetail"/>).</para>
 /// <para><b>A filing type with another creating code</b> (<c>NONE</c> included). The right's creating Action is read as the application before the
@@ -75,8 +85,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="ChangeMayBeSavedAsync"/>), unless a person deleted the Action of the new code, which the answer says
 /// (<see cref="KeyChangeNotices"/>). A filing type change that ends with an Action of the new type's own code on another date than the right has
 /// after it (the type was changed back and the date in between) is saved, and the answer says so.</para>
-/// <para><b>The change request.</b> A change of a right's parent, filing type or filing date first creates its row in <c>sprk_processingjob</c>
-/// (<see cref="IpProcessingJobStore.KeepBeforeChangeAsync"/>), after every check and before the write, on every route a right can be on. Without
+/// <para><b>The change request.</b> A change of a right's parent, filing type or filing date has its row in <c>sprk_processingjob</c>, after every check, on every
+/// route a right can be on: in the application's transaction with another filing date (<see cref="IpBaseDateChange.ChangeRowAsync"/>), else before the caller's
+/// write (<see cref="IpProcessingJobStore.KeepBeforeChangeAsync"/>). Without
 /// the row nothing is written: 503 <see cref="IpErrorCodes.ChangeNotAvailable"/> without exactly one owner team, 500 otherwise.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the generic update paths (the child-records PATCH, the chat
 /// update tool, the playbook writers), which now refuse these columns. Extension: none of them can run the IP checks without a new
@@ -85,7 +96,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para>ADR-010: a static class with its dependencies passed in; no DI registration. ADR-015: identifiers and codes are logged,
 /// never a number or a title.</para>
 /// </remarks>
-internal static class IpKeyFieldChange
+internal static partial class IpKeyFieldChange
 {
     /// <summary>Whether a filing type change is refused while the right has the Action of the earlier type. The delete route must be live first.</summary>
     internal const bool RefusesTypeChangeBesideAction = false;
@@ -474,22 +485,61 @@ internal static class IpKeyFieldChange
         if (entity == IpFamilyInvariant.RightTable && (filingDate.Changes || FilingTypeChanged(change, stored.Values)))
         {
             (action, var actionRefusal) = await CreatingActionAsync(
-                    id, stored, values, filingDate, creatingAction ?? new CreatingActionStep(null), user, entities, logger, traceId, ct)
+                    id, stored, values, phase, filingDate, creatingAction ?? new CreatingActionStep(null), user, entities, logger, traceId, ct)
                 .ConfigureAwait(false);
             if (actionRefusal is not null)
                 return actionRefusal;
         }
 
-        // ── The change request row, before the write: without it a new filing date, parent or filing type is not written ───────────────
+        // ── A change that gives the right another filing date is written as the application, in one transaction with its change request and, where one moves
+        // with it, the creating Action. What the caller needs for it is asked as the caller first (CallerMayMakeChangeAsync) ─────────────
         var changeId = Guid.NewGuid(); // once per request, before anything is written
-        if (entity == IpFamilyInvariant.RightTable && ChangedFacts(change, stored.Values, filingDate) is { Count: > 0 } facts
-            && await RecordChangeAsync(id, changeId, facts, filingDate.Changes ? phase!.StoredFilingDate : null, person, entities, configuration, logger, traceId, ct)
-                .ConfigureAwait(false) is { } notRecorded)
+        IReadOnlyList<IpFactsChangeKind> facts = entity == IpFamilyInvariant.RightTable ? ChangedFacts(change, stored.Values, filingDate) : [];
+        List<OrganizationRequest>? asApplication = null;
+        if (filingDate.Changes)
+        {
+            // The fields that get another value; the derived columns belong to the identity, which a move with its Action leaves as it is.
+            var rightColumns = new Dictionary<string, object>(StringComparer.Ordinal);
+            foreach (var (column, value) in change.Where(c => Changed(change, stored.Values, c.Key)))
+                rightColumns[column] = value ?? DBNull.Value;
+            if (action.Move is null)
+            {
+                foreach (var (column, value) in derived)
+                    rightColumns[column] = value ?? DBNull.Value;
+            }
+
+            rightColumns[IpBaseDateMap.FilingDateColumn] = filingDate.Date is { } day ? day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified) : DBNull.Value;
+            IpKeyChangePerson.Set(rightColumns, person);
+            if (RowForApplication(id, version, rightColumns) is not { } right)
+            {
+                logger.LogError("[IP-KEY-CHANGE] {Id}: a column or value of the change is not one the application writes; nothing was changed | Columns: {Columns} (traceId={TraceId})",
+                    id, string.Join(",", rightColumns.Keys), traceId);
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "A check could not be completed, so nothing was changed.", traceId);
+            }
+
+            if (await CallerMayMakeChangeAsync(id, change, stored.Values, rightColumns.Keys, person, user, logger, traceId, ct).ConfigureAwait(false) is { } notAllowed)
+                return notAllowed;
+
+            var (changeRow, rowRefusal) = await IpBaseDateChange.ChangeRowAsync(
+                "[IP-KEY-CHANGE]", id, changeId, facts, phase!.StoredFilingDate, person, entities, configuration, logger, traceId, ct).ConfigureAwait(false);
+            if (rowRefusal is not null)
+                return rowRefusal;
+
+            asApplication = [new UpdateRequest { Target = right, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }];
+            if (action.Move is not null)
+                asApplication.Add(action.Move);
+            asApplication.Add(changeRow!);
+        }
+
+        // ── Any other change: the change request row, before the write: without it a new parent or filing type is not written ─────────
+        else if (facts.Count > 0
+                 && await RecordChangeAsync(id, changeId, facts, person, entities, configuration, logger, traceId, ct).ConfigureAwait(false) is { } notRecorded)
         {
             return notRecorded;
         }
 
-        // ── One write, as the caller, conditional on the version read ────────────────────────────────────────────────
+        // ── One write of any other change, as the caller, conditional on the version read ────────────────────────────
         var patch = new JsonObject();
         foreach (var (column, value) in change)
         {
@@ -507,9 +557,6 @@ internal static class IpKeyFieldChange
                     break;
             }
         }
-
-        if (filingDate.Changes)
-            patch[IpBaseDateMap.FilingDateColumn] = filingDate.Date is { } date ? IpInternationalFilingDateRule.Text(date) : null;
 
         foreach (var (column, value) in derived)
             patch[column] = (string?)value;
@@ -586,7 +633,15 @@ internal static class IpKeyFieldChange
             try
             {
                 using var send = limit?.StartSend(token);
-                written = await user.PatchAsync(path, patch.ToJsonString(), version, send?.Token ?? token).ConfigureAwait(false);
+                if (asApplication is null)
+                {
+                    written = await user.PatchAsync(path, patch.ToJsonString(), version, send?.Token ?? token).ConfigureAwait(false);
+                }
+                else
+                {
+                    await entities.ExecuteTransactionAsync(asApplication, send?.Token ?? token).ConfigureAwait(false);
+                    written = DataverseUserResponse.Ok(StatusCodes.Status204NoContent, null);
+                }
             }
             catch (WriteTooLateException)
             {
@@ -594,6 +649,12 @@ internal static class IpKeyFieldChange
                     entity, id, IpInternationalFilingDateRule.TooLateCode, traceId);
                 return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                     "A check could not be completed, so nothing was changed.", traceId);
+            }
+            catch (Exception ex) when (asApplication is not null
+                                       && (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex) || DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex)))
+            {
+                // The transaction names which of the two it was: the right or its Action changed since it was read, or the identity is taken.
+                return RefusedAtTheWrite(entity, id, identityTaken: ex is not DBConcurrencyException && !SignalWriter.IsConcurrencyVersionMismatch(ex), logger, traceId);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
             {
@@ -633,13 +694,7 @@ internal static class IpKeyFieldChange
             // The row's version as it is now: unchanged, the 412 was the identity key; changed, someone wrote in between.
             var now = await user.GetAsync($"{path}?$select=versionnumber", ct).ConfigureAwait(false);
             var unchanged = now is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } nowRow } && VersionOf(nowRow) == version;
-            logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id} refused at the write: {Code} (traceId={TraceId})", entity, id,
-                unchanged ? IpErrorCodes.IdentityDuplicate : IpErrorCodes.ChangeConflict, traceId);
-            return unchanged
-                ? Problem(StatusCodes.Status409Conflict, IpErrorCodes.IdentityDuplicate,
-                    "Another IP right already has this office, IP type, number and identity discriminator, so nothing was changed.", traceId)
-                : Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-                    "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
+            return RefusedAtTheWrite(entity, id, identityTaken: unchanged, logger, traceId);
         }
 
         logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: the write failed (status {Status}, {ErrorCode}) (traceId={TraceId})",
@@ -660,6 +715,18 @@ internal static class IpKeyFieldChange
         }
 
         return NotConfirmed(traceId);
+    }
+
+    /// <summary>The 409 of a write that Dataverse refused as a whole: the identity key is taken, or a record was changed after it was read.</summary>
+    private static IResult RefusedAtTheWrite(string entity, Guid id, bool identityTaken, ILogger logger, string traceId)
+    {
+        logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id} refused at the write: {Code} (traceId={TraceId})", entity, id,
+            identityTaken ? IpErrorCodes.IdentityDuplicate : IpErrorCodes.ChangeConflict, traceId);
+        return identityTaken
+            ? Problem(StatusCodes.Status409Conflict, IpErrorCodes.IdentityDuplicate,
+                "Another IP right already has this office, IP type, number and identity discriminator, so nothing was changed.", traceId)
+            : Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
     }
 
     /// <summary>The log code of a change without a known outcome that was not saved: no creating Action is raised.</summary>
@@ -887,16 +954,16 @@ internal static class IpKeyFieldChange
     }
 
     /// <summary>
-    /// The right's version and filing date now, by the application's read, for a write that goes by the date the right holds
-    /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>, <see cref="Engine.IpCreatingActionWriter"/>'s late move). <c>null</c>: no row, no version, or what is stored is
-    /// not a date. A fault is thrown. It reaches no answer to the caller.
+    /// The right's version and its base date in <paramref name="column"/> now, by the application's read, for a write that goes by the date the right holds
+    /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>, <see cref="IpLateActionMove.MoveLateActionAsync"/>). <c>null</c>: no row, no version, or what is
+    /// stored is not a date. A fault is thrown. It reaches no answer to the caller.
     /// </summary>
-    internal static async Task<(long Version, DateOnly? FilingDate)?> StoredFilingDateAsApplicationAsync(
-        Guid id, IGenericEntityService entities, CancellationToken ct)
+    internal static async Task<(long Version, DateOnly? Date)?> StoredBaseDateAsApplicationAsync(
+        Guid id, string column, IGenericEntityService entities, CancellationToken ct)
     {
-        var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [IpBaseDateMap.FilingDateColumn, VersionColumn], ct).ConfigureAwait(false);
+        var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [column, VersionColumn], ct).ConfigureAwait(false);
         return row is not null && ApplicationVersionOf(row) is { } version
-               && Spaarke.Dataverse.Ip.IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue(IpBaseDateMap.FilingDateColumn, out var value) ? value : null, out var date)
+               && Spaarke.Dataverse.Ip.IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue(column, out var value) ? value : null, out var date)
             ? (version, date)
             : null;
     }
@@ -1047,18 +1114,19 @@ internal static class IpKeyFieldChange
     }
 
     /// <summary>
-    /// Creates the change request row (<see cref="IpProcessingJobStore"/>) before the caller's write; <c>null</c> when it is there and the write may
+    /// Creates the change request row (<see cref="IpProcessingJobStore"/>) before the caller's own write; <c>null</c> when it is there and the write may
     /// follow. A write that then fails, or whose outcome is not known, leaves the row. The follow-up (<see cref="IpFactsChangedJob"/>) tells the engine about the
-    /// right and its descendants as they are then, and closes the row by the same rule as any other.
+    /// right and its descendants as they are then, and closes the row by the same rule as any other. A change with another filing date has its row in the
+    /// application's transaction instead (<see cref="IpBaseDateChange.ChangeRowAsync"/>).
     /// </summary>
     private static async Task<IResult?> RecordChangeAsync(
-        Guid id, Guid changeId, IReadOnlyList<IpFactsChangeKind> facts, DateOnly? replacedDate, Guid person, IGenericEntityService entities,
+        Guid id, Guid changeId, IReadOnlyList<IpFactsChangeKind> facts, Guid person, IGenericEntityService entities,
         IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
     {
         const string tag = "[IP-KEY-CHANGE]";
         try
         {
-            var content = new IpFactsChange(id, facts, person, replacedDate).ToContent();
+            var content = new IpFactsChange(id, facts, person).ToContent();
             var answer = await IpProcessingJobStore.KeepBeforeChangeAsync(
                 entities, configuration, Models.ProcessingJobType.IpFactsChanged, changeId, content, ct).ConfigureAwait(false);
 
@@ -1228,16 +1296,20 @@ internal static class IpKeyFieldChange
         bool Raises, IReadOnlyList<KeyChangeNotice> Notices, string? LeftCode, string? CreatingCode, IReadOnlyList<Guid> OnOtherDate)
     {
         internal static ActionAfterChange Nothing { get; } = new(false, [], null, null, []);
+
+        /// <summary>The update that gives the right's creating Action the right's new filing date, for the right's own transaction; <c>null</c>: none moves.</summary>
+        internal UpdateRequest? Move { get; init; }
     }
 
     /// <summary>
     /// The right's creating Action against the change, before anything is written: the rows at its four ids, read as the application
     /// (<see cref="IpCreatingActionWriter.ReadActionsOfAsync"/>), and the creating codes of the filing type before and after, read as the caller. The
     /// refusals are 400 <see cref="IpErrorCodes.FilingDateHasAction"/>, 409 <see cref="IpErrorCodes.FilingTypeHasAction"/> and, for a read that
-    /// faults, 500. A right that is not active and has no Action asks for no code.
+    /// faults, 500. A right that is not active and has no Action asks for no code. The one Action that takes the new filing date with the right is
+    /// <see cref="ActionToTakeAlongAsync"/>'s.
     /// </summary>
     private static async Task<(ActionAfterChange Action, IResult? Refusal)> CreatingActionAsync(
-        Guid id, StoredRow storedRight, IReadOnlyDictionary<string, object?> values, FilingDateWrite filingDate, CreatingActionStep step,
+        Guid id, StoredRow storedRight, IReadOnlyDictionary<string, object?> values, PhaseChange? phase, FilingDateWrite filingDate, CreatingActionStep step,
         IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
         var stored = storedRight.Values;
@@ -1271,13 +1343,18 @@ internal static class IpKeyFieldChange
             return (ActionAfterChange.Nothing, afterFailure);
         after = after?.Trim();
 
-        // The Action that runs from the filing date can't follow it in the caller's write. One the change leaves behind keeps its own date; a row
-        // whose own code says nothing is taken for one that runs from the filing date.
+        // The Action that runs from the filing date follows it only where a validation moves to another European patent. One the change leaves behind keeps its
+        // own date; a row whose own code says nothing is taken for one that runs from the filing date.
         if (filingDate.Changes && held.Any(h => IpCreatingActionWriter.CodeOf(h) is var own
                 && IpCreatingActionRaiser.BaseDateColumnOf(own) is var column
                 && column != IpBaseDateMap.NationalPhaseEntryDateColumn
                 && (column is null || string.Equals(own, after, StringComparison.Ordinal))))
         {
+            var (move, undecided) = await ActionToTakeAlongAsync(id, stored, values, phase!, filingDate, held.Count, user, entities, logger, ct).ConfigureAwait(false);
+            if (move is not null)
+                return (ActionAfterChange.Nothing with { Move = move }, null);
+            if (undecided)
+                return (ActionAfterChange.Nothing, ActionUndecided(id, IpPctFilingDateCorrection.ActionNotReadCode, logger, traceId));
             return (ActionAfterChange.Nothing,
                 FilingDateRefused(id, IpErrorCodes.FilingDateHasAction,
                     filingDate.CameFromParent ? IpInternationalFilingDateRule.HasActionFromParentDetail : IpInternationalFilingDateRule.HasActionDetail, logger, traceId));
@@ -1320,6 +1397,31 @@ internal static class IpKeyFieldChange
         logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.FilingTypeHasAction, traceId);
         return (ActionAfterChange.Nothing,
             Problem(StatusCodes.Status409Conflict, IpErrorCodes.FilingTypeHasAction, FilingTypeHasActionDetail, traceId));
+    }
+
+    /// <summary>
+    /// The update of the right's creating Action, for the right's own transaction, where the change does one thing: it gives a right that takes its filing date
+    /// from its European patent another parent, and with it another filing date. The filing type and every other key field stay. It needs exactly one row at the
+    /// ids of the right's creating Actions (<paramref name="heldCount"/>), and that one to be an Action that may be moved from the date the right holds
+    /// (<see cref="IpPctFilingDateCorrection.ActionToMoveAsync"/>, the one decision). Neither: the change is refused. <c>Undecided</c>: a read got no answer.
+    /// </summary>
+    private static async Task<(UpdateRequest? Move, bool Undecided)> ActionToTakeAlongAsync(
+        Guid id, IReadOnlyDictionary<string, object?> stored, IReadOnlyDictionary<string, object?> values, PhaseChange phase, FilingDateWrite filingDate, int heldCount,
+        IDataverseUserClient user, IGenericEntityService entities, ILogger logger, CancellationToken ct)
+    {
+        if (phase.OriginBefore != IpFilingDateOrigin.EuropeanPatent || filingDate.Date is not { } date || heldCount != 1
+            || values.GetValueOrDefault(IpClassificationRules.ParentColumn) is not Guid
+            || values.GetValueOrDefault(IpIdentity.FilingTypeColumn) is not Guid filingType
+            || !KeyColumns(IpFamilyInvariant.RightTable).Where(c => Changed(values, stored, c)).SequenceEqual([IpClassificationRules.ParentColumn]))
+        {
+            return (null, false);
+        }
+
+        var (move, code) = await IpPctFilingDateCorrection.ActionToMoveAsync(IpInternationalFilingDateRule.CallerReads(user), entities, id, filingType,
+            IpBaseDateMap.FilingDateColumn, phase.StoredFilingDate, date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), ct).ConfigureAwait(false);
+        if (code is not null)
+            logger.LogWarning("[IP-KEY-CHANGE] {Id}: the creating action can't take the new filing date | Code: {Code}", id, code);
+        return (move, code == IpPctFilingDateCorrection.ActionNotReadCode);
     }
 
     /// <summary>

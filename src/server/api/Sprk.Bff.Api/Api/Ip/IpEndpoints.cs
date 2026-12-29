@@ -57,7 +57,9 @@ public static class IpEndpoints
             .WithSummary("Change the key fields of an IP right or family")
             .WithDescription("Changes a right's office, IP type, filing type, application or international number, or family, or " +
                 "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
-                "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller; for a right, " +
+                "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller, but a change that gives a right another " +
+                "filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
+                "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written); for a right, " +
                 "the caller's Write on it is confirmed first (403 record_creation.denied when denied or not confirmed), then its stored status " +
                 "(500 ip_check_failed when it cannot be confirmed; 409 ip_change_conflict when the right changed); " +
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
@@ -71,7 +73,8 @@ public static class IpEndpoints
                 "of a right on a phase route needs its PCT application to be open to the caller (400 ip_filing_date_from_pct), and of a validation or a unitary " +
                 "patent its European patent (400 ip_filing_date_from_european). A right whose creating " +
                 "Action runs from the filing date gets no other one here (400 ip_filing_date_has_action), unless the new filing type's creating Action " +
-                "code is another one. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
+                "code is another one, or a validation gets another European patent and nothing else changes: then its Action takes the new date in the same transaction. " +
+                "503 ip_save_not_confirmed: the change may be saved; reload the record. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
                 "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated), " +
                 "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand) and " +
                 "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
@@ -213,7 +216,8 @@ public static class IpEndpoints
                 "phase rights, of a European patent the validations and the unitary patent), that the caller can read and that hold the earlier date or none, get the " +
                 "new one, a validation together with its creating Action's base date, and the answer is 200: rights (id, and outcome FOLLOWED, OTHER_DATE for a right that holds another date and is " +
                 "not changed, or NOT_YET for one the follow-up still comes to) and notices (a code and a sentence each), always ip_filing_date.others_follow and " +
-                "ip_filing_date.tasks_keep_dates. Every other change answers 204.")
+                "ip_filing_date.tasks_keep_dates. An Action that was created while the date was being changed is given the new date after it; when that can't be done the " +
+                "answer is 200 too, with the notice ip_filing_type.action_other_date. ip_save_not_confirmed: the change may be saved; reload the record. Every other change answers 204.")
             .Produces(StatusCodes.Status204NoContent)
             .Produces<IpPctFilingDateCorrection.CorrectionAnswer>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)

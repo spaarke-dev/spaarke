@@ -84,21 +84,28 @@ public partial class IpKeyFieldChangeTests
 
     private static (string, object?) Filed(string? date) => ("sprk_filingdate", date);
 
-    /// <summary>The one write's filing date: its text, <c>"null"</c> for a clear, or <c>"kept"</c> when the write does not name it.</summary>
+    /// <summary>The one write's filing date: its text, <c>"null"</c> for a clear, or <c>"kept"</c> when the write does not name it. A write that names it is the
+    /// application's, one that does not is the caller's own.</summary>
     private string WrittenFilingDate()
     {
+        if (_transactions.Count > 0)
+        {
+            var right = WrittenByTheApplication();
+            right.Attributes.Should().ContainKey("sprk_filingdate", "a change without another date is the caller's own write");
+            return right["sprk_filingdate"] is DateTime day ? day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : "null";
+        }
+
         var (_, json, version) = _caller.Patches.Should().ContainSingle().Subject;
         version.Should().Be(Version);
         using var written = JsonDocument.Parse(json);
-        return written.RootElement.TryGetProperty("sprk_filingdate", out var date)
-            ? date.ValueKind == JsonValueKind.Null ? "null" : date.GetString()!
-            : "kept";
+        written.RootElement.TryGetProperty("sprk_filingdate", out _).Should().BeFalse("the caller writes no filing date here");
+        return "kept";
     }
 
     private ProblemHttpResult Refused(IResult result, string code, int status = StatusCodes.Status400BadRequest)
     {
         var problem = Problem(result, status, code);
-        _caller.Patches.Should().BeEmpty();
+        NothingWritten();
         var all = JsonSerializer.Serialize(problem.ProblemDetails);
         foreach (var held in new[] { "2023-", PctOne.ToString("D"), PctTwo.ToString("D") })
             all.Should().NotContain(held, "a refusal holds neither the date nor the record");
@@ -116,7 +123,7 @@ public partial class IpKeyFieldChangeTests
 
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-07-01");
-        _caller.Patches[0].Json.Should().Contain("sprk_ParentRightId@odata.bind").And.NotContain(IpKeyChangePerson.Column, "the write is the caller's own");
+        WrittenByTheApplication()["sprk_parentrightid"].Should().Be(new EntityReference("sprk_ipright", PctTwo));
     }
 
     [Fact]
@@ -139,7 +146,7 @@ public partial class IpKeyFieldChangeTests
         (await Change(Body(Parent(PctTwo), Filed("2023-07-01")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-07-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         PhaseWorld(onPhase: false, PctOne, "2023-06-01");
         (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept", "it is the recorded one already");
@@ -163,11 +170,11 @@ public partial class IpKeyFieldChangeTests
         (await Change(Body(next, Filed("2024-03-01")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2024-03-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         (await Change(Body(next, Filed("2023-06-01")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept", "the person says the stored date is right");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         var cleared = await Change(Body(next, Filed(null)));
         if (leaves && active)
         {
@@ -303,7 +310,7 @@ public partial class IpKeyFieldChangeTests
             .ProblemDetails.Detail.Should().Be("The filing date is required while the right is in an active stage, so it cannot be cleared. Nothing was changed.");
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept", "an ordinary right's filing date is its own");
-        _caller.Patches.Clear();
+        ForgetWrites();
         (await Change(Body(Parent(PctTwo), Filed("2024-06-02")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2024-06-02");
     }
@@ -392,12 +399,12 @@ public partial class IpKeyFieldChangeTests
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-07-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         PartWorld(isPart: false, PctOne, "2025-01-10", route: route);
         (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-06-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         PartWorld(isPart: true, PctOne, "2023-06-01", route: route);
         foreach (var named in new[] { "2023-06-01", null })
         {
@@ -480,7 +487,7 @@ public partial class IpKeyFieldChangeTests
 
     // ── The write's time limit ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>From before the first parent is read to the write, for every change of the parent or the filing type: its change request row is stored first.</summary>
+    /// <summary>From before the first parent is read to the write, for every change of the parent or the filing type.</summary>
     [Theory]
     [InlineData("parent", -1)]
     [InlineData("parent", 0)]
@@ -489,7 +496,7 @@ public partial class IpKeyFieldChangeTests
     [InlineData("another route", 0)]
     public async Task Phase_TheChangeIsSentOnlyWithinTheTimeTheParentsMayBeUsed(string change, int secondsPast)
     {
-        PhaseWorld(onPhase: change != "type", PctOne, "2023-06-01");
+        PhaseWorld(onPhase: change != "type", PctOne, change == "type" ? "2024-06-01" : "2023-06-01");
         var first = true;
         _caller.OnGet = path =>
         {
@@ -501,7 +508,21 @@ public partial class IpKeyFieldChangeTests
 
             return null;
         };
-        _jobs.BeforeCreate = _ => _clock.Advance((IpInternationalFilingDateRule.MaxParentAge / 2) + TimeSpan.FromSeconds(secondsPast));
+        var rest = (IpInternationalFilingDateRule.MaxParentAge / 2) + TimeSpan.FromSeconds(secondsPast);
+        if (change == "another route")
+        {
+            _jobs.BeforeCreate = _ => _clock.Advance(rest);
+        }
+        else
+        {
+            var before = _caller.OnGet;
+            _caller.OnGet = path =>
+            {
+                if (path.Contains(")/Attributes?", StringComparison.Ordinal)) // the last question before the application's write
+                    _clock.Advance(rest);
+                return before(path);
+            };
+        }
 
         var result = await Change(change switch
         {
@@ -514,13 +535,13 @@ public partial class IpKeyFieldChangeTests
         if (secondsPast < 0)
         {
             result.Should().BeOfType<NoContent>();
-            _caller.Patches.Should().ContainSingle();
+            (_caller.Patches.Count + _transactions.Count).Should().Be(1);
             return;
         }
 
         Refused(result, IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)
             .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
-        _jobs.Stored.Should().ContainSingle("the follow-up closes it by its own rule");
+        _jobs.Stored.Should().HaveCount(change == "another route" ? 1 : 0, "the row of the caller's own write is stored before it; the follow-up closes it by its own rule");
     }
 
     [Theory]

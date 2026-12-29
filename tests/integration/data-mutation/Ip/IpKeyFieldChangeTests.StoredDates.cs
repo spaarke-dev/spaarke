@@ -79,7 +79,7 @@ public partial class IpKeyFieldChangeTests
     /// <summary>No write of the right, by the person or the application, and no change request.</summary>
     private void NothingSaved()
     {
-        _caller.Patches.Should().BeEmpty();
+        NothingWritten();
         _jobs.Stored.Should().BeEmpty();
     }
 }

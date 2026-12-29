@@ -3172,7 +3172,12 @@ public partial class RouteAuthorizationGuardTests
             + "(DEF-40 (c), :220 StoredStatusRefusalAsync, app-only read by primary key that reaches no rule and no answer; a difference is 500, a moved version 409, nothing written); the IP "
             + "checks read the records the change names as the caller (:238, OwnedChildWrite.CallerDisplayRecords); the one write is the "
             + "caller's own PATCH through IDataverseUserClient (:390), conditional on the version read, so Dataverse decides Write, Append "
-            + "and AppendTo on the row and on every record it binds. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
+            + "and AppendTo on the row and on every record it binds. A change that gives a right another filing date is written by the application instead: directly before it, "
+            + "Read, Write and Append on the right, and Read and AppendTo on every record a lookup newly names, are asked AS THE CALLER, and that no other column of the write is "
+            + "field-secured (CallerMayMakeChangeAsync; 403 record_creation.denied, or 503 when a question gets no answer, nothing written); the write is one ExecuteTransaction on the version read first, of a closed set of "
+            + "columns (ApplicationColumns, IpKeyFieldApplicationWriteGuardTests) with sprk_keychangebyid, the change request row and, for a validation whose parent alone changes, its creating Action's "
+            + "sprk_basedate (ActionToTakeAlongAsync, the shared decision and trust check). A fault without a known outcome is 503 ip_save_not_confirmed. The stored base dates are the application's read, "
+            + "after the caller's own read of the right. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
             + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
             + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH. B4: a new filing type on "
             + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (BaseDateRefusalAsync; "
@@ -3256,7 +3261,9 @@ public partial class RouteAuthorizationGuardTests
             + "(IpPctFilingDateCorrection.ReadableRightsBelowAsync); after it, each is read again AS THE CALLER and the application writes its filing date and the caller's name only, conditional on the version read, "
             + "when it still holds the replaced date or none (CopyAsync; Read on that right is what the caller needs, not Write). A validation's creating Action, read app-only at its ids (ActionToMoveAsync, the same trust check), gets the same "
             + "base date in the same transaction, or neither is written; the reason is logged as a code and the answer says NOT_YET only. The 200 answer names those rights by id with an outcome, and always the same two sentences. "
-            + "The application's read of a validation's creating Action decides between FOLLOWED and NOT_YET for that right; the answer has nothing else of it."),
+            + "The application's read of a validation's creating Action decides between FOLLOWED and NOT_YET for that right; the answer has nothing else of it. The stored base dates the change is compared with are the "
+            + "application's read, after the caller's own read of the right. After a save with no creating Action there, one that was created in between from the replaced date is moved app-only in its own transaction with its own change request "
+            + "row, while the right holds the saved date (LateActionLeftAsync, IpLateActionMove.MoveLateActionAsync, the same trust check); when it is not, the 200 answer has one fixed sentence without an id or a date."),
         new HandlerDecision("GET /api/ip/renewals/{id:guid}/close-period", "PreviewClosePeriodAsync", "CallerRecordAccessProbe",
             new[] { "IpRenewalByHand.PreviewCloseAsync", "IpRenewalByHand.CallerOfAsync" },
             "spaarke-ip-module-r1, close a renewal period by hand, slice S5: internal users only (RequireInternalCallerAsync). IpRenewalByHand.CallerOfAsync (IpRenewalByHand.cs:92) identifies the caller (GetCallerSystemUserIdAsync, OBO WhoAmI), reads app-only the row's "

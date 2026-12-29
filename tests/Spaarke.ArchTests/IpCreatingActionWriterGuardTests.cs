@@ -28,12 +28,13 @@ namespace Spaarke.ArchTests;
 /// the filing type's code; its one write is the writer's).</item>
 /// <item><b>B4 engine base-date sync: one update of an existing Action, its base date.</b> The one update of an existing creating Action
 /// (<c>IpCreatingActionWriter.BaseDateUpdate</c>, <c>sprk_basedate</c> only) is built only by <c>IpBaseDateChange.ApplyAsync</c> and by the copy of a corrected
-/// date (<c>IpPctFilingDateCorrection.ActionToMoveAsync</c>), which each send it in the right's transaction, and by the writer's <c>FollowBaseDateAsync</c>, which sends it alone, on the Action's version, for the Action of the raise that is
+/// date (<c>IpPctFilingDateCorrection.ActionToMoveAsync</c>, the one decision whether an Action may be moved; its callers are pinned with their reasons in
+/// <see cref="ActionToMoveCallers"/>), which each send it in the right's transaction or, after the right was saved, in one of its own, and by the writer's <c>FollowBaseDateAsync</c>, which sends it alone, on the Action's version, for the Action of the raise that is
 /// under way: the right's date may change between the raiser's read and the create, by a change that finds no Action yet. Its one caller is the raiser, after
 /// the create and before the engine is told. The Action's deterministic ids (<c>ActionIdOf</c>, <c>ActionIdsOf</c>) are computed only inside the writer, and the rows at
-/// them are read (<c>ReadActionsOfAsync</c>) only by the writer, the base-date change's <c>ActionsToSyncAsync</c>, that copy and the key-field change's
-/// <c>CreatingActionAsync</c>, which writes none, and for many rights (<c>ReadActionsOfManyAsync</c>) only by the administrators' list
-/// (<c>IpUnfinishedList.ActionsAsync</c>), which writes nothing, so no other code addresses an IP creating Action by id; and the base-date change references only
+/// them are read (<c>ReadActionsOfAsync</c>) only by the writer, the base-date change's <c>ActionsToSyncAsync</c>, that decision, the late move and the
+/// key-field change's <c>CreatingActionAsync</c>, which writes none, and for many rights (<c>ReadActionsOfManyAsync</c>) only by the administrators' list
+/// (<c>IpUnfinishedList.ActionsAsync</c>), which writes nothing, and by the follow-up, which looks for a late move that is still open, so no other code addresses an IP creating Action by id; and the base-date change references only
 /// <c>UpdateIfRowVersionMatchesAsync</c>, <c>ExecuteTransactionAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (its read of
 /// the Action is the writer's <c>ReadActionsOfAsync</c>), and so does that copy.</item>
 /// </list>
@@ -152,10 +153,11 @@ public class IpCreatingActionWriterGuardTests
         "System.Guid", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange/StoredRow", BaseDateChange + "/Change",
         "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>", UserClient, Entities, Logger, "System.String", Ct);
 
-    /// <summary>The key-field change's question which creating Action the right has. It writes none: it refuses the change or words its answer.</summary>
+    /// <summary>The key-field change's question which creating Action the right has. It refuses the change, words its answer, or takes the Action along
+    /// (<see cref="ActionToMoveCallers"/>).</summary>
     internal static readonly MemberSig KeyFieldChangeAsksActions = Sig(KeyFieldChange, "CreatingActionAsync",
         "System.Guid", KeyFieldChange + "/StoredRow", "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>",
-        KeyFieldChange + "/FilingDateWrite", KeyFieldChange + "/CreatingActionStep",
+        KeyFieldChange + "/PhaseChange", KeyFieldChange + "/FilingDateWrite", KeyFieldChange + "/CreatingActionStep",
         UserClient, Entities, Logger, "System.String", Ct);
 
     /// <summary>The writer's update of the Action it just created, when the right's date changed meanwhile.</summary>
@@ -166,12 +168,34 @@ public class IpCreatingActionWriterGuardTests
 
     internal const string DateCorrection = "Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection";
 
-    /// <summary>The copy of a corrected date to a validation: its creating Action, looked for at 062's ids, moves in the validation's own transaction.</summary>
-    internal static readonly MemberSig DateCorrectionMovesAction = Sig(DateCorrection, "ActionToMoveAsync",
-        "Spaarke.Dataverse.Ip.Registration.IpRecordLookup", Entities, "System.Guid", "System.Guid", "System.Nullable`1<System.DateOnly>", "System.DateTime", Ct);
+    private const string Lookup = "Spaarke.Dataverse.Ip.Registration.IpRecordLookup";
+    private const string TimeLimit = "Sprk.Bff.Api.Services.Dataverse.WriteTimeLimit";
+    private const string Values = "System.Collections.Generic.IReadOnlyDictionary`2<System.String,System.Object>";
 
-    /// <summary>The callers of <see cref="BaseDateUpdate"/>: the date change, the copy of a corrected date to a validation, and the writer for the Action of the raise
-    /// that is under way.</summary>
+    /// <summary>The one decision whether a right's creating Action, looked for at 062's ids, may be moved to another date. It writes nothing.</summary>
+    internal static readonly MemberSig DateCorrectionMovesAction = Sig(DateCorrection, "ActionToMoveAsync",
+        Lookup, Entities, "System.Guid", "System.Guid", "System.String", "System.Nullable`1<System.DateOnly>", "System.DateTime", Ct);
+
+    /// <summary>The move of an Action that was created between the read of the right's Actions and the write of its date.</summary>
+    internal static readonly MemberSig MoveLateAction = Sig("Sprk.Bff.Api.Services.Ip.IpLateActionMove", "MoveLateActionAsync",
+        Lookup, Entities, Configuration, "Sprk.Bff.Api.Services.Ip.IpSavedDate", TimeLimit, Logger, Ct);
+
+    /// <summary>Who asks for that decision, each with the reason. Another one is a decision of its own.</summary>
+    internal static readonly IReadOnlyList<(MemberSig Caller, string Reason)> ActionToMoveCallers =
+    [
+        (Sig(DateCorrection, "CopyAsync", Lookup, Entities, Configuration, "System.Guid", "Sprk.Bff.Api.Services.Ip.IpDateToCopy", TimeLimit, Logger, Ct, "System.Boolean"),
+            "The copy of a corrected date to a validation: the validation and its Action are written in one transaction."),
+        (Sig(KeyFieldChange, "ActionToTakeAlongAsync", "System.Guid", Values, Values, KeyFieldChange + "/PhaseChange", KeyFieldChange + "/FilingDateWrite", "System.Int32",
+                UserClient, Entities, Logger, Ct),
+            "A validation gets another European patent and with it another filing date, and nothing else of it changes: the right, its Action and the change request are "
+            + "written in one transaction."),
+        (MoveLateAction,
+            "The right's date is saved, and an Action that was created in between runs from the replaced one: it is moved in a transaction of its own with its change "
+            + "request, while the right holds the date that was saved."),
+    ];
+
+    /// <summary>The callers of <see cref="BaseDateUpdate"/>: the date change, the one decision whether an Action may be moved, and the writer for the Action of the
+    /// raise that is under way.</summary>
     internal static readonly IReadOnlySet<MemberSig> BaseDateUpdateCallers = new HashSet<MemberSig> { BaseDateChangeApply, DateCorrectionMovesAction, FollowBaseDate };
 
     /// <summary>The one way to <see cref="FollowBaseDate"/>: the raiser's step, which only its <c>RaiseAsync</c> runs.</summary>
@@ -191,7 +215,8 @@ public class IpCreatingActionWriterGuardTests
     internal static readonly MemberSig DeletedEarlier = Sig(Writer, "DeletedEarlierAsync",
         "Sprk.Bff.Api.Services.Ip.Engine.IpDeletedActionMark", Entities, "System.Guid", "System.String", Ct);
 
-    /// <summary>The same read for many rights, and its one caller: the administrators' list. It writes nothing.</summary>
+    /// <summary>The same read for many rights, for the administrators' list and for the follow-up, which looks for a late move that is still open. It writes
+    /// nothing.</summary>
     internal static readonly MemberSig ReadActionsOfMany = Sig(Writer, "ReadActionsOfManyAsync", Entities, "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", Ct);
 
     private const string UnfinishedList = "Sprk.Bff.Api.Services.Ip.IpUnfinishedList";
@@ -200,21 +225,28 @@ public class IpCreatingActionWriterGuardTests
         "System.Lazy`1<System.Threading.Tasks.Task`1<System.Collections.Generic.IReadOnlyList`1<" + UnfinishedList + "/FilingType>>>",
         "Sprk.Bff.Api.Services.Ip.Engine.IpDeletedActionMark", UnfinishedList + "/Findings", Ct);
 
+    private const string FollowUp = "Sprk.Bff.Api.Services.Ip.IpFactsChangedJob";
+
+    /// <summary>The follow-up's search for the rights below that still need the date or, with it, the move of their Action.</summary>
+    internal static readonly MemberSig FollowUpTakers = Sig(FollowUp, "TakersBelowAsync",
+        "System.Collections.Generic.IReadOnlyList`1<Sprk.Bff.Api.Services.Ip.IpDateToCopy>", FollowUp + "/LeftOver", FollowUp + "/Run", Ct);
+
     private static readonly MemberSig Judge = Sig(Writer, "Judge", "System.Collections.Generic.IReadOnlyList`1<Microsoft.Xrm.Sdk.Entity>",
         "Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionSpec", "System.Guid", "System.Guid");
 
     private static readonly MemberSig ReportSecondAction = Sig(Writer, "ReportSecondActionAsync", "System.Guid", "System.Guid", "System.Guid", Ct);
 
     /// <summary>
-    /// The callers of the ids and of the reads at them, each in the writer but four: the base-date change's lookup, the copy of a corrected date, the key-field change's
-    /// question and the administrators' list.
+    /// The callers of the ids and of the reads at them, each in the writer but six: the base-date change's lookup, the one decision about a move, the late move, the
+    /// key-field change's question, the administrators' list and the follow-up.
     /// </summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> ActionIdCallers =
     [
         (ActionIdOf, new HashSet<MemberSig> { WriteAsync, ActionIdsOf, DeletedEarlier }),
         (ActionIdsOf, new HashSet<MemberSig> { IsActionOfRight, IsIdFor, Judge, ReadActionsOf, ReadActionsOfMany }),
-        (ReadActionsOf, new HashSet<MemberSig> { WriteAsync, ReportSecondAction, FollowBaseDate, BaseDateChangeFindActions, DateCorrectionMovesAction, KeyFieldChangeAsksActions }),
-        (ReadActionsOfMany, new HashSet<MemberSig> { UnfinishedListActions }),
+        (ReadActionsOf, new HashSet<MemberSig> { WriteAsync, ReportSecondAction, FollowBaseDate, BaseDateChangeFindActions, DateCorrectionMovesAction, MoveLateAction, KeyFieldChangeAsksActions }),
+        (ReadActionsOfMany, new HashSet<MemberSig> { UnfinishedListActions, FollowUpTakers }),
+        (DateCorrectionMovesAction, ActionToMoveCallers.Select(c => c.Caller).ToHashSet()),
     ];
 
     /// <summary>uac-r2 ruling Q1-4: the writer's only caller is the raiser.</summary>
@@ -629,6 +661,8 @@ internal static class IpCreatingActionWriterGuardControlFixtures
         await IpCreatingActionWriter.ReadActionsOfAsync(entities, right, CancellationToken.None);
         await IpCreatingActionWriter.ReadActionsOfManyAsync(entities, [right], CancellationToken.None);
         _ = IpCreatingActionWriter.ActionIdsOf(right);
+        await Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection.ActionToMoveAsync(
+            (_, _, _, _) => Task.FromResult<Microsoft.Xrm.Sdk.Entity?>(null), entities, right, right, "sprk_filingdate", null, System.DateTime.MinValue, CancellationToken.None);
         return IpCreatingActionWriter.BaseDateUpdate(
             IpCreatingActionWriter.ActionIdOf(right, IpCreatingTrigger.Created, "ASSET.FILING.RECORDED"), System.DateTime.MinValue, "1");
     }
