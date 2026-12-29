@@ -31,8 +31,13 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<MappingSummaryReader>();
         services.AddSingleton<PolicyStep>();
         services.AddSingleton<OwnerStep>();
+        services.AddSingleton<KeyIndexes>();
+        services.AddSingleton<ParentRecords>();
+        services.AddSingleton<ParentCascade>();
         services.AddSingleton<IValidationCheck, SchemaCheck>();
         services.AddSingleton<IValidationCheck, VolumeCheck>();
+        services.AddSingleton<IValidationCheck, ReferentialCheck>();
+        services.AddSingleton<IValidationCheck, SourceKeyCheck>();
         services.AddSingleton<IQualityRule, RequiredRule>();
 
         return services;

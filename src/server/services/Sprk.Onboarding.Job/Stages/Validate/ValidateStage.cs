@@ -40,6 +40,7 @@ public sealed class ValidateStage(
     PolicyStep policies,
     OwnerStep owners,
     ValidationCheckRegistry checks,
+    ParentCascade parents,
     DecisionLists decisions,
     AcceptedRows accepted,
     ValidationReportWriter reports,
@@ -70,6 +71,10 @@ public sealed class ValidateStage(
         Take(findings, RequiredChecks.TriggerPolicy, policy.Content, blocks: policy.Policy is null);
         Take(findings, OwnerStep.SectionName, owner.Content, owner.Blocks);
         await CheckAsync(runId, context, findings, ct).ConfigureAwait(false);
+        if (context.Mapping.Stop is null)
+        {
+            await parents.RejectChildrenAsync(runId, context, findings, ct).ConfigureAwait(false); // after every check: each may reject a parent
+        }
 
         // Which rows take an existing record is that check's to say; without it nobody knows.
         var recordsKnown = checks.Find(RequiredChecks.Dedupe) is not null;

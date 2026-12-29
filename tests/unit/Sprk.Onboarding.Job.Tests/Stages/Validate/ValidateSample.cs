@@ -25,7 +25,7 @@ internal sealed class ValidateSample : IDisposable
     public static readonly Guid Team = Guid.Parse("03400000-0000-4000-8000-0000000000a1");
 
     /// <summary>The sections whose checks later slices build.</summary>
-    public static readonly string[] NotBuilt = ["referential", "sourceKeys", "dedupe", "plausibility", "owners", "people", "invariants", "fieldMapping"];
+    public static readonly string[] NotBuilt = ["dedupe", "plausibility", "owners", "people", "invariants", "fieldMapping"];
 
     /// <summary>Matters may lose a row; people may not.</summary>
     public const string Definition = """

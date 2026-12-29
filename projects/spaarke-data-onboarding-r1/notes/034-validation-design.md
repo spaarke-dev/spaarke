@@ -82,6 +82,8 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Must not fire:** the parent exists only in Dataverse; the same id in two tables; an empty lookup.
 **Needs:** slice 3.
 
+**As built:** the children of rejected rows are rejected in one step after the last check (`ParentCascade`), so a later check plugs in by rejecting rows. An event with both deferred lookups is a warning. A rejected parent rejects its children also when Dataverse holds an older record of it. Only the reason `ONBOARDING_PARENT_REJECTED` names a parent's source id, and only in `rows.csv`; an orphan's reason names column and table. For slice 5: a `drop` is no rejection, so the step must take the survivor for repointed children. For slice 8: two matters or two projects with one number in a batch are not found here.
+
 ### Slice 5: dedupe
 **Delivers:** `Checks/DedupeCheck.cs`, `Dedupe/DedupeKeyBuilder.cs`, and the actions `drop`, `repoint`, `match` and `skip` in the accepted rows.
 - Within the source: flag, keep the first, or keep the last. The mapping has whole-row survivorship only; there is no merge by field.
