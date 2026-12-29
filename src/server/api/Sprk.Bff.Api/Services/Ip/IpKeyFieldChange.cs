@@ -726,14 +726,14 @@ internal static partial class IpKeyFieldChange
                 ? await LateActionNoticesAsync(id, stored.Values, values, replacedDate, action, user, entities, logger).ConfigureAwait(false)
                 : [];
 
-            // After the commit; the hook asks who the caller is and their AppendTo itself, and never throws. Under another parent the right can have another owner,
-            // so the person's rights on it can be others than before the write: a raise that is refused for them is said.
+            // After the commit; the hook asks who the caller is and their AppendTo itself, and never throws. A raise that is refused for the
+            // person is said: the write asks no AppendTo on the right, and under another parent the right can have another owner.
             IReadOnlyList<KeyChangeNotice> notRaised = [];
             if (action.Raises)
             {
                 var raised = await IpCreatingActionRaiser.AfterStageMoveHookAsync(
                     creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
-                if (anotherParent && raised?.Code == IpCreatingActionRaiser.NotAuthorizedCode)
+                if (raised?.Code == IpCreatingActionRaiser.NotAuthorizedCode)
                     notRaised = [KeyChangeNotice.ActionNotCreated];
             }
 

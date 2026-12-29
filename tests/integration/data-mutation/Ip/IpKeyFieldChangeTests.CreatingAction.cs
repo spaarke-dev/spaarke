@@ -359,6 +359,18 @@ public partial class IpKeyFieldChangeTests
         Counted().Should().BeEmpty();
     }
 
+    /// <summary>The write asks no AppendTo on the right; the raise does. Where it is refused for the caller, the saved answer says that the Action is missing.</summary>
+    [Fact]
+    public async Task AnActiveRightWithoutAnAction_WhoseRaiseIsRefusedForTheCaller_IsSaved_AndSaysSo()
+    {
+        ActionWorld(FilingType);
+        _rightsAtTheRaise = () => AccessRights.Read | AccessRights.Write;
+
+        Says(await ChangeType(EntryType), ("ip_filing_type.action_not_created", NoActionCreatedText));
+
+        _actions.Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(PlannedLifecycle)]
     [InlineData(ClosedLifecycle)]
