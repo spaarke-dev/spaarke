@@ -71,15 +71,15 @@ public enum IntakeStatusEmailOutcome
 /// store is the single owner of the stage, ADR-002). It is never called inside a transaction. A source-scan test pins this.</para>
 /// <para><b>Marker before send (ADR-004).</b> The marker <c>intake-status:{runId}:{stage}:{cycleKey}</c> is claimed atomically BEFORE the
 /// send (<see cref="IScheduledJobLease"/>: Redis <c>SET NX PX</c>, never check-then-set), and kept for <see cref="MarkerRetention"/>. A
-/// held marker sends nothing. A send that fails after the marker never sends again for that transition (at-most-once; the caller
-/// records admin attention). A store that cannot be reached fails closed: nothing is sent.</para>
+/// held marker sends nothing. After the marker at most one email goes out for that transition: the one resend is of a reply that provably
+/// did not go out (the caller records admin attention for a send that fails). A store that cannot be reached fails closed: nothing is sent.</para>
 /// <para><b>Send path (ADR-045).</b> <see cref="CommunicationService.SendAsync"/> with <see cref="SendMode.SharedMailbox"/> and no HTTP
 /// context; never <c>SendMode.User</c>, never Graph directly. To is the requester alone (the request's <c>sprk_requestedby</c> contact; no
 /// address means no send); no Cc or Bcc. The email is a reply under the request's EARLIEST usable communication (its originating mail, or
 /// else the first status email, both regarding the request and held by the sending mailbox), so every status email of a request lands in
 /// one thread; with no usable parent it is sent unthreaded. A reply that provably did not go out (Graph refused or failed before the send,
-/// or the mailbox no longer holds the parent) is sent once more, unthreaded: the requester is told either way. A reply whose outcome is
-/// unknown is never followed by a second email.</para>
+/// or the mailbox no longer holds the parent) is sent once more as a new message, stored in the parent's Spaarke thread as the reply would
+/// have been: the requester is told either way. A reply whose outcome is unknown is never followed by a second email.</para>
 /// <para><b>Content (ADR-015).</b> The subject and body are built only from fixed text per stage change, the request number and a link. No
 /// request, run or document text can reach them: the builder takes no free text. Logs carry ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - <see cref="CommunicationService"/> (the send) and <see cref="IScheduledJobLease"/> (the atomic claim).
@@ -187,7 +187,7 @@ public class IntakeStatusNotifier
         }
 
         string? recipient;
-        string? parent = null;
+        IntakeRequesterThread.Parent? parent = null;
         string? mailbox = null;
         try
         {
@@ -247,7 +247,7 @@ public class IntakeStatusNotifier
             CommunicationType = CommunicationType.Email,
             CorrelationId = request.GetAttributeValue<string>(RequestCorrelation),
             Associations = [new CommunicationAssociation { EntityType = IntakeRunStore.RequestEntity, EntityId = change.RequestId }],
-            InReplyToMessageId = parent,
+            InReplyToMessageId = parent?.MessageId,
             ReplyParentSetByServer = parent is not null,
         };
         try
@@ -258,13 +258,16 @@ public class IntakeStatusNotifier
             }
             catch (SdapProblemException problem) when (parent is not null && EmailReturn.SendProvablyDidNotGoOut(problem))
             {
-                // Nothing went out, so the marker's one email is still owed: sent once, unthreaded. The email's content is the same.
+                // Nothing went out, so the marker's one email is still owed: sent once, as a new message with the same content. It names the
+                // parent's thread, so its row takes that thread and the thread's rules, as the reply's row would have.
                 _logger.LogWarning(
                     "Intake status email: request {RequestId} run {RunId} stage {Stage}: the threaded reply was not sent ({ProblemCode}); sending it unthreaded",
                     change.RequestId, change.RunId, change.Stage, problem.Code);
+                var threadId = parent.ThreadId;
                 parent = null;
                 await _communications.SendAsync(
-                    email with { InReplyToMessageId = null, ReplyParentSetByServer = false }, httpContext: null, ct).ConfigureAwait(false);
+                    email with { InReplyToMessageId = null, ReplyParentSetByServer = false, ThreadId = threadId }, httpContext: null, ct)
+                    .ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

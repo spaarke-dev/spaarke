@@ -333,6 +333,29 @@ public class IntakeStatusNotifierTests
         Failures(bed, runId).Should().BeEmpty();
     }
 
+    /// <summary>
+    /// The resent email is stored in the parent's thread and follows that thread's rules, as the reply would have been.
+    /// MUTATION: without the thread on the resend, the row of a Private thread is not internal-only.
+    /// </summary>
+    [Theory]
+    [InlineData(100000000, false)] // Open
+    [InlineData(100000001, true)] // Private
+    public async Task TheResentEmail_KeepsTheParentsThread_AndItsPrivacy(int privacyState, bool internalOnly)
+    {
+        var bed = OptedIn();
+        var thread = Guid.Parse("02000000-0000-4000-8000-0000000000d1");
+        bed.Dataverse.Seed(new Entity("sprk_communicationthread", thread) { ["sprk_privacystate"] = new OptionSetValue(privacyState) });
+        SeedParent(bed, row => row["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", thread));
+        FailReplies(bed, "GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent);
+
+        await RunAsync(bed);
+
+        Sent(bed).Should().HaveCount(2).And.OnlyContain(s => s.Communication.ThreadId == thread && s.Communication.InReplyToMessageId == null);
+        var rows = bed.Dataverse.All("sprk_communication")
+            .Where(r => r.GetAttributeValue<string>("sprk_internetmessageid") != "<origin@example.test>").ToList();
+        rows.Should().NotBeEmpty().And.OnlyContain(r => r.GetAttributeValue<bool>("sprk_isinternalonly") == internalOnly);
+    }
+
     /// <summary>A reply that may have gone out is never followed by another email. MUTATION: resending on any failure sends a second one.</summary>
     [Theory]
     [InlineData(EmailChannelSender.SendOutcomeUnknown)]
