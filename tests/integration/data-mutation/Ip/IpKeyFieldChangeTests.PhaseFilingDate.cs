@@ -235,7 +235,7 @@ public partial class IpKeyFieldChangeTests
     }
 
     [Fact]
-    public async Task Phase_AStoredParentTheCallerCantOpen_OfAnOrdinaryRight_MayBeReplaced_AndKeepsTheClassificationsRefusalOnAPhaseRoute()
+    public async Task Phase_AStoredParentTheCallerCantOpen_OfAnOrdinaryRight_IsReplacedOnlyOnceTheyCan_AndKeepsTheClassificationsRefusalOnAPhaseRoute()
     {
         PhaseWorld(onPhase: false, PctOne, "2024-06-01");
         _caller.Denied.Add(RightRow(PctOne));
@@ -246,6 +246,9 @@ public partial class IpKeyFieldChangeTests
         entering.ProblemDetails.Extensions["errorCode"].Should().NotBe("ip_filing_date_from_pct", "the classification reads the parent first");
         _caller.Patches.Should().BeEmpty();
 
+        Denied(await Change(Body(Parent(PctTwo))));
+
+        _caller.Denied.Clear();
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept");
     }

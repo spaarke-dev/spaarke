@@ -44,6 +44,9 @@ public partial class IpKeyFieldChangeTests
     private readonly IpCreatingActionRaiseTests.ListLogger<IpKeyFieldChangeTests> _changeLog = new();
     private int _writesAtTheCreate = -1;
 
+    /// <summary>What the caller holds on the right when the raise asks.</summary>
+    private Func<AccessRights> _rightsAtTheRaise = () => AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
+
     /// <summary>The right on <paramref name="type"/> with both dates, and types of each creating code.</summary>
     private void ActionWorld(Guid type, long lifecycle = ActiveLifecycle)
     {
@@ -107,7 +110,7 @@ public partial class IpKeyFieldChangeTests
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
         probe.Setup(p => p.GetCallerRightsAsync(ActionToken, "sprk_iprights", RightId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.AppendTo);
+            .ReturnsAsync(() => _rightsAtTheRaise());
         probe.Setup(p => p.GetCallerSystemUserIdAsync(ActionToken, It.IsAny<CancellationToken>())).ReturnsAsync(Caller);
         _actionEngine.Assets[RightId] = new StubAsset(new DateOnly(2024, 6, 1), 20, "PAT.ANNUITY", "PAT.ANNUITY.PAID");
         return new IpCreatingActionRaiser(entities.Object, probe.Object,

@@ -79,7 +79,8 @@ public static class IpEndpoints
                 "code is another one, or a validation gets another European patent and nothing else changes: then its Action takes the new date in the same transaction. " +
                 "503 ip_save_not_confirmed: the change may be saved; reload the record. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
                 "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated), " +
-                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand) and " +
+                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand), " +
+                "ip_filing_type.action_not_created (no Action was created for the new filing type) and " +
                 "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
                 "the base-date route), and, when a right that is a PCT application or a European patent afterwards gets another filing date, " +
                 "ip_filing_date.others_follow and ip_filing_date.tasks_keep_dates. While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a right " +

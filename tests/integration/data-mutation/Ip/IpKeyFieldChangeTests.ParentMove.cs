@@ -6,12 +6,15 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Xunit;
@@ -28,6 +31,7 @@ public partial class IpKeyFieldChangeTests
     private const string UnsettledText = "Who owns this IP right could not be settled after the change, so the change may or may not be saved. Reload the record and check it.";
     private const string SetTheDateAgainText =
         "The Action of this filing type runs from another date than the one on this record. Please set the date again, so that its Tasks can be checked.";
+    private const string NoActionCreatedText = "No Action was created for the new filing type, so its Tasks are missing. Please check them.";
     private const string AskTheAdministratorText = "Please ask your administrator to check the IP rights filed under it.";
 
     /// <summary>The reparents of the changes sent through <see cref="Change"/>.</summary>
@@ -203,6 +207,37 @@ public partial class IpKeyFieldChangeTests
         NothingWritten();
     }
 
+    /// <summary>The parent the right has must be one the caller can open, secure or not, and the answer is the one of a new parent they may not use.</summary>
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task ParentMove_FromAParentTheCallerCannotOpen_HasOneAnswer_SecureOrNot_AndNothingIsWritten(bool secure, bool replaced, bool there)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01");
+        var move = RealMove(PctOne, secureParents: secure ? [PctOne] : []);
+        MayLeaveSecure(true);
+        _caller.NoAppendTo.Add(PctTwo);
+        var mayNotUseTheNewOne = Denial(await Move(Body(Parent(PctTwo)), move));
+        _caller.NoAppendTo.Clear();
+        (there ? _caller.Denied : _caller.Missing).Add(RightRow(PctOne));
+
+        var result = await Move(Body(Parent(replaced ? PctTwo : null)), move);
+
+        Denial(result).Should().Be(mayNotUseTheNewOne);
+        ParentNow().Should().Be(PctOne);
+        _rows.OwnerWrites.Should().NotContain(w => w.Id == RightId);
+
+        string Denial(IResult answer)
+        {
+            Denied(answer);
+            return JsonSerializer.Serialize(((ProblemHttpResult)answer).ProblemDetails);
+        }
+    }
+
     /// <summary>The time the parent's date may be used still holds at the send, whatever the reparent takes before it.</summary>
     [Fact]
     public async Task ParentMove_ThatComesToItsSendTooLate_WritesNothing()
@@ -264,17 +299,21 @@ public partial class IpKeyFieldChangeTests
     // ── The owner was not settled ────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>What the resolver leaves: the right as it stands after the write, put back or not.</summary>
-    private void TheRightIsNow(Guid? parent, string? filingDate)
+    private void TheRightIsNow(Guid? parent, string? filingDate, Guid? type = null)
     {
+        if (type is { } held)
+            StoredRightRow["_sprk_filingtypeid_value"] = held.ToString("D");
         StoredRightRow["_sprk_parentrightid_value"] = parent?.ToString("D");
         StoredRightRow["sprk_filingdate"] = filingDate;
         StoredRightRow["versionnumber"] = Version + 2;
     }
 
-    private Task<IResult> MoveUnsettled(object body, Guid? parentNow, string? dateNow, Exception? fault = null, IpKeyFieldChange.CreatingActionStep? step = null) =>
+    private Task<IResult> MoveUnsettled(object body, Guid? parentNow, string? dateNow, Exception? fault = null, IpKeyFieldChange.CreatingActionStep? step = null,
+        Action? meanwhile = null) =>
         Move(body, AnyParentMove(after: () =>
         {
             TheRightIsNow(parentNow, dateNow);
+            meanwhile?.Invoke();
             throw fault ?? new RecordOwnerUnsettledException("sprk_ipright", RightId, "Test: the owner kept changing.");
         }), step: step);
 
@@ -346,6 +385,44 @@ public partial class IpKeyFieldChangeTests
         Requests().Should().Contain(r => r.ReplacedDate == new DateOnly(2023, 7, 1));
     }
 
+    /// <summary>The right is back on its earlier date, and what became of its Actions since the write is not this change's own: they are looked at once more.</summary>
+    [Theory]
+    [InlineData("its Action was moved by somebody else", true)]
+    [InlineData("an Action was created from the new date", true)]
+    [InlineData("an Action was created from the date it holds", false)]
+    [InlineData("an Action of another filing type was created", false)]
+    [InlineData("its Actions are not read", true)]
+    public async Task ParentMove_WhoseOwnerIsNotSettled_LooksAtTheActionsOnceMore(string what, bool says)
+    {
+        var action = ValidationWithItsAction();
+        if (what != "its Action was moved by somebody else")
+            ActionRows();
+
+        var result = await MoveUnsettled(Body(Parent(PctTwo)), PctOne, "2023-06-01", meanwhile: () =>
+        {
+            action["sprk_basedate"] = what switch
+            {
+                "an Action was created from the new date" => new DateTime(2023, 7, 1),
+                "an Action was created from the date it holds" => new DateTime(2023, 6, 1),
+                _ => new DateTime(2024, 1, 1),
+            };
+            if (what == "an Action of another filing type was created")
+            {
+                action.Id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Created, EntryActionCode);
+                action["sprk_eventtypecode"] = EntryActionCode;
+            }
+
+            ActionRows(action);
+            if (what == "its Actions are not read")
+                _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TimeoutException("down"));
+        });
+
+        Unsettled(result, says ? [SetTheDateAgainText] : []);
+        _transactions.Should().ContainSingle("the look writes nothing");
+        _moveLog.Messages.Should().NotContain(m => m.Contains("2023-", StringComparison.Ordinal) || m.Contains("2024-", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task ParentMove_WhoseSecondRequestIsNotRecorded_NamesTheAdministrator_AndLogsAnError_AndTheActionIsSetAllTheSame()
     {
@@ -360,11 +437,15 @@ public partial class IpKeyFieldChangeTests
         line.Message.Should().Contain(RightId.ToString("D")).And.NotContain("2023-");
     }
 
+    /// <summary>Where it is not raised, the answer says that the Action is missing, unless the right is back on its earlier filing type.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ParentMove_ThatCallsForAnAction_RaisesItOnlyWhenTheOwnerIsSettled(bool settled)
+    [InlineData("settled")]
+    [InlineData("the change stands")]
+    [InlineData("put back")]
+    [InlineData("the right is not read")]
+    public async Task ParentMove_ThatCallsForAnAction_RaisesItOnlyWhenTheOwnerIsSettled(string what)
     {
+        var settled = what == "settled";
         PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2024-06-01", active: true);
         _caller.Rows[TypeRow(OtherFilingType)] = new(_caller.Rows[TypeRow(FilingType)]) { ["sprk_creatingactioncode"] = EntryActionCode };
         var asked = 0;
@@ -378,7 +459,15 @@ public partial class IpKeyFieldChangeTests
         if (settled)
             (await Move(body, AnyParentMove(), step: step)).Should().BeOfType<NoContent>();
         else
-            Unsettled(await MoveUnsettled(body, PctTwo, "2024-06-01", step: step));
+        {
+            var result = await MoveUnsettled(body, PctTwo, "2024-06-01", step: step, meanwhile: () =>
+            {
+                TheRightIsNow(what == "put back" ? PctOne : PctTwo, "2024-06-01", what == "put back" ? FilingType : OtherFilingType);
+                if (what == "the right is not read")
+                    _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("down"));
+            });
+            Unsettled(result, what == "put back" ? [] : [NoActionCreatedText]);
+        }
 
         asked.Should().Be(settled ? 1 : 0);
     }
@@ -456,6 +545,8 @@ public partial class IpKeyFieldChangeTests
             _rows.Set("sprk_ipright", RightId, column, value);
             if (column == "sprk_parentrightid")
                 StoredRightRow["_sprk_parentrightid_value"] = (value as EntityReference)?.Id.ToString("D");
+            if (column == "sprk_filingtypeid")
+                StoredRightRow["_sprk_filingtypeid_value"] = (value as EntityReference)?.Id.ToString("D");
             if (column == "sprk_filingdate")
                 StoredRightRow["sprk_filingdate"] = (value as DateTime?)?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         }
@@ -491,6 +582,29 @@ public partial class IpKeyFieldChangeTests
         Owner("sprk_iprightlink", Below).Should().Be(DataversePrincipalRef.Team(SecureTeam));
         action["sprk_basedate"].Should().Be(new DateTime(2023, 7, 1));
         _transactions.Should().ContainSingle();
+    }
+
+    /// <summary>The raise asks for the caller's rights on the right as it is owned after the move: where they are not enough, the saved answer says that the Action
+    /// is missing.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ParentMove_UnderASecureParent_WithANewFilingType_SaysWhenItsActionWasNotCreatedForTheCaller(bool refused)
+    {
+        PhaseWorld(onPhase: false, parent: PctOne, filingDate: "2023-06-01", active: true);
+        _caller.Rows[TypeRow(OtherFilingType)] = new(_caller.Rows[TypeRow(FilingType)]) { ["sprk_creatingactioncode"] = EntryActionCode };
+        var move = RealMove(PctOne, secureParents: [PctTwo]);
+        _rightsAtTheRaise = () => refused && Owner() == DataversePrincipalRef.Team(SecureTeam) ? AccessRights.None : AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
+
+        var result = await Move(Body(Parent(PctTwo), Type(OtherFilingType)), move,
+            step: new IpKeyFieldChange.CreatingActionStep(new IpStageChange.ConfirmedRaise(ActionRaiser, ActionToken)));
+
+        Owner().Should().Be(DataversePrincipalRef.Team(SecureTeam));
+        if (refused)
+            Says(result, ("ip_filing_type.action_not_created", NoActionCreatedText));
+        else
+            result.Should().BeOfType<NoContent>();
+        _actions.Should().HaveCount(refused ? 0 : 1);
     }
 
     [Theory]

@@ -33,7 +33,8 @@ namespace Spaarke.ArchTests;
 /// under way: the right's date may change between the raiser's read and the create, by a change that finds no Action yet. Its one caller is the raiser, after
 /// the create and before the engine is told. The Action's deterministic ids (<c>ActionIdOf</c>, <c>ActionIdsOf</c>) are computed only inside the writer, and the rows at
 /// them are read (<c>ReadActionsOfAsync</c>) only by the writer, the base-date change's <c>ActionsToSyncAsync</c>, that decision, the late move, the look for a
-/// late Action where none may move (<c>LateActionThereAsync</c>, which writes nothing) and the
+/// late Action where none may move (<c>LateActionThereAsync</c>, which writes nothing), the last look after a parent change whose owner was not settled
+/// (<c>ActionOnAnotherDateAsync</c>, which writes nothing) and the
 /// key-field change's <c>CreatingActionAsync</c>, which writes none, and for many rights (<c>ReadActionsOfManyAsync</c>) only by the administrators' list
 /// (<c>IpUnfinishedList.ActionsAsync</c>), which writes nothing, and by the follow-up, which looks for a late move that is still open, so no other code addresses an IP creating Action by id; and the base-date change references only
 /// <c>UpdateIfRowVersionMatchesAsync</c>, <c>ExecuteTransactionAsync</c> and <c>GetCurrentIdentityIdAsync</c> of <c>IGenericEntityService</c> (its read of
@@ -185,6 +186,10 @@ public class IpCreatingActionWriterGuardTests
     internal static readonly MemberSig LateActionThere = Sig("Sprk.Bff.Api.Services.Ip.IpLateActionMove", "LateActionThereAsync",
         Lookup, Entities, "System.Guid", "System.Guid", "System.String", "System.DateOnly", Logger);
 
+    /// <summary>The last look after a parent change whose owner was not settled: whether an Action runs from another date than the right has. It writes nothing.</summary>
+    internal static readonly MemberSig ActionOnAnotherDate = Sig("Sprk.Bff.Api.Services.Ip.IpLateActionMove", "ActionOnAnotherDateAsync",
+        Lookup, Entities, "System.Guid", "System.Guid", "System.String", "System.Nullable`1<System.DateOnly>", Logger, Ct);
+
     /// <summary>Who asks for that decision, each with the reason. Another one is a decision of its own.</summary>
     internal static readonly IReadOnlyList<(MemberSig Caller, string Reason)> ActionToMoveCallers =
     [
@@ -199,6 +204,9 @@ public class IpCreatingActionWriterGuardTests
             + "request, while the right holds the date that was saved."),
         (LateActionThere,
             "The right's date is saved and no Action moves for it: whether an Action that was created in between runs from the replaced date is said in the answer. "
+            + "The update of the decision is not sent."),
+        (ActionOnAnotherDate,
+            "A parent change was written and the right's owner was not settled: whether an Action runs from another date than the right has by then is said in the answer. "
             + "The update of the decision is not sent."),
     ];
 
@@ -245,14 +253,14 @@ public class IpCreatingActionWriterGuardTests
     private static readonly MemberSig ReportSecondAction = Sig(Writer, "ReportSecondActionAsync", "System.Guid", "System.Guid", "System.Guid", Ct);
 
     /// <summary>
-    /// The callers of the ids and of the reads at them, each in the writer but six: the base-date change's lookup, the one decision about a move, the late move, the
-    /// key-field change's question, the administrators' list and the follow-up.
+    /// The callers of the ids and of the reads at them, each in the writer but eight: the base-date change's lookup, the one decision about a move, the late move, the
+    /// two looks that write nothing, the key-field change's question, the administrators' list and the follow-up.
     /// </summary>
     internal static readonly IReadOnlyList<(MemberSig Target, IReadOnlySet<MemberSig> Callers)> ActionIdCallers =
     [
         (ActionIdOf, new HashSet<MemberSig> { WriteAsync, ActionIdsOf, DeletedEarlier }),
         (ActionIdsOf, new HashSet<MemberSig> { IsActionOfRight, IsIdFor, Judge, ReadActionsOf, ReadActionsOfMany }),
-        (ReadActionsOf, new HashSet<MemberSig> { WriteAsync, ReportSecondAction, FollowBaseDate, BaseDateChangeFindActions, DateCorrectionMovesAction, MoveLateAction, LateActionThere, KeyFieldChangeAsksActions }),
+        (ReadActionsOf, new HashSet<MemberSig> { WriteAsync, ReportSecondAction, FollowBaseDate, BaseDateChangeFindActions, DateCorrectionMovesAction, MoveLateAction, LateActionThere, ActionOnAnotherDate, KeyFieldChangeAsksActions }),
         (ReadActionsOfMany, new HashSet<MemberSig> { UnfinishedListActions, FollowUpTakers }),
         (DateCorrectionMovesAction, ActionToMoveCallers.Select(c => c.Caller).ToHashSet()),
     ];
@@ -369,6 +377,7 @@ public class IpCreatingActionWriterGuardTests
             problems.Add($"{BaseDateChange} never references {Entities}.ExecuteTransactionAsync (the scan no longer sees the base-date change? update the guard)");
         problems.AddRange(ReadsOutsideTheCopy(references, DateCorrection));
         problems.AddRange(WritesOf(references, LateActionThere));
+        problems.AddRange(WritesOf(references, ActionOnAnotherDate));
 
         Assert.True(problems.Count == 0, "uac-r2 ruling Q1: the creating-Action writer is fixed-body:\n  " + string.Join("\n  ", problems));
     }

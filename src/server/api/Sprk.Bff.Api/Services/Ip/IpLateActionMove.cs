@@ -14,7 +14,8 @@ internal sealed record IpSavedDate(Guid RightId, Guid FilingTypeId, string Colum
 /// <summary>
 /// The move of a creating Action that was created between the read of its right's Actions and the write of the right's date. Its transaction holds the Action's
 /// base date and the change request of it, never the right. Its callers are <see cref="IpBaseDateChange"/> and <see cref="IpPctFilingDateCorrection.CopyAsync"/>.
-/// Where none may move, after a date was cleared and after a key-field change with another date, it is only looked for (<see cref="LateActionThereAsync"/>);
+/// Where none may move, after a date was cleared and after a key-field change with another date, it is only looked for (<see cref="LateActionThereAsync"/>), as is
+/// one on any other date than the right's after a parent change whose owner was not settled (<see cref="ActionOnAnotherDateAsync"/>);
 /// whether the Action may be moved is decided by <see cref="IpPctFilingDateCorrection.ActionToMoveAsync"/>.
 /// </summary>
 internal static class IpLateActionMove
@@ -58,6 +59,33 @@ internal static class IpLateActionMove
         }
 
         logger.LogWarning("[IP-PCT-DATE] {Id}: the right's date is saved, a creating action may run from the replaced one | Code: {Code}", rightId, why);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a creating Action of <paramref name="filingTypeId"/> runs from another date than <paramref name="held"/>, the one the right has in
+    /// <paramref name="column"/> now. The Actions are read once more; nothing is written. True also when that could not be read. It never throws.
+    /// </summary>
+    internal static async Task<bool> ActionOnAnotherDateAsync(
+        IpRecordLookup read, IGenericEntityService entities, Guid rightId, Guid filingTypeId, string column, DateOnly? held, ILogger logger, CancellationToken ct)
+    {
+        string? why;
+        try
+        {
+            if ((await IpCreatingActionWriter.ReadActionsOfAsync(entities, rightId, ct).ConfigureAwait(false)).All(a => IpCreatingActionWriter.BaseDateOf(a) == held))
+                return false;
+
+            // The one decision which Action is the filing type's and runs from the column; its update is not sent.
+            (_, why) = await IpPctFilingDateCorrection.ActionToMoveAsync(read, entities, rightId, filingTypeId, column, held, DateTime.MinValue, ct).ConfigureAwait(false);
+            if (why is null)
+                return false;
+        }
+        catch (Exception ex)
+        {
+            why = ex.GetType().Name;
+        }
+
+        logger.LogWarning("[IP-PCT-DATE] {Id}: a creating action may run from another date than the right has | Code: {Code}", rightId, why);
         return true;
     }
 

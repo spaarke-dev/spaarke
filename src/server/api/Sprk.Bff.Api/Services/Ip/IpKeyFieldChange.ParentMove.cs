@@ -38,10 +38,11 @@ internal static partial class IpKeyFieldChange
     /// <param name="Before">The filing date the right held; read only when <paramref name="DateChanges"/>.</param>
     /// <param name="After">The filing date the change gives the right; read only when <paramref name="DateChanges"/>.</param>
     /// <param name="ActionMoves">Whether the transaction moves the right's creating Action.</param>
+    /// <param name="TypeThatRaises">The new filing type, where the change calls for its creating Action; <c>null</c>: it calls for none.</param>
     /// <param name="SecondChangeId">The id of the second change request, should one be needed.</param>
     private sealed record ParentMove(
         Guid RightId, List<OrganizationRequest> Requests, Guid? Parent, IReadOnlyList<IpFactsChangeKind> Facts, bool DateChanges, DateOnly? Before, DateOnly? After,
-        bool ActionMoves, Guid? OwningTeamBefore, Guid Person, Guid SecondChangeId);
+        bool ActionMoves, Guid? TypeThatRaises, Guid? OwningTeamBefore, Guid Person, Guid SecondChangeId);
 
     /// <summary>
     /// The columns the reparent puts back beside the parent when the owner can't be assigned: every other column <paramref name="right"/>, the row of the
@@ -56,7 +57,7 @@ internal static partial class IpKeyFieldChange
     /// conflict or got no answer is thrown as it came, for <see cref="ApplyAsync"/>'s own answers; the same holds for one that was too late.
     /// </summary>
     /// <remarks>
-    /// <para>The person's own rights on the right and on the new parent are asked before (<see cref="CallerMayMakeChangeAsync"/>). What the reparent says of a
+    /// <para>The person's own rights on the right, on the new parent and on the one the right has are asked before (<see cref="CallerMayMakeChangeAsync"/>). What the reparent says of a
     /// parent, its reason and its code, goes into no answer: the refusals here have one text each.</para>
     /// <para>From the reparent on nothing carries the request's token: the owner is settled and the steps after it run, whether the person is still there or not.</para>
     /// </remarks>
@@ -138,7 +139,8 @@ internal static partial class IpKeyFieldChange
     /// <summary>
     /// The transaction was written and the owner was not settled: the reparent has put the right's columns back, or has left them. Two steps go by the right as it
     /// is now, each on its own and each within a time of its own: its creating Action gets the date the right holds, and a second change request sends the
-    /// follow-up over the rights below once more. Then the step after a re-file, unless the right is known to be back under its earlier parent. No Action is raised.
+    /// follow-up over the rights below once more. Then the step after a re-file, unless the right is known to be back under its earlier parent. No Action is raised:
+    /// one the change calls for is spoken of, unless the right is known not to have the new filing type.
     /// </summary>
     private static async Task<IResult> OwnerUnsettledAsync(
         ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, string? why, IDataverseUserClient user, IGenericEntityService entities,
@@ -158,6 +160,7 @@ internal static partial class IpKeyFieldChange
         [
             OwnerUnsettledDetail,
             .. actionLeft ? [KeyChangeNotice.ActionOtherDate.Message] : (string[])[],
+            .. change.TypeThatRaises is { } raises && (now is null || now.FilingType == raises) ? [KeyChangeNotice.ActionNotCreated.Message] : (string[])[],
             .. recorded ? (string[])[] : [AdministratorDetail],
         ]));
     }
@@ -187,30 +190,41 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>
     /// The creating Action the transaction gave the new date, where the right holds it no longer: back on the earlier date, it gets that one
-    /// (<see cref="IpLateActionMove.MoveLateActionAsync"/>). <c>true</c>: it may run from another date than the right has. Never throws.
+    /// (<see cref="IpLateActionMove.MoveLateActionAsync"/>). Then, whatever came of that, one last look at every change of the date: the right's Actions may also have
+    /// been created or moved by others since the write. <c>true</c>: one may run from another date than <paramref name="now"/> has. Never throws.
     /// </summary>
     private static async Task<bool> ActionAfterUnsettledAsync(
         ParentMove change, RightNow? now, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, TimeProvider clock, ILogger logger,
         string traceId)
     {
-        if (!change.ActionMoves || (now is not null && now.FilingDate == change.After))
+        if (!change.DateChanges)
             return false;
-        if (now?.FilingType is not { } filingType || change.Before is not { } before || change.After is not { } after || now.FilingDate != before)
+        if (now is null)
             return true;
-        try
+        if (now.FilingType is not { } filingType)
+            return change.ActionMoves;
+
+        var read = IpInternationalFilingDateRule.CallerReads(user);
+        if (change is { ActionMoves: true, Before: { } before, After: { } after } && now.FilingDate == before)
         {
-            using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
-            return await IpLateActionMove.MoveLateActionAsync(
-                IpInternationalFilingDateRule.CallerReads(user), entities, configuration,
-                new IpSavedDate(change.RightId, filingType, IpBaseDateMap.FilingDateColumn, Replaced: after, Date: before, change.Person),
-                WriteTimeLimit.Starting(clock, WriteTimeLimit.MaxCommitTime), logger, time.Token).ConfigureAwait(false) is not null;
+            try
+            {
+                using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
+                await IpLateActionMove.MoveLateActionAsync(
+                    read, entities, configuration,
+                    new IpSavedDate(change.RightId, filingType, IpBaseDateMap.FilingDateColumn, Replaced: after, Date: before, change.Person),
+                    WriteTimeLimit.Starting(clock, WriteTimeLimit.MaxCommitTime), logger, time.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("[IP-KEY-CHANGE] {Id}: the right's creating action was not set to the right's date ({ExceptionType}) (traceId={TraceId})",
+                    change.RightId, ex.GetType().Name, traceId);
+            }
         }
-        catch (Exception ex)
-        {
-            logger.LogWarning("[IP-KEY-CHANGE] {Id}: the right's creating action was not set to the right's date ({ExceptionType}) (traceId={TraceId})",
-                change.RightId, ex.GetType().Name, traceId);
-            return true;
-        }
+
+        using var look = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
+        return await IpLateActionMove.ActionOnAnotherDateAsync(
+            read, entities, change.RightId, filingType, IpBaseDateMap.FilingDateColumn, now.FilingDate, logger, look.Token).ConfigureAwait(false);
     }
 
     /// <summary>

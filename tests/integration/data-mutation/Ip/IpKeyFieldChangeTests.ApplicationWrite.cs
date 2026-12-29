@@ -141,6 +141,8 @@ public partial class IpKeyFieldChangeTests
     [InlineData("the right", 0)]
     [InlineData("the parent", 500)]
     [InlineData("the parent", 429)]
+    [InlineData("the earlier parent", 503)]
+    [InlineData("the earlier parent", 0)]
     [InlineData("append to the parent", 503)]
     [InlineData("append to the parent", -1)]
     [InlineData("the columns", 503)]
@@ -156,6 +158,7 @@ public partial class IpKeyFieldChangeTests
             {
                 "the right" => AsksRightsOn(path, RightId) && ++asked == 2,
                 "the parent" => path == $"{RightRow(PctTwo)}?$select=sprk_iprightid",
+                "the earlier parent" => path == $"{RightRow(PctOne)}?$select=sprk_iprightid",
                 "append to the parent" => AsksRightsOn(path, PctTwo),
                 _ => path.Contains(")/Attributes?", StringComparison.Ordinal),
             };
@@ -178,9 +181,9 @@ public partial class IpKeyFieldChangeTests
         NothingSaved();
     }
 
-    /// <summary>A lookup that is cleared needs Write and Append on the right only.</summary>
+    /// <summary>A parent that is cleared needs Write and Append on the right, and Read of that parent: no right to append to it.</summary>
     [Fact]
-    public async Task ApplicationWrite_AClearedParent_AsksNoOtherRecord()
+    public async Task ApplicationWrite_AClearedParent_AsksOnlyToReadIt()
     {
         PhaseWorld(onPhase: true, PctOne, "2023-06-01");
         _caller.NoAppendTo.Add(PctOne);

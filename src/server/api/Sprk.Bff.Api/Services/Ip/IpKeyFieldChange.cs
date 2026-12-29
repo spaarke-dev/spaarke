@@ -116,10 +116,16 @@ internal static partial class IpKeyFieldChange
         internal const string ActionLeftCode = "ip_filing_type.action_left";
         internal const string ActionDeletedEarlierCode = "ip_filing_type.action_deleted_earlier";
         internal const string ActionOtherDateCode = "ip_filing_type.action_other_date";
+        internal const string ActionNotCreatedCode = "ip_filing_type.action_not_created";
+
+        private const string NotCreatedMessage = "No Action was created for the new filing type, so its Tasks are missing. Please check them.";
 
         /// <summary>The Action of the earlier type stays and the new type's is missing.</summary>
         internal static KeyChangeNotice ActionLeft { get; } = new(ActionLeftCode,
-            "The Action and Tasks of the earlier filing type are still there and aren't recalculated. No Action was created for the new filing type, so its Tasks are missing. Please check them.");
+            "The Action and Tasks of the earlier filing type are still there and aren't recalculated. " + NotCreatedMessage);
+
+        /// <summary>The change calls for the new type's Action and none was created; there is no other.</summary>
+        internal static KeyChangeNotice ActionNotCreated { get; } = new(ActionNotCreatedCode, NotCreatedMessage);
 
         /// <summary>The Action of the earlier type stays and the new type needs none.</summary>
         internal static KeyChangeNotice ActionLeftNoneNeeded { get; } = new(ActionLeftCode,
@@ -576,7 +582,7 @@ internal static partial class IpKeyFieldChange
         var anotherParent = asApplication is not null && Changed(change, stored.Values, IpClassificationRules.ParentColumn);
         if (anotherParent && move is null)
         {
-            // Fail closed: without the reparent the right would keep the owner its earlier parent gave it.
+            // Fail closed: another parent requires the reparent.
             logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: a parent change has no reparent; nothing was changed (traceId={TraceId})", entity, id, traceId);
             return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                 "A check could not be completed, so nothing was changed.", traceId);
@@ -663,7 +669,8 @@ internal static partial class IpKeyFieldChange
                     }
                     else if (await MoveParentAsync(
                                  new(id, asApplication, change[IpClassificationRules.ParentColumn] as Guid?, facts, filingDate.Changes, filingDate.Changes ? phase!.StoredFilingDate : null,
-                                     filingDate.Date, action.Move is not null, OwningTeamOf(storedRow), person, secondChangeId),
+                                     filingDate.Date, action.Move is not null,
+                                     action.Raises ? change[IpIdentity.FilingTypeColumn] as Guid? : null, OwningTeamOf(storedRow), person, secondChangeId),
                                  move!, limit, user, entities, configuration, clock ?? TimeProvider.System, logger, traceId).ConfigureAwait(false) is { } notMoved)
                     {
                         return notMoved;
@@ -719,14 +726,18 @@ internal static partial class IpKeyFieldChange
                 ? await LateActionNoticesAsync(id, stored.Values, values, replacedDate, action, user, entities, logger).ConfigureAwait(false)
                 : [];
 
-            // After the commit; the hook asks who the caller is and their AppendTo itself, never throws and never changes this answer.
+            // After the commit; the hook asks who the caller is and their AppendTo itself, and never throws. Under another parent the right can have another owner,
+            // so the person's rights on it can be others than before the write: a raise that is refused for them is said.
+            IReadOnlyList<KeyChangeNotice> notRaised = [];
             if (action.Raises)
             {
-                await IpCreatingActionRaiser.AfterStageMoveHookAsync(
+                var raised = await IpCreatingActionRaiser.AfterStageMoveHookAsync(
                     creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
+                if (anotherParent && raised?.Code == IpCreatingActionRaiser.NotAuthorizedCode)
+                    notRaised = [KeyChangeNotice.ActionNotCreated];
             }
 
-            IReadOnlyList<KeyChangeNotice> notices = [.. action.Notices, .. late, .. dateNotices];
+            IReadOnlyList<KeyChangeNotice> notices = [.. action.Notices, .. late, .. notRaised, .. dateNotices];
             return notices.Count == 0 ? Results.NoContent() : Results.Ok(new KeyChangeNotices(notices));
         }
 
@@ -1691,7 +1702,6 @@ internal static partial class IpKeyFieldChange
         public Access.SecureRemovalCaller? SecureExitCaller { get; set; }
     }
 
-    /// <summary>The Web API value name of the row's owning team.</summary>
     /// <summary>The person a reparent asks about when the right leaves a secure record: their own rights, asked as them.</summary>
     private static Access.SecureRemovalCaller SecureExitCallerOf(IDataverseUserClient user, Guid person) => new(
         _ => Task.FromResult<Guid?>(person),
@@ -1699,6 +1709,7 @@ internal static partial class IpKeyFieldChange
             user, person, Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, token),
         (entitySet, recordId, token) => CallerWriteAuthorization.RightsOnAsync(user, person, entitySet, recordId, token));
 
+    /// <summary>The Web API value name of the row's owning team.</summary>
     private const string OwningTeamValue = "_owningteam_value";
 
     private static Guid? OwningTeamOf(JsonElement row) =>
