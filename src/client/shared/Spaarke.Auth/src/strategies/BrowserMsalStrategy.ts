@@ -9,7 +9,13 @@ import type {
 } from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
-import { POPUP_CALLER_WAIT_MS, beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
+import {
+  POPUP_CALLER_WAIT_MS,
+  beforeMsal5,
+  isMsal5OrLater,
+  limitMsal5PopupLock,
+  popupTimeoutOptions,
+} from '../msalCompat';
 import { dataverseUserObjectId, normalizeObjectId, peekDataverseUserObjectId } from '../dataverseUser';
 
 /** How long a sign-in click waits for the Dataverse user lookup before treating the user as unverified. */
@@ -451,9 +457,11 @@ export class BrowserMsalStrategy implements AuthStrategy {
     request: Parameters<PublicClientApplication['acquireTokenPopup']>[0]
   ): Promise<AuthenticationResult> {
     this._openPopups++;
+    const endLockLimit = this._msal5 ? limitMsal5PopupLock() : undefined;
     try {
       return await msal.acquireTokenPopup(request);
     } finally {
+      endLockLimit?.();
       this._openPopups--;
     }
   }
@@ -529,6 +537,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
   }
 
   private async _signOutByPopup(msal: PublicClientApplication, account: AccountInfo | undefined): Promise<void> {
+    const endLockLimit = this._msal5 ? limitMsal5PopupLock() : undefined;
     try {
       // msal-browser 5: the popup ends on the post-logout page, which has to be the redirect bridge page; the default is
       // the current page, i.e. the whole app loaded again in the popup. What MSAL does with it depends on the version:
@@ -550,6 +559,8 @@ export class BrowserMsalStrategy implements AuthStrategy {
       } catch {
         /* best-effort */
       }
+    } finally {
+      endLockLimit?.();
     }
   }
 
