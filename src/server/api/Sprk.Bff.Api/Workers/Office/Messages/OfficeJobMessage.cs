@@ -32,8 +32,8 @@ public record OfficeJobMessage
     public required string CorrelationId { get; init; }
 
     /// <summary>
-    /// Idempotency key for duplicate detection.
-    /// Format: SHA256 hash of canonical payload.
+    /// The key the job's worker recognizes work it already did by. One per job, kept by a retry: see
+    /// <see cref="Sprk.Bff.Api.Services.Office.OfficeJobQueue.MessageKey"/> for a save.
     /// </summary>
     public required string IdempotencyKey { get; init; }
 

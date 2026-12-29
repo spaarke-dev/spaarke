@@ -81,7 +81,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// <summary>
     /// #4848: the key of a second <see cref="ProcessedMarkResource"/> mark, for a first save that ended without all its attachments: the
     /// email itself is done, its artifact included. The save's own mark stays unset, so the message can be sent again. It names the
-    /// document: two people's saves of one email to one record have the same message key, and each has its own <c>.eml</c>.
+    /// document too: messages queued before #4858 carry a key that two people's saves of one email to one record share.
     /// </summary>
     internal static string EmailItselfDoneKey(string messageKey, Guid emlDocumentId) =>
         $"{messageKey}:email-itself:{emlDocumentId:N}";
