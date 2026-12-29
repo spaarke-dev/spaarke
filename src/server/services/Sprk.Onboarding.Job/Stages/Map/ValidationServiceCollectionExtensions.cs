@@ -42,6 +42,8 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<IValidationCheck, SourceKeyCheck>();
         services.AddSingleton<IValidationCheck, DedupeCheck>();
         services.AddSingleton<IValidationCheck, PlausibilityCheck>();
+        services.AddSingleton<IValidationCheck, OwnerPreviewCheck>();
+        services.AddSingleton<IValidationCheck, PeopleCheck>();
         services.AddSingleton<IQualityRule, RequiredRule>();
         services.AddSingleton<IQualityRule, RangeRule>();
         services.AddSingleton<IQualityRule, OneOfRule>();

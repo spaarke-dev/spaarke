@@ -28,6 +28,12 @@ public sealed class ValidationOptions
 
     /// <summary>The most queries to Dataverse at one time (<c>Validation:DataverseParallelism</c>).</summary>
     public int DataverseParallelism { get; set; } = 4;
+
+    /// <summary>Upper bound for <see cref="MaxAnswerCalls"/>.</summary>
+    public const int MaxMaxAnswerCalls = 10_000;
+
+    /// <summary>The most calls one check makes to an answer route of the BFF (<c>Validation:MaxAnswerCalls</c>).</summary>
+    public int MaxAnswerCalls { get; set; } = 200;
 }
 
 /// <summary>Validates <see cref="ValidationOptions"/> at start. A failure names the option, never its value.</summary>
@@ -41,5 +47,7 @@ public sealed class ValidationOptionsValidator : IValidateOptions<ValidationOpti
             ? ValidateOptionsResult.Fail($"{ValidationOptions.SectionName}:DataverseChunkSize must be between 1 and {ValidationOptions.MaxDataverseChunkSize}.")
             : options.DataverseParallelism is not (>= 1 and <= ValidationOptions.MaxDataverseParallelism)
             ? ValidateOptionsResult.Fail($"{ValidationOptions.SectionName}:DataverseParallelism must be between 1 and {ValidationOptions.MaxDataverseParallelism}.")
+            : options.MaxAnswerCalls is not (>= 1 and <= ValidationOptions.MaxMaxAnswerCalls)
+            ? ValidateOptionsResult.Fail($"{ValidationOptions.SectionName}:MaxAnswerCalls must be between 1 and {ValidationOptions.MaxMaxAnswerCalls}.")
             : ValidateOptionsResult.Success;
 }

@@ -148,6 +148,30 @@ public static class StageCodes
     /// <summary>In the report: a row fills more than one lookup of the second pass that files it.</summary>
     public const string FilingAmbiguous = "ONBOARDING_FILING_AMBIGUOUS";
 
+    /// <summary>A check has more distinct questions for an answer route than its calls allow; none was made.</summary>
+    public const string TooManyQuestions = "ONBOARDING_TOO_MANY_QUESTIONS";
+
+    /// <summary>In the report: who owns a row could not be told.</summary>
+    public const string OwnerUndecided = "ONBOARDING_OWNER_UNDECIDED";
+
+    /// <summary>In the report: the owner-answers route refuses a row an owner; the reason holds its code.</summary>
+    public const string OwnerRefused = "ONBOARDING_OWNER_REFUSED";
+
+    /// <summary>In the report: the users map gives another person than the map stage staged. Map again.</summary>
+    public const string PersonChanged = "ONBOARDING_PERSON_CHANGED";
+
+    /// <summary>In the report: a relationship fills a column that gives somebody access by <c>matchOn</c>.</summary>
+    public const string AccessColumnMatched = "ONBOARDING_ACCESS_COLUMN_MATCHED";
+
+    /// <summary>In the report: a column that gives somebody access has a value that no descriptor makes a lookup.</summary>
+    public const string AccessColumnUnreadable = "ONBOARDING_ACCESS_COLUMN_UNREADABLE";
+
+    /// <summary>In the report: the person-answers route refuses the person a row names; the reason holds its code.</summary>
+    public const string PersonRefused = "ONBOARDING_PERSON_REFUSED";
+
+    /// <summary>In the report: who a row names could not be told.</summary>
+    public const string PersonUndecided = "ONBOARDING_PERSON_UNDECIDED";
+
     /// <summary>A code list names a target that Dataverse does not have; the mapping summary names them.</summary>
     public const string CodeListsInvalid = "ONBOARDING_CODE_LISTS_INVALID";
 

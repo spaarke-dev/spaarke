@@ -10,8 +10,10 @@ namespace Sprk.Onboarding.Job.Stages.Validate;
 /// <param name="Content">The report section.</param>
 /// <param name="ConferringColumns">Per table the columns that give somebody access, in any case; a table for which they are not known has no entry.</param>
 /// <param name="Blocks">Whether the batch must not become Validated.</param>
+/// <param name="Response">What that call said, to which the later ones of the run are held.</param>
 internal sealed record OwnerOutcome(
-    Guid? FallbackTeam, long? People, JsonObject Content, IReadOnlyDictionary<string, IReadOnlyCollection<string>> ConferringColumns, bool Blocks);
+    Guid? FallbackTeam, long? People, JsonObject Content, IReadOnlyDictionary<string, IReadOnlyCollection<string>> ConferringColumns, bool Blocks,
+    OwnerAnswersResult Response);
 
 /// <summary>
 /// The first question to the owner-answers route: whether the batch's fallback team may own rows and how many people it has, and which columns
@@ -74,6 +76,7 @@ public sealed class OwnerStep(OwnerAnswersClient owners)
         }
 
         return new OwnerOutcome(chosen == Guid.Empty ? null : chosen, people, content,
-            columns.Where(table => table.Value is not null).ToDictionary(table => table.Key, table => (IReadOnlyCollection<string>)table.Value!), codes.Count > 0);
+            columns.Where(table => table.Value is not null).ToDictionary(table => table.Key, table => (IReadOnlyCollection<string>)table.Value!), codes.Count > 0,
+            result);
     }
 }
