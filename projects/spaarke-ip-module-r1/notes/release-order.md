@@ -19,7 +19,7 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
 ## Releases
 - The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.
 - **The IP columns and their column security come in the same release.** `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid` of `sprk_ipright` are field-secured in the SpaarkeMaster source, with their rows in three profiles (DEF-40, #4405). They land with the IP branch.
-- The other three targets of `scripts/Set-IpFieldSecurity.ps1` (the renewal row, the renewal instruction, the person who last changed a right) are not in the source yet. DEF-51 requires them there before a customer environment uses the IP module.
+- The other targets of `scripts/Set-IpFieldSecurity.ps1` (the renewal row, the renewal instruction, the person who last changed a right) are not in the source yet. DEF-51 requires them there before a customer environment uses the IP module.
 
 ### Required before the import of that release, where the IP module is in use
 1. **Build:** the running BFF contains 7be44e7caf (stage, lifecycle and closed reason are written as the application). The first build with the IP module does; the preparatory build above does not.
@@ -44,7 +44,7 @@ Steps 1 to 5 in one maintenance window. **Exception:** steps 1 to 3 may come in 
 4. The BFF with the IP module, and its web pages.
 5. Read-back of the live BFF.
 6. Only then people get Spaarke IP User and Spaarke IP Administrator. Required:
-   - **A release with all four targets.** SpaarkeMaster 1.6.0.0 alone does not make an environment ready for the IP module. Nobody gets either role in a customer environment until a release holds all four targets of `scripts/Set-IpFieldSecurity.ps1` and `-Verify` passes for each: no FAIL before the first role is given, exit 0 right after, as follows.
+   - **A release with all targets.** SpaarkeMaster 1.6.0.0 alone does not make an environment ready for the IP module. Nobody gets either role in a customer environment until a release holds all targets of `scripts/Set-IpFieldSecurity.ps1` and `-Verify` passes for each: no FAIL before the first role is given, exit 0 right after, as follows.
    - **The SpaarkeMaster release that contains PR 4765 is imported:** the IP tables that Spaarke's own routes write hide the platform's New, Add Existing and Delete.
    - **The renewal row's lock and the IP roles' rights on `sprk_iprenewal` (Read, Write, Append, AppendTo, Deep) come in the same release, or the rights later.** `Set-IpFieldSecurity.ps1 -Target IpRenewalRow -Verify` exits 0 before anybody gets an IP role. On DEV the same order: the lock and its `-Verify` first, then `Set-IpPartySchema.ps1 -ApplyRoles`; each has its own go.
    - **The team "Spaarke IP Users" exists.** `Set-IpPartySchema.ps1 -ApplyRoles` makes it, after that release is imported; its dry-run list is read by uac-r2 first. Afterwards `Set-IpPartySchema.ps1 -Verify` exits 0. **Joining this team counts as giving the IP role**, so the points below hold for the first member too.
