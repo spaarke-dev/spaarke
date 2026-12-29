@@ -22,7 +22,7 @@
 4. **Rules 408b** (local_864c1c8b): 511; 408b-2, 417; USPTO pollers PR (N/uac-r2-uspto-protected-rights-2026-12-29.md).
 5. **Rules 414** (local_40bb426b): 4737 merge check; 414c to f (two passes for c, e, f).
 6. **Word add-in** (local_d857e298): slice 0 and 1 merged; slice 2 with the unconfirmed-email rule: SHA after its Opus pass.
-7. **System alerts** (local_734d80f5): shape of 023c before code (private note in N). **Messaging** (local_200a8a1d): live look; #4678 later. **Provisioning** (local_c07833dc): ACME run order and BFF SHA (nobody gets an IP role at a customer on SpaarkeMaster 1.6.0.0 alone).
+7. **System alerts** (local_734d80f5): 023b = PR 4889 AGREED 39457aea6b, landed SHA to come; shape of 023c before code (N). **Messaging** (local_200a8a1d): live look; #4678 later. **Provisioning** (local_c07833dc): ACME run order and BFF SHA (nobody gets an IP role at a customer on SpaarkeMaster 1.6.0.0 alone).
 
 **Rules for reading:** a clean master merge keeps an AGREE, a conflict comes back. IP branch carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`. CI: read the unit-test verdict in Router; "no verdict" is not a pass. PRs on the IP branch have no full CI: complete local runs.
 
