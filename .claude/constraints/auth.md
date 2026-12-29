@@ -123,7 +123,7 @@ Terms: **Spaarke tenant** = Spaarke's Entra directory; **customer's home directo
 - ❌ **MUST NOT** write raw `fetch(url, { headers: { Authorization: \`Bearer ${...}\` } })` template literals. Use `authenticatedFetch`. Limited D-AUTH-7 exceptions: SSE (EventSource), XHR uploads, Dataverse Web API direct calls (BFF-scoped wrapper would route wrong host), External SPA, and the classic form-script helper `Spaarke.BffAuth.authenticatedFetch` (`sprk_/scripts/bff_auth.js`, built from `@spaarke/auth`, which returns non-OK responses to framework-free callers that read their status and body — ADR-028 A7; only with its BFF-origin check). Each MUST carry `// Auth v2 (D-AUTH-7):` justification comment.
 - ❌ **MUST NOT** reference removed symbols: `BridgeStrategy`, `XrmStrategy`, `window.__SPAARKE_BFF_TOKEN__`, `tokenBridge.ts`, `publishToken`, `bffAuthProvider` — all deleted in v2
 - ❌ **MUST NOT** use `sessionStorage` for the MSAL cache on internal surfaces (INV-1 violation; popup every new tab)
-- ❌ **MUST NOT** set `storeAuthStateInCookie: false` (INV-2 violation)
+- ❌ **MUST NOT** set `storeAuthStateInCookie: false` on msal-browser 3.x/4.x (INV-2 violation); 5.x has no such option, so leave it out there
 - ❌ **MUST NOT** use `/organizations` or `/common` as the MSAL authority on internal surfaces (INV-3 violation)
 - ❌ **MUST NOT** instantiate `PublicClientApplication` directly outside `@spaarke/auth` — every component must reuse `getAuthProvider()` (INV-7)
 

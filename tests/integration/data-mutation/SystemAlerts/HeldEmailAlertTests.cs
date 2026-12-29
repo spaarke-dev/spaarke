@@ -176,13 +176,34 @@ public sealed class HeldEmailAlertTests
 
         _bus.Reset();
 
-        var reason = await DeliverFromAMailboxWithoutTheMessageAsync(message);
+        var (reason, _) = await DeliverAsync(message, new InboundMailWorld { MessageGone = true });
         _bus.AddRaw(EmailQueue, message.Body.ToString(), reason);
         var result = await RunAsync();
 
         reason.Should().Be(expectedReason);
         result.Success.Should().BeTrue();
         _rows.Writes.Should().HaveCount(expectedReason == "Poisoned" ? 1 : 0);
+    }
+
+    // Beside the row: what the queue job leaves on the message for the list of held e-mails (task 023b).
+    [Theory]
+    [InlineData("file", "StorageIncomplete", true)]
+    [InlineData("gone", "MessageGone", false)]
+    [InlineData("payload", "InvalidPayload", false)]
+    public async Task Delivery_EmailThatEndsHeld_LeavesItsReasonCodeAndCommunicationOnTheMessage(string failure, string expectedReason, bool filed)
+    {
+        var world = new InboundMailWorld { MessageGone = failure == "gone" };
+        world.Fault = operation => failure == "file" && operation.StartsWith("upload", StringComparison.Ordinal) ? new InvalidOperationException("down") : null;
+        var job = Hold(failure == "payload" ? "" : InboundMailWorld.GraphId);
+
+        var (reason, properties) = await DeliverAsync(Received(new ServiceBusMessage(job.Body), JobContract.MaxDeliveryCount), world);
+        _bus.Reset();
+        _bus.AddDeadLetter(EmailQueue, JsonSerializer.Deserialize<JobContract>(job.Body, FakeDlqServiceBus.Json)!, reason, extra: properties.AsReadOnly());
+        var (messages, _) = await Queues().ListCommunicationMessagesAsync(10);
+        var email = HeldEmail.From(messages.Should().ContainSingle().Which, _time.GetUtcNow());
+
+        email.ReasonCode.Should().Be(expectedReason);
+        email.CommunicationId.Should().Be(filed ? world.Communication.Id : null);
     }
 
     // A test of its own for the settings: they decide which of the two codes a queue has.
@@ -220,17 +241,17 @@ public sealed class HeldEmailAlertTests
     private static ServiceBusReceivedMessage Received(ServiceBusMessage sent, int delivery) => ServiceBusModelFactory.ServiceBusReceivedMessage(
         body: sent.Body, messageId: "m", properties: sent.ApplicationProperties, deliveryCount: delivery);
 
-    /// <summary>Delivers the message through the real queue job and handler while the mailbox no longer has the e-mail; returns the dead-letter reason.</summary>
-    private async Task<string> DeliverFromAMailboxWithoutTheMessageAsync(ServiceBusReceivedMessage message)
+    /// <summary>Delivers the message through the real queue job and handler; returns the dead-letter reason and the properties written with it.</summary>
+    private async Task<(string Reason, IDictionary<string, object> Properties)> DeliverAsync(ServiceBusReceivedMessage message, InboundMailWorld world)
     {
-        var world = new InboundMailWorld { MessageGone = true };
         using var services = new ServiceCollection().AddScoped(_ => world.Handler).BuildServiceProvider();
-        var reasons = new List<string>();
+        var ends = new List<(string, IDictionary<string, object>)>();
         var args = new Mock<ProcessMessageEventArgs>(message, Mock.Of<ServiceBusReceiver>(), CancellationToken.None);
-        args.Setup(a => a.DeadLetterMessageAsync(message, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns((ServiceBusReceivedMessage _, string reason, string _, CancellationToken _) =>
+        args.Setup(a => a.DeadLetterMessageAsync(
+                message, It.IsAny<IDictionary<string, object>>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((ServiceBusReceivedMessage _, IDictionary<string, object> properties, string reason, string _, CancellationToken _) =>
             {
-                reasons.Add(reason);
+                ends.Add((reason, properties));
                 return Task.CompletedTask;
             });
 
@@ -238,7 +259,7 @@ public sealed class HeldEmailAlertTests
             _bus.Client, services, NullLogger<CommunicationJobProcessor>.Instance, Options.Create(BusOptions(EmailQueue)), _time)
             .ProcessMessageAsync(args.Object);
 
-        return reasons.Should().ContainSingle().Which;
+        return ends.Should().ContainSingle().Which;
     }
 
     private static ServiceBusOptions BusOptions(string communicationQueue) => new() { QueueName = JobsQueue, CommunicationQueueName = communicationQueue };
