@@ -8,6 +8,7 @@ using Spaarke.Dataverse.Bulk;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job.Stages.Validate;
@@ -17,9 +18,12 @@ namespace Sprk.Onboarding.Job.Stages.Validate;
 /// <param name="SourceId">The row's id in the source system, or null when it has none.</param>
 /// <param name="RecordId">The record that exists and takes the row, or null when none was matched.</param>
 /// <param name="RowVersion">That record's row version as it was read.</param>
-/// <param name="Values">The mapped row's members, with the parent keys as they were decided.</param>
+/// <param name="Values">The mapped row's members, with the parent keys as they were decided (<see cref="MappedRowMembers.ParentBy"/>).</param>
+/// <param name="Tie">What ties the row to that record, or null without one.</param>
+/// <param name="Rule">The dedupe rule that found the record, with <see cref="RecordTie.Update"/>.</param>
 public sealed record AcceptedRow(
-    StagedRowPosition Position, string? SourceId, Guid? RecordId, string? RowVersion, IReadOnlyDictionary<string, object?> Values);
+    StagedRowPosition Position, string? SourceId, Guid? RecordId, string? RowVersion, IReadOnlyDictionary<string, object?> Values,
+    RecordTie? Tie = null, string? Rule = null);
 
 /// <summary>What the accepted rows of one table are.</summary>
 /// <param name="Rows">How many there are.</param>
@@ -93,14 +97,20 @@ public sealed class AcceptedRows(MappedRowReader rows, DecisionLists decisions)
         switch (decision.Action)
         {
             case RowAction.Match:
-                return row with { RecordId = decision.RecordId, RowVersion = decision.RowVersion };
+                return row with { RecordId = decision.RecordId, RowVersion = decision.RowVersion, Tie = decision.Tie, Rule = decision.Rule };
             case RowAction.Repoint:
-                if (row.Values.GetValueOrDefault(decision.Column!) as string != decision.From)
+                if (TransformValues.Text(row.Values.GetValueOrDefault(decision.Column!)) != decision.From)
                 {
                     throw RowDecision.Invalid();
                 }
 
-                return row with { Values = new Dictionary<string, object?>(row.Values, StringComparer.Ordinal) { [decision.Column!] = decision.To } };
+                var values = new Dictionary<string, object?>(row.Values, StringComparer.Ordinal) { [decision.Column!] = decision.To };
+                if (decision.By is not null)
+                {
+                    values[MappedRowMembers.ParentBy(decision.Column!)] = decision.By;
+                }
+
+                return row with { Values = values };
             default:
                 return null;
         }
@@ -108,8 +118,8 @@ public sealed class AcceptedRows(MappedRowReader rows, DecisionLists decisions)
 }
 
 /// <summary>
-/// The hash over accepted rows, in the order given. Per row: the source id, whether it takes an existing record, that record's id and row
-/// version, and every member by ordinal name with its type and value; at the end the number of rows. Every text stands with its length
+/// The hash over accepted rows, in the order given. Per row: the source id, what ties it to an existing record, that record's id and row
+/// version, the dedupe rule that found it, and every member by ordinal name with its type and value; at the end the number of rows. Every text stands with its length
 /// before it. A value counts as staging gives it back, so the hash is the same before and after staging.
 /// </summary>
 internal sealed class AcceptedRowsHasher : IDisposable
@@ -128,9 +138,10 @@ internal sealed class AcceptedRowsHasher : IDisposable
         _row.ResetWrittenCount();
         Mark(RowMark);
         Text(row.SourceId);
-        Text(row.RecordId is null ? "accept" : "match");
+        Text(row.RecordId is null ? "accept" : RowDecision.NameOf(row.Tie));
         Text(row.RecordId?.ToString("D"));
         Text(row.RowVersion);
+        Text(row.Rule);
         Number(row.Values.Count);
         foreach (var (name, value) in row.Values.OrderBy(member => member.Key, StringComparer.Ordinal))
         {

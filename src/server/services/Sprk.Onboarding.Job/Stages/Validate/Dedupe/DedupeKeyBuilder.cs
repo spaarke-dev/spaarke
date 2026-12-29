@@ -22,7 +22,8 @@ internal readonly record struct DedupeKeyPart(string Column, string? DateTimeBeh
 /// <remarks>
 /// <para><b>Text</b> is compared without regard to case, to accents and other marks, to the form of a character, to punctuation and to the
 /// number of spaces. An apostrophe, and a full stop after a letter, are left out; any other punctuation is a space, so that <c>12-3</c> and
-/// <c>1-23</c> stay two keys. An address, a text with an at sign and no space, keeps its punctuation.</para>
+/// <c>1-23</c> stay two keys. In a text without a space a full stop between two letters or digits stays. An address, a word with an at sign,
+/// keeps its punctuation, also among others; a space, a comma, a semicolon, a quotation mark or a bracket ends it.</para>
 /// <para><b>Dates.</b> A column of days takes the day that the staged date shows, any other date column its moment, as in the load.</para>
 /// <para><b>Blank.</b> A row or record with a blank part has no key.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="RecordNumberCheck.FoldForCollation"/>, which it calls first.
@@ -71,16 +72,31 @@ internal static class DedupeKeyBuilder
     private static string Folded(string text)
     {
         var folded = RecordNumberCheck.FoldForCollation(text).ToUpperInvariant();
-        if (folded.Contains('@') && !folded.Any(char.IsWhiteSpace))
-        {
-            return folded;
-        }
-
+        var isOneWord = !folded.Any(char.IsWhiteSpace);
         var key = new StringBuilder(folded.Length);
         var isApart = false;
+        var next = 0; // where the word at hand ends
+        var end = 0; // the same without the full stops at its end
+        var isAddress = false;
         for (var at = 0; at < folded.Length; at++)
         {
             var character = folded[at];
+            if (at >= next)
+            {
+                (next, end) = EndOfWord(folded, at);
+                isAddress = folded.AsSpan(at, end - at).IndexOf('@') is >= 0 and var sign && (isOneWord || (sign > 0 && at + sign + 1 < end));
+            }
+
+            var isKept = at < end
+                && (isAddress || (isOneWord && character == '.' && at > 0 && at + 1 < folded.Length
+                    && char.IsLetterOrDigit(folded[at - 1]) && char.IsLetterOrDigit(folded[at + 1])));
+            if (isKept)
+            {
+                key.Append(isApart ? " " : string.Empty).Append(character);
+                isApart = false;
+                continue;
+            }
+
             if (character is '\'' or '`' or '\u2018' or '\u2019' || (character == '.' && at > 0 && char.IsLetter(folded[at - 1])))
             {
                 continue;
@@ -97,5 +113,24 @@ internal static class DedupeKeyBuilder
         }
 
         return key.ToString();
+    }
+
+    /// <summary>Where the word that begins at <paramref name="start"/> ends, with and without the full stops at its end; <paramref name="start"/>
+    /// itself when none begins there.</summary>
+    private static (int Next, int End) EndOfWord(string text, int start)
+    {
+        var next = start;
+        while (next < text.Length && !char.IsWhiteSpace(text[next]) && text[next] is not (',' or ';' or '<' or '>' or '(' or ')' or '[' or ']' or '"'))
+        {
+            next++;
+        }
+
+        var end = next;
+        while (end > start && text[end - 1] == '.')
+        {
+            end--;
+        }
+
+        return (next, end);
     }
 }

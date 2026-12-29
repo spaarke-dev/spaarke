@@ -233,11 +233,11 @@ internal sealed class PersonAnswersWorld
 
     // ---- The route --------------------------------------------------------------------------------------------------------------------
 
-    /// <summary>The real route over this world, beside the owner-answers route, in a host of its own.</summary>
     /// <summary>A route under the same rate policy that is no answer route; only with the module's policies.</summary>
     public const string OtherRoute = "/other";
 
-    /// <summary>The two routes over this world, with no rate limit or with the module's own policies.</summary>
+    /// <summary>The real route over this world, beside the owner-answers route, in a host of its own, with no rate limit or with the module's own
+    /// policies.</summary>
     public async Task<PersonAnswersHost> StartAsync(bool withRatePolicies = false)
     {
         var builder = WebApplication.CreateBuilder();

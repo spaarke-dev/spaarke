@@ -38,7 +38,7 @@ public sealed record ValidationContext(
     /// <summary>The extract run that map run read.</summary>
     public Guid ExtractRunId => Mapping.ExtractRunId;
 
-    /// <summary>Per table the columns that give somebody access, as the owner-answers route names them. A table without an entry is not known,
+    /// <summary>Per table the columns that give somebody access, as the owner-answers route names them, in any case. A table without an entry is not known,
     /// and the section of that route blocks.</summary>
     public IReadOnlyDictionary<string, IReadOnlyCollection<string>> ConferringColumns { get; init; } = new Dictionary<string, IReadOnlyCollection<string>>();
 

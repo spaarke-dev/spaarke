@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Stages.Validate;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Xunit;
 using static Sprk.Onboarding.Job.Tests.Stages.Validate.ValidateSample;
 
@@ -26,14 +27,28 @@ public class ValidateDedupeTests
         5,PAT,Otter-Title-That-Is-Too-Long,2026-03-01,11,OPEN,23
         """;
 
-    private static async Task<ValidateSample> MappedAsync(string withinSource = "keepFirst", string againstDataverse = "skip", string cases = Cases, string persons = Persons)
+    /// <summary>With <paramref name="more"/>, the people have a mail address, "id@example.test", and what it holds stands after the first dedupe rule.</summary>
+    private static async Task<ValidateSample> MappedAsync(
+        string withinSource = "keepFirst", string againstDataverse = "skip", string cases = Cases, string persons = Persons, string? more = null)
     {
+        if (more is not null)
+        {
+            persons = "PERSON_ID,LAST_NAME,MAIL\n" + string.Concat(persons.Split('\n', StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(line => $"{line},{line.Split(',')[0]}@example.test\n"));
+        }
+
         var definition = Definition.ReplaceLineEndings("\n")
             .Replace("sprk_assignedlawfirm1: { parent: clients, fn: parent_key, args: [CLIENT] }\n",
                 "sprk_assignedlawfirm1: { parent: clients, fn: parent_key, args: [CLIENT] }\n      sprk_assignedattorney1: { parent: people, fn: parent_key, args: [PERSON] }\n",
                 StringComparison.Ordinal)
-            .TrimEnd('\n') + $"\n      dedupe:\n        by_name: {{ key: [lastname], withinSource: {withinSource}, againstDataverse: {againstDataverse} }}\n";
+            .TrimEnd('\n') + $"\n      dedupe:\n        by_name: {{ key: [lastname], withinSource: {withinSource}, againstDataverse: {againstDataverse} }}{more}\n";
+        if (more is not null)
+        {
+            definition = definition.Replace("lastname: { fn: trim, args: [LAST_NAME] }\n",
+                "lastname: { fn: trim, args: [LAST_NAME] }\n        emailaddress1: { fn: trim, args: [MAIL] }\n", StringComparison.Ordinal);
+        }
+
         var sample = await ValidateSample.MappedAsync(cases, persons, definition);
+        sample.Schema.Column(People, new ColumnMetadata("emailaddress1", "String", true, false, 100, IsValidForCreate: true));
         sample.Schema.Column(Matters, new ColumnMetadata("sprk_assignedattorney1", "Lookup", true, false, null, Targets: [People], IsValidForCreate: true));
         return sample;
     }
@@ -48,12 +63,19 @@ public class ValidateDedupeTests
     {
         var list = new StagedDecisionList(table, (string)sample.Report()!.Value.Json["tables"]![table]!["decisionsSha256"]!);
         return [.. (await new DecisionLists(sample.Job.Staging.Inner).ReadAsync(StageFixture.BatchId, list, default).ToListAsync())
-            .Select(line => $"{line.Position.RowNumber} {line.Action} {line.RecordId}{line.RowVersion}{line.Column}{line.From}{line.To}".TrimEnd())];
+            .Select(line => $"{line.Position.RowNumber} {line.Action} {line.RecordId}{line.RowVersion}{line.Column}{line.From}{line.To}{line.By} {line.Tie}{line.Rule}".TrimEnd())];
     }
 
     private static int[] Counts(ValidateSample sample, string table) =>
         [.. new[] { "mapped", "rejected", "dropped", "skipped", "accepted", "creates", "updates" }
             .Select(count => sample.Report()!.Value.Json["tables"]![table]![count]!.GetValue<int>())];
+
+    /// <summary>Lets the route name no lookup of the matters as one that gives access.</summary>
+    private static void NameNoLookup(ValidateSample sample) => sample.Routes.Owners = response =>
+        response with { ConferringColumns = response.ConferringColumns!.ToDictionary(table => table.Key, _ => (IReadOnlyList<string>)["sprk_sampleperson"]) };
+
+    private static string[] SectionCodes(ValidateSample sample) =>
+        [.. sample.Report()!.Value.Json["sections"]!["dedupe"]!["codes"]!["entries"]!.AsArray().Select(code => (string)code!)];
 
     private static string[] Blocking(ValidateSample sample) =>
         [.. sample.Report()!.Value.Json["blockingChecks"]!.AsArray().Select(name => (string)name!)];
@@ -62,6 +84,7 @@ public class ValidateDedupeTests
     public async Task Validate_DroppedSkippedMatchedAndRepointedRows_StandAlikeInEveryPartOfTheReport()
     {
         using var sample = await MappedAsync();
+        NameNoLookup(sample);
         var own = AddRecord(sample, "22", "Newt-Name", StageFixture.BatchId);
         var other = AddRecord(sample, null, "gnu name", batch: null);
 
@@ -70,7 +93,7 @@ public class ValidateDedupeTests
         var report = sample.Report()!.Value;
         Counts(sample, People).Should().Equal(4, 0, 1, 1, 2, 1, 1);
         Counts(sample, Matters).Should().Equal(4, 1, 0, 0, 3, 3, 0);
-        (await LinesAsync(sample, People)).Should().Equal($"2 Match {own.Id}1000", "3 Drop", $"4 Skip {other.Id}1001");
+        (await LinesAsync(sample, People)).Should().Equal($"2 Match {own.Id}1000 SourceKey", "3 Drop", $"4 Skip {other.Id}1001");
         (await LinesAsync(sample, Matters)).Should().Equal("2 Repoint sprk_assignedattorney12321", "4 Reject");
         sample.Rows().Select(row => row.Trim('"').Split("\",\"")).Select(cells => $"{cells[0]} {cells[3]} {cells[4]} {cells[5]} {cells[6]}").Should().Equal(
             "contact 23 dedupe warned ONBOARDING_DUPLICATE_DROPPED",
@@ -91,6 +114,7 @@ public class ValidateDedupeTests
             var list = new StagedDecisionList(table, (string)stated["decisionsSha256"]!);
             var rows = await accepted.ReadAsync(StageFixture.BatchId, summary, list, default).ToListAsync();
             rows.Select(row => $"{row.SourceId} {row.RecordId}").Should().Equal(expected);
+            rows.Select(row => row.Tie).Should().Equal(rows.Select(row => row.RecordId is null ? null : (RecordTie?)RecordTie.SourceKey));
             (await accepted.HashAsync(StageFixture.BatchId, summary, list, null, default)).Sha256.Should().Be((string)stated["contentSha256"]!);
             if (table == Matters)
             {
@@ -137,15 +161,77 @@ public class ValidateDedupeTests
     }
 
     [Fact]
-    public async Task Validate_ADroppedRowWithARecordOfItsOwn_HasOnlyTheLineThatDropsIt()
+    public async Task Validate_ADroppedRowWithARecordOfItsOwn_IsListedWithTheRecord_AndBlocks()
     {
-        using var sample = await MappedAsync();
-        AddRecord(sample, "23", "Newt-Name", StageFixture.BatchId);
+        foreach (var isOfThisBatch in new[] { true, false })
+        {
+            using var sample = await MappedAsync();
+            NameNoLookup(sample);
+            var record = AddRecord(sample, "23", "Newt-Name", isOfThisBatch ? StageFixture.BatchId : Guid.NewGuid());
 
-        await sample.ValidateAsync();
+            (await sample.ValidateAsync()).Should().Be("ONBOARDING_VALIDATION_BLOCKED");
 
-        (await LinesAsync(sample, People)).Should().Equal("3 Drop");
-        Counts(sample, People).Should().Equal(4, 0, 1, 0, 3, 3, 0);
+            Blocking(sample).Should().Equal("dedupe");
+            SectionCodes(sample).Should().Equal(
+                isOfThisBatch ? ["ONBOARDING_DROPPED_ROW_HAS_RECORD"] : ["ONBOARDING_DROPPED_ROW_HAS_RECORD", "onboarding.row_owned_by_other_batch"]);
+            var listed = sample.Report()!.Value.Json["sections"]!["dedupe"]!["droppedWithRecord"]!;
+            (listed["total"]!.GetValue<int>(), (string)listed["entries"]![0]!["recordId"]!).Should().Be((1, record.Id.ToString("D")));
+            (await LinesAsync(sample, People)).Should().Equal("3 Drop");
+            Counts(sample, People).Should().Equal(4, 0, 1, 0, 3, 3, 0);
+        }
+    }
+
+    [Fact]
+    public async Task Validate_ARecordThatOnlyADroppedRowIsTiedTo_RefusesTheRowThatStandsForIt()
+    {
+        using var sample = await MappedAsync(more: "\n        by_mail: { key: [emailaddress1], withinSource: keepFirst, againstDataverse: skip }");
+        NameNoLookup(sample);
+        sample.Stored.Add(People, null, columns: [("emailaddress1", "23@example.test")]);
+
+        (await sample.ValidateAsync()).Should().Be("ONBOARDING_VALIDATION_BLOCKED", "the table loses no row");
+
+        (await LinesAsync(sample, People)).Should().Equal("1 Reject", "3 Reject");
+        (await LinesAsync(sample, Matters)).Should().Equal("1 Reject", "2 Reject", "4 Reject");
+        sample.Rows().Should().Contain(row => row.Contains("ONBOARDING_DUPLICATE_UNDECIDED", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Validate_ALookupByAColumnThatOnlyADroppedRowHasTheValueIn_IsAcceptedWithTheSourceIdOfTheOtherRow()
+    {
+        const string Fields = "sprk_sourceid: { fn: source_key, args: [CLIENT_ID] }\n";
+        var definition = Definition.ReplaceLineEndings("\n")
+            .Replace(Fields, Fields + "        sprk_organizationname: { fn: trim, args: [NAME] }\n        sprk_organization_number: { fn: trim, args: [CODE] }\n", StringComparison.Ordinal)
+            .Replace("sprk_assignedlawfirm1: { parent: clients, fn: parent_key,", "sprk_billingfirm: { parent: clients, matchOn: sprk_organizationname, fn: trim,", StringComparison.Ordinal)
+            .TrimEnd('\n') + "\n    clients:\n      dedupe:\n        by_code: { key: [sprk_organization_number], withinSource: keepFirst, againstDataverse: skip }\n";
+        using var sample = await ValidateSample.MappedAsync(definition: definition, firms: "CLIENT_ID,NAME,CODE\n91,10,7\n92,11,7\n");
+        sample.Schema.Column(Clients, new ColumnMetadata("sprk_organizationname", "String", true, false, 100, IsValidForCreate: true));
+        sample.Schema.Column(Clients, new ColumnMetadata("sprk_organization_number", "String", true, false, 100, IsValidForCreate: true));
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_billingfirm", "Lookup", true, false, null, Targets: [Clients], IsValidForCreate: true));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        (await LinesAsync(sample, Clients)).Should().Equal("2 Drop");
+        (await LinesAsync(sample, Matters)).Should().Equal("3 Repoint sprk_billingfirm1191sprk_sourceid");
+        var stated = sample.Report()!.Value.Json["tables"]![Matters]!;
+        var rows = await new AcceptedRows(new(sample.Job.Staging.Inner), new(sample.Job.Staging.Inner)).ReadAsync(
+            StageFixture.BatchId, (await sample.MappingAsync())!, new StagedDecisionList(Matters, (string)stated["decisionsSha256"]!), default).ToListAsync();
+        rows.Select(row => $"{row.Values["sprk_billingfirm"]} {row.Values.GetValueOrDefault("$parentby.sprk_billingfirm")}".TrimEnd())
+            .Should().Equal("10", "10", "91 sprk_sourceid");
+    }
+
+    [Theory]
+    [InlineData("keepFirst", "2")]
+    [InlineData("keepLast", "1")]
+    public async Task Validate_AnAccessGivingLookupThatADropMoves_BlocksUnderDedupe(string withinSource, string matter)
+    {
+        using var sample = await MappedAsync(withinSource, cases: Cases.Replace("Otter-Title-That-Is-Too-Long", "Otter-Title", StringComparison.Ordinal));
+
+        (await sample.ValidateAsync()).Should().Be("ONBOARDING_VALIDATION_BLOCKED");
+
+        Blocking(sample).Should().Equal("dedupe");
+        SectionCodes(sample).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
+        sample.Rows().Select(row => row.Trim('"').Split("\",\"")).Where(cells => cells[6] == "ONBOARDING_MATCH_UNCONFIRMED").Select(cells => cells[3]).Should().Contain(matter);
+        Counts(sample, Matters)[1].Should().Be(0);
     }
 
     [Fact]
@@ -176,7 +262,8 @@ public class ValidateDedupeTests
             (await sample.ValidateAsync()).Should().Be("ONBOARDING_VALIDATION_BLOCKED");
             Blocking(sample).Should().Equal("dedupe");
             var section = sample.Report()!.Value.Json["sections"]!["dedupe"]!;
-            ((string)section["codes"]!["entries"]![0]!).Should().Be(code);
+            SectionCodes(sample).Should().Contain(code);
+            (await LinesAsync(sample, People)).Should().Contain(line => line.EndsWith(count == "updatesByKey" ? " Updateby_name" : " AnotherBatch", StringComparison.Ordinal));
             section["decided"]![People]![count]!.GetValue<int>().Should().Be(1);
             section["decided"]![People]!["updatesBySourceKey"]!.GetValue<int>().Should().Be(0);
             Counts(sample, People).Should().Equal(4, 0, 1, 0, 3, 2, 1);
@@ -193,8 +280,9 @@ public class ValidateDedupeTests
 
         Blocking(sample).Should().Equal("dedupe");
         JsonNode section = sample.Report()!.Value.Json["sections"]!["dedupe"]!;
-        ((string)section["codes"]!["entries"]![0]!).Should().Be("ONBOARDING_MATCH_UNCONFIRMED");
-        section["toConfirm"]!["total"]!.GetValue<int>().Should().Be(1);
+        SectionCodes(sample).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
+        section["unconfirmedKinds"]!["record"]!.GetValue<int>().Should().Be(1);
+        section["toConfirm"]!["entries"]!.AsArray().Select(pair => (string)pair!["action"]!).Should().BeEquivalentTo("drop", "skip");
     }
 
     [Fact]

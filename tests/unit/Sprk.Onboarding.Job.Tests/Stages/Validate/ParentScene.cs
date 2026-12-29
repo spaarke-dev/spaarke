@@ -81,7 +81,7 @@ internal sealed class ParentScene
     /// <summary>What was decided about the rows.</summary>
     public DedupeResult Decided { get; private set; } = null!;
 
-    /// <summary>The lookups that got another parent key, as "table:column:from:to".</summary>
+    /// <summary>The lookups that got another parent key, as "table:column:from:to", and ":" with the parent's column when the line names it.</summary>
     public string[] Repointed { get; private set; } = [];
 
     /// <summary>A scene in which one store answers every question.</summary>
@@ -163,7 +163,7 @@ internal sealed class ParentScene
         Findings = new ValidationFindings(csv, context.Tables, AllOrNothing);
         IValidationCheck[] checks =
         [
-            new ReferentialCheck(indexes, decisions, records, reader, Descriptors), new SourceKeyCheck(indexes, reader),
+            new ReferentialCheck(indexes, decisions, records, reader, Descriptors), new SourceKeyCheck(indexes, decisions, reader),
             new DedupeCheck(indexes, decisions, records, reader, Descriptors),
         ];
         foreach (var check in checks)
@@ -181,7 +181,7 @@ internal sealed class ParentScene
         Decided = await decisions.OfAsync(context, default);
         var repointed = await new ParentCascade(indexes, decisions, records, reader, Descriptors, _logs.For<ParentCascade>())
             .RejectChildrenAsync(Guid.Empty, context, Findings, default);
-        Repointed = [.. repointed.SelectMany(table => table.Value.Select(line => $"{table.Key}:{line.Column}:{line.From}:{line.To}")).Order(StringComparer.Ordinal)];
+        Repointed = [.. repointed.SelectMany(table => table.Value.Select(line => $"{table.Key}:{line.Column}:{line.From}:{line.To}{(line.By is null ? null : $":{line.By}")}")).Order(StringComparer.Ordinal)];
         var stored = Staging.Inner.Stored($"{MappedRowsFixture.Batch:D}/reports/{(await csv.WriteAsync(default)).File.Name}")!;
         Lines = [.. Encoding.UTF8.GetString(stored).Split('\n', StringSplitOptions.RemoveEmptyEntries)[1..].Select(line => line.Replace("\",\"", " ").Trim('"'))];
         return this;

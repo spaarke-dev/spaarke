@@ -3,7 +3,7 @@ using System.Collections;
 namespace Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 /// <summary>What ties a row to a record that exists.</summary>
-internal enum RecordTie
+public enum RecordTie
 {
     /// <summary>The record holds the row's source key, and this batch wrote it: the row updates it.</summary>
     SourceKey,
@@ -18,8 +18,8 @@ internal enum RecordTie
     Update,
 }
 
-/// <summary>A record that exists, as it was read.</summary>
-internal readonly record struct ExistingRecord(Guid Id, string RowVersion, RecordTie Tie, string? Rule)
+/// <summary>A record that exists, as it was read. Only the search by a dedupe key reads whether it is inactive.</summary>
+internal readonly record struct ExistingRecord(Guid Id, string RowVersion, RecordTie Tie, string? Rule, bool IsInactive = false)
 {
     /// <summary>Whether only a dedupe key ties the row to the record.</summary>
     public bool IsByKey => Tie is RecordTie.Skip or RecordTie.Update;
@@ -30,7 +30,15 @@ internal readonly record struct ExistingRecord(Guid Id, string RowVersion, Recor
 /// <param name="SourceId">That row's source id.</param>
 /// <param name="Dropped">The dropped row's source id.</param>
 /// <param name="Rule">The rule that dropped it.</param>
-internal sealed record Survivor(int Row, string SourceId, string Dropped, string Rule);
+/// <param name="Record">The record with the dropped row's source id, or null when there is none.</param>
+/// <param name="DiffersIn">The columns of <see cref="DedupeDecisions.AccessColumns"/> in which the two rows differ.</param>
+internal sealed record Survivor(int Row, string SourceId, string Dropped, string Rule, ExistingRecord? Record, IReadOnlyList<string> DiffersIn);
+
+/// <summary>Why a person has to judge a row.</summary>
+/// <param name="Code">The reason code.</param>
+/// <param name="Rule">The rule that found it, or null when it was the source id.</param>
+/// <param name="Record">The one record with the row's dedupe key, when the reason is about it.</param>
+internal readonly record struct Refusal(string Code, string? Rule, ExistingRecord? Record = null);
 
 /// <summary>
 /// What the dedupe rules and the source keys decide about the rows of one map run, by the row numbers of <see cref="KeyIndex"/>. A row that
@@ -52,8 +60,8 @@ internal sealed class DedupeResult(int rows)
     /// <summary>The row to which only a dedupe key ties the record.</summary>
     public Dictionary<Guid, int> RowsByKey { get; } = [];
 
-    /// <summary>The rows that a person has to judge, each with the reason code and the rule, if one found it.</summary>
-    public Dictionary<int, (string Code, string? Rule)> Refused { get; } = [];
+    /// <summary>The rows that a person has to judge.</summary>
+    public Dictionary<int, Refusal> Refused { get; } = [];
 
     /// <summary>The columns of dedupe rules that cannot be compared: the rules with them were not applied.</summary>
     public List<(string Table, string Rule, string Column)> Unsupported { get; } = [];

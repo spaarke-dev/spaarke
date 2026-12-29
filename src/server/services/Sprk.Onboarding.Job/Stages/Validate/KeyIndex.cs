@@ -163,6 +163,15 @@ internal sealed class KeyIndex
         return _rowByHash.TryGetValue(hash, out var row) && gone?[row] != true ? (row, 1) : (-1, 0);
     }
 
+    /// <summary>The rows with <paramref name="key"/> in <paramref name="column"/>, in their order.</summary>
+    public IReadOnlyList<int> RowsWith(KeyColumn column, string key)
+    {
+        var hash = _hashOf(column, key);
+        return _shared.TryGetValue(hash, out var keys) ? keys.Find(shared => shared.Is(column, key))?.Rows ?? []
+            : _rowByHash.TryGetValue(hash, out var row) ? [row]
+            : [];
+    }
+
     /// <summary>Whether the row with the number <paramref name="row"/> states a value in <paramref name="column"/>, not the source id.</summary>
     public bool States(KeyColumn column, int row) => _stated[column][row];
 

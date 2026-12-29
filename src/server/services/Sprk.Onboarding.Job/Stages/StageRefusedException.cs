@@ -103,6 +103,9 @@ public static class StageCodes
     /// <summary>In the report: the parent that a row names was dropped as a duplicate, and the lookup names the row that stands for it.</summary>
     public const string ParentRepointed = "ONBOARDING_PARENT_REPOINTED";
 
+    /// <summary>In the report: the parent that a row names was dropped as a duplicate, and the row that stands for it is the row itself.</summary>
+    public const string ParentIsItself = "ONBOARDING_PARENT_IS_ITSELF";
+
     /// <summary>Whether Dataverse has records with the keys of the rows could not be told: a question failed, or its answer was not whole.</summary>
     public const string RecordsUndecided = "ONBOARDING_RECORDS_UNDECIDED";
 
@@ -118,11 +121,17 @@ public static class StageCodes
     /// <summary>In the report: the row that stands for a duplicate is rejected.</summary>
     public const string DuplicateRejected = "ONBOARDING_DUPLICATE_REJECTED";
 
+    /// <summary>In the report: a dropped row has a record by its source id. The record stays, and the lookups that name the row move.</summary>
+    public const string DroppedRowHasRecord = "ONBOARDING_DROPPED_ROW_HAS_RECORD";
+
     /// <summary>In the report: a record has the dedupe key of a row, and the rule leaves it to a person.</summary>
     public const string RecordExists = "ONBOARDING_RECORD_EXISTS";
 
     /// <summary>In the report: more than one record is found for a row, or more than one row for a record.</summary>
     public const string RecordNotUnique = "ONBOARDING_RECORD_NOT_UNIQUE";
+
+    /// <summary>In the report: the one record with the dedupe key of a row is inactive.</summary>
+    public const string RecordInactive = "ONBOARDING_RECORD_INACTIVE";
 
     /// <summary>In the report: a row is not loaded, because a record has its dedupe key.</summary>
     public const string RecordSkipped = "ONBOARDING_RECORD_SKIPPED";
@@ -130,7 +139,7 @@ public static class StageCodes
     /// <summary>In the report: a row is to update a record that only a dedupe key ties to it. The load cannot write it yet.</summary>
     public const string RecordMatched = "ONBOARDING_RECORD_MATCHED";
 
-    /// <summary>In the report: a lookup that gives access or files the row names a record that only a dedupe key ties to its row.</summary>
+    /// <summary>In the report: a person has to confirm a pair that only a dedupe key makes, two rows or a row and a record, before the batch goes on.</summary>
     public const string MatchUnconfirmed = "ONBOARDING_MATCH_UNCONFIRMED";
 
     /// <summary>In the report: a dedupe rule has a column whose values cannot be compared; the rule was not applied.</summary>

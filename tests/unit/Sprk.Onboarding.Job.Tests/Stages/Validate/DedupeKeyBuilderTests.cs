@@ -20,6 +20,11 @@ public class DedupeKeyBuilderTests
     [InlineData("O\u2019Gnu", "o'gnu")]
     [InlineData("\uff2c\uff39\uff2e\uff38", "lynx")]
     [InlineData("Gnu@Example.test", "gnu@example.test")]
+    [InlineData("Lynx.Vole.test", "LYNX.VOLE.TEST")]
+    [InlineData("Lynx Vole Inc.", "lynx vole inc")]
+    [InlineData("Lynx.", "lynx")]
+    [InlineData("a.gnu@example.test; b@example.test", "A.Gnu@example.test, B@EXAMPLE.test.")]
+    [InlineData("Lynx @ Vole", "Lynx Vole")]
     public void KeyOf_OneValueInTwoSpellings_IsOneKey(string one, string other) => KeyOf(one).Should().NotBeNull().And.Be(KeyOf(other));
 
     [Theory]
@@ -28,6 +33,11 @@ public class DedupeKeyBuilderTests
     [InlineData("a.gnu@example.test", "agnu@example.test")]
     [InlineData("gnu@a-b.test", "gnu@ab.test")]
     [InlineData("Lynx Vole", "LynxVole")]
+    [InlineData("lynx.vole.test", "lynxvole.test")]
+    [InlineData("lynx1.vole", "lynx1vole")]
+    [InlineData("a.gnu@example.test; b@example.test", "agnu@example.test; b@example.test")]
+    [InlineData("Lynx <a.gnu@example.test>", "Lynx <agnu@example.test>")]
+    [InlineData("b@example.test a@lynx.vole.test", "b@example.test a@lynxvole.test")]
     public void KeyOf_TwoValues_AreTwoKeys(string one, string other) => KeyOf(one).Should().NotBe(KeyOf(other));
 
     [Theory]

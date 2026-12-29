@@ -2,10 +2,12 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Stages.Validate;
+using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Xunit;
 using static Sprk.Onboarding.Job.Tests.Stages.Validate.ParentScene;
@@ -37,6 +39,15 @@ public class DedupeCheckTests
     /// <summary>The code of each finding of the check, as "table source id code".</summary>
     private static string[] Found(ParentScene scene) =>
         [.. scene.Lines.Select(line => line.Split(' ')).Where(cells => cells[4] == "dedupe").Select(cells => $"{cells[0]} {cells[3]} {cells[6]}")];
+
+    /// <summary>How many lookups and rows a person confirms, by kind.</summary>
+    private static string Kinds(ParentScene scene) => List(scene, "unconfirmedKinds").ToJsonString();
+
+    private static Dictionary<string, object?> Matter(string id, string? name, params (string Column, object? Value)[] values) =>
+        Row("matters", id, [("sprk_mattername", name), .. values]);
+
+    /// <summary>A record of the scene's own batch.</summary>
+    private static (string, object) ThisBatch => ("sprk_importbatch", new EntityReference("sprk_importbatch", MappedRowsFixture.Batch));
 
     // ---- rows of the source ----
 
@@ -83,6 +94,7 @@ public class DedupeCheckTests
         scene.Lines.Where(line => line.Contains("DROPPED", StringComparison.Ordinal)).Should().HaveCount(2)
             .And.OnlyContain(line => line.EndsWith($"warned ONBOARDING_DUPLICATE_DROPPED Rule by_mail: row {standing.Row} of part {standing.Part} stands for this one."));
         scene.Lines.Count(line => line.Contains("ONBOARDING_PARENT_REPOINTED", StringComparison.Ordinal)).Should().Be(2);
+        (Codes(scene).Length, List(scene, "movedOther").GetValue<long>()).Should().Be((0, 2), "none of these columns gives access or files the row");
     }
 
     [Fact]
@@ -242,6 +254,77 @@ public class DedupeCheckTests
         one.Rejected.Should().BeEmpty();
         one.Repointed.Should().BeEmpty("the lookup keeps the value it names");
         one.Answers.Find(new KeyColumn(Matters, "sprk_mattername"), "Lynx")!.Value.Row.Should().Be(1);
+        Codes(one).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ALookupByAColumnThatOnlyDroppedRowsHaveTheValueIn_LeadsToTheRowThatStandsForThem()
+    {
+        var scene = await new ParentScene().Rule("matters", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_matternumber")
+            .With(Matters, Matter("m1", "Lynx", ("sprk_matternumber", "7")), Matter("m2", "Vole", ("sprk_matternumber", "7")), Matter("m3", "vole", ("sprk_matternumber", "7")))
+            .With(Events, Row("hearings", "h1", ("sprk_regardingmatter", " Vole")), Row("hearings", "h2", ("sprk_regardingmatter", "Lynx")))
+            .CheckAsync();
+
+        scene.Rejected.Should().BeEmpty();
+        scene.Repointed.Should().Equal($"{Events}:sprk_regardingmatter: Vole:m1:sprk_sourceid");
+        scene.Answers.Find(new KeyColumn(Matters, "sprk_mattername"), "Vole").Should().BeEquivalentTo(new FoundParents(1, 0, null, 1));
+        Kinds(scene).Should().Be("""{"differs":0,"moved":1,"record":0}""");
+    }
+
+    [Fact]
+    public async Task ALookupByAColumn_WithSeveralRowsThatStandForTheDroppedOnes_IsNotUnique_AndOneThatAStandingRowOrARecordHas_DoesNotMove()
+    {
+        ParentScene Scene(string? standing) => new ParentScene()
+            .Rule("matters", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_matternumber")
+            .With(Matters, Matter("m1", "Lynx", ("sprk_matternumber", "7")), Matter("m2", "Vole", ("sprk_matternumber", "7")),
+                Matter("m3", "Gnu", ("sprk_matternumber", "8")), Matter("m4", standing is null ? "Vole" : "Ibis", ("sprk_matternumber", "8")), Matter("m5", standing))
+            .With(Events, Row("hearings", "h1", ("sprk_regardingmatter", "Vole")));
+
+        var several = await Scene(null).CheckAsync();
+        var row = await Scene("Vole").CheckAsync();
+        var record = Scene("Newt");
+        record.Records.Add(Matters, null, columns: [("sprk_mattername", "Vole")]);
+        await record.CheckAsync();
+
+        several.Lines.Should().ContainSingle(line => line.StartsWith(Events, StringComparison.Ordinal)).Which.Should().Contain("ONBOARDING_PARENT_NOT_UNIQUE");
+        row.Repointed.Concat(record.Repointed).Concat(row.Rejected).Concat(record.Rejected).Should().BeEmpty();
+        (row.Answers.Find(new KeyColumn(Matters, "sprk_mattername"), "Vole")!.Value.Row, Codes(row).Length, Codes(record).Length).Should().Be((4, 0, 0));
+    }
+
+    [Fact]
+    public async Task ALookupByAColumn_FallsWithTheRowThatStandsForTheDroppedOne()
+    {
+        var scene = new ParentScene().Rule("matters", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_matternumber")
+            .With(Matters, Matter("m1", "Lynx", ("sprk_matternumber", "7")), Matter("m2", "Vole", ("sprk_matternumber", "7")))
+            .With(Events, Row("hearings", "h1", ("sprk_regardingmatter", "Vole")))
+            .With(Documents, Row("documents", "d1", ("sprk_relatedevent", "h1")));
+        scene.Later.Add(Rejected(Matters, 0, 1));
+        await scene.CheckAsync();
+
+        scene.Rejected.Should().Equal($"{Matters}:1", $"{Matters}:2", $"{Events}:1", $"{Documents}:1");
+        scene.Repointed.Should().BeEmpty();
+        scene.Lines.Should().Contain("sprk_event 0 1 h1 referential rejected ONBOARDING_PARENT_REJECTED sprk_regardingmatter: the parent is rejected.");
+    }
+
+    [Theory]
+    [InlineData(SourceDuplicate.KeepFirst)]
+    [InlineData(SourceDuplicate.KeepLast)]
+    public async Task ARowThatStandsForTheParentItNames_IsRejected_WithItsChildren_AndOneThatNamesItselfIsNot(SourceDuplicate within)
+    {
+        static Dictionary<string, object?> Event(string id, string name, string? parent) => Row("events", id, ("sprk_eventname", name), ("sprk_regardingevent", parent));
+        var isFirst = within is SourceDuplicate.KeepFirst;
+        var scene = await new ParentScene { RowsPerPart = 9 }.Rule("events", "by_name", within, ExistingDuplicate.Flag, "sprk_eventname")
+            .With(Events, Event("e1", "Lynx", "e2"), Event("e2", "Lynx", "e1"), Event("e3", "Vole", isFirst ? "e2" : "e1"), Event("e4", "Gnu", "e4"))
+            .CheckAsync();
+
+        scene.Rejected.Should().Equal($"{Events}:1", $"{Events}:2", $"{Events}:3");
+        scene.Repointed.Should().BeEmpty();
+        scene.Lines.Where(line => line.Contains("ITSELF", StringComparison.Ordinal)).Should().Equal(
+            $"sprk_event 0 {(isFirst ? "1 e1" : "2 e2")} referential rejected ONBOARDING_PARENT_IS_ITSELF "
+            + "sprk_regardingevent: the parent is a duplicate, and this row stands for it.");
+        scene.Findings.Sections["referential"]["rejectedParents"]!["tables"]![Events]!["findings"]!.AsArray()
+            .Select(finding => $"{finding!["code"]} {finding["count"]}").Should().Contain("ONBOARDING_PARENT_IS_ITSELF 1");
+        Kinds(scene).Should().Be("""{"differs":0,"moved":1,"record":0}""", "a lookup that is rejected anyway needs no confirmation");
     }
 
     // ---- records of Dataverse ----
@@ -276,6 +359,145 @@ public class DedupeCheckTests
         List(scene, "matched")["total"]!.GetValue<long>().Should().Be(0);
     }
 
+    // ---- the records of dropped rows ----
+
+    [Theory]
+    [InlineData(SourceDuplicate.KeepFirst, true)]
+    [InlineData(SourceDuplicate.KeepFirst, false)]
+    [InlineData(SourceDuplicate.KeepLast, true)]
+    [InlineData(SourceDuplicate.KeepLast, false)]
+    public async Task ADroppedRowWithARecordByItsSourceId_IsListedWithIt_AndHoldsTheBatchBack(SourceDuplicate within, bool isOfThisBatch)
+    {
+        var dropped = within is SourceDuplicate.KeepFirst ? 2 : 1;
+        var scene = new ParentScene().Rule("clients", "by_name", within, ExistingDuplicate.Flag, FirmName).With(Clients, Client("c1", "Lynx"), Client("c2", "Lynx"));
+        var record = scene.Existing.Add(Clients, $"c{dropped}", columns: isOfThisBatch ? [ThisBatch] : []);
+        await scene.CheckAsync();
+
+        const string Owned = "onboarding.row_owned_by_other_batch";
+        Codes(scene).Should().Equal(isOfThisBatch ? ["ONBOARDING_DROPPED_ROW_HAS_RECORD"] : ["ONBOARDING_DROPPED_ROW_HAS_RECORD", Owned]);
+        List(scene, "droppedWithRecord").ToJsonString().Should().Be(
+            $$"""{"total":1,"entries":[{"table":"sprk_organization","part":0,"row":{{dropped}},"recordId":"{{record.Id:D}}","kind":"{{(isOfThisBatch ? "sourceKey" : "anotherBatch")}}"}]}""");
+        Found(scene).Should().Equal(((string[])["ONBOARDING_DROPPED_ROW_HAS_RECORD", "ONBOARDING_DUPLICATE_DROPPED", .. isOfThisBatch ? Array.Empty<string>() : [Owned]])
+            .Select(code => $"{Clients} c{dropped} {code}"));
+        (scene.Rejected.Count(), List(scene, "anotherBatch")["total"]!.GetValue<long>()).Should().Be((0, isOfThisBatch ? 0 : 1));
+    }
+
+    [Fact]
+    public async Task ARowThatStandsForOthers_WithARecordByItsOwnSourceId_HoldsNothingBack()
+    {
+        var scene = new ParentScene().Rule("clients", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, FirmName)
+            .With(Clients, Client("c1", "Lynx"), Client("c2", "Lynx"));
+        scene.Existing.Add(Clients, "c1", columns: [ThisBatch, (FirmName, "Lynx")]);
+        await scene.CheckAsync();
+
+        (Codes(scene).Length, List(scene, "droppedWithRecord")["total"]!.GetValue<long>()).Should().Be((0, 0));
+        (Found(scene).Single(), scene.Decided.Records.Keys.Single()).Should().Be(($"{Clients} c2 ONBOARDING_DUPLICATE_DROPPED", 0));
+    }
+
+    /// <summary>Person 1 stands for person 2, who has another surname; a record is found by mail or by surname.</summary>
+    [Theory]
+    [InlineData("Vole", "ONBOARDING_DUPLICATE_UNDECIDED")]
+    [InlineData("Lynx Vole", "ONBOARDING_RECORD_NOT_UNIQUE")]
+    [InlineData("Vole Vole", "ONBOARDING_RECORD_NOT_UNIQUE")]
+    [InlineData("Lynx", null)]
+    [InlineData("Gnu", null)]
+    public async Task WhatADroppedRowIsTiedToByItsKeys_CountsForTheRowThatStandsForIt(string records, string? code)
+    {
+        var scene = new ParentScene()
+            .Rule("people", "by_mail", SourceDuplicate.KeepFirst, ExistingDuplicate.Skip, Mail)
+            .Rule("people", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Skip, "lastname")
+            .With(People, Person("p1", "a@example.test", "Lynx"), Person("p2", "a@example.test", "Vole"))
+            .With(Matters, Row("matters", "m1", ("sprk_assignedattorney1", "p2")));
+        scene.Conferring[Matters] = [Attorney];
+        foreach (var name in records.Split(' '))
+        {
+            scene.Existing.Add(People, null, columns: [("lastname", name)]);
+        }
+
+        await scene.CheckAsync();
+
+        if (code is null)
+        {
+            scene.Rejected.Should().BeEmpty();
+            scene.Decided.Records.Count.Should().Be(records == "Lynx" ? 1 : 0);
+        }
+        else
+        {
+            Found(scene).Should().Contain($"contact p1 {code}");
+            scene.Rejected.Should().Equal([$"{People}:1", $"{People}:2", $"{Matters}:1"], "whoever names them falls with them");
+            scene.Repointed.Should().BeEmpty();
+            Codes(scene).Should().BeEmpty("nobody confirms a pair of rejected rows");
+        }
+    }
+
+    [Fact]
+    public async Task ADroppedRowWithTwoRecordsByItsSourceId_LeavesNobodyToStandForIt()
+    {
+        var scene = new ParentScene().Rule("clients", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Skip, FirmName)
+            .With(Clients, Client("c1", "Lynx"), Client("c2", "Lynx"), Client("c3", "Vole"));
+        scene.Existing.Add(Clients, "c2");
+        scene.Existing.Add(Clients, "C2");
+        await scene.CheckAsync();
+
+        Found(scene).Should().Equal($"{Clients} c1 ONBOARDING_RECORD_NOT_UNIQUE", $"{Clients} c2 ONBOARDING_RECORD_NOT_UNIQUE");
+    }
+
+    [Fact]
+    public async Task TheRecordOfADroppedRow_IsNoMatchForARowOutsideTheGroup()
+    {
+        var scene = new ParentScene()
+            .Rule("people", "by_mail", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, Mail)
+            .Rule("people", "by_name", SourceDuplicate.Flag, ExistingDuplicate.Skip, "lastname")
+            .With(People, Person("p1", "a@example.test", "Lynx"), Person("p2", "a@example.test", "Vole"), Person("p3", "b@example.test", "Gnu"));
+        scene.Existing.Add(People, "p2", columns: [ThisBatch, ("lastname", "Gnu")]);
+        await scene.CheckAsync();
+
+        Found(scene).Should().Contain("contact p3 ONBOARDING_RECORD_NOT_UNIQUE").And.Contain("contact p2 ONBOARDING_DROPPED_ROW_HAS_RECORD");
+    }
+
+    // ---- inactive records ----
+
+    [Theory]
+    [InlineData(ExistingDuplicate.Flag, "ONBOARDING_RECORD_EXISTS Rule by_name: a record with the same key exists; it is inactive.")]
+    [InlineData(ExistingDuplicate.Skip, "ONBOARDING_RECORD_INACTIVE Rule by_name: the record with the same key is inactive, and a person decides about the row.")]
+    [InlineData(ExistingDuplicate.Update, "ONBOARDING_RECORD_INACTIVE Rule by_name: the record with the same key is inactive, and a person decides about the row.")]
+    public async Task AnInactiveRecordWithTheKeyOfARow_IsStatedAsInactive_AndThePersonDecides(ExistingDuplicate against, string finding)
+    {
+        var scene = new ParentScene().Rule("clients", "by_name", SourceDuplicate.Flag, against, FirmName).With(Clients, Client("c1", "Lynx"));
+        var record = scene.Existing.Add(Clients, null, columns: [(FirmName, "Lynx"), ("statecode", new OptionSetValue(1))]);
+        await scene.CheckAsync();
+
+        scene.Lines.Should().Equal($"sprk_organization 0 1 c1 dedupe rejected {finding}");
+        List(scene, "matched").ToJsonString().Should().Be(
+            $$"""{"total":1,"entries":[{"table":"sprk_organization","part":0,"row":1,"recordId":"{{record.Id:D}}","rule":"by_name","action":"refused","state":"inactive"}]}""");
+        (scene.Decided.Records.Count, scene.Decided.Gone[0]).Should().Be((0, false));
+    }
+
+    [Fact]
+    public async Task AnActiveRecord_UnderFlag_IsStatedAsActive()
+    {
+        var scene = new ParentScene().Rule("clients", "by_name", SourceDuplicate.Flag, ExistingDuplicate.Flag, FirmName).With(Clients, Client("c1", "Lynx"));
+        scene.Existing.Add(Clients, null, columns: [(FirmName, "Lynx")]);
+        await scene.CheckAsync();
+
+        scene.Lines.Should().ContainSingle().Which.Should().EndWith("a record with the same key exists; it is active.");
+    }
+
+    [Fact]
+    public async Task MoreMatchesThanTheReportLists_AreAllCounted()
+    {
+        var scene = new ParentScene { RowsPerPart = 500 }.Rule("clients", "by_name", SourceDuplicate.Flag, ExistingDuplicate.Skip, FirmName)
+            .With(Clients, [.. Enumerable.Range(1, 230).Select(row => Client($"c{row}", $"Lynx {row}"))]);
+        for (var row = 1; row <= 230; row++)
+        {
+            scene.Existing.Add(Clients, null, columns: [(FirmName, $"Lynx {row}")]);
+        }
+
+        await scene.CheckAsync();
+
+        (List(scene, "matched")["total"]!.GetValue<long>(), List(scene, "matched")["entries"]!.AsArray().Count).Should().Be((230, 200));
+    }
+
     [Fact]
     public async Task ARecordOfAnotherSourceSystemWithTheSameId_IsNotTheRowsRecord()
     {
@@ -303,7 +525,7 @@ public class DedupeCheckTests
         scene.Rejected.Should().Equal(against is ExistingDuplicate.Flag ? [$"{Clients}:1"] : []);
         scene.Decided.Gone[0].Should().Be(against is ExistingDuplicate.Skip);
         List(scene, "matched").ToJsonString().Should().Be(against is ExistingDuplicate.Flag ? """{"total":0,"entries":[]}"""
-            : $$"""{"total":1,"entries":[{"table":"sprk_organization","part":0,"row":1,"recordId":"{{record.Id:D}}","rule":"by_name","action":"{{against.ToString().ToLowerInvariant()}}"}]}""");
+            : $$"""{"total":1,"entries":[{"table":"sprk_organization","part":0,"row":1,"recordId":"{{record.Id:D}}","rule":"by_name","action":"{{against.ToString().ToLowerInvariant()}}","state":"active"}]}""");
     }
 
     [Theory]
@@ -423,6 +645,7 @@ public class DedupeCheckTests
     [InlineData("key", "fault")]
     [InlineData("key", "part")]
     [InlineData("key", "no version")]
+    [InlineData("key", "no state")]
     public async Task AnAnswerThatIsMissingOrNotWhole_EndsTheRun_WithoutAValueInTheLog(string question, string answer)
     {
         var scene = new ParentScene().Rule("clients", "by_name", SourceDuplicate.Flag, ExistingDuplicate.Skip, FirmName).With(Clients, Client("c1", "Lynx"));
@@ -431,7 +654,8 @@ public class DedupeCheckTests
             "fault" => () => throw new TimeoutException("Lynx"),
             "part" => () => new EntityCollection { MoreRecords = true },
             "none" => () => null,
-            _ => () => new EntityCollection([new Entity(Clients, Guid.NewGuid()) { [FirmName] = "Lynx" }]),
+            "no state" => () => new EntityCollection([new Entity(Clients, Guid.NewGuid()) { [FirmName] = "Lynx", ["versionnumber"] = 7L }]),
+            _ => () => new EntityCollection([new Entity(Clients, Guid.NewGuid()) { [FirmName] = "Lynx", ["statecode"] = new OptionSetValue(0) }]),
         };
 
         var thrown = (await scene.Invoking(it => it.CheckAsync()).Should().ThrowAsync<StageRefusedException>()).Which;
@@ -457,10 +681,100 @@ public class DedupeCheckTests
 
         Codes(scene).Should().Contain("ONBOARDING_MATCH_UNCONFIRMED");
         List(scene, "unconfirmed").ToJsonString().Should().Be(
-            """{"total":2,"entries":[{"table":"sprk_matter","part":0,"row":1,"column":"sprk_assignedlawfirm1"},{"table":"sprk_matter","part":1,"row":1,"column":"sprk_assignedlawfirm1"}]}""");
-        var pair = List(scene, "toConfirm");
-        (pair["total"]!.GetValue<long>(), Guid.Parse((string)pair["entries"]![0]!["recordId"]!), pair["entries"]![0]!["row"]!.GetValue<long>()).Should().Be((1, record.Id, 1));
+            """{"total":3,"entries":[{"table":"sprk_matter","part":0,"row":1,"column":"sprk_assignedlawfirm1","kind":"record"},"""
+            + """{"table":"sprk_matter","part":1,"row":1,"column":"sprk_assignedlawfirm1","kind":"moved"},{"table":"sprk_matter","part":1,"row":1,"column":"sprk_assignedlawfirm1","kind":"record"}]}""");
+        List(scene, "toConfirm").ToJsonString().Should().Be(
+            $$"""{"total":2,"entries":[{"table":"sprk_organization","part":0,"row":1,"recordId":"{{record.Id:D}}","rule":"by_name","action":"{{against.ToString().ToLowerInvariant()}}","state":"active"},"""
+            + """{"table":"sprk_organization","part":0,"row":2,"standingPart":0,"standingRow":1,"rule":"by_name","action":"drop","differsIn":[]}]}""",
+            "the lookup of the third matter takes both steps");
         scene.Rejected.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(SourceDuplicate.KeepFirst, "p3", "p1", "m2", "m1")]
+    [InlineData(SourceDuplicate.KeepLast, "p1", "p3", "m1", "m2")]
+    public async Task ALookupThatADropMoves_InAColumnThatGivesAccessOrFilesTheRow_HoldsTheBatchBack_InAnyCase(
+        SourceDuplicate within, string person, string standingPerson, string matter, string standingMatter)
+    {
+        var scene = new ParentScene { RowsPerPart = 9 }
+            .Rule("people", "by_mail", within, ExistingDuplicate.Flag, Mail).Rule("matters", "by_name", within, ExistingDuplicate.Flag, "sprk_mattername")
+            .With(People, Person("p1", "a@example.test"), Person("p2", "b@example.test"), Person("p3", "a@example.test"))
+            .With(Matters, Matter("m1", "Lynx"), Matter("m2", "Lynx"), Matter("m3", "Vole", (Attorney, person)), Matter("m4", "Gnu", (Attorney, standingPerson)))
+            .With(Events, Row("events", "e1", ("sprk_regardingmatter", matter)), Row("events", "e2", ("sprk_regardingmatter", standingMatter)));
+        scene.Conferring[Matters] = ["SPRK_AssignedAttorney1"];
+        await scene.CheckAsync();
+
+        Codes(scene).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
+        (Kinds(scene), List(scene, "movedOther").GetValue<long>()).Should().Be(("""{"differs":0,"moved":2,"record":0}""", 0));
+        scene.Lines.Where(line => line.Contains("UNCONFIRMED", StringComparison.Ordinal)).Should().Equal(
+            "sprk_event 0 1 e1 dedupe warned ONBOARDING_MATCH_UNCONFIRMED sprk_regardingmatter: only a dedupe key moves it to the row that stands for its parent.",
+            "sprk_matter 0 3 m3 dedupe warned ONBOARDING_MATCH_UNCONFIRMED sprk_assignedattorney1: only a dedupe key moves it to the row that stands for its parent.");
+        scene.Rejected.Should().BeEmpty();
+        scene.Repointed.Should().HaveCount(2);
+        List(scene, "toConfirm")["total"]!.GetValue<long>().Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(true, """{"differs":0,"moved":1,"record":0}""")]
+    [InlineData(false, """{"differs":0,"moved":1,"record":1}""")]
+    public async Task ADropWhoseSurvivorHasARecord_IsTwoSteps_UnlessTheSourceIdTiesTheRecord(bool isBySourceId, string kinds)
+    {
+        var scene = new ParentScene().Rule("people", "by_mail", SourceDuplicate.KeepFirst, ExistingDuplicate.Skip, Mail)
+            .With(People, Person("p1", "a@example.test"), Person("p2", "a@example.test")).With(Matters, Row("matters", "m1", (Attorney, "p2")));
+        scene.Conferring[Matters] = [Attorney];
+        scene.Existing.Add(People, isBySourceId ? "p1" : null, columns: [ThisBatch, (Mail, "a@example.test")]);
+        await scene.CheckAsync();
+
+        Codes(scene).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
+        Kinds(scene).Should().Be(kinds);
+        List(scene, "toConfirm")["entries"]!.AsArray().Select(pair => (string)pair!["action"]!).Should().Equal(isBySourceId ? ["drop"] : ["drop", "skip"]);
+        Found(scene).Count(line => line == $"{Matters} m1 ONBOARDING_MATCH_UNCONFIRMED").Should().Be(isBySourceId ? 1 : 2);
+    }
+
+    [Theory]
+    [InlineData(SourceDuplicate.KeepFirst, "m2")]
+    [InlineData(SourceDuplicate.KeepLast, "m1")]
+    public async Task ADroppedRowThatDiffersFromTheOneThatStandsForIt_InAColumnAboutAccess_HoldsTheBatchBack_AndNeitherValueIsTold(SourceDuplicate within, string dropped)
+    {
+        async Task<ParentScene> SceneAsync(object? permission, object? secure) => await new ParentScene { RowsPerPart = 9 }
+            .Rule("matters", "by_name", within, ExistingDuplicate.Flag, "sprk_mattername")
+            .With(Matters, Matter("m1", "Lynx", ("sprk_accesspermission", 100003171L), ("sprk_issecure", true)),
+                Matter("m2", "Lynx", ("sprk_accesspermission", permission), ("sprk_issecure", secure)))
+            .CheckAsync();
+
+        var both = await SceneAsync(100003172L, null);
+        var one = await SceneAsync(100003171L, false);
+        var none = await SceneAsync(100003171L, true);
+
+        Codes(both).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
+        Kinds(both).Should().Be("""{"differs":2,"moved":0,"record":0}""");
+        both.Lines.Where(line => line.Contains("UNCONFIRMED", StringComparison.Ordinal)).Should().BeEquivalentTo(
+            $"sprk_matter 0 {dropped[1..]} {dropped} dedupe warned ONBOARDING_MATCH_UNCONFIRMED sprk_accesspermission: this row and the one that stands for it differ.",
+            $"sprk_matter 0 {dropped[1..]} {dropped} dedupe warned ONBOARDING_MATCH_UNCONFIRMED sprk_issecure: this row and the one that stands for it differ.");
+        List(both, "toConfirm")["entries"]!.AsArray().Should().ContainSingle().Which!["differsIn"]!.ToJsonString().Should().Be("""["sprk_accesspermission","sprk_issecure"]""");
+        both.Lines.Append(both.Findings.Sections["dedupe"].ToJsonString()).Should().NotContain(text => text.Contains("10000317", StringComparison.Ordinal));
+        both.Repointed.Concat(both.Rejected).Should().BeEmpty();
+        Kinds(one).Should().Be("""{"differs":1,"moved":0,"record":0}""");
+        (Codes(none).Length, Kinds(none)).Should().Be((0, """{"differs":0,"moved":0,"record":0}"""));
+    }
+
+    [Fact]
+    public void GuardedLookups_AreThoseTheRouteNames_AndThoseOfTheSharedLists_InAnyCase()
+    {
+        var context = ValidationContexts.Of(MappedRowsFixture.Batch, MappedRowsFixture.MapRun) with
+        {
+            ConferringColumns = new Dictionary<string, IReadOnlyCollection<string>> { [Events] = ["Sprk_AssignedAttorney1"] },
+        };
+
+        var guarded = DedupeCheck.GuardedLookups(context, Events);
+
+        new[] { "sprk_assignedattorney1", "SPRK_REGARDINGMATTER", "sprk_regardingservicerequest" }.Should().OnlyContain(column => guarded.Contains(column));
+        guarded.Contains("sprk_regardingcontact").Should().BeFalse();
+        foreach (var table in RecordFilingLookups.ByTable.Keys.Concat(OwnershipLookups.ByTable.Keys))
+        {
+            (RecordFilingLookups.ByTable.GetValueOrDefault(table) ?? []).Concat(OwnershipLookups.ByTable.GetValueOrDefault(table) ?? []).Select(lookup => lookup.Column)
+                .Should().BeSubsetOf(DedupeCheck.GuardedLookups(context, table));
+        }
     }
 
     [Fact]

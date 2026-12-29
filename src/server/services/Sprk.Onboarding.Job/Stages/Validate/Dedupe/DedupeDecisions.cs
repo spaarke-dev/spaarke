@@ -5,7 +5,9 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
 
@@ -21,8 +23,11 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 /// different things. Whether another check rejects a row does not change who survives.</para>
 /// <para><b>Records.</b> Every row is looked for by its source key, in chunks and in any state, as the writer does. A row without such a
 /// record is then looked for by its dedupe keys. A dedupe key is folded further than Dataverse compares text, so the records that have a value
-/// in the key's columns are read page by page and folded here; only those whose key a row has are held. One record for one row follows the
-/// rule; anything else is refused.</para>
+/// in the key's columns are read page by page and folded here; only those whose key a row has are held. One active record for one row follows
+/// the rule; anything else is refused.</para>
+/// <para><b>Records of dropped rows.</b> What a dedupe key finds for a dropped row counts for the row that stands for it: that row is refused
+/// unless all of them have one record or none, and when it does not have that record itself. A record with the source id of a dropped row stays
+/// with <see cref="Survivor.Record"/>, and no other row outside the group can take it.</para>
 /// <para><b>Passes and memory.</b> One pass over every table, and one more over a table with a repeated or a stored key. Held are 16 bytes per
 /// row and rule, one entry per row that has a record, and the rows of a repeated key. A row without a source id of its own takes no part:
 /// another check rejects it.</para>
@@ -35,6 +40,9 @@ public sealed class DedupeDecisions(
     /// <summary>The column types whose values compare alike in a staged row and in a record.</summary>
     private static readonly HashSet<string> ComparedTypes =
         ["String", "Memo", "Integer", "BigInt", "Decimal", "Double", "Money", "Picklist", "State", "Status", "Boolean"];
+
+    /// <summary>The columns whose values two rows of one key must share, or a person confirms the pair.</summary>
+    internal static readonly IReadOnlyList<string> AccessColumns = [RecordColumnSets.AccessPermissionColumn, RecordColumnSets.SecureFlagColumn];
 
     private (Guid MapRunId, DedupeResult Result)? _last;
 
@@ -65,9 +73,9 @@ public sealed class DedupeDecisions(
             await FindByKeyAsync(context, table, set, ct).ConfigureAwait(false);
         }
 
-        var sourceIds = await GroupAsync(context, index, table, sets, ct).ConfigureAwait(false);
-        DropDuplicates(sets, sourceIds, result);
-        TieRecords(sets, result);
+        var grouped = await GroupAsync(context, index, table, sets, ct).ConfigureAwait(false);
+        HashSet<int> several = [.. grouped.Keys.Where(result.Refused.ContainsKey)]; // so far only two records with one source id refuse a row
+        TieRecords(sets, DropDuplicates(sets, grouped, result), several, result);
     }
 
     /// <summary>The rules of the table, those over the same columns together.</summary>
@@ -150,7 +158,7 @@ public sealed class DedupeDecisions(
                         }
                         else
                         {
-                            result.Refused[row] = (StageCodes.RecordNotUnique, null);
+                            result.Refused[row] = new Refusal(StageCodes.RecordNotUnique, null);
                         }
                     }
                 }
@@ -175,7 +183,10 @@ public sealed class DedupeDecisions(
     /// <summary>Holds the records whose key a row of the table may have.</summary>
     private async Task FindByKeyAsync(ValidationContext context, string table, RuleSet set, CancellationToken ct)
     {
-        var query = new QueryExpression(table) { ColumnSet = new ColumnSet([.. set.Columns.Select(part => part.Column), "versionnumber"]) };
+        var query = new QueryExpression(table)
+        {
+            ColumnSet = new ColumnSet([.. set.Columns.Select(part => part.Column).Append(EventStateColumns.StateCode).Append("versionnumber").Distinct(StringComparer.Ordinal)]),
+        };
         foreach (var column in set.Columns)
         {
             query.Criteria.AddCondition(column.Column, ConditionOperator.NotNull);
@@ -189,7 +200,7 @@ public sealed class DedupeDecisions(
                 && indexes.HashOf(set.Column, key) is var hash && set.Seen.Contains(hash))
             {
                 set.Repeated.Add(hash);
-                set.GroupOf(key).Records.Add(RecordOf(record, RecordTie.Skip));
+                set.GroupOf(key).Records.Add(RecordOf(record, RecordTie.Skip) with { IsInactive = IsInactive(record) });
             }
         }, ct).ConfigureAwait(false);
         logger.LogInformation("Records compared. BatchId={BatchId} MapRunId={MapRunId} Table={Table} Records={Records}",
@@ -197,14 +208,14 @@ public sealed class DedupeDecisions(
     }
 
     /// <summary>Puts the rows with a repeated or stored key together, by the key itself.</summary>
-    /// <returns>The source ids of these rows.</returns>
-    private async Task<Dictionary<int, string>> GroupAsync(
+    /// <returns>These rows, each with its source id and its values of <see cref="AccessColumns"/>, or null when it has none of them.</returns>
+    private async Task<Dictionary<int, (string SourceId, string?[]? Access)>> GroupAsync(
         ValidationContext context, KeyIndex index, string table, List<RuleSet> sets, CancellationToken ct)
     {
-        var sourceIds = new Dictionary<int, string>();
+        var grouped = new Dictionary<int, (string, string?[]?)>();
         if (sets.TrueForAll(set => set.Repeated.Count == 0))
         {
-            return sourceIds;
+            return grouped;
         }
 
         await foreach (var (row, sourceId, staged) in KeyedRowsAsync(context, index, table, ct).ConfigureAwait(false))
@@ -214,12 +225,18 @@ public sealed class DedupeDecisions(
                 if (set.KeyOf(staged) is { } key && set.Repeated.Contains(indexes.HashOf(set.Column, key)))
                 {
                     set.GroupOf(key).Rows.Add((row, set.RulesOf(staged)!));
-                    sourceIds[row] = sourceId;
+                    grouped[row] = (sourceId, AccessOf(staged));
                 }
             }
         }
 
-        return sourceIds;
+        return grouped;
+    }
+
+    private static string?[]? AccessOf(MappedRow row)
+    {
+        string?[] values = [.. AccessColumns.Select(column => TransformValues.Trimmed(row.Values.GetValueOrDefault(column)))];
+        return Array.TrueForAll(values, value => value is null) ? null : values;
     }
 
     /// <summary>The rows of the table that have a source id of their own, each with its number.</summary>
@@ -240,7 +257,9 @@ public sealed class DedupeDecisions(
         }
     }
 
-    private static void DropDuplicates(List<RuleSet> sets, Dictionary<int, string> sourceIds, DedupeResult result)
+    /// <returns>Every row that gives way to one other, also when it is refused itself: the row that stands for it, and the rule.</returns>
+    private static Dictionary<int, (int Standing, string Rule)> DropDuplicates(
+        List<RuleSet> sets, Dictionary<int, (string SourceId, string?[]? Access)> grouped, DedupeResult result)
     {
         var drops = new List<(int Dropped, int Survivor)>();
         var ruleOf = new Dictionary<int, string>();
@@ -251,7 +270,7 @@ public sealed class DedupeDecisions(
             {
                 foreach (var (row, rules) in group.Rows)
                 {
-                    result.Refused.TryAdd(row, (actions.Count > 1 ? StageCodes.DuplicateUndecided : StageCodes.DuplicateRow, rules[0].Name));
+                    result.Refused.TryAdd(row, new Refusal(actions.Count > 1 ? StageCodes.DuplicateUndecided : StageCodes.DuplicateRow, rules[0].Name));
                 }
 
                 continue;
@@ -265,19 +284,27 @@ public sealed class DedupeDecisions(
             }
         }
 
+        var dropped = new Dictionary<int, (int, string)>();
         foreach (var (row, survivor) in SurvivorsOf(drops))
         {
             if (survivor is not { } standing)
             {
-                result.Refused.TryAdd(row, (StageCodes.DuplicateUndecided, ruleOf[row]));
+                result.Refused.TryAdd(row, new Refusal(StageCodes.DuplicateUndecided, ruleOf[row]));
+                continue;
             }
-            else if (!result.Refused.ContainsKey(row))
+
+            dropped[row] = (standing, ruleOf[row]);
+            if (!result.Refused.ContainsKey(row))
             {
-                result.Survivors[row] = new Survivor(standing, sourceIds[standing], sourceIds[row], ruleOf[row]);
-                result.Records.Remove(row);
+                var (one, other) = (grouped[row], grouped[standing]);
+                result.Survivors[row] = new Survivor(
+                    standing, other.SourceId, one.SourceId, ruleOf[row], result.Records.Remove(row, out var record) ? record : null,
+                    [.. AccessColumns.Where((_, at) => one.Access?[at] != other.Access?[at])]);
                 result.Gone[row] = true;
             }
         }
+
+        return dropped;
     }
 
     /// <summary>For every dropped row the one row that is left of all it gives way to, or null when there is not exactly one.</summary>
@@ -317,62 +344,104 @@ public sealed class DedupeDecisions(
         }
     }
 
-    /// <summary>Ties a row to the record with its dedupe key, unless it has one by its source key.</summary>
-    private static void TieRecords(List<RuleSet> sets, DedupeResult result)
+    /// <summary>Ties a row to the record with its dedupe key, unless it has one by its source key. What the keys of a dropped row find counts for
+    /// the row that stands for it.</summary>
+    /// <param name="sets">The rules with their rows and records.</param>
+    /// <param name="dropped">What <see cref="DropDuplicates"/> gave.</param>
+    /// <param name="several">The rows with more than one record by their source key.</param>
+    /// <param name="result">Takes the decisions.</param>
+    private static void TieRecords(
+        List<RuleSet> sets, Dictionary<int, (int Standing, string Rule)> dropped, HashSet<int> several, DedupeResult result)
     {
-        var byRow = new SortedDictionary<int, (Dictionary<Guid, ExistingRecord> Records, List<DedupeKey> Rules)>();
-        var byRecord = new Dictionary<Guid, HashSet<int>>();
+        var ties = new SortedDictionary<int, Ties>();
         foreach (var group in sets.SelectMany(set => set.Groups.Values).Where(group => group.Records.Count > 0))
         {
-            foreach (var (row, rules) in group.Rows.Where(row => !result.Survivors.ContainsKey(row.Row) && !result.Records.ContainsKey(row.Row)))
+            foreach (var (row, rules) in group.Rows)
             {
-                if (!byRow.TryGetValue(row, out var found))
+                if (dropped.TryGetValue(row, out var drop))
                 {
-                    byRow[row] = found = ([], []);
+                    TiesOf(drop.Standing).Add(group.Records, rules, isItself: false);
                 }
-
-                found.Rules.AddRange(rules);
-                foreach (var record in group.Records)
+                else if (!result.Records.ContainsKey(row))
                 {
-                    found.Records[record.Id] = record;
-                    if (!byRecord.TryGetValue(record.Id, out var rowsOf))
-                    {
-                        byRecord[record.Id] = rowsOf = [];
-                    }
-
-                    rowsOf.Add(row);
+                    TiesOf(row).Add(group.Records, rules, isItself: true);
                 }
             }
         }
 
-        if (byRow.Count == 0)
+        foreach (var (_, drop) in dropped.Where(drop => several.Contains(drop.Key)))
+        {
+            var found = TiesOf(drop.Standing);
+            (found.HasSeveral, found.Rule) = (true, found.Rule ?? drop.Rule);
+        }
+
+        if (ties.Count == 0)
         {
             return;
         }
 
-        // A record that is another row's by its source key is not free, whether or not that row has the dedupe key too.
-        HashSet<Guid> taken = [.. result.Records.Values.Select(record => record.Id).Where(byRecord.ContainsKey)];
-        foreach (var (row, (records, rules)) in byRow)
+        foreach (var (row, found) in ties)
         {
-            var actions = rules.Select(rule => rule.AgainstDataverse).ToHashSet();
-            var refusal = records.Count > 1 || records.Keys.Any(record => byRecord[record].Count > 1 || taken.Contains(record)) ? StageCodes.RecordNotUnique
-                : actions.Count > 1 ? StageCodes.DuplicateUndecided
-                : actions.Contains(ExistingDuplicate.Flag) ? StageCodes.RecordExists
+            if (result.Records.TryGetValue(row, out var own))
+            {
+                found.Records.TryAdd(own.Id, own);
+                found.HasOwn = true;
+            }
+        }
+
+        // A record that is another row's by its source key is not free, whether or not that row has the dedupe key too.
+        var rowsOf = ties.SelectMany(tie => tie.Value.Records.Keys.Select(record => (Record: record, Row: tie.Key))).ToLookup(tie => tie.Record, tie => tie.Row);
+        var holders = new Dictionary<Guid, int>();
+        foreach (var (row, record) in result.Records.Select(held => (held.Key, held.Value.Id))
+            .Concat(result.Survivors.Where(drop => drop.Value.Record is not null).Select(drop => (drop.Key, drop.Value.Record!.Value.Id)))
+            .Where(held => rowsOf.Contains(held.Item2)))
+        {
+            holders[record] = dropped.TryGetValue(row, out var drop) ? drop.Standing : row;
+        }
+
+        foreach (var (row, found) in ties)
+        {
+            if (found is { HasOwn: true, HasSeveral: false, Records.Count: 1 })
+            {
+                continue;
+            }
+
+            var refusal = found.HasSeveral || found.HasOwn || found.Records.Count > 1
+                || found.Records.Keys.Any(record => rowsOf[record].Skip(1).Any() || holders.GetValueOrDefault(record, row) != row) ? StageCodes.RecordNotUnique
+                : !found.IsItself || found.Actions.Count > 1 ? StageCodes.DuplicateUndecided
+                : found.Actions.Contains(ExistingDuplicate.Flag) ? StageCodes.RecordExists
+                : found.Records.Values.Single().IsInactive ? StageCodes.RecordInactive
                 : null;
             if (refusal is not null)
             {
-                result.Refused.TryAdd(row, (refusal, rules[0].Name));
+                result.Refused.TryAdd(row, new Refusal(
+                    refusal, found.Rule, refusal is StageCodes.RecordExists or StageCodes.RecordInactive ? found.Records.Values.Single() with { Rule = found.Rule } : null));
             }
             else if (!result.Refused.ContainsKey(row))
             {
-                var isSkipped = actions.Contains(ExistingDuplicate.Skip);
-                var record = records.Values.Single() with { Tie = isSkipped ? RecordTie.Skip : RecordTie.Update, Rule = rules[0].Name };
+                var isSkipped = found.Actions.Contains(ExistingDuplicate.Skip);
+                var record = found.Records.Values.Single() with { Tie = isSkipped ? RecordTie.Skip : RecordTie.Update, Rule = found.Rule };
                 result.Records[row] = record;
                 result.RowsByKey[record.Id] = row;
                 result.Gone[row] = isSkipped;
             }
         }
+
+        Ties TiesOf(int row)
+        {
+            if (!ties.TryGetValue(row, out var found))
+            {
+                ties[row] = found = new Ties();
+            }
+
+            return found;
+        }
     }
+
+    /// <exception cref="InvalidDataException">The record came without its state.</exception>
+    private static bool IsInactive(Entity record) =>
+        (record.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode) ?? throw new InvalidDataException("A record came without its state.")).Value
+            != EventStatusCode.StateActive;
 
     private static ExistingRecord RecordOf(Entity record, RecordTie tie) =>
         record.Id != Guid.Empty && LandedRecord.RowVersionOf(record) is { } version
@@ -431,6 +500,35 @@ public sealed class DedupeDecisions(
             }
 
             return group;
+        }
+    }
+
+    /// <summary>What ties a row and the rows it stands for to records of Dataverse.</summary>
+    private sealed class Ties
+    {
+        public Dictionary<Guid, ExistingRecord> Records { get; } = [];
+
+        /// <summary>What the rules say that found them.</summary>
+        public HashSet<ExistingDuplicate> Actions { get; } = [];
+
+        /// <summary>The first rule that found one, the row's own before those of a dropped row.</summary>
+        public string? Rule { get; set; }
+
+        /// <summary>Whether the row's own dedupe key found one.</summary>
+        public bool IsItself { get; private set; }
+
+        /// <summary>Whether the row has a record by its source key.</summary>
+        public bool HasOwn { get; set; }
+
+        /// <summary>Whether a dropped row has more than one record by its source key.</summary>
+        public bool HasSeveral { get; set; }
+
+        public void Add(List<ExistingRecord> records, List<DedupeKey> rules, bool isItself)
+        {
+            records.ForEach(record => Records.TryAdd(record.Id, record));
+            Actions.UnionWith(rules.Select(rule => rule.AgainstDataverse));
+            Rule = isItself && !IsItself ? rules[0].Name : Rule ?? rules[0].Name;
+            IsItself |= isItself;
         }
     }
 

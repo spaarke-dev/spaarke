@@ -87,6 +87,8 @@ internal sealed class ValidateSample : IDisposable
 
     public const string Persons = "PERSON_ID,LAST_NAME\n21,Ibis-Name\n22,Vole-Name\n";
 
+    public const string Firms = "CLIENT_ID\n10\n11\n";
+
     /// <summary>Synthetic values and names of the source and the map; none may stand in a log line, a run row or the reason of a finding.</summary>
     public static readonly string[] Planted =
         ["Zebra", "Walrus", "Lynx", "Otter", "Ibis", "Vole", "Yak", "Gnu", "Newt", "example.test", "CASES", "CASE_ID", "99123"];
@@ -113,14 +115,16 @@ internal sealed class ValidateSample : IDisposable
 
     public Guid MapRun { get; private set; }
 
-    public static async Task<ValidateSample> MappedAsync(string cases = Cases, string persons = Persons, string definition = Definition)
+    public static async Task<ValidateSample> MappedAsync(
+        string cases = Cases, string persons = Persons, string definition = Definition, string firms = Firms)
     {
-        var sample = await ExtractedAsync(cases, persons, definition);
+        var sample = await ExtractedAsync(cases, persons, definition, firms);
         (await sample.MapAsync()).Should().BeNull();
         return sample;
     }
 
-    public static async Task<ValidateSample> ExtractedAsync(string cases = Cases, string persons = Persons, string definition = Definition)
+    public static async Task<ValidateSample> ExtractedAsync(
+        string cases = Cases, string persons = Persons, string definition = Definition, string firms = Firms)
     {
         var sample = new ValidateSample();
         sample.Routes.People.Resolved("yak@example.test", Guid.NewGuid(), Guid.NewGuid());
@@ -138,7 +142,7 @@ internal sealed class ValidateSample : IDisposable
         schema.Column(Matters, new ColumnMetadata("sprk_assignedlawfirm1", "Lookup", true, false, null, Targets: [Clients], IsValidForCreate: true));
         sample.Job.Settings["Onboarding:Bff:BaseUrl"] = "https://bff.example.test";
         sample.Job.Settings["Onboarding:Bff:Scope"] = "api://sample/.default";
-        sample.Job.Files.Add("CASES.csv", cases).Add("CLIENTS.csv", "CLIENT_ID\n10\n11\n").Add("PEOPLE.csv", persons);
+        sample.Job.Files.Add("CASES.csv", cases).Add("CLIENTS.csv", firms).Add("PEOPLE.csv", persons);
         sample.Job.Tables.Granted.UnionWith(["sprk_triggerpolicyrequest", "sprk_fallbackteam"]);
         sample.Change("sprk_triggerpolicyrequest", """{"preset":"initial-import","recordCutoff":"2026-01-01"}""");
         sample.Change("sprk_fallbackteam", new EntityReference("team", Team));

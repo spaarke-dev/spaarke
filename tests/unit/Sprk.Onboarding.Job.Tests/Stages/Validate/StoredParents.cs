@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
 
 namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
 
@@ -32,7 +33,13 @@ internal sealed class StoredParents
 
     public Entity Add(string table, string? sourceId, string system = "legacy-ipms", params (string Column, object Value)[] columns)
     {
-        var record = new Entity(table, Guid.NewGuid()) { ["sprk_sourcesystem"] = system, ["sprk_sourceid"] = sourceId, ["versionnumber"] = 1000L + _records.Count };
+        var record = new Entity(table, Guid.NewGuid())
+        {
+            ["sprk_sourcesystem"] = system,
+            ["sprk_sourceid"] = sourceId,
+            ["versionnumber"] = 1000L + _records.Count,
+            [EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.StateActive),
+        };
         foreach (var (column, value) in columns)
         {
             record[column] = value;

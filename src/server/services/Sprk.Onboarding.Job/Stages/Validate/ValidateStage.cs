@@ -399,7 +399,7 @@ public sealed class ValidateStage(
                     ties[(int)record.Tie]++;
                     yield return record.Tie is RecordTie.Skip
                         ? RowDecision.Skip(position, record.Id, record.RowVersion)
-                        : RowDecision.Match(position, record.Id, record.RowVersion);
+                        : RowDecision.Match(position, record.Id, record.RowVersion, record.Tie, record.Rule);
                 }
             }
 
