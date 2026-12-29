@@ -3751,3 +3751,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 OWNER in this session: "Yes replace and publish". DONE on dev: the description of `sprk_event.sprk_candidatepayload` equals the release file, sprk_event published; nothing else changed; -Verify exit 0.
 - 2026-12-28 IP, European filing date (contract 1.12.0): AGREE at 47165919c3aae7e578209f11c5d3eb1f949d3a0d, subject to a clean architecture run; docs commit c09589182ff1d7cb8435b38d39b837ff012177eb may land on top.
 - 2026-12-28 IP, European filing date: architecture run clean on 47165919c3 (reported by IP), AGREE final.
+- 2026-12-28 PR 4838 (system alerts, task 021) landed as 7855a98ccab7654102a5814313d026cbdcefa73f: after the agreed head 1ab32f6402 only the guide sentence I asked for and a clean merge of master. SystemAlerts:Enabled stays off.
+- 2026-12-28 rules: order of two planner numbers swapped: 405am S2b = 7, 405ap's planner slice = 8; the rules for older plans read "below 8".
+- 2026-12-28 intake: two follow-up rules for a regarding pair answered by message; one Opus pass over the difference, then the full SHA.
