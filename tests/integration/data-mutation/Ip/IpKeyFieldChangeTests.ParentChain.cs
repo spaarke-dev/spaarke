@@ -109,6 +109,33 @@ public partial class IpKeyFieldChangeTests
     }
 
     [Fact]
+    public async Task ParentChain_OneBelowIt_TogetherWithAnotherFilingType_IsRefusedAsWell()
+    {
+        ParentWorld();
+        FileUp(Filed(1), RightId);
+        _caller.Rows[TypeRow(OtherFilingType)] = _caller.Rows[TypeRow(FilingType)];
+
+        var problem = Problem(await Move(Body(Parent(Filed(1)), Type(OtherFilingType)), AnyParentMove()), StatusCodes.Status400BadRequest, "ip_parent_not_possible");
+
+        problem.ProblemDetails.Detail.Should().Be(NotPossibleText);
+        _parentMoves.Should().BeEmpty();
+        NothingWritten();
+        NoStepAfterIt();
+    }
+
+    /// <summary>The right is still recognised as the parent of the last one that is followed; beyond it the parents are over the limit.</summary>
+    [Theory]
+    [InlineData(20, StatusCodes.Status400BadRequest, "ip_parent_not_possible", NotPossibleText)]
+    [InlineData(21, StatusCodes.Status500InternalServerError, "ip_check_failed", CheckFailedText)]
+    public async Task ParentChain_TheRightAboveAsManyParentsAsAreFollowed(int between, int status, string code, string text)
+    {
+        ParentWorld();
+        FileUp([.. Enumerable.Range(1, between).Select(Filed), RightId]);
+
+        await ParentRefusedAsync(Filed(1), status, code, text);
+    }
+
+    [Fact]
     public async Task ParentChain_AnUnrelatedParentWithParentsOfItsOwn_IsWritten()
     {
         ParentWorld();
