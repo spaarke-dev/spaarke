@@ -98,6 +98,7 @@ No guarded consumer is on a hot interactive path: all are jobs or the app-only p
 | EmailDocumentFilingAlignmentJob | Services.Communication | not-a-consumer | rows the product mirror marked |
 | CoreAncestorRestampJobHandler | Services.Dataverse | not-a-consumer | queued by product writes or interactive reads |
 | DanglingRegardingPairReportJob | Services.Dataverse | not-a-consumer | report only |
+| SystemAlertSweepJob | Services.SystemAlerts | not-a-consumer | counts failed queue messages, writes only `sprk_systemalert` |
 | DocumentContainerMigrationJob, RelocationReleaseRetryJobHandler | Services.Documents | not-a-consumer | admin-run, product-started |
 | ExternalAccessReconciliationJob, FlaggedUserPlacementJob, GrantExpiryReminderJob, NoAccessShareReconciliationJob, SecureRecordIsolationCensusJob | Services.ExternalAccess | not-a-consumer | grants, users, census |
 | StoredFileReconcileJob, RecordRuleSetRetireJob | Services.Finance | not-a-consumer | not landing tables |

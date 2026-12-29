@@ -18,6 +18,7 @@ interface FakeApp {
   callServerTool: jest.Mock;
   openLink: jest.Mock;
   requestDisplayMode: jest.Mock;
+  updateModelContext: jest.Mock;
 }
 
 const sdk = { created: null as FakeApp | null };
@@ -43,6 +44,7 @@ function mount() {
     callServerTool: jest.fn(),
     openLink: jest.fn(),
     requestDisplayMode: jest.fn(),
+    updateModelContext: jest.fn(),
   };
   const seen: { current: McpHostConnection | null } = { current: null };
   function Probe() {
@@ -80,5 +82,17 @@ describe('host connection: toolInput', () => {
     act(() => app.ontoolinput?.({ arguments: value }));
 
     expect(seen.current?.toolInput).toBeUndefined();
+  });
+});
+
+describe('host connection: updateModelContext', () => {
+  it('sends the text to the host, and never rejects when the host refuses it', async () => {
+    const { seen, app } = mount();
+
+    await seen.current?.updateModelContext?.('The change is saved.');
+    expect(app.updateModelContext).toHaveBeenCalledWith({ content: [{ type: 'text', text: 'The change is saved.' }] });
+
+    app.updateModelContext.mockRejectedValue(new Error('not supported'));
+    await expect(seen.current?.updateModelContext?.('Again.')).resolves.toBeUndefined();
   });
 });

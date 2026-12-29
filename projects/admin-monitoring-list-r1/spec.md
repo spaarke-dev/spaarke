@@ -31,7 +31,7 @@ Administrators get one shared list, "System alerts", in the ADMIN area of the mo
 ### Out of Scope
 - Notices to users about their own work, including deadline reminders (#4477)
 - Durable run history and a dashboard (#983), usage and performance charts
-- A Console widget, custom page, custom grid or new endpoint
+- A Console widget, custom page, custom grid or new endpoint, except the admin commands for held e-mail (FR-22)
 - Replacing the Azure e-mail alarms; they stay as the alarm for "the whole service is down"
 - Build and test alerts on GitHub
 - Changes to any `IScheduledJob`, and to the notification outbox kind `system-alert`, which stays reserved
@@ -108,10 +108,11 @@ Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical
 **Step 2** (each producer can ship on its own after step 1 is on master)
 
 21. **FR-21**: The scheduled job `system-alert-sweep` reads the failed-message part of each queue in `DeadLetterQueueService.AllowedQueueNames` and raises one row per queue with the number, or resolves it at 0. From 100 messages on, the text says "100 or more". - Acceptance: tests for 0, some and 100 messages; a queue that cannot be read neither raises nor closes its own row, and does not stop the others.
-22. **FR-22**: Held inbound e-mail has one row with the number held. It is resolved only when the system knows that none is held; if a person closes it earlier, the next sweep opens it again. - Acceptance: tests for both.
-23. **FR-23**: Today's bell for each held e-mail (`AlertAdministratorsAsync`) stays until an administrator can find every held e-mail from the row and FR-22 is met. Only then is it removed. - Acceptance: until that change, the existing behaviour and its tests are untouched.
+22. **FR-22**: An inbound e-mail is held while its message is in the failed-message part of the communication queue. The sweep shows this as one row, code `communications:held` (Critical), with the number of different e-mails; that queue gets no `queues:failed` row. Admin commands list the held e-mails, send one again or remove one. A message that left the mailbox before its first delivery is not counted. The row is resolved only when the queue was read to its end and none is held; if a person closes it earlier, the next sweep opens it again. - Acceptance: tests for some, none, closed by a person, unreadable, limit reached, the same e-mail twice, and one row only; every held message is in the list.
+23. **FR-23**: The bells for e-mails that FR-22 covers (`IncomingCommunicationJobHandler`: `HoldAsync`, and `UnfinishedAsync` except "intake refused") stay until FR-22 and FR-27 are shown to work on dev, and are removed only where system alerts are switched on. The other bells about inbound e-mail and the setting `Communication:OwnershipHoldAlertUserIds` stay. - Acceptance: until that change, the existing behaviour and its tests are untouched; after it, the tests of the bells that stay are unchanged.
 24. **FR-24**: Rules engine producers use the table below. The rules engine sends nothing before step 1 is on master. - Acceptance: per producer, a test for raise and for resolve; counts are totals only.
 25. **FR-25**: Critical alerts also go by e-mail, through the existing `CommunicationService`, to the recipients of FR-13 after the checks of FR-14, once per opening. - Acceptance: tests that Warning sends none and that a person who fails a check gets none.
+27. **FR-27**: The alert row for held e-mail opens a list in the app with one line per held e-mail: when, why (fixed text), technical ids and, when filed, the communication id. Each line is a row of `sprk_systemalert` with its own alert code that never rings or mails, so the list has the readers of the system alerts; a view shows them. The sweep keeps it equal to the queue; the queue stays the source of truth. - Acceptance: tests for a new, a settled and an unreadable case; the link opens the view.
 
 | Rules producer | Raise | Resolve |
 |---|---|---|
@@ -223,7 +224,7 @@ Step 1 is done when:
 8. [ ] The bell for a held e-mail works as before - Verify by: its existing tests
 9. [ ] The publish-size change is reported, and there is no new HIGH vulnerability - Verify by: the procedure in `.claude/rules/bff-hygiene.md`
 
-Step 2 is done when FR-21 to FR-25 pass their tests; step 3 when FR-26 does.
+Step 2 is done when FR-21 to FR-25 and FR-27 pass their tests; step 3 when FR-26 does.
 
 ## Dependencies
 
@@ -247,6 +248,7 @@ Answers of 2026-12-25 to `design.md` §10 (all six recommendations accepted):
 | Visibility | Does the rules administrator see everything? | Yes, everything; "Area" filters | FR-18: one role, no split by area |
 | Channel | Is the bell enough? | Bell first; e-mail for Critical in step 2 | FR-11, FR-25 |
 | Azure alerts | Also in the list? | Yes, as step 3; the Azure e-mail stays | FR-26 |
+| Held e-mail | Admin commands only, or also a clickable list? (2026-12-28) | Also a clickable list | FR-22, FR-27 |
 | No paralegal | One row or one per right? | One row with a number | FR-24 |
 
 ## Assumptions
@@ -266,7 +268,6 @@ Details the design leaves open. Each is a default that can still be changed chea
 ## Unresolved Questions
 
 None blocks step 1. To be answered during later steps:
-- [ ] How does an administrator find every held e-mail, and how does the system know that none is held? - Blocks: FR-22 and the removal of today's bell (FR-23), not the rest of step 2
 - [ ] Which Azure rule names map to which alert codes? - Blocks: FR-26 only
 
 ---

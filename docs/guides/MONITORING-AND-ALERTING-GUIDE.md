@@ -167,7 +167,7 @@ If the count is zero after the API has received traffic, check:
 
 ## Alert Rules
 
-All alerts are deployed via `infrastructure/bicep/modules/alerts.bicep`. The action group sends email notifications to the configured admin address.
+The AI and ontology alerts are defined in `infrastructure/bicep/modules/alerts.bicep` (see [AI-MONITORING-DASHBOARD.md](AI-MONITORING-DASHBOARD.md) for where it is deployed), the Redis alerts in `infrastructure/bicep/alerts.bicep` and the notification playbook alerts in `infrastructure/bicep/notification-playbook-alerts.bicep`. The action group sends email notifications to the configured admin address.
 
 ### Alert Summary
 
@@ -317,6 +317,7 @@ Alerts in the code today:
 | Code | Severity | Opens or counts one more when | Closes when |
 |---|---|---|---|
 | `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
+| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in the main jobs queue or in one of the two intake engine queues. Other queues, such as those for communications and Office uploads, are not checked. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
 
 This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
@@ -330,31 +331,32 @@ This covers every job on the scheduler, without code in the job. A skipped or ca
 
 A closed problem that comes back opens the same row again: the counter restarts at 1, and "Handled By" and the note are cleared.
 
-### Who Gets the Bell
+### Who Gets the Bell and the E-mail
 
-A bell is a notification in the app with the alert's title, what to do, and a button that opens the row.
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. No alert code is Critical today.
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.
-- **Not sent**: a bell that could not be sent is not sent again in the same opening. The row stays, so the list is what to rely on.
+- **E-mail**: at the same moment and to the same people as the bell, one e-mail per person, from the BFF's default sender mailbox. The address is the primary e-mail address of the person's user record. A person whose mail domain differs from the domain of the sign-in name gets the bell only; for a guest, the domain of the guest's own organization counts. A mailbox that Spaarke reads (a receive-enabled communication account) gets no mail, and when those accounts cannot be read, nobody gets a mail for that alert. Only the account's own address is compared, not other addresses of the same mailbox. Each of these cases leaves one log line. No copy is kept in Spaarke or in Sent Items. It counts toward the mailbox's daily send limit.
+- **Not sent**: a bell or e-mail that could not be sent is not sent again in the same opening. The row stays, so the list is what to rely on.
 
 ### Switching It On
 
 The order matters: the table first, the setting last. Changes to a live environment go through the [release procedure](../procedures/release-coordination.md).
 
 1. Create the table, then the views, form and menu entry: [`scripts/Set-SystemAlertSchema.ps1`](../../scripts/Set-SystemAlertSchema.ps1) and [`scripts/Deploy-SystemAlertUi.ps1`](../../scripts/Deploy-SystemAlertUi.ps1). Both only report by default, and `-Verify` checks the result. They write to dev only; other environments get these parts with the SpaarkeMaster solution.
-2. Set the rights: [`scripts/Set-SystemAlertRole.ps1`](../../scripts/Set-SystemAlertRole.ps1) (dev only; elsewhere the SpaarkeMaster solution brings them) creates the role "Spaarke System Alert Administrator" and gives the BFF its rights on the table. Then give the role to each administrator: only someone who can read the list gets a bell.
+2. Set the rights: [`scripts/Set-SystemAlertRole.ps1`](../../scripts/Set-SystemAlertRole.ps1) (dev only; elsewhere the SpaarkeMaster solution brings them) creates the role "Spaarke System Alert Administrator" and gives the BFF its rights on the table. Then give the role to each administrator: only someone who can read the list gets a bell or an e-mail.
 3. Choose the administrator group: a Dataverse Access team that grants nothing. Check it with [`scripts/Test-NoticeGroups.ps1`](../../scripts/Test-NoticeGroups.ps1) `-TeamId <id>`.
 4. Set the two App Service settings of the BFF ([Configuration Matrix](CONFIGURATION-MATRIX.md)):
 
 | Setting | App Service name | Value |
 |---|---|---|
-| `SystemAlerts:AdministratorTeamId` | `SystemAlerts__AdministratorTeamId` | The team's id. Empty: rows are written and nobody gets a bell |
+| `SystemAlerts:AdministratorTeamId` | `SystemAlerts__AdministratorTeamId` | The team's id. Empty: rows are written and nobody gets a bell or an e-mail |
 | `SystemAlerts:Enabled` | `SystemAlerts__Enabled` | `true`. Default `false`: the BFF reads and writes nothing |
 
 To switch the list off, set `SystemAlerts__Enabled` to `false`. Existing rows stay as they are and are not closed.
 
-If no row or bell appears, search the log for `System alert`. A failure to write a row or send a bell is logged there, and never fails the job that caused it.
+If no row, bell or e-mail appears, search the log for `System alert`. A failure to write a row or send a message is logged there, and never fails the job that caused it.
 
 ### Adding an Alert Code
 
@@ -362,7 +364,7 @@ Alert texts are fixed in code, so a row can never contain a client, matter, pers
 
 1. In `SystemAlertCodes.cs`, add one `Define` line to `SystemAlertCode`: area, kind, severity, kind of subject, title and what to do. `JobsFailed` is the example. A new reason is one line in `SystemAlertReason`; a link must be on the list in `SystemAlertLinks`.
 2. Get the subject from a factory method of `AlertSubject`: `Job`, `Queue` or `Reason`. A subject is never a business record.
-3. Inject `SystemAlertService`. Call `RaiseAsync` when the problem occurs and `ResolveAsync` when its cause is gone; without the second call the row stays open. Neither call throws. A call can take up to 10 seconds, and up to 30 more when a bell is due, so don't make a user wait for it.
+3. Inject `SystemAlertService`. Call `RaiseAsync` when the problem occurs and `ResolveAsync` when its cause is gone; without the second call the row stays open. Neither call throws. A call can take up to 10 seconds, and up to 30 more when a bell or an e-mail is due, so don't make a user wait for it.
 4. Add tests. `SystemAlertCodesTests` checks every code on the list by itself; the producer needs a test that it raises and resolves.
 5. Add the code to the table in [What the List Shows](#what-the-list-shows).
 

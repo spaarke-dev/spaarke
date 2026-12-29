@@ -179,7 +179,11 @@ replaces, which is what a version needs, and it makes two saves at once safe: th
 **034 (transform run, quality rules)**
 - Load the version the batch pins with `MappingVersionStore.GetAsync`, then `MappingDefinitionLoader.Load(version.Files.Definition)`.
 - The loader calls `IQualityRule.CheckArguments` and refuses an unknown rule. Arguments reach a rule as text, `5` as `"5"`.
-  No quality rule is registered yet, so a definition with `rules:` loads only once 034 registers them.
+- Four rules are registered. `required(column, ...)` rejects a row without a value. The others warn: `range(column, lowest,
+  highest)` (numbers or dates; an empty text is no bound, and the highest may be left out), `oneOf(column, value, ...)` and
+  `dateOrder(earlier, later)`.
+- A rule names only columns that its entity fills, by a field or a relationship (`IQualityRule.ColumnsOf`); any other column is
+  a load error.
 - The meaning of `filter`, `dedupe` and `allOrNothing` is in the model's comments; 034 applies them.
 - Not checked at load, because only the run can: that a source set or source column exists.
 - `Apply` takes the arguments in order, a constant as `TransformArgument.Constant` holds it. `source_key` never returns null:

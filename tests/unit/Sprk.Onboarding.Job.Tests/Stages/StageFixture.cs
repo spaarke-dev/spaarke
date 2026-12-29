@@ -202,6 +202,9 @@ internal sealed class HookedStagingStore : IStagingStore
     /// <summary>Every write through the stages: rows, reports and removals.</summary>
     public List<string> Writes { get; } = [];
 
+    /// <summary>The part asked for by each read of rows.</summary>
+    public List<(string Table, int? Part)> RowReads { get; } = [];
+
     /// <summary>The entry asked for by each ledger read; null for a read of every entry.</summary>
     public List<string?> LedgerReads { get; } = [];
 
@@ -216,6 +219,9 @@ internal sealed class HookedStagingStore : IStagingStore
 
     /// <summary>Runs once, after a report was written.</summary>
     public Func<Task>? AfterReport { get; set; }
+
+    /// <summary>A report that a read does not find.</summary>
+    public StagingReportName? Missing { get; set; }
 
     private readonly HashSet<string> _tables = [];
 
@@ -247,16 +253,32 @@ internal sealed class HookedStagingStore : IStagingStore
         await (hook?.Invoke() ?? Task.CompletedTask);
     }
 
+    public Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        Writes.Add("validation report");
+        return Inner.PutValidationReportAsync(batchId, content, ct);
+    }
+
+    public Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
+    {
+        Writes.Add("text file");
+        return Inner.PutTextFileAsync(batchId, write, ct);
+    }
+
     public Task RemoveRawTableAsync(Guid batchId, string table, CancellationToken ct = default)
     {
         Writes.Add($"remove {table}");
         return Inner.RemoveRawTableAsync(batchId, table, ct);
     }
 
-    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Guid batchId, StagingArea area, string table, int? part = null, CancellationToken ct = default) =>
-        Inner.ReadRowsAsync(batchId, area, table, part, ct);
+    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Guid batchId, StagingArea area, string table, int? part = null, CancellationToken ct = default)
+    {
+        RowReads.Add((table, part));
+        return Inner.ReadRowsAsync(batchId, area, table, part, ct);
+    }
 
-    public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => Inner.GetReportAsync(batchId, name, ct);
+    public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) =>
+        name == Missing ? Task.FromResult<BinaryData?>(null) : Inner.GetReportAsync(batchId, name, ct);
 
     public Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default) =>
         throw new InvalidOperationException("The stages write no ledger entry.");

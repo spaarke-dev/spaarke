@@ -25,5 +25,7 @@
   <ItemGroup>
     <!-- Task 032: synthetic mapping definitions and a source template, read from disk as the job reads them. -->
     <Content Include="Mapping\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Task 034: the report of the validate stage's sample; Spaarke.ArchTests gives the same file to the BFF's reader. -->
+    <Content Include="Stages\Validate\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

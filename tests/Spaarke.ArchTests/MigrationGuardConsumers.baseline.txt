@@ -41,6 +41,7 @@ EmailDocumentFilingAlignmentJob | not-a-consumer | Acts only on rows the product
 InboundPollingBackupService | not-a-consumer | Polls Graph for new inbound mail; creates new rows, reads no landing row
 CoreAncestorRestampJobHandler | not-a-consumer | Restamp queued by a product write or an interactive read; the scheduled reconcile is the guarded path
 DanglingRegardingPairReportJob | not-a-consumer | Report only; writes nothing
+SystemAlertSweepJob | not-a-consumer | Counts failed queue messages and writes only sprk_systemalert rows; reads no landing row
 DocumentContainerMigrationJob | not-a-consumer | Admin-run container migration of product documents
 RelocationReleaseRetryJobHandler | not-a-consumer | Retries a relocation release the product started
 ExternalAccessReconciliationJob | not-a-consumer | Reconciles sprk_externalrecordaccess grants (not a landing table)

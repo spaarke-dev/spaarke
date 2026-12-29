@@ -223,6 +223,7 @@ public class UploadFinalizationMovedEmlTests
         var matter = world.Pointers.Rows.Keys.Single(k => k.Item1 == "sprk_matter");
         world.Pointers.BusinessUnits[world.Pointers.Rows[matter].GetAttributeValue<EntityReference>("owningbusinessunit").Id] = (null, SavedDrive);
         var row = TestRecordContainerResolver.DocumentPointerWorld.Document(S.EmlDocumentId);
+        row["ownerid"] = new EntityReference("team", Guid.Parse("17217217-0172-4172-8172-0000000000ee"));
         row["sprk_matter"] = new EntityReference("sprk_matter", matter.Item2);
         row["sprk_isemailarchive"] = true;
         row["sprk_graphitemidbound"] = MovedItem;

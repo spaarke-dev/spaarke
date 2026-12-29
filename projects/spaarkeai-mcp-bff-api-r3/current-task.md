@@ -10,11 +10,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4812 (owner said "Fix the marks", 2026-12-28): AI marks lost after Back then Next. PR open from `fix/mcp-r3-ai-marks`. |
-| **Step** | Code, tests and one adversarial review done, its findings fixed. 2,109 wizard tests pass. The one `InAppWizardHost.formHost` failure before the PC restart did not come back (first 1 s wait for the dialog, PC hanging). |
-| **Next Action** | (1) Merge when every check is green and the unit verdict is pass. (2) Retest Back then Next on the DEV pages after the publish; the Copilot form needs a BFF build (tell the release coordinator). (3) The checks left below, then 049, 080 `[done]`, 090. |
+| **Task** | Live retest of #4850 and #4851 on DEV build 109, and a wording follow-up for #4850. PR #4855 is merged (`edbca08cb3`), server LIVE since 02:19Z 2026-12-29; the Console and wizard pages get their own LIVE from the release coordinator. |
+| **Step** | Live in Cowork on build 109: #4851 PASS in the create form (Enter twice on Next creates nothing; Tab goes to the first field). #4850: Copilot knows about Save (PRJ-000054), Cancel (PRJ-000055) and create (PRJ-000057), but after Save it searched, read the old text from the lagging index and doubted the save. Wording fix on branch `task/mcp-r3-outcome-wording`: PR opened 2026-12-28. |
+| **Next Action** | (1) Merge the wording PR when all checks and the unit-test verdict pass; SHA to the release coordinator; after its LIVE ask "Is that change saved?" again. (2) After the page LIVE of build 109: focus after Next in the Console, Create Matter, Create Project, Summarize Files. (3) Then 049, 080, 090. Still open live: 30 MB files (agree a time with the coordinator first), high contrast, 20-page pre-fill timing, routing eval with the owner. |
 
-DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055.
+DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055, PRJ-000057.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
 Cowork file upload in the browser: use the input with id `upload-file-button`; the other one blocks Send.
 
@@ -31,6 +31,13 @@ Cowork file upload in the browser: use the input with id `upload-file-button`; t
 - Logs: PowerShell, `az monitor app-insights query --app 6a76b012-46d9-412f-b4ab-4905658a9559`, single-quoted KQL literals.
 
 ## Results so far
+2026-12-28 21:50-22:02Z, BFF build 108, Cowork unless noted, all PASS:
+- Refusals, no draft opened: 6 files ("At most 5 files can be attached to one draft; 6 were sent."), .zip (`record.file_type_not_allowed`), 12 MB (`record.files_too_large`).
+- Same title (PRJ-000053 and PRJ-000054, both "MCP R3 TEST retest B 1227"): no card, Copilot asked which one, then showed the chosen card.
+- Assigned To on PRJ-000054 set to contact Test User 1, saved from the card by keyboard, read back from Dataverse. Unticking the only change disables Save.
+- Console chat renamed PRJ-000054: saved directly with Undo (by design).
+- Light mode (emulated in the tab): card and create form. Keyboard: create form filled and finished, PRJ-000056 `481960a6-9129-4e52-b7cb-ec2abfef1896`; Tab order right, focus visible.
+- Filed: #4849 (Console replies with sources show raw markdown), #4850 (Copilot says unsaved after Save), #4851 (focus stays on the footer button after Next).
 2026-12-24, all PASS: Console matter and project with pre-fill (3.4-3.8 s), link and filing; show matter in Chat; Cowork create, update, concurrent change ("The record changed; ask again."), assigned attorney declined, project from a file, update from a file.
 2026-12-27 retest of PR #4632 (BFF build 101), all PASS; #4621, #4622, #4623 closed: Chat create and update with one "Allow once" and one server call; a new record by title (about 1 minute old) and by number; same-named files in Cowork create, Console Create Matter and Cowork update (stored as "... 1/2/3.docx").
 Server times: create_record 1.7-2.5 s; update_record 7.2 s; commit 3.5 s (no file), 9.5 s (37 KB); save 0.9 s; show 2.8 s; find_records 4.1 s.
