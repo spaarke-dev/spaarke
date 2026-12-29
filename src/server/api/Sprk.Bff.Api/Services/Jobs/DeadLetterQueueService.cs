@@ -200,6 +200,22 @@ public class DeadLetterQueueService
     /// </exception>
     public async Task<int> CountHeldEmailsAsync(CancellationToken ct = default)
     {
+        var (emails, complete) = await ReadHeldEmailsAsync(ct);
+        return emails.Count > 0 || complete
+            ? Math.Min(emails.Count, MaxHeldEmailCount)
+            : throw new InvalidOperationException($"No held e-mail among the first {MaxHeldEmailMessages} messages; the rest was not read.");
+    }
+
+    /// <summary>
+    /// The held e-mails, oldest first, each once however many messages are about it (admin-monitoring-list-r1 FR-22, FR-27): what
+    /// <see cref="CountHeldEmailsAsync"/> counts. A read that fails throws.
+    /// </summary>
+    /// <returns>
+    /// The e-mails among the first <see cref="MaxHeldEmailMessages"/> messages, and whether the queue was read to its end, that is, until a
+    /// page came back empty. Only then is an e-mail that is not among them no longer held.
+    /// </returns>
+    public async Task<(IReadOnlyList<HeldEmailMessages> Emails, bool Complete)> ReadHeldEmailsAsync(CancellationToken ct = default)
+    {
         var queue = CommunicationQueueName ?? throw new InvalidOperationException("There is no separate communication queue.");
         await using var receiver = _serviceBusClient.CreateReceiver(
             queue,
@@ -209,34 +225,31 @@ public class DeadLetterQueueService
                 ReceiveMode = ServiceBusReceiveMode.PeekLock
             });
 
-        var emails = new HashSet<string>(StringComparer.Ordinal); // upper and lower case are different in a mailbox message id
+        var held = new List<(string? MailboxMessageId, ServiceBusReceivedMessage Message)>();
         long? from = null;
+        var complete = false;
         for (var read = 0; read < MaxHeldEmailMessages;)
         {
             // A page can hold fewer messages than asked for; only an empty one is the end.
             var page = await receiver.PeekMessagesAsync(Math.Min(100, MaxHeldEmailMessages - read), from, ct);
             if (page.Count == 0)
             {
-                return emails.Count;
+                complete = true;
+                break;
             }
 
-            foreach (var message in page.Where(message => message.DeadLetterReason != LeftMailboxReason))
-            {
-                emails.Add(SubjectIdOf(message) ?? $"message {message.SequenceNumber}");
-            }
-
-            if (emails.Count >= MaxHeldEmailCount)
-            {
-                return MaxHeldEmailCount;
-            }
-
+            held.AddRange(page.Where(message => message.DeadLetterReason != LeftMailboxReason).Select(message => (SubjectIdOf(message), message)));
             read += page.Count;
             from = page[^1].SequenceNumber + 1;
         }
 
-        return emails.Count > 0
-            ? emails.Count
-            : throw new InvalidOperationException($"No held e-mail among the first {MaxHeldEmailMessages} messages; the rest was not read.");
+        var emails = held
+            .GroupBy(item => item.MailboxMessageId ?? $"message {item.Message.SequenceNumber}", StringComparer.Ordinal) // upper and lower case are different in a mailbox message id
+            .Select(same => (same.First().MailboxMessageId, First: same.MinBy(item => item.Message.SequenceNumber).Message, Count: same.Count()))
+            .OrderBy(email => email.First.SequenceNumber)
+            .Select(email => new HeldEmailMessages(email.MailboxMessageId, MapToDlqMessage(email.First), email.Count))
+            .ToList();
+        return (emails, complete);
     }
 
     /// <summary>The subject id of a job message, or null when the message is not a job or has none.</summary>
@@ -767,3 +780,9 @@ public class DeadLetterQueueService
         };
     }
 }
+
+/// <summary>One held e-mail and the messages about it.</summary>
+/// <param name="MailboxMessageId">The id of the e-mail in its mailbox. Null when the message is not a job or names none: it then stands for itself.</param>
+/// <param name="First">The message with the lowest sequence number.</param>
+/// <param name="Count">How many messages are about this e-mail.</param>
+public sealed record HeldEmailMessages(string? MailboxMessageId, DlqMessage First, int Count);

@@ -66,13 +66,17 @@ public static class SystemAlertState
     /// </summary>
     /// <param name="affected">A total, or null when the alert has no number.</param>
     /// <param name="correlationId">A technical id. Anything that does not look like one is not written (NFR-01).</param>
+    /// <param name="firstSeen">When the problem began, for a source that knows it. Null for <paramref name="now"/>.</param>
+    /// <param name="environmentUrl">The address of the app, which the code's link needs. Without a valid one the row has no link.</param>
     public static SystemAlertChange Raise(
         SystemAlertProblem problem,
         SystemAlertRow? row,
         DateTimeOffset now,
         int? affected = null,
         SystemAlertReason? reason = null,
-        string? correlationId = null)
+        string? correlationId = null,
+        DateTimeOffset? firstSeen = null,
+        string? environmentUrl = null)
     {
         var columns = new Dictionary<string, object>();
         var status = SystemAlertStatus.Open;
@@ -91,11 +95,17 @@ public static class SystemAlertState
             columns[SystemAlertColumns.Area] = new OptionSetValue((int)problem.Code.Area);
             columns[SystemAlertColumns.Severity] = new OptionSetValue((int)problem.Code.Severity);
             columns[SystemAlertColumns.WhatToDo] = problem.Code.WhatToDo;
-            columns[SystemAlertColumns.Link] = OrClear(problem.Code.Link);
+            columns[SystemAlertColumns.Link] = OrClear(SystemAlertLinks.Absolute(environmentUrl, problem.Code.Link));
             columns[SystemAlertColumns.Status] = new OptionSetValue((int)status);
-            columns[SystemAlertColumns.FirstSeen] = now.UtcDateTime;
+            columns[SystemAlertColumns.FirstSeen] = (firstSeen ?? now).UtcDateTime;
             columns[SystemAlertColumns.HandledBy] = DBNull.Value;
             columns[SystemAlertColumns.Note] = DBNull.Value;
+        }
+
+        // The title of a held e-mail says why, and that can change while its row is open.
+        if (problem.Code.SubjectKind == AlertSubjectKind.HeldEmail)
+        {
+            columns[SystemAlertColumns.Title] = problem.Title;
         }
 
         // These describe the latest occurrence, so one without a number, reason or id clears what the last one left.

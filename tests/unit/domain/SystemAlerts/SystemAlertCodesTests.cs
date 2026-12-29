@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.SystemAlerts;
@@ -45,7 +46,7 @@ public sealed class SystemAlertCodesTests
             SystemAlertLinks.All.Should().Contain(code.Link);
         }
 
-        string[] expectedPlaces = code.SubjectKind is AlertSubjectKind.Job or AlertSubjectKind.Queue ? [SystemAlertCode.NamePlace] : [];
+        string[] expectedPlaces = code.SubjectKind is AlertSubjectKind.Job or AlertSubjectKind.Queue or AlertSubjectKind.HeldEmail ? [SystemAlertCode.NamePlace] : [];
         OpenPlaces(code.Title).Should().Equal(expectedPlaces);
         OpenPlaces(code.WhatToDo).Should().BeEmpty();
         OpenPlaces(code.Link ?? "").Should().BeEmpty();
@@ -113,6 +114,27 @@ public sealed class SystemAlertCodesTests
         AlertSubject.Reason("RUN-FAILED")!.Id.Should().Be(SystemAlertReason.RunFailed.Code);
     }
 
+    // FR-27: every code the admin command can show has a text of its own, and the texts are these. A text names the kind of fault only.
+    [Fact]
+    public void HeldEmail_EveryReasonCode_HasItsFixedText()
+    {
+        var codes = HeldEmail.HeldReasonCodes.Append(HeldEmail.UnknownReason).ToList();
+
+        codes.Should().OnlyHaveUniqueItems().And.HaveCount(21);
+        codes.Should().AllSatisfy(code => SystemAlertReason.HeldEmail(code).Code.Should().Be(code));
+        codes.Should().AllSatisfy(code => SystemAlertReason.HeldEmail(code).Text.Should().NotBeNullOrWhiteSpace());
+        codes.Should().AllSatisfy(code => AlertSubject.Reason(code).Should().BeNull("a reason of a held e-mail is not the subject of a rules alert"));
+        SystemAlertReason.HeldEmail("counsel@firm.example").Code.Should().Be("Unknown");
+    }
+
+    [Theory]
+    [InlineData("https://org.example.test/", "https://org.example.test" + SystemAlertLinks.HeldEmails)]
+    [InlineData("http://org.example.test", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Absolute_EnvironmentAddress_GivesAFullLinkOrNone(string? environmentUrl, string? expected) =>
+        SystemAlertLinks.Absolute(environmentUrl, SystemAlertLinks.HeldEmails).Should().Be(expected);
+
     [Fact]
     public void For_RefusedOrWrongSubject_GivesNoProblem()
     {
@@ -123,8 +145,8 @@ public sealed class SystemAlertCodesTests
     // Everybody who holds the role reads every row, so a row never leads to a business record (rights review of task 002).
 
     [Fact]
-    public void SubjectKinds_AreJobQueueAndReasonOnly() =>
-        Enum.GetNames<AlertSubjectKind>().Should().Equal("None", "Job", "Queue", "Reason");
+    public void SubjectKinds_AreJobQueueReasonAndHeldEmailOnly() =>
+        Enum.GetNames<AlertSubjectKind>().Should().Equal("None", "Job", "Queue", "Reason", "HeldEmail");
 
     [Fact]
     public void Links_HoldNoRecordId() =>
@@ -134,13 +156,18 @@ public sealed class SystemAlertCodesTests
     [InlineData("/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=0b6e3a0e-7a5c-4f0e-9d55-0d1b8a2f4c11", true)]
     [InlineData("/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=%7B0B6E3A0E7A5C4F0E9D550D1B8A2F4C11%7D", true)]
     [InlineData("/main.aspx?pagetype=entitylist&etn=sprk_systemalert", false)]
+    [InlineData("/main.aspx?pagetype=entitylist&etn=sprk_systemalert&viewid=%7Bb522f53f-5161-2702-f13b-fa9c39f9314c%7D", false)]
+    [InlineData("/main.aspx?pagetype=entitylist&etn=sprk_systemalert&viewid=%7B0b6e3a0e-7a5c-4f0e-9d55-0d1b8a2f4c11%7D", true)]
     public void HoldsRecordId_Control_FindsALinkToOneRecord(string link, bool expected) =>
         HoldsRecordId(link).Should().Be(expected);
 
-    /// <summary>A link to one record names the record page or carries an id. A link to a saved view needs its own exception here, with the reason.</summary>
+    /// <summary>
+    /// A link to one record names the record page or carries an id. The one exception, by its value: the view "Held e-mails" of the alerts table,
+    /// whose id is fixed in the code (FR-27). A link to another saved view needs its own exception here, with the reason.
+    /// </summary>
     private static bool HoldsRecordId(string link) =>
         link.Contains("entityrecord", StringComparison.OrdinalIgnoreCase)
-        || Regex.IsMatch(link, "[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", RegexOptions.IgnoreCase);
+        || Regex.IsMatch(link.Replace("b522f53f-5161-2702-f13b-fa9c39f9314c", ""), "[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}", RegexOptions.IgnoreCase);
 
     private static IEnumerable<string> OpenPlaces(string text) => Regex.Matches(text, @"\{[^}]*\}").Select(match => match.Value);
 
