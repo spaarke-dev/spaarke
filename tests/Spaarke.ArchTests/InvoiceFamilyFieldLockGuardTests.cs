@@ -405,7 +405,7 @@ public class InvoiceFamilyFieldLockGuardTests
 
         // Not a family table: the IP module's typed key-field change (spaarke-ip-module-r1 task 021).
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
-            "Writes, as the caller or, with another filing date, as the application, a sprk_ipright or sprk_ipfamily only (IpKeyFieldChange.FieldsByTable), and only their key fields "
+            "Writes, as the caller or, with another parent, filing type or filing date, as the application, a sprk_ipright or sprk_ipfamily only (IpKeyFieldChange.FieldsByTable), and only their key fields "
             + "(ParseChange refuses any other column): no invoice-family table, so no locked column."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
             "spaarke-ip-module-r1 task 035: PATCHes, as the caller, a sprk_ipinventorlink or sprk_ipownership only (IpPartyChange.EntitySetByTable), "
@@ -414,7 +414,7 @@ public class InvoiceFamilyFieldLockGuardTests
             "Task 030: the same change's family move of a sprk_ipright, PATCHed as the caller inside the ONE reparent: no "
             + "invoice-family table, so no locked column."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "ChangeFilingTypeAsync",
-            "spaarke-ip-module-r1 task 027: PATCHes, as the caller, a sprk_ipfilingtype_ref row's three firm columns only: no invoice-family "
+            "spaarke-ip-module-r1 task 027: updates, as the application for an IP administrator, a sprk_ipfilingtype_ref row's three firm columns only: no invoice-family "
             + "table, so no locked column."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "RenumberAsync",
             "spaarke-ip-module-r1 task 027: PATCHes, as the caller, a sprk_ipfamily or sprk_ipright's reference number, key copy and alias only: "
