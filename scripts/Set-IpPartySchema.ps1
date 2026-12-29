@@ -45,8 +45,9 @@
                          sprk_ipclosedreason_ref (closing a right names one; DEF-42). Never Delete, Assign or Share.
                          sprk_iprenewal is the exception to Create: Read, Write, Append, AppendTo at Deep and NO Create, NO Delete (task 063; the BFF's
                          app-only writers create the rows; see $EngineCreatedTables). -Verify and -ApplyRoles FAIL on a held Create; apply never removes it.
-      IP Administrator   everything IP User holds, plus Write at Global on sprk_ipfilingtype_ref (a marker; the BFF enforces what an
-                         administrator may change, task 027).
+      IP Administrator   exactly the privileges IP User holds. The role itself opens the IP administration routes, and the BFF enforces what an
+                         administrator may change (task 027). Neither role holds Create, Write or Delete on sprk_ipfilingtype_ref: the BFF writes
+                         the filing type names as the application. -Verify and -ApplyRoles FAIL on a held one; apply never removes it.
       Tables not created yet (013, 050, 060) are reported as NOT YET and picked up by the next -ApplyRoles / -Verify run.
       IP Administrator goes to USERS DIRECTLY (uac-r2 K-1); IP User goes to the owner team above only. Neither goes to a default
       team, and -Verify fails if one does. This script assigns IP Administrator to nobody.
@@ -174,6 +175,9 @@ $EngineCreatedTables = @('sprk_iprenewal')
 # on them (each is asserted absent), so the stored inputs and member lists are never readable in Dataverse outside the BFF; family readers get a
 # run's status from a BFF read that rebuilds it from rows they can read (tracked on #4128).
 $ServerWrittenTables = @('sprk_ipwizardrun')
+# No IP role holds Create, Write or Delete on a reference table; each is asserted absent. A role that holds Write on sprk_ipfilingtype_ref from before
+# FAILs here until the operator removes prvWritesprk_ipfilingtype_ref from IP Administrator and from each business-unit copy, in the way described above
+# for prvCreatesprk_iprenewal. Order: projects/spaarke-ip-module-r1/notes/release-order.md.
 $RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
 # The Create IP Right wizard binds the office, filing type and stage lookups, and Dataverse needs AppendTo on each bound target (0x80040220 without it).
 # Both IP roles hold Read (Global) and AppendTo (Global) on these themselves, so they do not depend on Spaarke Core User being assigned.
@@ -446,8 +450,8 @@ function Get-TablePrivileges([string]$Table) {
     }
     return [pscustomobject]@{ Table = $Table; Ownership = [string]$e.OwnershipType; Privs = $map }
 }
-# The wanted privileges (name, id, depth) of one role over the tables that exist now; the second list names tables not created yet.
-function Get-WantedPrivileges([bool]$IsAdmin) {
+# The wanted privileges (name, id, depth) of an IP role, the same for both, over the tables that exist now; the second list names tables not created yet.
+function Get-WantedPrivileges {
     $wanted = [System.Collections.Generic.List[object]]::new(); $notYet = [System.Collections.Generic.List[string]]::new(); $forbidden = [System.Collections.Generic.List[object]]::new()
     foreach ($t in @($CoreTables) + @($EngineCreatedTables) + @($ServerWrittenTables) + @($RefTables)) {
         $tp = Get-TablePrivileges $t
@@ -464,7 +468,6 @@ function Get-WantedPrivileges([bool]$IsAdmin) {
             elseif ($isEngineCreated -and $v -in $EngineCreatedVerbs) { $want = 'Deep' }
             elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'Read' -and $t -in $RefTables) { $want = 'Global' }
             elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'AppendTo' -and $t -in $BindAppendToTables) { $want = 'Global' }
-            elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'Write' -and $IsAdmin -and $t -eq 'sprk_ipfilingtype_ref') { $want = 'Global' }
             if ($want) {
                 if (-not $p.$want) { throw [EscalationException]::new("$($p.Name) cannot be held at $want. Owner decision needed.") }
                 $wanted.Add([pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $want })
@@ -520,7 +523,7 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
         if (-not $byId) { throw "Role '$RoleName' was created but is not readable after 36 s." }
         $exists = $true; $State.Created.Add("role $RoleName"); Report 'OK' "CREATED role '$RoleName' ($RoleId)"
     }
-    $set = Get-WantedPrivileges $IsAdmin
+    $set = Get-WantedPrivileges
     foreach ($n in $set.NotYet) { Report 'NOT YET' "table $n does not exist; its privileges are added by the next -ApplyRoles run" }
     if (-not $exists) { return }
     $have = Get-RolePrivilegeMap $RoleId
@@ -538,7 +541,7 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
     $deeper = @($set.Wanted | Where-Object { $have.ContainsKey($_.Id) -and $Rank[$have[$_.Id].Depth] -gt $Rank[$_.Depth] })
     foreach ($d in $deeper) { Report 'FAIL' "'$RoleName' holds $($d.Name) at $($have[$d.Id].Depth), wanted $($d.Depth) (never lowered by this script)" }
     $over = @($set.Forbidden | Where-Object { $have.ContainsKey($_.Id) })
-    foreach ($o in $over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Write on reference tables except the filing type for the administrator)" }
+    foreach ($o in $over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Create, Write or Delete on reference tables). Apply never removes a privilege: the operator removes it from the role and from each business-unit copy, then runs -Verify again" }
     $toAdd = @($wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $Rank[$have[$_.Id].Depth] -lt $Rank[$_.Depth] })
     foreach ($a in $toAdd) {
         if ($Write) { continue }
@@ -1144,7 +1147,7 @@ try {
     if ($ApplyRoles) {
         Write-Host ''; Write-Host 'Roles' -ForegroundColor Cyan
         Sync-Role $IpUserRoleId $IpUserRoleName $false 'IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter; no create on sprk_iprenewal, task 063), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.' $true
-        Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true 'IP Administrator (spaarke-ip-module-r1 task 014, FR-27): everything IP User holds, plus write on filing types; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team, and add each holder to the team Spaarke IP Users.' $true
+        Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true 'IP Administrator (spaarke-ip-module-r1 task 014, FR-27): the privileges IP User holds; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team, and add each holder to the team Spaarke IP Users.' $true
         Write-Host ''; Write-Host 'Team and profile membership' -ForegroundColor Cyan
         Sync-IpTeam $true
         # Solution membership of the roles (type 20).

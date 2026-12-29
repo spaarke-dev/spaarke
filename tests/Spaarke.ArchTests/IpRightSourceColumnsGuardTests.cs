@@ -22,10 +22,12 @@ public class IpRightSourceColumnsGuardTests
     [
         "sprk_closedreasonid",
         "sprk_filingdate",
+        "sprk_filingtypeid",
         "sprk_keychangebyid",
         "sprk_lifecycle",
         "sprk_nationalphaseentrydate",
         "sprk_nextrenewaldate",
+        "sprk_parentrightid",
         "sprk_renewalinstruction",
         "sprk_renewalinstructionfromperiod",
         "sprk_renewalinstructionsetby",
