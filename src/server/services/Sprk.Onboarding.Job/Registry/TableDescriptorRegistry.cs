@@ -179,6 +179,16 @@ public sealed partial class TableDescriptorRegistry
                 yield return $"the lookup '{lookup.Column}' to a reference table is deferred; the rows of '{lookup.TargetTable}' are there before the load.";
             }
 
+            if (lookup.Optional && !lookup.Deferred)
+            {
+                yield return $"the lookup '{lookup.Column}' is optional and not deferred; only a lookup of the second pass can be left out.";
+            }
+
+            if (lookup.Optional && FilingColumnsOf(descriptor.Table).Contains(lookup.Column, StringComparer.Ordinal))
+            {
+                yield return $"the lookup '{lookup.Column}' is optional and files the row; a row is not loaded without its filing.";
+            }
+
             if (lookup.Reference && target is not null)
             {
                 yield return $"the lookup '{lookup.Column}' calls '{lookup.TargetTable}' a reference table, and that table has a descriptor.";
@@ -193,6 +203,10 @@ public sealed partial class TableDescriptorRegistry
             }
         }
     }
+
+    private static IEnumerable<string> FilingColumnsOf(string table) =>
+        (RecordFilingLookups.ByTable.GetValueOrDefault(table) ?? []).Select(lookup => lookup.Column)
+            .Concat((OwnershipLookups.ByTable.GetValueOrDefault(table) ?? []).Select(lookup => lookup.Column));
 
     /// <summary>
     /// The cycles among the lookups that order the load, a lookup to the own table included. One failure for each set of tables that
