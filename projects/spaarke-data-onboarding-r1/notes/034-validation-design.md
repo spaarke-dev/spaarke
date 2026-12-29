@@ -113,7 +113,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Rate policy U4: inside `job-submission` in `RateLimitingModule`.
 
 **Known limits of slice 5:** a matched row that another check rejects still holds the batch; the fold drops non-spacing marks, so some names in other scripts that differ only in such marks share a key; time and memory of the full read are not measured; a table's descriptor holds no Access Permission or Secure column today, so that comparison is tested at check level only.
-**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2. The filing of the second pass is judged again there (`OwnerCheck`), and a row whose owner it would change is refused; the owner preview shows only the number of such rows (`filedInSecondPass`).
+**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2. The filing of the second pass is judged again there (`OwnerCheck`), and a row whose owner it would change is refused; the owner preview shows only the number of such rows (`filedInSecondPass`). Rule for that pass (uac-r2, 2026-12-29): the owner and Secure are both judged as they stand at that moment, before the lookup is written; a row whose owner would change, or that would become Secure, is refused with a code; an undecided answer writes nothing.
 
 ### Slice 6: quality rules and plausibility
 **Delivers:** the `range`, `oneOf` and `dateOrder` rules in `JOB/Registry/QualityRules/`, `Checks/PlausibilityCheck.cs`, and the counts of rows that later passes load (documents that come from an email, documents under a document: staging plan B8 and B9).
@@ -184,6 +184,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 ### Slice 10: a person confirms a match
 **Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
 **Pairs of two source rows (uac-r2, 2026-12-29):** a confirmation names both source ids, is given by a named person, counts for that map run only, and is void when the mapping or either row changes. No "confirm all" that hides the pairs.
+- The approver sees, per table and each on its own line, `otherContacts`, `otherTables`, `externalAccessNotKnown`, `decidedAtLoad`, `underBatchParent`, `severalParents` and `filedInSecondPass`; no total replaces them (uac-r2, 2026-12-29).
 
 ### 1.1 What belongs to another task
 
