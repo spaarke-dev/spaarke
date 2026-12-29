@@ -168,6 +168,17 @@ public sealed class ExpectedRenewalResult
     /// </summary>
     public IReadOnlyList<RenewalPeriodPassedOver> PassedOver { get; init; } = [];
 
+    /// <summary>
+    /// The periods of a series whose first period a date decides (<c>firstTermOnOrAfter</c>), whether or not they have a record, each with its last payable day (task
+    /// 405am): from the first one to the expected one, or to the last one of the series when it is complete; when another rule covers the cycle date, those before that
+    /// period. A period of several terms is one entry. Empty for every other rule and when nobody planned the series. The type is that of
+    /// <see cref="PassedOver"/>, but an entry here says nothing about a record: the caller compares it with the rows.
+    /// </summary>
+    public IReadOnlyList<RenewalPeriodPassedOver> Series { get; init; } = [];
+
+    /// <summary>The first period of the series (<see cref="Series"/>); null for a rule whose first period no date decides, and with no planned series.</summary>
+    public int? SeriesFrom => Series.Count > 0 ? Series[0].Period : null;
+
     /// <summary>The period is due before the renewal service start date: the row is raised as paid elsewhere, with no Task.</summary>
     public bool PaidOtherChannel { get; init; }
 
@@ -197,9 +208,9 @@ public static class ExpectedRenewal
     private const string RegistrationFact = "asset.dates.registration";
     private const string FilingFact = "asset.dates.filing";
     private const string NationalPhaseEntryFact = "asset.dates.nationalPhaseEntry";
-    private const string LifecycleFact = "asset.status.lifecycle";
-    private const string InForceCode = "IN_FORCE";
-    private const string PendingCode = "PENDING";
+    internal const string LifecycleFact = "asset.status.lifecycle";
+    internal const string InForceCode = "IN_FORCE";
+    internal const string PendingCode = "PENDING";
 
     /// <summary>
     /// The Action type codes a stand-in is made for, each with the stored date it stands on: every milestone a renewal series starts from. The one list, for the daily
@@ -213,6 +224,25 @@ public static class ExpectedRenewal
         ["ASSET.REGISTRATION.RECORDED"] = RegistrationFact,
         ["US.PAT.GRANTED"] = CyclePlanner.GrantFact,
     };
+
+    /// <summary>
+    /// The patent filing types that owe no renewal fee at all, each with its reason and source (task 405am): for these a missing renewal rule is right, and the
+    /// timeline says nothing. Closed. Another type is added only with a source. A state is never an entry: that no rule covers it says nothing about its fees.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> FilingTypesWithoutRenewalFee { get; } = new SortedDictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["US-PAT-PLANT"] = "A US plant patent has no maintenance fee: 35 U.S.C. 41(b)(3).",
+        ["US-PAT-PROV"] = "A US provisional application is regarded as abandoned 12 months after its filing, and maintenance fees are for patents: 35 U.S.C. 111(b)(5) and 41(b)(1).",
+        ["WO-PAT-PCT"] = "The fees of an international application are those of the Schedule of Fees of the PCT Regulations (Rule 96), with no yearly fee. A yearly fee is owed for the national or regional right.",
+    };
+
+    /// <summary>
+    /// No renewal rule applies to the right: every result has the code <see cref="ExpectedRenewalCodes.NoRule"/> or <see cref="ExpectedRenewalCodes.RuleNotMatched"/>
+    /// (task 405am). The one test for this, for every reader.
+    /// </summary>
+    /// <param name="results">All the results of one right (<see cref="For"/>): one slot alone does not tell, because a rule of another slot may apply.</param>
+    public static bool NoRuleApplies(IEnumerable<ExpectedRenewalResult> results) =>
+        results.All(result => result.Code is ExpectedRenewalCodes.NoRule or ExpectedRenewalCodes.RuleNotMatched);
 
     /// <summary>
     /// The expected period, or the reason there is none, once for each renewal slot whose rules cover the right's country and type, slot order
@@ -403,7 +433,8 @@ public static class ExpectedRenewal
                 Code = code,
                 MissingFacts = first.MissingFacts,
                 Review = ReviewOf(plan, first.RuleKey, null),
-                PassedOver = PassedOverBy(plan, first.RuleKey),
+                PassedOver = OfRule(plan.PassedOver, first.RuleKey),
+                Series = OfRule(plan.Series, first.RuleKey),
             };
         }
 
@@ -445,6 +476,7 @@ public static class ExpectedRenewal
                     Code = why,
                     Review = CycleScheduleEvaluator.PassedOverDiagnostics(rule.Document, passedOver, evaluation.AsOf),
                     PassedOver = passedOver,
+                    Series = CycleScheduleEvaluator.Series(rule.Document, cycle),
                 };
             }
         }
@@ -485,7 +517,8 @@ public static class ExpectedRenewal
         InstructionDeadline = raise.InstructionDeadline,
         StandingDecision = raise.StandingDecision,
         Review = ReviewOf(plan, raise.Rule.RuleKey, raise.MemberKey),
-        PassedOver = PassedOverBy(plan, raise.Rule.RuleKey),
+        PassedOver = OfRule(plan.PassedOver, raise.Rule.RuleKey),
+        Series = OfRule(plan.Series, raise.Rule.RuleKey),
         PaidOtherChannel = raise.PaidOtherChannel == true,
         Tasks = plan.Intents.OfType<CreateTaskIntent>()
             .Where(task => task.DueDate is not null)
@@ -506,8 +539,8 @@ public static class ExpectedRenewal
             && (d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver || (memberKey is not null && string.Equals(d.MemberKey, memberKey, StringComparison.Ordinal))))
         .ToList();
 
-    private static List<RenewalPeriodPassedOver> PassedOverBy(OutcomePlan plan, string? ruleKey) =>
-        plan.PassedOver.Where(passed => string.Equals(passed.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
+    private static List<RenewalPeriodPassedOver> OfRule(IReadOnlyList<RenewalPeriodPassedOver> periods, string? ruleKey) =>
+        periods.Where(period => string.Equals(period.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
 
     private static ExpectedRenewalResult Nothing(string? slot, string code) => new() { Slot = slot, Status = ExpectedRenewalStatus.NothingDue, Code = code };
 

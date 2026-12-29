@@ -4,6 +4,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Dates;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
@@ -128,7 +129,7 @@ internal enum RenewalPeriodPlanState
     /// <summary>The right's reinstatements leave the period behind: nothing is planned for it any more.</summary>
     LeftBehind,
 
-    /// <summary>The right's facts are not there in full, are not the IP module's, or do not state the same history as its rows.</summary>
+    /// <summary>The right's facts are not there in full (for a European divisional its filing date too), are not the IP module's, or do not state the same history as its rows.</summary>
     FactsIncomplete,
 
     /// <summary>No release is in force.</summary>
@@ -140,7 +141,9 @@ internal enum RenewalPeriodPlanState
 /// <param name="ThroughPeriod">The last period the period's own row covers; set when asked.</param>
 /// <param name="ReleaseId">The release the planner was asked under; set when asked.</param>
 /// <param name="Slots">The planner's answer for each renewal slot of the right; empty when it was not asked.</param>
-internal sealed record RenewalPeriodPlan(RenewalPeriodPlanState State, int ThroughPeriod, string? ReleaseId, IReadOnlyList<RenewalPeriodSlot> Slots)
+/// <param name="PassedFeesEnd">For a European divisional, <see cref="RenewalInputsReader.PassedFeesEnd"/> of its filing date, from the read the slots were planned from; null for every other right.</param>
+internal sealed record RenewalPeriodPlan(
+    RenewalPeriodPlanState State, int ThroughPeriod, string? ReleaseId, IReadOnlyList<RenewalPeriodSlot> Slots, LocalDate? PassedFeesEnd = null)
 {
     /// <summary>The answer when the planner was not asked.</summary>
     internal static RenewalPeriodPlan NotAsked(RenewalPeriodPlanState state) => new(state, 0, null, []);
@@ -180,6 +183,11 @@ internal class RenewalInputsReader
     private const string OpenPeriodFact = "asset.renewal.openPeriodNumber";
     private const string LastNotPayableFact = "asset.renewal.lastNotPayablePeriod";
     private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
+    private const string FilingTypeFact = "asset.filingType.code";
+    private const string FilingFact = "asset.dates.filing";
+    private const string EuropeanDivisional = "EP-PAT-DIV";
+
+    private static readonly DatePeriod PassedFeesPeriod = DatePeriod.Parse("P6M");
 
     private readonly IGenericEntityService _entities;
     private readonly IServiceProvider _services;
@@ -370,16 +378,16 @@ internal class RenewalInputsReader
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
         }
 
+        var divisional = facts.TryGet(FilingTypeFact, out var type) && string.Equals(type.Text, EuropeanDivisional, StringComparison.Ordinal);
+        var filed = divisional && facts.TryGet(FilingFact, out var filing) ? filing.Date : null;
+        if (divisional && filed is null)
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
+
         if (IpRenewalHistory.IsSkipped(own, RenewalInputsRead.SkippedThroughPeriodIn(facts)))
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.LeftBehind);
 
-        // The index is the same under every settings version, so none is read: a settings row changes no date.
-        var load = await _services.GetRequiredService<RuleStore>()
-            .LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
-        if (load.State == RuleStoreLoadState.NoRelease)
+        if (await ReadReleaseInForceAsync(ct).ConfigureAwait(false) is not { } content)
             return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.NoRelease);
-        if (load.State != RuleStoreLoadState.Loaded || load.Index is not { Content: var content })
-            throw new InvalidOperationException("The release in force cannot be read now.");
 
         var slots = ExpectedRenewal.For(new ProjectionContext
         {
@@ -394,8 +402,41 @@ internal class RenewalInputsReader
         });
         return new RenewalPeriodPlan(
             RenewalPeriodPlanState.Asked, IpFactCodes.LastPeriodCovered(period, own.PeriodsCovered), content.ReleaseId,
-            [.. slots.Select(slot => new RenewalPeriodSlot(slot, slot.Rule is { } rule && NamesACalendar(content.Rules, rule)))]);
+            [.. slots.Select(slot => new RenewalPeriodSlot(slot, slot.Rule is { } rule && NamesACalendar(content.Rules, rule)))],
+            filed is { } day ? PassedFeesEnd(day) : null);
     }
+
+    /// <summary>
+    /// The slot of each rule of the release in force, by rule key, read now (task 405ap): it tells a rule of another slot from one that is in no slot any more. Empty when no
+    /// release is in force.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="RenewalPeriodInput.Slot"/> names the slots of the rules that planned a period. (2) Extension: a rule that planned
+    /// nothing is not in it. (3) Cost of doing nothing: nobody could tell whose an open Task of such a rule is before a do-not-pay record.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">A release is in force and cannot be read now. Any fault of a read is thrown too.</exception>
+    public virtual async Task<ILookup<string, string>> ReadRuleSlotsAsync(CancellationToken ct) =>
+        (await ReadReleaseInForceAsync(ct).ConfigureAwait(false) is { } content ? content.Rules : [])
+            .ToLookup(r => r.Document.RuleKey, r => r.Document.Slot, StringComparer.Ordinal);
+
+    /// <summary>The content of the release in force, read now; null when none is. The index is the same under every settings version, so none is read: a settings row changes no date.</summary>
+    /// <exception cref="InvalidOperationException">A release is in force and cannot be read now. Any fault of a read is thrown too.</exception>
+    private async Task<ReleaseBundleContent?> ReadReleaseInForceAsync(CancellationToken ct)
+    {
+        var load = await _services.GetRequiredService<RuleStore>()
+            .LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
+        if (load.State == RuleStoreLoadState.NoRelease)
+            return null;
+        return load is { State: RuleStoreLoadState.Loaded, Index.Content: { } content }
+            ? content
+            : throw new InvalidOperationException("The release in force cannot be read now.");
+    }
+
+    /// <summary>
+    /// The last day on which the fees already due when a European divisional was filed can be paid, with the additional fee: six months from its own filing date
+    /// (Rule 51(3) EPC, third sentence, with Rule 51(2)), by the operator and with no move for a closed day, as the Task of EP-PAT-ANNUITY-DIV-PASSED.
+    /// </summary>
+    internal static LocalDate PassedFeesEnd(LocalDate filed) => DateOperators.Plus(filed, PassedFeesPeriod);
 
     /// <summary>Whether the last step of <paramref name="rule"/>'s cycle, its roll, names a calendar.</summary>
     private static bool NamesACalendar(IReadOnlyList<CompiledRule> rules, PlanRuleReference rule) =>

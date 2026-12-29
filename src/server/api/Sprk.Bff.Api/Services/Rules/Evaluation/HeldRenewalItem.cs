@@ -105,6 +105,7 @@ internal static class RenewalItemCodes
     /// Task 405n (slice 2e): the item's renewal period has an outcome, so a check pass shows the item and leaves it as it is (a run's review item, with
     /// <see cref="NotNeededText"/>). Task 405d: also the 409 of a confirmation or an acceptance when the right was reinstated after the item's period
     /// (<see cref="ReinstatedText"/>); for any other period with an outcome those answer <see cref="OutOfDate"/>. The engine never closes the item.
+    /// Task 405ap: also any run's review item for an open item, or an open Task, beside the period's do-not-pay record.
     /// </summary>
     internal const string NotNeeded = "rules.renewal.held_item_not_needed";
 

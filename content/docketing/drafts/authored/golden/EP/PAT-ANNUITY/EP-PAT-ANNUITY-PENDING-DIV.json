@@ -1,0 +1,238 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EP-PAT-ANNUITY-PENDING-DIV",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "divisional",
+      "title": "First application filed 2020-03-15, divisional filed 2023-02-01: the next fee is year 4, due 2023-03-31, late period to 2023-09-30",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2023-03-31",
+            "due": "2023-03-31",
+            "finalDue": "2023-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2023-03-31",
+            "graceEnd": "2023-09-30",
+            "windowOpen": "2022-12-31",
+            "nextRenewal": "2023-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "divisional-of-a-divisional",
+      "title": "A divisional of a divisional filed 2022-05-10: the same days as one level, counted from the first application",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-DIV",
+        "asset.parent.dates.filing": "2022-05-10",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2023-03-31",
+            "due": "2023-03-31",
+            "finalDue": "2023-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2023-03-31",
+            "graceEnd": "2023-09-30",
+            "windowOpen": "2022-12-31",
+            "nextRenewal": "2023-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "pct-chain-passed-year-still-payable",
+      "title": "PCT application filed 2018-09-20, divisional filed 2022-03-10: year 4 on the earlier application's days; the days that count for the divisional are those of EP-PAT-ANNUITY-DIV-PASSED, 2022-07-10 and 2022-09-10",
+      "source": "Rule 51(1) to (3) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2022-03-10" },
+      "asOf": "2022-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-EPCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2018-09-20",
+        "asset.dates.filing": "2022-03-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2021-09-30",
+            "due": "2021-09-30",
+            "finalDue": "2022-03-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "due": "2021-09-30",
+            "graceEnd": "2022-03-31",
+            "windowOpen": "2021-06-30",
+            "nextRenewal": "2021-09-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-granted",
+      "title": "Recorded when the patent is granted: the EPO collects no later year",
+      "source": "Article 86(2) EPC",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "notStarted": true }
+    },
+    {
+      "key": "neg-pct-application-not-recorded",
+      "title": "The chain ends at the Euro-PCT application and the PCT application is not recorded: nothing",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2022-03-10" },
+      "asOf": "2022-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-EPCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-EPCT",
+        "asset.parentChain.firstApplication.filingDate": "2018-09-20",
+        "asset.dates.filing": "2022-03-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "FirstApplicationTypeNotCounted" }
+    },
+    {
+      "key": "neg-first-application-not-recorded",
+      "title": "The chain ends at a divisional: nothing, and never counted from a divisional's own filing",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-DIV",
+        "asset.parent.dates.filing": "2022-05-10",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-DIV",
+        "asset.parentChain.firstApplication.filingDate": "2022-05-10",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "FirstApplicationTypeNotCounted" }
+    },
+    {
+      "key": "neg-first-application-type-not-recorded",
+      "title": "The type of the first application is not recorded: nothing, and the missing fact is named",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": null,
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.parentChain.firstApplication.filingTypeCode"] }
+    },
+    {
+      "key": "neg-first-filing-date-not-recorded",
+      "title": "The filing date of the first application is not recorded: nothing, and the missing fact is named",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": null,
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.parentChain.firstApplication.filingDate"] }
+    }
+  ]
+}

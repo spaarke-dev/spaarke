@@ -43,10 +43,11 @@ public sealed class RenewalPlannerPairTests
         new(4, "d25f31289c17d0a76b4bda306be1e4cf", "A period that is not payable: the plan starts after it, also after a reinstatement. No other plan of the cases before."),
         new(5, "cf6b4d2a08ed31e729dba49edc8826f6", "A period counted from the first application, above the parent; the first period by a date, and an end a period after a date; a year with no record and a fact nobody recorded are said. No other plan of the cases before."),
         new(6, "bd9e4aca396e930cf0f4355986af58a7", "A period that was not paid is recorded with no payment, as an abandoned one: nothing after it, unless a reinstatement left it behind. Three more cases, no other plan of the cases before."),
+        new(7, "271c1c964e38fe0fed1d25e62822ea7c", "The payment after a late grant: a rule can have it take the terms whose anniversary is within its offset from the grant, and end with its month; when what is done ends inside it, the terms after that are planned. Fifteen more cases, no other plan of the cases before."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (6, "9c108a164e47b98264df5c29f1a87db4");
+    private static readonly (int Lines, string Chain) Pin = (7, "49a05e12fb18518976457959e4153ad1");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -571,6 +572,32 @@ public sealed class RenewalPlannerPairTests
         yield return ("period 1 not paid, period 2 open", Case(third.Recorded(1, null).With("asset.renewal.openPeriodNumber", Whole(2))));
         yield return ("the last period not paid", Case(inGrace.Recorded(3, 2)));
         yield return ("reinstated, a not paid period below the limit", Case(Reinstated(third.Recorded(1, null), 2)));
+
+        // The payment after the grant (task 405am): which terms it takes and the end of its month. Granted on 2026-02-10 it falls due on 2026-04-10; the fourth anniversary is
+        // 2026-03-30.
+        var opening = yearly.With("asset.dates.grant", Day("2026-02-10"));
+        LocalDate granted = new(2026, 2, 10);
+        yield return ("yearly, the payment after the grant with the term inside its offset", Case(opening, edit: Opening("dueDay", false), asOf: granted));
+        yield return ("yearly, the payment after the grant to the month end", Case(opening, edit: Opening(null, true), asOf: granted));
+        yield return ("yearly, the payment after the grant with the term inside its offset, to the month end", Case(opening, edit: Opening("dueDay", true), asOf: granted));
+        yield return ("yearly, the payment after the grant, a term after its offset in the same month", Case(
+            yearly.With("asset.dates.grant", Day("2026-01-25")), edit: Opening("dueDay", true), asOf: new(2026, 1, 25)));
+        yield return ("yearly, the payment after the grant, the first term alone inside its offset", Case(
+            opening.With("asset.dates.filing", Day("2025-03-31")), edit: Opening("dueDay", true), asOf: granted));
+        yield return ("yearly, the payment after the grant recorded", Case(opening.Recorded(4, 4), edit: Opening("dueDay", true), asOf: granted));
+        yield return ("yearly, the payment after the grant open", Case(opening.With("asset.renewal.openPeriodNumber", Whole(1)), edit: Opening("dueDay", true), asOf: granted));
+
+        // What is done ends inside that payment: the terms after it, with its days. A block is one fee.
+        yield return ("yearly, the terms before the grant together, two of three recorded", Case(yearly.Recorded(2, 2), edit: Yearly, asOf: new(2026, 1, 5)));
+        yield return ("yearly, the payment after the grant, two of four terms recorded", Case(opening.Recorded(2, 2), edit: Opening("dueDay", true), asOf: granted));
+        yield return ("yearly, the payment after the grant, three of four terms not payable", Case(opening.NotPayable(3), edit: Opening("dueDay", true), asOf: granted));
+        yield return ("yearly, the payment after the grant, three of four terms recorded and the last one open", Case(
+            opening.Recorded(3, 3).With("asset.renewal.openPeriodNumber", Whole(4)), edit: Opening("dueDay", true), asOf: granted));
+        yield return ("yearly, the payment after the grant, a term open that is not after the recorded one", Case(
+            opening.Recorded(3, 3).With("asset.renewal.openPeriodNumber", Whole(2)), edit: Opening("dueDay", true), asOf: granted));
+        yield return ("yearly, the payment after the grant, the last recorded of its terms not paid", Case(opening.Recorded(3, 2), edit: Opening("dueDay", true), asOf: granted));
+        yield return ("reinstated, the limit inside the payment after the grant", Case(Reinstated(opening, 2, "2026-06-01"), edit: Opening("dueDay", true), asOf: new(2026, 6, 1)));
+        yield return ("two terms in one payment, the first recorded", Case(Trademark("2017-03-01").Recorded(1, 1), Registered, c => c["termsPerBlock"] = 2));
     }
 
     /// <summary>The series starts with the first period whose anniversary is on or after the grant; the parent's payments are not read.</summary>
@@ -631,6 +658,22 @@ public sealed class RenewalPlannerPairTests
         cycle["endOfMonth"] = true;
         cycle["accumulatedAtGrant"] = new JsonObject { ["mode"] = "toGrantDate", ["dueOffset"] = "P2M" };
     }
+
+    /// <summary>As <see cref="Yearly"/>, with the two optional members of the payment after the grant.</summary>
+    private static Action<JsonObject> Opening(string? through, bool endOfMonth) => cycle =>
+    {
+        Yearly(cycle);
+        var payment = cycle["accumulatedAtGrant"]!;
+        if (through is not null)
+        {
+            payment["through"] = through;
+        }
+
+        if (endOfMonth)
+        {
+            payment["endOfMonth"] = true;
+        }
+    };
 
     /// <summary>The fixed rules, each cycle edited by <paramref name="edit"/>, for one right and the Action that starts or goes on with its series.</summary>
     private static EvaluationContext Case(

@@ -59,11 +59,17 @@ internal abstract class EngineLapseDateAnswer
         /// <summary>The rules in force plan no such period for the right, or one that ends at another period than the row does.</summary>
         internal static NotKnown PeriodNotPlanned { get; } = new("rules.lapse_date.period_not_planned");
 
+        /// <summary>
+        /// The fee may still be payable later than the yearly series says: the series' last day is before the last day for the fees that were already due when this
+        /// European divisional was filed (Rule 51(3) EPC, task 405am). A person decides.
+        /// </summary>
+        internal static NotKnown PeriodPayableLater { get; } = new("rules.lapse_date.period_payable_later");
+
         /// <summary>There is no row of this application's own at that id, right and period, or its outcome is one this build does not know.</summary>
         internal static NotKnown RowNotUsable { get; } = new("rules.lapse_date.row_not_usable");
 
         /// <summary>Every value there is.</summary>
-        internal static IReadOnlyList<NotKnown> All { get; } = [NoRelease, NoRule, MoreThanOneRule, OutsideCalendar, FactsIncomplete, PeriodNotPlanned, RowNotUsable];
+        internal static IReadOnlyList<NotKnown> All { get; } = [NoRelease, NoRule, MoreThanOneRule, OutsideCalendar, FactsIncomplete, PeriodNotPlanned, PeriodPayableLater, RowNotUsable];
     }
 }
 
@@ -74,8 +80,8 @@ internal abstract class EngineLapseDateAnswer
 /// <remarks>
 /// <para><b>Worked out for this call.</b> The planner of every renewal plan plans the row's own period again, over the release in force, its calendars and the right's
 /// facts, all read now (<see cref="RenewalInputsReader.PlanOwnPeriodAsync"/>). The date on the period's row or on a Task is never read, and no answer is kept.</para>
-/// <para><b>Known</b> needs exactly one rule that plans the period, through the same last period as the row, and no renewal slot of the right that could not be decided. Everything
-/// else is NotKnown, with one code of a closed list.</para>
+/// <para><b>Known</b> needs exactly one rule that plans the period, through the same last period as the row, no renewal slot of the right that could not be decided, and for a
+/// European divisional a day that is not before the last day for the fees already due at its filing. Everything else is NotKnown, with one code of a closed list.</para>
 /// <para><b>A fault is thrown</b>, never NotKnown: the caller asks again later.</para>
 /// <para><b>Nothing is written, and the renewal switch is not asked.</b> The log holds ids and the code (ADR-015).</para>
 /// <para><b>The caller</b> names the background run the facts are read as; a user is refused. Who may call is pinned (<c>IpLapseDateGuardTests</c>).</para>
@@ -124,16 +130,23 @@ internal sealed class EngineLapseDate(RenewalInputsReader inputs, ILogger<Engine
             return EngineLapseDateAnswer.NotKnown.MoreThanOneRule;
         if (planned.Count == 0)
         {
-            return plan.Slots.All(s => s.Expected.Code is ExpectedRenewalCodes.NoRule or ExpectedRenewalCodes.RuleNotMatched)
+            return ExpectedRenewal.NoRuleApplies(plan.Slots.Select(s => s.Expected))
                 ? EngineLapseDateAnswer.NotKnown.NoRule
                 : EngineLapseDateAnswer.NotKnown.PeriodNotPlanned;
         }
 
         var (expected, calendarNamed) = planned[0];
-        return expected.Period == period && (expected.ThroughPeriod ?? expected.Period) == plan.ThroughPeriod
-               && expected.Rule is { } rule && (expected.GraceEnd ?? expected.DueDate) is { } last
-            ? new EngineLapseDateAnswer.Known(last.ToDateOnly(), calendarNamed, plan.ReleaseId!, rule.RuleKey, rule.Version, rule.ContentHash)
-            : EngineLapseDateAnswer.NotKnown.PeriodNotPlanned;
+        if (expected.Period != period || (expected.ThroughPeriod ?? expected.Period) != plan.ThroughPeriod
+            || expected.Rule is not { } rule || (expected.GraceEnd ?? expected.DueDate) is not { } last)
+        {
+            return EngineLapseDateAnswer.NotKnown.PeriodNotPlanned;
+        }
+
+        // The series' day as its rule gives it, against a day that no closed day moves. A move to the next open day keeps the order of two days, so a day that is
+        // given is never before the day the passed fees end. Where such a move would make the two the same day, they stay apart here and a person decides.
+        return last < plan.PassedFeesEnd
+            ? EngineLapseDateAnswer.NotKnown.PeriodPayableLater
+            : new EngineLapseDateAnswer.Known(last.ToDateOnly(), calendarNamed, plan.ReleaseId!, rule.RuleKey, rule.Version, rule.ContentHash);
     }
 
     private static EngineLapseDateAnswer.NotKnown OfUndecided(string code) => code switch

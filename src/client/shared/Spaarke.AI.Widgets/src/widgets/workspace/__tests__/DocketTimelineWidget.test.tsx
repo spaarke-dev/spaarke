@@ -449,6 +449,7 @@ describe('DocketTimelineWidgetModel', () => {
       'ExpectedMilestoneRecorded',
       'FirstApplicationTypeNotCounted',
       'RenewalPeriodPassedOver',
+      'NoRenewalRule',
       'NotStarted',
     ];
     const titles = kinds.map(diagnosticTitle);
@@ -505,6 +506,21 @@ describe('DocketTimelineWidgetModel', () => {
       ['Note', 'Text of a later server.'],
     ]);
     expect(notes.map(n => n.title).join(' ')).not.toMatch(/missed/i);
+  });
+
+  it('405am: a right no renewal rule applies to says so, with the server text', () => {
+    const message =
+      'No renewal rule was found for this right (IT, XX-PAT-VAL), so no renewal dates are projected. Please check with the office whether a renewal fee is due.';
+    const notes = buildNotes(
+      [],
+      [
+        {
+          rightId: RIGHT,
+          projection: { ...rightTimeline([]).projection!, diagnostics: [{ kind: 'NoRenewalRule', message }] },
+        },
+      ]
+    );
+    expect(notes.map(n => [n.title, n.message])).toEqual([['No renewal rule found', message]]);
   });
 
   it('projected items are left out when not asked for', () => {

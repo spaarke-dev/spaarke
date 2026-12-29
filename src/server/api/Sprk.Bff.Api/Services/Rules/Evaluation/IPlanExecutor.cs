@@ -143,6 +143,7 @@ public sealed record PlanExecutionResult(
 /// <param name="LookalikeEventId">Task 405n: a row that looks like the renewal period's Task and is not the engine's own, shown beside the Task that was
 /// created; or, when nothing was created, an engine Task that cannot be verified as the period's, or that is the same rule's for the member with another Task
 /// type (<see cref="Execution.Core.ExecutorCodes.PeriodTaskOtherType"/>), or whose Action has no right any more
-/// (<see cref="Execution.Core.ExecutorCodes.ActionWithoutRight"/>). <paramref name="Code"/> says which.</param>
+/// (<see cref="Execution.Core.ExecutorCodes.ActionWithoutRight"/>), or (task 405ap) the open work, or the closed held item, of a period that stands abandoned and gets neither side
+/// (<see cref="Execution.Core.ExecutorCodes.PeriodOpenSideKept"/>). <paramref name="Code"/> says which.</param>
 public sealed record IntentOutcome(
     string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null, Guid? LookalikeEventId = null);

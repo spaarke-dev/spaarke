@@ -1,13 +1,21 @@
 using System.Diagnostics;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Tests.Validation;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Timeline;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Shared.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Admin.SettingsTestData;
 
@@ -1274,6 +1282,102 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         result.Value.Entries.Count(e => e.Source == TimelineSources.Projected).Should().BeGreaterThan(30);
         output.WriteLine($"M9: 30-member family, projected, {clock.ElapsedMilliseconds} ms, {result.Value.Entries.Count} entries");
         clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5), "NFR-02: a 30-member family in 5 s at p95; measured here {0} ms", clock.ElapsedMilliseconds);
+    }
+
+    // ── a national part of a European patent, read by IP's own fact source (task 405am) ──────────────────────────
+
+    private static readonly Guid NationalPart = Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a01");
+    private static readonly Guid EuropeanParent = Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a02");
+
+    [Fact(DisplayName = "405am: a national part shows renewal dates with a parent the reader can read; with a parent the reader cannot read, and with none, the answer is the same")]
+    public async Task Timeline_ParentNotReadableOrAbsent_GivesTheSameAnswer()
+    {
+        // The German yearly fee rules as authored: the rule for a national part tests the filing type of the parent.
+        var release = RulesReleaseFiles.Of(NationalPartReleaseFiles());
+
+        var (readable, _) = await NationalPartTimelineAsync(release, hasParent: true, parentReadable: true);
+        var (notReadable, askedWhenNotReadable) = await NationalPartTimelineAsync(release, hasParent: true, parentReadable: false);
+        var (absent, askedWhenAbsent) = await NationalPartTimelineAsync(release, hasParent: false, parentReadable: false);
+
+        readable.Entries.Should().Contain(e => e.Source == TimelineSources.Projected && e.Kind == "RenewalPeriod" && e.RuleKey == "DE-PAT-ANNUITY-VALIDATION");
+        readable.Projection!.Diagnostics.GetRawText().Should().NotContain("NoRenewalRule");
+
+        askedWhenNotReadable.Should().Contain(EuropeanParent, "the test's premise: the right has a parent, and the reader's access to it was asked");
+        askedWhenAbsent.Should().NotContain(EuropeanParent);
+        JsonSerializer.Serialize(notReadable).Should().Be(JsonSerializer.Serialize(absent));
+
+        // The recorded Action, no renewal date, and one diagnostic: the authored rule was asked and names the fact of the parent it did not find.
+        notReadable.Entries.Should().ContainSingle().Which.Source.Should().Be(TimelineSources.Actual);
+        var said = notReadable.Projection!.Diagnostics.EnumerateArray().Should().ContainSingle().Subject;
+        said.GetProperty("kind").GetString().Should().Be("MissingFact");
+        said.GetProperty("ruleKey").GetString().Should().Be("DE-PAT-ANNUITY-VALIDATION");
+        said.GetProperty("missingFacts").EnumerateArray().Select(f => f.GetString()).Should().Contain("asset.parent.filingTypeCode");
+    }
+
+    /// <summary>The newest release's catalogs, calendars and parameters, with the authored German yearly fee rules.</summary>
+    private static List<ReleaseFile> NationalPartReleaseFiles()
+    {
+        var content = Path.GetDirectoryName(RulesReleaseFiles.ReleasesFolder)!;
+        return JsonNode.Parse(RulesReleaseFiles.Committed("2027.Q1-full-draft2").Bundle)!["artifacts"]!.AsArray()
+            .Where(a => a!["kind"]!.GetValue<string>() != "rule")
+            .Select(a => new ReleaseFile(a!["kind"]!.GetValue<string>(), a["content"]!.ToJsonString()))
+            .Concat(Directory.EnumerateFiles(Path.Combine(content, "drafts", "authored", "rules", "DE", "PAT-ANNUITY"), "*.json")
+                .Order(StringComparer.Ordinal)
+                .Select(file => new ReleaseFile("rule", File.ReadAllText(file))))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The timeline of a granted German national part, its facts read by <see cref="IpFactResolver"/> over <see cref="IpFactSource"/> from stored rows,
+    /// and the rights whose access the source asked about.
+    /// </summary>
+    private static async Task<(RightTimelineResponse Timeline, IReadOnlyList<Guid> Asked)> NationalPartTimelineAsync(
+        (byte[] Bundle, byte[] Manifest) release, bool hasParent, bool parentReadable)
+    {
+        var scenario = new IpFactsScenario();
+        var rows = scenario.World;
+        var (family, german, european, validation, application, granted) =
+            (Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a10"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a11"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a12"),
+                Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a13"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a14"), Guid.Parse("5b1c2d3e-0000-4000-8000-000000000a15"));
+        rows.Add("sprk_countryregion_ref", german, ("sprk_st3code", "DE"), ("sprk_officekind", InMemoryEntityWorld.Opt(100000000)));
+        rows.Add("sprk_countryregion_ref", european, ("sprk_st3code", "EP"), ("sprk_officekind", InMemoryEntityWorld.Opt(100000001)));
+        foreach (var (id, code, route) in new[] { (validation, "XX-PAT-VAL", 659490006), (application, "EP-PAT-APP", 659490003) })
+        {
+            rows.Add("sprk_ipfilingtype_ref", id, ("sprk_code", code), ("sprk_route", InMemoryEntityWorld.Opt(route)),
+                ("sprk_filingkind", InMemoryEntityWorld.Opt(659490000)), ("sprk_subtype", InMemoryEntityWorld.Opt(659490000)),
+                ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)), ("sprk_contentversion", "ip-ref-test.1"));
+        }
+
+        rows.Add("sprk_ipstage_ref", granted, ("sprk_code", "GRANTED"), ("sprk_lifecycle", InMemoryEntityWorld.Opt(659490002)),
+            ("sprk_st27state", InMemoryEntityWorld.Opt(659490000)), ("sprk_contentversion", "ip-ref-test.1"));
+        rows.Add("sprk_ipfamily", family, ("sprk_iptype", InMemoryEntityWorld.Opt(659490000)));
+        void AddGranted(Guid right, Guid filingType, Guid office, Guid? parent) => scenario.AddRight(right, family, "2020-03-15",
+            ("sprk_filingtypeid", InMemoryEntityWorld.Ref("sprk_ipfilingtype_ref", filingType)), ("sprk_officeid", InMemoryEntityWorld.Ref("sprk_countryregion_ref", office)),
+            ("sprk_stageid", InMemoryEntityWorld.Ref("sprk_ipstage_ref", granted)), ("sprk_lifecycle", InMemoryEntityWorld.Opt(659490002)),
+            ("sprk_grantdate", InMemoryEntityWorld.Day("2024-05-15")), ("sprk_parentrightid", parent is { } id ? InMemoryEntityWorld.Ref("sprk_ipright", id) : null));
+        AddGranted(NationalPart, validation, german, hasParent ? EuropeanParent : null);
+        if (hasParent)
+            AddGranted(EuropeanParent, application, european, null);
+
+        var probe = new CallerRecordAccessProbeDouble()
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", family, AccessRights.Read)
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", NationalPart, AccessRights.Read)
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", EuropeanParent, parentReadable ? AccessRights.Read : AccessRights.None);
+        var entities = rows.Entities.Object;
+        var runs = new IpWizardRunWriter(entities, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
+
+        var h = await TimelineHarness.CreateAsync(importRelease: false);
+        (await h.Rig.Store.ImportAsync(release.Bundle, release.Manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        h.Inner = new IpFactResolver(
+            new IpFactSource(entities, probe, runs, IpReinstatementSamples.Reader(entities), NullLogger<IpFactSource>.Instance),
+            NullLogger<IpFactResolver>.Instance);
+        h.User.OnGet = _ => UserClientFake.Page([TimelineHarness.Action(NationalPart, GrantAction, "ASSET.GRANT.RECORDED", "2024-05-15")]);
+        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", IpFactsScenario.CallerOid.ToString())], "test"));
+
+        var result = await h.Service().GetRightAsync(NationalPart, includeProjected: true, caller, CancellationToken.None);
+
+        result.Refusal.Should().BeNull();
+        return (result.Value!, probe.AppOnlyCalls.Where(c => c.EntitySet == "sprk_iprights").Select(c => c.RecordId).ToList());
     }
 }
 

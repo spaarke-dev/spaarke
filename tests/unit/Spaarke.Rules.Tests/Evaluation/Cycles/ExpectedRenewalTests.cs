@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using NodaTime;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
@@ -270,6 +271,114 @@ public sealed class ExpectedRenewalTests
         Assert.Null(Of(Patent(null).With("asset.status.lifecycle", "PENDING"), PatentSlot).Rule);
     }
 
+    [Theory(DisplayName = "405am: with a record inside the payment after a late UK grant, the rule of the grant and the rule of a payment each plan the same rest of it, one rule for each Action, and it is the period the right should have")]
+    [InlineData(5, 6, 7)]
+    [InlineData(6, 7, null)]
+    public void RestOfThePaymentAfterTheGrant_IsOneAnswer(int recorded, int period, int? through)
+    {
+        var facts = Annuity("GB", "XX-PAT-APP", "GRANTED", "IN_FORCE").With("asset.dates.filing", Day("2018-09-20")).With("asset.dates.grant", Day("2024-07-01")).Recorded(recorded, recorded);
+        (int, int?, LocalDate, LocalDate?) expected = (period, through, Date("2024-10-31"), Date("2025-04-30"));
+
+        var result = OfDrafts(facts, "GB-PAT-ANNUITY", "2024-10-15");
+        Assert.Equal(expected, (result.Period!.Value, result.ThroughPeriod, result.DueDate!.Value, result.GraceEnd));
+
+        var rules = Drafts.Value.Select(Compile).ToList();
+        foreach (var (action, rule) in new[] { ("ASSET.GRANT.RECORDED", "GB-PAT-ANNUITY"), ("COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "GB-PAT-ANNUITY-NEXT") })
+        {
+            var right = Right(facts, asOf: Date("2024-10-15"));
+            var raise = Assert.Single(Evaluator.Evaluate(new EvaluationContext
+            {
+                Action = Action(action, Date("2024-10-10")),
+                Facts = right.Facts,
+                Rules = rules,
+                Calendars = right.Calendars,
+                Settings = right.Settings,
+                AsOf = right.AsOf,
+                CalendarKnownAt = right.CalendarKnownAt,
+            }).Intents.OfType<RaiseRenewalIntent>());
+            Assert.Equal(rule, raise.Rule.RuleKey);
+            Assert.Equal(expected, (raise.PeriodNumber, raise.ThroughPeriodNumber, raise.DueDate, raise.GraceEnd));
+        }
+    }
+
+    // ── the series whose first period a date decides (task 405am) ──────────────────────────────────────────────────
+
+    /// <summary>The German part of a European patent filed 2018-03-15: granted on <paramref name="grant"/>, its first year is the first one that begins on or after that day.</summary>
+    private static Dictionary<string, FactValue> GermanPart(string grant, string filed = "2018-03-15") => Annuity("DE", "XX-PAT-VAL", "GRANTED", "IN_FORCE")
+        .With("asset.dates.filing", Day(filed)).With("asset.dates.grant", Day(grant))
+        .Without("asset.parent").With("asset.parent.filingTypeCode", "EP-PAT-APP").With("asset.parent.dates.filing", Day(filed))
+        .With(IpFactDocument.FirstApplicationFilingTypeFact, "EP-PAT-APP").With(IpFactDocument.FirstApplicationFilingDateFact, Day(filed));
+
+    private static string Series(ExpectedRenewalResult result) =>
+        string.Join(" ", result.Series.Select(p => p.Period + (p.ThroughPeriod == p.Period ? "" : "-" + p.ThroughPeriod) + ":" + (p.LastPayableDay is { } day ? Iso(day) : "not known")));
+
+    [Theory(DisplayName = "405am S8-2: a series whose first year a date decides names its years from the first one to the expected one, whatever is recorded, with the last day of each")]
+    [InlineData("2025-10-15", null, null, 9)]
+    [InlineData("2025-10-15", null, 9, 9)]
+    [InlineData("2025-04-10", 7, null, 8)]
+    [InlineData("2028-01-10", 10, null, 11)]
+    [InlineData("2022-02-10", null, null, 5)]
+    public void SeriesFrom_IsTheFirstYearOfTheSeries(string asOf, int? recorded, int? open, int period)
+    {
+        var right = GermanPart("2022-02-10").Recorded(recorded, recorded).With("asset.renewal.openPeriodNumber", Whole(open));
+        var result = OfDrafts(right, "DE-PAT-ANNUITY", asOf);
+        Assert.Equal((ExpectedRenewalStatus.Planned, period, 5), (result.Status, result.Period, result.SeriesFrom));
+        Assert.Equal(string.Join(" ", Enumerable.Range(5, period - 4).Select(year => year + ":" + (2017 + year) + "-09-30")), Series(result));
+    }
+
+    [Fact(DisplayName = "405am S8-2: a complete series names every year to its last one, recorded or not; one another rule goes on with names those before it")]
+    public void SeriesFrom_WithNoYearLeft()
+    {
+        var old = GermanPart("2021-03-08", "2003-03-15");
+        foreach (var facts in new[] { old, old.Recorded(20, 20), old.NotPayable(20) })
+        {
+            var ended = OfDrafts(facts, "DE-PAT-ANNUITY", "2023-10-15");
+            Assert.Equal((ExpectedRenewalCodes.SeriesComplete, 19, "19:2021-09-30 20:2022-09-30"), (ended.Code, ended.SeriesFrom, Series(ended)));
+        }
+
+        // Granted before the rule's versions are in force: the cycle itself says so, with the same series.
+        var before = Variant(AuthoredRule("DE-PAT-ANNUITY-VALIDATION"), "TEST-DE-LATER", r => r["effective"]!["from"] = "2023-01-01");
+        var asked = Assert.Single(ExpectedRenewal.For(Right(old, [before], Date("2023-10-15"))));
+        Assert.Equal((ExpectedRenewalCodes.SeriesComplete, "19:2021-09-30 20:2022-09-30"), (asked.Code, Series(asked)));
+
+        // Year 8 is due 2025-03-31, a date this rule leaves to another one.
+        var bounded = Variant(AuthoredRule("DE-PAT-ANNUITY-VALIDATION"), "TEST-DE-BOUNDED", r => r["cycle"]!["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2025-01-01" });
+        var outside = Assert.Single(ExpectedRenewal.For(Right(GermanPart("2022-02-10").Recorded(7, 7), [bounded], Date("2025-04-10"))));
+        Assert.Equal((ExpectedRenewalCodes.OutsideRuleRange, 5, "5:2022-09-30 6:2023-09-30 7:2024-09-30"), (outside.Code, outside.SeriesFrom, Series(outside)));
+    }
+
+    [Fact(DisplayName = "405am S8-2: years paid together are one period of the series")]
+    public void SeriesFrom_WithYearsPaidTogether()
+    {
+        var blocks = Variant(AuthoredRule("DE-PAT-ANNUITY-VALIDATION"), "TEST-DE-BLOCKS", r => r["cycle"]!["termsPerBlock"] = 3);
+        var result = Assert.Single(ExpectedRenewal.For(Right(GermanPart("2022-02-10").Recorded(7, 7), [blocks], Date("2025-04-10"))));
+        Assert.Equal((8, 10, 5, "5-7:2022-09-30 8-10:2025-09-30"), (result.Period, result.ThroughPeriod, result.SeriesFrom, Series(result)));
+    }
+
+    [Fact(DisplayName = "405am S8-3: no series for a rule whose first period no date decides, a reinstated right's among them, and with nothing planned")]
+    public void SeriesFrom_MustNotBeSet()
+    {
+        var part = GermanPart("2022-02-10");
+        var reinstated = Patent("2016-02-16").Recorded(1, 1).With("asset.renewal.reinstatement.hasDesignItemRows", FactValue.OfBoolean(false))
+            .With("asset.renewal.reinstatement.reinstatedOn", Day("2026-11-01")).With("asset.renewal.reinstatement.skippedThroughPeriod", FactValue.Null);
+        foreach (var (result, code) in new[]
+        {
+            (Of(Patent("2020-02-18").Recorded(1, 1), PatentSlot), ExpectedRenewalCodes.Planned),
+            (Of(reinstated, PatentSlot), ExpectedRenewalCodes.Planned),
+            (Of(Patent("2005-02-15"), PatentSlot), ExpectedRenewalCodes.SeriesComplete),
+            (OfDrafts(Annuity("DE", "XX-PAT-APP", "FILED").With("asset.dates.filing", Day("2018-03-15")), "DE-PAT-ANNUITY", "2025-10-15"), ExpectedRenewalCodes.Planned),
+            (OfDrafts(part.Recorded(9, 8), "DE-PAT-ANNUITY", "2025-10-15"), ExpectedRenewalCodes.Abandoned),
+            (OfDrafts(part.With("asset.renewalScope.code", "OFF"), "DE-PAT-ANNUITY", "2025-10-15"), ExpectedRenewalCodes.ScopeOff),
+            (OfDrafts(part.With("asset.dates.grant", FactValue.Null), "DE-PAT-ANNUITY", "2025-10-15"), ExpectedRenewalCodes.MissingFact),
+        })
+        {
+            Assert.Equal((code, null), (result.Code, result.SeriesFrom));
+            Assert.Empty(result.Series);
+        }
+
+        Assert.NotEmpty(Of(reinstated, PatentSlot).PassedOver); // passed over, and still no series
+    }
+
     // ── no period, always with a reason ─────────────────────────────────────────────────────────────────────────────
 
     public static TheoryData<string, string> NothingDue() => new()
@@ -354,6 +463,54 @@ public sealed class ExpectedRenewalTests
         var result = Assert.Single(ExpectedRenewal.For(Right(Patent("2023-08-15").With("asset.office.st3Code", office).With("asset.ipType", ipType))));
         Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.NoRule, result);
         Assert.Null(result.Slot);
+    }
+
+    // ── no renewal rule applies (task 405am) ────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "405am: no renewal rule applies to a right no rule covers, or whose country has rules and none matches it")]
+    [InlineData("IT", "XX-PAT-VAL", "no_rule")]
+    [InlineData("CN", "XX-PAT-APP", "no_rule")]
+    [InlineData("DE", "XX-PAT-DIV", "rule_not_matched")]
+    [InlineData("US", "US-PAT-PLANT", "rule_not_matched")]
+    public void NoRuleApplies_WhenEverySlotSaysSo(string office, string filingType, string code)
+    {
+        var results = ExpectedRenewal.For(Right(Annuity(office, filingType, "GRANTED", "IN_FORCE").With("asset.dates.filing", Day("2020-03-15")).With("asset.dates.grant", Day("2023-08-15")), [.. Drafts.Value, .. RenewalRules()]));
+
+        Assert.All(results, result => Reason(ExpectedRenewalStatus.NothingDue, code, result));
+        Assert.True(ExpectedRenewal.NoRuleApplies(results));
+    }
+
+    [Fact(DisplayName = "405am: a rule applies as soon as one slot gives anything else: a period, a decided reason, or a missing fact beside slots whose rules do not match")]
+    public void NoRuleApplies_IsFalseForAMix()
+    {
+        void Mix(string code, Dictionary<string, FactValue> facts)
+        {
+            var results = ExpectedRenewal.For(Right(facts));
+            Assert.Contains(results, result => result.Code == ExpectedRenewalCodes.RuleNotMatched);
+            Assert.Contains(results, result => result.Code == code);
+            Assert.False(ExpectedRenewal.NoRuleApplies(results), code);
+        }
+
+        Mix(ExpectedRenewalCodes.Planned, Patent("2023-08-15"));
+        Mix(ExpectedRenewalCodes.Abandoned, Patent("2020-02-18").Recorded(2, 1));
+        Mix(ExpectedRenewalCodes.SeriesComplete, Patent("2010-02-16").Recorded(3, 3));
+        Mix(ExpectedRenewalCodes.NotStarted, Patent(null).With("asset.status.lifecycle", "PENDING").With("asset.status.stageCode", "FILED"));
+        Mix(ExpectedRenewalCodes.MissingFact, Patent("2023-08-15").Without("asset.renewal.lastPaidPeriod"));
+    }
+
+    [Fact(DisplayName = "405am: the filing types that owe no renewal fee are these three, each a patent type of the reference data, with a reason and a source")]
+    public void FilingTypesWithoutRenewalFee_AreAClosedList()
+    {
+        Assert.Equal(["US-PAT-PLANT", "US-PAT-PROV", "WO-PAT-PCT"], ExpectedRenewal.FilingTypesWithoutRenewalFee.Keys);
+
+        const int Patents = 659490000;
+        var types = JsonNode.Parse(File.ReadAllText(RepoPath("scripts", "seed-data", "reference", "sprk_ipfilingtype_ref.json")))!["rows"]!.AsArray()
+            .ToDictionary(row => row!["sprk_code"]!.GetValue<string>(), row => row!["sprk_iptype"]!.GetValue<int>(), StringComparer.Ordinal);
+        Assert.All(ExpectedRenewal.FilingTypesWithoutRenewalFee, entry =>
+        {
+            Assert.Equal(Patents, types[entry.Key]);
+            Assert.Matches("U\\.S\\.C\\.|Rule 96", entry.Value);
+        });
     }
 
     [Theory(DisplayName = "Could not plan: a missing fact is named, and is never 'nothing due'")]

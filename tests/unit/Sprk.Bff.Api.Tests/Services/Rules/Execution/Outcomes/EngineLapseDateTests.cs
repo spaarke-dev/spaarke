@@ -41,6 +41,8 @@ public sealed class EngineLapseDateTests
     private const string RecordedFact = "asset.renewal.lastRecordedPeriod";
     private const string PaidFact = "asset.renewal.lastPaidPeriod";
     private const string OpenFact = "asset.renewal.openPeriodNumber";
+    private const string FilingFact = "asset.dates.filing";
+    private const string FilingTypeFact = "asset.filingType.code";
     private const string LimitFact = "asset.renewal.reinstatement.skippedThroughPeriod";
 
     private static readonly Guid RightId = RenewalWorld.RightId;
@@ -210,6 +212,23 @@ public sealed class EngineLapseDateTests
         Known(await rig.AskAsync(period)).Date.Should().Be(DateOnly.Parse(last, System.Globalization.CultureInfo.InvariantCulture));
     }
 
+    [Fact(DisplayName = "405am: a row of the last of the fees paid together after the grant, beside a recorded row of the first one, gets their final date")]
+    public async Task ARowOfTheRest_GivesTheFinalDateOfThePayment()
+    {
+        var rig = await Rig.WithAsync(FeeRuleWith(cycle =>
+        {
+            cycle["base"]!["fact"] = "asset.dates.filing";
+            cycle["accumulatedAtGrant"] = new JsonObject { ["mode"] = "toGrantDate", ["dueOffset"] = "P2M" };
+        }));
+        rig.Facts = Patent("2026-10-01");
+        rig.Facts["asset.dates.filing"] = Day("2017-09-02");
+        rig.Row(1, IpFactCodes.OutcomePaid);
+        rig.Row(2);
+        rig.States(recorded: 1, paid: 1, open: 2);
+
+        Known(await rig.AskAsync(2)).Date.Should().Be(new DateOnly(2027, 6, 1));
+    }
+
     [Theory(DisplayName = "405ah: a rule whose last step names a calendar states what a closed day does to the date, in either direction")]
     [InlineData("forward", "2027-08-16")]
     [InlineData("backward", "2027-08-13")]
@@ -320,6 +339,9 @@ public sealed class EngineLapseDateTests
         }
     }
 
+    /// <summary>The renewal rules of the drafts, in force.</summary>
+    private static readonly Lazy<(byte[] Bundle, byte[] Manifest)> Drafts = new(() => RulesReleaseFiles.Of(FilesOf("drafts")));
+
     private static readonly Lazy<IReadOnlyDictionary<string, Case>> Cases = new(() => new Dictionary<string, Case>(StringComparer.Ordinal)
     {
         ["no release in force"] = new(NotKnown.NoRelease, _ => Task.CompletedTask, Imported: false),
@@ -338,6 +360,8 @@ public sealed class EngineLapseDateTests
         ["a missing stage"] = new(NotKnown.FactsIncomplete, rig => rig.Facts.Remove("asset.status.stageCode")),
         ["no grant date for a right in force"] = new(NotKnown.FactsIncomplete, rig => rig.Facts["asset.dates.grant"] = FactValue.Null),
         ["a scope that is not known"] = new(NotKnown.FactsIncomplete, rig => rig.Facts["asset.renewalScope.code"] = FactValue.OfText("ANOTHER")),
+        ["a European divisional that states no filing date"] = new(NotKnown.FactsIncomplete, rig => Divisional(rig, 5).Facts.Remove(FilingFact), Drafts.Value, period: 5),
+        ["a European divisional whose filing date is empty"] = new(NotKnown.FactsIncomplete, rig => Divisional(rig, 5).Facts[FilingFact] = FactValue.Null, Drafts.Value, period: 5),
         ["a history that cannot be used"] = new(NotKnown.FactsIncomplete, rig => rig.Facts["asset.unavailableFacts"] = FactValue.OfCodes(["renewal"])),
         ["a reinstatement that is not trusted"] = new(NotKnown.FactsIncomplete, rig => rig.Facts["asset.unavailableFacts"] = FactValue.OfCodes(["renewal.reinstatement"])),
         ["no last recorded period stated"] = new(NotKnown.FactsIncomplete, rig => rig.Facts.Remove(RecordedFact)),
@@ -369,6 +393,8 @@ public sealed class EngineLapseDateTests
         }),
         ["a rule for another range of dates"] = new(NotKnown.PeriodNotPlanned, _ => { }, FeeRuleWith(cycle => cycle["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2020-01-01" })),
 
+        ["a period a European divisional can pay later than its series says"] = new(NotKnown.PeriodPayableLater, rig => Divisional(rig, 4), Drafts.Value, period: 4),
+
         ["no row"] = new(NotKnown.RowNotUsable, rig => rig.World.Renewals.Clear()),
         ["the row of another period"] = new(NotKnown.RowNotUsable, rig => rig.Row(2), renewal: IdOf(2)),
         ["a period that is not the row's"] = new(NotKnown.RowNotUsable, _ => { }, period: 2, renewal: IdOf(1)),
@@ -399,17 +425,130 @@ public sealed class EngineLapseDateTests
         }
     }
 
-    [Fact(DisplayName = "405ah: every code has a case, the codes are the seven of the contract, and no other value can be made")]
+    [Fact(DisplayName = "405ah: every code has a case, the codes are the eight of the closed list, and no other value can be made")]
     public void EachCode_HasACase()
     {
         Cases.Value.Values.Select(c => c.Code.Code).Distinct().Should().BeEquivalentTo(NotKnown.All.Select(c => c.Code));
         NotKnown.All.Select(c => c.Code).Should().Equal(
             "rules.lapse_date.no_release", "rules.lapse_date.no_rule", "rules.lapse_date.more_than_one_rule", "rules.lapse_date.outside_calendar",
-            "rules.lapse_date.facts_incomplete", "rules.lapse_date.period_not_planned", "rules.lapse_date.row_not_usable");
+            "rules.lapse_date.facts_incomplete", "rules.lapse_date.period_not_planned", "rules.lapse_date.period_payable_later",
+            "rules.lapse_date.row_not_usable");
 
         const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
         typeof(NotKnown).GetConstructors(Any).Should().ContainSingle().Which.IsPrivate.Should().BeTrue();
         typeof(EngineLapseDateAnswer).GetConstructors(Any).Should().ContainSingle().Which.IsPrivate.Should().BeTrue();
+    }
+
+    // ── The fees already due when a European divisional is filed (task 405am, slice S5b) ──
+
+    /// <summary>The right becomes a pending European divisional, with <paramref name="period"/> as its one row.</summary>
+    private static Rig Divisional(Rig rig, int period, string first = "2018-09-20", string filed = "2022-03-10")
+    {
+        rig.World.Renewals.Clear();
+        rig.Row(period);
+        rig.States(null, null, period);
+        rig.Facts["asset.office.st3Code"] = FactValue.OfText("EP");
+        rig.Facts[FilingTypeFact] = FactValue.OfText("EP-PAT-DIV");
+        rig.Facts["asset.status.lifecycle"] = FactValue.OfText("PENDING");
+        rig.Facts["asset.status.stageCode"] = FactValue.OfText("EXAMINATION");
+        rig.Facts["asset.dates.grant"] = FactValue.Null;
+        rig.Facts["asset.parentChain.firstApplication.filingTypeCode"] = FactValue.OfText("WO-PAT-PCT");
+        rig.Facts["asset.parentChain.firstApplication.filingDate"] = Day(first);
+        rig.Facts[FilingFact] = Day(filed);
+        return rig;
+    }
+
+    private static string DayOrCode(EngineLapseDateAnswer answer) => answer is EngineLapseDateAnswer.Known { Date: var day }
+        ? day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+        : Text(answer);
+
+    [Theory(DisplayName = "405am S5b-1: a period of a European divisional whose last day is before its own filing date plus six months has no last day and a code of its own; on that day or later it keeps its day")]
+    [InlineData(4, "2018-09-20", "2022-03-10", "rules.lapse_date.period_payable_later")] // last day of the series 2022-03-31; payable until 2022-09-10
+    [InlineData(5, "2018-09-20", "2022-03-10", "2023-03-31")]
+    [InlineData(4, "2018-08-20", "2021-08-31", "2022-02-28")] // six months after 31 August is 28 February: the same day
+    [InlineData(4, "2018-08-20", "2021-09-01", "rules.lapse_date.period_payable_later")] // one day later
+    [InlineData(3, "2019-01-15", "2021-01-31", "2021-07-31")] // both are Saturday 2021-07-31
+    [InlineData(3, "2019-01-15", "2021-02-01", "rules.lapse_date.period_payable_later")] // Saturday 2021-07-31 and Sunday 2021-08-01: closed days move neither
+    public async Task AFeeAlreadyDueAtADivisionalsFiling_HasNoLastDay(int period, string first, string filed, string expected)
+    {
+        var rig = Divisional(await Rig.WithAsync(Drafts.Value), period, first, filed);
+
+        DayOrCode(await rig.AskAsync(period)).Should().Be(expected);
+        rig.Asked.Should().ContainSingle("the filing date is of the read the period is planned from");
+    }
+
+    [Fact(DisplayName = "405am S5b-1 must-not-fire: the same facts under another filing type keep the day of the series")]
+    public async Task AnotherFilingType_KeepsItsDay()
+    {
+        var rig = Divisional(await Rig.WithAsync(DivisionalSeriesForBoth()), 4);
+        DayOrCode(await rig.AskAsync(4)).Should().Be(NotKnown.PeriodPayableLater.Code, "the test's premise");
+
+        rig.Facts[FilingTypeFact] = FactValue.OfText("EP-PAT-APP");
+        DayOrCode(await rig.AskAsync(4)).Should().Be("2022-03-31");
+
+        // The rule of a direct application counts from its own filing date.
+        var direct = Divisional(await Rig.WithAsync(Drafts.Value), 4);
+        direct.Facts[FilingTypeFact] = FactValue.OfText("EP-PAT-APP");
+        DayOrCode(await direct.AskAsync(4)).Should().Be("2025-09-30");
+    }
+
+    [Theory(DisplayName = "405am S5b-1: a European divisional with no filing date to read has no last day, also where its series starts from another date; another filing type keeps its day")]
+    [InlineData("EP-PAT-DIV", false, "rules.lapse_date.facts_incomplete")]
+    [InlineData("EP-PAT-DIV", true, "rules.lapse_date.facts_incomplete")]
+    [InlineData("EP-PAT-APP", false, "2022-03-31")]
+    [InlineData("EP-PAT-APP", true, "2022-03-31")]
+    public async Task WithoutAFilingDate_ADivisionalHasNoLastDay(string filingType, bool stated, string expected)
+    {
+        var rig = Divisional(await Rig.WithAsync(DivisionalSeriesForBoth(startedBy: "ASSET.GRANT.RECORDED")), 4);
+        rig.Facts["asset.dates.grant"] = Day("2024-05-02");
+        rig.Facts[FilingTypeFact] = FactValue.OfText(filingType);
+        rig.Facts.Remove(FilingFact);
+        if (stated)
+            rig.Facts[FilingFact] = FactValue.Null;
+
+        DayOrCode(await rig.AskAsync(4)).Should().Be(expected);
+    }
+
+    /// <summary>The series of a European divisional alone, made to cover a direct application too, so that nothing but the filing type differs between the two.</summary>
+    private static (byte[] Bundle, byte[] Manifest) DivisionalSeriesForBoth(string startedBy = "ASSET.FILING.RECORDED") => RulesReleaseFiles.Of(
+        FilesOf("drafts").Where(f => f.Kind != "rule" || f.Json.Contains("\"EP-PAT-ANNUITY-PENDING-DIV", StringComparison.Ordinal))
+            .Select(f => f.Kind != "rule" ? f : f with
+            {
+                Json = f.Json.Replace("[\"EP-PAT-DIV\"]", "[\"EP-PAT-DIV\", \"EP-PAT-APP\"]", StringComparison.Ordinal)
+                    .Replace("\"ASSET.FILING.RECORDED\"", $"\"{startedBy}\"", StringComparison.Ordinal),
+            }));
+
+    [Theory(DisplayName = "405am S5b: the day the periods are compared with is the day of the last Task of the rule for the fees already due")]
+    [InlineData("2022-03-10", "2022-09-10")] // a Saturday
+    [InlineData("2021-08-31", "2022-02-28")]
+    [InlineData("2023-08-31", "2024-02-29")]
+    [InlineData("2022-02-28", "2022-08-28")] // a Sunday
+    public async Task TheComparedDay_IsTheOneOfTheRulesTask(string filed, string expected)
+    {
+        const string Rule = "EP-PAT-ANNUITY-DIV-PASSED";
+        var folder = Path.Combine(Path.GetDirectoryName(RulesReleaseFiles.ReleasesFolder)!, "drafts", "authored", "rules", "EP", "PAT-ANNUITY");
+        var files = FilesOf("drafts").Where(f => f.Kind != "rule").Append(new ReleaseFile("rule", File.ReadAllText(Path.Combine(folder, Rule + ".json"))));
+        var rig = Divisional(await Rig.WithAsync(RulesReleaseFiles.Of(files)), 4, filed: filed);
+        var load = await rig.Store.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None);
+        var content = load.Index!.Content;
+        var day = LocalDatePattern.Iso.Parse(filed).Value;
+
+        var tasks = Evaluator.Evaluate(new EvaluationContext
+        {
+            Action = new EvaluationAction { ActionId = "test", TypeCode = "ASSET.FILING.RECORDED", BaseDate = day },
+            Facts = EngineFacts.Create(rig.Facts),
+            Rules = content.Rules,
+            Calendars = content.Calendars,
+            Parameters = content.Parameters,
+            Catalog = content.Catalog,
+            Settings = new EvaluationSettings { EngineVersion = "test", Release = content.ReleaseId },
+            AsOf = day,
+            CalendarKnownAt = Instant.FromDateTimeOffset(rig.Store.Time.GetUtcNow()),
+        }).Intents.OfType<CreateTaskIntent>().ToList();
+
+        var last = tasks.Single(t => t.MemberKey == "late").DueDate;
+        last.Should().Be(LocalDatePattern.Iso.Parse(expected).Value);
+        RenewalInputsReader.PassedFeesEnd(day).Should().Be(last!.Value);
     }
 
     // ── Faults (T7), writes (T8), the switch ──

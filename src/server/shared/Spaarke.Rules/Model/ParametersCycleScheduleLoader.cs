@@ -314,7 +314,7 @@ public static class ParametersCycleScheduleLoader
             return null;
         }
 
-        reader.Closed(element, path, "mode", "dueOffset", "termCount");
+        reader.Closed(element, path, "mode", "dueOffset", "termCount", "through", "endOfMonth");
         var mode = reader.Enum<ParametersCycleAccumulatedMode>(element, path, "mode");
         var dueOffset = Period(reader, element, path, "dueOffset", required: true) ?? default;
         var termCount = reader.OptionalInteger(element, path, "termCount", 1, 50);
@@ -328,7 +328,11 @@ public static class ParametersCycleScheduleLoader
             reader.Error("CYCLE-ACCUMULATED-TERMCOUNT", ContentReader.Child(path, "termCount"), "'termCount' is only allowed with mode byTerms");
         }
 
-        return new ParametersCycleAccumulatedAtGrant(mode, dueOffset, termCount is { } n ? (int)n : null);
+        return new ParametersCycleAccumulatedAtGrant(mode, dueOffset, termCount is { } n ? (int)n : null)
+        {
+            Through = reader.OptionalEnum<ParametersCycleAccumulatedThrough>(element, path, "through"),
+            EndOfMonth = reader.ConstTrueFlag(element, path, "endOfMonth"),
+        };
     }
 
     private static ParametersCycleDateRange? ReadDateRange(ContentReader reader, JsonElement cycle, string pointer)

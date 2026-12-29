@@ -331,6 +331,14 @@ internal static class DeepCases
         Fire(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows but a different base date", InCycleVersion2("/cycle/base"), "1", Many(
             Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
             CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/base", """{ "kind": "assetDate", "fact": "asset.dates.filing" }""")))),
+        Fire(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows but other terms in the payment after the grant", InCycleVersion2("/cycle/accumulatedAtGrant"), "1", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            Set(Cy, "/cycle/accumulatedAtGrant", """{ "mode": "toGrantDate", "dueOffset": "P3M" }"""),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/accumulatedAtGrant", """{ "mode": "toGrantDate", "dueOffset": "P3M", "through": "dueDay" }""")))),
+        Fire(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows but a payment after the grant that ends with the month in one", InCycleVersion2("/cycle/accumulatedAtGrant"), "1", Many(
+            Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
+            Set(Cy, "/cycle/accumulatedAtGrant", """{ "mode": "toGrantDate", "dueOffset": "P3M" }"""),
+            CycleVersion2(("/effective", """{ "from": "2026-01-01" }"""), ("/cycle/accumulatedAtGrant", """{ "mode": "toGrantDate", "dueOffset": "P3M", "endOfMonth": true }""")))),
         Quiet(DeepChecks.VersionWindowsOverlap, "cycle versions with contiguous windows and the same cycle-date parameters", Many(
             Set(Cy, "/effective", """{ "from": "2013-03-19", "to": "2025-12-31" }"""),
             CycleVersion2(("/effective", """{ "from": "2026-01-01" }""")))),

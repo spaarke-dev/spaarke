@@ -362,6 +362,14 @@ internal static class ValidatorCases
         cases.Add(Quiet(DiagnosticCodes.CycleFirstTermWithParentPaid, "a block of the terms before the grant alone", Cycle, atGrant));
         cases.Add(Quiet(DiagnosticCodes.CycleFirstTermWithParentPaid, "a first term by the grant date alone", Cycle, Set("/cycle/firstTermOnOrAfter", "asset.dates.grant"), CaseRefs.Publish));
         cases.Add(Quiet(DiagnosticCodes.CycleFirstTermWithParentPaid, "the parent's paid terms alone (the Helios example)", HeliosCycle));
+        foreach (var other in new[] { """ "mode": "grantDateOnly" """, """ "mode": "byTerms", "termCount": 2 """, """ "mode": "yearBeforeGrant" """ })
+        {
+            cases.Add(Fire(DiagnosticCodes.CycleAccumulatedMemberWithoutGrantDate, "through beside" + other, Cycle, Set("/cycle/accumulatedAtGrant", Step("{ \"dueOffset\": \"P3M\", \"through\": \"dueDay\"," + other + "}")), "/cycle/accumulatedAtGrant/through"));
+            cases.Add(Fire(DiagnosticCodes.CycleAccumulatedMemberWithoutGrantDate, "endOfMonth beside" + other, Cycle, Set("/cycle/accumulatedAtGrant", Step("{ \"dueOffset\": \"P3M\", \"endOfMonth\": true," + other + "}")), "/cycle/accumulatedAtGrant/endOfMonth"));
+            cases.Add(Quiet(DiagnosticCodes.CycleAccumulatedMemberWithoutGrantDate, "neither member beside" + other, Cycle, Set("/cycle/accumulatedAtGrant", Step("{ \"dueOffset\": \"P3M\"," + other + "}"))));
+        }
+
+        cases.Add(Quiet(DiagnosticCodes.CycleAccumulatedMemberWithoutGrantDate, "both members with toGrantDate", Cycle, Set("/cycle/accumulatedAtGrant", Step("""{ "mode": "toGrantDate", "dueOffset": "P3M", "through": "dueDay", "endOfMonth": true }"""))));
         cases.Add(Fire(DiagnosticCodes.CycleBoundIsDerived, "a stop at the expiry date, no reference data", Cycle, Set("/cycle/until", Step("""{ "kind": "assetDate", "fact": "asset.dates.expiry" }""")), "/cycle/until/fact"));
         cases.Add(Fire(DiagnosticCodes.CycleBoundIsDerived, "a stop a period after the expiry date, publish stage", Cycle, Set("/cycle/until", Step("""{ "kind": "assetDate", "fact": "asset.dates.expiry", "period": "P1Y" }""")), "/cycle/until/fact", CaseRefs.Publish));
         cases.Add(Fire(DiagnosticCodes.CycleBoundIsDerived, "a stop at the next renewal date", Cycle, Set("/cycle/until", Step("""{ "kind": "assetDate", "fact": "asset.dates.nextRenewal" }""")), "/cycle/until/fact"));

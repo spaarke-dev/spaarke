@@ -16,8 +16,9 @@ IP asks for this day when a period is about to lapse, and compares it with the e
 | `no_rule` | no rule covers the right, or none matches it |
 | `more_than_one_rule` | two rules match, in one renewal slot or in two |
 | `outside_calendar` | the rule's calendar does not cover a date of the period |
-| `facts_incomplete` | a fact is missing or not trusted; the facts are not the IP module's; the right is not found; the facts and the right's rows state different histories; another row has an outcome this build does not know |
+| `facts_incomplete` | a fact is missing or not trusted; the facts are not the IP module's; the right is not found; the facts and the right's rows state different histories; another row has an outcome this build does not know; a European divisional has no filing date to read |
 | `period_not_planned` | the rules plan no such period for the right (scope off, stage, end of the series, an earlier period open or abandoned, a period a reinstatement leaves behind), or one that ends at another period than the row does; also content that cannot be evaluated |
+| `period_payable_later` | a European divisional (`EP-PAT-DIV`) whose period has a last day before its own filing date plus six months: the fee may still be payable later than the yearly series says, so a person decides (task 405am, slice S5b) |
 | `row_not_usable` | no row of the application's own at that id, right and period, or its outcome is one this build does not know |
 
 ## How the day is worked out
@@ -26,6 +27,7 @@ IP asks for this day when a period is about to lapse, and compares it with the e
 - The row says which period it is and how far it goes. Its outcome is left out of the history, and no date is read from it or from a Task.
 - The history of the other rows is counted by IP's own judge, as the comparison of a plan's inputs counts it.
 - With grace the day is the last day of grace, else the due date, both as the rule rolls them. "Stated" is true only when the rule's roll names a calendar.
+- For a European divisional the day is compared with its own filing date plus six months (Rule 51(3) EPC), the day of the last Task of `EP-PAT-ANNUITY-DIV-PASSED`. The filing date is of the read the period is planned from. The day of the series is taken as its rule gives it, the other one with no move for a closed day, as in that rule. A day before it is `period_payable_later`; on it or later the day is given as for every other right.
 - The renewal switch is not asked. Nothing is written. The log holds the right's id, the renewal's id and the code.
 
 ## Decisions
@@ -87,6 +89,7 @@ In `EngineLapseDateTests`, unless another class is named. They use the real read
 | T-2 | `EachCode_HasACase` |
 | T-3 | `WithGrace_GivesTheLastDayOfGrace`, `AReleaseChangedSincePlanning_GivesTheNewDate`, T-1 |
 | T-4 | `AFault_Throws` |
+| S5b-1 (405am) | `AFeeAlreadyDueAtADivisionalsFiling_HasNoLastDay`, `AnotherFilingType_KeepsItsDay`, `WithoutAFilingDate_ADivisionalHasNoLastDay`, `TheComparedDay_IsTheOneOfTheRulesTask` |
 | T-5 the switch | `ADoubt_GivesItsCode`, `ItWritesNothing` |
 | Callers | `IpLapseDateGuardTests`, `OnlyABackgroundRun_IsAnswered` |
 | The planner's additions | `ExpectedRenewalTests.AnyStart_PlansEverySeries`, `PlannedPeriod_NamesItsRuleVersion` |
