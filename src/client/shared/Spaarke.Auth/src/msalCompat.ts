@@ -75,11 +75,16 @@ const INTERACTION_LOCK_KEY = 'msal.interaction.status';
  *
  * The popup does not need the lock: MSAL 5 listens for it on a channel of its own, so a slow sign-in still completes. This
  * page opens no second popup by itself meanwhile (`BrowserMsalStrategy._openPopups`).
+ *
+ * `takesOver`: this popup replaces an earlier one's lock (`overrideInteractionInProgress`), which ends the earlier limits.
+ * MSAL can leave a replaced popup pending; its limit would later drop a lock that by then belongs to another page.
  */
-export function limitMsal5PopupLock(): () => void {
+export function limitMsal5PopupLock(takesOver: boolean): () => void {
+  if (takesOver) lockLimits.forEach(stopOlder => stopOlder());
   const stop = (): void => {
     clearTimeout(timer);
     window.removeEventListener('pagehide', release);
+    lockLimits.delete(stop);
   };
   const release = (): void => {
     stop();
@@ -91,5 +96,9 @@ export function limitMsal5PopupLock(): () => void {
   };
   const timer = setTimeout(release, POPUP_CALLER_WAIT_MS);
   window.addEventListener('pagehide', release);
+  lockLimits.add(stop);
   return stop;
 }
+
+/** The limits still running on this page. */
+const lockLimits = new Set<() => void>();

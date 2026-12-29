@@ -644,7 +644,7 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
         expect([first(), joined()]).toEqual([true, true]);
         expect(await pending).toBe('');
 
-        // MSAL still holds its lock for this popup: no second window, and no waiting either.
+        // The popup may still be in use, although MSAL's lock is gone: no second window, and no waiting either.
         expect(bridgeOf(popups[0])).toBeDefined();
         const started = Date.now();
         expect(await provider.getAccessToken()).toBe('');
@@ -728,6 +728,24 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
         expect(sessionStorage.getItem(LOCK)).toBe(OTHER_PAGE);
       });
 
+      onV5("a replaced popup that never ends drops no other page's lock", async () => {
+        const { provider } = await signedOutProvider();
+        for (let i = 0; i < 3; i++) {
+          void provider.signInInteractive();
+          // eslint-disable-next-line no-await-in-loop
+          await until(() => !!bridgeOf(popups[i]), `popup ${i + 1}`);
+        }
+        const last = provider.getAccessToken();
+        completeSignIn(popups[2], USER);
+        expect(await last).toBe(accessTokenFor(USER));
+
+        sessionStorage.setItem(LOCK, OTHER_PAGE);
+        await jest.advanceTimersByTimeAsync(POPUP_CALLER_WAIT_MS + 1000);
+        window.dispatchEvent(new Event('pagehide'));
+
+        expect(sessionStorage.getItem(LOCK)).toBe(OTHER_PAGE);
+      });
+
       onV3V4('stays while a popup on 3/4 is in use, however long', async () => {
         const { provider } = await signedOutProvider();
         const pending = provider.getAccessToken();
@@ -799,6 +817,8 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
 
       expect(popups[1].closed).toBe(false);
       expect(bridgeOf(popups[1])).toBeDefined();
+      // Other pages in the tab may open a popup again (`limitMsal5PopupLock`).
+      expect(sessionStorage.getItem('msal.interaction.status')).toBeNull();
     });
 
     onLatestV5('a sign-out the user completes ends logout() at once', async () => {
