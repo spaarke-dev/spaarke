@@ -22,6 +22,8 @@
   `notification-playbook-scheduler` 9 of 9. `todo-assignee-owner-reconciliation` (ours, every 5 minutes) 115 of 115.
 - **Job run history is in memory only** (`SchedulingModule`, checked in code): `sprk_backgroundjobrun` is empty by design and history is
   lost on restart. Check job runs in telemetry, not in that table.
+- **For the next build check:** master `2a0efe2a6b` has IP changes to `DecisionRecordWriter.cs` and `DecisionActionCatalog.cs` (withdrawal of a
+  standing renewal decision; a taken record id that cannot be read now answers `CreateFailed`). Diff read once, no problem seen.
 - Builds 101 to 107: the smaller ontology changes were read, no problem found. The large IP and onboarding additions to
   `DecisionRecordWriter.cs` were not reviewed in full at the build check.
 - #4566 needs the BFF **before** the Console and the rebuilt Create Matter / Create Project wizards. A BFF rollback to 99 or older must take
@@ -36,7 +38,8 @@
 - **ebilling #4470**: the Billing Administrator role step is in uac-r2's session, on the owner's go.
 - **IP module writer profile (#4551)**: done in source. SpaarkeMaster 1.5.0.0 ships it and #4559 (H7b procedure version 19) merged
   2026-12-25. Securing the IP columns in the source is #4554, still open, not ours.
-- **ebilling #4841** (#4482, who published or retired): AGREE sent at `a011fcf2d1`, 2026-12-28; a new head needs a new look. After the merge
+- **ebilling #4841** (#4482, who published or retired): AGREE sent at `1dc539da5a` (master merged in), 2026-12-29; a new head needs a new look.
+  ebilling merges only after its publish test on dev passes. After the merge
   a small follow-up PR comes to us: a release note line on deploy order (BFF first where D-185 applies) and a comment in
   `ProcedureResolver.ReadVersionsAsync` (a secured column the reader may not see comes back empty).
 - **ACME update**: answered provisioning-r1 on 2026-12-27 (nothing of ours to wait for; do not run `Deploy-NotificationPlaybooks.ps1`).
