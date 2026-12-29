@@ -482,6 +482,64 @@ describe('IpRightActionsDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  // The two answers of the key-fields route for an owner that was not settled: after a parent change, and after a move to another family
+  // (the dialog sends no family itself; the answer is the route's).
+  test.each<[string, string, () => unknown]>([
+    [
+      'a change of the parent',
+      'Who owns this IP right could not be settled after the change, so the change may or may not be saved. Reload the record and check it.',
+      () => choose(/^Parent/, G(30)),
+    ],
+    [
+      'a move to another family',
+      'The IP right was changed by someone else while it was being re-filed, so where it is filed and who owns it could not be settled. Reload it and try again.',
+      () =>
+        fireEvent.change(screen.getByRole('textbox', { name: 'Application number' }), { target: { value: '16/200' } }),
+    ],
+  ])(
+    'the owner was not settled after %s: the words of the server, Reload, and closing tells the launcher',
+    async (_name, detail, change) => {
+      const { bff, data, onChanged, onClose } = renderDialog({
+        patchAnswer: async () =>
+          response({ title: 'Record changed concurrently', detail, reasonCode: 'record_owner_unsettled' }, 409),
+      });
+      await ready();
+      fireEvent.click(screen.getByRole('tab', { name: 'Change key fields' }));
+      await screen.findByRole('option', { name: /P-0001/ });
+      change();
+      fireEvent.click(applyButton('Save key fields'));
+
+      const alert = await screen.findByRole('alert');
+      expect(within(alert).getByText(detail)).toBeInTheDocument();
+      expect(alert).not.toHaveTextContent(/changed since this dialog read it/);
+      expect(applyButton('Save key fields')).toBeDisabled();
+      expect(onChanged).not.toHaveBeenCalled();
+
+      fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+      await waitFor(() => expect(data.retrieveRecord).toHaveBeenCalledTimes(2));
+      await ready();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(bff.patches()).toHaveLength(1);
+    }
+  );
+
+  test('the owner was not settled: closing without Reload tells the launcher too', async () => {
+    const { onChanged, onClose } = renderDialog({
+      patchAnswer: async () =>
+        response({ title: 'Record changed concurrently', reasonCode: 'record_owner_unsettled' }, 409),
+    });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   test('a change that certainly was not sent says so, without Reload, and closing tells nothing', async () => {
     const { onChanged, onClose } = renderDialog({
       patchAnswer: async () => {
