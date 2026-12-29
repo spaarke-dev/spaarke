@@ -79,6 +79,9 @@ import { analysisHubRegistration } from "./sections/analysisHub.registration";
 // spaarke-ip-module-r1 task 041 (FR-25, 2026-12-10): IP section — one grid of sprk_ipright filterable by IP type,
 // the shared DataverseEntityViewWidget (Pattern D, as matters). New opens the IP create wizard code page.
 import { ipRegistration } from "./sections/ip.registration";
+// spaarke-rules-engine-r1 task 609: Docketing section - the person's rules notices and the suggested Actions, surfaced via the
+// "Docketing" row of scripts/system-layouts.json.
+import { docketingRegistration } from "./sections/docketing.registration";
 
 /**
  * Per-widget customization options for the LegalWorkspace section registry.
@@ -149,6 +152,7 @@ export function createLegalWorkspaceSectionRegistry(
     decisionRecordsRegistration,
     analysisHubRegistration,
     ipRegistration,
+    docketingRegistration,
   ] as const;
 
   if (process.env.NODE_ENV !== "production") {

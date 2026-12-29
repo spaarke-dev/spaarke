@@ -59,6 +59,9 @@ module.exports = {
     // ip-module task 041: the entity-view widget deep import of `ip.registration.ts` (same stand-in file).
     "^@spaarke/ai-widgets/widgets/workspace/DataverseEntityViewWidget$":
       "<rootDir>/test/__mocks__/spaarke-ai-widgets.tsx",
+    // rules-engine task 609: the same for `docketing.registration.ts`.
+    "^@spaarke/ai-widgets/widgets/workspace/DocketingWidget$":
+      "<rootDir>/test/__mocks__/spaarke-ai-widgets.tsx",
     // task 081 round 6 (R5-3): the Code Page handler under test
     // (solutions/DailyBriefing/src/browsePlaybooks.ts) imports this package by
     // name; a package-only install (CI) has no link for it. Resolve to source,

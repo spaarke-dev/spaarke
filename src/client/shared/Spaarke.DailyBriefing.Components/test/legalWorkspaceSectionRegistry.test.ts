@@ -130,6 +130,9 @@ jest.mock('../../../../solutions/LegalWorkspace/src/sections/analysisHub.registr
 jest.mock('../../../../solutions/LegalWorkspace/src/sections/ip.registration', () => ({
   ipRegistration: { id: 'ip', category: 'data', factory: () => ({ id: 'ip' }) },
 }));
+jest.mock('../../../../solutions/LegalWorkspace/src/sections/docketing.registration', () => ({
+  docketingRegistration: { id: 'docketing', category: 'data', factory: () => ({ id: 'docketing' }) },
+}));
 
 // Mock the dailyBriefing registration. `createLegalWorkspaceDailyBriefingRegistration`
 // is the seam under test (test 2 asserts the loader is threaded through). We
@@ -222,6 +225,12 @@ describe('createLegalWorkspaceSectionRegistry (R2 Option D)', () => {
     const ids = createLegalWorkspaceSectionRegistry().map(r => r.id);
     expect(ids.filter(id => id === 'ip')).toHaveLength(1);
     expect(SECTION_REGISTRY.map(r => r.id)).toContain('ip');
+  });
+
+  test('registry includes the `docketing` section (rules-engine task 609), once', () => {
+    const ids = createLegalWorkspaceSectionRegistry().map(r => r.id);
+    expect(ids.filter(id => id === 'docketing')).toHaveLength(1);
+    expect(SECTION_REGISTRY.map(r => r.id)).toContain('docketing');
   });
 
   test('legacy setLegalWorkspaceDailyBriefingNotificationLoader API is removed', () => {
