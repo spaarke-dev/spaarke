@@ -1,10 +1,14 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-14 (session restarted 2026-12-12 under the owner's new account; checkpoint at 85% context)
-> **Phase**: Build phases 0–3 are merged and live on dev; 34 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 090 (wrap-up).
+> **Last Updated**: 2026-12-29 (browser checks on dev build 110)
+> **Phase**: Build phases 0–3 are merged and live on dev; 37 of 38 tasks are done. Open: 090 (wrap-up, needs the owner's go).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
-## Now (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
+## Now (2026-12-29): browser checks done
+- 019, 029, 039 complete on build 110; record in `notes/deploy-dev-049.md`.
+- **Next action (owner's choice):** fix #4894 (Copilot says a run's results are missing while the card shows them); then 090 wrap-up.
+
+## Earlier (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
 - **Dev:** BFF build 89 (884d3aa147) live since 2026-12-15 16:51:09Z, GATE PASS; rollback 88 (7ec14b022b). Builds 86–89 changed nothing in Api/Mcp.
 - **1.3.0 landed:** first upload (~03:45Z) didn't land; second did, Registry 1.3 by ~20:40Z (owner), Plugins page shows the 1.3.0 description. consolidation-r1 told for C3.
 - **#4238 re-test FAILED (20:41Z):** "search Spaarke for documents related to Monte Rosa" → spaarke_search_documents ok 46 rows, widget shown (resources/read), but the model still wrote grouped sections and tables below it. "find the NDA documents for Brightwater" → SharePoint/OneDrive, no Spaarke call. Skill not applied.
@@ -23,7 +27,7 @@
 - **mcp-r3 PR #4566 review (2026-12-23, requested by mcp-r3):** verdict AGREE for 2ae95ce0c3 (c4f21ed40c adds docs only). Read: the MCP adapters, McpEndpoints, McpToolAuthorization, McpModule, ledger, workflows, draft store. Not read: RecordUpdateService, StagedDocumentPersistService, the pre-fill job, widget client code, the ends of Save/UpdateRecordTool; no tests run. Points sent: #4242 memory (48 MiB body, no concurrency cap, one P1v3 instance) must be settled before any environment beyond dev; commit_record_create is not in AppOnlyTools (safe, startup still refuses it model-visible); two additive conflicts with contracts-r2 (McpToolAuthorization.cs, RouteAuthorizationGuardTests.Mcp.cs), keep both sides; commit/save deadline is 4 min against the 30 s rule.
 - **CLAUDE.md corrected 2026-12-24 (owner "Yes fix now"):** "Next action" (section 1) and the `/mcp/patents` line (section 4). Architecture text (PR 4560) read: fits r2; send_email exception reported to consolidation-r1.
 - **PR #4566 re-check:** AGREE extended to head 34eea58922; does not cover the access-granting change in RecordUpdateService (uac-r2 to review).
-- **PR #4793 merged 2026-12-28 (7c8fe6bcde; owner "Fix it"):** spaarke_get_playbook_run_results reads "none", not "unsaved", for a coded run whose Binding is not a WorkProduct. Prepares for consolidation-r1's chat run rows (#4635; r2 has no objection). NOT on dev yet: goes out with the release coordinator's next dev build. Retention (#3179) is more pressing with those rows.
+- **PR #4793 merged 2026-12-28 (7c8fe6bcde; owner "Fix it"):** spaarke_get_playbook_run_results reads "none", not "unsaved", for a coded run whose Binding is not a WorkProduct. Prepares for consolidation-r1's chat run rows (#4635; r2 has no objection). Live on dev since build 107 (2026-12-28), but the changed answer cannot be triggered there yet (notes/deploy-dev-049.md, build 110). Retention (#3179) is more pressing with those rows.
 - **mcp-r3 on dev (their report, 2026-12-27):** #4621 permission loop gone (one call per "Allow once"); latency under load and the 30 MB save not measured. run_playbook no longer asked permission in Chat (it did 2026-12-10); cause unknown. PR #4632 reviewed, AGREE at e8d233f26f, merged 2026-12-24.
 - **ACME (answered to provisioning-r1 2026-12-27):** no known r2 defect blocks the update while MCP stays off; #4242 memory measurement before turning MCP on.
 - **Exact next action:** none in flight; wait for the owner.

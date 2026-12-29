@@ -8,7 +8,7 @@ This project removes the legacy "Spaarke AI" declarative agent (`src/solutions/C
 
 Status: see `tasks/TASK-INDEX.md` and `current-task.md`. Spec: `spec.md`. Design: `design.md` (v0.3). Plan: `plan.md`.
 
-Tasks (2026-11-25, 35 POMLs): Phase 0 removal, prerequisites and seams 001–012 + deploy 019 · Phase 1 read tools 020–026 + deploy 029 · Phase 2 long-running, AI, widgets, task writes 030–036 + deploy 039 · Phase 3 email, eval, E2E 040–043 + deploy 049 · wrap-up 090. Phases 0–3 are merged and live on dev. Open (2026-12-24): 019, 029, 039 (browser-pane parts only) and 090. **Next action:** see `current-task.md`.
+Tasks (2026-11-25, 35 POMLs): Phase 0 removal, prerequisites and seams 001–012 + deploy 019 · Phase 1 read tools 020–026 + deploy 029 · Phase 2 long-running, AI, widgets, task writes 030–036 + deploy 039 · Phase 3 email, eval, E2E 040–043 + deploy 049 · wrap-up 090. Phases 0–3 are merged and live on dev. Open (2026-12-29): 090 only. **Next action:** see `current-task.md`.
 
 ## 2. Binding rules for this project
 

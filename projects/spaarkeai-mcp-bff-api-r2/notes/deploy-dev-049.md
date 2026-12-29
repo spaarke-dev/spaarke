@@ -277,3 +277,21 @@ Run in the browser pane on the owner's account. uac-r2 reported candidate 66 liv
 | 7 | Console | A playbook run | **Not run here.** The Console's playbook entry points (Summarize a document, Quick Start → NDA Analysis) need a file upload, which the browser pane cannot do. The wizard was cancelled before any record was created. A free-text "summarize" request in the Assistant answered from search, without starting a run. Playbook runs on this build path were proven over MCP and REST (candidate 64 checks above). |
 
 019, 029 and 039 browser-pane parts are done, apart from #7. 029's Decisions widget, and 039's briefing and search widgets, were also seen in Chat on 2026-12-03.
+
+## Browser checks on build 110, 2026-12-29 17:14–17:22Z (owner "Yes run the remaining checks and the save failed fix")
+Build: the release coordinator named 314d0cb403 for build 110, which contains #4793 (7c8fe6bcde). The app's last deployment is 2026-12-29 12:11:55Z. `/healthz` 200. The deployed SHA itself was not read from the server.
+
+| # | Surface | Check | Result |
+|---|---|---|---|
+| 7 | Console page `sprk_spaarkeai` | A playbook run (019's last open check) | **PASS.** Summarize a document with the repo's synthetic `nda-01-bluefin-harbor-mutual.docx`: TL;DR and summary shown; `POST /api/workspace/files/summarize` 200 in 6.5 s. Run on the page opened directly, because the pane's upload tool cannot reach the app's frame. Cancelled after the result; nothing saved. |
+| 4 | Console in the app | Worklist | **PASS.** 98 items: 37 to decide, 61 to do. |
+| 3 | Copilot Chat | Decisions widget | **PASS.** 37 items, the same counts as the Console. |
+| 1 | Chat | Briefing widget | **PASS.** 98 updates; tool time 10.8 s. |
+| 2 | Chat | Search widget | **PASS.** 2 Brightwater matters. |
+| 8 | Chat | Results of coded run cd39b901 (matter summary, test matter) | **PASS on the card** (TL;DR, Summary). Copilot's text says the results are missing: #4894. |
+
+**#4793 ("could not be saved" → "no results"): not exercised live.** It needs a coded run on a record whose Binding is not Work Product. Dev has 23 run rows and none is that shape. No chat capability there can make one: the only coded chat Binding is "Summarize the current matter" (Work Product); the others are the briefing's two, which are not chat capabilities. The fix rests on its regression tests, which failed before it and pass with it. Changing a shared Binding on dev to force the case was not done.
+**Chat run 72a396cc (prompted, no record):** `spaarke_get_playbook_run` answers not found. The tool covers runs started with `spaarke_run_playbook`, so this is expected.
+**#4883 (decisions shown unasked):** not seen in this session; `spaarke_show_decisions` ran once, for the prompt that asked.
+
+019, 029 and 039 are complete.

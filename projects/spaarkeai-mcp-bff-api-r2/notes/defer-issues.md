@@ -501,3 +501,8 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Known limit (not fixed):** the cold first Dataverse query after idle (4–10 s) is why first briefings take 13–17 s. Dataverse-side.
 - **Status:** filed as #4063 (https://github.com/spaarke-dev/spaarke/issues/4063). Fix PR #4070 merged 2026-12-12 (5e8b51e2ac, owner go); live on dev in candidate 81 (e919ae9070, 2026-12-13 03:31:55Z).
 - **Re-measure on candidate 81 (2026-12-13 03:52–03:55Z, owner go):** five Copilot Chat prompts, new chat each, gave 7 `spaarke_get_briefing` calls (Copilot called twice on two prompts). All `ok`, 113 rows, widget shown. Tool latency: 13.1 s for the first call after the restart (cold, as before), then 2.4–3.1 s (6 calls). TL;DR model call 0.9–1.8 s in every call; no retry, no timeout, no warning. The stall path itself did not occur live, so it stays proved by the regression test. Closed #4063.
+
+## D-039-2 — Copilot says a run's results are missing while the card shows them → #4894
+- **Found:** 2026-12-29, browser checks on dev build 110. `spaarke_get_playbook_run` tells the model only state and node counts; the results reach the card through the app-only results tool, and nothing tells the model so.
+- **Fix proposed:** one sentence in the completed status text; no result content to the model (NFR-07).
+- **Status:** filed as #4894 (https://github.com/spaarke-dev/spaarke/issues/4894); fix waits for the owner's go.
