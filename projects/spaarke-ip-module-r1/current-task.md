@@ -8,9 +8,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Lock target `IpRightTypeAndParent` |
-| **Step** | Built; server and script part are joined at 5d6486530ed98d5a557cf034edf6bbbf05641eb0 in `C:\wt\iptype` (`ip-r1/type-and-parent-lock`, LOCAL ONLY). Two Opus passes run on it (don't edit the folder meanwhile). field-mapping-r1 agreed (00ca501d5a, 2519acc2eb). uac-r2 has four questions (private note, section 11) |
-| **Next Action** | Fix the findings of both passes; merge this branch in; correct the reason text of the family look-up in `IpRenewalSettledColumnsFieldSecurityGuardTests` (private note, section 12); one complete run with size and Pester; full SHA to uac-r2; tell rules-engine-r1 before it lands. Nothing on DEV |
-| **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 12), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
+| **Step** | Built; both Opus passes on 5d6486530e are done, nothing serious. `C:\wt\iptype` (`ip-r1/type-and-parent-lock`, LOCAL ONLY). field-mapping-r1 agreed; uac-r2 answered the four questions (private note, section 13) |
+| **Next Action** | Merge this branch into `ip-r1/type-and-parent-lock`; fix list F1 to F11 (private note, section 14); re-check of the fix diff; one complete run with size, Pester and UI tests; full SHA to uac-r2; tell rules-engine-r1 before it lands. Nothing on DEV |
+| **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
 | **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,6 +19,7 @@
 ## Order of the next items
 1. The second lock target `IpRightTypeAndParent` with the rests of sections r and t (section p; settle slice 4f with data-onboarding-r1).
 1a. Right after it: `DecidedOn` on the renewal writers' standing answer, which rules-engine-r1 waits for (private note `064c4-smaller-first-version`, last section). Own branch, SHA to that session.
+1b. A right can't become its own parent, directly or in a circle: own small slice (private note, section 13), before the first IP role outside DEV.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Design to rules-engine-r1 and uac-r2 together, before uac-r2's delete route.
 4. Registration, publication and design numbers together with the grant and registration dates and the priority statement (`asset.priorityClaim.code`): `ip-registration-number-task-2026-12-28.md` (PRIVATE until rre-408b says 511 is through; then file it). Tell rre-408b and data-onboarding-r1 when it has landed.
