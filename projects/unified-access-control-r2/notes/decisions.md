@@ -3865,3 +3865,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 IP PR 4900 landed f3f7cdefc1240427d69e1bd5f80a347c6b1c3478 with 596d4b05d9; not in build 111.
 - 2026-12-29 mine: PR 4902 landed 784e87d74ea02e2041db58f110e144bdcd3a56f4 with exactly 2358c46ee8; 47 checks passed, 8 skipped, 0 failed; #4893 closed. Goes to dev with the first build after 111.
 - 2026-12-29 ebilling PR 4841: AGREE moves to 1dc539da5ac1f2c049bb48404d14dfa7db1b550c (merge of master, one script conflict, all targets kept). Merge still waits for the marked publish test as Test User 1.
+- 2026-12-29 IP: a stamp is written only on the row version it was planned from, for all stamped tables (IP builds it, two passes, full SHA); renewal rows follow their right's family, own slice after it (one pass). Conditions in N, private.
