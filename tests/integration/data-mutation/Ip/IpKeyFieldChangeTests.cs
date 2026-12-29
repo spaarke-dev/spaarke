@@ -196,9 +196,9 @@ public partial class IpKeyFieldChangeTests
         new string[][]
         {
             [.. status, .. place, .. dates], status, ["sprk_filingdate", "versionnumber"], ["sprk_nationalphaseentrydate", "versionnumber"],
-            [.. place, "sprk_filingdate", "versionnumber"], ["sprk_filingtypeid"],
+            [.. place, "sprk_filingdate", "versionnumber"], [.. place, "sprk_familyid", "sprk_filingdate", "versionnumber"], ["sprk_filingtypeid"],
         }.Any(columns.ToHashSet().SetEquals).Should().BeTrue(
-            "the comparison with the stored dates, the status after a write without an answer, the date a right holds, what a right below takes its date by, and whether a parent has a filing type: nothing else");
+            "the comparison with the stored dates, the status after a write without an answer, the date a right holds, what a right below takes its date by, a right whose owner was not settled, and whether a parent has a filing type: nothing else");
         var stored = caller.Rows[$"sprk_iprights({id:D})"];
         object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
         var row = new Entity(table, id) { ["versionnumber"] = Convert.ToInt64(stored["versionnumber"], System.Globalization.CultureInfo.InvariantCulture) };
@@ -211,6 +211,8 @@ public partial class IpKeyFieldChangeTests
             row["sprk_filingtypeid"] = new EntityReference("sprk_ipfilingtype_ref", Guid.Parse(filingType));
         if (columns.Contains("sprk_parentrightid") && Of("_sprk_parentrightid_value") is string parent)
             row["sprk_parentrightid"] = new EntityReference("sprk_ipright", Guid.Parse(parent));
+        if (columns.Contains("sprk_familyid") && Of("_sprk_familyid_value") is string heldFamily)
+            row["sprk_familyid"] = new EntityReference("sprk_ipfamily", Guid.Parse(heldFamily));
         if (Of("sprk_lifecycle") is { } lifecycle)
             row["sprk_lifecycle"] = new OptionSetValue(Convert.ToInt32(lifecycle, System.Globalization.CultureInfo.InvariantCulture));
         foreach (var column in dates.Intersect(columns))

@@ -266,4 +266,90 @@ public partial class IpKeyFieldChangeTests
             Problem(await act(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
         _caller.Patches.Should().BeEmpty();
     }
+
+    // ── The step after a re-file, when the owner of a moved right is not settled ────────────────────────────────
+
+    /// <summary>A family move that was written and whose owner step then ends as <paramref name="ending"/> says; <paramref name="familyNow"/>: the family the
+    /// right holds after it, null when the right can't be read.</summary>
+    private Func<Task<IResult>> FamilyMoveUnsettled(string ending, Guid? familyNow)
+    {
+        _caller.OnPatch = () =>
+        {
+            StoredRightRow["_sprk_familyid_value"] = familyNow?.ToString("D");
+            if (familyNow is null)
+                _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("down"));
+        };
+        var (move, _) = ending switch
+        {
+            "refused" => FamilyMove(RecordOwnerResolution.Refused("secure_owner_team_unavailable", "no secure owner team")),
+            "unsettled" => FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam), after: new RecordOwnerUnsettledException("sprk_ipright", RightId, "Test.")),
+            _ => FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam), after: new TimeoutException("Test: the owner write got no answer.")),
+        };
+        return () => ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move);
+    }
+
+    /// <summary>The answer is the one each ending has.</summary>
+    private static async Task AnswersAsBefore(Func<Task<IResult>> send, string ending)
+    {
+        if (ending == "fault")
+        {
+            await send.Should().ThrowAsync<TimeoutException>();
+            return;
+        }
+
+        var problem = (await send()).Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.ProblemDetails.Extensions["reasonCode"].Should().Be(ending == "refused" ? "secure_owner_team_unavailable" : RecordOwnerUnsettledException.ReasonCode);
+        if (ending == "unsettled")
+            problem.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+    }
+
+    [Theory]
+    [InlineData("unsettled", "the new family")]
+    [InlineData("unsettled", "a third family")]
+    [InlineData("unsettled", "not readable")]
+    [InlineData("fault", "the new family")]
+    [InlineData("fault", "not readable")]
+    [InlineData("refused", "the new family")]
+    [InlineData("refused", "not readable")]
+    public async Task ApplyAsync_AFamilyMoveWhoseOwnerIsNotSettled_RunsTheStepAfterARefileOnce_AndKeepsItsAnswer(string ending, string now)
+    {
+        // What one run of the step asks.
+        (await SendTheWrite(familyMove: true)).Should().BeOfType<NoContent>();
+        var once = _afterRefileQueries.Count;
+        once.Should().BePositive();
+        _afterRefileQueries.Clear();
+
+        await AnswersAsBefore(
+            FamilyMoveUnsettled(ending, now switch { "the new family" => OtherFamily, "a third family" => Guid.Parse("a0210000-0000-4000-8000-0000000000da"), _ => null }), ending);
+
+        AfterRefileIds().Should().Contain(RightId);
+        _afterRefileQueries.Should().HaveCount(once, "the step runs once");
+    }
+
+    [Theory]
+    [InlineData("unsettled")]
+    [InlineData("fault")]
+    [InlineData("refused")]
+    public async Task ApplyAsync_AFamilyMoveWhoseOwnerIsNotSettled_OfARightThatIsBackInItsFamily_RunsNoStepAfterARefile(string ending)
+    {
+        await AnswersAsBefore(FamilyMoveUnsettled(ending, Family), ending);
+
+        _caller.Patches.Should().ContainSingle();
+        _afterRefileQueries.Should().BeEmpty();
+    }
+
+    /// <summary>Sent again once the right stands in the new family, the same change moves nothing: no reparent, and no second step.</summary>
+    [Fact]
+    public async Task ApplyAsync_TheSameFamilyMoveSentAgain_AfterAnUnsettledOwner_RunsNoSecondStep()
+    {
+        await AnswersAsBefore(FamilyMoveUnsettled("unsettled", OtherFamily), "unsettled");
+        AfterRefileIds().Should().Contain(RightId);
+        _afterRefileQueries.Clear();
+        var (move, reparents) = FamilyMove(RecordOwnerResolution.Owned(OtherFamilyTeam));
+
+        (await ChangeWith(new { sprk_familyid = OtherFamily.ToString("D") }, move)).Should().BeOfType<NoContent>();
+
+        reparents.Should().BeEmpty();
+        _afterRefileQueries.Should().BeEmpty();
+    }
 }
