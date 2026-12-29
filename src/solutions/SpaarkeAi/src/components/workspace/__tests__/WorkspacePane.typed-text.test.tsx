@@ -3,7 +3,7 @@
  * tab with a drafted answer of a chat is shown only after the server has returned that answer.
  *
  * Only the text editor itself is a stand-in: a text box that holds the HTML. The fetch mock is a small server with chats, their tabs
- * and their drafted answers.
+ * and their drafted answers. A save that leaves a tab out takes it off that server, unless it has unsaved text of the tab.
  */
 
 import '@testing-library/jest-dom';
@@ -11,11 +11,13 @@ import * as React from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
+import { clearComposeDraft, saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
 import { draftsOfTab } from '@spaarke/compose-components/widgets/composeIdentity';
 import { installBroadcastChannel } from '../../../__tests__/helpers/broadcastChannel';
 import { httpError } from '../../../__tests__/helpers/httpError';
 import { installWebLocks } from '../../../__tests__/helpers/webLocks';
 import { announceDeletedChat } from '../../../services/deletedChats';
+import { unsavedDraftHtmlOf } from '../sessionTabContentRules';
 import type { TabSaveBody } from '../sessionTabSaver';
 
 // Each test loads the page up to four times.
@@ -69,7 +71,12 @@ const mockFetch = jest.fn(async (url: string, init?: RequestInit): Promise<Respo
   if (route === 'tabs' && init?.method === 'PATCH') {
     if (holdSave) await holdSave;
     if (saveFault) throw saveFault;
-    tabsOf.set(chat, (JSON.parse(String(init.body)) as TabSaveBody).tabs);
+    const { tabs, closedTabIds = [], discardedDraftTabIds = [] } = JSON.parse(String(init.body)) as TabSaveBody;
+    const left = [...tabs.map(tab => tab.id), ...closedTabIds, ...discardedDraftTabIds];
+    const kept = (tabsOf.get(chat) ?? []).filter(
+      tab => !left.includes(tab.id) && unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) !== null
+    );
+    tabsOf.set(chat, [...tabs, ...kept]);
     return answer({});
   }
   if (route === 'tabs') return answer({ tabs: tabsOf.get(chat) ?? [], activeTabId: tabsOf.get(chat)?.[0]?.id ?? null });
@@ -82,6 +89,8 @@ const mockFetch = jest.fn(async (url: string, init?: RequestInit): Promise<Respo
   throw httpError(404);
 });
 
+/** The real editor gives ids to the paragraphs of a text after it has loaded it, and is dirty from then on. */
+const mockIsDirtyAfterLoad = { current: false };
 const mockSession: Record<string, unknown> = {};
 /** The session of the window a component is in. */
 const mockSessionOfWindow = React.createContext(mockSession);
@@ -113,11 +122,13 @@ jest.mock('@spaarke/compose-components/widgets/ComposeEditor', () => ({
     ref: React.Ref<unknown>
   ) {
     const [html, setHtml] = React.useState(props.initialHtml ?? '');
+    const [loadedHtml] = React.useState(html);
     const htmlRef = React.useRef(html);
-    const isDirtyRef = React.useRef(false);
+    const isDirtyRef = React.useRef(mockIsDirtyAfterLoad.current && !!props.initialHtml);
     React.useImperativeHandle(ref, () => ({
       isDirty: () => isDirtyRef.current,
       getDraftHtml: () => htmlRef.current,
+      getLoadedHtml: () => loadedHtml,
       serializeOperationLog: () => ({ orderedOps: [], baseVersion: null }),
       commitSaved: jest.fn(),
       getBaselineParaIdMap: () => [],
@@ -269,6 +280,7 @@ beforeEach(() => {
   saveFault = null;
   holdSave = null;
   mockLayout.current = null;
+  mockIsDirtyAfterLoad.current = false;
   Object.assign(mockSession, {
     isAuthenticated: true,
     authenticatedFetch: mockFetch,
@@ -549,6 +561,96 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
         restore();
       }
     });
+  });
+
+  describe('when a chat that is not open is deleted', () => {
+    const TYPED_IN_FILE = '<p>Typed in the file</p>';
+    let restore: () => void;
+    beforeEach(() => {
+      restore = installBroadcastChannel();
+      saveFault = httpError(400, { title: 'x', errorCode: 'session.tab-reference-invalid' });
+    });
+    afterEach(() => restore());
+    const openUpload = async (page: Window): Promise<void> => {
+      await page.open({
+        widgetData: { compose: { upload: { sessionId: CHAT, sessionFileId: FILE } } },
+        displayName: 'Letter',
+      });
+      await page.view.findByLabelText('editor');
+    };
+    /** The text is typed in the chat, the person goes to another one, and deletes the first. */
+    const typeAndDelete = async (openTab: (page: Window) => Promise<void>, html: string): Promise<Window> => {
+      const page = await openWindow();
+      await openTab(page);
+      await type(page, html);
+      await page.goTo(OTHER_CHAT);
+      deleted.add(CHAT);
+      await act(async () => announceDeletedChat(CHAT));
+      await wait(300);
+      return page;
+    };
+
+    it.each([
+      ['a blank page', openBlankPage, EDITS],
+      ['an upload', openUpload, TYPED_IN_FILE],
+    ])('text that was typed in %s of it opens in another chat', async (_name, openTab, html) => {
+      const page = await typeAndDelete(openTab, html);
+      expect(page.view.queryByDisplayValue(html)).toBeNull();
+      const again = await reload(page);
+      await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(html));
+      expect(composeTabs(again)).toHaveLength(1);
+    });
+
+    it('text that was typed in a drafted answer of it goes with the answer', async () => {
+      const page = await typeAndDelete(openAnswer, EDITS);
+      expect(copies()).not.toContain('with edits');
+      expect(copies()).not.toContain('"isTextHere":true');
+      expect(copies()).not.toContain('draft-tab:');
+      const again = await reload(page);
+      expectNoHint(again);
+      expect(composeTabs(again)).toHaveLength(0);
+    });
+
+    it('its text is kept also where the window that hears of it does not show that copy', async () => {
+      const page = await openWindow();
+      await openBlankPage(page);
+      await type(page, EDITS);
+      await wait(300);
+      page.unmount();
+      mockSession.chatSessionId = OTHER_CHAT;
+      mockSession.entityContext = entityContext ? null : RECORD;
+      const elsewhere = await openWindow();
+      deleted.add(CHAT);
+      await act(async () => announceDeletedChat(CHAT));
+      elsewhere.unmount();
+      mockSession.entityContext = entityContext;
+      const again = await openWindow();
+      await waitFor(() => expect(again.view.getByLabelText('editor')).toHaveValue(EDITS));
+    });
+  });
+
+  it('a tab that is closed while its save is under way stays closed when that save is refused', async () => {
+    const page = await openWindow();
+    await openBlankPage(page);
+    await type(page, EDITS);
+    await wait(300);
+    let finish = (): void => undefined;
+    holdSave = new Promise(resolve => (finish = resolve));
+    await page.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await wait(300);
+    const id = tabId(page);
+    fireEvent.click(page.view.getByTestId(`workspace-tab-${id}`));
+    fireEvent.click(await page.view.findByTestId(`workspace-tab-close-${id}`));
+    const confirm = screen.queryByRole('button', { name: 'Close tab' });
+    if (confirm) fireEvent.click(confirm);
+    saveFault = httpError(400, { title: 'x', errorCode: 'session.tab-reference-invalid' });
+    tabsOf.clear();
+    holdSave = null;
+    await act(async () => finish());
+    await wait(300);
+    expect(copies()).not.toContain(id);
+    const again = await reload(page);
+    expect(again.view.queryByLabelText('editor')).toBeNull();
   });
 
   describe('when another chat is deleted, with a drafted answer of it open', () => {
@@ -1081,6 +1183,142 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
     tabsOf.set(OTHER_CHAT, [WORKLIST]);
     const again = await reloadIn(first, OTHER_CHAT);
     expect(await textOf(again, id)).toBe(EDITS);
+  });
+
+  const OTHER_TEXT = '<p>Typed in the other window</p>';
+  const textsIn = async (page: Window): Promise<Array<string | undefined>> => {
+    const texts: Array<string | undefined> = [];
+    for (const id of idsIn(page)) texts.push(await textOf(page, id));
+    return texts.sort();
+  };
+  const loadAgain = async (): Promise<Window> => {
+    const page = await windowIn(CHAT);
+    await settle();
+    return page;
+  };
+
+  describe.each([
+    ['a blank page', openBlankPage],
+    ['a drafted answer', (page: Window) => openAnswer(page)],
+  ])('both in one chat, the first with text in %s and the second with text in a blank page', (_name, openFirst) => {
+    /** Both pages were loaded before either had a tab, and the server has only the tabs of the one that saved last. */
+    const editBoth = async (isFirstLast: boolean): Promise<{ first: Window; second: Window }> => {
+      const first = await windowIn(CHAT);
+      const second = await windowIn(CHAT);
+      await settle();
+      const edits = [
+        async () => {
+          await openFirst(first);
+          await type(first, EDITS);
+        },
+        async () => {
+          await openBlankPage(second);
+          await type(second, OTHER_TEXT);
+        },
+      ];
+      for (const edit of isFirstLast ? edits.reverse() : edits) {
+        await edit();
+        await settle();
+      }
+      return { first, second };
+    };
+
+    describe.each([
+      ['second', false],
+      ['first', true],
+    ])('when the %s window saves last', (_window, isFirstLast) => {
+      it.each([
+        ['first', EDITS],
+        ['second', OTHER_TEXT],
+      ])('the %s window has its text after a reload, in one tab', async (name, text) => {
+        const { first, second } = await editBoth(isFirstLast);
+        (name === 'first' ? first : second).unmount();
+        const texts = await textsIn(await loadAgain());
+        expect(texts.filter(shown => shown === text)).toHaveLength(1);
+        expect(new Set(texts).size).toBe(texts.length);
+      });
+
+      it('both texts are there once both windows were closed, each in one tab, and stay after another load', async () => {
+        const { first, second } = await editBoth(isFirstLast);
+        first.unmount();
+        second.unmount();
+        const page = await loadAgain();
+        expect(await textsIn(page)).toEqual([OTHER_TEXT, EDITS].sort());
+        page.unmount();
+        expect(await textsIn(await loadAgain())).toEqual([OTHER_TEXT, EDITS].sort());
+      });
+    });
+  });
+
+  it('a tab that the server let go opens with the newest text that was typed in it', async () => {
+    const first = await windowIn(CHAT);
+    await settle();
+    await openBlankPage(first);
+    await type(first, EDITS);
+    await settle();
+    const id = tabId(first);
+    first.unmount();
+    tabsOf.set(CHAT, [WORKLIST]);
+    saveComposeDraft(draftsOfTab(id)[0].logicalId, OTHER_TEXT);
+    const again = await loadAgain();
+    expect(idsIn(again)).toEqual([id]);
+    expect(await textOf(again, id)).toBe(OTHER_TEXT);
+  });
+
+  it('a stored blank page whose draft is gone from the draft store opens once, with the text of the copy', async () => {
+    const first = await windowIn(CHAT);
+    await settle();
+    await openBlankPage(first);
+    await type(first, EDITS);
+    await settle();
+    const id = tabId(first);
+    expect(tabsOf.get(CHAT)?.map(tab => tab.id)).toContain(id);
+    const [{ logicalId }] = draftsOfTab(id);
+    first.unmount();
+    clearComposeDraft(logicalId);
+    const again = await loadAgain();
+    expect(idsIn(again)).toEqual([id]);
+    expect(await textOf(again, id)).toBe(EDITS);
+  });
+
+  describe.each([
+    ['a blank page', openBlankPage],
+    ['a drafted answer', (page: Window) => openAnswer(page)],
+  ])('both with the same tab, %s', (_name, openTab) => {
+    beforeEach(() => void (mockIsDirtyAfterLoad.current = true));
+    /** The page that was loaded last shows the text as it was then, and hears of an unload last. */
+    const showInBoth = async (): Promise<{ editing: Window; untouched: Window; id: string }> => {
+      const editing = await windowIn(CHAT);
+      await settle();
+      await openTab(editing);
+      await type(editing, EDITS);
+      await settle();
+      const untouched = await loadAgain();
+      const id = tabId(editing);
+      expect(idsIn(untouched)).toEqual([id]);
+      expect(await textOf(untouched, id)).toBe(EDITS);
+      return { editing, untouched, id };
+    };
+
+    it('the text typed in one stays when the other, in which nobody typed, is unloaded', async () => {
+      const { editing, untouched, id } = await showInBoth();
+      await type(editing, OTHER_TEXT);
+      editing.unmount();
+      const again = await loadAgain();
+      expect(await textOf(again, id)).toBe(OTHER_TEXT);
+      again.unmount();
+      untouched.unmount();
+      expect(await textsIn(await loadAgain())).toEqual([OTHER_TEXT]);
+    });
+
+    it('text typed in the other after that is written', async () => {
+      const { editing, untouched, id } = await showInBoth();
+      await type(editing, OTHER_TEXT);
+      editing.unmount();
+      await type(untouched, '<p>Typed last</p>');
+      untouched.unmount();
+      expect(await textOf(await loadAgain(), id)).toBe('<p>Typed last</p>');
+    });
   });
 
   if (isHome) {

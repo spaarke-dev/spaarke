@@ -845,7 +845,7 @@ describe('unsaved drafts in the browser', () => {
       expect(await reloadPage(() => undefined, tabId)).toBe('<p>Typed, and more, and the end</p>');
     });
 
-    it('leaves the copy when a later save succeeds, and is not copied while the server has the tab', async () => {
+    it('stays in the copy, as it was typed last, when the server has the tab without the text', async () => {
       saveAnswer = httpError(503);
       const { unmount } = renderPane();
       const tabId = await openBlankPage();
@@ -855,10 +855,11 @@ describe('unsaved drafts in the browser', () => {
 
       saveAnswer = null;
       await open({ widgetType: 'document-viewer', widgetData: { documentId: 'd-1' }, displayName: 'Viewer' });
-      await waitFor(() => expect(copy()).not.toContain('<p>Typed'));
+      await wait(300);
+      expect(copy()).toContain('<p>Typed</p>');
       fireEvent.click(screen.getByRole('tab', { name: /blank/i }));
       autosave(tabId, '<p>Typed, and more</p>');
-      expect(copy()).not.toContain('<p>Typed');
+      expect(copy()).toContain('<p>Typed, and more</p>');
 
       stored = [{ id: tabId, widgetType: 'compose', widgetData: null, displayName: 'Compose' }];
       expect(await reloadPage(unmount, tabId)).toBe('<p>Typed, and more</p>');
@@ -889,8 +890,11 @@ describe('unsaved drafts in the browser', () => {
       expect(screen.queryByTestId('stub-compose')).toBeNull();
     });
 
-    it('does not come back when it was saved as a document', async () => {
-      saveAnswer = httpError(503);
+    it.each([
+      ['has the tab', null],
+      ['does not have the tab', httpError(503)],
+    ])('does not come back when it was saved as a document, and the server %s', async (_name, fault) => {
+      saveAnswer = fault;
       renderPane();
       const tabId = await openBlankPage();
       autosave(tabId, '<p>Typed</p>');
@@ -915,7 +919,7 @@ describe('unsaved drafts in the browser', () => {
       expect(JSON.stringify(saves)).not.toContain('Typed');
     });
 
-    it('is kept before there is a session, and leaves the copy once a session has the tab', async () => {
+    it('is kept before there is a session, and stays in the copy when a session has the tab', async () => {
       mockSession.chatSessionId = null;
       const { rerender, unmount } = renderPane();
       const tabId = await openBlankPage();
@@ -924,7 +928,8 @@ describe('unsaved drafts in the browser', () => {
       mockSession.chatSessionId = 'session-1';
       rerender(pane());
       await waitFor(() => expect(isSaved(tabId)).toBe(true));
-      await waitFor(() => expect(copy()).not.toContain('<p>Typed</p>'));
+      await wait(300);
+      expect(copy()).toContain('<p>Typed</p>');
       expect(screen.getAllByRole('tab')).toHaveLength(1);
       unmount();
     });
@@ -1010,7 +1015,7 @@ describe('unsaved drafts in the browser', () => {
       expect(await reloadPage(unmount, tabId)).toBe('<p>Typed</p>');
     });
 
-    it('leaves the store of the home surface once the server has the tab', async () => {
+    it('stays in the store of the home surface when the server has the tab without the text', async () => {
       saveAnswer = refused();
       renderPane();
       const tabId = await openBlank();
@@ -1021,7 +1026,8 @@ describe('unsaved drafts in the browser', () => {
       saveAnswer = null;
       await change(2);
       await waitFor(() => expect(saves).toHaveLength(3));
-      await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toBeNull());
+      await wait(300);
+      expect(localStorage.getItem(HOME_KEY)).toContain('<p>Typed</p>');
       expect(draftsOfTab(tabId)).toHaveLength(1);
     });
   });

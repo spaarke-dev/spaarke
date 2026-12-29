@@ -2,9 +2,10 @@
  * localTabCopy — the browser's own copy of the open tabs of one host record, for the signed-in person (`personalStorage`).
  *
  * The copy holds what `sessionTabContentRules` permits: ids, settings and general titles. One exception: the text of an unsaved
- * Compose draft stays in the copy until the server has confirmed that it is stored, because until then this is the only copy.
- * A tab that was opened with a drafted text or an upload, and in which the person typed, stays under the same rule with its ids: the
- * editor finds the typed text under the id of the tab, once the server has returned the source.
+ * Compose draft stays in the copy until the server has confirmed that it holds that text, because until then this is the only copy.
+ * That the server holds the tab is not enough: it can have the tab without the text, and lets it go when a save leaves it out.
+ * A tab that was opened with a drafted text or an upload, and in which the person typed, stays with its ids for as long as it has
+ * that text: the editor finds it under the id of the tab, once the server has returned the source.
  * Reading applies the same rule to whatever is found and writes the reduced copy back.
  * Every window of the record writes this one copy. A window keeps the text of a tab that it does not have (`IsTextElsewhere`).
  */
@@ -26,7 +27,10 @@ import { firstSeenAt, isUnnamedDraftExpired, keepOnlyDrafts } from './unnamedCop
 export interface LocalTab extends SerializableWorkspaceTab {
   /** Set with unsaved text, a drafted answer or an upload: the session the tab was opened in, when there was one. */
   sessionId?: string;
-  /** The person typed in the tab, and the server does not hold the tab. The text itself is not here. */
+  /**
+   * The person typed in the tab, and the text is in the editor's draft store under the id of the tab. A draft text in this copy is
+   * then that text as it was when the copy was written; the draft store can have a newer one.
+   */
   isTextHere?: true;
 }
 
@@ -44,7 +48,7 @@ export function reduceForLocalCopy(tab: SerializableWorkspaceTab, keepDraft: boo
   if (displayName === undefined || typeof tab.id !== 'string') return null;
   const html = keepDraft ? unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) : null;
   const reduced = reduceTabData(tab.widgetType, tab.widgetData);
-  const isTextHere = html === null && reduced !== null && (tab as LocalTab).isTextHere === true;
+  const isTextHere = (html !== null || reduced !== null) && (tab as LocalTab).isTextHere === true;
   const sessionId = html !== null || (reduced !== null && hasSource(tab)) || isTextHere ? (tab as LocalTab).sessionId : undefined;
   return {
     id: tab.id,
@@ -58,15 +62,16 @@ export function reduceForLocalCopy(tab: SerializableWorkspaceTab, keepDraft: boo
 
 export const holdsDraft = (tab: SerializableWorkspaceTab): boolean => unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) !== null;
 
-/** Nothing but this copy names the unsaved text of the tab. */
+/** The tab is in this copy because of its unsaved text. */
 export const isKeptHere = (tab: LocalTab): boolean => holdsDraft(tab) || tab.isTextHere === true;
 
-/** Says whether the server holds a tab's draft text or, for null, the tab. */
-export type IsStored = (tabId: string, html: string | null) => boolean;
+/** Says whether the server holds a tab's draft text. */
+export type IsStored = (tabId: string, html: string) => boolean;
 
+/** The server holds the unsaved text of the tab. It never does for a text that this copy only names. */
 const isTextStored = (tab: LocalTab, sessionId: string | null | undefined, isStored: IsStored): boolean => {
-  const isOfSession = tab.sessionId === (sessionId ?? undefined);
-  return isOfSession && isStored(tab.id, unsavedDraftHtmlOf(tab.widgetType, tab.widgetData));
+  const html = unsavedDraftHtmlOf(tab.widgetType, tab.widgetData);
+  return tab.sessionId === (sessionId ?? undefined) && html !== null && isStored(tab.id, html);
 };
 
 function store(key: string, copy: LocalTabCopy): void {
@@ -76,6 +81,8 @@ function store(key: string, copy: LocalTabCopy): void {
     /* localStorage may be unavailable (quota / private mode) — best-effort only. */
   }
 }
+
+const withoutSession = ({ sessionId: _sessionId, ...tab }: LocalTab): LocalTab => tab;
 
 const withoutText = ({ sessionId: _sessionId, isTextHere: _isTextHere, ...tab }: LocalTab): LocalTab => tab;
 
@@ -96,7 +103,7 @@ function replace(key: string, before: LocalTabCopy | null, next: LocalTabCopy, i
       tabs.push(isKept ? tab : { ...tab, isTextHere: true });
     } else if (isKept) {
       const session = tab.sessionId ? { sessionId: tab.sessionId } : {};
-      if (holdsDraft(other)) tabs[index] = { ...withoutText(other), ...session };
+      if (holdsDraft(other)) tabs[index] = { ...withoutSession(other), ...session };
       else tabs[index] = html === null ? { ...withoutText(other), ...session, isTextHere: true } : tab;
     }
   }
@@ -174,12 +181,10 @@ export function removeLocalTab(key: string, tabId: string, isTextElsewhere: IsTe
   replace(key, copy, { ...copy, tabs: copy.tabs.filter((tab) => tab.id !== tabId) }, isTextElsewhere);
 }
 
-const withoutSession = ({ sessionId: _sessionId, ...tab }: LocalTab): LocalTab => tab;
-
 /**
  * Session `sessionId` was deleted: keep the text of `drafts` in the copy, and take its session off every draft of it, so that any
- * session opens them. What was opened from the ledger of that session cannot be loaded any more. False when the text could not be
- * written.
+ * session opens them. What was opened from the ledger of that session cannot be loaded any more, so it is not kept. A tab with
+ * text that is kept for another session stays there: the text can be the person's own. False when the text could not be written.
  */
 export function keepDraftsOfDeletedSession(
   key: string,
@@ -190,10 +195,10 @@ export function keepDraftsOfDeletedSession(
   const copy = readLocalTabCopy(key);
   const kept = drafts.flatMap((tab) => reduceForLocalCopy(withoutSession(tab), true) ?? []);
   const others = (copy?.tabs ?? [])
-    .map((tab) => (ledgerSessionOf(tab.widgetData) === sessionId ? withoutText(tab) : tab))
+    .filter((tab) => ledgerSessionOf(tab.widgetData) !== sessionId || (isKeptHere(tab) && tab.sessionId !== sessionId))
     .map((tab) => (tab.sessionId === sessionId ? withoutSession(tab) : tab))
     .filter((tab) => (isKeptHere(tab) && !!tab.sessionId) || !kept.some(({ id }) => id === tab.id));
-  if (kept.length + others.length > 0) {
+  if (copy || kept.length > 0) {
     replace(key, copy, { tabs: [...others, ...kept], activeTabId: copy?.activeTabId ?? null }, isTextElsewhere);
   }
   const written = (readLocalTabCopy(key)?.tabs ?? []).map((tab) => JSON.stringify(tab));

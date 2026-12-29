@@ -322,27 +322,6 @@ describe('a session the server no longer has', () => {
   });
 });
 
-it('knows which tabs the server holds: the returned ones and those of the last save that succeeded', async () => {
-  const isStored = (...ids: string[]): boolean[] => ids.map((id) => saver.isTabStored(SESSION, id));
-  expect(isStored('a')).toEqual([false]);
-  saver.received(SESSION, tabs('a', 'b'));
-  expect(isStored('a', 'b', 'c')).toEqual([true, true, false]);
-  answers = [httpError(400)];
-  saver.save(SESSION, tabs('a', 'c'));
-  await pass();
-  expect(isStored('a', 'b', 'c')).toEqual([true, true, false]);
-  saver.save(SESSION, tabs('a', 'c'));
-  await pass();
-  expect(isStored('a', 'b', 'c')).toEqual([true, false, true]);
-  saver.tabClosed(SESSION, 'a');
-  expect(isStored('a', 'c')).toEqual([false, true]);
-  answers = [httpError(404)];
-  saver.save(SESSION, tabs('c'));
-  await pass();
-  expect(isStored('c')).toEqual([false]);
-  expect(saver.isTabStored(null, 'c')).toBe(false);
-});
-
 describe('whether the server holds a draft', () => {
   it('is known from a save that succeeded and from the stored tabs, and only for the same text', async () => {
     saver.received(SESSION, draftTab('returned', '<p>1</p>'));

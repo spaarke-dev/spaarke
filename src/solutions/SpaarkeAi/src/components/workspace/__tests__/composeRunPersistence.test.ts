@@ -38,6 +38,7 @@ import {
   type ComposeRunPersistenceSnapshot,
   type ComposeLedgerOutputLike,
 } from '../composeRunPersistence';
+import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
 
 // ---------------------------------------------------------------------------
 // In-memory Storage double
@@ -502,14 +503,18 @@ describe('unsaved drafts', () => {
 
   it('of an open tab lose their entry whatever session it names, when the id is that tab in every session', () => {
     const before = snapshot(drafted(SESSION), { ...draftTab(NOW), sessionId: SESSION });
-    expect(removeDraftsOfTabs(before, OTHER_SESSION, [ID, 'wstab-7-compose'])?.tabs).toHaveLength(2);
-    expect(removeDraftsOfTabs(before, OTHER_SESSION, [ID, 'wstab-7-compose'], true)?.tabs).toEqual([before.tabs[1]]);
+    expect(removeDraftsOfTabs(before, OTHER_SESSION, [ID, 'wstab-7-compose'])?.tabs).toEqual([before.tabs[1]]);
   });
 
   it('go with a deleted session when they were started from an answer of it', () => {
     const before = snapshot(drafted(SESSION), { ...draftTab(NOW), sessionId: SESSION });
     const left = keepDraftsOfDeletedSession(before, SESSION, [], NOW).tabs;
     expect(left.map(entry => [entry.instanceKey, entry.sessionId])).toEqual([[draftTabKey('wstab-7-compose'), undefined]]);
+  });
+
+  it('stay in the session they are kept for when another one, with the answer of the tab, is deleted', () => {
+    const before = snapshot(drafted(OTHER_SESSION), tab({ widgetData: drafted().widgetData, sessionId: OTHER_SESSION }));
+    expect(keepDraftsOfDeletedSession(before, SESSION, [], NOW).tabs).toEqual([before.tabs[0]]);
   });
 
   it('are found in the tab with the id that the entry of a document or an answer keeps', () => {
@@ -537,6 +542,22 @@ describe('changeComposeRunState', () => {
     changeComposeRunState(change, ({ id }) => isElsewhere && id === ID, NOW, store);
     return (readComposeRunState(NOW, store)?.tabs ?? []).map(t => [t.instanceKey, t.tabId, t.sessionId]);
   };
+
+  it('keeps the newest tab entries, as many as the draft store has texts, and those of open tabs', () => {
+    const store = makeStorage();
+    const idOf = (age: number): string => `wstab-${1700000000000000 + age}-compose`;
+    const entries = Array.from({ length: MAX_RETAINED_DRAFTS + 3 }, (_, age) => ({
+      ...withText,
+      instanceKey: draftTabKey(idOf(age)),
+      savedAt: NOW - age,
+    }));
+    const document = tab({ savedAt: NOW - 1000 });
+    const isOpenHere = (id: string): boolean => id === idOf(MAX_RETAINED_DRAFTS + 1);
+    const next = { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: [...entries, document] };
+    changeComposeRunState(() => next, () => true, NOW, store, isOpenHere);
+    const kept = [...entries.slice(0, MAX_RETAINED_DRAFTS), entries[MAX_RETAINED_DRAFTS + 1], document];
+    expect(readComposeRunState(NOW, store)?.tabs.map(t => t.instanceKey)).toEqual(kept.map(t => t.instanceKey));
+  });
 
   it('keeps the tab entry of a text that is elsewhere, and removes it otherwise', () => {
     expect(after([named, tab({ savedAt: NOW, tabId: OWN })], () => null)).toEqual([[draftTabKey(ID), undefined, undefined]]);

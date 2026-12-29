@@ -66,7 +66,7 @@ jest.mock('./ComposeSaveNameDialog', () => ({
 const editorProps: { initialHtml: string | null | undefined; hasUnsavedEdits?: boolean } = { initialHtml: undefined };
 const DRAFT_HTML = '<p>autosaved working draft body</p>';
 /** What the person has typed so far. */
-const typed = { html: DRAFT_HTML, isDirty: true };
+const typed: { html: string; isDirty: boolean; loaded?: string } = { html: DRAFT_HTML, isDirty: true };
 let editorMounts = 0;
 jest.mock('./ComposeEditor', () => {
   const ReactLib = require('react');
@@ -90,6 +90,7 @@ jest.mock('./ComposeEditor', () => {
         ReactLib.useImperativeHandle(ref, () => ({
           isDirty: () => typed.isDirty,
           getDraftHtml: () => typed.html,
+          getLoadedHtml: () => typed.loaded,
           serializeOperationLog: () => ({ orderedOps: [], baseVersion: null }),
           commitSaved: jest.fn(),
           getBaselineParaIdMap: () => [],
@@ -153,7 +154,7 @@ beforeEach(() => {
   // Born-in-editor mounts arm a harmless read-only compose-outputs GET probe — resolve it benignly.
   authenticatedFetchMock.mockRejectedValue(httpError(404));
   editorProps.initialHtml = undefined;
-  Object.assign(typed, { html: DRAFT_HTML, isDirty: true });
+  Object.assign(typed, { html: DRAFT_HTML, isDirty: true, loaded: undefined });
   editorMounts = 0;
   unsavedWork.length = 0;
 });
@@ -546,6 +547,38 @@ describe('ComposeWorkspace — FR-03 draft-safe autosave (client-only)', () => {
     expect(draftsOfTab('tab-1').map(draft => draft.html)).toEqual([DRAFT_HTML]);
     expect(editorProps.hasUnsavedEdits).toBe(true);
     expect(unsavedWork[unsavedWork.length - 1]).toBe(true);
+  });
+
+  it('leaves a newer draft of the same tab on the tick, at an unload and at an unmount while nobody typed here', async () => {
+    jest.useFakeTimers();
+    persistActiveComposeLogicalId('lid-1', 'tab-1');
+    saveComposeDraft('lid-1', DRAFT_HTML);
+    typed.loaded = DRAFT_HTML;
+    const { unmount } = renderWorkspace({}, 'tab-1');
+    await act(() => jest.advanceTimersByTimeAsync(0));
+    saveComposeDraft('lid-1', '<p>newer</p>');
+    unsavedWork.length = 0;
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    expect(getComposeDraft('lid-1')?.html).toBe('<p>newer</p>');
+    expect(unsavedWork).toEqual([true]);
+    act(() => void window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    expect(getComposeDraft('lid-1')?.html).toBe('<p>newer</p>');
+    unmount();
+    expect(getComposeDraft('lid-1')?.html).toBe('<p>newer</p>');
+    expect(persistenceCalls()).toHaveLength(0);
+  });
+
+  it('writes an edit over a newer draft of the same tab', async () => {
+    jest.useFakeTimers();
+    persistActiveComposeLogicalId('lid-1', 'tab-1');
+    saveComposeDraft('lid-1', DRAFT_HTML);
+    typed.loaded = DRAFT_HTML;
+    renderWorkspace({}, 'tab-1');
+    await act(() => jest.advanceTimersByTimeAsync(0));
+    saveComposeDraft('lid-1', '<p>newer</p>');
+    typed.html = '<p>typed here</p>';
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    expect(getComposeDraft('lid-1')?.html).toBe('<p>typed here</p>');
   });
 
   it('writes what was typed when the page is left', () => {

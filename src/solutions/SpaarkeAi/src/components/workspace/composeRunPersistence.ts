@@ -34,9 +34,10 @@
  * ── What an entry holds ──────────────────────────────────────────────────────
  * Ids and settings only (`sessionTabContentRules`), under the general title. The
  * text of an unsaved draft is the exception: it stays, whatever its age, until the
- * server has confirmed that it is stored or the person closes the tab. A tab that was
+ * server has confirmed that it holds that text (not only the tab), the person closes the
+ * tab, or it is saved as a document. A tab that was
  * opened with a drafted text or an upload, and in which the person typed, is kept with
- * its ids under the same rule: the typed text stays in the editor's draft store, under
+ * its ids: the typed text stays in the editor's draft store, under
  * the id of the tab, and the editor shows it once the server has returned the source. Reading and
  * writing both apply this rule, so an older entry is reduced when it is read.
  * Each signed-in person has their own entry (`personalStorage`).
@@ -54,6 +55,7 @@
 
 import type { SerializableWorkspaceTab } from './WorkspaceTabManager';
 import { personalStorage } from '@spaarke/ui-components';
+import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
 import { distinctTabId } from './WorkspaceTabManager';
 import type { IsTextElsewhere } from './openTabClaims';
 import {
@@ -149,6 +151,8 @@ export interface PersistedComposeTab {
   sessionId?: string;
   /** The id of the tab. The text that was typed in the tab is found under it. */
   tabId?: string;
+  /** The draft text in `widgetData` was typed in the tab: the editor's draft store can have a newer one under the id of the tab. */
+  isTextHere?: true;
   /** In-flight review metadata; absent when no review was dispatched from this tab. */
   run?: PersistedComposeRun;
 }
@@ -261,6 +265,9 @@ export function draftHtmlOfEntry(entry: PersistedComposeTab): string | null {
   return unsavedDraftHtmlOf('compose', entry.widgetData);
 }
 
+/** A tab with unsaved text. `isTextHere`: see {@link PersistedComposeTab.isTextHere}. */
+export type TabWithText = SerializableWorkspaceTab & { isTextHere?: true };
+
 /**
  * The entries of tabs with unsaved text, as tabs to open in session `sessionId`. A text belongs to the session it was opened in, if
  * there was one: that session can be about another Analysis than the current one.
@@ -268,7 +275,7 @@ export function draftHtmlOfEntry(entry: PersistedComposeTab): string | null {
 export function draftTabsOf(
   snapshot: ComposeRunPersistenceSnapshot | null,
   sessionId: string | null | undefined
-): SerializableWorkspaceTab[] {
+): TabWithText[] {
   return (snapshot?.tabs ?? [])
     .filter(entry => isTabEntry(entry) && (!entry.sessionId || entry.sessionId === sessionId))
     .map(entry => ({
@@ -276,6 +283,7 @@ export function draftTabsOf(
       widgetType: entry.widgetType,
       widgetData: entry.widgetData,
       displayName: entry.displayName,
+      ...(entry.isTextHere ? { isTextHere: entry.isTextHere } : {}),
     }));
 }
 
@@ -298,6 +306,7 @@ function reduceEntries(entries: readonly PersistedComposeTab[]): PersistedCompos
         savedAt: entry.savedAt,
         ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
         ...(typeof entry.tabId === 'string' ? { tabId: entry.tabId } : {}),
+        ...(html !== null && entry.isTextHere === true ? { isTextHere: true as const } : {}),
         ...(entry.run ? { run: { inFlight: entry.run.inFlight, dispatchedAt: entry.run.dispatchedAt } } : {}),
       },
     ];
@@ -325,17 +334,21 @@ export function writeComposeRunState(
 
 /**
  * Change what is stored. Every change goes through here, so that the text of a tab this window does not have
- * (`isTextElsewhere`) stays named, whatever `change` does.
+ * (`isTextElsewhere`) stays named, whatever `change` does. Of the entries of tabs with text, the newest ones stay, as many as the
+ * editor's draft store keeps, and those of the tabs that are open in this window (`isOpenHere`).
  */
 export function changeComposeRunState(
   change: (snapshot: ComposeRunPersistenceSnapshot | null) => ComposeRunPersistenceSnapshot | null,
   isTextElsewhere: IsTextElsewhere,
   now: number,
-  storage?: StorageLike
+  storage?: StorageLike,
+  isOpenHere: (tabId: string) => boolean = () => false
 ): void {
   const before = readComposeRunState(now, storage);
   const after = change(before);
-  if (after !== before) writeComposeRunState(keepTextElsewhere(before, after, isTextElsewhere), storage);
+  if (after === before) return;
+  const next = keepTextElsewhere(before, after, isTextElsewhere);
+  writeComposeRunState({ ...next, tabs: withoutOldText(next.tabs, isOpenHere) }, storage);
 }
 
 // ---------------------------------------------------------------------------
@@ -371,6 +384,19 @@ function keepTextElsewhere(
     }
   }
   return { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs };
+}
+
+/** `tabs` without the entries of tabs with text beyond the {@link MAX_RETAINED_DRAFTS} newest, except those of open tabs. */
+function withoutOldText(
+  tabs: PersistedComposeTab[],
+  isOpenHere: (tabId: string) => boolean
+): PersistedComposeTab[] {
+  const old = tabs
+    .filter(isTabEntry)
+    .sort((a, b) => b.savedAt - a.savedAt)
+    .slice(MAX_RETAINED_DRAFTS)
+    .filter(entry => !isOpenHere(tabIdOfDraftKey(entry.instanceKey)));
+  return tabs.filter(entry => !old.includes(entry));
 }
 
 /**
@@ -459,20 +485,18 @@ export function removeStoredDrafts(
 }
 
 /**
- * Remove the entries of the tabs `tabIds` that are kept for session `sessionId`, or without one for no session. With
- * `areOpenThere` the tabs are open in that session now: an id that is the same tab in every session then loses its entry whatever
- * session that names.
+ * Remove the entries of the tabs `tabIds`, which are open in session `sessionId`, or without one, now. An id that is the same tab in
+ * every session loses its entry whatever session that names; another id only the entry for this one.
  */
 export function removeDraftsOfTabs(
   prev: ComposeRunPersistenceSnapshot | null,
   sessionId: string | undefined,
-  tabIds: readonly string[],
-  areOpenThere = false
+  tabIds: readonly string[]
 ): ComposeRunPersistenceSnapshot | null {
   const keys = new Set(tabIds.map(draftTabKey));
   const isOfTab = (entry: PersistedComposeTab): boolean =>
     keys.has(entry.instanceKey) &&
-    (entry.sessionId === sessionId || (areOpenThere && distinctTabId(tabIdOfDraftKey(entry.instanceKey), null) !== null));
+    (entry.sessionId === sessionId || distinctTabId(tabIdOfDraftKey(entry.instanceKey), null) !== null);
   const tabs = (prev?.tabs ?? []).filter(entry => !isOfTab(entry));
   return tabs.length === 0 ? null : { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs };
 }
@@ -480,7 +504,7 @@ export function removeDraftsOfTabs(
 /** Keep the tabs `drafts`, each with its unsaved text or its ids, for session `sessionId` or, without one, for any session. */
 export function keepDraftsOfSession(
   prev: ComposeRunPersistenceSnapshot | null,
-  drafts: readonly SerializableWorkspaceTab[],
+  drafts: readonly TabWithText[],
   now: number,
   sessionId?: string
 ): ComposeRunPersistenceSnapshot {
@@ -493,6 +517,7 @@ export function keepDraftsOfSession(
         displayName: tab.displayName,
         savedAt: now,
         sessionId,
+        isTextHere: tab.isTextHere,
       }),
     { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: prev?.tabs ?? [] }
   );
@@ -500,16 +525,20 @@ export function keepDraftsOfSession(
 
 /**
  * Session `sessionId` was deleted: keep `drafts`, and take the session off every entry of it, so that any session opens them. What
- * was opened from the ledger of that session cannot be loaded any more, so its entries go.
+ * was opened from the ledger of that session cannot be loaded any more, so its entries go. A tab with text that is kept for another
+ * session stays there: the text can be the person's own.
  */
 export function keepDraftsOfDeletedSession(
   prev: ComposeRunPersistenceSnapshot | null,
   sessionId: string,
-  drafts: readonly SerializableWorkspaceTab[],
+  drafts: readonly TabWithText[],
   now: number
 ): ComposeRunPersistenceSnapshot {
   const tabs = (prev?.tabs ?? [])
-    .filter(entry => ledgerSessionOf(entry.widgetData) !== sessionId)
+    .filter(
+      entry =>
+        ledgerSessionOf(entry.widgetData) !== sessionId || (isTabEntry(entry) && entry.sessionId !== sessionId)
+    )
     .map(entry => (entry.sessionId === sessionId ? { ...entry, sessionId: undefined } : entry));
   return keepDraftsOfSession({ version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs }, drafts, now);
 }

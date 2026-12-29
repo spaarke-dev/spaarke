@@ -205,7 +205,8 @@ import {
   type ComposeTabDraft,
 } from './composeIdentity';
 // FR-03 (task 040): CLIENT-ONLY local draft store for draft-safe autosave (localStorage; no BFF).
-import { saveComposeDraft, clearComposeDraft } from './composeDraftStore';
+import { clearComposeDraft } from './composeDraftStore';
+import { ComposeOwnDraft } from './composeOwnDraft';
 import { ComposeTabDraftNotice, DRAFT_NOT_KEPT_MESSAGE } from './ComposeTabDraftNotice';
 import { ComposeUnsavedWorkContext, useComposeDraftTab } from '../context/composeDraftTab';
 // FR-03/FR-07 (task 010): the canonical identity accessor = the draft-store key. Value import (the
@@ -1250,6 +1251,16 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
 
   // Imperative editor ref for save (TipTap → DOCX bytes).
   const editorRef = React.useRef<ComposeEditorHandle | null>(null);
+  const seedHtmlRef = React.useRef(state.seedHtml);
+  seedHtmlRef.current = state.seedHtml;
+  /** Every unsaved text of this editor goes to the draft store through here. */
+  const [ownDraft] = React.useState(
+    () =>
+      new ComposeOwnDraft(
+        () => editorRef.current,
+        () => seedHtmlRef.current
+      )
+  );
 
   // -------------------------------------------------------------------------
   // FR-34 D-F3 honest content-render ack (task 071)
@@ -3844,6 +3855,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           reviewSummarySessionRef.current = state.sessionId;
         }
 
+        const draftId = getComposeLogicalIdentity(documentRefRef.current);
+        const isUnchanged = ownDraft.isUnchanged(draftId);
         const findingsOutputs = composeOutputs.filter(isFindingsShapedComposeOutput);
         const editOutputs = composeOutputs.filter(o => !isFindingsShapedComposeOutput(o));
 
@@ -3862,6 +3875,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
             materializeEditOutput(editor, latestEdit, 'replay');
           }
         }
+        // What the ledger puts in at every load belongs to the load: it is not an edit of the draft.
+        if (isUnchanged) ownDraft.setUnchanged(draftId);
 
         // Task 032 (128KB budget, Leg B) — degraded-restore detection: the read-projection shows ZERO
         // findings-shaped outputs for this session. If a same-tab marker says a prior review placed
@@ -3894,6 +3909,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       materializeSingleOutput,
       materializeFindingsOutput,
       materializeEditOutput,
+      ownDraft,
     ]
   );
 
@@ -4321,24 +4337,21 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   isTextOnlyHereRef.current = openedDraft !== null || (!initialUploadRef && !!initialDraftRef?.html);
   /**
    * Write what the editor shows as an unsaved draft of the tab, now: what was typed, and without that a text that is only here.
-   * False when the tab would not get it back.
+   * False when the tab would not get it back. Text that another window wrote later stays in its place.
    */
   const keepAsDraftOfTab = React.useCallback((): boolean => {
     const editor = editorRef.current;
     if (!editor) return true;
     const { composeLogicalId: id, speDriveItemId, fileName } = documentRefRef.current ?? {};
-    const isInDrafts = (html?: string): boolean =>
-      draftsOfTab(draftTabRef.current).some(
-        draft => draft.logicalId === id && (html === undefined || draft.html === html)
-      );
+    const isInDrafts = (): boolean => draftsOfTab(draftTabRef.current).some(draft => draft.logicalId === id);
     if (!editor.isDirty() && (speDriveItemId || !isTextOnlyHereRef.current || isInDrafts())) return true;
     const html = editor.getDraftHtml?.();
     if (!id || speDriveItemId || typeof html !== 'string') return false;
-    saveComposeDraft(id, html, fileName);
+    const isWritten = ownDraft.write(id, html, fileName);
     keepDraftNoted(id, draftTabRef.current);
     reportUnsavedWorkRef.current?.(true, id);
-    return isInDrafts(html);
-  }, []);
+    return isWritten && isInDrafts();
+  }, [ownDraft]);
 
   const hasUnsavedWorkRef = React.useRef(false);
   hasUnsavedWorkRef.current =
@@ -4363,7 +4376,10 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         isLeaving && !(draftAutosaveMirrorRef.current.enabled && editorRef.current?.isDirty())
           ? false
           : keepAsDraftOfTab();
-      if (isLeaving || !isKept) void triggerSaveRef.current();
+      // A save as a document takes the draft away, so it is not made of a text that has a newer one from another window. That one is
+      // in the draft store under the same id, also when the person closes the tab here.
+      const isReplaced = ownDraft.isReplaced(documentRefRef.current?.composeLogicalId);
+      if ((isLeaving || !isKept) && !isReplaced) void triggerSaveRef.current();
     };
     // Intentionally fire-once (mount/unmount only) — reads the latest state via
     // `hasUnsavedWorkRef`/`triggerSaveRef`, not via this effect's own deps.
@@ -4393,7 +4409,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   // -------------------------------------------------------------------------
   // A dirty-only ~15s tick snapshots the editor HTML to localStorage, keyed by the task-010 logical
   // id, so a crash / tab-close / navigation never loses unsaved work. NFR-03 (the task-040 escalation
-  // trigger): this path is fully separate from the server save — it calls ONLY `saveComposeDraft`
+  // trigger): this path is fully separate from the server save — it calls ONLY `ComposeOwnDraft.write`
   // (localStorage), never `authenticatedFetch`, so it can never create an SPE version per tick. The
   // SPE version is appended EXCLUSIVELY by an explicit Save (`triggerSave`).
   //
@@ -4424,7 +4440,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       const html = handle.getDraftHtml?.();
       if (typeof html !== 'string') return;
       // CLIENT-ONLY write — localStorage, never the BFF (NFR-03).
-      saveComposeDraft(logicalId, html, fileName);
+      // Text that was not changed here does not replace the stored draft (`composeOwnDraft.ts`).
+      ownDraft.write(logicalId, html, fileName);
       // A stored document is found by its own id; any other text only by the note that ties it to the tab.
       if (logicalId === documentRefRef.current?.composeLogicalId) {
         keepDraftNoted(logicalId, draftTabRef.current);

@@ -41,6 +41,7 @@ import {
   resolveAnalysisFilePreview,
   cleanGuid,
   getXrm,
+  personalStorage,
 } from "@spaarke/ui-components";
 import type { AssociationResult } from "@spaarke/ui-components";
 import {
@@ -167,6 +168,7 @@ import {
   removeStoredDrafts,
   withComposeSessionId,
   COMPOSE_RUN_IN_FLIGHT_MAX_MS,
+  COMPOSE_RUN_STATE_SCHEMA_VERSION,
   type ComposeLedgerOutputLike,
   type ComposeRunPersistenceSnapshot,
 } from './composeRunPersistence';
@@ -355,9 +357,9 @@ function typedTextOf(
 }
 
 /**
- * The tabs with unsaved text, as they are kept when the server does not have them: their session is gone, or they are not saved
- * in it. A tab without a document is kept with the text that was typed in it, so that it opens again and gets the text back. A tab
- * with a drafted text or an upload is kept with its ids.
+ * The tabs with unsaved text, as they are kept while the server does not have that text. A tab without a document is kept with the
+ * text that was typed in it, so that it opens again and gets the text back. A tab with a drafted text or an upload is kept with its
+ * ids.
  */
 function tabsWithUnsavedText(
   tabs: readonly SerializableWorkspaceTab[],
@@ -374,8 +376,17 @@ function tabsWithUnsavedText(
     if (typed.seed === '' || typed.seed.startsWith('html:')) {
       persistActiveComposeLogicalId(typed.logicalId, draftTab, composeSeedKey({ draft: { html: typed.html } }));
     }
-    return [{ ...tab, widgetData: withDraftHtml(null, typed.html) }];
+    return [{ ...tab, widgetData: withDraftHtml(null, typed.html), isTextHere: true }];
   });
+}
+
+/**
+ * A tab from the browser's own copy, to be opened: the text that was typed in it is the newest one in the editor's draft store, and
+ * the text in the copy only when there is none.
+ */
+function withNewestText(tab: LocalTab, sessionId: string | null | undefined, isDeleted: IsSessionDeleted): LocalTab {
+  if (!tab.isTextHere || !holdsDraft(tab)) return tab;
+  return tabsWithUnsavedText([{ ...tab, widgetData: null }], sessionId, isDeleted)[0] ?? tab;
 }
 
 /**
@@ -385,7 +396,7 @@ function tabsWithUnsavedText(
  */
 const idsWithoutDraft = (
   tabs: readonly SerializableWorkspaceTab[],
-  homeTabs?: ComposeRunPersistenceSnapshot | null
+  homeTabs: ComposeRunPersistenceSnapshot | null
 ): string[] =>
   tabs
     .filter(tab => !tab.state && !holdsDraft(tab))
@@ -761,27 +772,15 @@ export function WorkspacePane({
       });
     },
     onProblem: (sessionId, problem) => setSaveProblem(problem ? { sessionId, problem } : null),
-    onSaved: (sessionId, tabs) => {
-      // The server holds these drafts now, so the browser's own copies of them can go.
-      const isStored = (tabId: string, html: string | null): boolean =>
-        html === null ? saver.isTabStored(sessionId, tabId) : saver.isDraftStored(sessionId, tabId, html);
+    onSaved: sessionId => {
+      // The server holds these texts now, so the browser's own copies of them can go. A tab that it holds without the text that was
+      // typed in it stays there: a save of another window that leaves the tab out takes it off the server.
+      const isStored = (tabId: string, html: string): boolean => saver.isDraftStored(sessionId, tabId, html);
       const anchorKey = tabRequestRef.current.tabAnchorKey;
-      if (anchorKey) {
-        const typedIn = idsWithoutDraft(tabs);
-        dropStoredDrafts(anchorKey, isStored, sessionId);
-        const isTextKept = readLocalTabCopy(anchorKey)?.tabs.some(tab => isKeptHere(tab) && typedIn.includes(tab.id));
-        if (isTextKept && sessionId === chatSessionIdRef.current) {
-          writeLocalCopy(anchorKey, managerRef.current.serializeForPersistence(), sessionId);
-        }
-      }
-      const homeTabs = readComposeRunState(Date.now());
-      if (homeTabs?.tabs.some(isTabEntry)) {
-        // It returns a tab without a draft too, and that tab finds the text that was typed in it under its id.
-        const typedIn = idsWithoutDraft(tabs, homeTabs);
+      if (anchorKey) dropStoredDrafts(anchorKey, isStored, sessionId);
+      if (readComposeRunState(Date.now())?.tabs.some(isTabEntry)) {
         const isOpenHere = (tabId: string): boolean => claimsRef.current.has(tabId);
-        changeHomeTabs(entries =>
-          removeDraftsOfTabs(removeStoredDrafts(entries, isStored, sessionId, isOpenHere), sessionId, typedIn)
-        );
+        changeHomeTabs(entries => removeStoredDrafts(entries, isStored, sessionId, isOpenHere));
       }
     },
     onFailure: (sessionId, err) =>
@@ -791,7 +790,12 @@ export function WorkspacePane({
       }),
     onRefused: (sessionId, openTabs) => {
       // The copy of a record has the tabs already: it is written when they change.
-      if (!tabRequestRef.current.tabAnchorKey) keepHomeText(openTabs, sessionId);
+      if (tabRequestRef.current.tabAnchorKey) return;
+      // The content of a tab can have changed since the save was sent.
+      // One that is not open any more was closed, and is not named.
+      const isOpen = sessionId === chatSessionIdRef.current;
+      const { tabs } = managerRef.current.serializeForPersistence();
+      keepHomeText(isOpen ? tabs.filter(({ id }) => openTabs.some(tab => tab.id === id)) : openTabs, sessionId);
     },
     onDeleted: (sessionId, openTabs) => {
       const own = takeOverTextOfDeletedSources();
@@ -840,7 +844,7 @@ export function WorkspacePane({
     ({ id, sessionId, html, isKept }) => {
       if (distinctTabId(id, null) === null || claimsRef.current.has(id)) return false;
       if (sessionId && isSessionDeleted(sessionId)) return false;
-      if (html === null ? saver.isTabStored(sessionId, id) : saver.isDraftStored(sessionId, id, html)) return false;
+      if (html !== null && saver.isDraftStored(sessionId, id, html)) return false;
       return isKept || draftsOfTab(id).length > 0;
     },
     [saver, isSessionDeleted]
@@ -850,9 +854,43 @@ export function WorkspacePane({
       change: (entries: ComposeRunPersistenceSnapshot | null, now: number) => ComposeRunPersistenceSnapshot | null
     ): void => {
       const now = Date.now();
-      changeComposeRunState(entries => change(entries, now), isTextElsewhere, now);
+      const isOpenHere = (tabId: string): boolean =>
+        managerRef.current.getSnapshot().tabs.some(({ id }) => id === tabId);
+      changeComposeRunState(entries => change(entries, now), isTextElsewhere, now, undefined, isOpenHere);
     },
     [isTextElsewhere]
+  );
+
+  /**
+   * Chat `sessionId`, which is not open here, was deleted. No session opens the tabs that the browser's own copies keep for it, so the
+   * text the person typed in them is kept without a session, in every copy: a chat can have been open on more than one record.
+   */
+  const keepTextOfDeletedChat = React.useCallback(
+    (sessionId: string): void => {
+      // A tab that is kept with its text needs only its session taken off.
+      const textOf = (tabs: readonly LocalTab[]): LocalTab[] =>
+        tabsWithUnsavedText(tabs.filter(tab => !holdsDraft(tab)), sessionId, isSessionDeleted);
+      changeHomeTabs((entries, now) => {
+        const tabs = (entries?.tabs ?? []).filter(entry => entry.sessionId === sessionId);
+        const drafts = textOf(draftTabsOf({ version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs }, sessionId));
+        return tabs.length > 0 ? keepHomeDraftsOfDeletedSession(entries, sessionId, drafts, now) : entries;
+      });
+      for (const key of personalStorage()?.keys() ?? []) {
+        if (!key.startsWith(`${TAB_ANCHOR_KEY_PREFIX}__`)) continue;
+        const tabs = (readLocalTabCopy(key)?.tabs ?? []).filter(tab => isKeptHere(tab) && tab.sessionId === sessionId);
+        if (tabs.length > 0) keepDraftsOfDeletedSession(key, sessionId, textOf(tabs), isTextElsewhere);
+      }
+    },
+    [isSessionDeleted, changeHomeTabs, isTextElsewhere]
+  );
+
+  /** The server holds the unsaved text of the tab. It never does for text that was typed in a tab which it has without a text. */
+  const isTextStored = React.useCallback(
+    (tab: SerializableWorkspaceTab, sessionId: string | null | undefined): boolean => {
+      const html = unsavedDraftHtmlOf(tab.widgetType, tab.widgetData);
+      return html !== null && saver.isDraftStored(sessionId, tab.id, html);
+    },
+    [saver]
   );
 
   /**
@@ -862,34 +900,25 @@ export function WorkspacePane({
   const keepHomeText = React.useCallback(
     (openTabs: readonly SerializableWorkspaceTab[], sessionId: string | null | undefined): void => {
       const owner = sessionOfDrafts(sessionId);
-      const kept = tabsWithUnsavedText(openTabs, sessionId, isSessionDeleted).filter(tab => {
-        const html = unsavedDraftHtmlOf(tab.widgetType, tab.widgetData);
-        return html === null ? !saver.isTabStored(sessionId, tab.id) : !saver.isDraftStored(sessionId, tab.id, html);
-      });
+      const kept = tabsWithUnsavedText(openTabs, sessionId, isSessionDeleted).filter(
+        tab => !isTextStored(tab, sessionId)
+      );
       changeHomeTabs((entries, now) =>
-        keepDraftsOfSession(
-          removeDraftsOfTabs(entries, owner, idsWithoutDraft(openTabs, entries), true),
-          kept,
-          now,
-          owner
-        )
+        keepDraftsOfSession(removeDraftsOfTabs(entries, owner, idsWithoutDraft(openTabs, entries)), kept, now, owner)
       );
     },
-    [saver, sessionOfDrafts, isSessionDeleted, changeHomeTabs]
+    [isTextStored, sessionOfDrafts, isSessionDeleted, changeHomeTabs]
   );
 
-  /** Write the open tabs to the copy of a record. A tab the server does not hold goes with the text typed in it, or says that there is one. */
+  /** Write the open tabs to the copy of a record. A tab in which the person typed goes with that text, or says that there is one. */
   const writeLocalCopy = React.useCallback(
     (anchorKey: string, snapshot: WorkspaceTabPersistenceSnapshot, sessionId: string | null | undefined): void => {
-      const tabs = snapshot.tabs.map(
-        tab => (!saver.isTabStored(sessionId, tab.id) && tabsWithUnsavedText([tab], sessionId, isSessionDeleted)[0]) || tab
-      );
+      const tabs = snapshot.tabs.map(tab => tabsWithUnsavedText([tab], sessionId, isSessionDeleted)[0] ?? tab);
       writeLocalTabCopy(
         anchorKey,
         { ...snapshot, tabs },
         sessionOfDrafts(sessionId),
-        (tabId, html) =>
-          html === null ? saver.isTabStored(sessionId, tabId) : saver.isDraftStored(sessionId, tabId, html),
+        (tabId, html) => saver.isDraftStored(sessionId, tabId, html),
         isTextElsewhere
       );
     },
@@ -945,10 +974,10 @@ export function WorkspacePane({
   }, [isSessionDeleted, keepTextHere, syncState, changeHomeTabs]);
 
   /**
-   * An editor holds unsaved work, or has written its text. A tab finds that text only when the tab itself is opened again, so while
-   * the server does not hold the tab, the browser's own copy names it. The text of an answer whose session was deleted becomes the
-   * tab's own, also when the server holds the tab. A blank page is named with the text as it is now: two blank pages with the
-   * same text would open as one.
+   * An editor holds unsaved work, or has written its text. A tab finds that text only when the tab itself is opened again, so the
+   * browser's own copy names it until the server holds that text, whether or not it holds the tab. The text of an answer whose
+   * session was deleted becomes the tab's own. A blank page is named with the text as it is now: two blank pages with the same text
+   * would open as one.
    */
   const handleTabUnsavedWorkChange = React.useCallback(
     (tabId: string, hasUnsavedWork: boolean, shownDraftId?: string): void => {
@@ -958,7 +987,7 @@ export function WorkspacePane({
       }
       unsavedTabsRef.current.set(tabId, shownDraftId);
       const sessionId = chatSessionIdRef.current;
-      if (takeOverTextOfDeletedSources().has(tabId) || saver.isTabStored(sessionId, tabId)) return;
+      if (takeOverTextOfDeletedSources().has(tabId)) return;
       const tab = managerRef.current.serializeForPersistence().tabs.find(({ id }) => id === tabId);
       const text = tab ? typedTextOf(tab, sessionId, isSessionDeleted) : null;
       if (!tab || !text) return;
@@ -972,7 +1001,7 @@ export function WorkspacePane({
         unsavedDraftHtmlOf('compose', kept.widgetData) === (text.isPlain ? text.typed.html : null);
       if (!isKept) keepTextHere([tab], sessionId);
     },
-    [saver, sessionOfDrafts, isSessionDeleted, keepTextHere, takeOverTextOfDeletedSources]
+    [sessionOfDrafts, isSessionDeleted, keepTextHere, takeOverTextOfDeletedSources]
   );
 
   /** The upload a Compose tab was opened from, by tab id, once it was saved as a document: opening the upload again shows that tab. */
@@ -994,7 +1023,7 @@ export function WorkspacePane({
     if (write) pending?.();
   }, []);
 
-  /** The tabs that this window, and no other one, has open with text that only the browser holds. */
+  /** The Compose tabs that this window, and no other one, has open. */
   const claimsRef = React.useRef(new OpenTabClaims());
   const holdOpenTabs = React.useCallback((sessionId: string | null | undefined): void => {
     // The manager's own tabs: one that was opened is there before it is rendered.
@@ -1035,7 +1064,7 @@ export function WorkspacePane({
   }, [persistTabs]);
 
   // The open conversation was deleted, here or in another window. The server answers a save with that, and then the text of the
-  // unsaved drafts is kept here (see `onDeleted` above).
+  // unsaved drafts is kept here (see `onDeleted` above). What the browser keeps for another chat is changed at once.
   React.useEffect(
     () =>
       onChatDeleted(sessionId => {
@@ -1043,9 +1072,10 @@ export function WorkspacePane({
         else {
           deletedSessionsRef.current.add(sessionId);
           takeOverTextOfDeletedSources();
+          keepTextOfDeletedChat(sessionId);
         }
       }),
-    [chatSessionId, persistTabs, takeOverTextOfDeletedSources]
+    [chatSessionId, persistTabs, takeOverTextOfDeletedSources, keepTextOfDeletedChat]
   );
 
   // ---------------------------------------------------------------------------
@@ -1423,16 +1453,19 @@ export function WorkspacePane({
 
       const isCopyOpened = !opening.isDocumentOnly && (opening.isSwitch || !isExistingAnalysis);
       const readCopy = (): LocalTabCopy | null => (tabAnchorKey ? readLocalTabCopy(tabAnchorKey) : null);
-      const readHomeDrafts = (): SerializableWorkspaceTab[] =>
+      const readHomeDrafts = (): LocalTab[] =>
         isHomeSurfaceRef.current ? draftTabsOf(readComposeRunState(Date.now()), chatSessionId) : [];
-      // Text took the place of the answer the tab was opened with, and the server does not have it yet: the tab opens with the
-      // text, unless another window has it open. Then it opens as the server returned it.
+      // The server returned a tab without its text, and the tab does not find the text by itself: the text took the place of the
+      // answer the tab was opened with, or the text of a blank page is only in the browser's own copy. The tab opens with the text,
+      // unless another window has it open. Then it opens as the server returned it.
       const drafts = (isCopyOpened ? [...localTabsOf(readCopy(), chatSessionId), ...readHomeDrafts()] : []).filter(
         (tab) => holdsDraft(tab) && distinctTabId(tab.id, null) !== null
       );
       const newerTabs = new Map(
         (stored?.tabs ?? []).flatMap(tab => {
-          const newer = !tab.state && isDraftedTab(tab) ? drafts.find(({ id }) => id === tab.id) : undefined;
+          const isBlank = tab.widgetType === 'compose' && !holdsDraft(tab) && composeTabInstanceKey(tab) === undefined;
+          const hasNoText = isDraftedTab(tab) || (isBlank && !typedTextOf(tab, chatSessionId, isSessionDeleted));
+          const newer = !tab.state && hasNoText ? drafts.find(({ id }) => id === tab.id) : undefined;
           return newer ? [[tab.id, newer] as const] : [];
         })
       );
@@ -1448,7 +1481,10 @@ export function WorkspacePane({
         if (stored && !opening.isDocumentOnly) {
           await addTabs({
             ...stored,
-            tabs: stored.tabs.map(tab => (freeIds.has(tab.id) && newerTabs.get(tab.id)) || tab),
+            tabs: stored.tabs.map(tab => {
+              const newer = freeIds.has(tab.id) ? newerTabs.get(tab.id) : undefined;
+              return newer ? withNewestText(newer, chatSessionId, isSessionDeleted) : tab;
+            }),
           });
         }
         if (cancelled) return;
@@ -1458,9 +1494,9 @@ export function WorkspacePane({
       }
 
       if (isCopyOpened) {
-        // The local copy is for a session without stored tabs, and for a draft that is stored nowhere else. After a session
-        // switch it holds the tabs of the prior session, so only drafts are taken from it. A draft whose tab the server
-        // returned without its content stays in the copy, unopened.
+        // The local copy is for a session without stored tabs, and for a tab with unsaved text that the server did not return.
+        // After a session switch it holds the tabs of the prior session, so only those with text are taken from it. A draft whose
+        // tab the server returned without its content stays in the copy, unopened.
         const isLocalCopyNeeded = !opening.isSwitch && !manager.getSnapshot().tabs.some((t) => t.kind === 'widget');
         const heldBackIds = (stored?.tabs ?? []).filter((t) => t.state).map((t) => t.id);
         const copy = readCopy();
@@ -1488,7 +1524,9 @@ export function WorkspacePane({
           const areFree = await Promise.all(kept.map(isFreeHere));
           if (cancelled) return;
           await addTabs({
-            tabs: kept.filter((_, index) => areFree[index]),
+            tabs: kept
+              .filter((_, index) => areFree[index])
+              .map(tab => withNewestText(tab, chatSessionId, isSessionDeleted)),
             activeTabId: isLocalCopyNeeded ? (copy?.activeTabId ?? null) : null,
           });
           if (cancelled) return;
@@ -1832,14 +1870,11 @@ export function WorkspacePane({
   }, [tabState.tabs, chatSessionId, isHomeSurface, sessionOfDrafts, changeHomeTabs]);
 
   // The unsaved text of the open tabs goes with the session that is open now, also when the person goes on without one: the
-  // browser's own copy names every tab with text that this session has not stored.
+  // browser's own copy names every tab with text that is not stored in this session.
   React.useEffect(() => {
-    const tabs = managerRef.current.serializeForPersistence().tabs.filter(tab => {
-      const html = unsavedDraftHtmlOf(tab.widgetType, tab.widgetData);
-      return html === null ? !saver.isTabStored(chatSessionId, tab.id) : !saver.isDraftStored(chatSessionId, tab.id, html);
-    });
+    const tabs = managerRef.current.serializeForPersistence().tabs.filter(tab => !isTextStored(tab, chatSessionId));
     if (tabsWithUnsavedText(tabs, chatSessionId, isSessionDeleted).length > 0) keepTextHere(tabs, chatSessionId);
-  }, [tabState.tabs, chatSessionId, tabAnchorKey, saver, isSessionDeleted, keepTextHere]);
+  }, [tabState.tabs, chatSessionId, tabAnchorKey, isTextStored, isSessionDeleted, keepTextHere]);
 
   // Background-run capture (round-4 dismiss signal): `nda_review_background_run` fires true when a
   // review whose progress modal was dismissed ("Continue working in background") is still executing.

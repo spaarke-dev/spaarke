@@ -106,7 +106,7 @@ describe('a tab with a drafted answer in which the person typed', () => {
     isTextHere: true as const,
   };
 
-  it('is held with its ids, for its session, until the server holds the tab', () => {
+  it('is held with its ids, for its session, whatever the server holds, until the tab is written without text', () => {
     writeLocalTabCopy(KEY, { tabs: [drafted], activeTabId: 'a' }, SESSION, never);
     expect(raw()).not.toContain('Synthetic');
     expect(localTabsOf(readLocalTabCopy(KEY), SESSION)).toMatchObject([{ id: 'a', widgetData: drafted.widgetData }]);
@@ -117,14 +117,25 @@ describe('a tab with a drafted answer in which the person typed', () => {
     dropStoredDrafts(KEY, () => true, 'session-2');
     expect(localTabsOf(readLocalTabCopy(KEY), SESSION).map((t) => t.id)).toContain('a');
 
-    dropStoredDrafts(KEY, (_id, html) => html === null, SESSION);
+    dropStoredDrafts(KEY, () => true, SESSION);
+    expect(readLocalTabCopy(KEY)?.tabs.find((t) => t.id === 'a')?.isTextHere).toBe(true);
+
+    const { isTextHere: _isTextHere, ...withoutText } = drafted;
+    writeLocalTabCopy(KEY, { tabs: [withoutText], activeTabId: 'a' }, SESSION, never);
     expect(readLocalTabCopy(KEY)?.tabs.some((t) => t.isTextHere)).toBe(false);
   });
 
   it('is not held for any other session once its own was deleted', () => {
     writeLocalTabCopy(KEY, { tabs: [drafted], activeTabId: 'a' }, SESSION, never);
     keepDraftsOfDeletedSession(KEY, SESSION, []);
-    expect(readLocalTabCopy(KEY)?.tabs.some((t) => t.isTextHere)).toBe(false);
+    expect(readLocalTabCopy(KEY)?.tabs).toEqual([]);
+  });
+
+  it('stays held for the session it is open in when that of the answer is deleted', () => {
+    writeLocalTabCopy(KEY, { tabs: [drafted], activeTabId: 'a' }, 'session-2', never);
+    keepDraftsOfDeletedSession(KEY, SESSION, []);
+    expect(localTabsOf(readLocalTabCopy(KEY), 'session-2')).toMatchObject([{ id: 'a', isTextHere: true }]);
+    expect(localTabsOf(readLocalTabCopy(KEY), 'session-3')).toEqual([]);
   });
 });
 

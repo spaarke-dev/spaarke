@@ -79,8 +79,6 @@ interface SessionSaves {
   failures: number;
   /** The draft text the server holds, by tab id. */
   storedDrafts: Map<string, string>;
-  /** The ids of the tabs the server holds. */
-  storedIds: Set<string>;
   /** Stored tabs that are not shown. */
   unseen: SerializableWorkspaceTab[];
 }
@@ -119,7 +117,6 @@ export class SessionTabSaver {
         isSending: false,
         failures: 0,
         storedDrafts: new Map(),
-        storedIds: new Set(),
         unseen: [],
       };
       this._sessions.set(sessionId, session);
@@ -184,7 +181,6 @@ export class SessionTabSaver {
     const session = this._of(sessionId);
     session.closed.add(tabId);
     session.storedDrafts.delete(tabId);
-    session.storedIds.delete(tabId);
   }
 
   /** The person discarded the tab's unsaved draft, or saved it as a document. */
@@ -197,11 +193,6 @@ export class SessionTabSaver {
   /** The server holds `html` as the draft of tab `tabId`. */
   isDraftStored(sessionId: string | null | undefined, tabId: string, html: string): boolean {
     return !!sessionId && this._sessions.get(sessionId)?.storedDrafts.get(tabId) === html;
-  }
-
-  /** The server holds the tab, whatever it has of its content. */
-  isTabStored(sessionId: string | null | undefined, tabId: string): boolean {
-    return !!sessionId && this._sessions.get(sessionId)?.storedIds.has(tabId) === true;
   }
 
   /** Send a waiting save of the session now, for example because the person goes to another session. */
@@ -287,7 +278,6 @@ export class SessionTabSaver {
     if (isApiError(error, 404)) {
       // The server holds nothing for the session. Without one of the codes it may not know the session yet.
       session.storedDrafts.clear();
-      session.storedIds.clear();
       if (NO_SESSION_CODES.includes(problemOf(error)?.errorCode)) {
         this._onDeleted(sessionId, session, session.pending ?? snapshot);
       }
@@ -317,9 +307,8 @@ export class SessionTabSaver {
     this._options.onDeleted?.(sessionId, tabs);
   }
 
-  /** The server holds the tabs of `snapshot`, and no others. */
+  /** The server holds the unsaved drafts of `snapshot`. */
   private _rememberStored(session: SessionSaves, snapshot: WorkspaceTabPersistenceSnapshot | null): void {
-    session.storedIds = new Set((snapshot?.tabs ?? []).map((tab) => tab.id).filter((id) => !session.closed.has(id)));
     for (const tab of snapshot?.tabs ?? []) {
       const html = unsavedDraftHtmlOf(tab.widgetType, tab.widgetData);
       if (html !== null && !session.closed.has(tab.id) && !session.discarded.has(tab.id)) session.storedDrafts.set(tab.id, html);
