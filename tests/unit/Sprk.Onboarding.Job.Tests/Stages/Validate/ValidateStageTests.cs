@@ -77,7 +77,7 @@ public class ValidateStageTests
             """;
         using var sample = await MappedAsync(cases, definition: definition);
         sample.Schema.Column(Matters, new ColumnMetadata("sprk_matternumber", "String", true, false, 100, IsValidForCreate: true));
-        sample.Schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "DateOnly"));
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "TimeZoneIndependent"));
 
         (await sample.ValidateAsync()).Should().BeNull("matters may lose a row");
 
@@ -166,7 +166,7 @@ public class ValidateStageTests
             2,PAT,Walrus-Title,2026-02-01,10,OPEN,2026-02-01
             """;
         using var sample = await MappedAsync(cases, definition: definition);
-        sample.Schema.Column(Matters, new ColumnMetadata("sprk_closeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "DateOnly"));
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_closeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "TimeZoneIndependent"));
 
         (await sample.ValidateAsync()).Should().BeNull();
 

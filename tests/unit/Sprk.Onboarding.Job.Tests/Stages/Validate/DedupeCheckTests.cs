@@ -945,23 +945,39 @@ public class DedupeCheckTests
         (scene.Decided.Records.Keys.Single(), Dropped(scene).Single()).Should().Be((0, "1:0"));
     }
 
-    [Fact]
-    public async Task ADate_IsComparedAsItsColumnStoresIt()
+    [Theory]
+    [InlineData("+02:00")]
+    [InlineData("-05:00")]
+    public async Task ADate_IsComparedAsItsColumnStoresIt(string offset)
     {
         var scene = new ParentScene().Rule("matters", "by_opened", SourceDuplicate.Flag, ExistingDuplicate.Skip, "sprk_mattername", "sprk_openeddate");
-        scene.Schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, DateTimeBehavior: "DateOnly"));
+        scene.Schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, DateTimeBehavior: "TimeZoneIndependent"));
         scene.With(Matters,
-            Row("matters", "1", ("sprk_mattername", "Lynx"), ("sprk_openeddate", "2026-02-01T00:00:00+02:00")),
-            Row("matters", "2", ("sprk_mattername", "Lynx"), ("sprk_openeddate", "2026-02-02T00:00:00+02:00")));
+            Row("matters", "1", ("sprk_mattername", "Lynx"), ("sprk_openeddate", $"2026-02-01T00:00:00{offset}")),
+            Row("matters", "2", ("sprk_mattername", "Lynx"), ("sprk_openeddate", $"2026-02-02T00:00:00{offset}")));
         scene.Existing.Add(Matters, null, columns: [("sprk_mattername", "Lynx"), ("sprk_openeddate", new DateTime(2026, 2, 1))]);
         await scene.CheckAsync();
 
         Found(scene).Should().Equal("sprk_matter 1 ONBOARDING_RECORD_SKIPPED");
     }
 
+    [Fact]
+    public async Task TwoRowsWithOneWrittenTime_AreDuplicates_WhateverTheirOffsets()
+    {
+        var scene = new ParentScene().Rule("matters", "by_opened", SourceDuplicate.KeepFirst, ExistingDuplicate.Skip, "sprk_mattername", "sprk_openeddate");
+        scene.Schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, DateTimeBehavior: "TimeZoneIndependent"));
+        await scene.With(Matters,
+            Row("matters", "1", ("sprk_mattername", "Lynx"), ("sprk_openeddate", "2026-02-01T09:00:00+02:00")),
+            Row("matters", "2", ("sprk_mattername", "Lynx"), ("sprk_openeddate", "2026-02-01T09:00:00-05:00")),
+            Row("matters", "3", ("sprk_mattername", "Lynx"), ("sprk_openeddate", "2026-02-01T07:00:00+00:00"))).CheckAsync();
+
+        Dropped(scene).Should().Equal("1:0");
+    }
+
     [Theory]
     [InlineData("Lookup", false, null)]
     [InlineData("DateTime", false, null)]
+    [InlineData("DateTime", false, "Another")]
     [InlineData("String", true, null)]
     [InlineData("String", null, null)]
     [InlineData(null, false, null)]

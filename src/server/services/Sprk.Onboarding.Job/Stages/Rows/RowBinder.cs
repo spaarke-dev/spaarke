@@ -6,7 +6,6 @@ using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
-using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 namespace Sprk.Onboarding.Job.Stages.Rows;
 
@@ -17,7 +16,8 @@ internal readonly record struct ParentTarget(Guid? Record, BatchParentId? Row);
 internal readonly record struct BoundParent(string Column, string Table, ParentTarget Parent);
 
 /// <summary>One staged row as SDK values.</summary>
-/// <param name="Columns">The columns that a create of the row sets, by name.</param>
+/// <param name="Columns">The columns that a create of the row sets, by name. Empty when a column was refused. While <paramref name="BatchParents"/>
+/// or <paramref name="Deferred"/> holds a lookup, the row names more than these columns do.</param>
 /// <param name="BatchParents">The lookups to a row of the batch that the create needs.</param>
 /// <param name="Deferred">The lookups of the second pass, to a record or to a row of the batch.</param>
 /// <param name="Creator">The user that the source's creator stands for, or null.</param>
@@ -48,10 +48,11 @@ internal static class RowBinder
     /// <param name="row">The row as it is staged.</param>
     /// <param name="columns">The table's column metadata.</param>
     /// <param name="lookups">The lookups of the table's descriptor, by column.</param>
-    /// <param name="findParent">Finds the parent that a key names; it is given the lookup and the staged text.</param>
+    /// <param name="parents">What the row's parent keys name, by lookup column. Which keys it has is <see cref="Validate.ParentKeys"/>'s to say; a
+    /// key without an entry has no parent.</param>
     public static BoundRow Bind(
         IReadOnlyDictionary<string, object?> row, IReadOnlyDictionary<string, ColumnMetadata> columns,
-        IReadOnlyDictionary<string, ParentLookup> lookups, Func<ParentLookup, string, ParentTarget> findParent)
+        IReadOnlyDictionary<string, ParentLookup> lookups, IReadOnlyDictionary<string, ParentTarget> parents)
     {
         Dictionary<string, object> bound = new(StringComparer.Ordinal);
         List<BoundParent> batchParents = [];
@@ -86,7 +87,7 @@ internal static class RowBinder
                 // A lookup by id has its record; the value of any other is a text that names the parent.
                 var parent = IsById(row, member, lookup)
                     ? new ParentTarget(((EntityReference)converted!).Id, null)
-                    : findParent(lookup, (string)value!);
+                    : parents.GetValueOrDefault(member);
                 if ((parent.Record is null) == (parent.Row is null) || parent.Record == Guid.Empty)
                 {
                     refusals.Add((member, StageCodes.ParentMissing));
@@ -107,7 +108,7 @@ internal static class RowBinder
         }
 
         var creator = row.GetValueOrDefault(MappedRowMembers.CreatorId) is string text && Guid.TryParseExact(text, "D", out var id) ? id : (Guid?)null;
-        return new BoundRow(bound, batchParents, deferred, creator, refusals);
+        return new BoundRow(refusals.Count > 0 ? new Dictionary<string, object>() : bound, batchParents, deferred, creator, refusals);
     }
 
     /// <summary>
@@ -142,14 +143,7 @@ internal static class RowBinder
         }
         else if (type is "DateTime" && TransformValues.Moment(value) is { } moment)
         {
-            DateTime? date = metadata!.DateTimeBehavior switch
-            {
-                DedupeKeyPart.DateOnly => moment.Date,
-                "UserLocal" => moment.UtcDateTime,
-                "TimeZoneIndependent" => moment.DateTime,
-                _ => null,
-            };
-            if (date is not { } given)
+            if (DateOf(moment, metadata!.DateTimeBehavior) is not { } given)
             {
                 return (FieldMappingReason.ColumnNotWritable, null);
             }
@@ -164,6 +158,18 @@ internal static class RowBinder
 
         return MappedValueFit.Check(columns, column, bound, MappedValueOperation.Create);
     }
+
+    /// <summary>What a date column of <paramref name="behaviour"/> gets of a staged date, or null when the behaviour is none that is known.</summary>
+    public static DateTime? DateOf(DateTimeOffset date, string? behaviour) => behaviour switch
+    {
+        "DateOnly" => date.Date,
+        "UserLocal" => date.UtcDateTime,
+        "TimeZoneIndependent" => date.DateTime,
+        _ => null,
+    };
+
+    /// <summary>Whether a date column of <paramref name="behaviour"/> takes a date at all.</summary>
+    public static bool TakesDates(string? behaviour) => DateOf(default, behaviour) is not null;
 
     /// <summary>Whether the value is the record's id: a reference table's row, or a person who is a contact's id.</summary>
     private static bool IsById(IReadOnlyDictionary<string, object?> row, string column, ParentLookup lookup) =>

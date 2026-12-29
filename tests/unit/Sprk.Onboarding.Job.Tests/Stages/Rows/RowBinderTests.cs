@@ -1,9 +1,13 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Stages.Map;
 using Sprk.Onboarding.Job.Stages.Rows;
+using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Staging;
+using Sprk.Onboarding.Job.Tests.Stages.Validate;
 using Xunit;
 
 namespace Sprk.Onboarding.Job.Tests.Stages.Rows;
@@ -56,7 +60,6 @@ public class RowBinderTests
         Lookup("sprk_later", "sprk_organization", deferred: true),
     }.ToDictionary(lookup => lookup.Column);
 
-    private readonly List<(string Column, string Key)> _asked = [];
     private ParentTarget _parent;
 
     public static TheoryData<string, object, object> Bound => new()
@@ -130,7 +133,6 @@ public class RowBinderTests
         row.Refusals.Should().Equal((column, code));
         row.Columns.Should().BeEmpty();
         (row.BatchParents.Count + row.Deferred.Count).Should().Be(0);
-        _asked.Should().BeEmpty("a lookup is judged before its parent is looked for");
     }
 
     [Theory]
@@ -189,14 +191,15 @@ public class RowBinderTests
     }
 
     [Fact]
-    public void AReferenceId_AndAContactsId_AreBoundAsTheyAre_WithoutAsking()
+    public void AReferenceId_AndAContactsId_AreBoundAsTheyAre_WhateverTheParentsAre()
     {
+        _parent = new ParentTarget(Guid.NewGuid(), null);
+
         var row = Bind(("sprk_mattertype", Id), ("sprk_attorney", Id), ("$userkind.sprk_attorney", "contact"));
 
         row.Refusals.Should().BeEmpty();
         row.Columns["sprk_mattertype"].Should().Be(new EntityReference("sprk_mattertype_ref", Guid.Parse(Id)));
         row.Columns["sprk_attorney"].Should().Be(new EntityReference("contact", Guid.Parse(Id)));
-        _asked.Should().BeEmpty();
     }
 
     [Fact]
@@ -205,7 +208,6 @@ public class RowBinderTests
         var row = Bind(("sprk_attorney", "person-7"), ("$userkind.sprk_attorney", "contact"));
 
         row.Refusals.Should().Equal(("sprk_attorney", WrongType));
-        _asked.Should().BeEmpty();
     }
 
     [Theory]
@@ -221,7 +223,6 @@ public class RowBinderTests
         row.Refusals.Should().BeEmpty();
         var reference = row.Columns["sprk_attorney"].Should().BeOfType<EntityReference>().Subject;
         (reference.LogicalName, reference.Id, reference.KeyAttributes.Count).Should().Be(("contact", record, 0));
-        _asked.Should().Equal(("sprk_attorney", " person-7"));
     }
 
     [Fact]
@@ -281,7 +282,42 @@ public class RowBinderTests
 
         row.Refusals.Should().BeEmpty();
         row.Columns.Should().BeEmpty();
-        _asked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ARowWithARefusal_HasNoColumns()
+    {
+        var row = Bind(("sprk_text", "a"), ("sprk_whole", "b"));
+
+        row.Refusals.Should().Equal(("sprk_whole", WrongType));
+        row.Columns.Should().BeEmpty();
+    }
+
+    /// <summary>The keys of a row are read as the parents were asked for: by the column the mapping names, without the blanks around them.</summary>
+    [Fact]
+    public void AParentNamedByAnotherColumn_IsBound_AlsoWithBlanksAroundItsValue()
+    {
+        var definition = ValidationContexts.Definition(ValidationContexts.Entity("hearings", "sprk_event"), ValidationContexts.Entity("matters", "sprk_matter")) with
+        {
+            Relationships = [ParentScene.Parent("hearings", "sprk_regardingmatter", "matters", "sprk_mattername")],
+        };
+        var given = ValidationContexts.Of(Guid.NewGuid(), Guid.NewGuid(), definition);
+        var context = new ValidationContext(
+            given.BatchId, definition, given.Mapping with { Tables = [new MappedTableCounts("sprk_event", 1, 1, [])] }, given.Extract, []);
+        var descriptors = new TableDescriptorRegistry(TableDescriptorFile.Embedded(), RecordInvariants.Entries);
+        Dictionary<string, object?> staged = new() { ["$entity"] = "hearings", ["sprk_regardingmatter"] = "  Lynx " };
+        var record = Guid.NewGuid();
+
+        var named = new ParentKeys(context, descriptors).Of("sprk_event", staged).Should().ContainSingle().Subject;
+        var row = RowBinder.Bind(
+            staged,
+            new Dictionary<string, ColumnMetadata> { ["sprk_regardingmatter"] = Column("sprk_regardingmatter", "Lookup", targets: ["sprk_matter"]) },
+            descriptors.Find("sprk_event")!.ParentLookups.ToDictionary(lookup => lookup.Column),
+            new Dictionary<string, ParentTarget> { [named.Lookup.Column] = new(record, null) });
+
+        (named.Column.Column, named.Key).Should().Be(("sprk_mattername", "Lynx"));
+        row.Refusals.Should().BeEmpty();
+        row.Columns["sprk_regardingmatter"].Should().Be(new EntityReference("sprk_matter", record));
     }
 
     [Fact]
@@ -322,11 +358,7 @@ public class RowBinderTests
 
     private BoundRow Bind(params (string Member, object? Value)[] members) => RowBinder.Bind(
         members.ToDictionary(member => member.Member, member => member.Value), Columns, Lookups,
-        (lookup, key) =>
-        {
-            _asked.Add((lookup.Column, key));
-            return _parent;
-        });
+        Lookups.Keys.ToDictionary(column => column, _ => _parent));
 
     private static ColumnMetadata Column(
         string name, string type, int? maxLength = null, decimal? min = null, decimal? max = null, int[]? options = null, string[]? targets = null,
