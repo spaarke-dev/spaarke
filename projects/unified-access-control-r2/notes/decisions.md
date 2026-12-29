@@ -3791,3 +3791,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 spa-r4 #4817, build rule 10: an empty contact standing-grant flag counts as read once the BFF's read of that column is proven; AGREE with 7 conditions by message. Not proven, faulted or no row stays unread. Full SHA after two Opus passes.
 - 2026-12-29 rules PR 4874 LANDED ae92ff8e4876e9fbb71a651ce4cbfb64bd332ae6 (compared, identical to the agreed head). The Docketing layout row on dev still waits for the owner's go in that session.
 - 2026-12-29 IP lock of the two base dates LANDED on the IP branch 3783b8d92d2d4b9587818648ffe3fe8db657d5b3 (compared: only IP's current-task.md differs from the agreed head). Not on master, nothing on DEV.
+- 2026-12-29 rules 405ap: one point of slice S2 moves to S3; agreed with conditions by message. It becomes a line of its own on the switch-on list of Rules:IpRenewals:Enabled. The joined head comes with its full SHA after two passes.
