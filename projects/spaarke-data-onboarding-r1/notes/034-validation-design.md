@@ -88,12 +88,12 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **For slice 5:** the writer refuses a row whose record another batch landed (`RowOwnedByOtherBatch`). Such rows have to be reported before the approval, or a delta is approved with rows the load refuses; decide it together with 037's update by record id.
 **Decided by the owner (2026-12-29, D-ON-30):** an organization whose main contact is refused or missing loads without that contact, and the report lists it as a warning.
 
-**D-ON-30 as built.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
-- *The job refuses to start* when an optional lookup is not of the second pass, or files the row.
+**D-ON-30 as built** (on master, PR #4910)**.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
+- *The job refuses to start* when an optional lookup is not of the second pass, files the row, or stands on a table with record rules (uac-r2, 2026-12-29: the rules judge a row before it is known which parents are rejected). A new optional lookup on any table goes to uac-r2 first.
 - *Which rows.* The parent is missing, more than one, or rejected by any check, the cascade included. A row that is loaded has a warning with the code that would reject it otherwise; its reason ends with "The row is loaded without it."
 - *Decision list:* a line `without` with `column` and `from`. The accepted row has no such member, so the hash covers it, and an update leaves what the record has. Only a loaded row has such a line. A lookup that names a dropped contact moves to the row that stands for it, and is left out when that one is rejected.
-- *Section `referential`:* `loadedWithout` counts the lines per table and column.
-- *Record rules.* A row is judged without an optional lookup that has no parent.
+- *Section `referential`:* `loadedWithout` has per table and column the number of `rows` and, in `withoutIt`, what follows for such a record. The words stand in the descriptor; every optional lookup has them.
+- *Record rules.* They meet no optional lookup, because the job refuses that combination.
 - *Known limits:* a main contact whose value does not fit the column, or whose mapping rule failed, still rejects the organization in the schema check. One filled by `user_ref` with a source user who cannot be taken does so too; that never goes unseen, because `unresolvedUsers` holds the whole batch until the users map is put right. A `required` rule on a main contact asks for a value in the source only, so such a row can still load without the contact. The load (037) reads the lines through `AcceptedRows` only and does not look for the parent again.
 
 ### Slice 5: dedupe
