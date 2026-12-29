@@ -31,6 +31,10 @@ internal sealed class InboundRun
     /// <summary>The email was read before it was too old for the email door (intake-pipeline-r1 task 040).</summary>
     internal const string SeenInTime = "intake:in-time";
 
+    /// <summary>The email door is done with an email whose run is not repeated. Not <see cref="Finished"/>: whether that run finished is not
+    /// known, and an earlier job of the email that is sent again would take it for complete (#4825).</summary>
+    internal const string DoorDone = "intake:done";
+
     /// <summary>The LAST write of a run.</summary>
     internal const string Finished = "finished";
 
@@ -62,6 +66,12 @@ internal sealed class InboundRun
 
     /// <summary>The email's row, once it is known. From then on a failure of the run is an unfinished email, not a failed capture.</summary>
     public Guid? CommunicationId { get; set; }
+
+    /// <summary>The job of this delivery was made longer ago than a marker lives, so what its earlier deliveries wrote may have expired.</summary>
+    public bool IsOlderThanItsMarkers { get; init; }
+
+    /// <summary>The row exists and an earlier job of it was sent again after its markers expired (#4825): the run must not end as done.</summary>
+    public bool MayBeUnfinished { get; set; }
 
     /// <summary>The lock's key, and the prefix of every marker.</summary>
     internal static string KeyFor(string graphMessageId) => $"comm-inbound:{graphMessageId}";

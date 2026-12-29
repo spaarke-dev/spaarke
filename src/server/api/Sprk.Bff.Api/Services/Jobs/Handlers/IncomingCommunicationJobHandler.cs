@@ -106,7 +106,8 @@ public class IncomingCommunicationJobHandler : IJobHandler
 
             // Delegate to processor — GUID-to-email resolution is handled inside the processor
             // via subscription-based matching (shared mailboxes can't be resolved via Graph Users API)
-            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct, job.JobId, isRetry: job.DeliveryCount > 1);
+            await _processor.ProcessAsync(mailboxIdentifier, messageId, payload.SubscriptionId, ct, job.JobId, isRetry: job.DeliveryCount > 1,
+                jobCreatedAt: job.CreatedAt);
 
             stopwatch.Stop();
             _logger.LogInformation(
@@ -154,13 +155,15 @@ public class IncomingCommunicationJobHandler : IJobHandler
     /// one before it stopped. At the last delivery the email stays as it is filed, its job is dead-lettered and the administrators are
     /// told once, so a file that can never be stored ends as a visible gap and never as success. Another run holding the lock is no
     /// failure of the email, so nobody is told. A message that is gone from the mailbox is not retried (#4717);
-    /// the administrators are told only when an earlier delivery failed, so the email may be lost through a fault of this side.
+    /// the administrators are told only when an earlier delivery failed, so the email may be lost through a fault of this side. Nor is an
+    /// email whose markers expired (#4825): no delivery can tell what it lacks, so its job goes back to the dead-letter at once.
     /// </summary>
     private async Task<JobOutcome> UnfinishedAsync(
         JobContract job, InboundEmailUnfinishedException unfinished, TimeSpan elapsed, CancellationToken ct)
     {
         // The exception itself is not logged: what it wraps can carry a name.
-        if (!job.IsFinalDelivery && unfinished.Reason != InboundEmailUnfinishedReason.MessageGone)
+        if (!job.IsFinalDelivery
+            && unfinished.Reason is not (InboundEmailUnfinishedReason.MessageGone or InboundEmailUnfinishedReason.TooOldToResume))
         {
             _logger.LogWarning(
                 "Incoming communication job {JobId} unfinished ({Reason}, {Cause}) on attempt {Attempt}/{MaxAttempts} (delivery "
@@ -201,6 +204,7 @@ public class IncomingCommunicationJobHandler : IJobHandler
                         InboundEmailUnfinishedReason.NotCreated => IncomingCommunicationProcessor.InboundAlert.NotCreated,
                         InboundEmailUnfinishedReason.MessageGone => IncomingCommunicationProcessor.InboundAlert.MessageGoneUnprocessed,
                         InboundEmailUnfinishedReason.StateUnknown => IncomingCommunicationProcessor.InboundAlert.StateUnknown,
+                        InboundEmailUnfinishedReason.TooOldToResume => IncomingCommunicationProcessor.InboundAlert.TooOldToResume,
                         InboundEmailUnfinishedReason.IntakeIncomplete => IncomingCommunicationProcessor.InboundAlert.IntakeIncomplete,
                         _ => IncomingCommunicationProcessor.InboundAlert.NotFinished,
                     },
