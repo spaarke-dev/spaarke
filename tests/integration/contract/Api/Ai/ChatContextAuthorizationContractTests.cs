@@ -698,6 +698,79 @@ public class ChatContextAuthorizationContractTests
         host.Access.Calls.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// #4893: the drop is made to the session as it is stored when the checks have passed, so what was saved while they ran stays.
+    /// MUTATION: saving the session read before the checks loses the file.
+    /// </summary>
+    [Fact]
+    public async Task Messages_DroppingTheStoredHost_KeepsWhatWasSavedWhileTheChecksRan()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var file = new ChatSessionFile("file-1", "saved.pdf", "application/pdf", 1, "", DateTimeOffset.UnixEpoch);
+        var session = UnauthorizableHostSession(host, id => host.ChangeSessionAsync(id, s => s with { UploadedFiles = [file] }));
+
+        var response = await host.SendAsync(Message(session), HttpCompletionOption.ResponseHeadersRead);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = (await host.ReadSessionAsync(session))!;
+        stored.HostContext.Should().BeNull();
+        stored.UploadedFiles.Should().ContainSingle().Which.FileId.Should().Be("file-1");
+    }
+
+    /// <summary>
+    /// #4893: a host set while the checks ran was not checked by this request: the turn is refused and that host stays.
+    /// MUTATION: without the look at the stored host, the new host is dropped and the turn runs.
+    /// </summary>
+    [Fact]
+    public async Task Messages_WhenAnotherHostWasSetWhileTheChecksRan_IsTheUniform403_AndThatHostStays()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var matter = host.Readable(Matters).ToString();
+        var session = UnauthorizableHostSession(
+            host, id => host.ChangeSessionAsync(id, s => s with { HostContext = new ChatHostContext("sprk_matter", matter) }));
+        var denied = host.SeedSession(hostContext: Host("sprk_matter", Guid.NewGuid()));
+
+        var response = await host.SendAsync(Message(session));
+        var plainDenial = await host.SendAsync(Message(denied));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Normalize(await response.Content.ReadAsStringAsync()).Should().Be(Normalize(await plainDenial.Content.ReadAsStringAsync()));
+        host.VerifyNoTurnRan();
+        (await host.ReadSessionAsync(session))!.HostContext!.EntityId.Should().Be(matter);
+    }
+
+    /// <summary>#4893: another request of the session dropped the host first: nothing is left to drop, and the turn proceeds.</summary>
+    [Fact]
+    public async Task Messages_WhenTheHostWasAlreadyDroppedWhileTheChecksRan_TheTurnProceeds()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = UnauthorizableHostSession(host, id => host.ChangeSessionAsync(id, s => s with { HostContext = null }));
+
+        (await host.SendAsync(Message(session), HttpCompletionOption.ResponseHeadersRead)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await host.ReadSessionAsync(session))!.HostContext.Should().BeNull();
+    }
+
+    /// <summary>
+    /// #4893: a session that is gone when the checks have passed is not written back.
+    /// MUTATION: saving the session read before the checks brings it back.
+    /// </summary>
+    [Fact]
+    public async Task Messages_WhenTheSessionIsGoneAfterTheChecks_Is403_AndItIsNotWrittenBack()
+    {
+        await using var host = await ChatAuthHost.StartAsync();
+        var session = UnauthorizableHostSession(host, id =>
+        {
+            host.Repo.Setup(r => r.GetSessionAsync(Tenant, id, It.IsAny<CancellationToken>())).ReturnsAsync((ChatSession?)null);
+            return host.WithServicesAsync(services => services.GetRequiredService<ITenantCache>()
+                .RemoveAsync(Tenant, ChatSessionManager.CacheResource, id, ChatSessionManager.CacheVersion));
+        });
+
+        (await host.SendAsync(Message(session))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        host.VerifyNoTurnRan();
+        (await host.ReadSessionAsync(session)).Should().BeNull();
+    }
+
     [Fact]
     public async Task Messages_AReaderOfEverythingTheSessionCarries_GetsTheSseStream()
     {
@@ -883,6 +956,26 @@ public class ChatContextAuthorizationContractTests
     // =========================================================================================
     // Helpers
     // =========================================================================================
+
+    /// <summary>A session with a host of an unauthorizable type; <paramref name="whileChecked"/> runs once, while its playbook is checked.</summary>
+    private static string UnauthorizableHostSession(ChatAuthHost host, Func<string, Task> whileChecked)
+    {
+        var playbook = Guid.NewGuid();
+        var session = host.SeedSession(hostContext: Host("contact", Guid.NewGuid()), playbookId: playbook);
+        var ran = false;
+        host.Playbooks.Setup(p => p.GetPlaybookAsync(playbook, It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (!ran)
+                {
+                    ran = true;
+                    await whileChecked(session);
+                }
+
+                return new PlaybookResponse { Id = playbook, Name = "Playbook", IsPublic = true, OwnerId = Guid.NewGuid() };
+            });
+        return session;
+    }
 
     private static object Host(string entityType, Guid entityId) => new { entityType, entityId = entityId.ToString() };
 

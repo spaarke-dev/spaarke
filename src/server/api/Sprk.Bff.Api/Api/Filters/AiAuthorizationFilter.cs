@@ -474,11 +474,26 @@ public class AiAuthorizationFilter : IEndpointFilter
             try
             {
                 // The turn routes re-read the session (and the dispatch orchestrator reads it itself), so the drop is
-                // persisted: from this turn on the session carries no host that was never checked.
+                // persisted: from this turn on the session carries no host that was never checked. It is taken out of the session as it
+                // is stored now (#4893): the checks above took a while, and what was saved meanwhile stays.
                 var sessionManager = httpContext.RequestServices.GetRequiredService<ChatSessionManager>();
-                await sessionManager.UpdateSessionCacheAsync(sessionToClean with { HostContext = null }, httpContext.RequestAborted);
-                _logger?.LogInformation(
-                    "[AI-AUTH-FILTER] Session {SessionId}: host context of an unauthorizable type dropped", sessionToClean.SessionId);
+                var stored = await sessionManager.GetSessionToSaveAsync(
+                    sessionToClean.TenantId, sessionToClean.SessionId, httpContext.RequestAborted);
+                switch (Classify(stored.HostContext).Kind)
+                {
+                    case HostKind.None:
+                        break; // already dropped, by another request of the session
+
+                    case HostKind.Unsupported:
+                        await sessionManager.UpdateSessionCacheAsync(stored with { HostContext = null }, httpContext.RequestAborted);
+                        _logger?.LogInformation(
+                            "[AI-AUTH-FILTER] Session {SessionId}: host context of an unauthorizable type dropped", stored.SessionId);
+                        break;
+
+                    default:
+                        // Another host was set meanwhile. This request did not check it, so it neither uses nor drops it.
+                        return Deny(httpContext, userId, "the session's host changed while the request was checked");
+                }
             }
             catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested)
             {
