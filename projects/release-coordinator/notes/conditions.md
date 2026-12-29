@@ -127,7 +127,7 @@ Applies to every later master SHA too, whatever project asks for the build. The 
 ## Damaged AI action rows on dev (#3763, read by me 2026-12-29 18:23Z)
 
 - 11 of 92 `sprk_analysisaction` rows hold their constraints as `{"Length":N}` in `sprk_systemprompt`, so they run without their rules: `agreement-edit-plan`, `-edit-replan`, `-position-plan`, `-key-terms`, `-redline-summary`, `-obligations`, `invoice-codeset-match`, `-classify`, `-line-code`, `-firm-notice`, `billing-rule-draft`. Last changed between 2026-11-01 and 2026-12-11, so not by a build of this week.
-- **The five invoice and billing rows: restored** 19:31Z by ebilling on the owner's go ("Yes, restore them", 19:22Z, read in its transcript), from `46a393baa1`; a real run is not tested. The six agreement rows are still damaged.
+- **The five invoice and billing rows: restored** 19:31Z by ebilling on the owner's go ("Yes, restore them", 19:22Z, read in its transcript), from `46a393baa1`; a real run is not tested. **The four contract rows: restored** 22:08Z to 22:09Z by specialist-legal-agents on the owner's go; my read at 22:14Z finds no damage marks in them; no real run tested. Still damaged: `agreement-edit-plan` and `-edit-replan` (intake, on the owner's go).
 - Cause: `scripts/Deploy-ActionMirrors.ps1`. Fixed on master from `46a393baa1` (#4899); never run an older copy.
 - Restoring rows is the owning project's step on the owner's go: intake asks for the two edit rows. A build does not repair them. Results of NDA, contract and invoice AI runs on dev say nothing about quality until then.
 
