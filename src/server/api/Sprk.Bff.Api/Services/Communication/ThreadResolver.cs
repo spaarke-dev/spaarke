@@ -2195,10 +2195,16 @@ public sealed class ThreadResolver : IThreadResolver
         // InvalidCastException when populated). The typed lookups are the source of truth. RB R3 UAT 2026-07-24.
         var recordName = comm.GetAttributeValue<string>("sprk_regardingrecordname");
         var recordUrl = comm.GetAttributeValue<string>("sprk_regardingrecordurl");
+        var pairNames = Guid.TryParse(comm.GetAttributeValue<string>("sprk_regardingrecordid"), out var pairId) ? pairId : Guid.Empty;
         foreach (var (entityLogicalName, field) in RegardingFieldMap.All)
         {
             if (comm.GetAttributeValue<EntityReference>(field) is { } er && er.Id != Guid.Empty)
             {
+                // #4898: a message filed under an invoice also carries the invoice's matter, which comes first here. The stored name
+                // is the invoice's, so it is not the matter's name.
+                if (pairNames != Guid.Empty && pairNames != er.Id)
+                    recordName = null;
+
                 return new RegardingAnchor(
                     er.Id.ToString(),
                     string.IsNullOrWhiteSpace(er.LogicalName) ? entityLogicalName : er.LogicalName,
