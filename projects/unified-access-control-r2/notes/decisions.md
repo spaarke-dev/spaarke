@@ -3760,3 +3760,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 IP base-date slice: three build points answered YES with conditions, by message. Two Opus passes, full SHA to uac-r2.
 - 2026-12-28 onboarding slice 4f: list of IP columns goes from five to seven (the two base dates, create only; Read listed separately), YES with conditions, by message. Two Opus passes and the full SHA as before; the profile per environment is the owner's go here.
 - 2026-12-28 word-add-in PR 4859 (#4848): AGREE at 5fe213ce4da5b09ca427164c7e82d433c71c23e5 on clean checks (read only, no tests run by uac-r2). Follow-up, one small PR: a redelivered save is treated like a retry; one Opus pass, full SHA to uac-r2.
+- 2026-12-28 consolidation-r1 #4636: one design question answered by message; next is the full SHA to uac-r2.
