@@ -7,7 +7,8 @@ namespace Sprk.Bff.Api.Tests.Auth.FieldMapping;
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22): the stage a new IP right starts in (<see cref="CallerWriteAuthorization.CheckCallerMayCreateAsync"/>) may be
 /// named on a create while its column is field-secured, as a locked invoice-family column may: AppendTo on the stage row is still asked AS THE PERSON.
-/// Every other secured column of the right, and a column of that name on any other table, is still refused.
+/// The right's two base dates may be named too. Every other secured column of the right, and a column of one of these names on any other table, is still
+/// refused.
 /// </summary>
 public partial class CallerChecksConcurrencyTests
 {
@@ -62,6 +63,66 @@ public partial class CallerChecksConcurrencyTests
         _caller.Secured.Add(column);
 
         (await MayCreate(RightTable, StageCreate(RightTable, columns: column))).Denied
+            .Should().Be($"Column '{column}' is field-secured and cannot be set on a record the application creates for you.");
+    }
+
+    /// <summary>The list, literally: a column is added to it by a decision of its own, never with another list.</summary>
+    [Fact]
+    public void SecuredColumnsOfANewRight_AreExactlyTheStage_TheTwoDates_TheFilingTypeAndTheParent() =>
+        CallerWriteAuthorization.SecuredColumnsOfANewRight.Should().Equal(
+            "sprk_stageid", "sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid");
+
+    [Theory]
+    [InlineData("sprk_filingdate", "sprk_applicationnumber")]
+    [InlineData("sprk_nationalphaseentrydate", "sprk_nextrenewaldate")]
+    [InlineData("sprk_filingtypeid", "sprk_familyid")]
+    [InlineData("sprk_parentrightid", "sprk_regardingipfamily")]
+    public async Task AColumnOfTheList_BesideAnotherSecuredColumn_IsRefused_NamingThatOne(string listed, string other)
+    {
+        _caller.Secured.UnionWith([listed, other]);
+
+        (await MayCreate(RightTable, StageCreate(RightTable, columns: [listed, other]))).Denied
+            .Should().Be($"Column '{other}' is field-secured and cannot be set on a record the application creates for you.");
+    }
+
+    [Theory]
+    [InlineData("prvCreate")]
+    [InlineData("prvAppend")]
+    public async Task ABaseDateOfANewRight_WithoutCreateOrAppendOnRights_IsRefused(string privilege)
+    {
+        _caller.Secured.Add("sprk_filingdate");
+        var item = StageCreate(RightTable, columns: "sprk_filingdate");
+        _caller.Held.Remove(privilege + RightTable);
+
+        (await MayCreate(RightTable, item)).Denied.Should().Contain(privilege + RightTable);
+    }
+
+    [Fact]
+    public async Task TheListedColumnsOfANewRight_WhileSecured_AreAllowed_AndTheOtherColumnsAreAsked()
+    {
+        string[] listed = ["sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid"];
+        _caller.Secured.UnionWith(listed);
+
+        (await MayCreate(RightTable, StageCreate(RightTable, columns: ["sprk_name", .. listed]))).Succeeded.Should().BeTrue();
+
+        var asked = _caller.Asked.Should().ContainSingle(p => p.Contains("/Attributes", StringComparison.Ordinal)).Subject;
+        asked.Should().Contain("'sprk_name'");
+        listed.Should().AllSatisfy(c => asked.Should().NotContain(c));
+    }
+
+    [Theory]
+    [InlineData("sprk_filingdate")]
+    [InlineData("sprk_nationalphaseentrydate")]
+    [InlineData("sprk_filingtypeid")]
+    [InlineData("sprk_parentrightid")]
+    public async Task AListedColumnOnAnotherTable_IsStillRefused(string column)
+    {
+        _caller.Secured.Remove(StageColumn);
+        _caller.TableName = "sprk_iprenewal";
+        _caller.Held.UnionWith(["prvCreatesprk_iprenewal", "prvAppendsprk_iprenewal"]);
+        _caller.Secured.Add(column);
+
+        (await MayCreate("sprk_iprenewal", Item([], "sprk_name", column))).Denied
             .Should().Be($"Column '{column}' is field-secured and cannot be set on a record the application creates for you.");
     }
 

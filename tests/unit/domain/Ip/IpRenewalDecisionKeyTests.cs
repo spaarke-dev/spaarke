@@ -139,6 +139,28 @@ public sealed class IpRenewalDecisionKeyTests
         FluentActions.Invoking(() => IpRenewalDecisionKey.StandingKeyOf(Renewal, null, null, decision)).Should().Throw<ArgumentOutOfRangeException>();
 
     [Fact]
+    public void AWithdrawalsKey_IsItsOwn_NamesTheDecisionItTakesBack_AndIsRebuiltFromItsFacts()
+    {
+        IpRenewalDecisionKey.WithdrawalKeyOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, PriorOn).Should()
+            .Be($"ip-renewal-withdraw-dr-sprk_iprenewal-{Renewal:D}-ABANDON-20260503T081542Z");
+
+        var ids = new[] { IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.DecisionAbandon }
+            .SelectMany(d => new[] { PriorOn, PriorOn.AddSeconds(1) }.Select(on => IpRenewalDecisionKey.WithdrawalRecordIdOf(Renewal, d, on)))
+            .Concat(IpRenewalDecisionKey.StandingDecisions.Select(d => IpRenewalDecisionKey.StandingRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, PriorOn, d)));
+        ids.Should().OnlyHaveUniqueItems().And.HaveCount(6);
+
+        IpRenewalDecisionKey.WithdrawalRecordIdOfFacts(Renewal, "ABANDON", IpRenewalDecisionKey.PriorDecidedOnFact(PriorOn))
+            .Should().Be(IpRenewalDecisionKey.WithdrawalRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionAbandon, PriorOn));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(IpRenewalDecisionRules.DecisionUndecided)]
+    [InlineData(IpRenewalDecisionRules.DecisionHold)]
+    public void AWithdrawalsKey_TakesOnlyADecisionThatAStandingInstructionMakes(long? decision) =>
+        FluentActions.Invoking(() => IpRenewalDecisionKey.WithdrawalKeyOf(Renewal, decision, PriorOn)).Should().Throw<ArgumentOutOfRangeException>();
+
+    [Fact]
     public void W5sRecordCheck_AcceptsOnlyTheHelpersId_FromTheRowsPriorState()
     {
         var right = Guid.Parse("06400000-0000-4000-8000-0000000000a1");

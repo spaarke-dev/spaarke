@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -59,11 +60,14 @@ internal sealed class RollbackService
     private readonly UpdateFieldHandler _fields;
     private readonly RenewalRightGuard _renewals;
     private readonly RuleStore _releases;
+    private readonly AnsweringPair _pair;
     private readonly ILogger<RollbackService> _logger;
 
     public RollbackService(
-        IGenericEntityService dataverse, UpdateFieldHandler fields, RenewalRightGuard renewals, RuleStore releases, ILogger<RollbackService> logger)
+        IGenericEntityService dataverse, UpdateFieldHandler fields, RenewalRightGuard renewals, RuleStore releases,
+        CorrectedCompletionActions corrected, ILogger<RollbackService> logger)
     {
+        _pair = new AnsweringPair(dataverse, corrected);
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _fields = fields ?? throw new ArgumentNullException(nameof(fields));
         _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
@@ -121,7 +125,7 @@ internal sealed class RollbackService
         foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
             // uac-r2 pass 2 K1: an Action that became secure since the apply: its Tasks are written nothing.
-            if (secureActions.Contains(task.First().Key.SourceActionId))
+            if (secureActions.Waits(task.First()))
             {
                 outcomes.AddRange(RecalculationService.Waiting(task));
                 continue;
@@ -131,6 +135,13 @@ internal sealed class RollbackService
             if (await RecalculationService.HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
             {
                 outcomes.AddRange(waiting);
+                continue;
+            }
+
+            // Task 405ad: as apply, when one of the two Actions is not verified now.
+            if (secureActions.RefusalOf(task.First()) is { } notVerified)
+            {
+                outcomes.AddRange(RecalculationService.OfAnActionNotVerified(task, notVerified));
                 continue;
             }
 
@@ -145,7 +156,7 @@ internal sealed class RollbackService
             }
 
             await using var renewal = RenewalTaskWrites.Begin(
-                _renewals, changeSet, route, task.First(), right.RightId, caller, correlationId, new RenewalRollback(_releases, lookOnly), _logger);
+                _renewals, _pair, changeSet, route, task.First(), right.RightId, caller, correlationId, new RenewalRollback(_releases, lookOnly), _logger);
             var secureNow = false;
             foreach (var item in task)
             {
@@ -193,7 +204,7 @@ internal sealed class RollbackService
                 open.Add(held.Id);
         }
 
-        var result = new RecalculationWriteResult(null, outcomes, []) { OpenHeldChangeIds = open };
+        var result = new RecalculationWriteResult(null, outcomes, []) { OpenHeldChangeIds = open, Omitted = changeSet.Omitted, NotCalculated = changeSet.NotCalculated };
         _logger.LogInformation(
             "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}{Look}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded or not applied, {Other} not written, {OpenHeld} held changes of the run still open.",
             rollbackRunId, changeSet.RunId, lookOnly ? " (preview)" : string.Empty,

@@ -305,6 +305,23 @@ public class Intake10_1_Item7_EmailChannelSenderThreadedReplyTests
         transport.Paths.Should().Contain($"DELETE /users/{Mailbox}/messages/{DraftId}");
     }
 
+    /// <summary>
+    /// Dev, 2026-12-29: Graph answered createReply with 500 on every try. Nothing was sent, and callers rely on that being said.
+    /// MUTATION: classifying a failure before the send by its status alone makes this Unknown.
+    /// </summary>
+    [Fact]
+    public async Task Reply_WhenCreateReplyGets5xx_SendsNothing_AndSaysSo()
+    {
+        var transport = new Transport { CreateReplyStatus = HttpStatusCode.InternalServerError };
+
+        var act = () => Sender(transport, userMode: false).SendAsync(Request(userMode: false, inReplyTo: ParentRfcId));
+
+        var failure = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        failure.Code.Should().Be("GRAPH_SEND_FAILED");
+        failure.Extensions![EmailChannelSender.SendOutcomeExtension].Should().Be(EmailChannelSender.SendOutcomeNotSent);
+        transport.Paths.Should().NotContain(p => p.EndsWith("/send") || p.EndsWith("/sendMail"));
+    }
+
     [Fact]
     public async Task Reply_WhenTheDraftSendGets5xx_IsSentOnce_IsAnUnknownOutcome_AndKeepsTheDraft()
     {
@@ -369,6 +386,7 @@ public class Intake10_1_Item7_EmailChannelSenderThreadedReplyTests
         public List<string> Paths => Calls.Select(c => $"{c.Method} {c.Path}").ToList();
 
         public bool ParentExists { get; init; } = true;
+        public HttpStatusCode CreateReplyStatus { get; init; } = HttpStatusCode.Created;
         public HttpStatusCode PatchStatus { get; init; } = HttpStatusCode.OK;
         public HttpStatusCode SendStatus { get; init; } = HttpStatusCode.Accepted;
 
@@ -386,7 +404,9 @@ public class Intake10_1_Item7_EmailChannelSenderThreadedReplyTests
             if (path.EndsWith("/sendMail", StringComparison.OrdinalIgnoreCase))
                 return new HttpResponseMessage(HttpStatusCode.Accepted);
             if (path.EndsWith("/createReply", StringComparison.Ordinal))
-                return Json(HttpStatusCode.Created, $$"""{"id":"{{DraftId}}"}""");
+                return CreateReplyStatus == HttpStatusCode.Created
+                    ? Json(HttpStatusCode.Created, $$"""{"id":"{{DraftId}}"}""")
+                    : Answer(CreateReplyStatus);
             if (path.EndsWith("/attachments", StringComparison.Ordinal))
                 return Json(HttpStatusCode.Created, """{"id":"ATT-1"}""");
             if (path.EndsWith("/send", StringComparison.Ordinal))

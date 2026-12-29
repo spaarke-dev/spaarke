@@ -20,6 +20,12 @@ public static partial class RulesModule
         // area's RunRecorder). Callers: the closure routes (task 409) and the IP raise
         // path (task 405).
         services.TryAddScoped<CompletionActionEnqueuer>();
+
+        // Task 405an: what hangs on an Action, and the marks for the transaction that deletes it. Its one caller is the delete route (the access project's).
+        services.TryAddScoped<Services.Rules.Execution.Deletion.ActionDeletion>();
         services.TryAddScoped<UndoService>();
+
+        // Task 405d: a notice on a right, made from code. Its callers are pinned (RightNoticeGuardTests).
+        services.TryAddScoped<RightNotice>();
     }
 }

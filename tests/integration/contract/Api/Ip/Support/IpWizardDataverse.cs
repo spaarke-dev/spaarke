@@ -49,6 +49,12 @@ public sealed class IpWizardDataverse : IDataverseUserClient
     /// <summary>The ids of rows the caller cannot read (any table): left out of every answer, as Dataverse does.</summary>
     public HashSet<Guid> Hidden { get; } = [];
 
+    /// <summary>Columns of a row, by their Web API names, that are empty in the caller's answer though they hold a value.</summary>
+    public HashSet<(Guid Row, string Column)> EmptyForTheCaller { get; } = [];
+
+    /// <summary>The table whose read as the application fails.</summary>
+    public string? FailAppRead { get; set; }
+
     /// <summary>The wait before every answer.</summary>
     public TimeSpan Latency { get; set; } = TimeSpan.Zero;
 
@@ -142,6 +148,8 @@ public sealed class IpWizardDataverse : IDataverseUserClient
                     AppReads.Add(query.EntityName);
                 if (FailRead is { } fail && set.StartsWith(fail.EntitySet, StringComparison.Ordinal))
                     throw new InvalidOperationException("The application's read failed (test).");
+                if (query.EntityName == FailAppRead)
+                    throw new InvalidOperationException("The application's read failed (test).");
                 var idColumn = IdColumns[set];
                 var answer = new EntityCollection();
                 List<JsonObject> snapshot;
@@ -154,6 +162,8 @@ public sealed class IpWizardDataverse : IDataverseUserClient
                     {
                         if (row[column] is JsonValue value)
                             entity[column] = ClrOf(value);
+                        else if (row[$"_{column}_value"] is JsonValue lookup)
+                            entity[column] = new EntityReference(column, Guid.Parse(lookup.GetValue<string>()));
                     }
 
                     answer.Entities.Add(entity);
@@ -166,7 +176,7 @@ public sealed class IpWizardDataverse : IDataverseUserClient
 
     private static bool AppMatches(JsonObject row, ConditionExpression condition)
     {
-        var actual = row[condition.AttributeName];
+        var actual = row[condition.AttributeName] ?? row[$"_{condition.AttributeName}_value"];
         if (condition.AttributeName == "statecode" && actual is null)
             actual = 0;
         return condition.Operator switch
@@ -215,7 +225,7 @@ public sealed class IpWizardDataverse : IDataverseUserClient
             foreach (var column in select)
             {
                 if (row.ContainsKey(column))
-                    shaped[column] = row[column]?.DeepClone();
+                    shaped[column] = EmptyForTheCaller.Contains((Guid.Parse(row[idColumn]!.GetValue<string>()), column)) ? null : row[column]?.DeepClone();
             }
 
             rows.Add(shaped);

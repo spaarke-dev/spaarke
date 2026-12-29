@@ -9,6 +9,8 @@
   (FR-07): the platform's blank right form cannot save (`sprk_familyid` is required and disabled), and a blank family would be an
   empty family. On a form or subgrid the launcher (`Spaarke.Commands.Wizards.openCreateIpRightFromForm`) seeds the wizard from the
   record it sits on: a family form starts on that family, a right form on its family with the right as the parent, a matter form on that matter.
+- **Add Existing is hidden on the right's sub-lists** (`sprk_ipright`, `hideAddExisting`; no replacement): a right is filed under a family or a parent right
+  only through Spaarke's own dialogs.
 - **Subgrid Add / Delete are hidden** (`sprk_iprightlink`, `sprk_ipinventorlink`, `sprk_ipinventor`, `sprk_ipownership`; DEF-19 #4021; and, from task 054, `sprk_iptrademarkclass` and `sprk_ipdesignitem`, whose read-only subgrids sit on the trademark and design forms; a class row or a design item is created only through its BFF route, task 051; and, from task 060, `sprk_iprenewal`, whose read-only subgrid sits on the right form; a renewal row is written only by the engine-output and decision routes, tasks 063 and 064):
   Add New, Add Existing, New and every Delete write straight to Dataverse and skip the BFF link and party rules. No replacement yet;
   task 043 builds the wizard that creates links, inventors and owners, and the typed BFF route deletes a link.
@@ -21,6 +23,14 @@
   `sprk_ipright`. The command lives in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_ipright/RibbonDiff.xml`, not in
   `ip-create-surfaces.json`: `Merge-IpCreateRibbon.ps1` does not add it, so a ribbon-only import must carry it from that file
   (see `projects/spaarke-ip-module-r1/notes/right-actions-notes.md`).
+
+- **Renewal period by hand** (`sprk_iprenewal` main form): "Close period", "Closed by mistake" and "Record true outcome" open the
+  `sprk_iprightactions` page with `renewalId` and `action`; the page makes the change through the BFF. Shown on a saved renewal to a
+  user with Write on `sprk_ipright` (the BFF asks for Read and Write on the renewal's right), and enabled only when the BFF says that
+  the command is available (`Spaarke.IpRight.canClosePeriod`, `canReportMistake`, `canRecordTrueOutcome` in `sprk_ipright_form.js`).
+  Each command and enable rule loads `sprk_/scripts/bff_auth.js` and `sprk_/scripts/assignedaccess_postsave.js` first. The commands live
+  in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_iprenewal/RibbonDiff.xml`: `Merge-IpCreateRibbon.ps1` does not add them, so a
+  ribbon-only import must carry them from that file. Deploy the page, the form script and the two libraries before the ribbon.
 
 ## Files
 

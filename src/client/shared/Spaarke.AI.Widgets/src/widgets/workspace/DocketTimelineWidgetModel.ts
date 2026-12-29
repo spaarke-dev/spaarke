@@ -262,6 +262,8 @@ export function diagnosticTitle(kind: string | null): string {
     case 'RenewalPeriodPassedOver':
       // Beside the projected periods: the message says which period, and until when it can or could be paid.
       return 'Renewal period without a record';
+    case 'NoRenewalRule':
+      return 'No renewal rule found';
     case 'NotStarted':
       // R4c-7: information only. Never a review item, never blocking.
       return 'A rule has not started for this right yet';

@@ -5,7 +5,9 @@ using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
@@ -128,6 +130,22 @@ internal sealed record HeldSecureAnswer(string? Reason, IReadOnlyList<(string Ta
     internal static HeldSecureAnswer NotSecure { get; } = new(null, []);
 
     internal static HeldSecureAnswer Because(string reason) => new(reason, []);
+
+    /// <summary>Task 405ad: the row is an Action that says it is the engine's (<see cref="UpdateFieldHandler.HeldSecureActionAsync"/>). Not said of a row held by its links.</summary>
+    public bool OfEngineAction { get; init; }
+
+    /// <summary>
+    /// Task 405ad: why it cannot be told which right an engine Action is about (<see cref="EvaluateActionJobHandler.ActionRight"/>'s code), or that its source
+    /// Action was deleted and its right is ordinary (<see cref="RecalculationCodes.SourceActionDeleted"/>). <see cref="Reason"/> is set
+    /// too, so whoever asks before a write writes nothing. It does not end by itself: a calculation counts it apart (<c>NotCalculatedActions</c>).
+    /// </summary>
+    public string? RightCode { get; init; }
+
+    /// <summary>
+    /// Task 405ad: nothing here waits: the right the caller asked with, or the proven one of an Action whose source was deleted, is ordinary. The engine Action itself is
+    /// not verified now, so a write that depends on it is refused by <see cref="RightCode"/>, which is set.
+    /// </summary>
+    public bool IsRefused { get; init; }
 }
 
 /// <summary>The result of a field write: the outcome, the diagnostic code, the field and the held change when one was raised.</summary>
@@ -224,12 +242,7 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     /// The columns the K3 check reads of the target: its lineage columns (<see cref="SecureChildLineage"/>, the one map; a column not read
     /// counts as absent and could only leave a root out), its owner, and its Access Permission.
     /// </summary>
-    internal static readonly string[] HeldSecureColumns =
-    [
-        .. RestrictedColumns(SecureChildLineage.Children[EngineEventColumns.Table])
-            .Union(SecureChildLineage.Children[EngineEventColumns.Table].LineageColumns),
-        OwningTeamColumn, OwningUserColumn,
-    ];
+    internal static readonly string[] HeldSecureColumns = HeldSecureColumnsOf(SecureChildLineage.Children[EngineEventColumns.Table]);
 
     private readonly EngineEventWriter _writer;
     private readonly HeldFieldChange _held;
@@ -480,10 +493,54 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     /// <see cref="HeldSecureReasonAsync"/> with the secure roots found above the target (task 413a-3: recalculation counts one waiting
     /// partition per distinct secure root, and a secure target with no root as its own partition). The same check, not a copy.
     /// </summary>
-    internal async Task<HeldSecureAnswer> HeldSecureAsync(Guid targetId, CancellationToken ct)
+    internal Task<HeldSecureAnswer> HeldSecureAsync(Guid targetId, CancellationToken ct) =>
+        HeldSecureRowAsync(SecureChildLineage.Children[EngineEventColumns.Table], targetId, ct);
+
+    /// <summary>
+    /// Task 405ad: <see cref="HeldSecureAsync"/> of an Action, and for an Action that says it is the engine's also of the right it is about. That right is no parent
+    /// of the row: the walk from the row goes up its source Action, whose link is empty once that Action is deleted. The right is the Action's sealed one
+    /// (<see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>); when the Action is not verified now, it is <paramref name="recordedRight"/>, the right
+    /// the caller's own trusted record has for it, or null. That right only says whether the Action waits (secure, Restricted or undetermined). When it is ordinary, the answer
+    /// is the code of why the Action is not verified (<see cref="HeldSecureAnswer.IsRefused"/>). No right at all is undetermined, with its code
+    /// (<see cref="HeldSecureAnswer.RightCode"/>). A person's Action is answered as before. A read fault propagates.
+    /// <para>An Action not verified because its source Action was deleted, as <see cref="SourceDeletedAction"/> proves it: its proven right is asked about too, and when that one
+    /// is ordinary the answer has a code of its own, <see cref="RecalculationCodes.SourceActionDeleted"/>. That answer has a <see cref="HeldSecureAnswer.Reason"/> as every
+    /// held one has: it is never a permission to write. The right is compared here and given to nobody. When it cannot be read whether the source Action exists,
+    /// <see cref="RenewalGuardUnavailableException"/>: tried again.</para>
+    /// </summary>
+    internal async Task<HeldSecureAnswer> HeldSecureActionAsync(Guid actionId, Guid? recordedRight, CancellationToken ct)
     {
-        var lineage = SecureChildLineage.Children[EngineEventColumns.Table];
-        var query = new QueryExpression(lineage.LogicalName) { ColumnSet = new ColumnSet(HeldSecureColumns), TopCount = 1, NoLock = false };
+        var ofRow = await HeldSecureAsync(actionId, ct).ConfigureAwait(false);
+        if (ofRow.Reason is not null)
+            return ofRow;
+        if (await EvaluateActionJobHandler.ReadActionAsync(_dataverse, actionId, ct).ConfigureAwait(false) is not { } action)
+            return HeldSecureAnswer.Because("unreadable");
+        if (!EvaluateActionJobHandler.ClaimsEngine(action.Row))
+            return ofRow;
+
+        var own = await EvaluateActionJobHandler.ActionRightOfAsync(_dataverse, action.Row, ct).ConfigureAwait(false);
+        var sourceDeleted = own.Code == ExecutorCodes.SealRefused
+            ? await SourceDeletedAction.AskToCompareRightsAsync(_dataverse, action.Row, ct).ConfigureAwait(false)
+            : null;
+        if (sourceDeleted?.Reason == SourceDeletedAction.Unreadable)
+            throw new RenewalGuardUnavailableException(EvaluateActionJobHandler.SourceActionUnreadableCode);
+        if ((own.RightId ?? sourceDeleted?.Action?.RightId ?? recordedRight) is not { } right || right == Guid.Empty)
+            return HeldSecureAnswer.Because("undetermined") with { OfEngineAction = true, RightCode = own.Code };
+        var ofRight = await HeldSecureRowAsync(SecureChildLineage.Children[EngineEventColumns.EngineRightTable], right, ct).ConfigureAwait(false);
+        if (ofRight.Reason is null && own.RightId is null)
+        {
+            return sourceDeleted?.Action is not null
+                ? HeldSecureAnswer.Because("source_deleted") with { OfEngineAction = true, RightCode = RecalculationCodes.SourceActionDeleted, IsRefused = true }
+                : HeldSecureAnswer.Because("not_verified") with { OfEngineAction = true, RightCode = own.Code, IsRefused = true };
+        }
+
+        return ofRight with { OfEngineAction = true };
+    }
+
+    /// <summary>The check of <see cref="HeldSecureAsync"/>, for a row of any lineage table.</summary>
+    private async Task<HeldSecureAnswer> HeldSecureRowAsync(SecureChildLineage.Table lineage, Guid targetId, CancellationToken ct)
+    {
+        var query = new QueryExpression(lineage.LogicalName) { ColumnSet = new ColumnSet(HeldSecureColumnsOf(lineage)), TopCount = 1, NoLock = false };
         query.Criteria.AddCondition(lineage.IdColumn, ConditionOperator.Equal, targetId);
         var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
         if (row is null)
@@ -517,6 +574,10 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             ? HeldSecureAnswer.Because("secure")
             : HeldSecureAnswer.NotSecure;
     }
+
+    /// <summary><see cref="HeldSecureColumns"/> of any lineage table.</summary>
+    private static string[] HeldSecureColumnsOf(SecureChildLineage.Table lineage) =>
+        [.. RestrictedColumns(lineage).Union(lineage.LineageColumns), OwningTeamColumn, OwningUserColumn];
 
     /// <summary>
     /// The columns <see cref="RestrictedReasonAsync"/> reads from a row of <paramref name="lineage"/>'s table: its Access Permission and every

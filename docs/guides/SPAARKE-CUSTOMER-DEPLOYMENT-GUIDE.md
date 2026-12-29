@@ -1659,6 +1659,7 @@ ontology writer identity's client id, from H2a's `InterStepState.OntologyWriterC
 stamp identity holds System Administrator). Without it the BFF's writer credential fails closed and every Signal and
 Decision Record write is refused. A run without H2a's value fails H4b Resumable before any write. **H13 trap T7 reads it
 back**: both slots must carry a GUID equal to H2a's writer, and never the stamp identity's client id.
+The Ontology writer's identity in an environment is not changed while renewal period records exist there, unless a way to carry the earlier records over has been agreed with uac-r2 first.
 
 **H4b session-file store (T186 follow-up).** H4b also writes `SessionFileStore__BlobEndpoint` on both slots: the stamp storage account's blob endpoint, from H2a's `storagePrimaryEndpoint` output (`InterStepState.StorageBlobEndpoint`). The container is not written — the BFF defaults to `ai-chunks`, which every stamp creates. Without it chat session-file uploads are refused (`StoreDisabled`).
 

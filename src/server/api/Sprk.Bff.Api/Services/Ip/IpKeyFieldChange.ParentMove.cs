@@ -1,0 +1,271 @@
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// A key-field change that sets, replaces or clears the right's parent: the application's transaction runs inside the ONE reparent
+/// (<see cref="IRecordOwnershipResolver.ReparentAsync"/>, as a family move does), which decides the owner before it, assigns it after it, and asks the person's
+/// permission to leave a secure record. Every other change is sent directly (<see cref="ApplyAsync"/>).
+/// </summary>
+internal static partial class IpKeyFieldChange
+{
+    /// <summary>The log code of a parent change the owner decision refused before anything was written; the resolver's own code goes beside it.</summary>
+    internal const string ParentNotMovedCode = "ip_key_change.parent_not_moved";
+
+    /// <summary>The log code of a parent change whose owner was not settled after the write.</summary>
+    internal const string ParentOwnerUnsettledCode = "ip_key_change.parent_owner_unsettled";
+
+    /// <summary>The log code of a second change request that could not be recorded (Error): an administrator looks at the rights below the right.</summary>
+    internal const string SecondRequestNotRecordedCode = "ip_key_change.second_request_not_recorded";
+
+    /// <summary>The answer of a parent change whose owner was not settled: the whole text, before what is left to look at.</summary>
+    internal const string OwnerUnsettledDetail =
+        "Who owns this IP right could not be settled after the change, so the change may or may not be saved. Reload the record and check it.";
+
+    /// <summary>What <see cref="OwnerUnsettledDetail"/> goes on with when the second change request could not be recorded.</summary>
+    internal const string AdministratorDetail = "Please ask your administrator to check the IP rights filed under it.";
+
+    /// <summary>One change of a right's parent, as <see cref="ApplyAsync"/> has decided it.</summary>
+    /// <param name="Requests">The application's transaction, the right's row first.</param>
+    /// <param name="Parent">The new parent; <c>null</c>: cleared.</param>
+    /// <param name="Facts">The kinds of the change request.</param>
+    /// <param name="Before">The filing date the right held; read only when <paramref name="DateChanges"/>.</param>
+    /// <param name="After">The filing date the change gives the right; read only when <paramref name="DateChanges"/>.</param>
+    /// <param name="ActionMoves">Whether the transaction moves the right's creating Action.</param>
+    /// <param name="TypeThatRaises">The new filing type, where the change calls for its creating Action; <c>null</c>: it calls for none.</param>
+    /// <param name="SecondChangeId">The id of the second change request, should one be needed.</param>
+    private sealed record ParentMove(
+        Guid RightId, List<OrganizationRequest> Requests, Guid? Parent, IReadOnlyList<IpFactsChangeKind> Facts, bool DateChanges, DateOnly? Before, DateOnly? After,
+        bool ActionMoves, Guid? TypeThatRaises, Guid? OwningTeamBefore, Guid Person, Guid SecondChangeId);
+
+    /// <summary>
+    /// The columns the reparent puts back beside the parent when the owner can't be assigned: every other column <paramref name="right"/>, the row of the
+    /// transaction, writes. Left out is the column that names the person: it goes on naming who made the change.
+    /// Enforced by: <c>IpKeyFieldApplicationWriteGuardTests</c>.
+    /// </summary>
+    internal static IReadOnlyList<string> AttachColumnsOf(Entity right) =>
+        [.. right.Attributes.Keys.Where(c => c is not (IpClassificationRules.ParentColumn or IpKeyChangePerson.Column))];
+
+    /// <summary>
+    /// The change inside the reparent. <c>null</c>: written, the owner settled and the step after a re-file run. Else the answer. A write that was refused, met a
+    /// conflict or got no answer is thrown as it came, for <see cref="ApplyAsync"/>'s own answers; the same holds for one that was too late.
+    /// </summary>
+    /// <remarks>
+    /// <para>The person's own rights on the right, on the new parent and on the one the right has are asked before (<see cref="CallerMayMakeChangeAsync"/>). What the reparent says of a
+    /// parent, its reason and its code, goes into no answer: the refusals here have one text each.</para>
+    /// <para>From the reparent on nothing carries the request's token: the owner is settled and the steps after it run, whether the person is still there or not.</para>
+    /// </remarks>
+    private static async Task<IResult?> MoveParentAsync(
+        ParentMove change, FamilyMove move, WriteTimeLimit? limit, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration,
+        TimeProvider clock, ILogger logger, string traceId)
+    {
+        var id = change.RightId;
+        var right = ((UpdateRequest)change.Requests[0]).Target;
+        var secureExitCaller = SecureExitCallerOf(user, change.Person);
+        var sent = false;
+        var written = false;
+        RecordOwnerResolution? resolution = null;
+        try
+        {
+            resolution = await move.Ownership.ReparentAsync(
+                new RecordReparent
+                {
+                    // The literal keeps this call off sprk_document's single core (DocumentReparentSingleCoreGuardTests).
+                    EntityLogicalName = "sprk_ipright",
+                    RecordId = id,
+                    ParentChanges = new Dictionary<string, EntityReference?>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [IpClassificationRules.ParentColumn] = change.Parent is { } parent ? new EntityReference(IpFamilyInvariant.RightTable, parent) : null,
+                    },
+                    AttachColumns = AttachColumnsOf(right),
+                    CallerObjectId = move.CallerObjectId,
+                    CallerSystemUserId = change.Person,
+                    SecureExitCaller = secureExitCaller,
+                },
+                async token =>
+                {
+                    using var send = limit?.StartSend(token);
+                    sent = true;
+                    await entities.ExecuteTransactionAsync(change.Requests, send?.Token ?? token).ConfigureAwait(false);
+                    written = true;
+                },
+                CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (written)
+        {
+            return await OwnerUnsettledAsync(change, move, secureExitCaller, ex.GetType().Name, user, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!sent && ex is not WriteTooLateException)
+        {
+            return NotMoved(ex.GetType().Name, denied: false);
+        }
+
+        if (!written)
+        {
+            // Refused before the write.
+            return NotMoved(resolution.RefusalCode, denied: resolution.SecureRemovalRefusal is { StatusCode: StatusCodes.Status403Forbidden });
+        }
+
+        if (resolution.IsRefused)
+            return await OwnerUnsettledAsync(change, move, secureExitCaller, resolution.RefusalCode, user, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
+
+        await AfterParentMoveAsync(change, move, secureExitCaller, resolution).ConfigureAwait(false);
+        return null;
+
+        IResult NotMoved(string? why, bool denied)
+        {
+            logger.LogWarning("[IP-KEY-CHANGE] {Id}: the parent change was refused before the write; nothing was changed | Code: {Code} | Reason: {Reason} (traceId={TraceId})",
+                id, ParentNotMovedCode, why, traceId);
+            return denied
+                ? CallerFailure(DataverseUserResponse.Fail(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode, "The parent change was refused."), traceId)
+                : Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, "A check could not be completed, so nothing was changed.", traceId);
+        }
+    }
+
+    /// <summary>The ONE after-re-file step every re-file writer runs (#2091), as a family move does. Never throws. No re-stamp: the family stays.</summary>
+    private static async Task AfterParentMoveAsync(ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, RecordOwnerResolution? resolution)
+    {
+        await move.Children.AfterRefileAsync(
+            IpFamilyInvariant.RightTable, change.RightId,
+            async () => change.OwningTeamBefore is { } team
+                        && await move.Children.IsSecureOwnerTeamAsync(team, CancellationToken.None).ConfigureAwait(false),
+            Access.RefileThreadStep.Reconcile, secureExitCaller, resolution, CancellationToken.None).ConfigureAwait(false);
+
+        // The right's own inherited Access Permission, where its table takes one (none today: a no-op until then), as after a family move.
+        await move.Restamper.RefreshInheritedAccessPermissionAsync(IpFamilyInvariant.RightTable, change.RightId, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The transaction was written and the owner was not settled: the reparent has put the right's columns back, or has left them. Two steps go by the right as it
+    /// is now, each on its own and each within a time of its own: its creating Action gets the date the right holds, and a second change request sends the
+    /// follow-up over the rights below once more. Then the step after a re-file, unless the right is known to be back under its earlier parent. No Action is raised:
+    /// one the change calls for is spoken of, unless the right is known not to have the new filing type.
+    /// </summary>
+    private static async Task<IResult> OwnerUnsettledAsync(
+        ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, string? why, IDataverseUserClient user, IGenericEntityService entities,
+        IConfiguration configuration, TimeProvider clock, ILogger logger, string traceId)
+    {
+        var id = change.RightId;
+        logger.LogError("[IP-KEY-CHANGE] {Id}: the change was written and the right's owner was not settled | Code: {Code} | Reason: {Reason} (traceId={TraceId})",
+            id, ParentOwnerUnsettledCode, why, traceId);
+
+        var now = await RightNowAsync(id, entities, clock, logger, traceId).ConfigureAwait(false);
+        var actionLeft = await ActionAfterUnsettledAsync(change, now, user, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
+        var recorded = await RecordSecondChangeAsync(change, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
+        if (now is null || now.Parent == change.Parent)
+            await AfterParentMoveAsync(change, move, secureExitCaller, null).ConfigureAwait(false);
+
+        return Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerUnsettled("IP right", traceId, detail: string.Join(' ', (string[])
+        [
+            OwnerUnsettledDetail,
+            .. actionLeft ? [KeyChangeNotice.ActionOtherDate.Message] : (string[])[],
+            .. change.TypeThatRaises is { } raises && (now is null || now.FilingType == raises) ? [KeyChangeNotice.ActionNotCreated.Message] : (string[])[],
+            .. recorded ? (string[])[] : [AdministratorDetail],
+        ]));
+    }
+
+    /// <summary>The right after an unsettled owner, read as the application.</summary>
+    private sealed record RightNow(Guid? Parent, Guid? FilingType, DateOnly? FilingDate);
+
+    /// <summary><c>null</c>: it could not be read. Never throws.</summary>
+    private static async Task<RightNow?> RightNowAsync(Guid id, IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId)
+    {
+        try
+        {
+            using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
+            var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id,
+                [IpClassificationRules.ParentColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, VersionColumn], time.Token).ConfigureAwait(false);
+            if (row is not null && Spaarke.Dataverse.Ip.IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue(IpBaseDateMap.FilingDateColumn, out var held) ? held : null, out var date))
+                return new(ApplicationValue(row, IpClassificationRules.ParentColumn) as Guid?, ApplicationValue(row, IpIdentity.FilingTypeColumn) as Guid?, date);
+            logger.LogWarning("[IP-KEY-CHANGE] {Id}: the right was not read after the change (traceId={TraceId})", id, traceId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("[IP-KEY-CHANGE] {Id}: the right was not read after the change ({ExceptionType}) (traceId={TraceId})", id, ex.GetType().Name, traceId);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The creating Action the transaction gave the new date, where the right holds it no longer: back on the earlier date, it gets that one
+    /// (<see cref="IpLateActionMove.MoveLateActionAsync"/>). Then, whatever came of that, one last look at every change of the date: the right's Actions may also have
+    /// been created or moved by others since the write. <c>true</c>: one may run from another date than <paramref name="now"/> has. Never throws.
+    /// </summary>
+    private static async Task<bool> ActionAfterUnsettledAsync(
+        ParentMove change, RightNow? now, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, TimeProvider clock, ILogger logger,
+        string traceId)
+    {
+        if (!change.DateChanges)
+            return false;
+        if (now is null)
+            return true;
+        if (now.FilingType is not { } filingType)
+            return change.ActionMoves;
+
+        var read = IpInternationalFilingDateRule.CallerReads(user);
+        if (change is { ActionMoves: true, Before: { } before, After: { } after } && now.FilingDate == before)
+        {
+            try
+            {
+                using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
+                await IpLateActionMove.MoveLateActionAsync(
+                    read, entities, configuration,
+                    new IpSavedDate(change.RightId, filingType, IpBaseDateMap.FilingDateColumn, Replaced: after, Date: before, change.Person),
+                    WriteTimeLimit.Starting(clock, WriteTimeLimit.MaxCommitTime), logger, time.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("[IP-KEY-CHANGE] {Id}: the right's creating action was not set to the right's date ({ExceptionType}) (traceId={TraceId})",
+                    change.RightId, ex.GetType().Name, traceId);
+            }
+        }
+
+        using var look = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
+        return await IpLateActionMove.ActionOnAnotherDateAsync(
+            read, entities, change.RightId, filingType, IpBaseDateMap.FilingDateColumn, now.FilingDate, logger, look.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The second change request of a change whose owner was not settled: the kinds of the first, an id of its own, and the date the change gave the right as the one
+    /// that was replaced, so the follow-up looks at the rights below that took it. <c>false</c>: it is not recorded. Never throws.
+    /// </summary>
+    private static async Task<bool> RecordSecondChangeAsync(
+        ParentMove change, IGenericEntityService entities, IConfiguration configuration, TimeProvider clock, ILogger logger, string traceId)
+    {
+        var changeId = change.SecondChangeId;
+        string? why;
+        try
+        {
+            using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
+            var content = new IpFactsChange(change.RightId, change.Facts, change.Person, change.DateChanges ? change.After : null).ToContent();
+            var answer = await IpProcessingJobStore.KeepBeforeChangeAsync(
+                entities, configuration, Models.ProcessingJobType.IpFactsChanged, changeId, content, time.Token).ConfigureAwait(false);
+
+            // A row that is there already is this request's own only when it is still open and says the same.
+            if (answer.Outcome == IpJobRowOutcome.Created
+                || (answer is { Outcome: IpJobRowOutcome.Found, Row: { Status: Models.ProcessingJobStatus.Pending } row }
+                    && string.Equals(row.Content, content, StringComparison.Ordinal)))
+            {
+                logger.LogInformation("[IP-KEY-CHANGE] {Id}: a second change request recorded | ChangeId: {ChangeId} (traceId={TraceId})", change.RightId, changeId, traceId);
+                return true;
+            }
+
+            why = answer.Code ?? IpProcessingJobStore.NotTrusted;
+        }
+        catch (Exception ex)
+        {
+            why = ex.GetType().Name;
+        }
+
+        logger.LogError("[IP-KEY-CHANGE] {Id}: the second change request could not be recorded; the rights filed under the right have to be looked at | Code: {Code} | Reason: {Reason} | ChangeId: {ChangeId} (traceId={TraceId})",
+            change.RightId, SecondRequestNotRecordedCode, why, changeId, traceId);
+        return false;
+    }
+}

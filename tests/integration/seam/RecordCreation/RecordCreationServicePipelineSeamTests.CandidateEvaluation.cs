@@ -49,6 +49,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             ?? throw new InvalidOperationException("The release plans no Action of Tasks only.");
         _evaluatedRight = RulesFactTestSupport.RightIdOf(fixture);
         _evaluatedCode = trigger;
+        _candidates.Rights[_evaluatedRight] = new Entity("sprk_ipright", _evaluatedRight) { ["statecode"] = new OptionSetValue(0), ["modifiedon"] = ConfirmedAt.UtcDateTime.AddDays(-3) };
 
         _world.WithRecord("sprk_ipright", _evaluatedRight, Directory.ChildBu, isSecure: false, owningTeam: Directory.ChildTeam, extra: new()
         {
@@ -70,9 +71,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _candidates.Seed(Cand.Candidate(Cand.Signal(right: _evaluatedRight, code: _evaluatedCode, officeDate: officeDate ?? new DateOnly(2026, 12, 9))));
 
     /// <summary>The Action the recorder created, as the evaluation reads it. <paramref name="change"/> is what happened to it since.</summary>
-    private Entity TheEvaluatedAction(Guid candidate, Action<Entity>? change = null)
+    private Entity TheEvaluatedAction(Guid candidate, Action<Entity>? change = null, int entry = 1)
     {
-        var (_, id, fields) = _creates.Single(c => c.Id == ActionIdOf(candidate));
+        var (_, id, fields) = _creates.Single(c => c.Id == ActionIdOf(candidate, entry));
         var row = CandidateWorld.RowOf(id, fields.Where(f => !f.Key.StartsWith("ownerid", StringComparison.Ordinal)).ToDictionary());
         row["sprk_basedate"] = DateTime.ParseExact(row.GetAttributeValue<string>("sprk_basedate"), "yyyy-MM-dd", CultureInfo.InvariantCulture);
         change?.Invoke(row);
@@ -121,6 +122,25 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var made = _tasks.Creates;
         (await Evaluate(job)).Status.Should().Be(JobStatus.Completed);
         _tasks.Creates.Should().Be(made);
+    }
+
+    [Fact(DisplayName = "500b must-fire, the whole way: an Action that was deleted and recorded again is evaluated like the first one")]
+    public async Task ASecondEntry_ToTasks()
+    {
+        await TheActionCanBeEvaluated();
+        var candidate = AWaitingCandidate();
+        _submitFaults.Enqueue(new TimeoutException("down"));
+        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Unavailable);
+        await DeleteTheAction(ActionIdOf(candidate.Id));
+        (await Confirm(candidate.Id)).Outcome.Should().Be(DispositionOutcome.Conflict);
+
+        (await ConfirmNow(candidate.Id)).ActionEventId.Should().Be(ActionIdOf(candidate.Id, 2));
+        TheEvaluatedAction(candidate.Id, entry: 2);
+        var outcome = await Evaluate(_evaluations.Should().ContainSingle().Subject);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        _tasks.Rows.Should().HaveCountGreaterThan(1);
+        _tasks.Rows.Values.Should().OnlyContain(t => t.Create.SourceActionId == ActionIdOf(candidate.Id, 2));
     }
 
     // ── Whose Action it is ───────────────────────────────────────────────────
@@ -218,7 +238,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         IpActionEntry.CheckBaseDateAsync(_eval.Rows.Service, _evaluations[0].Payload!.RootElement.GetProperty("actionEventId").GetGuid(), row, code ?? _evaluatedCode,
             _evaluatedRight, new NodaTime.LocalDate(2026, 12, 9), CancellationToken.None, columns, withReader ? CandidateActionCheck.ReaderOver(_eval.Rows.Service, NullLogger.Instance) : null);
 
-    [Fact(DisplayName = "500b must-fire: a caller that hands over no reader of candidates (recalculation) gets a mismatch for a candidate's Action that is as confirmed, and reads no candidate")]
+    [Fact(DisplayName = "500b must-fire: a caller that hands over no reader of candidates gets a mismatch for a candidate's Action that is as confirmed, and reads no candidate")]
     public async Task WithoutAReader_ACandidatesActionIsRefused()
     {
         await AConfirmedCandidatesAction();
@@ -402,7 +422,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     {
         await TheActionCanBeEvaluated();
         var candidate = AWaitingCandidate();
-        _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => throw new TimeoutException("down");
+        _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => _candidates.BeforeUpdate = () => throw new TimeoutException("down");
         (await Confirm(candidate.Id)).Outcome.Should().NotBe(DispositionOutcome.Applied);
         _candidates.BeforeUpdate = null;
         (await StoredCandidate(candidate.Id))!.ActionEventId.Should().BeNull();

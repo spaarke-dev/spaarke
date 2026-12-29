@@ -351,7 +351,8 @@ public sealed partial class IpFamilyWizardCommitTests
         _events.First().Should().Be("run-created", "the run row is the audit anchor, written before any member right (uac-r2 037b condition 1)");
         RunRights(preview.RunId).Should().HaveCount(2);
 
-        var run = _runs.Should().ContainSingle().Subject;
+        var run = _runs.Should().ContainSingle("the create of a right makes no change request row").Subject;
+        run.LogicalName.Should().Be("sprk_ipwizardrun");
         ((OptionSetValue)run["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Completing);
         run["sprk_linkspending"].Should().Be(true);
         ((EntityReference)run["sprk_createdbyperson"]).Id.Should().Be(CallerId, "the starter is the caller the gate resolved");

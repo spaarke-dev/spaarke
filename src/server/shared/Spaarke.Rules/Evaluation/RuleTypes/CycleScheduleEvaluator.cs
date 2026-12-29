@@ -58,6 +58,7 @@ internal static class CycleScheduleEvaluator
         var result = CyclePlanner.Plan(run.Context, cycle, facts);
         var passedOver = PassedOver(rule, result);
         plan.AddAll(passedOver);
+        plan.AddSeries(Series(rule, result));
         foreach (var diagnostic in PassedOverDiagnostics(rule, passedOver, run.Context.AsOf))
         {
             plan.Add(diagnostic);
@@ -158,7 +159,7 @@ internal static class CycleScheduleEvaluator
         if (result.DoNotRenew)
         {
             // The first alternative: one closed record of the instruction, for a period IP confirms abandoned (owner 2026-12-19).
-            plan.Add(Task(run, cycle, key + CycleMemberKeys.DoNotPaySuffix, cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with
+            plan.Add(Task(run, cycle, PeriodKey(period, CycleMemberKeys.DoNotPayPart), cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with
             {
                 ClosedOutcome = ContentCompletionOutcome.Abandoned,
                 Reminders = null,
@@ -169,21 +170,21 @@ internal static class CycleScheduleEvaluator
 
         if (result.InstructionTask && result.Instruction is { } instruction)
         {
-            plan.Add(Task(run, cycle, key + "/instruction", cycle.InstructionTaskType!, cycle.InstructionCloseMode ?? cycle.CloseMode, instruction, null, facts));
+            plan.Add(Task(run, cycle, PeriodKey(period, CycleMemberKeys.InstructionPart), cycle.InstructionTaskType!, cycle.InstructionCloseMode ?? cycle.CloseMode, instruction, null, facts));
         }
 
         // The ordinary open Tasks: under do not renew, the second alternative (uac-r2 2026-12-22); in every other plan, no alternative.
         PlanAlternative? side = result.DoNotRenew ? PlanAlternative.OpenTasks : null;
-        plan.Add(Task(run, cycle, key + "/due", cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with { Alternative = side });
+        plan.Add(Task(run, cycle, PeriodKey(period, CycleMemberKeys.DuePart), cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with { Alternative = side });
         if (graceEnd is not null && cycle.Grace is { AsTier: true })
         {
-            plan.Add(Task(run, cycle, key + "/grace", cycle.DueTaskType, cycle.CloseMode, graceEnd, graceEnd.Rolled, facts) with { Alternative = side });
+            plan.Add(Task(run, cycle, PeriodKey(period, CycleMemberKeys.GracePart), cycle.DueTaskType, cycle.CloseMode, graceEnd, graceEnd.Rolled, facts) with { Alternative = side });
         }
     }
 
     /// <summary>
     /// What is said, for information only, when the state of the right decides that the cycle plans nothing: the start Action came while the right is outside the start
-    /// stages (R4c-7), its scope switches renewal planning off (task 405c), or its latest period was abandoned (task 405k). Null for every other plan.
+    /// stages (R4c-7), its scope switches renewal planning off (task 405c), or its latest period was abandoned or not paid (task 405k). Null for every other plan.
     /// </summary>
     internal static PlanDiagnostic? ByState(RuleDocument rule, string actionTypeCode, CyclePlan plan) => plan.Kind switch
     {
@@ -194,7 +195,12 @@ internal static class CycleScheduleEvaluator
     };
 
     /// <summary>The periods the cycle's plan passes over, as the evaluation answers them.</summary>
-    internal static IReadOnlyList<RenewalPeriodPassedOver> PassedOver(RuleDocument rule, CyclePlan plan) => plan.PassedOver.Select(passed => new RenewalPeriodPassedOver
+    internal static IReadOnlyList<RenewalPeriodPassedOver> PassedOver(RuleDocument rule, CyclePlan plan) => Answered(rule, plan.PassedOver);
+
+    /// <summary>The periods of the cycle's series (<see cref="CyclePlan.Series"/>), as the evaluation answers them.</summary>
+    internal static IReadOnlyList<RenewalPeriodPassedOver> Series(RuleDocument rule, CyclePlan plan) => Answered(rule, plan.Series);
+
+    private static List<RenewalPeriodPassedOver> Answered(RuleDocument rule, IReadOnlyList<PassedOver> periods) => periods.Select(passed => new RenewalPeriodPassedOver
     {
         RuleKey = rule.RuleKey,
         Period = passed.Period.FirstTerm,
@@ -210,8 +216,8 @@ internal static class CycleScheduleEvaluator
     internal static IReadOnlyList<PlanDiagnostic> PassedOverDiagnostics(RuleDocument rule, IReadOnlyList<RenewalPeriodPassedOver> passedOver, LocalDate asOf) =>
         rule.Cycle?.FirstTermOnOrAfter is null ? [] : passedOver.Select(passed => Diagnostics.RenewalPeriodPassedOver(passed, asOf)).ToList();
 
-    /// <summary>The member key of a period: <c>period:{first term}</c>.</summary>
-    internal static string PeriodKey(CyclePeriod period) => CycleMemberKeys.PeriodPrefix + Diagnostics.Number(period.FirstTerm);
+    /// <summary>The member key of a period, or of its Task <paramref name="part"/> (<see cref="CycleMemberKeys.Of"/>, by its first term).</summary>
+    internal static string PeriodKey(CyclePeriod period, string? part = null) => CycleMemberKeys.Of(period.FirstTerm, part);
 
     /// <summary>
     /// The W3 <c>basisDateKind</c> of the base fact (contract 3.3: FILING, GRANT, REGISTRATION, IR_DATE, EXPIRY); null when the base

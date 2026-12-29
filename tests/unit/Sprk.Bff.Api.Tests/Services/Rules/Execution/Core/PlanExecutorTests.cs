@@ -354,7 +354,7 @@ public sealed class PlanExecutorTests
         open.AssigneeRoles.Should().NotBeNull();
     }
 
-    [Theory(DisplayName = "405c must-fire: a Task planned closed whose gate a customer tightened is refused, and nothing is written (a held item would be open work)")]
+    [Theory(DisplayName = "405c must-fire: a Task planned closed whose gate a customer tightened is refused, listed once with its rule and period, and nothing is written (a held item would be open work)")]
     [InlineData(ContentGate.Confirm)]
     [InlineData(ContentGate.Manual)]
     [InlineData(ContentGate.Draft)]
@@ -362,12 +362,14 @@ public sealed class PlanExecutorTests
     {
         var handler = new RecordingHandler(IntentKind.CreateTask) { CanDraft = true };
 
-        // The gate is tightened on the record alone, so its period is still raised and confirmed.
+        // The gate of the rule's Tasks, the record among them; the period is raised and confirmed.
         var result = await Executor(GateSettings.None, handler, Confirming())
-            .ExecuteAsync(Request(Plan(Raise(), Record() with { Gate = gate }, Open("due")), RunA), CancellationToken.None);
+            .ExecuteAsync(Request(Plan(Raise(), Record() with { Gate = gate }, Open("due") with { Gate = gate }), RunA), CancellationToken.None);
 
         result.State.Should().Be(PlanExecutionState.Executed);
         result.Intents![1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClosedRecordHeld);
+        result.Reviews.Should().Equal(new RunDiagnostic(
+            RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, Rule().RuleKey, "period:1", Code: ExecutorCodes.ClosedRecordHeld));
         _store.Rows.Keys.Should().Equal(Raise().IntentId);
         handler.Modes.Should().BeEmpty();
     }

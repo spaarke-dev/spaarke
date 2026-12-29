@@ -49,6 +49,12 @@ public enum ProjectionDiagnosticKind
     /// projected periods and is not a reason for fewer of them.
     /// </summary>
     RenewalPeriodPassedOver,
+
+    /// <summary>
+    /// No renewal rule was found for the patent right (<see cref="Evaluation.Cycles.ExpectedRenewal.NoRuleApplies"/>, task 405am), so no renewal dates are projected.
+    /// Information: whether the office asks for a fee is for a person to check.
+    /// </summary>
+    NoRenewalRule,
 }
 
 /// <summary>A reason the projection shows less than the rules could produce. Reported, never thrown.</summary>

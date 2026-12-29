@@ -105,7 +105,7 @@ public partial class IpKeyFieldChangeTests
         else
             _caller.PatchAnswer = DataverseUserResponse.Fail(outcome == "no answer" ? 0 : int.Parse(outcome), DataverseUserClientErrorCodes.ServiceError, "Scripted.");
 
-        Problem(await SendTheWrite(familyMove), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError)
+        Problem(await SendTheWrite(familyMove), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().Be(OutcomeUnknown);
 
         if (familyMove)
@@ -237,7 +237,7 @@ public partial class IpKeyFieldChangeTests
         var act = () => ChangeWith(body, move, request.Token);
 
         if (familyMove)
-            Problem(await act(), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError).ProblemDetails.Detail.Should().Be(OutcomeUnknown);
+            Problem(await act(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().Be(OutcomeUnknown);
         else
             await act.Should().ThrowAsync<OperationCanceledException>();
     }

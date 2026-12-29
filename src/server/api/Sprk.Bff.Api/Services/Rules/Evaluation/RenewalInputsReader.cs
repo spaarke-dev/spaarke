@@ -4,10 +4,12 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Dates;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Spaarke.Rules.Timeline;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -35,11 +37,17 @@ internal sealed record RenewalInputsRead(
     internal IpRenewalDecisionRow? RowAt(int period) => Rows.Where(r => r.Period == period).Select(r => r.Row).FirstOrDefault();
 
     /// <summary>The skip limit of the right's reinstatements, as <see cref="Facts"/> state it; null when they state none.</summary>
-    internal int? SkippedThroughPeriod =>
-        Facts.TryGet("asset.renewal.reinstatement.skippedThroughPeriod", out var skipped) ? (int?)skipped.Integer : null;
+    internal int? SkippedThroughPeriod => SkippedThroughPeriodIn(Facts);
 
     /// <summary>What <see cref="Facts"/> say could not be used.</summary>
-    internal IReadOnlyList<string> UnavailableFacts => Facts.TryGet("asset.unavailableFacts", out var named) ? named.Codes ?? [] : [];
+    internal IReadOnlyList<string> UnavailableFacts => UnavailableIn(Facts);
+
+    /// <summary><see cref="SkippedThroughPeriod"/> of <paramref name="facts"/>.</summary>
+    internal static int? SkippedThroughPeriodIn(FactSnapshot facts) =>
+        facts.TryGet("asset.renewal.reinstatement.skippedThroughPeriod", out var skipped) ? (int?)skipped.Integer : null;
+
+    /// <summary><see cref="UnavailableFacts"/> of <paramref name="facts"/>.</summary>
+    internal static IReadOnlyList<string> UnavailableIn(FactSnapshot facts) => facts.TryGet("asset.unavailableFacts", out var named) ? named.Codes ?? [] : [];
 
     /// <summary>The right's latest reinstatement is not trusted, so nobody can say which of its periods are behind it.</summary>
     internal bool ReinstatementNotTrusted => UnavailableFacts.Contains("renewal.reinstatement", StringComparer.Ordinal);
@@ -65,6 +73,18 @@ internal enum RenewalInputsAnswer
 
     /// <summary>Another period of the right has an outcome this build does not know, so its history cannot be compared. Another read would say the same.</summary>
     NeighbourUnknown,
+
+    /// <summary>
+    /// An earlier period of the right is cancelled and nothing at or after it is settled (<c>RenewalInputsReader.CancelledBefore</c>): a cancelled period
+    /// has no agreed meaning for the next one. Nothing is written, in both positions of the renewal switch. Another read would say the same.
+    /// </summary>
+    CancelledBefore,
+
+    /// <summary>
+    /// The plan is of a planner before <see cref="RenewalInputsFingerprint.InstructionSourcePlanner"/>, which did not ask where an instruction comes from (task 405ap): no
+    /// renewal is raised from it. Another read would say the same.
+    /// </summary>
+    PlannerTooOld,
 }
 
 /// <summary>Which planner made a plan, next to this version's own.</summary>
@@ -89,7 +109,7 @@ internal readonly record struct RenewalPlanComparison(RenewalInputsAnswer Inputs
 /// <param name="Row">What the period's own row says.</param>
 /// <param name="Inputs">What became of the plan's inputs.</param>
 /// <param name="NotCounted">The rule and the fact's name, for <see cref="RenewalInputsAnswer.FactNotCounted"/>.</param>
-/// <param name="UnknownRows">The ids of the rows, for <see cref="RenewalInputsAnswer.NeighbourUnknown"/>; never what they hold.</param>
+/// <param name="UnknownRows">The ids of the rows, for <see cref="RenewalInputsAnswer.NeighbourUnknown"/> and <see cref="RenewalInputsAnswer.CancelledBefore"/>; never what they hold.</param>
 /// <param name="ActionCode">Task 405ag: why the plan is not written for the run's right now (<see cref="RunActionNow.Code"/>). For the write of a plan only.</param>
 internal readonly record struct RenewalInputsNow(
     IpRenewalPeriodRowState Row, RenewalInputsAnswer Inputs, RenewalFactNotCounted? NotCounted = null, IReadOnlyList<Guid>? UnknownRows = null, string? ActionCode = null);
@@ -102,6 +122,43 @@ internal readonly record struct RenewalInputsNow(
 /// code of an Action that is not verified. Null: it is about the run's right, or it is gone, which is the write's own to answer.
 /// </param>
 internal readonly record struct RunActionNow(EvaluateActionJobHandler.ActionRow? Action, Guid? RightId, string? Code);
+
+/// <summary>What <see cref="RenewalInputsReader.PlanOwnPeriodAsync"/> could ask the planner. A read that faults has no value here: it is thrown.</summary>
+internal enum RenewalPeriodPlanState
+{
+    /// <summary>The planner was asked: <see cref="RenewalPeriodPlan.Slots"/> holds its answers.</summary>
+    Asked,
+
+    /// <summary>There is no row of this application's own at that id, right and period, or its outcome is one this build does not know.</summary>
+    RowNotUsable,
+
+    /// <summary>The right's reinstatements leave the period behind: nothing is planned for it any more.</summary>
+    LeftBehind,
+
+    /// <summary>The right's facts are not there in full (for a European divisional its filing date too), are not the IP module's, or do not state the same history as its rows.</summary>
+    FactsIncomplete,
+
+    /// <summary>No release is in force.</summary>
+    NoRelease,
+}
+
+/// <summary>What the rules in force now plan for one period a right already has (task 405ah). No fact and no value of the row.</summary>
+/// <param name="State">Whether the planner was asked.</param>
+/// <param name="ThroughPeriod">The last period the period's own row covers; set when asked.</param>
+/// <param name="ReleaseId">The release the planner was asked under; set when asked.</param>
+/// <param name="Slots">The planner's answer for each renewal slot of the right; empty when it was not asked.</param>
+/// <param name="PassedFeesEnd">For a European divisional, <see cref="RenewalInputsReader.PassedFeesEnd"/> of its filing date, from the read the slots were planned from; null for every other right.</param>
+internal sealed record RenewalPeriodPlan(
+    RenewalPeriodPlanState State, int ThroughPeriod, string? ReleaseId, IReadOnlyList<RenewalPeriodSlot> Slots, LocalDate? PassedFeesEnd = null)
+{
+    /// <summary>The answer when the planner was not asked.</summary>
+    internal static RenewalPeriodPlan NotAsked(RenewalPeriodPlanState state) => new(state, 0, null, []);
+}
+
+/// <summary>The planner's answer for one renewal slot.</summary>
+/// <param name="Expected">The period and its dates, or the one reason there is none.</param>
+/// <param name="CalendarNamed">Whether the last step of the rule that planned it moves a date by a calendar the rule names; false when nothing is planned.</param>
+internal sealed record RenewalPeriodSlot(ExpectedRenewalResult Expected, bool CalendarNamed);
 
 /// <summary>
 /// What a renewal plan is made from (spaarke-rules-engine-r1 task 405n): recorded with the plan (<see cref="RecordAsync"/>), and read again and compared
@@ -127,6 +184,17 @@ internal readonly record struct RunActionNow(EvaluateActionJobHandler.ActionRow?
 /// </remarks>
 internal class RenewalInputsReader
 {
+    private const string LastRecordedFact = "asset.renewal.lastRecordedPeriod";
+    private const string LastPaidFact = "asset.renewal.lastPaidPeriod";
+    private const string OpenPeriodFact = "asset.renewal.openPeriodNumber";
+    private const string LastNotPayableFact = "asset.renewal.lastNotPayablePeriod";
+    private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
+    private const string FilingTypeFact = "asset.filingType.code";
+    private const string FilingFact = "asset.dates.filing";
+    private const string EuropeanDivisional = "EP-PAT-DIV";
+
+    private static readonly DatePeriod PassedFeesPeriod = DatePeriod.Parse("P6M");
+
     private readonly IGenericEntityService _entities;
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -283,8 +351,136 @@ internal class RenewalInputsReader
     }
 
     /// <summary>
+    /// What the rules in force now plan for a period the right already has (task 405ah): the row's own period, planned again by the planner of every other renewal
+    /// plan (<see cref="ExpectedRenewal.For"/>), over the release in force, its calendars and the right's facts, all read for this call. The period's own row says which period it is and how
+    /// far it goes, and nothing else: its outcome is left out of the history, and no date is read from it. The right's other rows count as the facts count them. Nothing is written, and
+    /// the renewal switch is not asked.
+    /// </summary>
+    /// <param name="rightId">The right.</param>
+    /// <param name="renewalId">The id of the period's own row.</param>
+    /// <param name="period">The row's period, by its first term.</param>
+    /// <param name="caller">The background run to read the facts as; a user is refused.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    /// <exception cref="InvalidOperationException">The caller is no background run, or a release is in force and cannot be read now. Any fault of a read is thrown too.</exception>
+    internal async Task<RenewalPeriodPlan> PlanOwnPeriodAsync(Guid rightId, Guid renewalId, int period, FactCaller caller, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        if (caller.Kind != FactCallerKind.BackgroundSystem)
+            throw new InvalidOperationException("The facts of a period are read as a background run.");
+
+        var rows = await IpRenewalRowReader.ReadRightAsync(_entities, rightId, ct).ConfigureAwait(false);
+        if (rows.Where(r => r.Period == period && r.Row.Id == renewalId).Select(r => r.Row).FirstOrDefault() is not { } own || IpRenewalRowReader.OutcomeOf(own) is null)
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.RowNotUsable);
+
+        var now = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        var resolved = await _services.GetRequiredService<IFactResolver>()
+            .ResolveAsync(new FactRequest { RightId = rightId, AsOf = now, Caller = caller }, ct).ConfigureAwait(false);
+        if (resolved.Snapshot is not { Source: FactSource.Ip, Facts: var facts }
+            || RenewalInputsRead.UnavailableIn(facts).Contains("renewal", StringComparer.Ordinal)
+            || rows.Any(r => IpRenewalRowReader.OutcomeOf(r.Row) is null)
+            || !Agrees(facts, rightId, rows)
+            || WithOnlyTheOthers(facts, rightId, rows, own, period) is not { } history)
+        {
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
+        }
+
+        var divisional = facts.TryGet(FilingTypeFact, out var type) && string.Equals(type.Text, EuropeanDivisional, StringComparison.Ordinal);
+        var filed = divisional && facts.TryGet(FilingFact, out var filing) ? filing.Date : null;
+        if (divisional && filed is null)
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.FactsIncomplete);
+
+        if (IpRenewalHistory.IsSkipped(own, RenewalInputsRead.SkippedThroughPeriodIn(facts)))
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.LeftBehind);
+
+        if (await ReadReleaseInForceAsync(ct).ConfigureAwait(false) is not { } content)
+            return RenewalPeriodPlan.NotAsked(RenewalPeriodPlanState.NoRelease);
+
+        var slots = ExpectedRenewal.For(new ProjectionContext
+        {
+            Facts = history,
+            Rules = content.Rules,
+            Calendars = content.Calendars,
+            Parameters = content.Parameters,
+            Catalog = content.Catalog,
+            Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = content.ReleaseId },
+            AsOf = now.InUtc().Date,
+            CalendarKnownAt = now,
+        });
+        return new RenewalPeriodPlan(
+            RenewalPeriodPlanState.Asked, IpFactCodes.LastPeriodCovered(period, own.PeriodsCovered), content.ReleaseId,
+            [.. slots.Select(slot => new RenewalPeriodSlot(slot, slot.Rule is { } rule && NamesACalendar(content.Rules, rule)))],
+            filed is { } day ? PassedFeesEnd(day) : null);
+    }
+
+    /// <summary>
+    /// The slot of each rule of the release in force, by rule key, read now (task 405ap): it tells a rule of another slot from one that is in no slot any more. Empty when no
+    /// release is in force.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (CLAUDE.md section 11). (1) Existing: <see cref="RenewalPeriodInput.Slot"/> names the slots of the rules that planned a period. (2) Extension: a rule that planned
+    /// nothing is not in it. (3) Cost of doing nothing: nobody could tell whose an open Task of such a rule is before a do-not-pay record.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">A release is in force and cannot be read now. Any fault of a read is thrown too.</exception>
+    public virtual async Task<ILookup<string, string>> ReadRuleSlotsAsync(CancellationToken ct) =>
+        (await ReadReleaseInForceAsync(ct).ConfigureAwait(false) is { } content ? content.Rules : [])
+            .ToLookup(r => r.Document.RuleKey, r => r.Document.Slot, StringComparer.Ordinal);
+
+    /// <summary>The content of the release in force, read now; null when none is. The index is the same under every settings version, so none is read: a settings row changes no date.</summary>
+    /// <exception cref="InvalidOperationException">A release is in force and cannot be read now. Any fault of a read is thrown too.</exception>
+    private async Task<ReleaseBundleContent?> ReadReleaseInForceAsync(CancellationToken ct)
+    {
+        var load = await _services.GetRequiredService<RuleStore>()
+            .LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
+        if (load.State == RuleStoreLoadState.NoRelease)
+            return null;
+        return load is { State: RuleStoreLoadState.Loaded, Index.Content: { } content }
+            ? content
+            : throw new InvalidOperationException("The release in force cannot be read now.");
+    }
+
+    /// <summary>
+    /// The last day on which the fees already due when a European divisional was filed can be paid, with the additional fee: six months from its own filing date
+    /// (Rule 51(3) EPC, third sentence, with Rule 51(2)), by the operator and with no move for a closed day, as the Task of EP-PAT-ANNUITY-DIV-PASSED.
+    /// </summary>
+    internal static LocalDate PassedFeesEnd(LocalDate filed) => DateOperators.Plus(filed, PassedFeesPeriod);
+
+    /// <summary>Whether the last step of <paramref name="rule"/>'s cycle, its roll, names a calendar.</summary>
+    private static bool NamesACalendar(IReadOnlyList<CompiledRule> rules, PlanRuleReference rule) =>
+        rules.Single(r => r.Document.Version == rule.Version && string.Equals(r.Document.RuleKey, rule.RuleKey, StringComparison.Ordinal))
+            .Document.Cycle is { Roll: { Mode: not ParametersCycleRollMode.None, Calendar.Length: > 0 } };
+
+    /// <summary>
+    /// <paramref name="facts"/> with the right's renewal history as its rows other than <paramref name="own"/> give it, by the judge that <see cref="Agrees"/> uses, and
+    /// <paramref name="period"/> among the open ones: the planner plans the lowest open period again, whatever day it is. Null when the facts leave the history out.
+    /// </summary>
+    private static FactSnapshot? WithOnlyTheOthers(
+        FactSnapshot facts, Guid rightId, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows, IpRenewalDecisionRow own, int period)
+    {
+        if (!facts.TryGet(LastRecordedFact, out _) || !facts.TryGet(LastPaidFact, out _) || !facts.TryGet(OpenPeriodFact, out _)
+            || Judged(facts, rightId, rows.Where(r => r.Row.Id != own.Id)) is not { } others)
+        {
+            return null;
+        }
+
+        var replaced = new Dictionary<string, FactValue>(StringComparer.Ordinal)
+        {
+            [LastRecordedFact] = Whole(IpRenewalHistory.LastRecordedPeriod(others, designItemId: null)),
+            [LastPaidFact] = Whole(IpRenewalHistory.LastPaid(others, designItemId: null, r => r.PaidOn)?.Period),
+            [OpenPeriodFact] = Whole(Math.Min(period, IpRenewalHistory.OpenPeriod(others, designItemId: null) ?? period)),
+            [LastNotPayableFact] = Whole(LastNotPayable(others)),
+        };
+        return FactSnapshot.Create(
+            facts.Names.Where(name => !replaced.ContainsKey(name)).Select(name => KeyValuePair.Create(name, facts.TryGet(name, out var value) ? value : FactValue.Null)).Concat(replaced),
+            facts.Links);
+    }
+
+    private static FactValue Whole(long? value) => value is { } number ? FactValue.OfInteger(number) : FactValue.Null;
+
+    /// <summary>
     /// What <see cref="PlanExecutionRequest.RenewalInputs"/> are worth now for one period of one rule, from one read, and what the period's own row says. A
-    /// read that faults is thrown. A row with an outcome this build does not know is answered as such, and nothing is compared.
+    /// read that faults is thrown. A row with an outcome this build does not know is answered as such, and nothing is compared. A period after a cancelled one
+    /// that nothing settles is answered as such whatever the recorded inputs say; the period's own cancelled row answers by itself. That no renewal is raised from the
+    /// plan of too old a planner is not said here: the pass before the raise has said it (task 405ap).
     /// </summary>
     /// <param name="request">The plan's run, its recorded inputs and the background run to read the facts as.</param>
     /// <param name="ruleKey">The rule whose plan holds the period.</param>
@@ -301,19 +497,28 @@ internal class RenewalInputsReader
         var row = now is null ? IpRenewalPeriodRowState.NoRow : StateAt(now, period);
         if (row == IpRenewalPeriodRowState.UnknownOutcome)
             return new RenewalInputsNow(row, RenewalInputsAnswer.NotComputable);
+        if (now is not null && row != IpRenewalPeriodRowState.Cancelled && CancelledBefore(now, period) is { } cancelled)
+            return new RenewalInputsNow(row, RenewalInputsAnswer.CancelledBefore, UnknownRows: cancelled);
 
-        if (WithoutReading(request.RenewalInputs, ruleKey, period) is { } known)
+        if (WithoutReading(request.RenewalInputs, ruleKey, period, anyPlanner: true) is { } known)
             return known with { Row = row };
         var inputs = Compare(request.RenewalInputs, ruleKey, period, request.RightId, now).Inputs;
         return new RenewalInputsNow(row, inputs, UnknownRows: inputs == RenewalInputsAnswer.NeighbourUnknown ? UnknownNeighbours(now!, period) : null);
     }
 
     /// <summary>
-    /// The answer <paramref name="recorded"/> gives by itself for one period of one rule, whatever is read now: no entry, an entry in another text, or an
+    /// The answer <paramref name="recorded"/> gives by itself for one period of one rule, whatever is read now: a planner no renewal is raised from any more
+    /// (task 405ap), before every other answer about a recorded plan; no entry, an entry in another text, or an
     /// entry that says why it has no fingerprint. Null: the inputs of now decide. Its row state is not one: the caller reads it.
     /// </summary>
-    internal static RenewalInputsNow? WithoutReading(RenewalInputs? recorded, string ruleKey, int period)
+    /// <param name="recorded">What the plan recorded.</param>
+    /// <param name="ruleKey">The rule whose plan holds the period.</param>
+    /// <param name="period">The period.</param>
+    /// <param name="anyPlanner">True: the planner's number is no answer, and the inputs are compared under it. For every write that is not a raise.</param>
+    internal static RenewalInputsNow? WithoutReading(RenewalInputs? recorded, string ruleKey, int period, bool anyPlanner = false)
     {
+        if (!anyPlanner && recorded is { PlannerNumber: < RenewalInputsFingerprint.InstructionSourcePlanner })
+            return new RenewalInputsNow(default, RenewalInputsAnswer.PlannerTooOld);
         if (EntryOf(recorded, ruleKey, period) is not { } entry)
             return new RenewalInputsNow(default, RenewalInputsAnswer.Changed);
         if (!IsComparable(recorded!))
@@ -359,7 +564,7 @@ internal class RenewalInputsReader
 
     private static RenewalInputsAnswer InputsOf(RenewalInputs? recorded, string ruleKey, int period, Guid rightId, RenewalInputsRead? now)
     {
-        if (WithoutReading(recorded, ruleKey, period) is { } known)
+        if (WithoutReading(recorded, ruleKey, period, anyPlanner: true) is { } known)
             return known.Inputs;
         var planned = EntryOf(recorded, ruleKey, period)!;
         if (now is null
@@ -381,6 +586,41 @@ internal class RenewalInputsReader
     /// <summary>The ids of the rows of the right's other periods whose outcome this build does not know, by period; null when there are none.</summary>
     private static List<Guid>? UnknownNeighbours(RenewalInputsRead read, int period) =>
         read.Rows.Where(r => r.Period != period && IpRenewalRowReader.OutcomeOf(r.Row) is null).OrderBy(r => r.Period).Select(r => r.Row.Id).ToList() is { Count: > 0 } ids ? ids : null;
+
+    /// <summary>The rule below for one read: its rows, what its facts say is settled, and its skip limit.</summary>
+    private static List<Guid>? CancelledBefore(RenewalInputsRead read, int period) => CancelledBefore(
+        period,
+        read.Rows.Select(r => (r.Row.Id, r.Period, r.Row.PeriodsCovered, IpRenewalRowReader.OutcomeOf(r.Row))),
+        // What the planner counts as done, and the last paid, which is among the recorded.
+        new[] { LastRecordedFact, LastPaidFact, ParentPaidFact, LastNotPayableFact }.Max(name => read.Facts.TryGet(name, out var value) ? value.Integer : null),
+        read.SkippedThroughPeriod);
+
+    /// <summary>
+    /// The ids, by period, of the cancelled periods that hold <paramref name="period"/> back; null when none does. A cancelled period has no agreed meaning
+    /// for the next one, so a later period is not written until the last period the cancelled row covers, or a later one, is settled. A cancelled row that the right's
+    /// reinstatements leave behind holds nothing back. THE one rule, for a write and for the daily check.
+    /// </summary>
+    /// <param name="period">The period that would be written, by its first term.</param>
+    /// <param name="rows">The right's TRUSTED rows.</param>
+    /// <param name="settledThrough">The last period that is recorded, paid at the parent or not payable; null when none is.</param>
+    /// <param name="skippedThroughPeriod">The skip limit of the right's reinstatements; null when there is none.</param>
+    internal static List<Guid>? CancelledBefore(
+        int period, IEnumerable<(Guid Id, int Period, int? PeriodsCovered, RenewalPeriodOutcome? Outcome)> rows, long? settledThrough, int? skippedThroughPeriod) =>
+        rows.Select(r => (r.Id, r.Period, r.Outcome, Through: IpFactCodes.LastPeriodCovered(r.Period, r.PeriodsCovered)))
+            .Where(r => r.Outcome is { } outcome && IsCancelled(outcome) && r.Period < period && !(r.Through <= settledThrough)
+                        && !IpRenewalRowReader.IsPeriodSkipped(r.Period, r.Through, skippedThroughPeriod))
+            .OrderBy(r => r.Period).Select(r => r.Id).ToList() is { Count: > 0 } ids ? ids : null;
+
+#pragma warning disable CS8524 // Unnamed enum values only, which IpRenewalRowReader.OutcomeOf never gives. A new member does not build (CS8509) until it is named here (task 405ah).
+    /// <summary>The period's own outcome is Cancelled, which has no agreed meaning for a later period.</summary>
+    internal static bool IsCancelled(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.Cancelled => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel
+            or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned
+            or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid => false,
+    };
+#pragma warning restore CS8524
 
     /// <summary>
     /// The inputs of <paramref name="plan"/> from one read; null when a fingerprint cannot be computed or <paramref name="slotOf"/> gives a rule no slot. A
@@ -466,21 +706,25 @@ internal class RenewalInputsReader
     /// Whether the rows give the last recorded, last paid, lowest open and last not payable period the facts state: IP counts them from the same rows, by the
     /// same judge. A row whose outcome this build does not know counts for none of them (<see cref="UnknownNeighbours"/> is its answer).
     /// </summary>
-    private static bool Agrees(FactSnapshot facts, Guid rightId, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows)
+    private static bool Agrees(FactSnapshot facts, Guid rightId, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows) =>
+        Judged(facts, rightId, rows) is { } history
+        && Says(facts, LastRecordedFact, IpRenewalHistory.LastRecordedPeriod(history, designItemId: null))
+        && Says(facts, LastPaidFact, IpRenewalHistory.LastPaid(history, designItemId: null, r => r.PaidOn)?.Period)
+        && Says(facts, OpenPeriodFact, IpRenewalHistory.OpenPeriod(history, designItemId: null))
+        && LastNotPayable(facts) == LastNotPayable(history);
+
+    /// <summary>The history the known ones of <paramref name="rows"/> give, by IP's judge with the limit the facts state; null when it is not readable.</summary>
+    private static IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable? Judged(FactSnapshot facts, Guid rightId, IEnumerable<(int Period, IpRenewalDecisionRow Row)> rows)
     {
         // Every row is this application's own (IpRenewalRowReader.ReadRightAsync), so its creator is the application and no other kind is looked up.
         var known = rows.Select(r => r.Row).Where(r => IpFactCodes.IsKnownOutcome(r.Outcome)).ToList();
         var app = known.Select(r => r.CreatedBy).FirstOrDefault() ?? Guid.Empty;
         return IpRenewalHistory.Judge(known, rightId, app, new Dictionary<Guid, IpRenewalCreatorKind>(),
-                facts.TryGet("asset.renewal.reinstatement.skippedThroughPeriod", out var skipped) ? (int?)skipped.Integer : null) is IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history
-            && Says(facts, "asset.renewal.lastRecordedPeriod", IpRenewalHistory.LastRecordedPeriod(history, designItemId: null))
-            && Says(facts, "asset.renewal.lastPaidPeriod", IpRenewalHistory.LastPaid(history, designItemId: null, r => r.PaidOn)?.Period)
-            && Says(facts, "asset.renewal.openPeriodNumber", IpRenewalHistory.OpenPeriod(history, designItemId: null))
-            && LastNotPayable(facts) == LastNotPayable(history);
+                facts.TryGet("asset.renewal.reinstatement.skippedThroughPeriod", out var skipped) ? (int?)skipped.Integer : null) as IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable;
     }
 
     // Task 405ad: a document that leaves this fact out says there is none, as the planner takes it; so it is compared also then.
-    private static long? LastNotPayable(FactSnapshot facts) => facts.TryGet("asset.renewal.lastNotPayablePeriod", out var value) ? value.Integer : null;
+    private static long? LastNotPayable(FactSnapshot facts) => facts.TryGet(LastNotPayableFact, out var value) ? value.Integer : null;
 
     // The last period, through the last one its row covers, of the right's own rows that are not payable (contract 1.10.0).
     private static long? LastNotPayable(IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history) =>

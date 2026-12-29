@@ -45,6 +45,10 @@ internal static class IpOfficeLocalDate
     /// <summary>Whether <paramref name="zoneId"/> is the office's own zone: a usable one that is not <see cref="UnconfirmedOfficeZoneId"/>.</summary>
     internal static bool HasConfirmedZone(string? zoneId) => HasZone(zoneId) && !string.Equals(zoneId, UnconfirmedOfficeZoneId, StringComparison.Ordinal);
 
+    /// <summary>The latest date that is today somewhere (UTC+14): a date after it is in the future for everybody. THE rule for a date that a person enters about
+    /// something that has happened.</summary>
+    internal static DateOnly LatestToday(DateTimeOffset now) => DateOnly.FromDateTime(now.UtcDateTime.AddHours(14));
+
     /// <summary>
     /// Whether the office-local calendar <paramref name="date"/> has passed at <paramref name="nowUtc"/>: the office-local date of now, in the
     /// zone <paramref name="zoneId"/> names, is later than it. False when there is no usable zone (never passed; the caller counts it).

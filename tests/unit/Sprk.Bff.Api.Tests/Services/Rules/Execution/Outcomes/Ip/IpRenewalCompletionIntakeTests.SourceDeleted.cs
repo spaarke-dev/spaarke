@@ -47,6 +47,17 @@ public sealed partial class IpRenewalCompletionIntakeTests
         SealLines.Should().Be(0, "the claim's Action is verified");
     }
 
+    [Fact(DisplayName = "405an must-fire: the claim's Action was filed under its own right since: recorded as before; under another right its own right is not confirmed")]
+    public async Task ASourceDeletedClaimAction_FiledUnderItsOwnRight_IsRecorded()
+    {
+        var action = SourceDeletedClaim();
+        action[EngineEventRegardingLock.RightColumn] = SourceDeletedTestData.RightReference(SourceDeletedTestData.OtherRight);
+        (await RaiseAsync(Raise())).Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Unavailable, IpRenewalCompletionCodes.ClaimRightUnconfirmed));
+
+        action[EngineEventRegardingLock.RightColumn] = SourceDeletedTestData.RightReference(Right);
+        (await RaiseAsync(Raise())).State.Should().Be(IpRenewalCompletionState.Enqueued);
+    }
+
     /// <summary>The refusals of the claim's Action the intake logged.</summary>
     private int SealLines => _log.Entries.Count(e => e.Text.StartsWith("[RULES-SEAL]", StringComparison.Ordinal) && e.Text.Contains(MissWorld.SourceAction.ToString()));
 

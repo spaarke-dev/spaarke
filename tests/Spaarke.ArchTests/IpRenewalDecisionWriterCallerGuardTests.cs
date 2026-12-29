@@ -21,14 +21,19 @@ namespace Spaarke.ArchTests;
 /// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>; uac-r2 ruling on the 064a stop point, condition 2).</item>
 /// <item><b>Standing read</b> (<c>ReadPeriodStandingAsync</c>, rules-engine task 405n under uac-r2's ruling of 2026-12-24): the confirmation of a held renewal
 /// item ONLY, through one method (<c>HeldRenewalItem.AskIpAsync</c>). It writes nothing; the answer is for the moment and is not kept.</item>
+/// <item><b>Settled</b> (<c>IpRenewalDecisionRules.IsSettled</c>): the judged uses only. It says settled also while the period is stated as closed by mistake, so a new
+/// use, of it or of the standing read, is judged for that before it is listed here (plan "close a renewal period by hand", slice S7).</item>
 /// <item><b>The standing record</b> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
 /// which hands it to W5 as a delegate; W5 reads back and checks what it writes (condition 1).</item>
-/// <item><b>Person close</b> (<c>RecordPersonCloseAsync</c>, <c>IpRenewalDecisionInput.ForPersonClose</c>) and <b>correction</b>
-/// (<c>RecordCorrectedOutcomeAsync</c>, <c>ForCorrection</c>): EMPTY. The route that closes a period and the route that records the true outcome add themselves,
-/// one each, under uac-r2 review. Each checks the caller's Read and Write on the right; W5 checks no caller.</item>
+/// <item><b>Person close</b> (<c>RecordPersonCloseAsync</c>, <c>IpRenewalDecisionInput.ForPersonClose</c>): the close of a period for a person ONLY
+/// (<c>IpRenewalByHand.CloseRecordedAsync</c>), after the caller's Read and Write on the right were checked. W5 checks no caller.</item>
+/// <item><b>Correction</b> (<c>RecordCorrectedOutcomeAsync</c>, <c>ForCorrection</c>), and <b>the correction of an untrusted statement</b>
+/// (<c>RecordOutcomeOfUntrustedStatementAsync</c>, <c>ForUntrustedStatement</c>): the true outcome for a person ONLY (<c>IpRenewalByHand.TrueOutcomeRecordedAsync</c>),
+/// after the same check of the caller; the second behind the IP Administrator role as well. Two entries, so neither takes what is the other's.</item>
+/// <item><b>The look</b> (<c>LookAsync</c>, which writes nothing): the same class ONLY. It reads as the application, so its caller has decided who may ask.</item>
 /// </list>
-/// <para><c>InteractiveRulesService.CommitAsync</c> is NEVER listed. The payload has one private constructor, reached only from its five
-/// factories (<c>newobj</c> scan; the last two build it in one private method); only the five entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
+/// <para><c>InteractiveRulesService.CommitAsync</c> is NEVER listed. The payload has one private constructor, reached only from its six
+/// factories (<c>newobj</c> scan; the last three build it in one private method); only the six entry points reach <c>WriteAsync</c>, only that reaches <c>WriteUnderLeaseAsync</c>, and only
 /// that writes Dataverse or reaches the Will-lapse seam.</para>
 /// Enforced by: this guard, with must-fire controls (a call, an await, a method group, a lambda, for each entry and factory; a second
 /// construction site; a new member reaching the internal path) and must-not-fire controls (an allowed caller, a name only, the real shape, the
@@ -54,6 +59,9 @@ public class IpRenewalDecisionWriterCallerGuardTests
     internal static readonly MemberSig ForPersonClose = Sig(Input, "ForPersonClose", "System.Guid", "System.String", "System.Guid", "System.String");
     internal static readonly MemberSig ForCorrection =
         Sig(Input, "ForCorrection", "System.Guid", "System.String", "System.Guid", "System.Guid", "System.String", "System.String");
+    internal static readonly MemberSig UntrustedEntry = Sig(Writer, "RecordOutcomeOfUntrustedStatementAsync", Input, Ct);
+    internal static readonly MemberSig ForUntrusted =
+        Sig(Input, "ForUntrustedStatement", "System.Guid", "System.String", "System.Guid", "System.Guid", "System.String", "System.String");
     internal static readonly MemberSig ByHand = Sig(
         Input, "ByHand", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionEntry", "System.Guid", "System.String",
         "System.Collections.Generic.IReadOnlyList`1<System.String>", "System.Guid", "System.String", "System.Nullable`1<System.Guid>", "System.String");
@@ -62,11 +70,26 @@ public class IpRenewalDecisionWriterCallerGuardTests
     /// <summary>Rules task 410's engine decision route adds itself here under uac-r2 review; nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedClosureCallers = new HashSet<MemberSig>();
 
-    /// <summary>The route that closes a period by hand adds itself here under uac-r2 review; nothing else.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedPersonCloseCallers = new HashSet<MemberSig>();
+    /// <summary>The close of a period for a person, after its access check and its Decision Record; nothing else.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedPersonCloseCallers = new HashSet<MemberSig> { IpPeriodCloseCallerGuardTests.CloseRecorded };
 
-    /// <summary>The route that records the true outcome adds itself here under uac-r2 review; nothing else.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedCorrectionCallers = new HashSet<MemberSig>();
+    private static readonly MemberSig Look = Sig(Writer, "LookAsync", "System.Guid", "System.Guid", Ct);
+
+    /// <summary>W5's look at a row for a person: the close, the statement of a mistake, the true outcome, what their forms show, and what stands after a refusal,
+    /// each after the access check; nothing else.</summary>
+    private static readonly IReadOnlySet<MemberSig> AllowedLookCallers = new HashSet<MemberSig>
+    {
+        IpPeriodCloseCallerGuardTests.CloseRoute,
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewCloseAsync", "System.Guid", "System.String", "System.String", Ct),
+        IpPeriodCloseCallerGuardTests.MistakeRoute,
+        IpPeriodCloseCallerGuardTests.TrueOutcomeStep,
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "PreviewMistakeAsync", "System.Guid", "System.String", "System.String", Ct),
+        Sig("Sprk.Bff.Api.Services.Ip.IpRenewalByHand", "AfterARefusalAsync", "System.String", "Sprk.Bff.Api.Services.Ip.Renewals.IpTrueOutcomeFacts",
+            "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow", "Sprk.Bff.Api.Services.Ip.IpRenewalByHand/Caller"),
+    };
+
+    /// <summary>The true outcome for a person, after its access check and its Decision Record, for both entries; nothing else.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedCorrectionCallers = new HashSet<MemberSig> { IpPeriodCloseCallerGuardTests.TrueOutcomeRecorded };
 
     /// <summary>The engine's close path (rules-engine task 405b), after the closure record is completed, and nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedOutcomeCallers = new HashSet<MemberSig>
@@ -87,6 +110,23 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Sig("Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem", "AskIpAsync", Writer, Ct),
     };
 
+    private static readonly MemberSig Settled = Sig(
+        "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules", "IsSettled", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow",
+        "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRightStatus");
+
+    /// <summary>
+    /// The uses of "settled" that were judged for a period stated as closed by mistake: neither asks the statements, because neither opens the period again.
+    /// W5's classification of a period: no decision, standing instruction or new period follows from it, and only the true outcome is written. The engine's read of a
+    /// row: no Task of the period is made or kept; the Task that asks for the correction comes from the statement's own raise.
+    /// </summary>
+    private static readonly IReadOnlySet<MemberSig> AllowedSettledCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules", "PeriodStandingOf", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow", "System.Guid",
+            "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRightStatus", "System.String", "System.Boolean"),
+        Sig("Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalRowReader", "StateOf", "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow",
+            "System.Nullable`1<System.Int32>"),
+    };
+
     /// <summary>The standing record's writer entry: the W5 factory in <c>IpModule.AddIpModule</c> (its lambdas count as that method), and nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedStandingRecordCallers = new HashSet<MemberSig>
     {
@@ -101,11 +141,12 @@ public class IpRenewalDecisionWriterCallerGuardTests
         var standing = Sig(writer, "RecordStandingDecisionAsync", input, ct);
         var personClose = Sig(writer, "RecordPersonCloseAsync", input, ct);
         var correction = Sig(writer, "RecordCorrectedOutcomeAsync", input, ct);
+        var untrusted = Sig(writer, "RecordOutcomeOfUntrustedStatementAsync", input, ct);
         var write = Sig(writer, "WriteAsync", input, ct);
         var underLease = Sig(writer, "WriteUnderLeaseAsync", input, "System.Guid", "System.String", ct); // 064a review 2: the lease token
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
-            ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome, standing, personClose, correction },
+            ["WriteAsync"] = new HashSet<MemberSig> { closure, outcome, standing, personClose, correction, untrusted },
             ["WriteUnderLeaseAsync"] = new HashSet<MemberSig> { write },
             ["WillLapseStageMove"] = new HashSet<MemberSig> { underLease },
             [IpRenewalPeriodWriterCallerGuardTests.WriteTransaction] = new HashSet<MemberSig> { underLease },
@@ -137,11 +178,12 @@ public class IpRenewalDecisionWriterCallerGuardTests
     [
         "closure entry", "closure factory", "outcome entry", "outcome factory", "standing entry", "standing factory", "standing read", "standing record",
         "person close entry", "person close factory", "correction entry", "correction factory",
+        "untrusted correction entry", "untrusted correction factory",
     ];
 
     /// <summary>The pins no method may call yet. The change that adds the caller takes its pin off this list.</summary>
     private static readonly string[] EmptyPins =
-        ["closure entry", "closure factory", "person close entry", "person close factory", "correction entry", "correction factory"];
+        ["closure entry", "closure factory"];
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {
@@ -157,6 +199,8 @@ public class IpRenewalDecisionWriterCallerGuardTests
         "person close factory" => (ForPersonClose, AllowedPersonCloseCallers),
         "correction entry" => (CorrectionEntry, AllowedCorrectionCallers),
         "correction factory" => (ForCorrection, AllowedCorrectionCallers),
+        "untrusted correction entry" => (UntrustedEntry, AllowedCorrectionCallers),
+        "untrusted correction factory" => (ForUntrusted, AllowedCorrectionCallers),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
 
@@ -180,6 +224,41 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.DoesNotContain(allowed, a => a.Name == "CommitAsync");
     }
 
+    [Fact(DisplayName = "IP renewal W5: its look at a row, read as the application, is taken only by the routes that checked the caller; the control fires")]
+    public void TheLookIsTakenOnlyAfterAnAccessCheck()
+    {
+        using var module = Bff();
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), Look, AllowedLookCallers, callers: module);
+        problems.AddRange(DeclarationProblems(module, Look, "pinned target"));
+        Assert.True(problems.Count == 0, "W5's look checks no caller:\n  " + string.Join("\n  ", problems));
+
+        using var controls = Controls();
+        Assert.Contains(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(controls).Where(r => r.Outer == Fixtures).ToList(), Look, AllowedLookCallers),
+            p => p.StartsWith($"{Fixtures}::{nameof(IpRenewalDecisionGuardControlFixtures.LookLambda)}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP renewal W5: whether a period is settled is asked only where a period stated as closed by mistake was judged; the controls fire")]
+    public void SettledIsAskedOnlyByTheJudgedUses()
+    {
+        using var module = Bff();
+        var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), Settled, AllowedSettledCallers, callers: module);
+        problems.AddRange(DeclarationProblems(module, Settled, "pinned target"));
+        Assert.True(problems.Count == 0, "Settled is said also while a statement says that the period was closed by mistake. Judge what that means for the new use, "
+                                         + "and whether it asks IpClosedByMistakeReader, before it is listed:\n  " + string.Join("\n  ", problems));
+
+        using var controls = Controls();
+        var references = References(controls).Where(r => r.Outer == Fixtures).ToList();
+        string[] Fired(IReadOnlySet<MemberSig> allowed) => [.. IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, Settled, allowed)
+            .Select(p => p[(Fixtures.Length + 2)..p.IndexOf('(', StringComparison.Ordinal)]).Order(StringComparer.Ordinal)];
+        // Must fire: a call, a lambda and a method group. Must not: the name only, and a use that is listed.
+        Assert.Equal(
+            new[] { nameof(IpRenewalDecisionGuardControlFixtures.SettledCall), nameof(IpRenewalDecisionGuardControlFixtures.SettledLambda),
+                nameof(IpRenewalDecisionGuardControlFixtures.SettledMethodGroup) }, Fired(AllowedSettledCallers));
+        var listed = Sig(Fixtures, nameof(IpRenewalDecisionGuardControlFixtures.SettledCall), "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow",
+            "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRightStatus");
+        Assert.DoesNotContain(nameof(IpRenewalDecisionGuardControlFixtures.SettledCall), Fired(new HashSet<MemberSig> { listed }));
+    }
+
     [Fact(DisplayName = "IP renewal W5: the payload is constructed only inside its factories")]
     public void ThePayloadIsConstructedOnlyInsideTheFactories()
     {
@@ -188,13 +267,13 @@ public class IpRenewalDecisionWriterCallerGuardTests
         var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
             References(module), InputConstructor, new HashSet<MemberSig> { ForClosure, ForOutcome, ForStanding, ByHand }, callers: module);
         problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(
-            References(module), ByHand, new HashSet<MemberSig> { ForPersonClose, ForCorrection }, callers: module));
+            References(module), ByHand, new HashSet<MemberSig> { ForPersonClose, ForCorrection, ForUntrusted }, callers: module));
 
-        Assert.True(problems.Count == 0, "uac-r2 U1: IpRenewalDecisionInput is built only by its five factories:\n  "
+        Assert.True(problems.Count == 0, "uac-r2 U1: IpRenewalDecisionInput is built only by its six factories:\n  "
                                          + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP renewal W5: only the five entry points reach the internal write path")]
+    [Fact(DisplayName = "IP renewal W5: only the six entry points reach the internal write path")]
     public void OnlyTheEntryPointsReachTheInternalPath()
     {
         using var module = Bff();
@@ -204,7 +283,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.True(problems.Count == 0, "uac-r2 U1: W5's write path is reached only through its pinned entry points:\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP renewal W5: the payload has one private constructor and five factories; the writer is sealed, has no interface and no subclass")]
+    [Fact(DisplayName = "IP renewal W5: the payload has one private constructor and six factories; the writer is sealed, has no interface and no subclass")]
     public void ThePayloadAndTheWriterCannotBeReachedAnotherWay()
     {
         var input = typeof(IpRenewalDecisionInput);
@@ -215,7 +294,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         Assert.True(input.IsSealed);
         Assert.Null(input.GetMethod("<Clone>$", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
         var builders = input.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => m.ReturnType == input).ToList();
-        Assert.Equal(new[] { "ForClosure", "ForCorrection", "ForOutcome", "ForPersonClose", "ForStanding" },
+        Assert.Equal(new[] { "ForClosure", "ForCorrection", "ForOutcome", "ForPersonClose", "ForStanding", "ForUntrustedStatement" },
             builders.Where(m => !m.IsPrivate).Select(m => m.Name).Order());
         Assert.Equal(new[] { "ByHand" }, builders.Where(m => m.IsPrivate).Select(m => m.Name));
 
@@ -251,6 +330,8 @@ public class IpRenewalDecisionWriterCallerGuardTests
     [InlineData("correction entry", nameof(IpRenewalDecisionGuardControlFixtures.CorrectionAwait))]
     [InlineData("correction entry", nameof(IpRenewalDecisionGuardControlFixtures.CorrectionLambda))]
     [InlineData("correction factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildCorrectionLambda))]
+    [InlineData("untrusted correction entry", nameof(IpRenewalDecisionGuardControlFixtures.UntrustedCall))]
+    [InlineData("untrusted correction factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildUntrustedLambda))]
     public void FiresOutsideTheAllowList(string pin, string fixture)
     {
         using var module = Controls();
@@ -360,6 +441,12 @@ internal static class IpRenewalDecisionGuardControlFixtures
 
     internal static IpRenewalDecisionInput BuildStanding(Guid renewal) => IpRenewalDecisionInput.ForStanding(renewal);
 
+    internal static bool SettledCall(IpRenewalDecisionRow row, IpRenewalRightStatus right) => IpRenewalDecisionRules.IsSettled(row, right);
+
+    internal static Func<IpRenewalDecisionRow, bool> SettledLambda(IpRenewalRightStatus right) => row => IpRenewalDecisionRules.IsSettled(row, right);
+
+    internal static Func<IpRenewalDecisionRow, IpRenewalRightStatus, bool> SettledMethodGroup() => IpRenewalDecisionRules.IsSettled;
+
     internal static Task<IpRenewalStandingAnswer> StandingReadCall(IpRenewalDecisionWriter writer, Guid id) =>
         writer.ReadPeriodStandingAsync(id, id, 1, CancellationToken.None);
 
@@ -393,11 +480,20 @@ internal static class IpRenewalDecisionGuardControlFixtures
     internal static Func<IpRenewalDecisionInput> BuildCorrectionLambda(Guid id) =>
         () => IpRenewalDecisionInput.ForCorrection(id, IpRenewalDecisionKey.OutcomePaid, id, id, "why", "1");
 
+    internal static Task<IpRenewalWriteResult> UntrustedCall(IpRenewalDecisionWriter writer, IpRenewalDecisionInput input) =>
+        writer.RecordOutcomeOfUntrustedStatementAsync(input, CancellationToken.None);
+
+    internal static Func<IpRenewalDecisionInput> BuildUntrustedLambda(Guid id) =>
+        () => IpRenewalDecisionInput.ForUntrustedStatement(id, IpRenewalDecisionKey.OutcomePaid, id, id, "why", "1");
+
+    internal static Func<Task<IpRenewalLook>> LookLambda(IpRenewalDecisionWriter writer, Guid id) => () => writer.LookAsync(id, id, CancellationToken.None);
+
     internal static string NameOnly() =>
         nameof(IpRenewalDecisionWriter.RecordPersonCloseAsync) + nameof(IpRenewalDecisionWriter.RecordCorrectedOutcomeAsync)
         + nameof(IpRenewalDecisionInput.ForPersonClose) + nameof(IpRenewalDecisionInput.ForCorrection)
+        + nameof(IpRenewalDecisionWriter.RecordOutcomeOfUntrustedStatementAsync) + nameof(IpRenewalDecisionInput.ForUntrustedStatement)
         + nameof(IpRenewalDecisionWriter.RecordClosureDecisionAsync) + nameof(IpRenewalDecisionWriter.RecordOutcomeAsync)
-        + nameof(IpRenewalDecisionWriter.ReadPeriodStandingAsync)
+        + nameof(IpRenewalDecisionWriter.ReadPeriodStandingAsync) + nameof(IpRenewalDecisionRules.IsSettled)
         + nameof(IpRenewalDecisionWriter.RecordStandingDecisionAsync) + nameof(IpRenewalDecisionInput.ForStanding)
         + nameof(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.WriteIpRenewalDecisionAsync)
         + nameof(IpRenewalDecisionInput.ForClosure) + nameof(IpRenewalDecisionInput.ForOutcome);
@@ -418,6 +514,8 @@ internal sealed class IpRenewalDecisionWriterLookalike(Spaarke.Dataverse.IGeneri
     internal Task<int> RecordPersonCloseAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
 
     internal Task<int> RecordCorrectedOutcomeAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
+
+    internal Task<int> RecordOutcomeOfUntrustedStatementAsync(IpRenewalDecisionInputLookalike input, CancellationToken ct) => WriteAsync(input, ct);
 
     // A new member reaching the internal path: no entry check, no lease.
     internal Task<int> Bypass(IpRenewalDecisionInputLookalike input) => WriteUnderLeaseAsync(input, Guid.Empty, "t", CancellationToken.None);

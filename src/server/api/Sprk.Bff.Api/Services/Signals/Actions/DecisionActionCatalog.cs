@@ -999,24 +999,34 @@ public static class DecisionActionCatalog
     /// standing record can never stand for a user's Abandon or the reverse.</summary>
     public const string IpRenewalDoNotRenewCode = "ip-renewal-do-not-renew";
 
-    private static DecisionActionDefinition IpRenewal(string code, string label, string effect, bool reversible) =>
+    /// <summary>An earlier standing decision on a period is taken back: the right's standing instruction no longer gives one for it (fact contract
+    /// 1.13.0). The period is open again.</summary>
+    public const string IpRenewalStandingWithdrawnCode = "ip-renewal-standing-withdrawn";
+
+    private static DecisionActionParameter IpRenewalPeriodParameter =>
+        new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal");
+
+    private static DecisionActionDefinition IpRenewal(string code, string label, string effect, bool reversible, bool dated = true) =>
         new(code, label, PlanLane: null, IsNextStep: false, WorkType: null,
-            [
-                new("renewal", "Renewal period", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_iprenewal"),
-                new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
-                new("graceEnd", "Grace period end", DecisionParameterKind.Date, Required: false),
-            ],
+            dated
+                ?
+                [
+                    IpRenewalPeriodParameter,
+                    new("dueDate", "Due date", DecisionParameterKind.Date, Required: true),
+                    new("graceEnd", "Grace period end", DecisionParameterKind.Date, Required: false),
+                ]
+                : [IpRenewalPeriodParameter],
             [effect],
             Excludes: [],
             DecisionRecordClass.Routine)
         { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: reversible, RecordOfTruthImpact: true) };
 
     /// <summary>
-    /// The renewal decisions, a closed set of their own. IP records only the standing ones (Pay, Do not renew), through
+    /// The renewal decisions, a closed set of their own. IP records only the standing ones (Pay, Do not renew, and the withdrawal of either), through
     /// <c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c> (W5's standing path); the engine records a user's (rules task 410). Not in <see cref="All"/>, <see cref="BillingActions"/>, <see cref="RecordProcedureActions"/>,
     /// <see cref="IpCloseActions"/> or <see cref="IpFamilyWizardActions"/>, so no other entry accepts one. Routine: the client's standing order
     /// decided it, or the user's decision is recorded as made. A Pay and a Hold are reversible (owner O8: Pay may become Abandon; Hold may
-    /// become Pay or Abandon); an Abandon and a Do not renew are not.
+    /// become Pay or Abandon), and so is a withdrawal (a later instruction may decide again); an Abandon and a Do not renew are not.
     /// </summary>
     private static readonly DecisionActionDefinition[] IpRenewalDefinitions = SeparateIpRenewal(
     [
@@ -1024,6 +1034,8 @@ public static class DecisionActionCatalog
         IpRenewal(IpRenewalAbandonCode, "Abandon renewal", "Abandons the renewal period; the right will lapse", reversible: false),
         IpRenewal(IpRenewalHoldCode, "Hold renewal", "Keeps the renewal period open for a later decision", reversible: true),
         IpRenewal(IpRenewalDoNotRenewCode, "Do not renew (standing instruction)", "Abandons the renewal period; the right will lapse", reversible: false),
+        IpRenewal(IpRenewalStandingWithdrawnCode, "Withdraw a standing renewal decision", "Takes back the standing decision; the renewal period is open again",
+            reversible: true, dated: false),
     ]);
 
     /// <summary>Throws when a standing renewal code is also a code of another set.</summary>

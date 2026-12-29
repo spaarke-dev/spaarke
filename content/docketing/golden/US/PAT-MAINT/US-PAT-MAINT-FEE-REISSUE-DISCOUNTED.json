@@ -6,6 +6,7 @@
   "facts": {
     "asset.renewalScope.code": "ENGINE_MANAGED",
     "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.source": "DEFAULT",
     "asset.renewalInstruction.fromPeriod": null
   },
   "cases": [

@@ -129,6 +129,9 @@ internal static partial class RecordTableRules
                 .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns,
                 IpFamilyValues.Column, .. landing, .. IpWizardRunKeyRoute.Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
                 .. renewalInstruction, IpKeyChangePerson.Column,
+                // The two base dates are the right's own (the filing date possibly its parent's, IpInternationalFilingDateRule), and so are its filing
+                // type and its parent: never filled by a mapping rule. A create by a person or the family wizard still takes them.
+                .. IpBaseDateRule.BaseDateColumns, IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
@@ -143,12 +146,13 @@ internal static partial class RecordTableRules
                 IpClassificationRules.StageColumn, IpStatusRules.ClosedReasonColumn, IpClassificationRules.ParentColumn,
                 .. IpClassificationRules.FactColumns.Values, .. IpBaseDateRule.BaseDateColumns,
             ]),
-            // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the create-only base-date
+            // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the filing date of a right that
+            // takes it from its parent (IpInternationalFilingDateRule; the parent was checked before it), then the create-only base-date
             // rule (owner decision 2026-12-17: a right created straight into an active stage needs its base date), then the create-only
             // approval rule (a right created at Approved to file carries the approval a move there stamps), then the allocator.
             PreWriteRules =
             [
-                .. IpRightChecks.All.Select(c => c.Rule), IpBaseDateRule.CreateRule, IpCreateApprovalRule.Rule, IpReferenceNumberAllocator.Rule,
+                .. IpRightChecks.All.Select(c => c.Rule), IpInternationalFilingDateRule.CreateRule, IpBaseDateRule.CreateRule, IpCreateApprovalRule.Rule, IpReferenceNumberAllocator.Rule,
             ],
         };
 

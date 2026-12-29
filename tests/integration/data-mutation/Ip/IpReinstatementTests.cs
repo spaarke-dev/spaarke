@@ -79,6 +79,7 @@ public sealed partial class IpReinstatementTests
     private readonly List<Entity> _records = [];
     private readonly List<string> _applicationQueries = [];
     private string? _faultedTable;
+    private bool _statementsFail;
 
     /// <summary>The BFF's two application users, by application id.</summary>
     private readonly Dictionary<Guid, Guid> _bffUsers = new() { [Guid.NewGuid()] = App, [Guid.NewGuid()] = Guid.NewGuid() };
@@ -142,7 +143,7 @@ public sealed partial class IpReinstatementTests
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
         _gateway.Setup(g => g.RaiseReopenedAsync(It.IsAny<Guid>(), It.IsAny<long>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(IpRaiseOutcome.NoEngine);
-        _gateway.SetupGet(g => g.Capabilities).Returns(() => new IpRulesEngineCapabilities(false, false, false, _engineTakesIt));
+        _gateway.SetupGet(g => g.Capabilities).Returns(() => new IpRulesEngineCapabilities(false, false, _engineTakesIt));
     }
 
     // ── The world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -222,6 +223,10 @@ public sealed partial class IpReinstatementTests
             "systemuser" => QueriedColumns.Of(query, new EntityCollection(
                 _bffUsers.Where(u => u.Key.Equals(query.Criteria.Conditions.Single(c => c.AttributeName == "applicationid").Values.Single()))
                     .Select(u => new Entity("systemuser", u.Value)).ToList())),
+            // The statements "closed by mistake" about a right's periods, and its lasting reinstatement: a search by the right.
+            "sprk_decisionrecord" when query.Criteria.Conditions.Count > 1 => _statementsFail
+                ? throw new HttpRequestException("scripted: the read failed")
+                : QueriedColumns.Of(query, new EntityCollection(_records.Where(r => InMemoryEntityWorld.Matches(r, query.Criteria)).ToList())),
             "sprk_decisionrecord" => QueriedColumns.Of(query,
                 new EntityCollection(_records.Where(r => r.Id.Equals(query.Criteria.Conditions.Single().Values.Single())).ToList())),
             _ => throw new InvalidOperationException($"No read of {query.EntityName} was expected."),
@@ -311,9 +316,13 @@ public sealed partial class IpReinstatementTests
         return body;
     }
 
+    /// <summary>The real reader of statements, over the same application Dataverse.</summary>
+    private IpClosedByMistakeReader Mistakes => IpPeriodCloseSamples.MistakeReader(_appOnly.Object, new IpReinstatementReader(
+        _appOnly.Object, _ => Task.FromResult(DecisionRecordWriterTests.WriterUser), _bffUsers.Keys.ToHashSet(), NullLogger<IpReinstatementReader>.Instance));
+
     private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true, CancellationToken ct = default, DecisionRecordWriter? writer = null) =>
         IpStageChange.ReinstateAsync(RightId, JsonSerializer.SerializeToElement(body ?? Body()), _caller, _appOnly.Object,
-            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064", ct,
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), Mistakes, _log, "trace-064", ct,
             new FakeTimeProvider(Now), wired ? writer ?? _writer : null, Confirmed, () => _gateway.Object,
             _bffUsers.Keys.ToHashSet());
 
@@ -327,8 +336,8 @@ public sealed partial class IpReinstatementTests
 
     private Task<IResult> Preview(string? reinstatedOn = "2026-12-01") =>
         IpStageChange.PreviewReinstatementAsync(RightId, reinstatedOn, _caller, _appOnly.Object,
-            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-064", CancellationToken.None, new FakeTimeProvider(Now),
-            () => _gateway.Object);
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), Mistakes, NullLogger.Instance, "trace-064", CancellationToken.None,
+            new FakeTimeProvider(Now), () => _gateway.Object);
 
     private Task<IResult> ChangeStage(Guid stage, Guid? closedReason = null) =>
         IpStageChange.ApplyAsync(RightId,
@@ -455,6 +464,87 @@ public sealed partial class IpReinstatementTests
     }
 
     // =====================================================================================
+    // A period stated as closed by mistake (close a renewal period by hand, slice S7)
+    // =====================================================================================
+
+    /// <summary>Period 5, closed by a person as paid by another channel, and the trusted statement that this was a mistake.</summary>
+    private Entity AStatedMistake(bool stated = true)
+    {
+        var row = Renewal(5, IpFactCodes.OutcomePaidOtherChannel);
+        (row["createdon"], row["sprk_decidedon"]) = (IpPeriodCloseSamples.RowCreatedAt, IpPeriodCloseSamples.ClosedAt);
+        var record = IpPeriodCloseSamples.Record(IpPeriodCloseSamples.Mistake(RightId, 5), writer: DecisionRecordWriterTests.WriterUser);
+        if (stated)
+            _records.Add(record);
+        return record;
+    }
+
+    private async Task<(int? Period, string? Due, bool? Open)> Shown()
+    {
+        var shown = (await Preview()).Should().BeOfType<Ok<IpStageChange.ReinstatementPreview>>().Subject.Value!;
+        return (shown.LapsedPeriod, shown.LapsedPeriodDueDate, shown.LapsedPeriodOpen);
+    }
+
+    [Fact]
+    public async Task APeriodClosedByHand_IsNotTheLapsedOne_UntilItIsStatedAsAMistake()
+    {
+        var statement = AStatedMistake(stated: false);
+        (await Shown()).Should().Be((null, null, null));
+
+        _records.Add(statement);
+        (await Shown()).Should().Be((5, "2026-03-31", false));
+
+        Done(await Reinstate());
+        (RecordedFacts().Answers.LapsedPeriod, RecordedFacts().LapsedPeriodOpen).Should().Be((5, false));
+    }
+
+    /// <summary>What the reinstatement was shown before the statement no longer holds after it.</summary>
+    [Fact]
+    public async Task AStatementMadeInBetween_IsAnotherLapsedPeriod_AndTheRequestIsAConflict()
+    {
+        AStatedMistake();
+
+        Problem(await Reinstate(Body(("shownLapsedPeriod", null))), StatusCodes.Status409Conflict, IpErrorCodes.ReinstatementPeriodChanged);
+        NothingWrittenOrRaised();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // its facts cannot be read, so it names no period
+    public async Task AStatementThatIsNotTrusted_CountsAsOneThatIs(bool unreadable)
+    {
+        var statement = AStatedMistake();
+        if (unreadable)
+            statement["sprk_factsnapshot"] = "{}";
+        else
+            IpReinstatementSamples.ChangedForAPerson(statement);
+
+        (await Shown()).Should().Be((5, "2026-03-31", false));
+    }
+
+    [Fact]
+    public async Task StatementsThatCannotBeRead_AreARetryableRefusal_AndNeverNoStatement()
+    {
+        AStatedMistake();
+        _statementsFail = true;
+
+        foreach (var refused in new[] { await Preview(), await Reinstate(), await Reinstate(Body(("shownLapsedPeriod", null))) })
+            Problem(refused, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalHistoryUnreadable);
+        NothingWrittenOrRaised();
+    }
+
+    /// <summary>The stage route goes by the row's own lapse: a stated mistake alone is none, so the closed reason can be corrected.</summary>
+    [Fact]
+    public async Task AStatedMistakeAlone_AsksForNoReinstatement_WhenTheClosedReasonIsCorrected()
+    {
+        AStatedMistake();
+        Done(await ChangeStage(ClosedStage, NotFiled));
+
+        StoreRight(ClosedStage, Closed, Lapsed, version: 7);
+        Renewal(4, pipeline: IpRenewalDecisionRules.PipelineLapsed);
+        Problem(await ChangeStage(ClosedStage, NotFiled), StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementRequired);
+    }
+
+    // =====================================================================================
     // The earliest date of the office's decision: one rule for the preview and the reinstatement
     // =====================================================================================
 
@@ -506,15 +596,13 @@ public sealed partial class IpReinstatementTests
     [Theory]
     [InlineData("the filing type")]
     [InlineData("the date")]
-    [InlineData("a date that was not answered")]
     public async Task WhenTheRightsDateCannotBeRead_NothingIsAnswered(string what)
     {
         Renewal(5);
         switch (what)
         {
             case "the filing type": _caller.Faulted.Add($"sprk_ipfilingtype_refs({FilingType:D})"); break;
-            case "the date": StoredRight["sprk_filingdate"] = "1 March 2020"; break;
-            default: StoredRight.Remove("sprk_filingdate"); break;
+            default: StoredRight["sprk_filingdate"] = "1 March 2020"; break;
         }
 
         Problem(await Preview(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
@@ -868,11 +956,29 @@ public sealed partial class IpReinstatementTests
         NoOtherWriteOrRaise();
     }
 
+    /// <summary>The filing type or the parent the caller's read does not hold: as for a stage it does not hold, before any rule, with nothing written.</summary>
+    [Theory]
+    [InlineData("_sprk_filingtypeid_value")]
+    [InlineData("_sprk_parentrightid_value")]
+    public async Task AFilingTypeOrParentTheCallersReadDoesNotHold_IsCheckFailed_AndNothingIsWritten(string column)
+    {
+        Renewal(5);
+        StoredRight["_sprk_parentrightid_value"] = Guid.NewGuid().ToString("D");
+        _caller.Masked.Add(column);
+
+        Problem(await Reinstate(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be("The record could not be checked, so nothing was changed. Ask your administrator to check the record.");
+
+        _transactions.Should().BeEmpty();
+        NoOtherWriteOrRaise();
+    }
+
     /// <summary>After a failed transaction it is not known whether it committed, and the answer has a code of its own; after any other refusal nothing was
     /// sent or Dataverse took nothing, and the answer says so.</summary>
     [Theory]
     [InlineData("the transaction fails", false)]
     [InlineData("the transaction times out", false)]
+    [InlineData("Dataverse refuses one of the two writes by its number", true)]
     [InlineData("Dataverse refuses for lack of a privilege", true)]
     [InlineData("the record's owner is refused", true)]
     [InlineData("the writer cannot be reached", true)]
@@ -884,6 +990,10 @@ public sealed partial class IpReinstatementTests
             case "the transaction fails": TransactionFaults(Generic); break;
             case "the transaction times out":
                 _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("scripted"));
+                break;
+            case "Dataverse refuses one of the two writes by its number":
+                _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new FaultException<OrganizationServiceFault>(new ExecuteTransactionFault { ErrorCode = Generic, FaultedRequestIndex = 1 }, "scripted"));
                 break;
             case "Dataverse refuses for lack of a privilege": TransactionFaults(unchecked((int)0x80040220)); break;
             case "the writer cannot be reached": _h.WhoAmIFault = new HttpRequestException("scripted"); break;

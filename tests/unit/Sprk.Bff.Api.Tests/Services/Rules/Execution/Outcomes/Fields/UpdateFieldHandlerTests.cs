@@ -767,6 +767,7 @@ public sealed partial class UpdateFieldHandlerTests
         // Task 405n: the acceptance asks the renewal guard and the stored change sets; their own parts come from the scheduling, IP and file modules.
         services.Replace(ServiceDescriptor.Scoped(_ => Core.RenewalGuards.Guard()));
         services.Replace(ServiceDescriptor.Scoped(_ => new Recalculation.ChangeSetStoreRig().Store));
+        services.Replace(ServiceDescriptor.Scoped(sp => new Ip.SettledMistakes().Judge(sp.GetRequiredService<IEngineEventCreator>())));
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
@@ -966,7 +967,8 @@ public sealed partial class UpdateFieldHandlerTests
                 logger ?? NullLogger<UpdateFieldHandler>.Instance);
 
         public AcceptHeldChangeService Accept() =>
-            new(_dataverse.Object, Handler(), Core.RenewalGuards.Guard(), new Recalculation.ChangeSetStoreRig().Store, NullLogger<AcceptHeldChangeService>.Instance);
+            new(_dataverse.Object, Handler(), Core.RenewalGuards.Guard(), new Recalculation.ChangeSetStoreRig().Store, new Ip.SettledMistakes().Judge(Creator),
+                NullLogger<AcceptHeldChangeService>.Instance);
     }
 
     /// <summary>Every log line the handler writes, formatted.</summary>
