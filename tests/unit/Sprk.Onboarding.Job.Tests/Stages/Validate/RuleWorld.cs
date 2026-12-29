@@ -218,6 +218,16 @@ internal sealed class OpenRegistries(IGenericEntityService dataverse, IOptions<R
     }
 }
 
+/// <summary>Refuses every row as the registry does when a rule throws.</summary>
+internal sealed class FailsAll : IRecordInvariantRegistry
+{
+    public RecordTableAdmission GetTableAdmission(string tableLogicalName) => RecordTableAdmission.Admitted;
+
+    public Task<IReadOnlyList<InvariantRowDecision>> EvaluateAsync(
+        string tableLogicalName, IReadOnlyList<InvariantRow> rows, InvariantWriteContext context, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<InvariantRowDecision>>([.. rows.Select(_ => InvariantRowDecision.Reject(RecordInvariantRegistry.FaultCode, null, "failed"))]);
+}
+
 /// <summary>Accepts every row, as no registry may do for a row whose owner is not known.</summary>
 internal sealed class AcceptsAll : IRecordInvariantRegistry
 {

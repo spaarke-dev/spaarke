@@ -223,6 +223,7 @@ internal sealed class InvariantCheck(
         table.Judged++;
         run.Hold(row);
         var decision = row.Decision!;
+        run.IsFaulted |= decision.Code == RecordInvariantRegistry.FaultCode; // it blocks, whatever the row is rejected for
         if (row.IsUnderBatchParent && decision.IsAccepted)
         {
             logger.LogError("A row was accepted without an owner. BatchId={BatchId} Table={Table}", run.Context.BatchId, table.Name);
@@ -233,20 +234,25 @@ internal sealed class InvariantCheck(
         var beside = row.Records is null ? default : answers[row.Records];
         if (row.Bound!.Columns.TryGetValue(SecureFlag, out var flag) && flag is not false && RecordColumnSets.R1SecureRootTables.Contains(table.Name))
         {
-            // The rule on the access columns refuses the flag first, with its own code; for the rows below, the row is Secure all the same.
+            // An earlier rule may have refused the row first, for the flag or for another column.
             run.Secure["own"]++;
             run.SecureBy[row.Number] = SecureCause.Row;
-            await run.RejectAsync(table, row, SecureFlag, decision.Code ?? SecureSinglePathCheck.SecureCode).ConfigureAwait(false);
+            await run.RejectAsync(table, row, SecureFlag, SecureSinglePathCheck.SecureCode).ConfigureAwait(false);
+            if (decision is { IsAccepted: false, Column: { } other } && other != SecureFlag && !IsOwnerUndecided(decision))
+            {
+                await run.RejectAsync(table, row, other, decision.Code!).ConfigureAwait(false);
+            }
+
             return;
         }
 
         var isOwnerOpen = IsOwnerUndecided(decision);
-        if (decision.Code == SecureSinglePathCheck.SecureCode)
+        var isNamed = own.State == OwnerAnswerState.Secure; // counts also when an earlier rule refused the row for something else
+        if (isNamed || decision.Code == SecureSinglePathCheck.SecureCode)
         {
-            var isNamed = own.State == OwnerAnswerState.Secure;
             run.Secure[isNamed ? "record" : "own"]++;
             run.SecureBy[row.Number] = isNamed ? SecureCause.Record : SecureCause.Row;
-            await run.RejectAsync(table, row, decision.Column ?? Owner, SecureSinglePathCheck.SecureCode).ConfigureAwait(false);
+            await run.RejectAsync(table, row, isNamed ? Owner : decision.Column ?? Owner, SecureSinglePathCheck.SecureCode).ConfigureAwait(false);
         }
         else if (beside.State == OwnerAnswerState.Secure)
         {
@@ -261,7 +267,6 @@ internal sealed class InvariantCheck(
         }
         else if (!decision.IsAccepted && !(isOwnerOpen && (row.IsUnderBatchParent || (row.Own is not null && own.State == OwnerAnswerState.Undecided))))
         {
-            run.IsFaulted |= decision.Code == RecordInvariantRegistry.FaultCode;
             await run.RejectAsync(table, row, decision.Column ?? "row", decision.Code!, own.State == OwnerAnswerState.Refused ? own.RefusalCode : null)
                 .ConfigureAwait(false);
         }
@@ -474,7 +479,7 @@ internal sealed class InvariantCheck(
         RecordNumberCheck.NumberTakenCode => "the number is already used.",
         RecordNumberCheck.NumberRequiredCode => "a new record needs its number.",
         RecordNumberCheck.PlatformNumberShapeCode => "the number has the form that Spaarke gives its own.",
-        StageCodes.ParentMissing => "the parent is not found.",
+        StageCodes.ParentMissing => "the column does not name exactly one parent.",
         StageCodes.ParentNeedsWalk => "the parent is a record that is itself filed, and what is above it is not read yet.",
         StageCodes.RowNotBound => "the column does not take the value.",
         StageCodes.OwnerRefused or OwnerCheck.RefusedCode => $"Spaarke gives this row no owner ({detail}).",

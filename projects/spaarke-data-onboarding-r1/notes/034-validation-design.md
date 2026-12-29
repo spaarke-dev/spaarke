@@ -219,7 +219,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - *Settings, without a default:* `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`. Without them the validate stage fails, and the log names the setting. The deployment templates do not set them yet.
 - *`checkedAtVerify`* is a fixed list; a test holds it to section 5 of `invariant-registry-contract.md`.
 
-*Open before the merge:* the check binds the answered team to the row that the rules judge, as the load does, and that row is never sent. Two guards list such places by name and fail until uac-r2 agrees to the lines: the owner route in `OnboardingJobMessageGuardTests` (`InvariantCheck.JudgeAsync`, `InvariantCheck.TakeAsync`) and the owner writes in `RecordOwnerAssignmentCensusTests` (`InvariantCheck.cs`, `JudgeAsync`).
+*The judged row* carries the owner that the load would give it, and is never sent. The places are named in `OnboardingJobMessageGuardTests` (`InvariantCheck.BindOwnerToJudge`, `InvariantCheck.IsOwnerUndecided`) and in the owner and create census (`JudgedOnly`, `JudgedAndNeverSent`); uac-r2 agreed to them on 2026-12-29. A compiled scan in `OnboardingRecordRulesGuardTests` holds that the row goes to the registry and the owner rule only. The load's owner route (037) needs entries and a review of its own.
 
 *Known limits of 8b:*
 - Every table is closed or not registered today, so every batch blocks here until task 015 opens the tables.
@@ -227,7 +227,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - A row under a batch parent that names, beside it, only a record that decides no owner (a document's canonical document) can be refused for want of an owner source, because it is asked without a creator.
 - Rows under a work assignment are rejected as undetermined: only matter and project are read as tops.
 - The writer also refuses a source value that contradicts a derived one. That is no registered rule and shows at the load.
-- The registry gives a row's first refusal only. A Secure bit is counted under `own` and handed down also when another rule refused the row first.
+- The registry gives a row's first refusal only. A Secure row or record is reported, counted and handed down as Secure also when another rule refused the row first; a rule that fails blocks whatever the row is rejected for.
 - The Secure Record owner team is the one owner team of the unit beside its default team; with none or several, the field mapping is undetermined.
 
 **Decided by the main session:** a matter or project number that Spaarke already has rejects the row at validate, as the load would (8b). Rows on a circle of filing lookups are rejected and listed (8c). Rows under an event that Spaarke already has are rejected until task 037 brings the walk above an event; the section counts them on a line of their own (8b). A row that updates a record is not judged; it is counted and blocks until task 037.

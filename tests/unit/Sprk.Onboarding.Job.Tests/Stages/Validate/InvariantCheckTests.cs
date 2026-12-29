@@ -288,6 +288,7 @@ public class InvariantCheckTests
 
         world.SecureLines.Should().BeEquivalentTo(new Dictionary<string, int> { ["own"] = 1, ["parentInBatch"] = 2 });
         world.Lines.Where(line => line.Contains(Secure, StringComparison.Ordinal)).Should().BeEquivalentTo(
+            $"sprk_matter 0 1 1 invariants rejected {Secure} sprk_issecure: the row is Secure, or stands under a Secure record; the Secure pass takes it.",
             $"sprk_event 0 1 1 invariants rejected {Secure} sprk_regardingmatter: the row is Secure, or stands under a Secure record; the Secure pass takes it.",
             $"sprk_document 0 1 1 invariants rejected {Secure} sprk_relatedevent: the row is Secure, or stands under a Secure record; the Secure pass takes it.");
         world.Scene.Rejected.Should().Equal("sprk_matter:1", "sprk_event:1", "sprk_document:1");
@@ -307,6 +308,52 @@ public class InvariantCheckTests
 
         world.SecureLines.Should().BeEquivalentTo(new Dictionary<string, int> { ["record"] = 1, ["aboveInDataverse"] = 2 });
         world.Scene.Rejected.Should().Equal("sprk_event:1", "sprk_document:1", "sprk_document:2");
+    }
+
+    [Fact]
+    public async Task ASecureRecord_IsReportedAsSecure_AndHandedDown_AlsoWhenAnEarlierRuleRefusesTheRow()
+    {
+        using var world = new World();
+        world.Has(Matters, "900", isSecure: true);
+        world.Has(Events, "800", isSecure: true);
+        world.Rules.Record(Events, null, ("sprk_eventnumber", "E-1"));
+        world.Scene.With(Events, Event("1", ("sprk_regardingmatter", "900"))).With(Messages, Message("1", ("sprk_regardingevent", "800")))
+            .With(Documents, Document("1", ("sprk_relatedevent", "1")));
+
+        await world.CheckAsync();
+
+        world.SecureLines.Should().BeEquivalentTo(new Dictionary<string, int> { ["record"] = 2, ["aboveInDataverse"] = 1 });
+        world.Lines.Should().HaveCount(3).And.OnlyContain(line => line.Contains($" rejected {Secure} ", StringComparison.Ordinal));
+        world.Count(Messages, "parentNeedsWalk").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ASecureRow_IsReportedAsSecure_BesideWhatAnotherRuleRefuses()
+    {
+        using var world = new World();
+
+        await world.Scene.With(Matters, Matter("1", ("sprk_issecure", true), ("sprk_containerid", "sample"))).CheckAsync();
+
+        world.Lines.Should().HaveCount(2);
+        world.Lines.Should().ContainSingle(line => line.Contains($" rejected {Secure} sprk_issecure: ", StringComparison.Ordinal));
+        world.Lines.Should().ContainSingle(line => line.Contains(" sprk_containerid: ", StringComparison.Ordinal) && !line.Contains(Secure, StringComparison.Ordinal));
+        world.Count(Matters, "rejected").Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARuleThatFails_Blocks_AlsoWhenTheRowIsRejectedForSomethingElse(bool isSecureBesides)
+    {
+        using var world = new World();
+        world.Has(Projects, "900", isSecure: isSecureBesides);
+        world.Scene.UnderBatchParent = _ => new FailsAll();
+
+        await world.Scene.With(Matters, Matter("1")).With(Events, Event("1", ("sprk_regardingmatter", "1"), ("sprk_regardingproject", "900"))).CheckAsync();
+
+        world.Codes.Should().Equal(RecordInvariantRegistry.FaultCode);
+        world.Lines.Should().ContainSingle().Which.Should().Contain($" rejected {(isSecureBesides ? Secure : RecordInvariantRegistry.FaultCode)} ");
+        world.Scene.Blocking.Should().Contain("invariants");
     }
 
     [Fact]
@@ -551,7 +598,7 @@ public class InvariantCheckTests
         await world.Scene.With(Events, Event("1", ("sprk_regardingmatter", "404")), Event("2", ("sprk_regardingmatter", "900"))).CheckAsync();
 
         world.Lines.Should().BeEquivalentTo(
-            $"sprk_event 0 1 1 invariants rejected {StageCodes.ParentMissing} sprk_regardingmatter: the parent is not found.",
+            $"sprk_event 0 1 1 invariants rejected {StageCodes.ParentMissing} sprk_regardingmatter: the column does not name exactly one parent.",
             $"sprk_event 0 2 2 invariants rejected {InheritedAccessPermissionCheck.ParentNotFoundCode} sprk_regardingmatter: a record rule refuses the row.");
         world.Codes.Should().BeEmpty();
     }

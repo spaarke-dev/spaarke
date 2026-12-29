@@ -4399,7 +4399,8 @@ public partial class RecordOwnerAssignmentCensusTests
 
     /// <summary>
     /// Files that build a row of a computed table which is judged and never sent. Such a file calls nothing that writes to Dataverse
-    /// (<see cref="WriteCall"/>), so its row is no create; one that starts to write fails here.
+    /// (<see cref="WriteCall"/>), so its row is no create; one that starts to write fails here. That the row does not leave the file is
+    /// pinned by <see cref="OnboardingRecordRulesGuardTests"/>.
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> JudgedAndNeverSent = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -4409,7 +4410,7 @@ public partial class RecordOwnerAssignmentCensusTests
     };
 
     private static readonly Regex WriteCall = new(
-        @"(?<!\bKeyValuePair)\.\s*(?:Create|Upsert|Update|BulkUpdate|Delete|Associate|Execute|Assign|Send|Post|Patch|Put)\w*\s*\(|\b(?:Create|Upsert|Update|Assign)\w*Request\b|\bBulkRecordWriter\b",
+        @"(?<!\bKeyValuePair)\.\s*(?:Create|Upsert|Update|BulkUpdate|Delete|Associate|Execute|Assign|Send|Post|Patch|Put)\w*(?:\s*\(|Async\b)|\b(?:Create|Upsert|Update|Assign)\w*Request\b|\bBulkRecordWriter\b",
         RegexOptions.CultureInvariant);
 
     [Fact(DisplayName = "A row that is judged and never sent is built only in a listed file that writes nothing")]
@@ -4426,7 +4427,7 @@ public partial class RecordOwnerAssignmentCensusTests
 
         // Controls: what a write looks like, and what the listed file does say.
         Assert.All(
-            new[] { "await _s.CreateAsync(row, ct);", "x.UpsertMultipleAsync(rows)", "new CreateRequest { Target = row }", "service.Execute(request)", "new BulkRecordWriter(a)" },
+            new[] { "await _s.CreateAsync(row, ct);", "x.UpsertMultipleAsync(rows)", "new CreateRequest { Target = row }", "service.Execute(request)", "new BulkRecordWriter(a)", "Run(dataverse.CreateAsync)" },
             code => Assert.Matches(WriteCall, code));
         Assert.DoesNotMatch(WriteCall, "new InvariantRow(entity, InvariantOperation.Create) { MappedCreatorId = id }");
         Assert.DoesNotMatch(WriteCall, "KeyValuePair.Create(line.Key, line.Value)");
