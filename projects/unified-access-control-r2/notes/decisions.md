@@ -3885,3 +3885,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4909 (rules 408b-2, evaluator part) landed 482ccab81ada3967b203e85d6c46a59254259275, verified: Spaarke.Rules, tests and the one classification entry; no host uses it yet.
 - 2026-12-29 IP script checks (ip-r1/script-positive-proof, after PR 4912): AGREE at 406c5d77e249e1b7acc90668f258398bf2813b1d by reading. A check passes only on a positive answer. The four sibling schema scripts follow in one small PR; first run on dev to be reported.
 - 2026-12-29 PR 4911 (IP) landed 69bb1eabda062884491dbda251e2c41541e922d4, verified (exactly the agreed head).
+- 2026-12-29 PR 4912 (IP) landed 6e1e4fc08fd65c5ca91257e97074557f3458e384, verified. The stricter checks are PR 4914 (agreed 406c5d77e2); five more IP setup scripts follow with shared functions.
