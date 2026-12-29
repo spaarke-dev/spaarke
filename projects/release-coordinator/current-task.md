@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~15:00Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~15:50Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -19,7 +19,7 @@
 2. **Docketing as a workspace** (rre-601): both merged, #4871 `63a6025c54` and #4874 `ae92ff8e48`; client only. HELD until the owner answers on the layout row (item 25), because a Console without the row leaves Docketing with no way in. Then publish the Console at `ae92ff8e48` or later (gate met: full tests green on `8da470be79`, only client changes after it, all push runs on `ae92ff8e48` green; its Console bundle is built), the row directly after it; steps and checklist in `notes/conditions.md`. The look at the PCF forms still needs the owner's sign-in here.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
-5. **Server build 111**, not dated. Merged since 110: #4881 `9bc45a2114` (rre-408b), #4872 `28fdba1338` (system alerts part 2b, `SystemAlerts:Enabled` stays unset); #4880 only the onboarding job. #4884 `58a80c01f2` (ai-consolidation, deploy requested 14:5xZ; conditions in `notes/conditions.md`, "Reopened chat sessions"). From #4884 on, a build waits for the Console, so for the owner's answer on item 25. A build without it can only be cut at `28fdba1338` or `32948d8c62`. Coming: messaging's three email fixes, #4841 (ebilling, after its publish test; no restart during that test), IP's branch (stop condition: count creating Actions first; timeline widget before the server or together with it). `Rules:Interpreter:*` stays unset. Tell intake before every restart while RQST-0031 is open.
+5. **Server build 111**, not dated. Merged since 110: #4881 `9bc45a2114` (rre-408b), #4872 `28fdba1338` (system alerts part 2b, `SystemAlerts:Enabled` stays unset), #4885 `32948d8c62` (mcp-r3: wording of the update tool); #4880 and #4886 `ba511eff6d` only the onboarding job. Full unit tests on `58a80c01f2` were still running at 15:47Z. #4884 `58a80c01f2` (ai-consolidation, deploy requested 14:5xZ; conditions in `notes/conditions.md`, "Reopened chat sessions"). From #4884 on, a build waits for the Console, so for the owner's answer on item 25. A build without it can only be cut at `28fdba1338` or `32948d8c62`. Coming: messaging's email fixes (#4887, CI green, waits for its turn with the local architecture tests), #4841 (ebilling, after its publish test; no restart during that test), IP's branch (stop condition: count creating Actions first; timeline widget before the server or together with it). `Rules:Interpreter:*` stays unset. Tell intake before every restart while RQST-0031 is open.
 6. **Office add-ins** when they have something new.
 7. **Remove with the safe script:** `C:/wtpcf-3967cbe1cf` (after the look at the forms), `C:/wtcon-4b9813e656` (after 2). Keep `C:/wtbffe-314d0cb403` (110, snapshot of 109) and `C:/wtbffe-edbca08cb3` (snapshot of 108).
 8. Open since 107: the next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked.
@@ -56,13 +56,13 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 13:52Z)
+## Open for the owner (survey of the sessions, 2026-12-29 15:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; the engine image and the rest of task 511 wait for it. Also a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, the next build with it and the ACME release wait for it.
-3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: answered "Yes accept it" (13:39Z, the 30-second create); it works on the routing test.
+3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: answered "Yes accept it" (13:39Z, the 30-second create); #4885 merged; nothing open for the owner there.
 4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: import a company although its main contact is refused, with a warning (recommend yes, as it does).
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: description text on the event table DONE. "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
