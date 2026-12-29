@@ -9,7 +9,7 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 
 /// <summary>
 /// The records above IP rights: every parent right up to the top and every family one of them is filed under, read level by level as the application, and the one
-/// bounded walk over them. Used by <see cref="OrdinaryRightCheck"/> and the reviewer check of a candidate.
+/// bounded walk over them. Used by the reviewer check of a candidate; <see cref="OrdinaryRightCheck"/> reads through it too.
 /// </summary>
 /// <remarks>
 /// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: this was the office connectors' own read and walk. (2) Extension: it is that

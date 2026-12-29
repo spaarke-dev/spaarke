@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// the office about.
 /// <para><b>Every active right.</b> The USPTO pollers may ask about every active right. <see cref="ConnectorPollService"/>
 /// is the one caller (<c>WatchedRightReaderCallerGuardTests</c>). An answer is written only when the row's Access Permission can be told
-/// (<see cref="ConnectorPoller"/>). A consumer that needs ordinary rights only asks <see cref="OrdinaryRightCheck"/>.</para>
+/// (<see cref="ConnectorPoller"/>). A consumer that needs ordinary rights only is to ask <see cref="OrdinaryRightCheck"/>.</para>
 /// </remarks>
 internal sealed class WatchedRightReader
 {

@@ -8,8 +8,8 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 namespace Sprk.Bff.Api.Services.Rules.Connectors;
 
 /// <summary>
-/// spaarke-rules-engine-r1 tasks 502 and 511: which rights are ordinary in their whole chain of parents. The docketing intake harness asks it. It is not the
-/// office connectors' check: they may ask about every active right (<see cref="WatchedRightReader"/>).
+/// spaarke-rules-engine-r1 tasks 502 and 511: which rights are ordinary in their whole chain of parents. The docketing intake harness is to ask it
+/// (task 511). It is not the office connectors' check: they may ask about every active right (<see cref="WatchedRightReader"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>The rule.</b> The chain is the right, every parent right up to the top and every family one of them is filed under. Each of
