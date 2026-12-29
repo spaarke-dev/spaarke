@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-28 (checkpoint, end of day). **LIVE on dev: build 108 = 7d5e4db55aa7352cfb450258750aa1e026e70858 since 2026-12-28T19:50Z** (way back: 107 = c439983a87; sealing started 2026-12-27T01:58:50Z; NO rollback to 102 or older). Build 109 AGREED: edbca08cb350c2261a9d7a1342e52104f6896fd5 (way back 108). Deploys are with the Release coordinator.
+> **Last Updated**: 2026-12-28 (checkpoint, end of day). **LIVE on dev: build 109 = edbca08cb350c2261a9d7a1342e52104f6896fd5 since 2026-12-29T02:19Z**, watch until ~02:50Z (way back: 108 = 7d5e4db55aa7352cfb450258750aa1e026e70858; sealing started 2026-12-27T01:58:50Z; NO rollback to 102 or older). Deploys are with the Release coordinator.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`.
 
