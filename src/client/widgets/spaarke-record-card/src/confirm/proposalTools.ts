@@ -166,6 +166,49 @@ export async function saveProposal(
   return { status: 'saved', card, warnings, notices, fileOnly };
 }
 
+/** The record of a proposal, as the model knows it. */
+export function recordName(proposal: Proposal): string {
+  return `${proposal.recordType} ${proposal.recordNumber ?? proposal.recordId}`;
+}
+
+/**
+ * What the model is told once Save has an answer (#4850): it cannot see the card, so it would go on saying that the change is waiting. It names what
+ * was saved (the user may have unticked a change) and never reports a doubtful outcome as saved or as not saved.
+ */
+export function saveContext(
+  outcome: SaveOutcome,
+  proposal: Proposal,
+  args: Record<string, unknown>,
+  earlierUnknown: boolean
+): string {
+  const record = recordName(proposal);
+  const notKnown = `The user pressed Save on the Spaarke card for ${record}, but it is not known whether the changes were saved. Read the record before saying either.`;
+  switch (outcome.status) {
+    case 'saved': {
+      const fields = Array.isArray(args.fields) ? args.fields : [];
+      const labels = proposal.changes.filter(c => fields.includes(c.field)).map(c => c.label);
+      const parts = [`The user pressed Save on the Spaarke card for ${record}.`];
+      if (labels.length > 0) parts.push(`These changes are saved in Spaarke: ${labels.join(', ')}.`);
+      // A warning is one line per file that was NOT saved, so with one the files are never called saved as a whole.
+      if (args.saveFile === false) parts.push('The attached files were not saved to its documents: the user chose not to.');
+      else if (args.saveFile === true && outcome.warnings.length === 0) parts.push('The attached files are saved to its documents.');
+      else if (args.saveFile === true) parts.push('The attached files are saved to its documents, except as follows.', ...outcome.warnings);
+      return [...parts, 'Nothing on that card is waiting to be saved.'].join(' ');
+    }
+    case 'unknown':
+    case 'maybe-saved':
+      return notKnown;
+    case 'already-saved':
+      return `Changes from the Spaarke card for ${record} were already saved earlier. The last Save changed nothing more. Read the record for its current values.`;
+    case 'gone':
+      return `The proposal on the Spaarke card for ${record} no longer exists: it expired, was cancelled or was already saved. Read the record for its current values.`;
+    default:
+      // This text replaces the previous one: a refusal does not settle an earlier Save that got no answer.
+      if (earlierUnknown) return notKnown;
+      return `The user pressed Save on the Spaarke card for ${record}, but Spaarke refused it and that Save changed nothing.`;
+  }
+}
+
 /**
  * `discarded`: the proposal was deleted; `gone`: it was already gone (expired, or consumed by a Save); `unconfirmed`: no answer;
  * `already-saved`: the server says a Save of it went through (`record.already_saved`); `maybe-saved`: the server says an earlier Save may have

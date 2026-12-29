@@ -1,3 +1,6 @@
+## Azure Monitor
+- [Azure alerts read API + least role](azure-alerts-read-api-and-least-role-2026-12-28.md) — Alerts_GetAll 2019-03-01; custom alerts/read; Reader smallest built-in
+
 ## SharePoint Embedded + Graph
 - [Long-running OBO vs held assertion](long-running-obo-vs-held-assertion-2026-11-26.md) — REC held token + pre-warm OBO; Graph 55-min TTL defect; 30 s = connector req
 - [agentConnectors plugin package](agentconnectors-plugin-package-2026-11-20.md) — 1.30 newest GA; max 10 connectors; admin=Agents>Tools>Registry>Upload

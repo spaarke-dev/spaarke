@@ -156,6 +156,35 @@ public class CommunicationServiceSystemMailTests
         _stored.Should().BeNull();
     }
 
+    /// <summary>System mail without a stored body has no record, so a request that needs one is refused before anything is sent or written.</summary>
+    [Theory]
+    [InlineData("association")]
+    [InlineData("attachment")]
+    [InlineData("reply parent")]
+    [InlineData("inherited regarding")]
+    [InlineData("thread")]
+    [InlineData("private context")]
+    public async Task SystemMailWithoutAStoredBody_ThatNeedsARecord_IsRefused_BeforeAnythingIsSentOrWritten(string field)
+    {
+        var id = Guid.NewGuid();
+        var request = Request(systemMail: true) with { SystemMail = new SystemMailOptions { StoredBody = null } };
+        request = field switch
+        {
+            "association" => request with { Associations = [new CommunicationAssociation { EntityType = "sprk_matter", EntityId = id }] },
+            "attachment" => request with { AttachmentDocumentIds = [id.ToString()] },
+            "reply parent" => request with { InReplyToMessageId = "<parent@example.test>" },
+            "inherited regarding" => request with { InheritRegardingFromCommunicationId = id },
+            "thread" => request with { ThreadId = id },
+            _ => request with { PrivateContext = new PrivateMessageContext { EntityType = "sprk_matter", Id = id } },
+        };
+
+        await FluentActions.Invoking(() => Sut().SendAsync(request)).Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*without a stored body*");
+
+        _graph.Requests.Should().BeEmpty();
+        _stored.Should().BeNull();
+    }
+
     /// <summary>The option is never JSON-bound: a request body cannot mark its own send as system mail.</summary>
     [Fact]
     public void SystemMail_IsNotBoundFromJson()
