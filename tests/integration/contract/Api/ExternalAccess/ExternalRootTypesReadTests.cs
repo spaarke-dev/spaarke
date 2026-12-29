@@ -50,7 +50,7 @@ public sealed class ExternalRootTypesReadTests : IClassFixture<ExternalRootTypes
         _fixture.Sets.Reset();
         _fixture.DataverseServiceMock
             .Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string entity, Guid id, string[] _, CancellationToken _) => new Entity(entity, id));
+            .ReturnsAsync((string entity, Guid id, string[] _, CancellationToken _) => new Entity(entity, id) { [entity + "id"] = id });
     }
 
     // ── the exact set, for every declared route and caller kind ──────────────────────────────────────────────────────
@@ -205,6 +205,35 @@ public sealed class ExternalRootTypesReadTests : IClassFixture<ExternalRootTypes
         _fixture.Sets.Composed.Should().Be(None);
     }
 
+    // ── a contact and a partner that hold a record ───────────────────────────────────────────────────────────────────
+
+    /// <summary>A module fetch that admits a row reaches the app-only query, which this host answers with <c>DV_FETCH_INTERNAL_ERROR</c>.</summary>
+    [Theory]
+    [InlineData("sprk_project", "P", "contact")]
+    [InlineData("sprk_project", "P", "partner")]
+    [InlineData("sprk_matter", "M", "contact")]
+    [InlineData("sprk_matter", "M", "partner")]
+    [InlineData("sprk_workassignment", "W", "contact")]
+    [InlineData("sprk_workassignment", "W", "partner")]
+    public async Task ARecordTheCallerHolds_IsRead_OverItsOwnRootTypeAlone(string entity, string types, string caller)
+    {
+        var (status, text) = await SendAsync("GET", RecordPath(entity), null, caller);
+        status.Should().Be(HttpStatusCode.Forbidden, "the caller holds no record yet");
+        text.Should().Contain(ExternalModuleDataEndpoints.DenyRecordNotAccessible);
+        (_, text) = await SendAsync("POST", "/api/dataverse/fetch", Fetch(entity), caller);
+        text.Should().Contain("\"entities\":[]");
+
+        _fixture.Sets.ContactRecord = Record;
+        (status, text) = await SendAsync("GET", RecordPath(entity), null, caller);
+        status.Should().Be(HttpStatusCode.OK, text);
+        text.Should().Contain(Record.ToString());
+        _fixture.Sets.Composed.Should().Be(types);
+
+        (_, text) = await SendAsync("POST", "/api/dataverse/fetch", Fetch(entity), caller);
+        text.Should().Contain("DV_FETCH_INTERNAL_ERROR").And.NotContain(CallerPrincipalAuthorizationFilterExtensions.RootTypeNotComposedCode);
+        _fixture.Sets.Composed.Should().Be(types);
+    }
+
     // ── a statement narrower than the module's scope ─────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -260,12 +289,15 @@ public sealed class ExternalRootTypesReadTests : IClassFixture<ExternalRootTypes
         return (response.StatusCode, await response.Content.ReadAsStringAsync());
     }
 
-    /// <summary>Records the compositions started; answers empty sets, or the linked contact's one record of each type.</summary>
+    /// <summary>Records the compositions started; answers empty sets, or the one record of each type the caller was given.</summary>
     public sealed class RecordingSets : IAccessibleRecordSetService
     {
         private readonly ConcurrentQueue<string> _composed = new();
 
         public Guid? LinkedRecord { get; set; }
+
+        /// <summary>The record of each type a contact and a partner hold.</summary>
+        public Guid? ContactRecord { get; set; }
 
         /// <summary>The types composed, in the order they were started.</summary>
         public string Composed => string.Concat(_composed.Select(entity => entity switch
@@ -282,18 +314,21 @@ public sealed class ExternalRootTypesReadTests : IClassFixture<ExternalRootTypes
         {
             Clear();
             LinkedRecord = null;
+            ContactRecord = null;
         }
 
         public Task<AccessibleRecordSet> ComposeAsync(WorkforcePrincipal principal, string entityType, CancellationToken ct) =>
-            Task.FromResult(Compose(entityType, principal.LinkedHomeContactId is null ? null : LinkedRecord));
+            Task.FromResult(principal.Kind == WorkforcePrincipalKind.ContactOnly
+                ? Compose(entityType, ContactRecord, linked: false)
+                : Compose(entityType, principal.LinkedHomeContactId is null ? null : LinkedRecord, linked: true));
 
         public Task<AccessibleRecordSet> ComposeForCiamContactAsync(Guid contactId, string entityType, CancellationToken ct) =>
-            Task.FromResult(Compose(entityType, null));
+            Task.FromResult(Compose(entityType, ContactRecord, linked: false));
 
-        private AccessibleRecordSet Compose(string entityType, Guid? linked)
+        private AccessibleRecordSet Compose(string entityType, Guid? record, bool linked)
         {
             _composed.Enqueue(entityType);
-            var rights = linked is { } id
+            var rights = record is { } id
                 ? new Dictionary<Guid, AccessRights> { [id] = Collaborate }
                 : new Dictionary<Guid, AccessRights>();
             return new AccessibleRecordSet
@@ -301,9 +336,9 @@ public sealed class ExternalRootTypesReadTests : IClassFixture<ExternalRootTypes
                 PrincipalKind = WorkforcePrincipalKind.SystemUser,
                 EntityType = entityType,
                 Rights = rights,
-                Sources = new AccessibleRecordSetSources(true, true, false, LinkedContactGrants: linked is not null),
-                LinkedContactRecordIds = rights.Keys.ToHashSet(),
-                LinkedContactOnlyRights = rights,
+                Sources = new AccessibleRecordSetSources(true, true, false, LinkedContactGrants: linked && record is not null),
+                LinkedContactRecordIds = linked ? rights.Keys.ToHashSet() : new HashSet<Guid>(),
+                LinkedContactOnlyRights = linked ? rights : new Dictionary<Guid, AccessRights>(),
             };
         }
 
@@ -327,7 +362,7 @@ public sealed class ExternalRootTypesReadTests : IClassFixture<ExternalRootTypes
             Task.FromResult(Resolution ?? throw new InvalidOperationException("No workforce caller was set."));
     }
 
-    public sealed class Fixture : ExternalAccessContractFixture
+    public class Fixture : ExternalAccessContractFixture
     {
         public RecordingSets Sets { get; } = new();
 

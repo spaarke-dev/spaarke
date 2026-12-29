@@ -12,6 +12,8 @@ using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse.FetchXml;
 using Sprk.Bff.Api.Services.Dataverse.Models;
+using Sprk.Bff.Api.Tests.Api.ExternalAccess;
+using Sprk.Bff.Api.Tests.Infrastructure.ExternalAccess;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Regression;
@@ -447,6 +449,81 @@ public sealed class Issue4817_ComposedRootTypesTests
 
     private static readonly DocumentNarrower NoNarrowing = (_, rows, ct) =>
         ExternalDocumentNarrowing.DecideAsync(rows, (set, _, _) => throw new InvalidOperationException($"unexpected read of {set}"), ct);
+
+    // ── the invoice predicate itself, over the narrower principal ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The fetch and record pipelines over the REAL invoice predicate and rows that name an invoice. A work assignment is a root, so its link
+    /// is shown or blanked (its module here returns the column; the production one does not); a service request is a child, so the row is
+    /// shown or hidden. A project or a matter has no link to decide.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_workassignment", "contact", true)]
+    [InlineData("sprk_workassignment", "contact", false)]
+    [InlineData("sprk_workassignment", "partner", true)]
+    [InlineData("sprk_workassignment", "partner", false)]
+    [InlineData("sprk_servicerequest", "contact", true)]
+    [InlineData("sprk_servicerequest", "contact", false)]
+    [InlineData("sprk_matter", "contact", false)]
+    [InlineData("sprk_matter", "partner", false)]
+    [InlineData("sprk_project", "contact", false)]
+    [InlineData("sprk_project", "partner", false)]
+    public async Task ARowThatNamesAnInvoice_IsDecided_AsItIsOverAllThree(string entity, string caller, bool ownFirmsInvoice)
+    {
+        const string link = "sprk_regardinginvoice";
+        var linked = InvoiceLinks.LinkColumnsOf(entity).Count > 0;
+        var world = new InvoiceWorld();
+        var invoice = world.OwnedInvoice();
+        if (!ownFirmsInvoice)
+            world.InvoiceFirm(invoice, NotHeld);
+        var hiding = InvoiceHidingStub.Real(world);
+        var registry = new ExternalModuleRegistry();
+        foreach (var module in Production.Modules)
+            registry.Register(module.RecordEntity == "sprk_workassignment" ? ExternalRootTypesInvoiceLinkTests.WithInvoiceLink(module) : module);
+        IReadOnlyDictionary<string, object?> row = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["@logicalName"] = entity,
+            [entity + "id"] = Held,
+            ["sprk_requestedby"] = Contact,
+            [link] = invoice,
+        };
+        var request = entity == "sprk_workassignment"
+            ? Request(entity) with { FetchXml = $"<fetch><entity name='{entity}'><attribute name='{entity}id'/><attribute name='{link}'/></entity></fetch>" }
+            : Request(entity);
+
+        async Task<(FetchResponseDto Fetched, string Record)> ReadAsync(IReadOnlySet<ExternalGrantRootType>? types)
+        {
+            var principal = await ComposeAsync(caller, Sets(), types);
+            var fetched = await ExternalModuleDataEndpoints.ExecuteScopedFetchCoreAsync(
+                request, principal, registry, new FetchXmlEntityExtractor(),
+                (_, _) => Task.FromResult(new FetchResponseDto(new[] { row }, MoreRecords: false, PagingCookie: null)),
+                NoFlags, NoNarrowing, NullLogger.Instance, CancellationToken.None, hideInvoices: hiding.Seam);
+            var record = await ExternalModuleDataEndpoints.GetScopedRecordCoreAsync(
+                entity, Held, select: entity == "sprk_workassignment" ? $"{entity}id,{link}" : $"{entity}id", principal, registry,
+                (_, _, _, _) => Task.FromResult(row), NullLogger.Instance, CancellationToken.None, hiding.Seam);
+            return (fetched.Should().BeAssignableTo<IValueHttpResult>().Subject.Value.Should().BeOfType<FetchResponseDto>().Subject,
+                $"{((IStatusCodeHttpResult)record).StatusCode} {JsonSerializer.Serialize(((IValueHttpResult)record).Value)}");
+        }
+
+        var narrow = await ReadAsync(registry.FindByEntity(entity)!.RootTypesRead);
+        world.CallerFirmReads.Should().Be(!linked ? 0 : entity == "sprk_workassignment" ? 2 : 1, "the predicate ran wherever there is a link");
+        var full = await ReadAsync(types: null);
+
+        JsonSerializer.Serialize(narrow.Fetched).Should().Be(JsonSerializer.Serialize(full.Fetched));
+        narrow.Record.Should().Be(full.Record);
+        if (entity == "sprk_servicerequest")
+        {
+            narrow.Fetched.Entities.Should().HaveCount(ownFirmsInvoice ? 1 : 0);
+        }
+        else
+        {
+            narrow.Record.Should().StartWith("200 ");
+            var returned = narrow.Fetched.Entities.Should().ContainSingle().Subject;
+            returned[entity + "id"].Should().Be(Held);
+            if (linked)
+                returned[link].Should().Be(ownFirmsInvoice ? invoice : null);
+        }
+    }
 
     // ── rule 3: every catch-all lets the exception through ───────────────────────────────────────────────────────────
 

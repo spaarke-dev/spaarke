@@ -1325,7 +1325,7 @@ internal sealed class ExternalTestAuthHandler : AuthenticationHandler<Authentica
 /// methods added in task 030). <c>X-Test-Contact</c> = "none" ⇒ unresolvable Contact; <c>X-Test-Projects</c> =
 /// comma-separated project GUIDs the caller may access.
 /// </summary>
-internal sealed class StubExternalParticipationService : ExternalParticipationService
+internal class StubExternalParticipationService : ExternalParticipationService
 {
     private readonly IHttpContextAccessor _accessor;
 
