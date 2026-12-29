@@ -47,8 +47,10 @@ are not read. None of these is an office quota.
   (`connector.all_no_record`).
 - An answer is written only when the row's Access Permission can be told. The poller asks this after the office answered and before anything of
   the answer is kept or logged. Otherwise the right is counted in `waiting`, its cursor stays, and the next run asks the office again. A question
-  that faults counts as a right that could not be read.
-- An answer the candidate store cannot take leaves nothing of itself either: no unmapped code and no count.
+  that could not be asked (a read that faults, a table without the column) counts as a right that could not be read, so the run does not succeed.
+  An empty answer for a right with no cursor is not asked about: only its first window is written.
+- An answer the candidate store cannot take leaves nothing of itself either: no unmapped code and no count. The row's owner is decided before the
+  candidate's register entry is opened, so a right whose owner cannot be decided leaves no entry, however often it is offered.
 - A 429 wait is kept for at most 24 hours; a wait asked for over one hour is logged as a warning.
 - Calls to the office's host are left out of HTTP traces, because the request path carries the application number. They therefore do not
   appear as dependencies in Azure Monitor; the job's heartbeat carries the counts.
@@ -60,8 +62,10 @@ Held in `ITenantCache` with no expiry (the existing watermark precedent, `Record
 - Per right, kept under its id with the number's hash inside the value: the first window start and the set of events the intake has taken; and the keys of unmapped events already counted.
 - Per connector: the resume point, the 429 wait, the unmapped-codes list, and the list of rights whose answer could not be written.
 
-**Answers that could not be written.** The list holds the right's id and the first day, at most 200 rights, the oldest kept. A right leaves it when an
-answer was written or when it is no longer watched. After more than 7 days the right is a case (`officeAnswerWaiting`) on the docketing
+**Answers that could not be written.** The list holds the right's id, the number's hash and the first day, at most 2,000 rights, the oldest kept.
+A right leaves it when an answer was written, when it is no longer watched or when its number changed; a new number starts its own day. A right with no
+cursor keeps the first window of that day while it waits, and its cursor starts there. When the list is full a run logs it once, and the administrators'
+list says that not everything is shown. After more than 7 days the right is a case (`officeAnswerWaiting`) on the docketing
 administrators' list, for those who can read it. A flushed cache starts the days again.
 
 **A corrected number** starts its own window, so its events are offered even when the earlier number had one with the same code and date:
