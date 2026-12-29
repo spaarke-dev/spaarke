@@ -157,11 +157,12 @@ public sealed class DocumentRefileCoreTests
                     return Task.FromResult(Stamps.Retrieve(table, id, columns));
                 });
             entities
-                .Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-                .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
+                .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
                 {
                     Mark("restamp");
-                    Stamps.ApplyStampWrite(table, id, fields);
+                    Stamps.ApplyStampWriteIfVersion(table, id, version, fields);
                     return Task.CompletedTask;
                 });
             var resolver = new CoreAncestorResolver(

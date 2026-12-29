@@ -1186,7 +1186,7 @@ public sealed class CoreAncestorResolver
         public const string LooserWhereFiled = "release_output_looser_where_filed";
     }
 
-    private const string VersionNumberColumn = "versionnumber";
+    internal const string VersionNumberColumn = "versionnumber";
 
     /// <summary>
     /// Task 021b (uac-r2's release shape, points 1–3): the Return release decision for <paramref name="documentIds"/> (the run's
@@ -1484,7 +1484,8 @@ public sealed class CoreAncestorResolver
         return new ReturnReleasePlan { Held = code };
     }
 
-    private static string? RowVersionOf(Entity row) =>
+    /// <summary>The version <paramref name="row"/> was read at; null when the read carried none.</summary>
+    internal static string? RowVersionOf(Entity row) =>
         row.GetAttributeValue<long?>(VersionNumberColumn) is { } number
             ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
             : string.IsNullOrWhiteSpace(row.RowVersion) ? null : row.RowVersion;

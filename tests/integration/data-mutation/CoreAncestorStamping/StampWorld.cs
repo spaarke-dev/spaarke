@@ -23,7 +23,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 /// filters; <c>null</c>, <c>not-null</c>, <c>in</c>, <c>eq</c> and <c>gt</c> conditions) and its paging (<c>count</c> /
 /// <c>page</c>, ordered by the row id as SQL orders a <c>uniqueidentifier</c>), and a paged QueryExpression its
 /// <see cref="PagingInfo"/> — so what the job's scan READS, and where a page bound stops it, are both asserted (verifier
-/// round 1 items 3 and 4: a double that returned every row on one page hid both).
+/// round 1 items 3 and 4: a double that returned every row on one page hid both). Every row has a <c>versionnumber</c> that
+/// each write moves; a read returns it only when it asks for it, and a conditional update on another version is refused.
 /// </remarks>
 internal sealed class StampWorld
 {
@@ -114,6 +115,8 @@ internal sealed class StampWorld
         c => c.Key, c => new HashSet<string>(c.Value, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
 
     private readonly Dictionary<(string Entity, Guid Id), Entity> _rows = new();
+    private readonly Dictionary<(string Entity, Guid Id), long> _versions = new();
+    private readonly HashSet<(string Entity, Guid Id)> _unversioned = [];
     private readonly Dictionary<(string Entity, Guid Id), Exception> _readFaults = new();
     private readonly Dictionary<(string Entity, Guid Id), Exception> _writeFaults = new();
     private readonly Dictionary<string, Exception> _scanFaults = new(StringComparer.OrdinalIgnoreCase);
@@ -136,7 +139,7 @@ internal sealed class StampWorld
                 var key = (entity, id);
                 if (_readFaults.TryGetValue(key, out var fault)) throw fault;
                 return _rows.TryGetValue(key, out var row)
-                    ? Task.FromResult(Project(row, columns))
+                    ? Task.FromResult(Read(row, columns))
                     : throw NotFound(key.Item1);
             });
 
@@ -149,6 +152,7 @@ internal sealed class StampWorld
                 var row = new Entity(sent.LogicalName, id);
                 foreach (var attribute in sent.Attributes) row[attribute.Key] = attribute.Value;
                 _rows[(sent.LogicalName, id)] = row;
+                Changed(sent.LogicalName, id);
                 Created.Add(Clone(row));
                 return Task.FromResult(id);
             });
@@ -156,19 +160,23 @@ internal sealed class StampWorld
         service.Setup(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string entity, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
             {
-                var key = (entity, id);
-                Patches.Add((key.Item1, key.Item2, new Dictionary<string, object>(fields)));
-                if (_writeFaults.TryGetValue(key, out var fault)) throw fault;
+                BeforeUpdate?.Invoke(entity, id);
+                return Apply(entity, id, fields);
+            });
 
-                var row = _rows[key];
-                foreach (var (column, value) in fields)
+        // The same PATCH, applied only while the row is still at the version it was read at; a refused one is in Conflicts.
+        service.Setup(s => s.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string entity, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                BeforeUpdate?.Invoke(entity, id);
+                if (version != _versions[(entity, id)].ToString(System.Globalization.CultureInfo.InvariantCulture))
                 {
-                    if (value is DBNull) row.Attributes.Remove(column);
-                    else row[column] = value;
+                    Conflicts.Add((entity, id, new Dictionary<string, object>(fields)));
+                    throw new System.Data.DBConcurrencyException($"{entity} {id} changed since version {version} was read");
                 }
 
-                AfterUpdate?.Invoke(entity, id, fields);
-                return Task.CompletedTask;
+                return Apply(entity, id, fields);
             });
 
         service.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
@@ -186,7 +194,7 @@ internal sealed class StampWorld
                             && string.Equals(c.AttributeName, query.EntityName + "id", StringComparison.OrdinalIgnoreCase)
                             && c.Values.OfType<Guid>().Contains(r.Id))))
                     .OrderBy(r => new SqlGuid(r.Id))
-                    .Select(r => query.ColumnSet.AllColumns ? Clone(r) : Project(r, [.. query.ColumnSet.Columns]))
+                    .Select(r => query.ColumnSet.AllColumns ? Clone(r) : Read(r, [.. query.ColumnSet.Columns]))
                     .ToList();
 
                 return Task.FromResult(Page(matches, query.PageInfo?.Count ?? 0, query.PageInfo?.PageNumber ?? 1));
@@ -207,7 +215,7 @@ internal sealed class StampWorld
                     .Where(r => r.LogicalName == table)
                     .Where(r => filter is null || Matches(r, table, filter))
                     .OrderBy(r => new SqlGuid(r.Id))
-                    .Select(r => Project(r, attributes))
+                    .Select(r => Read(r, attributes))
                     .ToList();
 
                 var count = int.TryParse(fetch.Root.Attribute("count")?.Value, out var c) ? c : 0;
@@ -251,8 +259,14 @@ internal sealed class StampWorld
             ChildrenPerSourceBound = childrenPerSourceBound,
         };
 
-    /// <summary>Every PATCH, in order, with its fields as sent.</summary>
+    /// <summary>Every PATCH, in order, with its fields as sent; one refused for its row version is in <see cref="Conflicts"/>.</summary>
     public List<(string Entity, Guid Id, Dictionary<string, object> Fields)> Patches { get; } = [];
+
+    /// <summary>Every conditional PATCH refused because the row was no longer at the version it was sent on.</summary>
+    public List<(string Entity, Guid Id, Dictionary<string, object> Fields)> Conflicts { get; } = [];
+
+    /// <summary>Called when a PATCH arrives, before its row version is compared.</summary>
+    public Action<string, Guid>? BeforeUpdate { get; set; }
 
     /// <summary>
     /// Field mapping task 042b fix round 1: called after each PATCH is applied (entity, id, fields as sent), so a test can
@@ -277,21 +291,21 @@ internal sealed class StampWorld
         if (pairId is not null) row[CoreAncestorResolver.RegardingRecordIdColumn] = pairId;
         if (pairType is { } t) row[CoreAncestorResolver.RegardingRecordTypeColumn] = new EntityReference("sprk_recordtype_ref", t);
         _rows[(entity, id)] = row;
-        return this;
+        return Changed(entity, id);
     }
 
     /// <summary>Set a plain (non-lookup) column on an existing row — e.g. the primary name a regarding pair copies.</summary>
     public StampWorld Set(string entity, Guid id, string column, object value)
     {
         _rows[(entity, id)][column] = value;
-        return this;
+        return Changed(entity, id);
     }
 
     /// <summary>A <c>sprk_recordtype_ref</c> row naming <paramref name="logicalName"/>.</summary>
     public StampWorld RecordType(Guid id, string logicalName)
     {
         _rows[("sprk_recordtype_ref", id)] = new Entity("sprk_recordtype_ref", id) { ["sprk_recordlogicalname"] = logicalName };
-        return this;
+        return Changed("sprk_recordtype_ref", id);
     }
 
     /// <summary>Replace this world's rows with <paramref name="other"/>'s and forget every PATCH and fault (a shared host fixture reseeds per test).</summary>
@@ -299,6 +313,11 @@ internal sealed class StampWorld
     {
         _rows.Clear();
         foreach (var (key, row) in other._rows) _rows[key] = Clone(row);
+        _versions.Clear();
+        foreach (var (key, version) in other._versions) _versions[key] = version;
+        _unversioned.Clear();
+        _unversioned.UnionWith(other._unversioned);
+        Conflicts.Clear();
         _readFaults.Clear();
         _writeFaults.Clear();
         _scanFaults.Clear();
@@ -341,6 +360,13 @@ internal sealed class StampWorld
         return this;
     }
 
+    /// <summary>A row whose reads carry no <c>versionnumber</c>.</summary>
+    public StampWorld WithoutRowVersion(string entity, Guid id)
+    {
+        _unversioned.Add((entity, id));
+        return this;
+    }
+
     public StampWorld FailRead(string entity, Guid id, Exception? fault = null)
     {
         _readFaults[(entity, id)] = fault ?? new TimeoutException($"{entity} {id} timed out");
@@ -368,7 +394,7 @@ internal sealed class StampWorld
     {
         if (value is { } v) _rows[(entity, id)][column] = new EntityReference(target, v);
         else _rows[(entity, id)].Attributes.Remove(column);
-        return this;
+        return Changed(entity, id);
     }
 
     /// <summary>Set (or clear, with null) a row's pair id — the write a pair-only update (<c>PUT /api/v1/events/{id}</c>) makes.</summary>
@@ -376,11 +402,50 @@ internal sealed class StampWorld
     {
         if (pairId is null) _rows[(entity, id)].Attributes.Remove(CoreAncestorResolver.RegardingRecordIdColumn);
         else _rows[(entity, id)][CoreAncestorResolver.RegardingRecordIdColumn] = pairId;
-        return this;
+        return Changed(entity, id);
     }
 
     public IEnumerable<(string Entity, Guid Id, Dictionary<string, object> Fields)> PatchesTo(string entity, Guid id)
         => Patches.Where(p => p.Entity == entity && p.Id == id);
+
+    /// <summary>Record and apply one PATCH.</summary>
+    private Task Apply(string entity, Guid id, Dictionary<string, object> fields)
+    {
+        var key = (entity, id);
+        Patches.Add((entity, id, new Dictionary<string, object>(fields)));
+        if (_writeFaults.TryGetValue(key, out var fault)) throw fault;
+
+        var row = _rows[key];
+        foreach (var (column, value) in fields)
+        {
+            if (value is DBNull) row.Attributes.Remove(column);
+            else row[column] = value;
+        }
+
+        Changed(entity, id);
+        AfterUpdate?.Invoke(entity, id, fields);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Every write of a row, by anyone, gives it a new <c>versionnumber</c>, as Dataverse does.</summary>
+    private StampWorld Changed(string entity, Guid id)
+    {
+        _versions[(entity, id)] = _versions.GetValueOrDefault((entity, id)) + 1;
+        return this;
+    }
+
+    /// <summary><see cref="Project"/>, with the row's <c>versionnumber</c> when the read asks for it.</summary>
+    private Entity Read(Entity row, string[]? columns)
+    {
+        var read = Project(row, columns);
+        var key = (row.LogicalName, row.Id);
+        if (columns?.Contains("versionnumber") == true && !_unversioned.Contains(key))
+        {
+            read["versionnumber"] = _versions[key];
+        }
+
+        return read;
+    }
 
     /// <summary>One page of an ordered result: <paramref name="count"/> 0 = everything on one page.</summary>
     private static EntityCollection Page(List<Entity> ordered, int count, int page)

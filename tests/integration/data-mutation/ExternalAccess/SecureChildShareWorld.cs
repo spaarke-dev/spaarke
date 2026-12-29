@@ -581,12 +581,15 @@ internal sealed class SecureChildShareWorld
     /// starts it at 1) is still <paramref name="version"/>, then bumped; otherwise Dataverse's version mismatch
     /// (<see cref="System.Data.DBConcurrencyException"/>) and nothing is written.
     /// </summary>
-    public void UpdateIfVersion(string table, Guid id, string version, Dictionary<string, object> fields)
+    public void UpdateIfVersion(string table, Guid id, string version, Dictionary<string, object> fields) =>
+        IfVersion(table, id, version, () => Update(table, id, fields));
+
+    private void IfVersion(string table, Guid id, string version, Action write)
     {
         var current = ValueOf<long?>(table, id, "versionnumber")?.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (!string.Equals(current, version, StringComparison.Ordinal))
             throw new System.Data.DBConcurrencyException($"Test: {table} {id} is at version {current}, not {version}.");
-        Update(table, id, fields);
+        write();
         Set(table, id, "versionnumber", (ValueOf<long?>(table, id, "versionnumber") ?? 0L) + 1);
     }
 
@@ -613,6 +616,10 @@ internal sealed class SecureChildShareWorld
                 row[column] = stamp;
         }
     }
+
+    /// <summary><see cref="ApplyStampWrite"/> under <see cref="UpdateIfVersion"/>'s row-version rule.</summary>
+    public void ApplyStampWriteIfVersion(string table, Guid id, string version, Dictionary<string, object> fields) =>
+        IfVersion(table, id, version, () => ApplyStampWrite(table, id, fields));
 
     private static readonly HashSet<string> StampColumns = new(
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute),
@@ -785,14 +792,15 @@ internal sealed class SecureChildShareWorld
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] columns, CancellationToken _) => Task.FromResult(current().Retrieve(table, id, columns)));
         entities
-            .Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
+            .Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
             {
-                // The restamper's stamp-only writes; anything else (the access-permission refresh) goes to the strict world.
+                // The restamper's stamp-only writes; anything else goes to the strict world.
                 if (fields.Count > 0 && fields.Keys.All(StampColumns.Contains))
-                    current().ApplyStampWrite(table, id, fields);
+                    current().ApplyStampWriteIfVersion(table, id, version, fields);
                 else
-                    current().Update(table, id, fields);
+                    current().UpdateIfVersion(table, id, version, fields);
                 return Task.CompletedTask;
             });
         // #4311: the world's own probe, so a test that gives communications the record column reaches the restamper too.

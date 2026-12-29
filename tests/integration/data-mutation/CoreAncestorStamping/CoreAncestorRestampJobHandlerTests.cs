@@ -64,6 +64,22 @@ public class CoreAncestorRestampJobHandlerTests
         (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
     }
 
+    [Fact(DisplayName = "Row version job: three version conflicts are a failed attempt, which the queue retries")]
+    public async Task ThreeVersionConflicts_AreRetried()
+    {
+        var world = StaleTodo();
+        world.BeforeUpdate = (entity, id) => world.Set(entity, id, "sprk_name", Guid.NewGuid().ToString());
+        var handler = new CoreAncestorRestampJobHandler(world.Restamper, NullLogger<CoreAncestorRestampJobHandler>.Instance);
+        var job = Job(new CoreAncestorRestampPayload("sprk_todo", Todo));
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+        world.Patches.Should().BeEmpty();
+
+        world.BeforeUpdate = null;
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+        world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
     [Fact(DisplayName = "Task 156 (verifier round 2 item 13): a cascade stopped ONLY by its bound is done, not retried — a retry stops at the same bound, so Failed would only end in a dead letter; the reconciliation job finishes the rest")]
     public async Task TruncatedOnlyCascade_IsCompleted_NeverRetriedOrPoisoned()
     {

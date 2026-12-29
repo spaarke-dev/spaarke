@@ -82,6 +82,31 @@ public class CoreAncestorStampReconciliationJobTests
         world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
     }
 
+    [Fact(DisplayName = "Row version: three version conflicts are a partial run, and the next run repairs the row")]
+    public async Task ThreeVersionConflicts_AreAPartialRun_AndTheNextRunRepairsTheRow()
+    {
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_todo", Todo,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString());
+        world.BeforeUpdate = (entity, id) => world.Set(entity, id, "sprk_name", Guid.NewGuid().ToString());
+        var job = Job(world);
+
+        var first = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        first.Success.Should().BeFalse();
+        Counts(first).GetProperty("repairFailures").GetInt32().Should().Be(1);
+        Counts(first).GetProperty("repaired").GetInt32().Should().Be(0);
+        world.Patches.Should().BeEmpty();
+
+        world.BeforeUpdate = null;
+        var second = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        second.Success.Should().BeTrue(second.ErrorMessage);
+        world.Lookup("sprk_todo", Todo, "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
     [Fact(DisplayName = "Task 156: a stale event and the to-do under it converge in ONE run (the repair cascades)")]
     public async Task StaleChain_ConvergesInOneRun()
     {
