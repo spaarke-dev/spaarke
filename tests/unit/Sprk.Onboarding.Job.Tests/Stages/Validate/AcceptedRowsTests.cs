@@ -82,6 +82,49 @@ public class AcceptedRowsTests
     }
 
     [Fact]
+    public async Task ARowWithoutAColumn_HasNoSuchMember_AndKeepsTheRecordItIsMatchedTo()
+    {
+        var fixture = await WithAsync(2, Row("a"), Row("b"), Row("c", ("sprk_client", "k1"), ("sprk_person", "p1")));
+        RowDecision[] decisions =
+            [RowDecision.Without(At(1, 1), "sprk_person", "p1"), RowDecision.Match(At(1, 1), Record, "7", RecordTie.SourceKey), RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2")];
+
+        var rows = await fixture.AcceptedAsync(decisions);
+
+        rows[2].Values.Should().NotContainKey("sprk_person", "a blank would be another thing than nothing");
+        (rows[2].RecordId, rows[2].Values["sprk_client"]).Should().Be((Record, "k2"));
+        var line = await fixture.Staging.ReadRowsAsync(Batch, StagingArea.Mapped, (await fixture.DecideAsync(decisions)).StagedTable).LastAsync();
+        ((string)line["action"]!, line["column"], line["from"], line.ContainsKey("to")).Should().Be(("without", "sprk_person", "p1", false));
+    }
+
+    [Fact]
+    public async Task ARowWithoutTwoColumns_HasNeither()
+    {
+        var fixture = await WithAsync(2, Row("a", ("sprk_client", "k1"), ("sprk_person", "p1")));
+
+        var rows = await fixture.AcceptedAsync(RowDecision.Without(At(0, 1), "sprk_person", "p1"), RowDecision.Without(At(0, 1), "sprk_client", "k1"));
+
+        rows.Should().ContainSingle().Which.Values.Keys.Should().NotContain(["sprk_client", "sprk_person"]);
+    }
+
+    [Theory]
+    [InlineData("sprk_client", "k9")]
+    [InlineData("sprk_other", "k1")]
+    public async Task AColumnLeftOutWithAValueTheRowDoesNotHold_IsRefused(string column, string from)
+    {
+        var fixture = await FiveRowsAsync();
+
+        await RefusedAsync(() => fixture.HashAsync(RowDecision.Without(At(1, 1), column, from)));
+    }
+
+    [Fact]
+    public async Task AColumnThatIsLeftOutAndRepointed_IsRefused()
+    {
+        var fixture = await FiveRowsAsync();
+
+        await RefusedAsync(() => fixture.HashAsync(RowDecision.Without(At(1, 1), "sprk_client", "k1"), RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2")));
+    }
+
+    [Fact]
     public async Task WithoutADecision_EveryRowIsAccepted()
     {
         var fixture = await FiveRowsAsync();
@@ -159,7 +202,7 @@ public class AcceptedRowsTests
         await RefusedAsync(() => fixture.HashAsync(RowDecision.Repoint(At(1, 1), column, from, "k2")));
     }
 
-    public static TheoryData<string> Contradictions() => new() { "reject and drop", "drop and skip", "skip and match", "reject and match", "reject and repoint", "two records", "two parents" };
+    public static TheoryData<string> Contradictions() => new() { "reject and drop", "drop and skip", "skip and match", "reject and match", "reject and repoint", "reject and without", "two records", "two parents" };
 
     [Theory]
     [MemberData(nameof(Contradictions))]
@@ -174,6 +217,7 @@ public class AcceptedRowsTests
             "skip and match" => [RowDecision.Skip(at, Record, "7"), RowDecision.Match(at, Record, "7", RecordTie.SourceKey)],
             "reject and match" => [RowDecision.Reject(at), RowDecision.Match(at, Record, "7", RecordTie.SourceKey)],
             "reject and repoint" => [RowDecision.Reject(at), RowDecision.Repoint(at, "sprk_client", "k1", "k2")],
+            "reject and without" => [RowDecision.Reject(at), RowDecision.Without(at, "sprk_client", "k1")],
             "two records" => [RowDecision.Match(at, Record, "7", RecordTie.SourceKey), RowDecision.Match(at, Batch, "7", RecordTie.SourceKey)],
             _ => [RowDecision.Repoint(at, "sprk_client", "k1", "k2"), RowDecision.Repoint(at, "sprk_client", "k1", "k3")],
         };
@@ -194,6 +238,8 @@ public class AcceptedRowsTests
         Refused(() => RowDecision.Match(At(0, 1), Record, "7", RecordTie.Update));
         Refused(() => RowDecision.Match(At(0, 1), Record, "7", RecordTie.Update, ""));
         Refused(() => RowDecision.Match(At(0, 1), Record, "7", RecordTie.SourceKey, "by_name"));
+        Refused(() => RowDecision.Without(At(0, 1), "sprk_client", ""));
+        Refused(() => RowDecision.Without(At(0, 1), "$entity", "k1"));
         Refused(() => RowDecision.Repoint(At(0, 1), "sprk_client", "k1", "k2", ""));
         Refused(() => RowDecision.Repoint(At(0, 1), "sprk_client", "k1", ""));
         Refused(() => RowDecision.Repoint(At(0, 1), "", "k1", "k2"));
@@ -282,7 +328,7 @@ public class AcceptedRowsTests
     }
 
     public static TheoryData<string> Changes() =>
-        new() { "value", "value null", "value absent", "type", "reserved member", "member name", "added", "removed", "moved", "source id", "matched", "other record", "other row version", "other kind", "other rule", "repointed", "repointed by" };
+        new() { "value", "value null", "value absent", "type", "reserved member", "member name", "added", "removed", "moved", "source id", "matched", "other record", "other row version", "other kind", "other rule", "repointed", "repointed by", "without" };
 
     [Theory]
     [MemberData(nameof(Changes))]
@@ -312,6 +358,7 @@ public class AcceptedRowsTests
                 before = await (await WithAsync(2, Rows())).HashAsync(RowDecision.Match(At(0, 2), Record, "7", RecordTie.Update, "by_name"), decisions[1]);
                 decisions[0] = RowDecision.Match(At(0, 2), Record, "7", RecordTie.Update, "by_mail");
                 break;
+            case "without": decisions = [.. decisions, RowDecision.Without(At(1, 1), "sprk_client", "k1")]; break;
             case "repointed by":
                 before = await (await WithAsync(2, Rows())).HashAsync([.. decisions, RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2")]);
                 decisions = [.. decisions, RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2", "sprk_sourceid")];

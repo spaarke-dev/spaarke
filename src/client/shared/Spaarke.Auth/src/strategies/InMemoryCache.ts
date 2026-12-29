@@ -1,10 +1,10 @@
 import type { TokenResult } from '../types';
-import type { AuthStrategy, InteractiveTokenResult } from './AuthStrategy';
+import type { AuthStrategy, AutomaticPopupHoldOptions, InteractiveTokenResult, PopupInProgress } from './AuthStrategy';
 
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 
-/** How long a user-initiated sign-in waits for an in-flight acquisition before answering 'busy'. */
+/** How long a user-initiated sign-in waits for an in-flight acquisition before going ahead or answering 'busy'. */
 const INTERACTIVE_WAIT_MS = 1000;
 
 /**
@@ -45,7 +45,14 @@ function decodeJwtExpMs(jwt: string): number {
  * `acquireInteractive()` (user-initiated sign-in, #4110) waits for any in-flight acquisition first
  * (an open popup holds MSAL's `interaction_in_progress` lock), then runs the inner strategy's
  * interactive path AS the in-flight acquisition: concurrent `acquire()` callers share it instead
- * of opening a second popup. Its token is cached under the same generation rule.
+ * of opening a second popup. Its token is cached under the same rule.
+ *
+ * A popup the strategy calls 'replaceable' (msal-browser 5, which does not notice a closed popup) is
+ * not waited for: the click takes over. The replaced acquisition's late outcome is ignored, and
+ * everyone waiting on it gets the new acquisition's result instead of waiting for its timeout. Silent
+ * steps that outlast the bounded wait are replaced the same way (#4627): they may run for a minute,
+ * and a click must not be refused for them. While a click waits, the strategy is told
+ * (`holdAutomaticPopups`), so silent steps that fail in that second do not end in a popup of their own.
  *
  * `clearCache()` cascades to the inner strategy (use on logout / dispose).
  * It also detaches any in-flight acquisition, whose result is then returned to
@@ -59,8 +66,11 @@ export class InMemoryCache implements AuthStrategy {
   readonly name: string;
 
   private _cached: TokenResult | null = null;
+  /** The current acquisition. Only this one may write `_cached`; a replaced or detached one may not. */
   private _inFlight: Promise<TokenResult> | null = null;
-  /** Bumped by clearCache()/logout() so an acquisition started earlier cannot repopulate the cache. */
+  /** Settles `_inFlight` with another acquisition's outcome (a click that took over). */
+  private _handOver: ((to: Promise<TokenResult>) => void) | null = null;
+  /** Bumped by clearCache()/logout(), so a sign-in that spans one does not report success. */
   private _generation = 0;
 
   constructor(private readonly _inner: AuthStrategy) {
@@ -75,39 +85,63 @@ export class InMemoryCache implements AuthStrategy {
       return this._inFlight;
     }
 
-    // Start the inner call on a microtask: if _inner.acquire() throws synchronously,
-    // the helper's `finally` would otherwise run before this assignment and leave a
-    // rejected promise stuck in _inFlight for every later caller.
-    const generation = this._generation;
-    this._inFlight = Promise.resolve().then(() => this._acquireFromInner(generation, () => this._inner.acquire()));
-    return this._inFlight;
+    return this._start(() => this._inner.acquire());
   }
 
   /**
    * User-initiated sign-in (#4110): run the inner strategy's interactive path. Call it from a
    * click handler. Resolves with `failure: 'unsupported'` when the inner strategy has none.
    *
-   * Waits (at most INTERACTIVE_WAIT_MS, then `failure: 'busy'`) for any in-flight acquisition
-   * first, so it never opens a popup beside another one, and returns the cached token when that
-   * acquisition produced one. With nothing in flight it awaits nothing before the popup opens, so
-   * the click's user activation is still valid.
+   * Waits (at most INTERACTIVE_WAIT_MS) for any in-flight acquisition first, and returns the cached
+   * token when that acquisition produced one. If it is still running, the click goes ahead when no
+   * popup is open, else answers `failure: 'busy'`, so it never opens a popup beside another one. With
+   * nothing in flight, or with a replaceable popup, it awaits nothing before the popup opens, so the
+   * click's user activation is still valid.
+   *
+   * A second call while the first one's popup is replaceable opens a second popup: a caller that
+   * wants to guard against a double click must do so itself (the Console's SignInPrompt does).
    */
   async acquireInteractive(): Promise<InteractiveTokenResult> {
     const interactive = this._inner.acquireInteractive?.bind(this._inner);
     if (!interactive) return { accessToken: '', expiresOn: 0, failure: 'unsupported' };
+    const release = this.holdAutomaticPopups();
+    try {
+      return await this._acquireInteractive(interactive);
+    } finally {
+      release();
+    }
+  }
 
+  /** The popup the inner strategy is waiting for (AuthStrategy.popupInProgress); `null` when it cannot say. */
+  popupInProgress(): PopupInProgress | null {
+    return this._inner.popupInProgress?.() ?? null;
+  }
+
+  /** Forwards AuthStrategy.holdAutomaticPopups; a strategy without it opens no popup of its own to hold back. */
+  holdAutomaticPopups(options?: AutomaticPopupHoldOptions): () => void {
+    return this._inner.holdAutomaticPopups?.(options) ?? (() => undefined);
+  }
+
+  private async _acquireInteractive(
+    interactive: () => Promise<InteractiveTokenResult>
+  ): Promise<InteractiveTokenResult> {
     // Another acquisition may start between two waits; loop until none is in flight. The wait is
-    // bounded: a button that never answers is worse than "busy, try again".
+    // bounded: a button that never answers is worse than "busy, try again", and the click's user
+    // activation lasts only a few seconds.
     const deadline = Date.now() + INTERACTIVE_WAIT_MS;
-    while (this._inFlight) {
+    while (this._inFlight && this._inner.popupInProgress?.() !== 'replaceable') {
       const left = deadline - Date.now();
-      if (left <= 0 || !(await this._idleWithin(left))) return { accessToken: '', expiresOn: 0, failure: 'busy' };
+      if (left > 0 && (await this._idleWithin(left))) continue;
+      const popup = this._inner.popupInProgress?.();
+      if (popup === null || popup === 'replaceable') break;
+      return { accessToken: '', expiresOn: 0, failure: 'busy' };
     }
     if (this._cached && this._isFresh(this._cached)) return this._cached;
 
     const generation = this._generation;
-    const run = Promise.resolve().then(() => this._acquireFromInner(generation, interactive));
-    this._inFlight = run;
+    const handOver = this._inFlight ? this._handOver : null;
+    const run = this._start(interactive);
+    handOver?.(run);
     const result = await run;
     // A logout (or clearCache) landed while the popup was open: the token was not cached, so
     // reporting success would leave the caller signed in to nothing.
@@ -143,19 +177,30 @@ export class InMemoryCache implements AuthStrategy {
   }
 
   /**
-   * One inner acquisition. Within a generation at most one runs (acquire() shares
-   * it), so a matching generation means `_inFlight` is still this acquisition.
+   * Start an inner acquisition and make it the current one. The inner call runs on a microtask, so
+   * `_inFlight` is already set when it settles, even if the strategy throws synchronously.
    */
-  private async _acquireFromInner(generation: number, acquire: () => Promise<TokenResult>): Promise<TokenResult> {
-    try {
-      const result = await acquire();
-      if (generation === this._generation) {
-        this._cached = result.accessToken && this._isFresh(result) ? result : null;
-      }
-      return result;
-    } finally {
-      if (generation === this._generation) this._inFlight = null;
-    }
+  private _start(acquire: () => Promise<TokenResult>): Promise<TokenResult> {
+    const run: Promise<TokenResult> = new Promise((resolve, reject) => {
+      this._handOver = resolve; // the first resolve() wins: a late outcome of a replaced run changes nothing
+      Promise.resolve()
+        .then(acquire)
+        .then(
+          result => {
+            if (this._inFlight === run) {
+              this._cached = result.accessToken && this._isFresh(result) ? result : null;
+              this._inFlight = null;
+            }
+            resolve(result);
+          },
+          err => {
+            if (this._inFlight === run) this._inFlight = null;
+            reject(err);
+          }
+        );
+    });
+    this._inFlight = run;
+    return run;
   }
 
   clearCache(): void {

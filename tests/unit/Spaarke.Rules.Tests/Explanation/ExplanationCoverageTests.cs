@@ -76,6 +76,7 @@ public class ExplanationCoverageTests
         foreach (var name in new[]
         {
             "rule.no-release-no-sources-with-hash", "trace.full", "trace.missing-anchor", "plan.full", "plan.only-diagnostics", "plan.not-started",
+            "plan.left-out-formula", "plan.left-out-not-open", "left-out-reason.finished-us-rules",
             "intent.variant.system-action", "intent.variant.supersede", "intent.variant.code-write",
             "intent.variant.renewal-standing-pay-auto", "intent.variant.renewal-standing-do-not-renew", "intent.variant.renewal-standing-paid-other-channel",
             "intent.variant.renewal-standing-none", "intent.variant.renewal-standing-not-known",

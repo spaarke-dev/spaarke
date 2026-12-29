@@ -82,6 +82,12 @@ public sealed record ParentLookup
     /// </summary>
     public bool Deferred { get; init; }
 
+    /// <summary>
+    /// True when a row loads without this lookup, with a warning, where its parent is missing, is more than one, or is rejected (D-ON-30).
+    /// Every other lookup rejects the row. Only on a <see cref="Deferred"/> lookup, and never on one that files the row.
+    /// </summary>
+    public bool Optional { get; init; }
+
     /// <summary>Whether the target table loads before this one: the lookup is filled at create, from rows of the same load.</summary>
     [JsonIgnore]
     public bool OrdersTheLoad => !Reference && !Deferred;

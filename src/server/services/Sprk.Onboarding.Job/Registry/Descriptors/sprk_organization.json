@@ -17,14 +17,16 @@
       "navigationProperty": "sprk_PrimaryContact1",
       "targetTable": "contact",
       "targetEntitySet": "contacts",
-      "deferred": true
+      "deferred": true,
+      "optional": true
     },
     {
       "column": "sprk_primarycontact2",
       "navigationProperty": "sprk_PrimaryContact2",
       "targetTable": "contact",
       "targetEntitySet": "contacts",
-      "deferred": true
+      "deferred": true,
+      "optional": true
     },
     {
       "column": "sprk_billingcontact",

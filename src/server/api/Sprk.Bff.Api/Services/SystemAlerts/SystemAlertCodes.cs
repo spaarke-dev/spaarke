@@ -74,9 +74,9 @@ public sealed class SystemAlertCode
         SystemAlertSeverity.Critical,
         AlertSubjectKind.None,
         title: "Inbound e-mail is held",
-        whatToDo: "Find the messages in the dead-letter queue of the communication queue (Azure portal, Service Bus Explorer) and the cause in "
-            + "the application log. Correct the cause and send each message again there, or file the e-mail by hand; then remove the original "
-            + "message. The alert closes by itself when none is left. The number affected is counted up to 100, so 100 means 100 or more.");
+        whatToDo: "List the held e-mails with the admin command GET /api/admin/communications/held; each has a reason code. Correct the cause and "
+            + "send the e-mail again, or file it by hand and remove it from the list. The monitoring guide explains the commands and the codes. "
+            + "The alert closes by itself when none is left. The number affected is counted up to 100, so 100 means 100 or more.");
 
     /// <summary>
     /// <c>rules:run-failed</c>: a rules run ended without success and is not tried again (FR-24). One row per reason code on the list
