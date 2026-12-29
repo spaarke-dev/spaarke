@@ -20,7 +20,7 @@
  */
 
 import * as React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 // Fluent's MessageBar uses ResizeObserver, which jsdom lacks.
@@ -166,6 +166,20 @@ describe('ComposeWorkspace — DEF-10 host document is shared with the Assistant
     expect(arg.fileName).toBe('CIPO.docx');
     expect(arg.docxBytes).toBeInstanceOf(ArrayBuffer);
     expect((arg.docxBytes as ArrayBuffer).byteLength).toBe(3); // the loaded DOCX bytes, not empty
+    expect(arg.sourceDocumentId).toBe('spe-item-1'); // the stored document the bytes came from
+  });
+
+  it('names no stored document for a file mounted through Browse', async () => {
+    authenticatedFetchMock.mockRejectedValue(httpError(404));
+    renderWorkspace({ initialDocumentRef: undefined });
+
+    fireEvent.change(screen.getByTestId('compose-workspace-browse-file-input'), {
+      target: { files: [new File(['abc'], 'local.docx')] },
+    });
+
+    await waitFor(() => expect(registerActiveDocumentSpy).toHaveBeenCalledTimes(1));
+    expect(registerActiveDocumentSpy.mock.calls[0][0].fileName).toBe('local.docx');
+    expect(registerActiveDocumentSpy.mock.calls[0][0].sourceDocumentId).toBeUndefined();
   });
 
   it('registers the active document exactly once per stored document (idempotent on re-render)', async () => {
