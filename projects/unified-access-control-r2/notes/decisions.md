@@ -3889,3 +3889,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4914 (IP) landed 35b1c51131fc9c98f06a1731e7a309b04fe798f6, verified (exactly the agreed head).
 - 2026-12-29 PR 4908 (shared sign-in library) landed f636406ab5958b6b9bd8feee369a0032de3c93b5, verified (exactly the agreed head).
 - 2026-12-29 System alerts 023c (list of held e-mails): shape at 7e03e20ef7 agreed with conditions, given by message; code may start; one Opus pass, full SHA.
+- 2026-12-29 PR 4915 (consolidation-r1, #4862, one chat entry per stored document): AGREE d940946a9b380d501c1dfdcce18d87201c8c3055, by reading. The document id sent by the browser only chooses among the caller's own session entries; any wider use comes to uac-r2 first. Landed SHA to come.
