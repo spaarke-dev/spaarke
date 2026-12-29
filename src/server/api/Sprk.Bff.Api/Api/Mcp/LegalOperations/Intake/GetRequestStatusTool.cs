@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
@@ -45,7 +46,8 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 /// <see cref="IntakeRunStatusService.GetAsync"/> asked, with the caller's readable outputs. No caller is <c>UserContextRequired</c>;
 /// nothing falls back to app-only.</para>
 /// <para><b>One not-found.</b> No Read, an unknown number or id, a number on more than one row and a row that is not an intake request are
-/// the same <c>INTAKE_REQUEST_NOT_FOUND</c>. A read that could not answer is <c>INTAKE_STATUS_UNAVAILABLE</c>.</para>
+/// the same <c>INTAKE_REQUEST_NOT_FOUND</c>, and so is a caller check that could not be answered (it fails closed, as on the REST route). Any
+/// other read that could not answer is <c>INTAKE_STATUS_UNAVAILABLE</c>.</para>
 /// <para><b>Result (ADR-015).</b> Stage, the newest <see cref="MaxRuns"/> runs (status, current stage, times), links to the request and to
 /// the output documents the service returned (approved only, those the caller may open; at most <see cref="MaxOutputsPerRun"/> a run). No
 /// document name or text, AI output, hold or error code, admin-attention text or reject reason. Logs: ids, outcome and exception type.</para>
@@ -312,7 +314,7 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
 
         var text = new StringBuilder("Request ")
             .Append(requestNumber is null ? requestId : McpText.SingleLine(requestNumber))
-            .Append(": ").Append(StageWords(status.RequestStage)).Append('.');
+            .Append(": ").Append(StageWords(status.RequestStage, runs.Count > 0 ? runs[0].Outcome : null)).Append('.');
         foreach (var run in runs)
         {
             text.Append("\n- Run");
@@ -321,12 +323,12 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
                 text.Append(" of ").Append(Date(created));
             }
 
-            text.Append(": ").Append(RunWords(run.Status));
+            text.Append(": ").Append(RunWords(run.Status, run.Outcome));
             if (run.CompletedOn is { } completed)
             {
                 text.Append(" on ").Append(Date(completed));
             }
-            else if (run.CurrentStage is { Length: > 0 } stage)
+            else if (run is { Outcome: null, CurrentStage: { Length: > 0 } stage })
             {
                 text.Append(", at the ").Append(McpText.SingleLine(stage)).Append(" step");
             }
@@ -381,6 +383,7 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
         var notListed = run.OutputDocumentIds.Count - outputs.Count;
         return new RunBody(
             run.Status,
+            OutcomeOf(run),
             run.CurrentStage,
             run.Stages.Any(s => s.Status == IntakeStageStatuses.Held) ? true : null,
             run.CreatedOn,
@@ -392,8 +395,33 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
 
     private static string Date(DateTimeOffset value) => value.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static string StageWords(string stage) => stage switch
+    /// <summary>What a person needs to know beyond the run status, read from the run's stages (closed set, <see cref="RunOutcomes"/>); null
+    /// when the status says it all. A run that was passed to the team ends Completed, a rejected one ends Cancelled, and an approved one is
+    /// still In Progress until it is returned.</summary>
+    private static string? OutcomeOf(IntakeRunStatusDto run)
     {
+        string? Of(IntakeRunStage stage) => run.Stages.FirstOrDefault(s => s.Name == stage.ToString())?.Status;
+
+        return Of(IntakeRunStage.Approve) == IntakeStageStatuses.Rejected ? RunOutcomes.NotApproved
+            : Of(IntakeRunStage.Return) == IntakeStageStatuses.Skipped && run.Status == nameof(ProcessingJobStatus.Completed) ? RunOutcomes.PassedToTeam
+            : Of(IntakeRunStage.Return) == IntakeStageStatuses.Completed ? RunOutcomes.Returned
+            : Of(IntakeRunStage.Approve) == IntakeStageStatuses.Completed && run.Status == nameof(ProcessingJobStatus.InProgress) ? RunOutcomes.BeingReturned
+            : null;
+    }
+
+    /// <summary>The closed values of <see cref="RunBody.Outcome"/>.</summary>
+    private static class RunOutcomes
+    {
+        public const string NotApproved = "NotApproved";
+        public const string PassedToTeam = "PassedToTeam";
+        public const string Returned = "Returned";
+        public const string BeingReturned = "BeingReturned";
+    }
+
+    /// <param name="newestOutcome">The newest run's outcome: an approved request keeps the stage AwaitingApproval until its results are returned.</param>
+    private static string StageWords(string stage, string? newestOutcome) => stage switch
+    {
+        "AwaitingApproval" when newestOutcome == RunOutcomes.BeingReturned => "approved, the results are being returned",
         "Submitted" => "submitted",
         "InReview" => "in review",
         "NeedsTriage" => "waiting for the team to sort it",
@@ -403,8 +431,12 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
         _ => "stage not known",
     };
 
-    private static string RunWords(string status) => status switch
+    private static string RunWords(string status, string? outcome) => (outcome ?? status) switch
     {
+        RunOutcomes.NotApproved => "not approved",
+        RunOutcomes.PassedToTeam => "passed to the team, not reviewed automatically,",
+        RunOutcomes.Returned => "completed",
+        RunOutcomes.BeingReturned => "reviewed, the results are being returned",
         "Pending" => "not started yet",
         "InProgress" => "in progress",
         "Completed" => "completed",
@@ -419,7 +451,7 @@ internal sealed class GetRequestStatusTool : McpToolDefinition
 
     /// <summary>One run: names and times, and the links to its released outputs.</summary>
     internal sealed record RunBody(
-        string Status, string? CurrentStage, bool? Held, DateTimeOffset? CreatedOn, DateTimeOffset? CompletedOn,
+        string Status, string? Outcome, string? CurrentStage, bool? Held, DateTimeOffset? CreatedOn, DateTimeOffset? CompletedOn,
         IReadOnlyList<OutputBody> Outputs, int? OutputsNotListed, bool? OutputsMayBeIncomplete);
 
     /// <summary>One output document: its id and, when the environment URL is https, the link that opens it.</summary>

@@ -160,8 +160,9 @@ public sealed class GetRequestStatusToolContractTests
         var result = await host.CallAsync(new { request = Number });
 
         OnlyRun(BodyOf(result)).GetProperty("outputs").GetArrayLength().Should().Be(0);
-        result.GetRawText().Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString()).And.NotContain("Rejected").And.NotContain("rejected");
-        TextOf(result).Should().Contain("cancelled");
+        result.GetRawText().Should().NotContain(IntakeRunTestBed.OutputDocumentId.ToString());
+        OnlyRun(BodyOf(result)).GetProperty("outcome").GetString().Should().Be("NotApproved");
+        TextOf(result).Should().Contain(": not approved").And.NotContain("cancelled", "nobody withdrew it");
     }
 
     [Fact]
@@ -181,6 +182,73 @@ public sealed class GetRequestStatusToolContractTests
         OnlyRun(BodyOf(result)).GetProperty("held").GetBoolean().Should().BeTrue();
         TextOf(result).Should().Contain("It is being looked at by the team.");
         result.GetRawText().Should().NotContain("INTAKE_SECRET_HOLD_CODE").And.NotContain("INTAKE_ENGINE_TIMEOUT").And.NotContain("ADMIN-ATTENTION-TEXT");
+    }
+
+    /// <summary>The first two lines a person hears, for the states the real orchestrator brings a run to.</summary>
+    [Theory]
+    [InlineData("awaiting approval", "waiting for approval.", "in progress, at the Approve step.", null)]
+    [InlineData("approved, return not run yet", "approved, the results are being returned.", "reviewed, the results are being returned.", "BeingReturned")]
+    [InlineData("approved, held at return", "approved, the results are being returned.", "reviewed, the results are being returned. It is being looked at by the team.", "BeingReturned")]
+    [InlineData("returned", "returned.", "completed on 2026-11-27.", "Returned")]
+    [InlineData("passed to the team", "waiting for the team to sort it.", "passed to the team, not reviewed automatically, on 2026-11-27.", "PassedToTeam")]
+    [InlineData("passed to the team, sorted", "in review.", "passed to the team, not reviewed automatically, on 2026-11-27.", "PassedToTeam")]
+    public async Task TheText_SaysWhereTheRequestReallyIs(string state, string request, string run, string? outcome)
+    {
+        var bed = state.StartsWith("passed", StringComparison.Ordinal)
+            ? await new IntakeApprovalTestBed().NeedsTriageAsync()
+            : await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        if (state is not "awaiting approval" && !state.StartsWith("passed", StringComparison.Ordinal))
+        {
+            bed.Run.Approve(bed.RunId);
+        }
+
+        if (state is "approved, held at return")
+        {
+            bed.Run.Door.HoldWith = "intake.some_hold";
+        }
+
+        if (state is "approved, held at return" or "returned")
+        {
+            await bed.Run.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(bed.RunId), CancellationToken.None);
+        }
+
+        if (state is "passed to the team, sorted")
+        {
+            var row = bed.Run.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+            row[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.InReview);
+            bed.Run.Dataverse.Seed(row);
+        }
+
+        await using var host = await StartAsync(bed);
+        host.SeedOutputDocument();
+        host.RightsOnOutputs(AccessRights.Read);
+
+        var result = await host.CallAsync(new { request = Number });
+
+        var lines = TextOf(result).Split('\n');
+        lines[0].Should().Be("Request RQST-0031: " + request);
+        lines[1].Should().StartWith("- Run").And.EndWith(": " + run);
+        var body = OnlyRun(BodyOf(result));
+        (body.TryGetProperty("outcome", out var value) ? value.GetString() : null).Should().Be(outcome);
+        result.GetRawText().Should().NotContain("intake.some_hold");
+    }
+
+    [Theory]
+    [InlineData("Submitted", "Pending", "submitted.", "not started yet.")]
+    [InlineData("InReview", "InProgress", "in review.", "in progress, at the Analyse step.")]
+    [InlineData("NeedsTriage", "Failed", "waiting for the team to sort it.", "not completed.")]
+    [InlineData("Closed", "Cancelled", "closed.", "cancelled.")]
+    [InlineData("Unknown", "Unknown", "stage not known.", "status not known.")]
+    public void EveryOtherStageAndStatus_HasItsPlainWords(string stage, string status, string request, string run)
+    {
+        var dto = new IntakeRunStatusDto(Guid.NewGuid(), status, status == "InProgress" ? "Analyse" : null, [], null, null, []);
+
+        var result = GetRequestStatusTool.ResultOf(new IntakeRequestRunStatusDto(IntakeRunTestBed.RequestId, stage, [dto]), Number, null);
+        var none = GetRequestStatusTool.ResultOf(new IntakeRequestRunStatusDto(IntakeRunTestBed.RequestId, stage, []), Number, null);
+
+        var text = TextOf(JsonSerializer.SerializeToElement(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions));
+        text.Should().Be($"Request RQST-0031: {request}\n- Run: {run}");
+        TextOf(JsonSerializer.SerializeToElement(none, ModelContextProtocol.McpJsonUtilities.DefaultOptions)).Should().Be($"Request RQST-0031: {request}");
     }
 
     // ---- the result's bounds, on the tool's own builder -------------------------------------------------------------------
