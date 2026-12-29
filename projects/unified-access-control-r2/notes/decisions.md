@@ -3750,3 +3750,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4854 (conditions of the 511 persist step): noted commit is now 922851bc12f5e45588de878ec47c917009ae8ace; the persist step and the registration wait for 063c, 063d and intake's prerequisite, in that order.
 - 2026-12-28 OWNER in this session: "Yes replace and publish". DONE on dev: the description of `sprk_event.sprk_candidatepayload` equals the release file, sprk_event published; nothing else changed; -Verify exit 0.
 - 2026-12-28 IP, European filing date (contract 1.12.0): AGREE at 47165919c3aae7e578209f11c5d3eb1f949d3a0d, subject to a clean architecture run; docs commit c09589182ff1d7cb8435b38d39b837ff012177eb may land on top.
+- 2026-12-28 IP, European filing date: architecture run clean on 47165919c3 (reported by IP), AGREE final.
