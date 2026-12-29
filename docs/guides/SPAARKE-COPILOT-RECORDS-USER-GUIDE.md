@@ -46,6 +46,8 @@ Ask by number or by exact title. A card shows the number, title, description, ty
 4. Check every field. Details found in a file replace what you typed for the same field.
 5. Press **Finish**. Spaarke creates the record and saves the attached files with it.
 
+With large files (about 30 MB in all) this can take half a minute or more. Keep the window open until it says the record was created.
+
 The number is given by Spaarke. To set **Assigned To**, ask Copilot to update the record after you create it.
 
 To add or remove a file, tell Copilot. You cannot change the files inside the window.
@@ -93,6 +95,7 @@ Copilot keeps a prepared create or change for 4 hours. After that, ask again.
 | "Pick one match for each ticked lookup, or untick it." | Choose a match, or untick that change |
 | "Answer whether to save the file." | Choose yes or no; **Save** then works |
 | "Spaarke cannot tell whether your earlier Save went through. Open the record to check before you try again." | Open the record and check before you ask again |
+| "Spaarke did not confirm the create, so the matter may have been created." (or "project") | Press **Finish** again. It does not make a second record |
 | Copilot says it cannot find the record | Check the number or the exact title. You get the same answer when you do not have access |
 
 ## Related

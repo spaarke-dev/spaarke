@@ -169,6 +169,11 @@ Added by `spaarkeai-mcp-bff-api-r3`. All eight are in area `legal-operations`, b
 | `record.file_question_unanswered`, `record.lookup_pick_invalid` | The card's answer or pick is missing or not valid; nothing written |
 | `record.create_outcome_unknown`, `record.save_outcome_unknown` | The write may have happened; check the record |
 | `record.already_created`, `record.already_saved` | A cancel came after the save |
+| `record.commit_cancelled`, `record.save_cancelled` | The caller ended the call before the write started. Nothing was written; the draft is kept |
+| `record.file_not_saved` | A Save with only a file, and the file was not saved. The proposal is kept, so Save can be pressed again |
+| `record.proposal_too_large` | The proposed change is over the result limit. Stage it again with shorter values or fewer files |
+| `record.field_not_lookup` | A lookup search on a field that is not a lookup; no query was run |
+| `record.versioned_update_unsupported` | The change cannot be written with the row-version check, so nothing was written |
 
 **Fields.** `RecordFieldSets` is the closed list. Editable: Title, Description, Type, Practice Area, Assigned To. Shown only: Number. Refused by name: Assigned To External, Assigned Attorney 1 and 2, Assigned Paralegal 1 and 2, Assigned Law Firm 1 and 2.
 
@@ -190,6 +195,8 @@ Added by `spaarkeai-mcp-bff-api-r3`. All eight are in area `legal-operations`, b
 Files arrive as base64 in the `files` argument. Cowork passes the attached file's bytes; Copilot Chat has no documented way to pass a file to a tool, so Chat fills the form from text only.
 
 **Widgets.** `ui://spaarke/record-create.html` (`src/client/widgets/spaarke-record-create/`) hosts the shared Create Matter and Create Project wizards. `ui://spaarke/record-card.html` (`src/client/widgets/spaarke-record-card/`) shows the summary, or the old and new values of a proposed change. Both are embedded and served like the decisions widget, with an empty CSP, and reach the server only through the app-only tools.
+
+**Slow commits.** The create and the save run on their own 4-minute deadline (`CommitRecordCreateTool.CommitDeadline`, `SaveRecordChangesTool.SaveDeadline`), not the caller's, because Copilot stops waiting at about 30 s and a create with about 30 MB of files can take that long. The create runs once per draft: the form asks again and gets the same result, so there is one record.
 
 **Kill switch.** `Mcp:Enabled=false` turns off the route, so all eight tools and both widgets go with it.
 
