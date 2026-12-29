@@ -86,7 +86,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: a session that cuts the memory use of the architecture tests ("Start it"), and telling admin monitoring about its test alert #4046 ("Tell them"); both waiting there (recommend yes to both).
 The rest of task 511 waits for RQST-0031 too.
 
-24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: off the list. Answered 19:49Z with CLAUDE.md §6 (#4889, uac-r2 agreed). Same rule if it stops again.
+24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: #4889 MERGED (`2bb283572d`), for the build after 111: SystemAlerts settings stay unset, I run none of the commands; send it the build number and result.
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: NEW, small: hide the filters in Suggested Actions while it is switched off (recommend yes).
 26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: #4888 MERGED 18:16Z (`973580ff5c`). Every build after 111 carries it unless cut at `58bd8d462b`: conditions.md, last section.
 27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: #4890 merged. Answered 19:49Z with CLAUDE.md §6: #4901 and #4903 may merge without asking. #4884 waits for build 111.
