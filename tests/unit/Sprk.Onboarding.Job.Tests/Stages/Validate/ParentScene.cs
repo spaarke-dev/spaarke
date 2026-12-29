@@ -73,6 +73,9 @@ internal sealed class ParentScene
 
     public ValidationFindings Findings { get; private set; } = null!;
 
+    /// <summary>The answers about parents that the checks were given.</summary>
+    public ParentRecords Answers { get; private set; } = null!;
+
     /// <summary>Adds a table's rows; the tables load in the order they are added.</summary>
     public ParentScene With(string table, params Dictionary<string, object?>[] rows)
     {
@@ -110,7 +113,7 @@ internal sealed class ParentScene
             new ExtractSummary { RunId = MappedRowsFixture.ExtractRun, MappingVersion = 3, Sets = [] }, new JsonObject());
         var reader = new MappedRowReader(Staging);
         var indexes = HashOf is null ? new KeyIndexes(reader) : new KeyIndexes(reader) { HashOf = HashOf };
-        var records = new ParentRecords(
+        var records = Answers = new ParentRecords(
             new ReadOnlyDataverse { Reads = Records.Answer }, Microsoft.Extensions.Options.Options.Create(Options), _logs.For<ParentRecords>());
         await using var csv = new RowsCsv(Staging, MappedRowsFixture.Batch);
         Findings = new ValidationFindings(csv, context.Tables, AllOrNothing);

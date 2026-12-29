@@ -250,7 +250,7 @@ public sealed class MappingVersionStoreTests : IDisposable
     [InlineData("kind: departed, sourceKey: [ep, P-200]", "kind: departed", "users.map.BGONE")]
     [InlineData("patents: OPENED_BY", "patents: CREATED_BY", "users.creators.patents")]
     [InlineData("allOrNothing: true", "allOrNothing: false", "qualityRules.patents.allOrNothing")]
-    [InlineData("args: [sprk_mattername]", "args: [sprk_matternumber]", "qualityRules.patents.rules.name_required")]
+    [InlineData("args: [sprk_mattername]", "args: [sprk_openeddate]", "qualityRules.patents.rules.name_required")]
     [InlineData("againstDataverse: skip", "againstDataverse: update", "qualityRules.patents.dedupe.by_name")]
     public async Task SaveAsync_OneSettingChanged_IsOneChangeAtItsPath(string text, string replacement, string path)
     {

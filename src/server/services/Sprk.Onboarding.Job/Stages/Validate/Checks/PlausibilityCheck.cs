@@ -37,7 +37,8 @@ internal sealed class PlausibilityCheck(MappedRowReader rows, QualityRuleRegistr
         foreach (var table in context.Tables)
         {
             var hasRules = context.Definition.Entities.Any(entity => entity.Table == table && byEntity.GetValueOrDefault(entity.Name) is { Count: > 0 });
-            var waiting = LaterPassRows.Of(table, context.Definition);
+            var mapped = context.Mapping.Tables!.Single(summary => summary.Table == table);
+            var waiting = LaterPassRows.Of(table, context.Definition, mapped.Entities);
             if (hasRules || waiting is { CanTell: true })
             {
                 var counts = await JudgeAsync(context, table, byEntity, waiting, report, ct).ConfigureAwait(false);

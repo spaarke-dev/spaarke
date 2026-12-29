@@ -170,6 +170,13 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, severity: warn, args: [sprk_openeddate, 1]", "severity", "This member is not known here.")]
     [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: oneOf, args: [sprk_mattername]", "oneOf", "The quality rule 'oneOf': it takes a column and at least one value.")]
     [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: dateOrder, args: [sprk_openeddate, sprk_closed]", "sprk_closed", "The quality rule 'dateOrder': the table has no column 'sprk_closed'.")]
+    // A rule names only a column that its entity fills: a mapped row has no other.
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: sample_required, args: [sprk_closeddate]", "sprk_closeddate", "The quality rule 'sample_required': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: required, args: [sprk_mattername, sprk_closeddate]", "sprk_closeddate", "The quality rule 'required': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_closeddate, 2026-01-01]", "sprk_closeddate", "The quality rule 'range': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: oneOf, args: [sprk_matternumber, A]", "sprk_matternumber", "The quality rule 'oneOf': the entity 'patents' fills no column 'sprk_matternumber'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: dateOrder, args: [sprk_openeddate, sprk_closeddate]", "sprk_closeddate", "The quality rule 'dateOrder': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: required, args: [sprk_assignedlawfirm2]", "sprk_assignedlawfirm2", "The quality rule 'required': the entity 'patents' fills no column 'sprk_assignedlawfirm2'.")]
     [InlineData("key: [sprk_mattername,", "key: [sprk_nosuchcolumn,", "sprk_nosuchcolumn", "The table 'sprk_matter' has no column 'sprk_nosuchcolumn'")]
     [InlineData("  qualityRules:\n    patents:", "  qualityRules:\n    designs:", "    designs:", "The definition has no entity 'designs'.")]
     // Values a row's value is compared with, after trimming.
@@ -205,9 +212,15 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     [InlineData("rule: range, args: [sprk_openeddate, \"\", 1.50]", "sprk_openeddate||1.50")]
     [InlineData("rule: oneOf, args: [sprk_mattername, 007, no, true]", "sprk_mattername|007|no|true")]
     [InlineData("rule: dateOrder, args: [sprk_openeddate, sprk_closeddate]", "sprk_openeddate|sprk_closeddate")]
+    // Filled by a field and by a relationship; a listed value is no column, also when a column has its name.
+    [InlineData("rule: required, args: [sprk_mattername, sprk_assignedlawfirm1, sprk_billingfirm]", "sprk_mattername|sprk_assignedlawfirm1|sprk_billingfirm")]
+    [InlineData("rule: oneOf, args: [sprk_mattername, sprk_matternumber]", "sprk_mattername|sprk_matternumber")]
     public void Load_AQualityRule_TakesItsArgumentsAsTheFileWritesThem(string rule, string arguments)
     {
-        var result = _fixture.Loader.Load(MappingFixture.With("rule: sample_required, args: [sprk_mattername]", rule));
+        var yaml = MappingFixture.With("rule: sample_required, args: [sprk_mattername]", rule)
+            .Replace("sprk_highpriority: {", "sprk_closeddate: { fn: copy, args: [CLOSED] }\n        sprk_highpriority: {", StringComparison.Ordinal);
+
+        var result = _fixture.Loader.Load(yaml);
 
         result.Errors.Should().BeEmpty();
         result.Definition!.QualityRules["patents"].Checks.Should().ContainSingle().Which.Arguments.Should().Equal(arguments.Split('|'));

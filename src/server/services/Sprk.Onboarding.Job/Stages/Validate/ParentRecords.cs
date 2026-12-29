@@ -9,15 +9,16 @@ using Sprk.Onboarding.Job.Registry;
 
 namespace Sprk.Onboarding.Job.Stages.Validate;
 
-/// <summary>What a key names: how many parents, and the row of the batch when it is one that the batch holds, or -1.</summary>
-internal readonly record struct FoundParents(int Count, int Row);
+/// <summary>What a key names: how many parents, and the row of the batch when it is one that the batch holds, or -1. With one parent,
+/// <paramref name="Deciding"/> holds the rows that take this value away from a record: a child stands only while they are loaded.</summary>
+internal readonly record struct FoundParents(int Count, int Row, int[]? Deciding = null);
 
 /// <summary>
 /// The parents that Dataverse has. A source id is looked for as <see cref="BulkRecordWriter"/> looks for a row's record: by source system and
 /// source id, in any state, and two records with one key are no answer. A column that a relationship matches on is looked for in Dataverse
 /// also when the batch has the value, because a second record would make the parent ambiguous. A record that the batch has a row for keeps
 /// its value only when that row states none there, as a write leaves a column whose value is blank; it then counts as that row. A row that
-/// states a value is counted by that value alone.
+/// states a value is counted by that value alone, and when the value is another one, its number is kept with the answer.
 /// </summary>
 /// <remarks>
 /// <para>Each key is asked once in a run, in chunks per table and column. The keys asked are held; those of parents in the batch are not
@@ -103,6 +104,7 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
         try
         {
             var parents = keys.ToDictionary(key => key, _ => new HashSet<(int Row, Guid Record)>(), column.Comparer);
+            var stating = new Dictionary<string, HashSet<int>>(column.Comparer);
             foreach (var record in await ReadAsync(column, system, keys, ct).ConfigureAwait(false))
             {
                 var key = TransformValues.Trimmed(record.GetAttributeValue<object>(column.Column)) ?? throw new InvalidDataException("A record came without its key.");
@@ -120,9 +122,18 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
                 {
                     found.Add((row, Guid.Empty));
                 }
+                else
+                {
+                    if (!stating.TryGetValue(key, out var rows))
+                    {
+                        stating[key] = rows = [];
+                    }
+
+                    rows.Add(row);
+                }
             }
 
-            return [.. parents.Select(parent => (parent.Key, Together(index.Find(column, parent.Key), parent.Value)))];
+            return [.. parents.Select(parent => (parent.Key, Together(index.Find(column, parent.Key), parent.Value, stating.GetValueOrDefault(parent.Key))))];
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
@@ -140,7 +151,7 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
     }
 
     /// <summary>The parents of the batch and those of Dataverse, each once.</summary>
-    private static FoundParents Together((int Row, int Count) batch, HashSet<(int Row, Guid Record)> records)
+    private static FoundParents Together((int Row, int Count) batch, HashSet<(int Row, Guid Record)> records, HashSet<int>? stating)
     {
         if (batch.Count > 0)
         {
@@ -148,7 +159,15 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
         }
 
         var count = records.Count + Math.Max(0, batch.Count - 1);
-        return new FoundParents(count, count == 1 ? records.Single().Row : -1);
+        if (count != 1)
+        {
+            return new FoundParents(count, -1); // its children are rejected as they are
+        }
+
+        // The row of the batch that has this key is the parent itself; every other row that stated a value takes this one away.
+        var parent = records.Single().Row;
+        stating?.Remove(parent);
+        return new FoundParents(count, parent, stating is { Count: > 0 } ? [.. stating.Order()] : null);
     }
 
     private async Task<List<Entity>> ReadAsync(KeyColumn column, string system, string[] keys, CancellationToken ct)

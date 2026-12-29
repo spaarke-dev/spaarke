@@ -16,6 +16,8 @@ internal sealed class RequiredRule : IQualityRule
         arguments.Count == 0 ? ["it takes at least one column of the table"]
         : [.. RuleValues.Missing(table, arguments)];
 
+    public IReadOnlyList<string> ColumnsOf(IReadOnlyList<string> arguments) => arguments;
+
     public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments) =>
         arguments.Where(column => TransformValues.Trimmed(row.GetValueOrDefault(column)) is null).ToList() is { Count: > 0 } missing
             ? $"There is no value for {string.Join(", ", missing)}."

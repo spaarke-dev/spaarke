@@ -126,6 +126,31 @@ public class ValidateStageTests
         second.Json["tables"]![Matters]!["live"]!.GetValue<int>().Should().Be(2);
     }
 
+    /// <summary>The rule comes from the job's own registration: nothing here adds it.</summary>
+    [Fact]
+    public async Task Validate_ADateOrderThatIsBroken_IsWarnedOf()
+    {
+        var definition = Definition
+            .Replace("statuscode: { fn: code_list,", "sprk_closeddate: { fn: parse_date, args: [CLOSED, { const: yyyy-MM-dd }, { const: UTC }] }\n        statuscode: { fn: code_list,", StringComparison.Ordinal)
+            .Replace(
+                "name_required: { rule: required, args: [sprk_mattername] }",
+                "name_required: { rule: required, args: [sprk_mattername] }\n        closed_after_opened: { rule: dateOrder, args: [sprk_openeddate, sprk_closeddate] }",
+                StringComparison.Ordinal);
+        const string cases = """
+            CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,CLOSED
+            1,PAT,Zebra-Title,2026-02-01,10,OPEN,2026-01-31
+            2,PAT,Walrus-Title,2026-02-01,10,OPEN,2026-02-01
+            """;
+        using var sample = await MappedAsync(cases, definition: definition);
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_closeddate", "DateTime", true, false, null, IsValidForCreate: true));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        sample.Report()!.Value.Json["sections"]!["plausibility"]!["tables"]![Matters]!["findings"]!.ToJsonString().Should()
+            .Be("""{"entries":[{"code":"dateOrder","count":1,"field":"closed_after_opened"}],"total":1}""");
+        sample.Rows().Should().ContainSingle().Which.Should().Contain("Rule closed_after_opened: sprk_openeddate is after sprk_closeddate.");
+    }
+
     // ---- refusals before the report ----
 
     /// <summary>Everything that refuses is broken at once and repaired from the first step on: each step refuses before the next is asked.</summary>

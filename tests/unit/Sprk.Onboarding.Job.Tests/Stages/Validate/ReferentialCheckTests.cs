@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
 using Xunit;
@@ -256,20 +257,92 @@ public class ReferentialCheckTests
         scene.Lines.Should().Equal(Missing(Events, 1, "h1", "sprk_regardingmatter", Matters));
     }
 
+    private static void Reject(ParentScene scene, string table, int row) =>
+        scene.Later.Add(new RowFinding(table, new StagedRowPosition(0, row), "x", RowFindingSeverity.Rejected, "sample-code", "Sample reason."));
+
+    private static string Decided(string id) =>
+        $"{id} referential rejected ONBOARDING_PARENT_REJECTED sprk_regardingmatter: a row that decides the parent is rejected.";
+
+    /// <summary>The findings of the hearings: source id, check, severity, code and reason.</summary>
+    private static IEnumerable<string> HearingLines(ParentScene scene) =>
+        scene.Lines.Where(line => line.StartsWith(Events, StringComparison.Ordinal)).Select(line => string.Join(' ', line.Split(' ').Skip(3)));
+
     [Theory]
-    [InlineData(1, false)]
+    [InlineData(1, "a row that decides the parent is rejected.")]
+    [InlineData(2, "the parent is rejected.")]
+    [InlineData(3, null)]
+    public async Task AValueThatOneRecordLosesAndAnotherRowTakes_NeedsBothRows(int rejected, string? reason)
+    {
+        var scene = new ParentScene { RowsPerPart = 9 };
+        scene.Records.Add(Matters, "m1", columns: ("sprk_mattername", "Lynx"));
+        scene.With(Matters,
+                Row("matters", "m1", ("sprk_mattername", "Vole")), Row("matters", "m2", ("sprk_mattername", "Lynx")), Row("matters", "m3", ("sprk_mattername", "Newt")))
+            .With(Events, Hearing("h1", "Lynx"));
+        Reject(scene, Matters, rejected);
+        await scene.CheckAsync();
+
+        scene.Rejected.Should().Equal(reason is null ? [$"{Matters}:{rejected}"] : [$"{Matters}:{rejected}", $"{Events}:1"]);
+        HearingLines(scene).Should().Equal(reason is null ? [] : [$"h1 referential rejected ONBOARDING_PARENT_REJECTED sprk_regardingmatter: {reason}"]);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
     [InlineData(2, true)]
-    public async Task AValueThatOneRecordLosesAndAnotherRowTakes_NamesThatRow(int rejected, bool childGoes)
+    [InlineData(3, false)]
+    public async Task AKeyThatARecordKeepsBecauseRowsRenameTheOthers_NeedsEachOfThoseRows(int rejected, bool childGoes)
+    {
+        // Three records are "Lynx"; two have a row that renames them, so the third is the one parent.
+        var scene = new ParentScene { RowsPerPart = 9 };
+        foreach (var id in new[] { "m1", "m2", "kept" })
+        {
+            scene.Records.Add(Matters, id, columns: ("sprk_mattername", "Lynx"));
+        }
+
+        scene.With(Matters,
+                Row("matters", "m1", ("sprk_mattername", "Vole")), Row("matters", "m2", ("sprk_mattername", "Newt")), Row("matters", "m3", ("sprk_mattername", "Ibis")))
+            .With(Events, Hearing("h1", "Lynx"), Hearing("h2", "Ibis"));
+        Reject(scene, Matters, rejected);
+        await scene.CheckAsync();
+
+        HearingLines(scene).Should().Equal(
+            childGoes ? [Decided("h1")]
+            : ["h2 referential rejected ONBOARDING_PARENT_REJECTED sprk_regardingmatter: the parent is rejected."]);
+    }
+
+    [Fact]
+    public async Task AnAnswerHoldsRows_OnlyWhenARecordLosesTheKey()
     {
         var scene = new ParentScene();
         scene.Records.Add(Matters, "m1", columns: ("sprk_mattername", "Lynx"));
-        scene.With(Matters, Row("matters", "m1", ("sprk_mattername", "Vole")), Row("matters", "m2", ("sprk_mattername", "Lynx")))
+        scene.Records.Add(Matters, "m2", columns: ("sprk_mattername", "Ibis"));
+        scene.Records.Add(Matters, null, columns: ("sprk_mattername", "Newt"));
+        await scene
+            .With(Matters,
+                Row("matters", "m1", ("sprk_mattername", "Vole")), Row("matters", "m2", ("sprk_mattername", "ibis ")), Row("matters", "m3", ("sprk_mattername", "Lynx")))
+            .With(Events, Hearing("h1", "Lynx"), Hearing("h2", "Ibis"), Hearing("h3", "Newt"))
+            .CheckAsync();
+
+        int[]? Deciding(string name) => scene.Answers.Find(new KeyColumn(Matters, "sprk_mattername"), name)!.Value.Deciding;
+
+        scene.Lines.Should().BeEmpty();
+        Deciding("Lynx").Should().Equal(0); // the first row of the batch, not the third, which has the key
+        Deciding("Ibis").Should().BeNull("its record's row states the same name");
+        Deciding("Newt").Should().BeNull("no row loads its record");
+    }
+
+    [Fact]
+    public async Task ARowThatDecidesAParent_AndFallsWithItsOwnParent_TakesTheChildAlong()
+    {
+        var scene = new ParentScene { RowsPerPart = 9 };
+        scene.Records.Add(Matters, "m1", columns: ("sprk_mattername", "Lynx"));
+        scene.With(Clients, Row("clients", "c1"))
+            .With(Matters, Row("matters", "m1", ("sprk_mattername", "Vole"), ("sprk_assignedlawfirm1", "c1")), Row("matters", "m2", ("sprk_mattername", "Lynx")))
             .With(Events, Hearing("h1", "Lynx"));
-        scene.Later.Add(new RowFinding(Matters, new StagedRowPosition(0, rejected), "x", RowFindingSeverity.Rejected, "sample-code", "Sample reason."));
+        Reject(scene, Clients, 1);
         await scene.CheckAsync();
 
-        scene.Rejected.Should().Equal(childGoes ? [$"{Matters}:{rejected}", $"{Events}:1"] : [$"{Matters}:{rejected}"]);
-        scene.Lines.Should().NotContain(line => line.Contains("ONBOARDING_PARENT_NOT_UNIQUE"));
+        scene.Rejected.Should().Equal($"{Clients}:1", $"{Matters}:1", $"{Events}:1");
+        HearingLines(scene).Should().Equal(Decided("h1"));
     }
 
     [Fact]

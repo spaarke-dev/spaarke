@@ -28,6 +28,9 @@ public class PlausibilityCheckTests
     private readonly List<string> _documentColumns = [];
     private readonly List<string> _documentLookups = [];
 
+    /// <summary>The columns of a second entity of the documents, which has no lookup.</summary>
+    private readonly List<string> _plainColumns = [];
+
     [Fact]
     public async Task ARowThatBreaksRules_IsWarnedOfByEach_AndNotRejected()
     {
@@ -119,8 +122,8 @@ public class PlausibilityCheckTests
         _findings.Should().BeEmpty();
         result.Content.ToJsonString().Should().Be(
             """{"tables":{},"laterPasses":["""
-            + """{"table":"sprk_document","code":"invariant.email_document.no_communication","columns":["sprk_documenttype","sprk_emailsubject"],"rows":3},"""
-            + """{"table":"sprk_document","code":"invariant.email_document.parent_document","columns":["sprk_parentdocument"],"rows":1}]}""");
+            + """{"table":"sprk_document","code":"invariant.email_document.no_communication","columns":["sprk_documenttype","sprk_emailsubject"],"rows":3,"untold":0},"""
+            + """{"table":"sprk_document","code":"invariant.email_document.parent_document","columns":["sprk_parentdocument"],"rows":1,"untold":0}]}""");
         Passes(Documents).Should().Be(1);
     }
 
@@ -132,7 +135,27 @@ public class PlausibilityCheckTests
         var result = await CheckAsync((Documents, [Document("1", ("sprk_documentname", "Zebra"))]));
 
         result.Content["laterPasses"]!.AsArray().Select(count => count!["rows"]).Should().HaveCount(2).And.OnlyContain(rows => rows == null);
+        result.Content["laterPasses"]!.AsArray().Select(count => (long)count!["untold"]!).Should().Equal(1L, 1L);
         Passes(Documents).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Documents_OfAnEntityThatFillsNoColumnThatTells_AreCountedAsUntold()
+    {
+        _documentColumns.Add("sprk_emailsubject");
+        _plainColumns.Add("sprk_documentname");
+        var scans = Row("3", ("sprk_documentname", "Zebra"));
+        scans["$entity"] = "scans";
+        var more = Row("4");
+        more["$entity"] = "scans";
+
+        var result = await CheckAsync((Documents, [Document("1", ("sprk_emailsubject", "Zebra")), Document("2"), scans, more]));
+
+        // The first entity tells an email and no parent document; the second tells neither.
+        result.Content["laterPasses"]!.ToJsonString().Should().Be(
+            """[{"table":"sprk_document","code":"invariant.email_document.no_communication","columns":["sprk_emailsubject"],"rows":1,"untold":2},"""
+            + """{"table":"sprk_document","code":"invariant.email_document.parent_document","columns":[],"rows":null,"untold":4}]""");
+        Passes(Documents).Should().Be(1);
     }
 
     private static Dictionary<string, object?> Document(string id, params (string Name, object? Value)[] values)
@@ -152,13 +175,16 @@ public class PlausibilityCheckTests
         foreach (var (table, rows) in tables)
         {
             var (parts, count) = await new MappedRowWriter(_staging, Batch, MapRun, 3).WriteAsync(table, rows.ToAsyncEnumerable(), CancellationToken.None);
-            counts.Add(new MappedTableCounts(table, parts, count, []));
+            var entities = rows.GroupBy(row => (string)row["$entity"]!)
+                .Select(entity => new MappedEntityCounts(entity.Key, "set_001", entity.Count(), 0, entity.Count(), 0, [])).ToList();
+            counts.Add(new MappedTableCounts(table, parts, count, entities));
         }
 
         var rule = new TransformRule("copy", []);
         var definition = ValidationContexts.Definition(
             ValidationContexts.Entity("matters", Table), ValidationContexts.Entity("patents", Table),
-            ValidationContexts.Entity("papers", Documents) with { Fields = [.. _documentColumns.Select(column => new FieldRule(column, rule))] }) with
+            ValidationContexts.Entity("papers", Documents) with { Fields = [.. _documentColumns.Select(column => new FieldRule(column, rule))] },
+            ValidationContexts.Entity("scans", Documents) with { Fields = [.. _plainColumns.Select(column => new FieldRule(column, rule))] }) with
         {
             QualityRules = new Dictionary<string, EntityQuality> { ["matters"] = new(false, _rules, []) },
             Relationships = [.. _documentLookups.Select(lookup => new MappingRelationship("papers", lookup, "papers", null, rule))],

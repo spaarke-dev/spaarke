@@ -20,6 +20,8 @@ internal sealed class OneOfRule : IQualityRule
             .Select(index => $"argument {index + 1} is blank or has white space around it, so it would never match"),
     ];
 
+    public IReadOnlyList<string> ColumnsOf(IReadOnlyList<string> arguments) => [.. arguments.Take(1)];
+
     public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments)
     {
         var value = row.GetValueOrDefault(arguments[0]);

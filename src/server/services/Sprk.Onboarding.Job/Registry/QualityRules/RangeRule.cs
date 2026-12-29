@@ -47,6 +47,8 @@ internal sealed class RangeRule : IQualityRule
         return reasons;
     }
 
+    public IReadOnlyList<string> ColumnsOf(IReadOnlyList<string> arguments) => [.. arguments.Take(1)];
+
     public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments)
     {
         var value = row.GetValueOrDefault(arguments[0]);

@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Registry.QualityRules;
 using Xunit;
@@ -148,12 +149,32 @@ public class QualityRulesTests
     [InlineData("2026-03-10T09:30:00+01:00", "2026-03-10T08:30:00+00:00", true)]
     [InlineData("2026-03-11T01:00:00+14:00", "2026-03-10T12:00:00+00:00", true)]
     [InlineData("2026-03-10T23:00:00-05:00", "2026-03-11T01:00:00+00:00", false)]
+    // One day, one of the two at exactly one o'clock: that is the first moment of a day whose midnight the clock skips.
+    [InlineData("2026-03-10T09:30:00+00:00", "2026-03-10T01:00:00+00:00", true)]
+    [InlineData("2026-03-10T01:00:00+00:00", "2026-03-10T00:30:00+00:00", true)]
+    [InlineData("2026-03-10T09:30:00+00:00", "2026-03-10T01:00:01+00:00", false)]
+    [InlineData("2026-03-10T09:30:00+00:00", "2026-03-10T08:00:00+00:00", false)]
+    [InlineData("2026-03-11T00:30:00+00:00", "2026-03-10T01:00:00+00:00", false)] // another day
     public void DateOrder_TheFirst_IsNotAfterTheSecond(string first, string second, bool passes)
     {
         var row = Row(("a", first), ("b", second));
 
         DateOrder.Judge(row, ["a", "b"]).Should().Be(passes ? null : "a is after b.");
         DateOrder.Compares(row, ["a", "b"]).Should().BeTrue();
+    }
+
+    /// <summary>Sao Paulo began 4 November 2018 at one o'clock, so the date alone is staged at that time.</summary>
+    [Theory]
+    [InlineData("2018-11-04 09:30", "yyyy-MM-dd HH:mm", "2018-11-04", "yyyy-MM-dd", true)]
+    [InlineData("2018-11-05 09:30", "yyyy-MM-dd HH:mm", "2018-11-04", "yyyy-MM-dd", false)]
+    [InlineData("2018-11-04 09:30", "yyyy-MM-dd HH:mm", "2018-11-04 08:00", "yyyy-MM-dd HH:mm", false)]
+    public void DateOrder_ADateWithoutATime_OnADayWhoseMidnightIsSkipped_StandsForTheDay(
+        string first, string firstFormat, string second, string secondFormat, bool passes)
+    {
+        object? Staged(string value, string format) => new ParseDateFunction().Apply([value, format, "America/Sao_Paulo"]).Value;
+
+        DateOrder.Judge(Row(("a", Staged(first, firstFormat)), ("b", Staged(second, secondFormat))), ["a", "b"])
+            .Should().Be(passes ? null : "a is after b.");
     }
 
     [Theory]

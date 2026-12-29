@@ -9,14 +9,15 @@ using Sprk.Onboarding.Job.Stages.Validate.Checks;
 namespace Sprk.Onboarding.Job.Stages.Validate;
 
 /// <summary>
-/// Rejects every row that names a rejected row of the batch as its parent, and its children in turn, until nothing changes. The stage calls
+/// Rejects every row that names a rejected row of the batch as its parent, and every row whose parent is one only while a rejected row is
+/// loaded (<see cref="FoundParents.Deciding"/>), and their children in turn, until nothing changes. The stage calls
 /// it after its last check, so it does not matter which check rejected the parent: a check that rejects rows needs nothing else.
 /// </summary>
 /// <remarks>
 /// <para>A parent the batch rejects is not taken from Dataverse instead, also when a record with its key is there.</para>
 /// <para><b>Passes and memory.</b> Nothing when no row is rejected. Otherwise one pass over the tables that name parents, for eight bytes per
-/// child and parent, and one over the tables with a child to reject. The rows in between are walked in memory, each once, so neither the
-/// depth of a chain nor a cycle matters.</para>
+/// child and parent or deciding row, and one over the tables with a child to reject. The rows in between are walked in memory, each once, so
+/// neither the depth of a chain nor a cycle matters.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="ReferentialCheck"/>. Extension: a check cannot see what the
 /// checks after it reject. Cost of doing nothing: the load creates rows whose parent it left out.</para>
 /// </remarks>
@@ -55,7 +56,7 @@ public sealed class ParentCascade(
             context.BatchId, runId, tables.Count, findings.Blocking.Contains(RequiredChecks.Referential));
     }
 
-    /// <summary>Every row that names a parent in the batch, sorted by that parent.</summary>
+    /// <summary>Every row that depends on a row of the batch for a parent, sorted by the row depended on.</summary>
     private async Task<List<(int Parent, int Row)>> ChildrenAsync(ValidationContext context, KeyIndex index, ParentKeys keys, CancellationToken ct)
     {
         var children = new List<(int Parent, int Row)>();
@@ -70,6 +71,11 @@ public sealed class ParentCascade(
                     {
                         children.Add((named, row));
                     }
+
+                    foreach (var deciding in Deciding(parent))
+                    {
+                        children.Add((deciding, row));
+                    }
                 }
 
                 row++;
@@ -83,6 +89,10 @@ public sealed class ParentCascade(
     /// <summary>The row of the batch that is the parent, or -1.</summary>
     private int RowOf(KeyIndex index, NamedParent parent) =>
         parent.Column.IsSourceId ? index.Find(parent.Column, parent.Key).Row : records.Find(parent.Column, parent.Key)?.Row ?? -1;
+
+    /// <summary>The rows of the batch that take the parent's key away from another record.</summary>
+    private int[] Deciding(NamedParent parent) =>
+        parent.Column.IsSourceId ? [] : records.Find(parent.Column, parent.Key)?.Deciding ?? [];
 
     private static BitArray Rejected(ValidationContext context, KeyIndex index, ValidationFindings findings)
     {
@@ -112,8 +122,8 @@ public sealed class ParentCascade(
         }
     }
 
-    /// <summary>Hands over each lookup of the table that names a rejected row. The reason holds the parent's source id, and of a parent that is
-    /// matched on another column no value.</summary>
+    /// <summary>Hands over each lookup of the table that names a rejected row, or whose parent a rejected row decides. The reason holds the
+    /// parent's source id, and of a parent that is matched on another column no value.</summary>
     private async Task<JsonObject> ReportAsync(
         ValidationContext context, KeyIndex index, ParentKeys keys, string table, BitArray rejected, ValidationFindings findings, CancellationToken ct)
     {
@@ -121,8 +131,14 @@ public sealed class ParentCascade(
         await foreach (var row in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
         {
             counts.NextRow();
-            foreach (var parent in keys.Of(table, row.Values).Where(parent => RowOf(index, parent) is >= 0 and var named && rejected[named]))
+            foreach (var parent in keys.Of(table, row.Values))
             {
+                var isNamed = RowOf(index, parent) is >= 0 and var named && rejected[named];
+                if (!isNamed && !Deciding(parent).Any(deciding => rejected[deciding]))
+                {
+                    continue;
+                }
+
                 var column = parent.Lookup.Column;
                 counts.Reject(column, StageCodes.ParentRejected);
                 await findings.AddAsync(
@@ -130,7 +146,9 @@ public sealed class ParentCascade(
                     new RowFinding(
                         table, row.Position, TransformValues.Text(row.Values.GetValueOrDefault(LandingColumns.SourceId)), RowFindingSeverity.Rejected,
                         StageCodes.ParentRejected,
-                        parent.Column.IsSourceId ? $"{column}: the parent {parent.Key} is rejected." : $"{column}: the parent is rejected."),
+                        !isNamed ? $"{column}: a row that decides the parent is rejected."
+                        : parent.Column.IsSourceId ? $"{column}: the parent {parent.Key} is rejected."
+                        : $"{column}: the parent is rejected."),
                     ct).ConfigureAwait(false);
             }
         }
