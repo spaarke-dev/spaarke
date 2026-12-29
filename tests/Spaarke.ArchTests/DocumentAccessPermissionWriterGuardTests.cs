@@ -76,12 +76,14 @@ public class DocumentAccessPermissionWriterGuardTests
             "AccessInheritanceUntilReturnMarkerGuardTests) on each NDA intake output, so the requester's external listing hides it " +
             "until the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists the record setters). " +
             "spaarke-intake-pipeline-r1 task 041: IntakeRequestSubmitService.TakeOverSourceLevel sets Limited with the NON-provisional " +
-            "AccessInheritance.OwnNarrowing(Limited) on a copy of an email's attachment document, when that document or its email is Limited."),
+            "AccessInheritance.OwnNarrowing(Limited) on a request's copy of an email's file, when the email, or the attachment document the " +
+            "file is copied from, is Limited."),
         new Writer(Resolver, "BuildReturnReleaseUpdate",
             "spaarke-intake-pipeline-r1 task 021b (uac-r2 release shape; owner 2026-12-02: we build, uac-r2 reviews): the Front " +
             "Door Return release. It lowers only a document whose record carries the until-return marker and whose stored value " +
             "is still the untouched hold (PlanReturnReleaseAsync; anything else is KeptByHand or held), to the value " +
-            "InheritedAccessPermission.DecideDocument gives once the own narrowing is removed, with that decision's record in the " +
+            "InheritedAccessPermission.DecideDocument gives once the hold is replaced by the strictest own level of the run's subject " +
+            "documents (Standard: none; Restricted: the hold is not lifted; not known: nothing is released), with that decision's record in the " +
             "same update, If-Match on each row's version, every row in one ExecuteTransaction (ExecuteReturnReleaseAsync)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs", "BindInCreateAccessPermission",
             "field-mapping-server-write-path-r1 task 022b: step 10 of the unified create. A document's value comes only from " +
@@ -108,7 +110,8 @@ public class DocumentAccessPermissionWriterGuardTests
             "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
             "(the same value + NON-provisional record pair, in the copy's one create). #3880: a group Message's attachment is then " +
             "created through EmailDocumentFilingMirror.CreateFiling, whose decision keeps max(that own value, inherited). " +
-            "spaarkeai-word-add-in-r1 task 172: also the separate copy of each sent attachment, with its OWN source's level."),
+            "spaarkeai-word-add-in-r1 task 172: also the separate copy of each sent attachment, with its OWN source's level. " +
+            "ComposeCreateOnSavePromoter: a new Compose document made from a named source document, with that source's level."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs", "StageReplySourceNarrowingAsync",
             "#4311 F2-2 (owner ruling): a NEW reply/forward carries its source's narrowing (Limited or Restricted; unreadable = " +
             "Restricted) as its OWN value, staged before ApplyNewCommunicationAccessPermissionAsync decides it (max(own, " +

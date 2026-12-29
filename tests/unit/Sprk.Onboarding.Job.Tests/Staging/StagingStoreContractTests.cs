@@ -241,7 +241,8 @@ public abstract class StagingStoreContractTests
     [SkippableTheory]
     [InlineData(StagingReportName.ExtractSummary)]
     [InlineData(StagingReportName.Profile)]
-    public async Task Report_OfTheRawRows_IsReplaced_WithOverwriteOnly(StagingReportName name)
+    [InlineData(StagingReportName.MappingSummary)]
+    public async Task Report_OfTheLastRunsRows_IsReplaced_WithOverwriteOnly(StagingReportName name)
     {
         await Store.PutReportAsync(BatchA, name, Json("{\"v\":1}"), overwrite: true);
         await Store.PutReportAsync(BatchA, name, Json("{\"v\":2}"), overwrite: true);
@@ -254,7 +255,9 @@ public abstract class StagingStoreContractTests
     }
 
     public static IEnumerable<object[]> LastingReports() =>
-        Enum.GetValues<StagingReportName>().Except([StagingReportName.ExtractSummary, StagingReportName.Profile]).Select(name => new object[] { name });
+        Enum.GetValues<StagingReportName>()
+            .Except([StagingReportName.ExtractSummary, StagingReportName.Profile, StagingReportName.MappingSummary])
+            .Select(name => new object[] { name });
 
     [SkippableTheory]
     [MemberData(nameof(LastingReports))]

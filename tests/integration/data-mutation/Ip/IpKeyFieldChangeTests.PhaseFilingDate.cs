@@ -20,6 +20,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 public partial class IpKeyFieldChangeTests
 {
     private const string FromPctText = "The filing date comes from the PCT application, which you can't open.";
+    private const string FromParentHasActionText =
+        "The right has an Action that runs from the filing date, so a change that brings another filing date can't be saved here. Nothing was changed.";
+
     private static readonly Guid PhaseType = Guid.Parse("a0260000-0000-4000-8000-0000000000c1");
     private static readonly Guid PctType = Guid.Parse("a0260000-0000-4000-8000-0000000000c2");
     private static readonly Guid PctOne = Guid.Parse("a0260000-0000-4000-8000-0000000000d1");
@@ -366,6 +369,113 @@ public partial class IpKeyFieldChangeTests
             .ThrowsAsync(new TimeoutException("down"));
 
         Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    // ── A validation and a unitary patent ─────────────────────────────────────────────────────────────────────────────
+
+    /// <summary><see cref="PhaseWorld"/> with the phase type as a validation (its Action runs from the filing date) and the two parents as European patents.</summary>
+    private void PartWorld(bool isPart, Guid? parent, string? filingDate, bool active = false, long route = 659490006)
+    {
+        PhaseWorld(isPart, parent, filingDate, active);
+        _caller.Rows[TypeRow(PhaseType)]["sprk_code"] = "TT-PAT-VAL";
+        _caller.Rows[TypeRow(PhaseType)]["sprk_route"] = route;
+        _caller.Rows[TypeRow(PhaseType)]["sprk_creatingactioncode"] = FilingActionCode;
+        _caller.Rows[TypeRow(PctType)]["sprk_code"] = "EP-PAT-APP";
+    }
+
+    [Theory]
+    [InlineData(659490005)]
+    [InlineData(659490006)]
+    public async Task Part_AnotherParentOrType_SetsTheEuropeanPatentsDate_InTheSameWrite_AndAnotherOneIsRefused(long route)
+    {
+        PartWorld(isPart: true, PctOne, "2023-06-01", route: route);
+        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2023-07-01");
+
+        _caller.Patches.Clear();
+        PartWorld(isPart: false, PctOne, "2025-01-10", route: route);
+        (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2023-06-01");
+
+        _caller.Patches.Clear();
+        PartWorld(isPart: true, PctOne, "2023-06-01", route: route);
+        foreach (var named in new[] { "2023-06-01", null })
+        {
+            Refused(await Change(Body(Parent(PctTwo), Filed(named))), "ip_filing_date_not_european")
+                .ProblemDetails.Detail.Should().Be("The filing date must be the filing date of the European patent. Nothing was changed.");
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Part_AFilingTypeThatEntersOrLeaves_WithNoneRecorded_NamesTheFilingDate_NeverComparedWithAnEntryDate(bool leaves)
+    {
+        PartWorld(isPart: leaves, leaves ? PctOne : null, "2023-06-01");
+        var next = Type(leaves ? FilingType : PhaseType);
+
+        Refused(await Change(Body(next)), "ip_filing_date_required_with_type");
+        (await Change(Body(next, Filed("2025-02-01")))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("2025-02-01");
+    }
+
+    /// <summary>From a phase route to a validation: the date comes from another kind of parent, so it is asked for as on a move into or out of the routes.</summary>
+    [Fact]
+    public async Task Part_AFilingTypeThatWasOnAPhaseRoute_NamesTheFilingDate_WhenNoEuropeanDateIsRecorded()
+    {
+        PartWorld(isPart: true, parent: null, "2023-06-01");
+        _caller.Rows[TypeRow(FilingType)]["sprk_route"] = 659490002;
+
+        Refused(await Change(Body(Type(FilingType))), "ip_filing_date_required_with_type");
+        (await Change(Body(Type(FilingType), Filed("2023-06-01")))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("kept");
+    }
+
+    [Theory]
+    [InlineData("denied")]
+    [InlineData("missing")]
+    public async Task Part_AStoredParentTheCallerCantOpen_RefusesAnotherParentOrType_WithTheSameAnswer(string how)
+    {
+        PartWorld(isPart: true, PctOne, "2023-06-01");
+        (how == "denied" ? _caller.Denied : _caller.Missing).Add(RightRow(PctOne));
+
+        var answers = new List<string>();
+        foreach (var body in new[] { Body(Parent(PctTwo)), Body(Parent(null)), Body(Type(FilingType)), Body(Type(FilingType), Filed("2023-06-02")), Body(Type(MissingFilingType)) })
+        {
+            var problem = Refused(await Change(body), "ip_filing_date_from_european");
+            problem.ProblemDetails.Detail.Should().Be("The filing date comes from the European patent, which you can't open.", "the whole text");
+            answers.Add(JsonSerializer.Serialize(problem.ProblemDetails));
+        }
+
+        answers.Distinct().Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Part_WithAnActionThatRunsFromTheFilingDate_AnotherParentWithAnotherDate_IsRefusedHere()
+    {
+        PartWorld(isPart: true, PctOne, "2023-06-01", active: true);
+        ActionsHeld((IpCreatingTrigger.Created, FilingActionCode));
+        Refused(await Change(Body(Parent(PctTwo))), "ip_filing_date_has_action").ProblemDetails.Detail.Should().Be(FromParentHasActionText);
+
+        _caller.Rows[RightRow(PctTwo)]["sprk_filingdate"] = "2023-06-01";
+        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be("kept", "the two European patents have the same date");
+    }
+
+    /// <summary>Which text a filing type change gets is decided by where the date comes from before the change, not after it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Part_WithAnActionThatRunsFromTheFilingDate_AFilingTypeThatEntersOrLeaves_GetsTheTextOfTheTypeBefore(bool leaves)
+    {
+        PartWorld(isPart: leaves, PctOne, leaves ? "2023-06-01" : "2024-02-01", active: true);
+        ActionsHeld((IpCreatingTrigger.Created, FilingActionCode));
+
+        var result = await Change(leaves ? Body(Type(FilingType), Filed("2024-02-01")) : Body(Type(PhaseType)));
+
+        Refused(result, "ip_filing_date_has_action").ProblemDetails.Detail.Should().Be(leaves
+            ? FromParentHasActionText
+            : "The right has an Action that runs from the filing date. Change the filing date on its own, in a separate change. Nothing was changed.");
     }
 
     // ── The write's time limit ──────────────────────────────────────────────────────────────────────────────────────────────

@@ -142,7 +142,8 @@ public static class IpErrorCodes
     /// no owner team here, or more than one. Nothing was written. 503.</summary>
     public const string ChangeNotAvailable = IpRefusalCodes.ChangeNotAvailable;
 
-    /// <summary>The filing date of a PCT application can't be changed in this environment now. Nothing was written. 503.</summary>
+    /// <summary>A stored filing date of a PCT application or a European patent can't be replaced or cleared in this environment now; a first date can be set.
+    /// Nothing was written. 503.</summary>
     public const string PctFilingDateNotAvailable = IpRefusalCodes.PctFilingDateNotAvailable;
 
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
@@ -161,6 +162,9 @@ public static class IpErrorCodes
     /// <summary>The filing date of a right on a phase route is not the one recorded on its PCT application. Nothing was written. 400.</summary>
     public const string FilingDateNotPct = IpRefusalCodes.FilingDateNotPct;
 
+    /// <summary>The filing date of a validation or a unitary patent is not the one recorded on its European patent. Nothing was written. 400.</summary>
+    public const string FilingDateNotEuropean = IpRefusalCodes.FilingDateNotEuropean;
+
     /// <summary>The filing date given is the national-phase entry date. Nothing was written. 400.</summary>
     public const string FilingDateIsEntryDate = IpRefusalCodes.FilingDateIsEntryDate;
 
@@ -170,7 +174,10 @@ public static class IpErrorCodes
     /// <summary>The filing date comes from a PCT application the person can't open. Nothing was written. 400.</summary>
     public const string FilingDateFromPct = IpRefusalCodes.FilingDateFromPct;
 
-    /// <summary>A filing type change into or out of a phase route does not name the filing date. Nothing was written. 400.</summary>
+    /// <summary>The filing date comes from a European patent the person can't open. Nothing was written. 400.</summary>
+    public const string FilingDateFromEuropean = IpRefusalCodes.FilingDateFromEuropean;
+
+    /// <summary>A filing type change after which the filing date comes from elsewhere does not name the filing date. Nothing was written. 400.</summary>
     public const string FilingDateRequiredWithType = IpRefusalCodes.FilingDateRequiredWithType;
 
     /// <summary>A filing type or parent change would change the filing date the right's creating Action runs from. Nothing was written. 400.</summary>

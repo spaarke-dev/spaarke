@@ -284,7 +284,8 @@ public static class IpRefusalCodes
     /// no owner team here, or more than one. Nothing was written. 503.</summary>
     public const string ChangeNotAvailable = "ip_change_not_available";
 
-    /// <summary>The filing date of a PCT application can't be changed in this environment now. Nothing was written. 503.</summary>
+    /// <summary>A stored filing date of a PCT application or a European patent can't be replaced or cleared in this environment now; a first date can be set.
+    /// Nothing was written. 503.</summary>
     public const string PctFilingDateNotAvailable = "ip_pct_filing_date_not_available";
 
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
@@ -301,10 +302,13 @@ public static class IpRefusalCodes
     /// date the rules engine runs deadlines from. Nothing was written. 400.</summary>
     public const string BaseDateRequired = "ip_base_date_required";
 
-    // ── The filing date of a right on a phase route (IpInternationalFilingDate) ───────────────────────────────────────────
+    // ── The filing date of a right that takes it from its parent (IpInternationalFilingDate) ──────────────────────────────
 
     /// <summary>The filing date is cleared or is not the one recorded on the right's PCT application. Nothing was written. 400.</summary>
     public const string FilingDateNotPct = "ip_filing_date_not_pct";
+
+    /// <summary>The filing date of a validation or a unitary patent is cleared or is not the one recorded on its European patent. Nothing was written. 400.</summary>
+    public const string FilingDateNotEuropean = "ip_filing_date_not_european";
 
     /// <summary>No filing date is recorded on a PCT application, and the filing date given is the national-phase entry date. Nothing was written. 400.</summary>
     public const string FilingDateIsEntryDate = "ip_filing_date_is_entry_date";
@@ -317,8 +321,12 @@ public static class IpRefusalCodes
     /// Nothing was written. 400.</summary>
     public const string FilingDateFromPct = "ip_filing_date_from_pct";
 
-    /// <summary>A filing type change into or out of a phase route, on a right that holds a filing date, does not name the filing date. Nothing was
-    /// written. 400.</summary>
+    /// <summary>A change of the filing date, the parent or the filing type of a validation or a unitary patent, by a person who can't open its parent.
+    /// Nothing was written. 400.</summary>
+    public const string FilingDateFromEuropean = "ip_filing_date_from_european";
+
+    /// <summary>A filing type change after which the filing date comes from another kind of parent, or from the right itself, on a right that holds a filing
+    /// date, does not name the filing date. Nothing was written. 400.</summary>
     public const string FilingDateRequiredWithType = "ip_filing_date_required_with_type";
 
     /// <summary>A filing type or parent change would change the filing date that the right's creating Action runs from. The filing date is changed

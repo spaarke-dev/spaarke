@@ -354,6 +354,11 @@ internal sealed class IpCreatingActionWriter
            select new IpCreatingActionId(ActionIdOf(rightId, trigger, code), trigger, code),
     ];
 
+    /// <summary>Whether <paramref name="actionId"/> is one of the ids an Action of <paramref name="actionCode"/> for <paramref name="rightId"/> can have, whichever
+    /// trigger raised it.</summary>
+    internal static bool IsIdFor(Guid actionId, Guid rightId, string actionCode) =>
+        ActionIdsOf(rightId).Any(a => a.Id == actionId && string.Equals(a.Code, actionCode, StringComparison.Ordinal));
+
     /// <summary>Whether a person deleted the right's Action of <paramref name="actionCode"/>, whichever trigger raised it: <paramref name="mark"/>
     /// asked for both ids. THE one question, for the write and for the answer of a filing type change.</summary>
     internal static async Task<bool> DeletedEarlierAsync(
@@ -437,8 +442,8 @@ internal sealed class IpCreatingActionWriter
     /// B4 engine base-date sync: THE one update of an existing creating Action. It sets <see cref="BaseDateColumn"/> only (never the code, the
     /// right, the name, the owner or any origin, creator or engine stamp) to <paramref name="baseDate"/>, the value written to the right in the
     /// same transaction, conditional on <paramref name="rowVersion"/> (the version read with the trust check, uac-r2): a row changed since is a
-    /// version mismatch and the whole transaction rolls back. Its two callers are <see cref="IpBaseDateChange"/> and, for the Action of the raise that is
-    /// under way, <see cref="FollowBaseDateAsync"/> (pinned by <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
+    /// version mismatch and the whole transaction rolls back. Its callers are <see cref="IpBaseDateChange"/>, the copy of a corrected date to a validation
+    /// (<see cref="IpPctFilingDateCorrection"/>) and, for the Action of the raise that is under way, <see cref="FollowBaseDateAsync"/> (pinned by <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
     /// </summary>
     internal static UpdateRequest BaseDateUpdate(Guid actionId, DateTime baseDate, string rowVersion)
     {

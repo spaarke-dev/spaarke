@@ -28,6 +28,7 @@ public class JsonSourceAdapterTests
 
         sets.Select(s => s.Name).Should().Equal("array", "lines");
         sets.Should().AllSatisfy(s => s.Columns.Should().Equal("id", "n", "ok", "note", "extra", "late"));
+        sets.Should().OnlyContain(s => s.ColumnsFromData, "a member that no object has is not among them");
         array.Select(r => r.Cells()).Should().BeEquivalentTo(
             [new object?[] { "A1", "1.5", "true", null, null, null }, ["A2", "1000", "false", null, null, "x"]], o => o.WithStrictOrdering());
         lines.Should().BeEquivalentTo(array, o => o.WithStrictOrdering());

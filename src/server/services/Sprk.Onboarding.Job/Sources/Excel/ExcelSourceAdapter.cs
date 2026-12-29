@@ -52,7 +52,7 @@ internal sealed class ExcelSourceAdapter : ISourceAdapter
             {
                 ct.ThrowIfCancellationRequested();
                 parts.Add(file with { Set = sheet });
-                sets.Add(new SourceSet(sheet, Columns(workbook, sheet, file.FileName, header, ct)));
+                sets.Add(new SourceSet(sheet, Columns(workbook, sheet, file.FileName, header, ct), ColumnsFromData: !header));
             }
         }
 

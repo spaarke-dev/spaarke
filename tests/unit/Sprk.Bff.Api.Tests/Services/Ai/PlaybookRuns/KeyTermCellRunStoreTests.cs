@@ -1,8 +1,11 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.ContractEngine;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Intake.Engine;
@@ -126,6 +129,24 @@ public sealed class KeyTermCellRunStoreTests
         var act = () => KeyTermCellRowName.Build(DocA, columnId);
 
         act.Should().Throw<ArgumentException>();
+    }
+
+    // #4594: a match timeout is wall-clock time, so on a busy machine a valid short id threw RegexMatchTimeoutException and the table was not stored.
+    [Theory]
+    [InlineData(typeof(KeyTermCellRowName), 2)]
+    [InlineData(typeof(RedlineChangeRowName), 4)]
+    [InlineData(typeof(PositionOutcomeRowName), 2)]
+    [InlineData(typeof(EngineNodeRunName), 1)]
+    [InlineData(typeof(ContractEngineDispatchService), 1)]
+    [InlineData(typeof(PlaybookExportMapper), 1)]
+    public void TheIdPatterns_DoNotDependOnAWallClockLimit(Type type, int patterns)
+    {
+        var found = type.GetFields(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            .Where(f => f.FieldType == typeof(Regex)).Select(f => (Regex)f.GetValue(null)!).ToList();
+
+        found.Should().HaveCount(patterns);
+        found.Should().OnlyContain(r => r.MatchTimeout == Regex.InfiniteMatchTimeout, "a valid id is accepted whatever the load on the machine");
+        found.Should().OnlyContain(r => r.Options.HasFlag(RegexOptions.NonBacktracking), "without a timeout the match itself has to be linear");
     }
 
     [Fact]

@@ -10,7 +10,10 @@
 // document-pointer world.
 
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -268,40 +271,46 @@ public class RelocationTerminalAndHomeRuleTests
         return (world, new T.Rig(world), ids);
     }
 
-    /// <summary>A clock that moves only by the waits for a busy lock: each is over at once and counted, so no result depends on the machine's load.
-    /// Any other timer (a lease's renewal) runs on the system's clock and is not counted.</summary>
-    private sealed class WaitingClock : TimeProvider
+    /// <summary>The rig's relocator on a clock that passes a wait at once, so the waits are counted and not measured on the machine.</summary>
+    private static (DocumentContainerRelocator Relocator, WaitCountingTime Time) OnCountedTime(World world, T.Rig rig)
     {
-        private static readonly DateTimeOffset Start = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        var time = new WaitCountingTime();
+        return (new DocumentContainerRelocator(
+            rig.Resolver, world.EntityService!, rig.Spe.Object, rig.Indexing, rig.Locks, Mock.Of<IAccessDataSource>(),
+            NullLogger<DocumentContainerRelocator>.Instance, T.Rig.Configuration, timeProvider: time), time);
+    }
 
-        /// <summary>All waits for a lock together.</summary>
-        public TimeSpan Waited { get; private set; }
+    /// <summary>A lock retry's wait moves this clock on and ends at once. A longer timer (the lock's renewal) never fires.</summary>
+    private sealed class WaitCountingTime : TimeProvider
+    {
+        private static readonly DateTimeOffset Start = DateTimeOffset.UtcNow;
+        private long _waited;
+
+        internal TimeSpan Waited => TimeSpan.FromTicks(Interlocked.Read(ref _waited));
 
         public override DateTimeOffset GetUtcNow() => Start + Waited;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            if (dueTime != DocumentContainerRelocator.ReleaseLockRetryInterval)
-                return System.CreateTimer(callback, state, dueTime, period);
-
-            Waited += dueTime;
-            return System.CreateTimer(callback, state, TimeSpan.Zero, period);
+            if (dueTime < TimeSpan.Zero || dueTime > DocumentContainerRelocator.ReleaseLockRetryInterval)
+                return TimeProvider.System.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            Interlocked.Add(ref _waited, dueTime.Ticks);
+            return TimeProvider.System.CreateTimer(callback, state, TimeSpan.Zero, Timeout.InfiniteTimeSpan);
         }
     }
 
     [Fact(DisplayName = "slice 4 must fire: busy locks share ONE wait budget — past it a busy document gets one attempt and no wait")]
     public async Task BusyDescendants_ShareOneBudget()
     {
-        var (_, rig, ids) = RefiledToS2(3);
+        var (world, rig, ids) = RefiledToS2(3);
         rig.Locks.Held.Add(DocumentContainerRelocator.RelocationLockKey(ids[0]));
         rig.Locks.Held.Add(DocumentContainerRelocator.RelocationLockKey(ids[1]));
-        var clock = new WaitingClock();
+        var (relocator, time) = OnCountedTime(world, rig);
 
-        var outcomes = await rig.NewRelocator(time: clock)
-            .RecordReleasesAsync(ids, Permit(), TimeSpan.FromMilliseconds(600), CancellationToken.None);
+        var outcomes = await relocator.RecordReleasesAsync(ids, Permit(), TimeSpan.FromMilliseconds(600), CancellationToken.None);
 
-        clock.Waited.Should().Be(3 * DocumentContainerRelocator.ReleaseLockRetryInterval,
-            "the first busy document used the 600 ms up in three waits, the second waited for nothing");
+        time.Waited.Should().Be(3 * DocumentContainerRelocator.ReleaseLockRetryInterval,
+            "the first busy document used the whole budget, so the second waited for nothing");
         outcomes.Select(o => o.DocumentId).Should().Equal(ids);
         outcomes.Select(o => o.Outcome.State).Should().Equal(
             RelocationReleaseState.LockHeld, RelocationReleaseState.LockHeld, RelocationReleaseState.Recorded);
@@ -310,13 +319,13 @@ public class RelocationTerminalAndHomeRuleTests
     [Fact(DisplayName = "slice 4 must not fire: within the budget each busy document still waits at most ReleaseLockWait, and the rest are recorded")]
     public async Task WithinTheBudget_EachWaitsAtMostTheSingleWait()
     {
-        var (_, rig, ids) = RefiledToS2(2);
+        var (world, rig, ids) = RefiledToS2(2);
         rig.Locks.Held.Add(DocumentContainerRelocator.RelocationLockKey(ids[0]));
-        var clock = new WaitingClock();
+        var (relocator, time) = OnCountedTime(world, rig);
 
-        var outcomes = await rig.NewRelocator(time: clock).RecordReleasesAsync(ids, Permit());
+        var outcomes = await relocator.RecordReleasesAsync(ids, Permit());
 
-        clock.Waited.Should().Be(DocumentContainerRelocator.ReleaseLockWait, "one busy document waits ReleaseLockWait, not the whole budget");
+        time.Waited.Should().Be(DocumentContainerRelocator.ReleaseLockWait, "one busy document waits ReleaseLockWait, not the whole budget");
         outcomes.Select(o => o.Outcome.State).Should().Equal(RelocationReleaseState.LockHeld, RelocationReleaseState.Recorded);
     }
 

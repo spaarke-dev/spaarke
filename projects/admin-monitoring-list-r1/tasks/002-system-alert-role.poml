@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Role for the alerts table, pinned in the guard</title>
+    <phase>1 Table, screen and role</phase>
+    <gate>after 001</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag auth; the rights of a role</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: the exact rights of a role</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>dataverse, solution, auth</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Add one role that covers sprk_systemalert alone, pin its complete set of rights in the guard, and give the application's own role the rights it needs on the table.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>The role file exists, FeatureRolePrivilegeGuardTests pins its whole set, and the exact list of rights is ready for the uac-r2 review.</goal>
+  <context>
+    <background>Administrators see the list through this role only (design.md §5). uac-r2 reviews the exact rights before the role is created on an environment. Requirements: FR-18.</background>
+    <relevant-files>
+      <file role="new">src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke System Alert Administrator.xml</file>
+      <file role="new">projects/admin-monitoring-list-r1/notes/002-role-rights.md</file>
+      <file role="modify">tests/Spaarke.ArchTests/FeatureRolePrivilegeGuardTests.cs</file>
+      <file role="modify">config/feature-role-privileges.json</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Decision Record Reader.xml</file>
+      <file role="canonical-reference">scripts/Set-FeatureRolePrivileges.ps1</file>
+      <file role="canonical-reference">scripts/ebilling/Set-BffDecisionRecordReaderRole.ps1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Schema script and data-model page for sprk_systemalert</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-18">The new role holds Read and Write on sprk_systemalert for the whole organization, plus only what the user lookup "Handled by" needs (Append on sprk_systemalert, AppendTo and Read on systemuser). It holds no Create, Delete, Assign or Share, and nothing on any other table.</constraint>
+    <constraint source="FR-18">The application's own role gets Create, Read, Write and Append on sprk_systemalert, not Delete. Find that role by looking up which role file holds the application's Create right on tables that only the BFF writes, and name it with the evidence in notes/002-role-rights.md.</constraint>
+    <constraint source="FR-18">No other role file in src/dataverse/solutions/SpaarkeMaster/Roles gets a right on sprk_systemalert. The guard of this task fails when one does.</constraint>
+    <constraint source="project">PinnedRolesHoldExactlyTheirSet asserts that one role is pinned: this task extends that assertion to both roles. It weakens no other assertion.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-027-subscription-isolation-and-dataverse-solution-management.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Spaarke Decision Record Reader.xml" location="src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Decision Record Reader.xml">Reference to follow for this task</pattern>
+      <pattern name="Set-FeatureRolePrivileges.ps1" location="scripts/Set-FeatureRolePrivileges.ps1">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the reference role file, ExactPrivilegeSets and Set-FeatureRolePrivileges.ps1.</step>
+    <step order="2">Write the role file.</step>
+    <step order="3">Add the rights of the application's own role to its role file and, when that role is managed there, to config/feature-role-privileges.json.</step>
+    <step order="4">Extend ExactPrivilegeSets; add the check that no other role names the table, with one sample that must fail and one that must pass.</step>
+    <step order="5">Write notes/002-role-rights.md: the exact list per role, in neutral words, and send it to uac-r2 for review.</step>
+    <step order="6">Run the ArchTests project (one local run at a time on this PC).</step>
+    <step order="7">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="8">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before adding any right that this file does not list, because the role was agreed as "this table alone" (design.md §5). Finish the guard and the listed rights meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>notes/reuse-scan.md; the administrator roles in src/dataverse/solutions/SpaarkeMaster/Roles/</existing>
+    <extension>No. Each existing administrator role gives access to other data as well.</extension>
+    <cost-of-doing-nothing>Nobody can be given the list without other rights.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke System Alert Administrator.xml</output>
+    <output type="test">tests/Spaarke.ArchTests/FeatureRolePrivilegeGuardTests.cs</output>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/002-role-rights.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">The guard passes for the role file as written.</criterion>
+    <criterion testable="true">Negative: a sample role file with one added right (Delete) fails the guard, and so does a sample of another role that names the table.</criterion>
+    <criterion testable="true">No existing role for people holds a right on sprk_systemalert.</criterion>
+    <criterion testable="true">uac-r2's answer on the exact list is recorded as "agreed" or as the resulting neutral change; the answer itself stays out of git.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

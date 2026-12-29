@@ -2,7 +2,7 @@
 
 > **Status**: Shipped in R3 (2026-06-22); corrected 2026-09-13 to match the runtime as built ([ADR-036 Amendment A1 §2](../adr/ADR-036-background-job-infrastructure.md))
 > **Audience**: Spaarke operators, system administrators
-> **Last Updated**: 2026-09-13
+> **Last Updated**: 2026-12-27
 > **Related**:
 > - Architecture: [`docs/architecture/background-workers-architecture.md`](../architecture/background-workers-architecture.md), [`docs/architecture/spaarke-scheduling-architecture.md`](../architecture/spaarke-scheduling-architecture.md)
 > - ADR (concise): [`.claude/adr/ADR-036-background-job-infrastructure.md`](../../.claude/adr/ADR-036-background-job-infrastructure.md)
@@ -56,6 +56,7 @@ The **Spaarke.Scheduling framework** — shipped in R3 Part 2 — replaces that 
 - Job definitions are seeded **in code at registration** into the job store. The Dataverse entity **`sprk_backgroundjob`** (catalog of "what jobs exist", tunable by operators without code deploys) is the **target** store — deployed but unused today.
 - Each run is recorded in the store's run history (status, duration, error message, correlation id) — **in process memory today**. The Dataverse entity **`sprk_backgroundjobrun`** is the target durable history.
 - Admin endpoints **`/api/admin/jobs/*`** let operators list, inspect, trigger, enable, and disable jobs with HTTP calls — gated by the existing `SystemAdmin` policy. Each call acts on the instance that serves it (see the callout above).
+- Where the "System alerts" list is switched on, a failed run of any job opens an alert and the next successful run closes it: [System Alerts List](MONITORING-AND-ALERTING-GUIDE.md#system-alerts-list).
 
 This guide covers what an operator needs to do day-to-day. **You don't need to know any C#** to use the framework.
 
@@ -272,6 +273,7 @@ Operator endpoints for the intake pipeline's runs and dead-letter queues (DLQ). 
 |---|---|
 | `GET /api/admin/intake/runs?stage=&status=&top=&page=` | Intake runs, newest first. `top` defaults to 50 (max 200). Filter by pipeline stage and run status (for example held runs); one value each, a comma list is 400 `INTAKE_INVALID_REQUEST`. |
 | `GET /api/admin/intake/runs/{runId}` | One run: stage progress, hold or error code, re-drive count and last re-drive time. 404 `INTAKE_RUN_NOT_FOUND` for an unknown id or a non-intake job. |
+| `POST /api/admin/intake/runs/{runId}/redrive?withoutDocuments=` | Re-drives one held run that has no dead-lettered message. Refused with 409: `INTAKE_RUN_TERMINAL`, `INTAKE_RUN_NOT_HELD`, `INTAKE_RUN_CHANGED`, and for a run that was never sent `INTAKE_REQUEST_ENDED`, `INTAKE_RUN_EMAIL_REFUSED` or `INTAKE_RUN_REVIEW_OPEN`. `withoutDocuments` (default false) is described below. |
 | `GET /api/admin/intake/dlq?queue=&top=&fromSequenceNumber=` | Dead-lettered messages, intake job types only. `queue` is one of `jobs` (default job queue), `engine-requests` or `engine-completions`; omit it to list every configured queue (the engine queues exist only on a stamp where the intake engine is deployed: `IntakePipeline:Engine:StagingBlobEndpoint` set for the request queue, `ServiceBus:IntakeEngineCompletionQueueName` set for the completion queue; naming one that is not configured answers 503 `INTAKE_DLQ_UNAVAILABLE`). A queue that cannot be read is reported as unavailable (`INTAKE_DLQ_UNAVAILABLE`) without failing the others. |
 | `POST /api/admin/intake/dlq/redrive` | Body `{ "queue": "jobs", "sequenceNumbers": [..] }` (1 to 50). Re-drives each message to the queue it was dead-lettered from. |
 
@@ -282,6 +284,9 @@ Re-drive rules:
 - A message dead-lettered as `WrongQueue` is never re-driven (`INTAKE_DLQ_NOT_REDRIVABLE`).
 - A re-driven held run resumes from its stored stage state; stages that already completed are not repeated.
 - Other per-item codes: `INTAKE_DLQ_MESSAGE_NOT_FOUND`, `INTAKE_RUN_NOT_FOUND`, `INTAKE_RUN_CHANGED` (the run was changing; retry), `INTAKE_DLQ_REDRIVE_FAILED`. A Service Bus fault answers 503.
+- A run held at Return whose attention text says that it waits for an administrator's decision (`held.awaitsDecision` on the run detail): the Access Permission of its documents keeps the result from being returned. Re-drive it after an Access Permission was changed (every level is read again, the re-drive changes none, and the run is held again when nothing changed), or re-drive it with `withoutDocuments=true`: nothing is released, the requester is told once that no documents are returned, and the run records who decided and when (`withoutDocuments` on the run detail). The flag is refused for every other run (409 `INTAKE_RUN_NOT_AWAITING_DECISION`). The first decision stands: another administrator's re-drive of the same hold is 409 `INTAKE_RUN_NOT_HELD`. When the job could not be sent (503), the same administrator can repeat the same decision at once; any other decision is possible after 15 minutes. A stored decision stays over later re-drives until the run ends or an output turns out to be open on the request.
+- A run held at Return with `release_output_already_returned` or `release_output_looser_than_subject`: an output is already open on the request. Set the Access Permission of the outputs to the level they should have, then re-drive the run.
+- A run of the email door held at Return with `filing_not_ordinary` stays held on every re-drive, also with `withoutDocuments=true`, until the filing or the Access Permission of the email or the request is changed: a reply is sent only where the email may be answered now.
 - Prerequisite on a stamp: the BFF identity needs receive rights on the engine queues, and the re-drive columns on the run table must exist before the admin reads work.
 
 ---

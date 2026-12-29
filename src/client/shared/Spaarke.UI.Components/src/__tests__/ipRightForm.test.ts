@@ -264,7 +264,7 @@ describe('sprk_ipright_form.js: fallbacks', () => {
 describe('sprk_ipright_form.js: National Phase Entry Date (contract 1.4.0)', () => {
   const route = (r: number) => jest.fn().mockResolvedValue({ sprk_formsections: 'Core,Dates', sprk_route: r });
 
-  it.each([[PCT_NATIONAL_PHASE, true], [REGIONAL_PCT, true], [NATIONAL, false], [659490001, false], [659490005, false]])(
+  it.each([[PCT_NATIONAL_PHASE, true], [REGIONAL_PCT, true], [NATIONAL, false], [659490001, false], [659490005, false], [659490006, false]])(
     'route %i shows the date: %s',
     async (r, expected) => {
       const { ns } = load(route(r));
@@ -309,7 +309,7 @@ describe('sprk_ipright_form.js: the label of the filing date', () => {
     return { form, change, labels: () => controls.map((c) => c.label) };
   }
 
-  it.each([[PCT_NATIONAL_PHASE, INTERNATIONAL], [REGIONAL_PCT, INTERNATIONAL], [NATIONAL, 'Filing Date'], [659490001, 'Filing Date']])(
+  it.each([[PCT_NATIONAL_PHASE, INTERNATIONAL], [REGIONAL_PCT, INTERNATIONAL], [NATIONAL, 'Filing Date'], [659490001, 'Filing Date'], [659490005, 'Filing Date'], [659490006, 'Filing Date']])(
     'route %i: every control of the column reads "%s" on load',
     async (r, expected) => {
       const { ns } = load(jest.fn().mockResolvedValue({ sprk_formsections: 'Core,Dates', sprk_route: r }));

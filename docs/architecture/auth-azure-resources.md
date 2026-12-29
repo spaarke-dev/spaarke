@@ -884,6 +884,12 @@ Update the [Client Secrets Inventory](#client-secrets-inventory) section in this
 
 ## Production App Registrations
 
+> ⚠️ **Historical: this no longer exists.** The shared production stack (`rg-spaarke-platform-prod`, `spaarke-bff-prod`,
+> `sprk-platform-prod-kv`, `api.spaarke.com`) was deleted on 2026-08-31
+> ([record](../assessments/azure-prod-stack-decommission-2026-08-31.md)). Provisioning step H3 now creates one
+> BFF app registration per customer, which signs in with a federated credential instead of a client secret. The tables and
+> manual steps up to "Related Articles" are kept as a record; do not follow them.
+
 > **Created by**: `scripts/Register-EntraAppRegistrations.ps1`
 > **Verified by**: `scripts/Test-EntraAppRegistrations.ps1`
 > **Tenant**: Same as dev (`a221a95e-6abc-4434-aecc-e48338a1b2f2`)
@@ -967,6 +973,11 @@ api://{client-id}/user_impersonation
 ---
 
 ## Production Custom Domain & SSL
+
+> ⚠️ **Historical: this no longer exists.** The shared production stack (`rg-spaarke-platform-prod`, `spaarke-bff-prod`,
+> `sprk-platform-prod-kv`, `api.spaarke.com`) was deleted on 2026-08-31
+> ([record](../assessments/azure-prod-stack-decommission-2026-08-31.md)). Customer APIs use
+> `https://sprk-{customerId}-prod-api.azurewebsites.net`. Do not run the commands in this section.
 
 > **Configured by**: `scripts/Configure-CustomDomain.ps1`
 > **Verified by**: `scripts/Test-CustomDomain.ps1`

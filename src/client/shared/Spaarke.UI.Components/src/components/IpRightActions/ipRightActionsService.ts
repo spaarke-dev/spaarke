@@ -7,8 +7,8 @@
  *   - `PATCH /api/ip/rights/{id}/stage`        — `sprk_stageid` (required) and `sprk_closedreasonid` (a closing stage needs one).
  *                                                A non-routine close is written with its Decision Record by the route itself.
  *   - `PATCH /api/ip/rights/{id}/base-date`    — `sprk_filingdate` and/or `sprk_nationalphaseentrydate`, `yyyy-MM-dd` or `null`.
- *                                                It answers 200 with `notices` and, for a PCT application, `rights`: what the
- *                                                rights below it hold after the change.
+ *                                                It answers 200 with `notices` and, for a PCT application or a European patent,
+ *                                                `rights`: what the rights below it hold after the change.
  *   - `PATCH /api/ip/sprk_ipright/{id}/key-fields` — the key fields the route's closed set accepts for a right (`ParseChange`):
  *                                                a lookup as a bare GUID or `null`, a choice as its number or `null`, text or `null`;
  *                                                and `sprk_filingdate` beside a new filing type that asks for it. It answers 204, or
@@ -37,12 +37,13 @@ import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { bareGuidOrEmpty } from '../../utils/guid';
 import { isApiError, problemOf } from '../../utils/thrownFetchError';
-import { CHECKING_INTERNATIONAL_DATE } from '../CreateIpRightWizard/ipRightRules';
+import { CHECKING_PARENT_DATE } from '../CreateIpRightWizard/ipRightRules';
 import {
   EARLIEST_DATAVERSE_DATE,
   IP_LIFECYCLE,
+  ipFilingDateSource,
   isActiveIpLifecycle,
-  isIpPhaseRoute,
+  type IpFilingDateSource,
 } from '../CreateIpRightWizard/ipRightService';
 
 // ---------------------------------------------------------------------------
@@ -312,19 +313,25 @@ export async function fetchIpClosedReasonChoices(dataService: IDataService): Pro
   return reasons;
 }
 
+/** Filing type id -> where its rights take their filing date from; a type whose rights have their own date is not in the map. */
+export type IpDateSourceTypes = ReadonlyMap<string, IpFilingDateSource>;
+
 /**
- * The ids of the filing types whose route is a PCT phase route: the filing date of their rights is the international filing date.
- * A retired filing type counts too: a right may still have it.
+ * The filing types whose route takes the filing date from the parent: a PCT application or a European patent. A retired filing type
+ * counts too: a right may still have it.
  */
-export async function fetchIpPhaseFilingTypeIds(dataService: IDataService): Promise<ReadonlySet<string>> {
+export async function fetchIpDateSourceTypes(dataService: IDataService): Promise<IpDateSourceTypes> {
   const result = await dataService.retrieveMultipleRecords(
     'sprk_ipfilingtype_ref',
     '?$select=sprk_ipfilingtype_refid,sprk_route'
   );
-  const ids = result.entities
-    .filter(row => isIpPhaseRoute(row['sprk_route']))
-    .map(row => bareGuidOrEmpty(text(row['sprk_ipfilingtype_refid'])));
-  return new Set(ids.filter(id => id !== ''));
+  const types = new Map<string, IpFilingDateSource>();
+  for (const row of result.entities) {
+    const id = bareGuidOrEmpty(text(row['sprk_ipfilingtype_refid']));
+    const source = ipFilingDateSource(row['sprk_route']);
+    if (id && source) types.set(id, source);
+  }
+  return types;
 }
 
 // ---------------------------------------------------------------------------
@@ -430,49 +437,53 @@ export function keyFieldsProblem(form: IIpKeyFieldsForm): string | null {
 
 /**
  * What a filing type or parent change does to the filing date, as far as the dialog can tell (the server decides):
- *   - `pending`: whether the new parent is a PCT application with a date is still being read;
- *   - `fromPct`: the right gets that date: shown, and not sent;
- *   - `ask`: the filing type enters or leaves the PCT phase routes and the right has a filing date, so the route takes the filing
- *     date for the new type with the change. `noneYet`: the right can also be left without one. On a PCT phase route that is so in
- *     every stage, because the base date an active right needs there is its entry date; on another route only while the right is not in
- *     an active stage.
+ *   - `pending`: whether the new parent is the PCT application or European patent with a date is still being read;
+ *   - `fromParent`: the right gets that date: shown, and not sent;
+ *   - `ask`: the new filing type takes the date from elsewhere than the old one (the right itself, a PCT application, a European
+ *     patent) and the right has a filing date, so the route takes the filing date for the new type with the change. `source` is the
+ *     new type's (`null`: its own date). `noneYet`: the right can also be left without one. On a PCT phase route that is so in every
+ *     stage, because the base date an active right needs there is its entry date; on another route only while the right is not in an
+ *     active stage.
  */
 export type IpFilingDateWithType =
   | { kind: 'none' }
-  | { kind: 'pending' }
-  | { kind: 'fromPct'; date: string }
-  | { kind: 'ask'; international: boolean; noneYet: boolean };
+  | { kind: 'pending'; source: IpFilingDateSource }
+  | { kind: 'fromParent'; source: IpFilingDateSource; date: string }
+  | { kind: 'ask'; source: IpFilingDateSource | null; noneYet: boolean };
 
 const NO_FILING_DATE_CHANGE: IpFilingDateWithType = { kind: 'none' };
 
-/** The parent whose filing date the change can bring: named by a right on a PCT phase route after a filing type or parent change; else `''`. */
-export function pctParentAfterChange(
+/**
+ * The parent whose filing date the change can bring: named by a right that takes its date from its parent, after a filing type or parent
+ * change; else `''`.
+ */
+export function dateParentAfterChange(
   current: IIpRightCurrent,
   form: IIpKeyFieldsForm,
-  phaseTypes: ReadonlySet<string>
+  dateTypes: IpDateSourceTypes
 ): string {
-  if (!phaseTypes.has(form.sprk_filingtypeid)) return '';
+  if (!dateTypes.has(form.sprk_filingtypeid)) return '';
   const changed = form.sprk_filingtypeid !== current.filingType.id || form.sprk_parentrightid !== current.parent.id;
   return changed ? form.sprk_parentrightid : '';
 }
 
-/** {@link IpFilingDateWithType} for the form; `pct` is the read of {@link pctParentAfterChange}. */
+/** {@link IpFilingDateWithType} for the form; `parent` is the read of {@link dateParentAfterChange}. */
 export function filingDateWithType(
   current: IIpRightCurrent,
   form: IIpKeyFieldsForm,
-  phaseTypes: ReadonlySet<string>,
-  pct: { loading: boolean; date: string | null }
+  dateTypes: IpDateSourceTypes,
+  parent: { loading: boolean; date: string | null }
 ): IpFilingDateWithType {
   if (!form.sprk_filingtypeid) return NO_FILING_DATE_CHANGE;
-  if (pctParentAfterChange(current, form, phaseTypes)) {
-    if (pct.loading) return { kind: 'pending' };
-    if (pct.date) return { kind: 'fromPct', date: pct.date };
+  const source = dateTypes.get(form.sprk_filingtypeid) ?? null;
+  if (source && dateParentAfterChange(current, form, dateTypes)) {
+    if (parent.loading) return { kind: 'pending', source };
+    if (parent.date) return { kind: 'fromParent', source, date: parent.date };
   }
-  const international = phaseTypes.has(form.sprk_filingtypeid);
-  if (!current.filingDate || phaseTypes.has(current.filingType.id) === international) return NO_FILING_DATE_CHANGE;
+  if (!current.filingDate || (dateTypes.get(current.filingType.id) ?? null) === source) return NO_FILING_DATE_CHANGE;
   // A lifecycle that was not read counts as active: the server refuses the clear when the filing type needs the date.
   const notActive = current.lifecycle !== null && !isActiveIpLifecycle(current.lifecycle);
-  return { kind: 'ask', international, noneYet: international || notActive };
+  return { kind: 'ask', source, noneYet: source === 'pct' || notActive };
 }
 
 /**
@@ -480,7 +491,7 @@ export function filingDateWithType(
  * A `null` value is "no filing date yet".
  */
 export function filingDateWithTypeProblem(need: IpFilingDateWithType, value: string | null): string | null {
-  if (need.kind === 'pending') return CHECKING_INTERNATIONAL_DATE;
+  if (need.kind === 'pending') return CHECKING_PARENT_DATE[need.source];
   if (need.kind !== 'ask') return null;
   if (value === null && need.noneYet) return null;
   if (value === null || !ISO_DATE.test(value)) return 'Give the filing date for the new filing type.';
@@ -655,10 +666,10 @@ function noticesOf(body: Record<string, unknown>): string[] {
     .filter(message => message.trim() !== '');
 }
 
-/** What a right below a PCT application holds after a change of the application's filing date. */
+/** What a right below a PCT application or a European patent holds after a change of that right's filing date. */
 export type IpFollowOutcome = 'FOLLOWED' | 'OTHER_DATE' | 'NOT_YET';
 
-/** One right below the PCT application, as the server names it: only rights the person can read are in the answer. */
+/** One right below the changed one, as the server names it: only rights the person can read are in the answer. */
 export interface IIpFollowedRight {
   id: string;
   outcome: IpFollowOutcome;

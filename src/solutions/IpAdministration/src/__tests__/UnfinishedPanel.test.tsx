@@ -53,6 +53,15 @@ describe('UnfinishedPanel', () => {
     expect(saysOf(entry({ kind: 'A_NEW_KIND' }))).toBe('Something is not finished.');
   });
 
+  it('another filing date and a missing one name both places the date can come from', () => {
+    expect(saysOf(entry({ kind: 'OTHER_FILING_DATE', code: 'OTHER_DATE' }))).toBe(
+      'This right has another filing date than the PCT application or European patent it comes from.'
+    );
+    expect(saysOf(entry({ kind: 'OTHER_FILING_DATE', code: 'NO_DATE' }))).toBe(
+      'This right has no filing date, and the PCT application or European patent it comes from has one.'
+    );
+  });
+
   it('loading is neither empty nor a failure', () => {
     renderPanel(fakeApi({ getUnfinished: jest.fn(() => new Promise(() => undefined)) as never }));
     expect(screen.getByText('Loading the unfinished follow-ups…')).toBeInTheDocument();
@@ -68,7 +77,7 @@ describe('UnfinishedPanel', () => {
 
   it('a part that was not read is named and is never "nothing"', async () => {
     renderList({ notRead: ['OTHER_FILING_DATE', 'A_NEW_KIND'] });
-    expect(await screen.findByTestId('unfinished-not-read')).toHaveTextContent('filing dates of national and regional phase rights; A_NEW_KIND');
+    expect(await screen.findByTestId('unfinished-not-read')).toHaveTextContent('filing dates that come from a PCT application or a European patent; A_NEW_KIND');
     expect(states()).toEqual(['not-read']);
   });
 

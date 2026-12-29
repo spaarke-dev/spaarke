@@ -768,11 +768,17 @@ public sealed partial class RecordContainerResolver
 
                 var both = Distinct([archive, filedTo]);
                 var primary = both.Count == 1
-                    ? archive
-                    : await PrimaryOfFiledEmailAsync(place, archive, otherwise: archive, documentId: null, ct).ConfigureAwait(false);
+                    ? new FiledEmailPrimary(archive, IsSettled: false)
+                    : await PrimaryOfFiledEmailAsync(place, archive, otherwise: archive, documents: [], ct).ConfigureAwait(false);
                 return new DocumentContainerDerivation(
-                    true, both, primary, IsSecure: false,
-                    "the communication's container or its record's (not secure)" + (primary is null ? LevelNotKnown : string.Empty));
+                    true, both, primary.Container, IsSecure: false,
+                    "the communication's container or its record's (not secure)" + (primary.Container is null ? LevelNotKnown : string.Empty))
+                {
+                    // Only the way back: an attachment row never keeps a file out of the archive. An older email's archive is not settled.
+                    MovesTo = _filedEmailContainerSince is not null && primary.IsSettled && IsSameContainerId(primary.Container, archive)
+                        ? archive : null,
+                    IsPlaceUnknown = _filedEmailContainerSince is not null && primary.Container is null,
+                };
             }
 
             return decision.Outcome switch
@@ -962,12 +968,14 @@ public sealed partial class RecordContainerResolver
     private static List<string> Distinct(IEnumerable<string> containers) => containers.Distinct(StringComparer.Ordinal).ToList();
 
     private async Task<DocumentContainerDerivation> DeriveCoreAsync(
-        Guid documentId, int depth, CancellationToken ct, bool withCommunication = true, bool withPrimary = false)
+        Guid documentId, int depth, CancellationToken ct, bool withCommunication = true, bool withPrimary = false,
+        (Guid Id, bool IsEmailFile)? child = null)
     {
         var columns = DocumentLinkFields.LogicalNames
             .Append(ParentDocumentColumn)
             .Append(OwningBusinessUnitColumn)
             .Append(EmailDocumentClassifier.SourceTypeColumn)
+            .Append(EmailDocumentClassifier.EmailArchiveColumn)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var row = await _entityService.RetrieveAsync("sprk_document", documentId, columns, ct).ConfigureAwait(false);
@@ -982,8 +990,8 @@ public sealed partial class RecordContainerResolver
         var linkedRecords = new List<Guid>();
         string? archive = null;
         FiledEmailPlace? filedEmail = null;
-        var isEmailFile = row.GetAttributeValue<OptionSetValue>(EmailDocumentClassifier.SourceTypeColumn)?.Value
-            is EmailDocumentClassifier.SourceTypeEmailArchive or EmailDocumentClassifier.SourceTypeEmailAttachment;
+        var isUnconfirmedEmail = false;
+        var isEmailFile = EmailDocumentClassifier.IsFileOfEmail(row);
         var unverifiable = new List<(Guid Record, ExceptionDispatchInfo Refusal)>();
 
         foreach (var link in DocumentLinkFields.All)
@@ -1012,6 +1020,7 @@ public sealed partial class RecordContainerResolver
                 {
                     archive = archiveContainer;
                     filedEmail = await PlaceOfFiledEmailAsync(read.Row, ct).ConfigureAwait(false);
+                    isUnconfirmedEmail = IsUnconfirmedEmail(read.Row);
                 }
             }
             else if (ChildAncestorLinks.KindOf(link.TargetEntityLogicalName) is ChildAncestorLinks.RecordKind.Root
@@ -1076,7 +1085,8 @@ public sealed partial class RecordContainerResolver
             && row.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { Id: var parentId }
             && parentId != Guid.Empty && parentId != documentId)
         {
-            var viaParent = await DeriveCoreAsync(parentId, depth: 1, ct, withPrimary: withPrimary).ConfigureAwait(false);
+            var viaParent = await DeriveCoreAsync(
+                parentId, depth: 1, ct, withPrimary: withPrimary, child: (documentId, isEmailFile)).ConfigureAwait(false);
             return viaParent.Decided
                 ? viaParent with { Reason = $"the parent document's: {viaParent.Reason}" }
                 : DocumentContainerDerivation.Undecided($"the parent document's container: {viaParent.Reason}") with { OrdinaryWithoutContainer = viaParent.OrdinaryWithoutContainer };
@@ -1100,13 +1110,31 @@ public sealed partial class RecordContainerResolver
         {
             // Task 172: a filed email's file, unless the document is also linked to a record the email is not filed to. With one
             // container there is nothing to choose, so nothing more is read.
-            var primary = withPrimary && distinctPlain.Count > 1 && filedEmail is not null && archive is not null
-                          && linkedRecords.All(filedEmail.Email.Records.Contains)
-                ? await PrimaryOfFiledEmailAsync(filedEmail, archive, otherwise: distinctPlain[0], documentId, ct).ConfigureAwait(false)
-                : distinctPlain[0];
+            IReadOnlyList<Guid> documents = child is { } c ? [documentId, c.Id] : [documentId];
+            var primary = new FiledEmailPrimary(distinctPlain[0], IsSettled: false);
+            if (withPrimary && distinctPlain.Count > 1 && archive is not null)
+            {
+                if (filedEmail is not null && linkedRecords.All(filedEmail.Email.Records.Contains))
+                {
+                    primary = await PrimaryOfFiledEmailAsync(filedEmail, archive, otherwise: distinctPlain[0], documents, ct)
+                        .ConfigureAwait(false);
+                }
+                else if (isUnconfirmedEmail && _filedEmailContainerSince is not null)
+                {
+                    primary = await PrimaryOfUnconfirmedEmailAsync(archive, otherwise: distinctPlain[0], documents, ct).ConfigureAwait(false);
+                }
+            }
+
+            // Slice 2: only while the setting is set, and only for an email file: a child document put under the .eml by hand stays.
+            var mayMove = _filedEmailContainerSince is not null && child is not { IsEmailFile: false };
             return new DocumentContainerDerivation(
-                true, distinctPlain, primary, IsSecure: false,
-                $"the container(s) of its record(s) ({string.Join(", ", consulted)})" + (primary is null ? LevelNotKnown : string.Empty));
+                true, distinctPlain, primary.Container, IsSecure: false,
+                $"the container(s) of its record(s) ({string.Join(", ", consulted)})"
+                + (primary.Container is null ? LevelNotKnown : string.Empty))
+            {
+                MovesTo = mayMove && primary.IsSettled ? primary.Container : null,
+                IsPlaceUnknown = mayMove && primary.Container is null,
+            };
         }
 
         if (consulted.Count > 0)
@@ -1700,6 +1728,22 @@ public sealed record DocumentContainerDerivation(
     /// <summary>Is <paramref name="drive"/> one of the allowed containers? Never true when not decided.</summary>
     public bool Allows(string? drive)
         => Decided && AllowedContainers.Any(c => RecordContainerResolver.IsSameContainerId(c, drive));
+
+    /// <summary>
+    /// word-add-in-r1 task 172: the one allowed container a filed email's own file belongs in, so the re-file pass moves it there from
+    /// another allowed one (an email filed after it was stored, or narrowed since). <see langword="null"/>: it stays in any allowed
+    /// container. Always null while <c>Communication:FiledEmailContainerSince</c> is unset.
+    /// </summary>
+    public string? MovesTo { get; init; }
+
+    /// <summary>
+    /// Task 172: a filed email's own file whose Access Permission could not be told, so <see cref="MovesTo"/> is not known. The re-file
+    /// pass asks again. Never set while <c>Communication:FiledEmailContainerSince</c> is unset.
+    /// </summary>
+    public bool IsPlaceUnknown { get; init; }
+
+    /// <summary>Task 172: does a file in <paramref name="drive"/> belong in another allowed container (<see cref="MovesTo"/>)?</summary>
+    public bool MovesFrom(string? drive) => MovesTo is { } target && !RecordContainerResolver.IsSameContainerId(target, drive);
 
     /// <summary>
     /// #2159: derived for an UNFILED document (no record link and no parent document's filing applied): its owning business

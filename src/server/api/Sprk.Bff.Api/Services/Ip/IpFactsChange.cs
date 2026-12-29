@@ -27,13 +27,14 @@ public enum IpFactsChangeKind
     ActionDate,
 }
 
-/// <summary>A right a change was refused for: its id and the code. No text.</summary>
+/// <summary>A right the engine refused, or that could not get the corrected date: its id and the code. No text.</summary>
 public sealed record IpRefusedRight(Guid RightId, string Code);
 
 /// <summary>Where the follow-up of a change is: the pass it is in and how far that pass has come.</summary>
 /// <param name="StartedOn">When the pass started, before it read anything: UTC, rounded down to the whole second (<see cref="StartingAt"/>).</param>
 /// <param name="After">The last right the pass came to; null before the first one.</param>
-/// <param name="NotAllCopied">True when the pass left a right without the corrected date; null otherwise.</param>
+/// <param name="NotAllCopied">True when the pass left a right without the corrected date, when a right that others take the date from got it too short a time
+/// before (<see cref="IpFactsChangedJob.SettlesAfter"/>), or when a younger correction of the same right was or may have been open; null otherwise.</param>
 /// <param name="NotAllAnswered">True when the pass went past a right the engine did not answer for; null otherwise.</param>
 public sealed record IpFactsPlace(
     [property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null, bool? NotAllAnswered = null)
@@ -59,6 +60,9 @@ public sealed record IpFactsPlace(
 /// <param name="LastPassOn">When the last complete pass started, where the next one waits for some time after that: the row is old
 /// (<see cref="IpFactsChangedJob.RareAfter"/>), or the engine did not answer for every right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any
 /// other row, while a pass is under way, and once the row is closed.</param>
+/// <param name="NotCopied">The rights that the last kept copy found and that could not get the date, with the reason's code, at most
+/// <see cref="MaxNotCopied"/>; the log has all of them. Null when there are none, once the row is closed, and in a row that was stored before this member
+/// existed.</param>
 public sealed record IpFactsChange(
     [property: JsonRequired] Guid RightId,
     [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,
@@ -67,10 +71,14 @@ public sealed record IpFactsChange(
     IpFactsPlace? Place = null,
     IReadOnlyList<IpRefusedRight>? Refused = null,
     bool? MoreRefused = null,
-    DateTimeOffset? LastPassOn = null)
+    DateTimeOffset? LastPassOn = null,
+    IReadOnlyList<IpRefusedRight>? NotCopied = null)
 {
     /// <summary>The most refused rights a row holds. Past it <see cref="MoreRefused"/> says that there are more.</summary>
     public const int MaxRefused = 100;
+
+    /// <summary>The most rights without the date a row holds.</summary>
+    public const int MaxNotCopied = 100;
 
     /// <summary>Whether the engine is told about every right that descends from the changed one too: with another filing date, parent or filing type. With another
     /// entry date or Action date only, it is told about the changed right alone.</summary>
@@ -136,5 +144,9 @@ public sealed record IpFactsChange(
         && change.Kinds.All(Enum.IsDefined)
         && change.Kinds.Distinct().Count() == change.Kinds.Count
         && (change.ReplacedDate is null || change.Kinds.Contains(IpFactsChangeKind.FilingDate))
-        && (change.Refused is null || change.Refused.Count <= MaxRefused && change.Refused.All(r => r is not null && r.RightId != Guid.Empty && !string.IsNullOrWhiteSpace(r.Code)));
+        && AreValid(change.Refused, MaxRefused)
+        && AreValid(change.NotCopied, MaxNotCopied);
+
+    private static bool AreValid(IReadOnlyList<IpRefusedRight>? rights, int most) =>
+        rights is null || rights.Count <= most && rights.All(r => r is not null && r.RightId != Guid.Empty && !string.IsNullOrWhiteSpace(r.Code));
 }

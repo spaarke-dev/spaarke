@@ -708,4 +708,113 @@ describe('CreateIpRightWizard', () => {
       expect(await international()).toHaveValue('2026-04-01');
     });
   });
+
+  describe('a validation and a unitary patent (the date of their European patent)', () => {
+    const NOT_ENTERED = "Without this date, deadlines and renewals that depend on it can't be calculated.";
+    const EUROPEAN_TYPES = [
+      { id: G(14), code: 'XX-PAT-VAL', name: 'Validation', parentRule: 'optional', parentSameOffice: false },
+      { id: G(15), code: 'EP-PAT-UP', name: 'Unitary patent', parentRule: 'optional', parentSameOffice: false },
+    ];
+
+    /** The wizard on a validation or a unitary patent, titled, in an active stage unless `planned`; `parent` as in `openPhase`. */
+    async function openEuropean(
+      parent: { code: string; date: string | null } | 'unreadable',
+      over: { type?: 'XX-PAT-VAL' | 'EP-PAT-UP'; planned?: boolean } = {}
+    ) {
+      const type = over.type ?? 'XX-PAT-VAL';
+      const bff = fakeBff();
+      const lookups = bff.fetch.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+      bff.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+        url.includes('/api/ip/lookups/filing-types') ? response({ items: EUROPEAN_TYPES }) : lookups(url, init)
+      );
+      const { dataService } = fakeDataService();
+      (dataService.retrieveMultipleRecords as jest.Mock).mockResolvedValue({
+        entities: [
+          { sprk_ipstage_refid: G(20), sprk_name: 'Draft', sprk_lifecycle: 659490000, sprk_order: 10 },
+          { sprk_ipstage_refid: G(21), sprk_name: 'Filed', sprk_lifecycle: 659490001, sprk_order: 20 },
+        ],
+      });
+      (dataService.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) => {
+        if (table === 'sprk_ipfilingtype_ref') {
+          if (id === G(99)) return { sprk_code: parent === 'unreadable' ? '' : parent.code };
+          return id === G(14)
+            ? { sprk_creatingactioncode: 'ASSET.FILING.RECORDED', sprk_route: 659490006 }
+            : { sprk_creatingactioncode: 'NONE', sprk_route: 659490005 };
+        }
+        if (table === 'sprk_ipright' && id === G(30)) {
+          if (parent === 'unreadable') throw new Error('You are not allowed to read right P-SECRET.');
+          return { sprk_filingdate: parent.date, _sprk_filingtypeid_value: G(99) };
+        }
+        return { sprk_referencenumber: 'PAT-0001' };
+      });
+      renderWithProviders(
+        <CreateIpRightWizard
+          open
+          onClose={jest.fn()}
+          dataService={dataService}
+          authenticatedFetch={bff.fetch}
+          bffBaseUrl="https://bff.test"
+          seed={{ ipType: PATENT, family: { id: G(5), name: 'Family F' } }}
+        />
+      );
+      await screen.findByRole('option', { name: /US · United States/ });
+      choose(/^Office/, 'US');
+      await screen.findByRole('option', { name: 'Validation' });
+      choose(/^Filing type/, type);
+      fireEvent.change(await screen.findByRole('textbox', { name: /^Title/ }), { target: { value: 'Widget' } });
+      await screen.findByRole('option', { name: 'Filed' });
+      await screen.findByRole('option', { name: /P-0001/ });
+      if (!over.planned) choose(/^Stage/, G(21));
+      return { bff };
+    }
+    const filingDate = () => screen.findByLabelText(/^Filing Date/);
+    const createButton = () => screen.getByRole('button', { name: /Finish|Create/ });
+    async function create(bff: IFakeBff) {
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      fireEvent.click(createButton());
+      await screen.findByText('IP right created!');
+      return bff.calls.filter(c => c.method === 'POST')[0].body as Record<string, unknown>;
+    }
+
+    test.each<['XX-PAT-VAL' | 'EP-PAT-UP']>([['XX-PAT-VAL'], ['EP-PAT-UP']])(
+      '%s: the date of the European patent is shown as text and no filing date is sent',
+      async type => {
+        const { bff } = await openEuropean({ code: 'EP-PAT-EPCT', date: '2019-03-04' }, { type });
+        choose(/^Parent right/, G(30));
+        expect(await screen.findByRole('group', { name: 'Filing Date' })).toHaveTextContent('4 March 2019');
+        expect(screen.getByText('From the European patent')).toBeInTheDocument();
+        expect(screen.queryByText(/PCT application|International Filing Date/)).not.toBeInTheDocument();
+        expect(screen.queryAllByLabelText(/Date/).filter(e => e.tagName === 'INPUT')).toHaveLength(0);
+        expect(await create(bff)).not.toHaveProperty('sprk_filingdate');
+      }
+    );
+
+    test('a European patent with no recorded date: an active validation requires the date, and sends it', async () => {
+      const { bff } = await openEuropean({ code: 'EP-PAT-APP', date: null });
+      choose(/^Parent right/, G(30));
+      const field = await filingDate();
+      expect(field).toBeRequired();
+      expect(createButton()).toBeDisabled();
+      expect(screen.queryByText(NOT_ENTERED)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^National Phase Entry Date/)).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: '2019-03-04' } });
+      expect(await create(bff)).toMatchObject({ sprk_filingdate: '2019-03-04' });
+    });
+
+    test('Planned: the date is optional and the form says what depends on it', async () => {
+      const { bff } = await openEuropean({ code: 'EP-PAT-APP', date: null }, { planned: true });
+      choose(/^Parent right/, G(30));
+      expect(await filingDate()).not.toBeRequired();
+      expect(screen.getByText(NOT_ENTERED)).toBeInTheDocument();
+      expect(await create(bff)).not.toHaveProperty('sprk_filingdate');
+    });
+
+    test('a European patent the person cannot read: the date is a field and nothing is said about the parent', async () => {
+      await openEuropean('unreadable');
+      choose(/^Parent right/, G(30));
+      expect(await filingDate()).toBeRequired();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/could not be read|P-SECRET|From the European patent/)).not.toBeInTheDocument();
+    });
+  });
 });

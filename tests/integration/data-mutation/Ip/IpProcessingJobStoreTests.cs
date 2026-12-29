@@ -196,8 +196,8 @@ public sealed class IpProcessingJobStoreTests
         var open = await IpProcessingJobStore.OpenRowsAsync(_app.Object, FactsChanged, CancellationToken.None);
 
         open.Should().Equal(
-            new IpOpenJobRow(Id(4), day.AddHours(-4), true), new IpOpenJobRow(Id(3), day.AddHours(-3), false), new IpOpenJobRow(Id(2), day.AddHours(-2), false),
-            new IpOpenJobRow(Id(1), day.AddHours(-1), false), new IpOpenJobRow(Id(0), day, true));
+            new IpOpenJobRow(Id(4), day.AddHours(-4), true, "{}"), new IpOpenJobRow(Id(3), day.AddHours(-3), false), new IpOpenJobRow(Id(2), day.AddHours(-2), false),
+            new IpOpenJobRow(Id(1), day.AddHours(-1), false), new IpOpenJobRow(Id(0), day, true, "{}"));
     }
 
     [Fact]
@@ -276,10 +276,26 @@ public sealed class IpProcessingJobStoreTests
     {
         var change = new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate], Person,
             Place: new(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), Guid.NewGuid(), true, true), Refused: [new(Guid.NewGuid(), "a.code")], MoreRefused: true,
-            LastPassOn: new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero));
+            LastPassOn: new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero), NotCopied: [new(Guid.NewGuid(), "b.code")]);
 
         IpFactsChange.TryRead(change.ToContent(), out var read).Should().BeTrue();
         read.Should().BeEquivalentTo(change);
+    }
+
+    /// <summary>A row that was stored before the rights without the date were kept in it.</summary>
+    [Fact]
+    public void AnEarlierContent_WithoutTheRightsThatDoNotHaveTheDateYet_IsRead()
+    {
+        var after = Guid.NewGuid();
+        var earlier = $$"""{"rightId":"{{RightId:D}}","kinds":["DATE"],"personId":"{{Person:D}}","replacedDate":"2026-03-14","place":{"startedOn":"2026-12-01T09:00:00+00:00","after":"{{after:D}}","notAllCopied":true},"refused":[{"rightId":"{{after:D}}","code":"a.code"}],"lastPassOn":"2026-11-30T09:00:00+00:00"}""";
+
+        IpFactsChange.TryRead(earlier, out var read).Should().BeTrue();
+
+        read.Should().BeEquivalentTo(new IpFactsChange(RightId, [IpFactsChangeKind.FilingDate], Person, new DateOnly(2026, 3, 14),
+            new(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero), after, NotAllCopied: true), [new(after, "a.code")],
+            LastPassOn: new DateTimeOffset(2026, 11, 30, 9, 0, 0, TimeSpan.Zero)));
+        read!.NotCopied.Should().BeNull();
+        read.ToContent().Should().Be(earlier, "and stored again as it was");
     }
 
     [Theory]
@@ -299,6 +315,8 @@ public sealed class IpProcessingJobStoreTests
     [InlineData("""{"rightId":"R","kinds":["DATE"],"personId":"P","name":"x"}""")]
     [InlineData("""{"rightId":"R","kinds":["DATE"],"personId":"P","refused":[{"rightId":"R","code":""}]}""")]
     [InlineData("""{"rightId":"R","kinds":["DATE"],"personId":"P","refused":[null]}""")]
+    [InlineData("""{"rightId":"R","kinds":["DATE"],"personId":"P","notCopied":[{"rightId":"R","code":""}]}""")]
+    [InlineData("""{"rightId":"R","kinds":["DATE"],"personId":"P","notCopied":[null]}""")]
     public void AnyOtherContent_IsNotRead(string? content)
     {
         var text = content?.Replace("\"R\"", $"\"{RightId:D}\"", StringComparison.Ordinal).Replace("\"P\"", $"\"{Person:D}\"", StringComparison.Ordinal);

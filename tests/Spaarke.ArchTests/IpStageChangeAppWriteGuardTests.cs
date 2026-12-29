@@ -374,8 +374,8 @@ public class IpStageChangeAppWriteGuardTests
         [StageChange] = ("BaseDateColumns, sprk_filingtypeid",
             "Reads the dates and the filing type for the base-date rule; its one write is of StageChangeColumns, behind its own comparison (Real)."),
         ["Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection"] = ("sprk_filingdate, sprk_filingtypeid, sprk_parentrightid",
-            "The corrected date of a PCT application, copied to a phase right below it in every stage: the filing date and the person only, conditional on the version "
-            + "it read, and only over the replaced date or none. It reads and decides on no status."),
+            "The corrected date of a PCT application or a European patent, copied to a right below it that takes it, in every stage: the filing date and the person only, "
+            + "conditional on the version it read, and only over the replaced date or none; with a creating Action that runs from it, that Action's base date too. It reads and decides on no status."),
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService"] = ("sprk_iptype, sprk_officeid",
             "The create: reads the new row's office and type to confirm a duplicate identity. Its repair of a stored row fills mapped columns, and these are "
             + "fixed after create there (RecordTableRules)."),

@@ -4,7 +4,7 @@ namespace Spaarke.Dataverse.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1: the registry form of the filing date rule (<see cref="IpInternationalFilingDate"/>), its derivation: a right on a phase
-/// route that gives no filing date gets the one recorded on its PCT application. Fill-only: a date the row gives is left to
+/// route that gives no filing date gets the one recorded on its PCT application, a validation or a unitary patent the one on its European patent. Fill-only: a date the row gives is left to
 /// <see cref="IpInternationalFilingDateCheck"/>, and so is every row that could not be decided. A blank value is none given: the bulk writer
 /// leaves it out of an update and never sends it as a clear.
 /// </summary>
@@ -34,7 +34,7 @@ public sealed class IpInternationalFilingDateDerivation : IRowDerivation
             return DerivationResult.None;
         }
 
-        var decision = IpInternationalFilingDate.Decide(read.PhaseRight, read.Parent, namesFilingDate: false, filingDate: null, read.EntryDate);
+        var decision = IpInternationalFilingDate.Decide(read.Origin, read.Parent, namesFilingDate: false, filingDate: null, read.EntryDate);
         return decision is { Kind: IpFilingDateDecisionKind.Set, Date: { } date }
             ? DerivationResult.Propose(new Dictionary<string, object?>
             {
@@ -47,7 +47,8 @@ public sealed class IpInternationalFilingDateDerivation : IRowDerivation
 
 /// <summary>
 /// spaarke-ip-module-r1: the registry form of the filing date rule (<see cref="IpInternationalFilingDate"/>), its check: the filing date of a right on
-/// a phase route is the one recorded on its PCT application, or, with none recorded, a day before the entry date. The codes are the BFF's. A
+/// a phase route is the one recorded on its PCT application, or, with none recorded, a day before the entry date; that of a validation or a unitary
+/// patent is the one recorded on its European patent, or, with none recorded, the one given. The codes are the BFF's. A
 /// fact that was not loaded or not read refuses the row <see cref="IpRefusalCodes.CheckFailed"/>. A parent that does not exist keeps the
 /// refusal of <see cref="IpClassificationCheck"/>, which runs before this. A create is always judged; an update only when it names the filing
 /// type, the parent or one of the two dates.
@@ -78,7 +79,7 @@ public sealed class IpInternationalFilingDateCheck : IRowCheck
             return Undecided();
 
         // The derivation ran first, so a row that gave no date has the recorded one here.
-        var decision = IpInternationalFilingDate.Decide(read.PhaseRight, read.Parent, namesFilingDate: true, read.FilingDate, read.EntryDate);
+        var decision = IpInternationalFilingDate.Decide(read.Origin, read.Parent, namesFilingDate: true, read.FilingDate, read.EntryDate);
         return decision.Kind switch
         {
             IpFilingDateDecisionKind.Admit => CheckResult.Accept,
@@ -96,7 +97,7 @@ public sealed class IpInternationalFilingDateCheck : IRowCheck
 internal static class IpInternationalFilingDateRow
 {
     /// <summary>The row's inputs to the decision.</summary>
-    internal sealed record Input(bool PhaseRight, IpPctParent Parent, DateOnly? FilingDate, DateOnly? EntryDate);
+    internal sealed record Input(IpFilingDateOrigin Origin, IpPctParent Parent, DateOnly? FilingDate, DateOnly? EntryDate);
 
     private static readonly string[] JudgedColumns =
         [IpNumbering.FilingTypeColumn, IpClassification.ParentColumn, .. IpBaseDateMap.BaseDateColumns];
@@ -124,18 +125,19 @@ internal static class IpInternationalFilingDateRow
     {
         // A right with no filing type is on no route. One given without an id is IpLookupIdCheck's to refuse.
         if (!IsJudged(row) || Id(row, IpNumbering.FilingTypeColumn) is not { } filingTypeId)
-            return new Input(false, IpPctParent.None, null, null);
+            return new Input(IpFilingDateOrigin.Own, IpPctParent.None, null, null);
         if (!refs.Lookup(IpRuleFacts.FilingType, filingTypeId).TryGetValue(out var type) || type is not { State: IpReadState.Read, Value: { } filingType })
             return null;
-        if (!IpInternationalFilingDate.IsPhaseRoute(filingType.Route))
-            return new Input(false, IpPctParent.None, null, null);
+        var origin = IpInternationalFilingDate.OriginOf(filingType.Route);
+        if (origin == IpFilingDateOrigin.Own)
+            return new Input(origin, IpPctParent.None, null, null);
         if (!IpInternationalFilingDate.TryReadDate(row.GetMergedValue(IpBaseDateMap.FilingDateColumn), out var filed)
             || !IpInternationalFilingDate.TryReadDate(row.GetMergedValue(IpBaseDateMap.NationalPhaseEntryDateColumn), out var entered))
         {
             return null;
         }
 
-        return new Input(true, ParentOf(row, refs), filed, entered);
+        return new Input(origin, ParentOf(row, refs), filed, entered);
     }
 
     private static IpPctParent ParentOf(InvariantRow row, IReferenceSnapshot refs)

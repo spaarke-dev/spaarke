@@ -21,7 +21,7 @@ export {
   changeIpRightKeyFields,
   changeIpRightStage,
   fetchIpClosedReasonChoices,
-  fetchIpPhaseFilingTypeIds,
+  fetchIpDateSourceTypes,
   fetchIpRightStageChoices,
   readIpRightActionsLaunch,
   readIpRightForActions,
@@ -38,6 +38,7 @@ export type {
   IIpStageChoice,
   IIpStageForm,
   IpBaseDateColumn,
+  IpDateSourceTypes,
   IpFollowOutcome,
   IpRightKeyField,
 } from './ipRightActionsService';

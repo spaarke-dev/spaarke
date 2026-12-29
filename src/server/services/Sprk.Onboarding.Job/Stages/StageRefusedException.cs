@@ -10,7 +10,7 @@ public sealed class StageRefusedException(string code) : Exception("The stage wa
     public string Code { get; } = code;
 }
 
-/// <summary>The stable reasons of the extract and profile stages. Safe to log. The batch's and the run's own codes stand on
+/// <summary>The stable reasons of the extract, profile and map stages. Safe to log. The batch's and the run's own codes stand on
 /// <c>ImportBatchStore</c>, <c>ImportBatchStateMachine</c> and <c>ImportBatchStageRuns</c>.</summary>
 public static class StageCodes
 {
@@ -41,8 +41,25 @@ public static class StageCodes
     /// <summary>A source column has the name staging keeps for the row number.</summary>
     public const string SourceColumnReserved = "ONBOARDING_SOURCE_COLUMN_RESERVED";
 
-    /// <summary>The batch has no extract summary.</summary>
+    /// <summary>The batch has no extract summary, or none of its last extract run.</summary>
     public const string ExtractSummaryMissing = "ONBOARDING_EXTRACT_SUMMARY_MISSING";
+
+    /// <summary>The batch has no extract run, or its last one is not Completed.</summary>
+    public const string ExtractNotFinished = "ONBOARDING_EXTRACT_NOT_FINISHED";
+
+    /// <summary>
+    /// The last extract does not serve the newest mapping version: that version reads a source set or a column the extract did not take, or
+    /// names another source format or other options than the version the extract used, or that version cannot be read. Extract again. The
+    /// mapping summary names what is missing.
+    /// </summary>
+    public const string ExtractOutdated = "ONBOARDING_EXTRACT_OUTDATED";
+
+    /// <summary>The mapping names a source set or a column the source does not have, and the extract used the same version: correct the
+    /// mapping. The mapping summary names them.</summary>
+    public const string MappingSourceUnknown = "ONBOARDING_MAPPING_SOURCE_UNKNOWN";
+
+    /// <summary>A code list names a target that Dataverse does not have; the mapping summary names them.</summary>
+    public const string CodeListsInvalid = "ONBOARDING_CODE_LISTS_INVALID";
 
     /// <summary>Staging holds another number of rows than the stage that wrote them states.</summary>
     public const string StagedRowsDiffer = "ONBOARDING_STAGED_ROWS_DIFFER";

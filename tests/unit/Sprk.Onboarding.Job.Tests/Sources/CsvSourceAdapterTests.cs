@@ -26,6 +26,7 @@ public class CsvSourceAdapterTests
         var rows = await Adapter.RowsAsync("people", ("delimiter", delimiter));
 
         sets.Should().ContainSingle().Which.Columns.Should().Equal("id", "name");
+        sets.Single().ColumnsFromData.Should().BeFalse("the header names every column");
         rows.Should().ContainSingle().Which.Cells().Should().Equal("1", "a,b");
     }
 
@@ -84,8 +85,23 @@ public class CsvSourceAdapterTests
         var rows = await Adapter.RowsAsync("people", ("header", "false"));
 
         sets.Single().Columns.Should().Equal("column1", "column2");
+        sets.Single().ColumnsFromData.Should().BeFalse("every row has the width of the first");
         rows.Take(2).Select(r => r.Values["column2"]).Should().Equal("a", "b");
         rows[2].Error!.Code.Should().Be(SourceErrorCodes.ColumnCount);
+    }
+
+    [Theory]
+    [InlineData("", "true")]
+    [InlineData("", "false")]
+    [InlineData("1,\"x\"y\n", "false")] // no row can be read
+    public async Task ReadSchema_NothingShowsTheColumns_HasNone_AndSaysTheyComeFromTheData(string text, string header)
+    {
+        _files.Add("people.csv", text);
+
+        var set = (await Adapter.SetsAsync(("header", header))).Single();
+
+        set.Columns.Should().BeEmpty();
+        set.ColumnsFromData.Should().BeTrue();
     }
 
     [Fact]

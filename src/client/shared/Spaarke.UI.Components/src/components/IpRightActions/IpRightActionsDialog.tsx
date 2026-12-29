@@ -9,10 +9,12 @@
  *   - Set dates          -> `PATCH /api/ip/rights/{id}/base-date`        (filing date, national-phase entry date: set or clear)
  *   - Change key fields  -> `PATCH /api/ip/sprk_ipright/{id}/key-fields` (office, filing type, parent, numbers, the four facts)
  *
- * A right whose filing type is on a PCT phase route has the filing date of its PCT application: a date the person can read there is
- * shown and not edited (Set dates), and shown as what a filing type or parent change brings (Change key fields). A filing type
- * change into or out of those routes, on a right with a filing date, otherwise asks for the filing date for the new type; on a PCT phase
- * route, and for a right that is not in an active stage, it can also be left without one. A PCT application the person can't read is not
+ * A right on a PCT phase route has the filing date of its PCT application, and a validation or a unitary patent that of its European
+ * patent: a date the person can read there is shown and not edited (Set dates), and shown as what a filing type or parent change brings
+ * (Change key fields). In Set dates, a right that holds another date or none takes it only while "Save this as the filing date of this
+ * right" is ticked, as it is at first. A filing type change after which the date comes from elsewhere (the right itself, a PCT application, a European
+ * patent), on a right with a filing date, otherwise asks for the filing date for the new type; on a PCT phase route, and for a right
+ * that is not in an active stage, it can also be left without one. A PCT application or European patent the person can't read is not
  * mentioned: the server's refusal is all they see.
  *
  * A right that is closed as lapsed (by the closed reason's code) has "Reinstate" as its first section instead of "Change stage"
@@ -22,7 +24,7 @@
  *
  * The BFF is the judge: a refusal (400/403/404/409/500) is shown verbatim (ProblemDetails title and detail) in the dialog's error
  * area and the dialog stays open; a 409 that says the right changed offers to reload it, and so does the refusal of a filing date that the
- * dialog showed as the PCT application's. A change that got no answer may have been saved: the dialog says so and offers to reload. A
+ * dialog showed as that of the PCT application or European patent. A change that got no answer may have been saved: the dialog says so and offers to reload. A
  * success closes the dialog; the launcher refreshes the form (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards'
  * convention). A key-field change that was saved with notices keeps the dialog open: it shows each message, verbatim, as a warning until
  * the person closes it.
@@ -61,10 +63,12 @@ import {
   fetchIpAllowedParents,
   fetchIpFilingTypes,
   fetchIpOffices,
-  readPctFilingDate,
+  IP_DATE_SOURCE_NAMES,
+  readIpParentFilingDate,
   type IIpFilingTypeOption,
   type IIpOffice,
   type IIpParentOption,
+  type IpFilingDateSource,
 } from '../CreateIpRightWizard/ipRightService';
 import {
   NO_RIGHT_NAMED,
@@ -79,18 +83,19 @@ import {
   currentKeyFields,
   datesProblem,
   fetchIpClosedReasonChoices,
-  fetchIpPhaseFilingTypeIds,
+  fetchIpDateSourceTypes,
   fetchIpRightStageChoices,
   filingDateWithType,
   filingDateWithTypeProblem,
   keyFieldsProblem,
-  pctParentAfterChange,
+  dateParentAfterChange,
   problemOfThrown,
   readIpRightForActions,
   type IIpActionProblem,
   type IIpClosedReasonChoice,
   type IIpDatesForm,
   type IIpFollowedRight,
+  type IpDateSourceTypes,
   type IIpKeyFieldsForm,
   type IIpRightCurrent,
   type IIpStageChoice,
@@ -190,7 +195,7 @@ const useStyles = makeStyles({
 // ---------------------------------------------------------------------------
 
 const NO_ITEMS: never[] = [];
-const NO_TYPES: ReadonlySet<string> = new Set<string>();
+const NO_TYPES: IpDateSourceTypes = new Map();
 
 function messageOf(err: unknown, what: string): string {
   const detail = err instanceof Error && err.message ? err.message : '';
@@ -234,18 +239,19 @@ interface ILoaded {
   stagesError: string | null;
   reasons: IIpClosedReasonChoice[];
   reasonsError: string | null;
-  /** The filing types on a PCT phase route, and why they could not be read. */
-  phaseTypes: ReadonlySet<string>;
-  phaseTypesError: string | null;
-  /** The filing date recorded on the right's PCT application, when the person can read it. */
-  pctFilingDate: string | null;
+  /** The filing types whose rights take their filing date from the parent, and why they could not be read. */
+  dateTypes: IpDateSourceTypes;
+  dateTypesError: string | null;
+  /** The filing date recorded on the right's PCT application or European patent, when the person can read it. */
+  parentFilingDate: string | null;
   /** The right is closed as lapsed, and the server says that it can be reinstated. */
   reinstatable: boolean;
 }
 
 /**
- * Reads the right, its stages, the closed reasons and the PCT phase filing types, as the caller; for a right on such a type the date of
- * its PCT application, and for a right closed as lapsed whether it can be reinstated. Rejects only when the right cannot be read.
+ * Reads the right, its stages, the closed reasons and the filing types whose date comes from the parent, as the caller; for a right on
+ * such a type the date of its PCT application or European patent, and for a right closed as lapsed whether it can be reinstated. Rejects
+ * only when the right cannot be read.
  */
 async function loadRight(
   dataService: IDataService,
@@ -253,23 +259,22 @@ async function loadRight(
   askReinstatable: (id: string) => Promise<boolean>
 ): Promise<ILoaded> {
   const current = await readIpRightForActions(dataService, id);
-  const [stages, reasons, phaseTypes] = await Promise.allSettled([
+  const [stages, reasons, dateTypes] = await Promise.allSettled([
     current.ipType === null ? Promise.resolve([]) : fetchIpRightStageChoices(dataService, current.ipType),
     fetchIpClosedReasonChoices(dataService),
-    fetchIpPhaseFilingTypeIds(dataService),
+    fetchIpDateSourceTypes(dataService),
   ]);
-  const phaseTypeIds = phaseTypes.status === 'fulfilled' ? phaseTypes.value : NO_TYPES;
+  const sourceTypes = dateTypes.status === 'fulfilled' ? dateTypes.value : NO_TYPES;
+  const dateSource = sourceTypes.get(current.filingType.id);
   const reasonRows = reasons.status === 'fulfilled' ? reasons.value : [];
   return {
     current,
-    phaseTypes: phaseTypeIds,
-    phaseTypesError:
-      phaseTypes.status === 'rejected'
-        ? messageOf(phaseTypes.reason, 'The routes of the filing types could not be loaded')
+    dateTypes: sourceTypes,
+    dateTypesError:
+      dateTypes.status === 'rejected'
+        ? messageOf(dateTypes.reason, 'The routes of the filing types could not be loaded')
         : null,
-    pctFilingDate: phaseTypeIds.has(current.filingType.id)
-      ? await readPctFilingDate(dataService, current.parent.id)
-      : null,
+    parentFilingDate: dateSource ? await readIpParentFilingDate(dataService, current.parent.id, dateSource) : null,
     reinstatable: isLapsedRight(current, reasonRows) && (await askReinstatable(current.id)),
     stages: stages.status === 'fulfilled' ? stages.value : [],
     stagesError: stages.status === 'rejected' ? messageOf(stages.reason, 'The stages could not be loaded') : null,
@@ -284,8 +289,8 @@ const NO_STAGES: IIpStageChoice[] = [];
 /** The 409 codes of the three routes that mean the right changed since it was read. Any other code is about the right as it is. */
 const CHANGED_SINCE_READ = ['ip_change_conflict'];
 
-/** The refusal of a filing date that is not the PCT application's. */
-const NOT_THE_PCT_DATE = 'ip_filing_date_not_pct';
+/** The refusals of a filing date that is not the PCT application's, or not the European patent's. */
+const NOT_THE_PARENT_DATE = ['ip_filing_date_not_pct', 'ip_filing_date_not_european'];
 
 const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   open,
@@ -305,13 +310,13 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const [loadCount, setLoadCount] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState<IIpActionProblem | null>(null);
-  /** The change that was sent last had the filing date that the dialog showed as the PCT application's. */
-  const [sentPctDate, setSentPctDate] = React.useState(false);
+  /** The change that was sent last had the filing date that the dialog showed as the parent's. */
+  const [sentParentDate, setSentParentDate] = React.useState(false);
   /** A change of this right got no answer, so what is behind the dialog may be old. */
   const maybeSaved = React.useRef(false);
   /** What the server said about the saved change; while there is any, the dialog shows only that. */
   const [notices, setNotices] = React.useState<readonly string[]>(NO_ITEMS);
-  /** What the rights below a PCT application hold after its date was saved, as the server said; shown with the notices. */
+  /** What the rights that take this right's date hold after it was saved, as the server said; shown with the notices. */
   const [followed, setFollowed] = React.useState<readonly IIpFollowedRight[]>(NO_ITEMS);
 
   const [stageForm, setStageForm] = React.useState<IIpStageForm>({ stageId: '', closedReasonId: '' });
@@ -346,8 +351,11 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         stageId: right.stage.id,
         closedReasonId: isLapsedRight(right, next.reasons) ? '' : right.closedReason.id,
       });
-      // The PCT application's date is the right's filing date: a right that holds another one is corrected by saving the dates.
-      setDatesForm({ ...currentDates(right), ...(next.pctFilingDate ? { sprk_filingdate: next.pctFilingDate } : {}) });
+      // The parent's date is the right's filing date: for a right that holds another one, saving it starts ticked (`DatesSection`).
+      setDatesForm({
+        ...currentDates(right),
+        ...(next.parentFilingDate ? { sprk_filingdate: next.parentFilingDate } : {}),
+      });
       setDatesAgain(NO_ITEMS);
       setKeysForm(currentKeyFields(right));
       setTypeFilingDate('');
@@ -456,18 +464,28 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   );
 
   // ── The filing date a filing type or parent change brings, or asks for ─────────────────────────────────────────────
-  const phaseTypes = loaded?.phaseTypes ?? NO_TYPES;
-  const pctParentId = current && keysForm ? pctParentAfterChange(current, keysForm, phaseTypes) : '';
-  const pctRead = useKeyedList<{ parentId: string; date: string | null }>(
-    pctParentId || null,
-    async () => [{ parentId: pctParentId, date: await readPctFilingDate(dataService, pctParentId) }],
+  const dateTypes = loaded?.dateTypes ?? NO_TYPES;
+  const dateParentId = current && keysForm ? dateParentAfterChange(current, keysForm, dateTypes) : '';
+  const newSource = keysForm ? dateTypes.get(keysForm.sprk_filingtypeid) : undefined;
+  const parentDateKey = dateParentId && newSource ? `${newSource}|${dateParentId}` : null;
+  const parentDateRead = useKeyedList<{ key: string; date: string | null }>(
+    parentDateKey,
+    async () => [
+      {
+        key: parentDateKey as string,
+        date: await readIpParentFilingDate(dataService, dateParentId, newSource as IpFilingDateSource),
+      },
+    ],
     'The parent right could not be read'
   );
-  // An answer for another parent is no answer for this one.
-  const pct = pctRead.items.find(answer => answer.parentId === pctParentId);
+  // An answer for another parent, or for the other kind of source, is no answer for this one.
+  const parentDate = parentDateRead.items.find(answer => answer.key === parentDateKey);
   const filingDateNeed =
     current && keysForm
-      ? filingDateWithType(current, keysForm, phaseTypes, { loading: pct === undefined, date: pct?.date ?? null })
+      ? filingDateWithType(current, keysForm, dateTypes, {
+          loading: parentDate === undefined,
+          date: parentDate?.date ?? null,
+        })
       : ({ kind: 'none' } as const);
 
   // ── The body the current section would send (null = nothing to send) ───────────────────────────────────────────────
@@ -485,7 +503,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     if (!current || busy) return;
     setBusy(true);
     setProblem(null);
-    setSentPctDate(tab === 'dates' && loaded?.pctFilingDate != null);
+    setSentParentDate(tab === 'dates' && loaded?.parentFilingDate != null && datesBody?.sprk_filingdate != null);
     let said: string[] = [];
     let rights: IIpFollowedRight[] = [];
     try {
@@ -551,8 +569,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   }, [busy, outcomeUnknown, onChanged, onClose]);
 
   const staleRead = problem?.status === 409 && (!problem.code || CHANGED_SINCE_READ.includes(problem.code));
-  const stalePctDate = sentPctDate && problem?.code === NOT_THE_PCT_DATE;
-  const canReload = staleRead || stalePctDate || problem?.mayBeSaved === true;
+  const staleParentDate = sentParentDate && NOT_THE_PARENT_DATE.includes(problem?.code ?? '');
+  const canReload = staleRead || staleParentDate || problem?.mayBeSaved === true;
+  const dateSource = current ? (dateTypes.get(current.filingType.id) ?? null) : null;
 
   // ── Body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const errorArea = problem && (
@@ -561,9 +580,10 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         <MessageBarTitle>{problem.title}</MessageBarTitle>
         {problem.detail}
         {staleRead && <div>The right changed since this dialog read it. Reload to see its current values.</div>}
-        {stalePctDate && (
+        {staleParentDate && dateSource && (
           <div>
-            The filing date of the PCT application changed since this dialog read it. Reload to see its current date.
+            The filing date of {IP_DATE_SOURCE_NAMES[dateSource]} changed since this dialog read it. Reload to see its
+            current date.
           </div>
         )}
       </MessageBarBody>
@@ -675,9 +695,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             onAgainChange={setDatesAgain}
             problem={datesProblem(datesForm)}
             disabled={busy}
-            phase={phaseTypes.has(current.filingType.id)}
-            phaseTypesError={loaded.phaseTypesError}
-            pctFilingDate={loaded.pctFilingDate}
+            source={dateSource}
+            dateTypesError={loaded.dateTypesError}
+            parentFilingDate={loaded.parentFilingDate}
           />
         )}
         {tab === 'keys' && (
@@ -694,7 +714,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             }}
             problem={keyFieldsProblem(keysForm) ?? filingDateWithTypeProblem(filingDateNeed, typeFilingDate)}
             disabled={busy}
-            phaseTypesError={loaded.phaseTypesError}
+            dateTypesError={loaded.dateTypesError}
             filingDateNeed={filingDateNeed}
             filingDate={typeFilingDate}
             onFilingDateChange={setTypeFilingDate}

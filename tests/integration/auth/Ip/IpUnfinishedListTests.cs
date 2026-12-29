@@ -37,6 +37,9 @@ public sealed class IpUnfinishedListTests
     private static readonly Guid DirectType = Guid.Parse("0b450000-0000-4000-8000-0000000000f3");
     private static readonly Guid NoActionType = Guid.Parse("0b450000-0000-4000-8000-0000000000f4");
     private static readonly Guid UncodedType = Guid.Parse("0b450000-0000-4000-8000-0000000000f5");
+    private static readonly Guid ValidationType = Guid.Parse("0b450000-0000-4000-8000-0000000000f6");
+    private static readonly Guid UnitaryType = Guid.Parse("0b450000-0000-4000-8000-0000000000f7");
+    private static readonly Guid EuropeanType = Guid.Parse("0b450000-0000-4000-8000-0000000000f8");
     private static readonly DateTime Now = new(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
     private static readonly DateOnly Old = new(2026, 3, 14);
     private static readonly DateOnly New = new(2026, 4, 1);
@@ -55,7 +58,10 @@ public sealed class IpUnfinishedListTests
         Type(NationalType, "US-PAT-NP", 659490002, IpBaseDateMap.NationalPhaseEntryCode);
         Type(RegionalType, "EP-PAT-RP", 659490004, IpBaseDateMap.NationalPhaseEntryCode);
         Type(DirectType, "US-PAT-DIR", 659490000, IpBaseDateMap.FilingCode);
-        Type(NoActionType, "EP-PAT-UP", 659490000, IpBaseDateMap.NoActionSentinel);
+        Type(NoActionType, "XX-NONE", 659490000, IpBaseDateMap.NoActionSentinel);
+        Type(ValidationType, "XX-PAT-VAL", 659490006, IpBaseDateMap.FilingCode);
+        Type(UnitaryType, "EP-PAT-UP", 659490005, IpBaseDateMap.NoActionSentinel);
+        Type(EuropeanType, "EP-PAT-APP", 659490000, IpBaseDateMap.FilingCode);
     }
 
     // ── The world ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -216,6 +222,41 @@ public sealed class IpUnfinishedListTests
             Entry(IpUnfinishedList.OtherFilingDate, none, IpUnfinishedList.NoDateCode));
     }
 
+    [Theory]
+    [InlineData("EP-PAT-APP", 659490000)]
+    [InlineData("EP-PAT-EPCT", 659490004)]
+    [InlineData("EP-PAT-DIV", 659490000)]
+    public async Task APartOfAEuropeanPatent_IsListed_WhenItDoesNotHoldTheDateOfThatPatent(string code, int route)
+    {
+        Type(EuropeanType, code, route, null);
+        var patent = RightAt(N(1), EuropeanType, date: New);
+        RightAt(N(2), ValidationType, patent, New);
+        var other = RightAt(N(3), ValidationType, patent, Old);
+        var none = RightAt(N(4), UnitaryType, patent);
+        RightAt(N(5), DirectType, patent, Old);
+        RightAt(N(6), NationalType, patent, Old);
+        RightAt(N(7), ValidationType, RightAt(N(8), EuropeanType), Old);
+        RightAt(N(9), ValidationType, RightAt(N(10), PctType, date: New), Old);
+        RightAt(N(11), UnitaryType, RightAt(N(12), DirectType, date: New), Old);
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.OtherFilingDate, other, IpUnfinishedList.OtherDateCode),
+            Entry(IpUnfinishedList.OtherFilingDate, none, IpUnfinishedList.NoDateCode));
+    }
+
+    /// <summary>The European patent holds another date than its PCT application, and a validation another one than the patent: each is compared with the right
+    /// directly above it.</summary>
+    [Fact]
+    public async Task EachLevel_IsComparedWithTheRightDirectlyAbove()
+    {
+        Type(EuropeanType, "EP-PAT-EPCT", 659490004, IpBaseDateMap.NationalPhaseEntryCode);
+        var patent = RightAt(N(2), EuropeanType, RightAt(N(1), PctType, date: New), Old);
+        RightAt(N(3), ValidationType, patent, Old);
+        var part = RightAt(N(4), ValidationType, patent, New);
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.OtherFilingDate, patent, IpUnfinishedList.OtherDateCode),
+            Entry(IpUnfinishedList.OtherFilingDate, part, IpUnfinishedList.OtherDateCode));
+    }
+
     [Fact]
     public async Task ARightTheEngineRefused_IsListed_FromOpenAndFromFailedRequests()
     {
@@ -324,14 +365,16 @@ public sealed class IpUnfinishedListTests
             text.Should().NotContain(hidden.ToString("D")).And.NotContain(NameOf(hidden));
     }
 
-    /// <summary>The entry compares two rights, so it needs both. Without the PCT application the answer is the one for a right the caller can't read.</summary>
+    /// <summary>The entry compares two rights, so it needs both. Without the right above, the answer is the one for a right the caller can't read.</summary>
     [Theory]
-    [InlineData(IpUnfinishedList.OtherDateCode)]
-    [InlineData(IpUnfinishedList.NoDateCode)]
-    public async Task APhaseRight_IsListed_OnlyWhenTheCallerCanReadItsPctApplicationToo(string code)
+    [InlineData(IpUnfinishedList.OtherDateCode, false)]
+    [InlineData(IpUnfinishedList.NoDateCode, false)]
+    [InlineData(IpUnfinishedList.OtherDateCode, true)]
+    [InlineData(IpUnfinishedList.NoDateCode, true)]
+    public async Task ARightWithAnotherDate_IsListed_OnlyWhenTheCallerCanReadTheRightAboveToo(string code, bool european)
     {
-        var pct = RightAt(N(1), PctType, date: New, hidden: true);
-        var right = RightAt(N(2), NationalType, pct, code == IpUnfinishedList.OtherDateCode ? Old : null, hidden: true);
+        var pct = RightAt(N(1), european ? EuropeanType : PctType, date: New, hidden: true);
+        var right = RightAt(N(2), european ? ValidationType : NationalType, pct, code == IpUnfinishedList.OtherDateCode ? Old : null, hidden: true);
         var neither = JsonSerializer.Serialize(await ReadAsync());
 
         _caller.Readable[right] = NameOf(right);
@@ -546,7 +589,7 @@ public sealed class IpUnfinishedListTests
 
         _world.RemoveWhere("sprk_processingjob", _ => true);
         _world.PageSize = 2;
-        for (var n = 0; n < 2 * IpUnfinishedList.MaxPhaseRightPages; n++)
+        for (var n = 0; n < 2 * IpUnfinishedList.MaxComparedRightPages; n++)
             RightAt(N(0x100 + n), NationalType, pct, New);
         Exactly(await ReadAsync());
         RightAt(N(0x200), NationalType, pct, Old);

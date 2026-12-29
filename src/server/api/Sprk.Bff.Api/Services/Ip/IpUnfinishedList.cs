@@ -21,8 +21,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <item>the change requests (<see cref="IpProcessingJobStore.UnfinishedRowsAsync"/>): open for <see cref="IpFactsChangedJob.OldAfter"/> or longer
 /// (<see cref="ChangeOpen"/>), and one entry, without a right, for all the rows that can't be used (<see cref="ChangeNotUsable"/>). A change that did not happen
 /// gives no entry (<see cref="DidNotHappen"/>);</item>
-/// <item>phase rights that hold another filing date than the PCT application above them, or none while it has one (<see cref="OtherFilingDate"/>), compared as
-/// they are now. An application without a date is compared with nothing: the right's own date is then a person's;</item>
+/// <item>rights that hold another filing date than the right directly above them that it comes from, or none while that one has one
+/// (<see cref="OtherFilingDate"/>), compared as they are now: phase rights with their PCT application, validations and unitary patents with their European
+/// patent. One without a date is compared with nothing: the date of the right below is then a person's;</item>
 /// <item>rights the engine refused (<see cref="EngineRefused"/>), from open requests and from those closed with status Failed;</item>
 /// <item>statements "closed by mistake" and settlements that are not trusted, and answers that differ, as <see cref="IpClosedByMistakeReader"/> says;</item>
 /// <item>rights with a creating Action of another filing type than they have (<see cref="FilingTypeAction"/>), worded by the filing type change's own decision
@@ -30,8 +31,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpCreatingActionWriter.NoDeletedMark"/>), so the second has no entries today.</item>
 /// </list>
 /// <para><b>What the caller sees.</b> Each right is then read AS THE CALLER (id and name). Only a right they can read is in the answer. An entry that is decided
-/// on, or takes something from, another right as well needs that right too: a phase right is shown only to a caller who can read its PCT application, and a
-/// statement or true outcome only to one who can read every right that its records and its renewal name. The time of a refusal comes from the change request of
+/// on, or takes something from, another right as well needs that right too: a right with another filing date is shown only to a caller who can also read the
+/// PCT application or European patent it is compared with, and a statement or true outcome only to one who can read every right that its records and its renewal name. The time of a refusal comes from the change request of
 /// the changed right, and is given only to a caller who can read that one. When there is at least one entry that is not shown, the answer has one general mark
 /// (<see cref="Answer.OthersExist"/>): no number, no kind, not beside a right. The caller's read is made also when nothing was found, so its failure says nothing
 /// about what exists; the log has ids and codes only.</para>
@@ -42,7 +43,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// registration, no background work.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: the follow-up's heartbeat has counts, and each reader answers for rights that a caller
 /// names. (2) Extension: none lists rights across the module, or trims them to a caller. (3) Cost of doing nothing: an administrator can't see that a change
-/// has no follow-up, that a phase right kept an earlier date, or that a statement can't be used.</para>
+/// has no follow-up, that a right kept an earlier date than the one it comes from, or that a statement can't be used.</para>
 /// <para>ADR-010: a static class; no DI registration. ADR-015: ids, codes and exception types are logged, never a name or a date.</para>
 /// </remarks>
 internal static class IpUnfinishedList
@@ -55,7 +56,7 @@ internal static class IpUnfinishedList
     /// <summary>There are change requests that can't be used. One entry for all of them, without a right.</summary>
     internal const string ChangeNotUsable = "CHANGE_NOT_USABLE";
 
-    /// <summary>The phase right does not hold the filing date of its PCT application (<see cref="OtherDateCode"/>, <see cref="NoDateCode"/>).</summary>
+    /// <summary>The right does not hold the filing date of its PCT application or its European patent (<see cref="OtherDateCode"/>, <see cref="NoDateCode"/>).</summary>
     internal const string OtherFilingDate = "OTHER_FILING_DATE";
 
     /// <summary>The engine refused the right; the code is the engine's.</summary>
@@ -78,10 +79,10 @@ internal static class IpUnfinishedList
     internal static readonly IReadOnlyList<string> Kinds =
         [ChangeOpen, ChangeNotUsable, OtherFilingDate, EngineRefused, MistakeNotTrusted, SettlementNotTrusted, AnswersDiffer, FilingTypeAction];
 
-    /// <summary>The phase right holds another date.</summary>
+    /// <summary>The right holds another date.</summary>
     internal const string OtherDateCode = "OTHER_DATE";
 
-    /// <summary>The phase right holds no date.</summary>
+    /// <summary>The right holds no date.</summary>
     internal const string NoDateCode = "NO_DATE";
 
     private static readonly string[] ChangeKinds = [ChangeOpen, ChangeNotUsable, EngineRefused];
@@ -95,10 +96,11 @@ internal static class IpUnfinishedList
     /// <summary>The most change requests of each of the two queries: those not closed, and those closed with a refused right.</summary>
     internal const int MaxChangeRequests = 500;
 
-    /// <summary>The most phase rights compared: this many pages of <see cref="PhaseRightsPage"/>.</summary>
-    internal const int MaxPhaseRightPages = 5;
+    /// <summary>The most rights compared with the PCT application above them, and the most with the European patent: this many pages of
+    /// <see cref="ComparedRightsPage"/>.</summary>
+    internal const int MaxComparedRightPages = 5;
 
-    internal const int PhaseRightsPage = 5000;
+    internal const int ComparedRightsPage = 5000;
 
     /// <summary>The most rights whose statements are read, <see cref="CorrectedCompletionActions.RightsPerRead"/> at a time.</summary>
     internal const int MaxRightsWithStatements = 200;
@@ -139,7 +141,8 @@ internal static class IpUnfinishedList
         var found = new Findings();
         var types = new Lazy<Task<IReadOnlyList<FilingType>>>(() => FilingTypesAsync(entities, ct));
         await FromAsync(ChangeKinds, () => ChangesAsync(entities, found, clock.GetUtcNow().UtcDateTime, logger, ct)).ConfigureAwait(false);
-        await FromAsync([OtherFilingDate], () => PhaseRightsAsync(entities, types, found, ct)).ConfigureAwait(false);
+        foreach (var origin in (IpFilingDateOrigin[])[IpFilingDateOrigin.PctApplication, IpFilingDateOrigin.EuropeanPatent])
+            await FromAsync([OtherFilingDate], () => OtherDatesAsync(origin, entities, types, found, ct)).ConfigureAwait(false);
         await FromAsync(MistakeKinds, () => MistakesAsync(mistakes, found, ct)).ConfigureAwait(false);
         await FromAsync([FilingTypeAction], () => ActionsAsync(entities, types, deletedMark ?? IpCreatingActionWriter.NoDeletedMark, found, ct)).ConfigureAwait(false);
 
@@ -254,45 +257,46 @@ internal static class IpUnfinishedList
             && DateOf(right, IpBaseDateMap.FilingDateColumn) == change.ReplacedDate;
     }
 
-    private static async Task PhaseRightsAsync(
-        IGenericEntityService entities, Lazy<Task<IReadOnlyList<FilingType>>> types, Findings found, CancellationToken ct)
+    /// <summary>The rights that take their filing date from <paramref name="origin"/> and do not hold it.</summary>
+    private static async Task OtherDatesAsync(
+        IpFilingDateOrigin origin, IGenericEntityService entities, Lazy<Task<IReadOnlyList<FilingType>>> types, Findings found, CancellationToken ct)
     {
-        const string pct = "pct";
+        const string source = "source";
         var all = await types.Value.ConfigureAwait(false);
-        var phase = all.Where(t => IpInternationalFilingDate.IsPhaseRoute(t.Route)).Select(t => (object)t.Id).ToArray();
-        var applications = all.Where(t => string.Equals(t.Code, IpInternationalFilingDate.PctApplicationCode, StringComparison.Ordinal)).Select(t => (object)t.Id).ToArray();
-        if (phase.Length == 0 || applications.Length == 0)
+        var taking = all.Where(t => IpInternationalFilingDate.OriginOf(t.Route) == origin).Select(t => (object)t.Id).ToArray();
+        var giving = all.Where(t => IpInternationalFilingDate.IsOrigin(origin, t.Code)).Select(t => (object)t.Id).ToArray();
+        if (taking.Length == 0 || giving.Length == 0)
             return;
 
         var query = new QueryExpression(IpFamilyInvariant.RightTable)
         {
             ColumnSet = new ColumnSet(IpBaseDateMap.FilingDateColumn, IpClassificationRules.ParentColumn),
-            PageInfo = new PagingInfo { Count = PhaseRightsPage, PageNumber = 1 },
+            PageInfo = new PagingInfo { Count = ComparedRightsPage, PageNumber = 1 },
         };
-        query.Criteria.AddCondition(IpIdentity.FilingTypeColumn, ConditionOperator.In, phase);
+        query.Criteria.AddCondition(IpIdentity.FilingTypeColumn, ConditionOperator.In, taking);
         var above = query.AddLink(IpFamilyInvariant.RightTable, IpClassificationRules.ParentColumn, "sprk_iprightid", JoinOperator.Inner);
-        above.EntityAlias = pct;
+        above.EntityAlias = source;
         above.Columns = new ColumnSet(IpBaseDateMap.FilingDateColumn);
-        above.LinkCriteria.AddCondition(IpIdentity.FilingTypeColumn, ConditionOperator.In, applications);
+        above.LinkCriteria.AddCondition(IpIdentity.FilingTypeColumn, ConditionOperator.In, giving);
         above.LinkCriteria.AddCondition(IpBaseDateMap.FilingDateColumn, ConditionOperator.NotNull);
         query.AddOrder("sprk_iprightid", OrderType.Ascending);
 
         while (true)
         {
-            var page = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The phase rights were not answered.");
+            var page = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The rights were not answered.");
             foreach (var right in page.Entities)
             {
                 var held = DateOf(right, IpBaseDateMap.FilingDateColumn);
-                if (held == DateOf(right, $"{pct}.{IpBaseDateMap.FilingDateColumn}"))
+                if (held == DateOf(right, $"{source}.{IpBaseDateMap.FilingDateColumn}"))
                     continue;
-                var application = right.GetAttributeValue<EntityReference>(IpClassificationRules.ParentColumn)?.Id
-                    ?? throw new InvalidOperationException("The PCT application of a phase right was not answered.");
-                found.Add(OtherFilingDate, right.Id, held is null ? NoDateCode : OtherDateCode, null, application);
+                var from = right.GetAttributeValue<EntityReference>(IpClassificationRules.ParentColumn)?.Id
+                    ?? throw new InvalidOperationException("The right that a filing date comes from was not answered.");
+                found.Add(OtherFilingDate, right.Id, held is null ? NoDateCode : OtherDateCode, null, from);
             }
 
             if (!page.MoreRecords)
                 return;
-            if (query.PageInfo.PageNumber == MaxPhaseRightPages)
+            if (query.PageInfo.PageNumber == MaxComparedRightPages)
             {
                 found.NotComplete = true;
                 return;

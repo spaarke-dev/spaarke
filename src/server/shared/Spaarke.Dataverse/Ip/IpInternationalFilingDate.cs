@@ -1,8 +1,22 @@
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace Spaarke.Dataverse.Ip;
 
-/// <summary>What a write knows of the procedural parent of a right on a phase route.</summary>
+/// <summary>Where a right's filing date comes from, by its filing type's route.</summary>
+public enum IpFilingDateOrigin
+{
+    /// <summary>The right itself: every route but the four below.</summary>
+    Own = 0,
+
+    /// <summary>The PCT application: the national and the regional phase.</summary>
+    PctApplication,
+
+    /// <summary>The European patent: the validation and the unitary patent.</summary>
+    EuropeanPatent,
+}
+
+/// <summary>What a write knows of the procedural parent of a right whose filing date comes from its parent.</summary>
 public enum IpPctParentState
 {
     /// <summary>The right names no parent.</summary>
@@ -43,9 +57,9 @@ public sealed record IpPctParent
     /// <summary>The parent's filing date.</summary>
     public DateOnly? FilingDate { get; }
 
-    /// <summary>The recorded international filing date: the parent's filing date when the parent is a PCT application; otherwise <c>null</c>.</summary>
-    public DateOnly? RecordedDate =>
-        string.Equals(FilingTypeCode, IpInternationalFilingDate.PctApplicationCode, StringComparison.Ordinal) ? FilingDate : null;
+    /// <summary>The recorded filing date a right takes from this parent: the parent's own when the parent is what <paramref name="origin"/> names; otherwise
+    /// <c>null</c>.</summary>
+    public DateOnly? RecordedDate(IpFilingDateOrigin origin) => IpInternationalFilingDate.IsOrigin(origin, FilingTypeCode) ? FilingDate : null;
 }
 
 /// <summary>What the filing date rule came to.</summary>
@@ -82,16 +96,20 @@ public sealed record IpFilingDateDecision(IpFilingDateDecisionKind Kind, DateOnl
 
 /// <summary>
 /// spaarke-ip-module-r1: the filing date of a right on one of the two phase routes (national, regional) is the filing date of its PCT
-/// application (its procedural parent, <see cref="PctApplicationCode"/>). The ONE decision (<see cref="Decide"/>) every writer of
+/// application (its procedural parent, <see cref="PctApplicationCode"/>); that of a validation or a unitary patent is the filing date of its European
+/// patent (its procedural parent, <see cref="EuropeanPatentCodes"/>). The ONE decision (<see cref="Decide"/>) every writer of
 /// <c>sprk_filingdate</c> asks: the BFF's create, base-date change and key-field change (<c>IpInternationalFilingDateRule</c>), and the import
 /// (<see cref="IpInternationalFilingDateDerivation"/>, <see cref="IpInternationalFilingDateCheck"/>). Pure: it reads nothing.
 /// </summary>
 /// <remarks>
-/// <para><b>The recorded date</b> is the PCT application's own filing date. A write that gives none gets it; the same date is admitted; another
+/// <para><b>The recorded date</b> is the parent's own filing date. A write that gives none gets it; the same date is admitted; another
 /// date, or a clear, is refused. It is never compared with the entry date.</para>
-/// <para><b>None recorded.</b> A date is a person's or an import's, and must be before the entry date. No date is admitted without one.</para>
+/// <para><b>None recorded.</b> A date is a person's or an import's. On a phase route it must be before the entry date; a validation and a unitary patent
+/// have no entry date to compare with. No date is admitted without one.</para>
+/// <para><b>A parent of another type</b> records no date for the right. Whether the right may have it is for the classification to say
+/// (<see cref="IpClassification"/>).</para>
 /// <para><b>Not read is not "none recorded"</b> (<see cref="IpPctParentState.Unreadable"/>): each writer has its own answer.</para>
-/// <para><b>Limit.</b> The PCT application is read before the right is written, and the two are not one transaction. A PCT application whose date
+/// <para><b>Limit.</b> The parent is read before the right is written, and the two are not one transaction. A PCT application whose date
 /// changes in between is found by the comparison that follows a changed PCT date, not here.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpBaseDateMap"/> says which date a right needs, and
 /// <c>IpFilingDateFact</c> judges a stored date for the fact document. (2) Extension: neither decides what a write sets, and the import cannot call
@@ -108,34 +126,66 @@ public static class IpInternationalFilingDate
     /// <summary>Filing type route: regional phase of a PCT application.</summary>
     public const long RegionalPhaseRoute = 659490004;
 
+    /// <summary>Filing type route: unitary effect of a European patent.</summary>
+    public const long UnitaryRoute = 659490005;
+
+    /// <summary>Filing type route: national part of a European patent (validation).</summary>
+    public const long ValidationRoute = 659490006;
+
+    /// <summary>The filing type codes of a European patent: filed at the office, entered from the PCT, or divided out of another one.</summary>
+    public static IReadOnlySet<string> EuropeanPatentCodes { get; } = new[] { "EP-PAT-APP", "EP-PAT-EPCT", "EP-PAT-DIV" }.ToFrozenSet(StringComparer.Ordinal);
+
     /// <summary>Whether a filing type's route enters a phase of a PCT application.</summary>
-    public static bool IsPhaseRoute(long? route) => route is NationalPhaseRoute or RegionalPhaseRoute;
+    public static bool IsPhaseRoute(long? route) => OriginOf(route) == IpFilingDateOrigin.PctApplication;
+
+    /// <summary>Where the filing date of a right on <paramref name="route"/> comes from.</summary>
+    public static IpFilingDateOrigin OriginOf(long? route) => route switch
+    {
+        NationalPhaseRoute or RegionalPhaseRoute => IpFilingDateOrigin.PctApplication,
+        UnitaryRoute or ValidationRoute => IpFilingDateOrigin.EuropeanPatent,
+        _ => IpFilingDateOrigin.Own,
+    };
+
+    /// <summary>Whether a parent with the filing type <paramref name="filingTypeCode"/> is what <paramref name="origin"/> names.</summary>
+    public static bool IsOrigin(IpFilingDateOrigin origin, string? filingTypeCode) => origin switch
+    {
+        IpFilingDateOrigin.PctApplication => string.Equals(filingTypeCode, PctApplicationCode, StringComparison.Ordinal),
+        IpFilingDateOrigin.EuropeanPatent => filingTypeCode is not null && EuropeanPatentCodes.Contains(filingTypeCode),
+        _ => false,
+    };
+
+    /// <summary>Whether other rights can take their filing date from a right with the filing type <paramref name="filingTypeCode"/>.</summary>
+    public static bool GivesItsDate(string? filingTypeCode) =>
+        IsOrigin(IpFilingDateOrigin.PctApplication, filingTypeCode) || IsOrigin(IpFilingDateOrigin.EuropeanPatent, filingTypeCode);
 
     /// <summary>
     /// The decision on a right as it will be written.
     /// </summary>
-    /// <param name="phaseRight">Whether its filing type's route is a phase route (<see cref="IsPhaseRoute"/>).</param>
+    /// <param name="origin">Where its filing date comes from, by its filing type's route (<see cref="OriginOf"/>).</param>
     /// <param name="parent">Its procedural parent as it will be.</param>
     /// <param name="namesFilingDate">Whether the request names the filing date. A create that gives an empty one does not; an update that clears it does.</param>
     /// <param name="filingDate">Its filing date as it will be.</param>
-    /// <param name="entryDate">Its national phase entry date as it will be.</param>
+    /// <param name="entryDate">Its national phase entry date as it will be. It counts on a phase route only.</param>
     public static IpFilingDateDecision Decide(
-        bool phaseRight, IpPctParent parent, bool namesFilingDate, DateOnly? filingDate, DateOnly? entryDate)
+        IpFilingDateOrigin origin, IpPctParent parent, bool namesFilingDate, DateOnly? filingDate, DateOnly? entryDate)
     {
         ArgumentNullException.ThrowIfNull(parent);
-        if (!phaseRight)
+        if (origin == IpFilingDateOrigin.Own)
             return IpFilingDateDecision.Admit;
         if (parent.State == IpPctParentState.Unreadable)
             return IpFilingDateDecision.ParentUnreadable;
 
-        if (parent.RecordedDate is { } recorded)
+        if (parent.RecordedDate(origin) is { } recorded)
         {
             if (filingDate == recorded)
                 return IpFilingDateDecision.Admit;
-            return namesFilingDate ? IpFilingDateDecision.Refuse(IpRefusalCodes.FilingDateNotPct) : IpFilingDateDecision.Set(recorded);
+            if (!namesFilingDate)
+                return IpFilingDateDecision.Set(recorded);
+            return IpFilingDateDecision.Refuse(
+                origin == IpFilingDateOrigin.EuropeanPatent ? IpRefusalCodes.FilingDateNotEuropean : IpRefusalCodes.FilingDateNotPct);
         }
 
-        return AgainstEntry(filingDate, entryDate);
+        return origin == IpFilingDateOrigin.PctApplication ? AgainstEntry(filingDate, entryDate) : IpFilingDateDecision.Admit;
     }
 
     /// <summary>A filing date that is not the recorded one, against the entry date: it must be before it. Either one empty is admitted.</summary>
@@ -150,6 +200,7 @@ public static class IpInternationalFilingDate
     public static string Detail(string code) => code switch
     {
         IpRefusalCodes.FilingDateNotPct => "The filing date must be the filing date of the PCT application.",
+        IpRefusalCodes.FilingDateNotEuropean => "The filing date must be the filing date of the European patent.",
         IpRefusalCodes.FilingDateIsEntryDate =>
             "The filing date is the same day as the national-phase entry date. Give the filing date of the PCT application.",
         IpRefusalCodes.FilingDateAfterEntry =>

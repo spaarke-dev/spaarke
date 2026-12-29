@@ -12,13 +12,20 @@ public interface IValidationCheck
     /// <summary>The name of the check's section in the report.</summary>
     string SectionName { get; }
 
-    /// <summary>Checks the mapped rows of the batch <paramref name="batchId"/>.</summary>
-    /// <param name="batchId">The batch.</param>
+    /// <summary>Checks the mapped rows that <paramref name="context"/> names.</summary>
+    /// <param name="context">The batch, the runs whose rows are checked, and the tables to check.</param>
     /// <param name="report">Takes one row the check rejects or warns about. The check hands over each finding as it finds it, awaits the
     /// call and keeps none, so a finding on every row costs no memory.</param>
     /// <param name="ct">Cancels the check.</param>
-    Task<ValidationCheckResult> CheckAsync(Guid batchId, Func<RowFinding, ValueTask> report, CancellationToken ct);
+    Task<ValidationCheckResult> CheckAsync(ValidationContext context, Func<RowFinding, ValueTask> report, CancellationToken ct);
 }
+
+/// <summary>What a check is given. A check takes staged rows and counts under these run ids only.</summary>
+/// <param name="BatchId">The batch.</param>
+/// <param name="MapRunId">The map run whose rows and counts are checked.</param>
+/// <param name="ExtractRunId">The extract run that map run read.</param>
+/// <param name="Tables">The load plan's tables, each once, in load order. A check reads these, never the store's list of tables.</param>
+public sealed record ValidationContext(Guid BatchId, Guid MapRunId, Guid ExtractRunId, IReadOnlyList<string> Tables);
 
 /// <summary>What one check found, next to the rows it handed over.</summary>
 /// <param name="Content">The report section: counts and listed values.</param>

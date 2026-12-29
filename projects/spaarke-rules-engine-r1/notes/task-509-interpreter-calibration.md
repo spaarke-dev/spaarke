@@ -139,6 +139,30 @@ The examples now use only facts that the catalog declares, today none, and the i
 - **Model:** gpt-4.1-mini (2025-04-14) before and after both parts, read in Azure.
 - **Cost:** about $0.48 at list price: 14,539 output tokens counted from the answers, and about 1.15 million input tokens, estimated from the minutes in which only this run used the deployment (about 6,230 per item).
 
+## The model that really answered (2026-12-28, #4774)
+
+- **What was missing.** The recording and the thresholds file held the deployment's name (gpt-4o-mini), while gpt-4.1-mini answered. Another model behind the same name would have kept an old calibration.
+- **Now.** The service names the model and version in every answer (such as gpt-4.1-mini-2025-04-14). The scored call passes that name on; the result and the log carry it; the recording and the thresholds file store it.
+- **The comparison.** `Rules:Interpreter:CalibratedModel` holds the name the thresholds were measured with. A threshold counts only when the answer names exactly that model. Any other name, or none, is red, and the log warns. Thresholds without the name, or with a name that has no version date (an alias, which stays the same when the version changes), fail the settings check.
+- **Which interface.** The chat completions call that we use names the real model; the Responses API names only the deployment ([Microsoft Q&A](https://learn.microsoft.com/answers/a/12486506)). If this call moves to that interface, the comparison no longer works.
+- **The gate** gives no threshold unless every answer names one and the same model with its version, and that name is not just the deployment's (`modelNotKnown`). The recording of 2026-12-27 has no names. They are not filled in from the Azure settings read at the time: that would be a claim, not a record. Every type is red-only anyway, and the next run records them.
+- Component justification: (1) existing: the client already receives the name and dropped it; (2) extension: three records get one optional field and the options one setting, no new service; (3) without it a changed model keeps thresholds that were measured with another one.
+
+## The version of the Action that ran (2026-12-28, #4774 condition 3)
+
+- **What was missing.** The thresholds file named the Action's version, but the BFF did not compare it. An Action row edited in an environment would have kept the old thresholds.
+- **The comparison.** `Rules:Interpreter:CalibratedActionVersion` holds the version the thresholds were measured with. The BFF computes the version of the row it runs and compares exactly. Another version, or none, is red, and the log warns with the version only. Thresholds without it fail the settings check.
+- **What the version covers.** Everything the row adds to the request: prompt, output schema, the row's name (it names the schema) and temperature. The model tier has its own check. A renamed row is therefore another version too.
+- **Reference knowledge (condition 4).** An Action with it switched on has no version, so it never has a threshold, in the BFF and in the gate: its request also holds text that is searched for on the day. In the BFF the switch is always known, because the same value decides whether the text is added; an empty column adds none. In the eval, an Action file that does not say `"allowsKnowledge": false` counts as on.
+- **Live choices (condition 7).** An Action whose prompt has a `$choices` reference has no version either: its values are read from Dataverse on the day. Any such key counts, and a prompt that is not JSON and mentions one counts too. Today's Action has none. The BFF and the eval share the rule (`DocketActionVersion`).
+- **Release rule (condition 8).** A build goes to an environment with a threshold only when the workflow "Interpreter eval CI" is green on that exact commit; otherwise the threshold is taken out first. The Release coordinator has it on its list. It is prose because no environment has a threshold and the deployment has no step that knows one.
+- **Line endings.** The recording was made on Windows, where the shared prompt builder writes other line endings than on Linux, where the servers and the nightly run are. The nightly replay therefore refused all 184 answers from 2026-12-27 on. The request now always has the Linux form; the 184 answers are marked, are compared with their own Windows form and never support a threshold (`otherLineEndings`). Answers, scores and baseline did not change. The BFF itself sees to it since condition 6 of #4774: `ActionRunner.RunScoredAsync`, used by the interpreter only, changes CRLF to LF in the finished prompt just before the call, and the eval refuses a prompt that still holds CRLF. Other AI functions send what they sent (the shared builder: #4831).
+- **Formatting does not count.** The scripts that write the row and the eval format and escape the same JSON differently, so a plain hash would never have matched. JSON is compared by content, in its order. One function (`DocketActionVersion`) serves both sides.
+- **The file's `actionVersion` changed** because it is computed differently. The Action did not change, and the recorded answers still match their requests.
+- **The gate** also gives no threshold unless every recorded answer was given for the version that runs now (`actionVersionNotKnown`). The recording of 2026-12-27 does not say, so every type gets this reason; the next run records it. The printed report now shows this reason, `modelNotKnown` and `notMeasured`; before, only the thresholds file had the last two.
+- **Before the row is written (task 710):** `Deploy-ActionMirrors.ps1` damages lists in a prompt of this shape (#3763). A row written that way has another version, so it would be red, but it must not be used: fix #3763 first or write the row another way.
+- Component justification: (1) existing: `actionVersion` in the thresholds file, computed in the eval only; (2) extension: that computation moves to one internal function in the BFF, with one setting and one optional field on two records; (3) without it an edited prompt keeps thresholds that were measured with another one.
+
 ## Options for a larger corpus (no work started)
 
 Needed for U-11: at least 299 right notices at or above 0.999 with no error, at least 30 for each type, and no non-notice above it. Today the 12 offered types have 8 each (96). 30 each is 360, so at least 264 more; plan about 40 each (480), because some right answers score below 0.999.
@@ -154,6 +178,6 @@ Needed for U-11: at least 299 right notices at or above 0.999 with no error, at 
 
 ## What is missing before the task can close
 
-- **The model that really answered, with its version, in the recording and the thresholds file,** compared by the runtime too (condition of uac-r2, before any type may become yellow). Today both hold the deployment's name, so another model behind the same name would keep an old calibration.
+- One unchanged version measured twice, before a threshold is decided, so that the spread between runs is known (condition of uac-r2, #4774). A paid run: the owner's go.
 - A corpus that meets U-11: 299 or more notices, 30 per type (options above; the owner chooses).
 - The BFF reading its thresholds from the content file (finding 4). There is nothing to read until a type is calibrated.

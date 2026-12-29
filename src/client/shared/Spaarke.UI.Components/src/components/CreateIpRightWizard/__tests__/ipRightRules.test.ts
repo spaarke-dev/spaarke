@@ -298,18 +298,18 @@ describe('the international filing date of a right on a PCT phase route', () => 
     loading: false,
     error: null,
     code: 'ASSET.NATIONAL_PHASE_ENTRY.RECORDED',
-    phase: true,
+    source: 'pct' as const,
     ...over,
   });
   const noPct = { loading: false, date: null };
   const entry = { kind: 'needed', date: IP_BASE_DATE_COLUMNS.nationalPhaseEntry } as const;
-  const ask = { kind: 'ask' } as const;
+  const ask = { kind: 'ask', source: 'pct', required: false } as const;
 
   test('shown when the PCT application gives it, asked for otherwise, and nothing on any other route', () => {
-    expect(ipInternationalDateNeed(requiredParent, read(), { loading: false, date: '2024-05-06' })).toEqual({ kind: 'fromPct', date: '2024-05-06' });
+    expect(ipInternationalDateNeed(requiredParent, read(), { loading: false, date: '2024-05-06' })).toEqual({ kind: 'fromParent', source: 'pct', date: '2024-05-06' });
     expect(ipInternationalDateNeed(requiredParent, read(), noPct)).toEqual(ask);
-    expect(ipInternationalDateNeed(requiredParent, read({ phase: false }), { loading: false, date: '2024-05-06' })).toEqual({ kind: 'none' });
-    expect(ipInternationalDateNeed(requiredParent, read({ phase: undefined, error: 'could not read' }), noPct)).toEqual({ kind: 'none' });
+    expect(ipInternationalDateNeed(requiredParent, read({ source: null }), { loading: false, date: '2024-05-06' })).toEqual({ kind: 'none' });
+    expect(ipInternationalDateNeed(requiredParent, read({ source: undefined, error: 'could not read' }), noPct)).toEqual({ kind: 'none' });
     expect(ipInternationalDateNeed(undefined, read(), noPct)).toEqual({ kind: 'none' });
     expect(ipInternationalDateNeed(requiredParent, read({ loading: true }), noPct).kind).toBe('pending');
     expect(ipInternationalDateNeed(requiredParent, read(), { loading: true, date: null }).kind).toBe('pending');
@@ -333,7 +333,7 @@ describe('the international filing date of a right on a PCT phase route', () => 
     expect(problem('1752-12-31')).toBe("'sprk_filingdate' must be on or after 1753-01-01.");
     expect(problem('', { kind: 'pending', reason: 'Checking.' })).toBe('Checking.');
     // A date typed earlier does not block a form that no longer asks for one.
-    expect(problem('2026-03-04', { kind: 'fromPct', date: '2024-05-06' })).toBeNull();
+    expect(problem('2026-03-04', { kind: 'fromParent', source: 'pct', date: '2024-05-06' })).toBeNull();
     // No entry date is asked for (Planned): nothing to compare with.
     expect(ipInternationalDateProblem({ ...form, internationalFilingDate: '2026-03-04' }, { kind: 'none' })).toBeNull();
   });
@@ -345,8 +345,59 @@ describe('the international filing date of a right on a PCT phase route', () => 
       internationalFilingDate: '2024-05-06',
     });
     expect(toCreateInput({ ...form, internationalFilingDate: '' }, [office], [noParent], entry, ask)).not.toHaveProperty('internationalFilingDate');
-    expect(toCreateInput(form, [office], [noParent], entry, { kind: 'fromPct', date: '2024-05-06' })).not.toHaveProperty('internationalFilingDate');
+    expect(toCreateInput(form, [office], [noParent], entry, { kind: 'fromParent', source: 'pct', date: '2024-05-06' })).not.toHaveProperty('internationalFilingDate');
     expect(toCreateInput(form, [office], [noParent], entry)).not.toHaveProperty('internationalFilingDate');
     expect(clearAfterFilingTypeChange(form, 'CON', optionalParent).internationalFilingDate).toBe('');
+  });
+});
+
+describe('the filing date of a validation or a unitary patent', () => {
+  const pending: IIpStageOption = { ...stage, id: G(21), lifecycle: 659490001 };
+  const read = (code = 'ASSET.FILING.RECORDED') => ({ loading: false, error: null, code, source: 'european' as const });
+  const nothing = { loading: false, date: null };
+  const none = { kind: 'none' } as const;
+  const form = complete({ stageId: pending.id });
+  const need = (at: IIpStageOption, code?: string) => ipInternationalDateNeed(requiredParent, read(code), nothing, at);
+
+  test('the European patent gives it: shown, and neither asked for nor sent', () => {
+    const shown = ipInternationalDateNeed(requiredParent, read(), { loading: false, date: '2019-03-04' }, pending);
+    expect(shown).toEqual({ kind: 'fromParent', source: 'european', date: '2019-03-04' });
+    expect(ipBaseDateNeed(pending, requiredParent, read())).toEqual(none);
+    expect(ipFormProblem(form, noParent, [], [pending], none, shown)).toBeNull();
+    const input = toCreateInput({ ...form, internationalFilingDate: '2020-01-01' }, [office], [noParent], none, shown);
+    expect(input).not.toHaveProperty('internationalFilingDate');
+    expect(input).not.toHaveProperty('baseDate');
+  });
+
+  test('none recorded: required in an active stage whose Action runs from it, else optional', () => {
+    expect(need(pending)).toEqual({ kind: 'ask', source: 'european', required: true });
+    expect(need(stage)).toEqual({ kind: 'ask', source: 'european', required: false });
+    expect(need(pending, 'NONE')).toEqual({ kind: 'ask', source: 'european', required: false });
+    expect(ipFormProblem(form, noParent, [], [pending], none, need(pending))).toBe('Enter the filing date.');
+    expect(ipFormProblem(form, noParent, [], [stage, pending], none, need(pending, 'NONE'))).toBeNull();
+  });
+
+  test('a date a person entered is sent; no entry day is compared with it', () => {
+    const entered = { ...form, baseDate: '2026-03-04', internationalFilingDate: '2026-03-04' };
+    expect(ipFormProblem(entered, noParent, [], [pending], none, need(pending))).toBeNull();
+    expect(toCreateInput(entered, [office], [noParent], none, need(pending))).toMatchObject({
+      internationalFilingDate: '2026-03-04',
+    });
+    expect(ipFormProblem({ ...entered, internationalFilingDate: '1752-12-31' }, noParent, [], [pending], none, need(pending))).toBe(
+      "'sprk_filingdate' must be on or after 1753-01-01."
+    );
+  });
+
+  test('while the European patent is read, the form says so', () => {
+    expect(ipInternationalDateNeed(requiredParent, read(), { loading: true, date: null }, pending)).toEqual({
+      kind: 'pending',
+      reason: 'Checking the filing date of the European patent.',
+    });
+  });
+
+  test('a right whose date is its own still asks for the ordinary filing date', () => {
+    const own = { ...read(), source: null };
+    expect(ipBaseDateNeed(pending, noParent, own)).toEqual({ kind: 'needed', date: IP_BASE_DATE_COLUMNS.filing });
+    expect(ipInternationalDateNeed(noParent, own, nothing, pending)).toEqual(none);
   });
 });

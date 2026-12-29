@@ -46,7 +46,7 @@ public class IpFilingDateWriterGuardTests
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
             "The base-date change: PhaseFilingDateAsync (IpInternationalFilingDate.Decide and AgainstEntry), then the base-date rule on a clear.",
         ["Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection::CopyAsync"] =
-            "The corrected date of a PCT application, to one phase right below it: read again, on the replaced date or none. IpInternationalFilingDate.Decide.",
+            "The corrected date of a PCT application or a European patent, to one right below it that takes it: read again, on the replaced date or none. IpInternationalFilingDate.Decide.",
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::ApplyAsync"] =
             "Another parent or filing type: PhaseBeforeAsync and FilingDateAfterAsync (IpInternationalFilingDate.Decide), then the base-date rule.",
         ["Spaarke.Dataverse.Ip.IpInternationalFilingDateDerivation::Derive"] =
@@ -306,7 +306,7 @@ internal static class IpFilingDateUnusedCheckFixture
     internal static async Task Write(IGenericEntityService entities, Guid id, DateTime date, CancellationToken ct) =>
         await entities.UpdateAsync("sprk_ipright", id, new Dictionary<string, object> { ["sprk_filingdate"] = date }, ct);
 
-    internal static bool Check(IpPctParent parent) => IpInternationalFilingDate.Decide(true, parent, true, null, null) == IpFilingDateDecision.Admit;
+    internal static bool Check(IpPctParent parent) => IpInternationalFilingDate.Decide(IpFilingDateOrigin.PctApplication, parent, true, null, null) == IpFilingDateDecision.Admit;
 }
 
 /// <summary>MUST FIRE: the only decision its calls lead to is another writer's.</summary>
@@ -322,7 +322,7 @@ internal static class IpFilingDateOtherTypesCheckFixture
 /// <summary>MUST NOT FIRE: each method asks the decision, by itself or through a method of this type.</summary>
 internal static class IpFilingDateAskingFixture
 {
-    internal static bool Write(IpPctParent parent) => IpInternationalFilingDate.Decide(true, parent, true, null, null) == IpFilingDateDecision.Admit;
+    internal static bool Write(IpPctParent parent) => IpInternationalFilingDate.Decide(IpFilingDateOrigin.PctApplication, parent, true, null, null) == IpFilingDateDecision.Admit;
 
     internal static async Task<bool> WriteAsync(IpPctParent parent)
     {

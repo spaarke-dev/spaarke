@@ -24,8 +24,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// </summary>
 public sealed partial class IpBaseDateChangeTests
 {
-    private const string PctNotAvailableText = "The filing date of a PCT application can't be changed right now, so nothing was changed. Ask your administrator.";
-    private const string OthersFollowText = "Rights that you can't open may also follow this date, and dates that depend on it are calculated again later.";
+    private const string PctNotAvailableText = "The filing date of a PCT application or a European patent can't be changed right now, so nothing was changed. Ask your administrator.";
+    private const string OthersFollowText = "Other rights, also ones you can't open, may follow this date later, and dates that depend on it are calculated again.";
     private const string TasksKeepText = "Open Tasks keep their old dates until then.";
     private const string Corrected = """{"sprk_filingdate":"2026-04-01"}""";
 
@@ -42,7 +42,7 @@ public sealed partial class IpBaseDateChangeTests
 
     private static Guid Phase(int n) => Guid.Parse($"0b400000-0000-4000-8000-00000000{n:x4}");
 
-    private static IpPctFilingDateCorrection.PhaseRightOutcome Row(Guid id, string outcome) => new(id, outcome);
+    private static IpPctFilingDateCorrection.RightOutcome Row(Guid id, string outcome) => new(id, outcome);
 
     /// <summary>The right is a PCT application filed on 2026-03-14; the filing types of the rights below it.</summary>
     private void PctWorld()
@@ -142,6 +142,31 @@ public sealed partial class IpBaseDateChangeTests
         (await Correct(setting: null)).Should().BeOfType<NoContent>("another filing type");
         StoredRight["_sprk_filingtypeid_value"] = null;
         (await Correct("""{"sprk_filingdate":"2026-04-02"}""", setting: null)).Should().BeOfType<NoContent>("no filing type");
+    }
+
+    [Theory]
+    [InlineData("EP-PAT-APP")]
+    [InlineData("EP-PAT-EPCT")]
+    [InlineData("EP-PAT-DIV")]
+    public async Task PctCorrection_AEuropeanPatent_IsBehindTheSameSetting_AndSavedWithItOn(string code)
+    {
+        PctWorld();
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_code"] = code;
+
+        foreach (var body in new[] { Corrected, """{"sprk_filingdate":null}""", """{"sprk_filingdate":"2026-04-01","sprk_nationalphaseentrydate":"2026-06-01"}""" })
+        {
+            Problem(await Correct(body, setting: null), StatusCodes.Status503ServiceUnavailable, "ip_pct_filing_date_not_available")
+                .ProblemDetails.Detail.Should().Be(PctNotAvailableText);
+        }
+
+        NothingStored();
+        (await Correct("""{"sprk_filingdate":"2026-03-14"}""", setting: null)).Should().BeOfType<NoContent>("the date stays");
+        _writes.Clear();
+
+        Saved(await Correct(setting: "true")).Rights.Should().BeEmpty("the answer is the one of a PCT application, with or without rights below");
+        Written()["sprk_filingdate"].Should().Be(new DateTime(2026, 4, 1));
+        _jobs.Single().Change.ReplacedDate.Should().Be(new DateOnly(2026, 3, 14), "the change is recorded as every other one");
+        (await Correct("""{"sprk_nationalphaseentrydate":"2026-06-01"}""", setting: null)).Should().BeOfType<NoContent>("the filing date is not named");
     }
 
     [Theory]
