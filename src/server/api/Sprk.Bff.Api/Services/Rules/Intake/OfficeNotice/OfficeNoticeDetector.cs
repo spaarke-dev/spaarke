@@ -319,6 +319,11 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
             {
                 results.Add((resolution, method));
             }
+            else if (resolution.Diagnostics.FirstOrDefault(d => d.Id == SignalMapResolver.PatternTimeoutId) is { } timeout)
+            {
+                // Without the signal that was not read, a weaker one could win or a conflict stay hidden.
+                throw new RegexMatchTimeoutException(string.Empty, "signal map entry " + timeout.EntryId, SignalMapResolver.DefaultPatternTimeout);
+            }
         }
 
         foreach (var code in Codes(subject, text, patterns))
