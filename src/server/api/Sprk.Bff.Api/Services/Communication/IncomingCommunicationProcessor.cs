@@ -296,7 +296,7 @@ public sealed class IncomingCommunicationProcessor
 
         if (onlyTheDoor && account is not null && !await IsIntakeMailboxAsync(account.Id, ct))
         {
-            await run.MarkDoorDoneAsync();
+            await run.MarkAsync(InboundRun.DoorDone);
             return;
         }
 
@@ -336,7 +336,7 @@ public sealed class IncomingCommunicationProcessor
                 // Most likely an old, finished email that was moved: nothing says that anything of it is missing.
                 _logger.LogWarning(
                     "Inbound email {CommunicationId} left the mailbox; whether the email door owed it a request is not known.", run.CommunicationId);
-                await run.MarkDoorDoneAsync();
+                await run.MarkAsync(InboundRun.DoorDone);
                 return;
             }
 
@@ -2920,7 +2920,7 @@ public sealed class IncomingCommunicationProcessor
     private async Task<bool> IntakeDoorMayBeOwedAsync(InboundRun run, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
-        return IsIntakeDoorOn(scope) && await run.ReadStateAsync(ct) is null;
+        return IsIntakeDoorOn(scope) && await run.ReadStateAsync(ct) is null && !await run.HasAsync(InboundRun.DoorDone, ct);
     }
 
     /// <summary>
@@ -2999,12 +2999,12 @@ public sealed class IncomingCommunicationProcessor
         }
     }
 
-    /// <summary>The door alone, then the end marker, so the next delivery of the email asks nothing.</summary>
+    /// <summary>The door alone, then its own end marker, so the next delivery of the email asks nothing.</summary>
     private async Task RunOwedIntakeDoorAsync(
         InboundRun run, CommunicationAccount? account, string mailboxEmail, Message message, Guid communicationId, CancellationToken ct)
     {
         await RunIntakeDoorOnCopyAsync(run, account, mailboxEmail, message, communicationId, ct);
-        await run.MarkDoorDoneAsync();
+        await run.MarkAsync(InboundRun.DoorDone);
     }
 
     /// <summary>
@@ -3198,6 +3198,8 @@ public sealed class IncomingCommunicationProcessor
             ? InboundRun.AlertedAbsent
             : alert is InboundAlert.IntakeRefused // a fact of its own: a later alert about missing files must still be told
             ? $"{InboundRun.AlertedMarker(communicationId)}:intake{(leftRequestId is null ? string.Empty : ":left")}"
+            : alert is InboundAlert.TooOldToResume // "send it again" was told of the same email before; that this no longer helps is news
+            ? $"{InboundRun.AlertedMarker(communicationId)}:too-old"
             : InboundRun.AlertedMarker(communicationId);
         if (await run.HasAsync(marker, ct))
         {
