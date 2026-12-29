@@ -3899,3 +3899,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 onboarding 034 slice 9: design agreed, conditions by message; one Opus pass and full SHA. The role change is a live step on the owner's yes.
 - 2026-12-29 spa-r4: the portal may reuse its own /me answer for up to 60 s, for buttons only.
 - 2026-12-29 build 111 (a8c6a2a492): the Release coordinator announced it on the owner's yes given there; LIVE time to come.
+- 2026-12-29 build 111 (a8c6a2a4927c437d3b1103babf5d5d74808765b4) LIVE on dev since 22:54:30Z, Console from 58a80c01f2 since 22:52:05Z (Release coordinator's read-back clean).
