@@ -935,8 +935,12 @@ foreach ($p in $Pairs) {
     try { Invoke-DvGet "EntityDefinitions(LogicalName='$($p.Table)')/Attributes(LogicalName='$($p.Column)')?`$select=LogicalName" | Out-Null }
     catch {
         $missingColumns++
-        $hint = if ($p.Column -in $RelocationRecordColumns) { ' — run scripts/Set-DocumentRelocationSchema.ps1 -Apply first' } else { '' }
-        Report 'FAIL' "(p7) $($p.Table).$($p.Column) does not exist in this environment$hint"
+        # Only an HTTP 404 says that the column is not there; any other failure says that it was not read.
+        $why = Get-DvFailure $_
+        if ($why -eq 'HTTP 404') {
+            $hint = if ($p.Column -in $RelocationRecordColumns) { ' — run scripts/Set-DocumentRelocationSchema.ps1 -Apply first' } else { '' }
+            Report 'FAIL' "(p7) $($p.Table).$($p.Column) does not exist in this environment$hint"
+        } else { Report 'FAIL' "(p7) $($p.Table).$($p.Column) could not be read ($($why -replace '^no HTTP status$', 'no answer'))" }
         continue
     }
     if ($IsIpTarget) { try { Read-ColumnSecurity $p.Table $p.Column | Out-Null } catch { Report 'FAIL' "(p7) $(Get-DvFailure $_ "reading $($p.Table).$($p.Column)")" } }
