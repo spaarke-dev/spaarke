@@ -1166,7 +1166,7 @@ public sealed class CoreAncestorResolver
         public const string ParentsUndetermined = "release_parents_undetermined";
         public const string DecisionUndetermined = "release_decision_undetermined";
 
-        /// <summary>The own level of a subject document of the run cannot be told, or no subject document is named.</summary>
+        /// <summary>The level of a subject document of the run, its own or where it is filed, cannot be told, or no subject document is named.</summary>
         public const string SubjectLevelUnknown = "release_subject_level_unknown";
 
         /// <summary>A subject document of the run is Restricted itself: the result of its review is not returned.</summary>
@@ -1181,6 +1181,9 @@ public sealed class CoreAncestorResolver
         /// <summary>The own level of an output that no longer carries the hold is looser than a subject document of its run is now. A person decides which
         /// of the two levels is right: the release never changes a row without the hold.</summary>
         public const string LooserThanSubject = "release_output_looser_than_subject";
+
+        /// <summary>Where an output is filed it would be looser than a subject document is where that one is filed, or that cannot be told.</summary>
+        public const string LooserWhereFiled = "release_output_looser_where_filed";
     }
 
     private const string VersionNumberColumn = "versionnumber";
@@ -1204,9 +1207,12 @@ public sealed class CoreAncestorResolver
     /// OWN level of <paramref name="subjectDocumentIds"/> as they are now (<see cref="StrictestOwnLevelAsync"/>). Limited becomes the
     /// output's own narrowing, a plain one without the marker, in the same update. Restricted holds the plan
     /// (<see cref="ReturnReleaseHoldCodes.SubjectRestricted"/>), and so does an output without the hold whose own level is looser than that one.</item>
+    /// <item><b>Never looser where each is filed.</b> The strictest level the subjects have where they are filed, a service request and what is above
+    /// it included, is compared with the level every output has where it is filed once the plan is executed. A looser output, or one whose level
+    /// there cannot be told, holds the plan (<see cref="ReturnReleaseHoldCodes.LooserWhereFiled"/>). It changes no level that is written.</item>
     /// <item><b>Fail closed.</b> A missing column, an unreadable row or record, an unknown level, a missing row version, a parent walk
-    /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document, or a subject whose own level cannot
-    /// be told, holds the whole plan
+    /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document, or a subject whose level, its own or where
+    /// it is filed, cannot be told, holds the whole plan
     /// (<see cref="ReturnReleasePlan.Held"/>): nothing is written for any of them.</item>
     /// </list>
     /// Never throws (cancellation aside): a fault is <see cref="ReturnReleaseHoldCodes.ReadFailed"/>.
@@ -1236,6 +1242,7 @@ public sealed class CoreAncestorResolver
             var held = new Dictionary<Guid, (Entity Row, AccessInheritance Record)>();
             var subjectRank = SecureRootInheritance.RankOf(subjectLevel);
             int? ownLevel = subjectRank == 0 ? null : subjectLevel;
+            var levelsAfter = new Dictionary<Guid, int>(); // each output's own share of its level once the plan is executed
             foreach (var documentId in documentIds.Distinct())
             {
                 Entity row;
@@ -1266,6 +1273,7 @@ public sealed class CoreAncestorResolver
 
                 if (!holdStands)
                 {
+                    levelsAfter[documentId] = own ?? InheritedAccessPermission.Standard;
                     // An untouched own level equal to the one this release gives is what an earlier attempt of it left.
                     var released = record is { OwnPermission: null, OwnUntilReturn: false } || (record is null && storedRank == 0)
                         || (record is { OwnUntilReturn: false } && record.OwnPermission == ownLevel && record.IsUntouched(stored));
@@ -1316,6 +1324,16 @@ public sealed class CoreAncestorResolver
                     return HoldRelease(ReturnReleaseHoldCodes.DecisionUndetermined, documentId);
 
                 rows[i] = rows[i] with { Target = decision.Target, Record = decision.Record ?? released };
+                levelsAfter[documentId] = decision.Target;
+            }
+
+            if (await StrictestFiledRankAsync(subjectDocumentIds, levelsAfter, ct).ConfigureAwait(false) is not { } subjectFiledRank)
+                return HoldRelease(ReturnReleaseHoldCodes.SubjectLevelUnknown, null);
+
+            foreach (var documentId in levelsAfter.Keys)
+            {
+                if (!(await FiledRankAsync(documentId, levelsAfter, ct).ConfigureAwait(false) >= subjectFiledRank))
+                    return HoldRelease(ReturnReleaseHoldCodes.LooserWhereFiled, documentId);
             }
 
             return new ReturnReleasePlan { Rows = rows };
@@ -1417,6 +1435,47 @@ public sealed class CoreAncestorResolver
 
         return levels.Count == 0 ? null : InheritedAccessPermission.MostRestrictive(levels);
     }
+
+    /// <summary>
+    /// The strictest level the documents have where each is filed (<see cref="FiledRankAsync"/>), as a rank. <see langword="null"/> when it cannot
+    /// be told for one of them, or a read failed. Never throws (cancellation aside).
+    /// </summary>
+    private async Task<int?> StrictestFiledRankAsync(
+        IReadOnlyCollection<Guid> documentIds, IReadOnlyDictionary<Guid, int> levelsAfter, CancellationToken ct)
+    {
+        var strictest = 0;
+        foreach (var documentId in documentIds.Distinct())
+        {
+            try
+            {
+                if (await FiledRankAsync(documentId, levelsAfter, ct).ConfigureAwait(false) is not { } rank)
+                    return null;
+                strictest = Math.Max(strictest, rank);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    "[RETURN-RELEASE] Subject document {DocumentId}: where it is filed could not be read ({ExceptionType}).", documentId, ex.GetType().Name);
+                return null;
+            }
+        }
+
+        return strictest;
+    }
+
+    /// <summary>
+    /// The strictest level of a document and of everything it is filed under, a service request included (<see cref="FiledAccessLevel"/>), as a
+    /// rank. An output of the plan counts with its level in <paramref name="levelsAfter"/>, never with the hold that is lifted.
+    /// <see langword="null"/>: it cannot be told, or a record that one of them names was not read.
+    /// </summary>
+    private async Task<int?> FiledRankAsync(Guid documentId, IReadOnlyDictionary<Guid, int> levelsAfter, CancellationToken ct) =>
+        await FiledAccessLevel.ReadThroughRequestsAsync(_entityService, _columnProbe, ("sprk_document", documentId), ct, levelsAfter)
+                .ConfigureAwait(false) switch
+        {
+            FiledAccessLevel.Answer.Restricted => SecureRootInheritance.RankOf(InheritedAccessPermission.Restricted),
+            FiledAccessLevel.Answer.Told { IsComplete: true, Level: var level } => SecureRootInheritance.RankOf(level),
+            _ => null,
+        };
 
     private ReturnReleasePlan HoldRelease(string code, Guid? documentId)
     {

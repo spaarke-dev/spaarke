@@ -25,8 +25,8 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// own level of the run's subject documents, whichever is stricter), and the write is
 /// <see cref="CoreAncestorResolver.ExecuteReturnReleaseAsync"/> (one transaction, If-Match on each row). A held plan or a failed write holds
 /// the run and releases nothing. A re-run counts rows already released as done. No grant, share or SPE permission is written.</para>
-/// <para><b>An administrator's decision.</b> With a Restricted subject, or when a person's narrowing keeps every output, nothing is
-/// returned and the run waits for an administrator (<see cref="DecisionHolds"/>): return again once an Access Permission was changed (every
+/// <para><b>An administrator's decision.</b> With a Restricted subject, when a person's narrowing keeps every output, or when an output would
+/// be looser than a subject where each is filed, nothing is returned and the run waits for an administrator (<see cref="DecisionHolds"/>): return again once an Access Permission was changed (every
 /// level is read again; the return changes none itself), or finish without documents (<see cref="IntakeReturnContext.WithoutDocuments"/>:
 /// nothing is released and the requester is told that no documents are returned).</para>
 /// <para>Logs carry ids and codes only (ADR-015). <paramref name="label"/> is the door as a log line names it.</para>
@@ -52,6 +52,7 @@ public abstract class IntakeDoorReturnBase : IIntakeDoorReturn
         CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted,
         CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown,
         CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand,
+        CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled,
         EmailReturn.Holds.OutputKeptRestricted,
     };
 
