@@ -6,10 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | none active. 20 of 30 done; PR 4688, PR 4838 and PR 4872 are on master |
+| **Task** | 023b, held e-mail: list, send again, remove (the owner said start on 2026-12-29). 20 of 30 done; PR 4688, PR 4838 and PR 4872 are on master |
 | **Step** | 023, 031 and 024 merged on 2026-12-29 (merge commit 28fdba1338) |
-| **Status** | on `work/admin-monitoring-list-r1-step2c`, nothing built yet |
-| **Next Action** | Task 023b (commands for held e-mail), when the owner says to start; send uac-r2 the full SHA of its final commit |
+| **Status** | on `work/admin-monitoring-list-r1-step2c`, 023b in work |
+| **Next Action** | 023b: code, tests, guides and note `023b-held-email-commands.md` are written. Left: run tests, show they fail without the behaviour, one `adversarial-reviewer` pass (opus), ArchTests, publish size, task status, pull request, full SHA to uac-r2, then the owner decides on the merge |
 
 ## State
 
@@ -17,7 +17,6 @@
 - 018 waits for the BFF of master on dev, then three owner decisions, each a separate yes: switch the alerts on for dev, name the administrator group, give the role to people.
 - The owner chose the commands and a clickable list for held e-mail (2026-12-28): tasks 023, 023b, 023c, 023d.
 - Later, each its own yes: reading Azure alerts on dev (032). A code on the list of shown rules codes needs spaarke-rules-engine-r1 and uac-r2.
-- Goes with the next change: in the guide, step 1 of adding an alert reason must name uac-r2 next to the engine's owner.
 - Fixed by messaging-communication-app-r4 in PR 4887, on master: #4824, #4825, #4834. 023b builds on it (see its task file).
 - Filed and open: #4835 (Office queues without an alert).
 - On a branch with another name than the project, run the drift check with `-Project admin-monitoring-list-r1`.

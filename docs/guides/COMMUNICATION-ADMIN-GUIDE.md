@@ -304,7 +304,8 @@ AppTraces
 The request names a requester only when exactly one active contact has the sender's address. Without one, no status emails are sent.
 
 If the administrators get **"Inbound email filed without its intake request"**, the email is filed but its request could not be completed.
-Fix the cause (usually the mailbox's business unit or its container) and resubmit the message from the ingestion queue's dead-letter; it
+Fix the cause (usually the mailbox's business unit or its container) and send the message again (`POST /api/admin/communications/held/{sequenceNumber}/send-again`, see
+"Held inbound e-mails" in `MONITORING-AND-ALERTING-GUIDE.md`); it
 continues where it stopped and never makes a second request, also after more than 3 days (for up to 14 days).
 
 The same holds after any **other** alert about an email at an intake mailbox, when the email was read from the mailbox within 3 days of its
