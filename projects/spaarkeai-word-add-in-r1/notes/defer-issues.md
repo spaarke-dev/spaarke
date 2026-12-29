@@ -1579,3 +1579,17 @@ The job still ends as Completed when no owner team is found or every attachment 
 | **GitHub Issue** | [#4857](https://github.com/spaarke-dev/spaarke/issues/4857) |
 
 The document exists, so a retry counts it as saved. Also: a ticked attachment that arrives without content is left out silently (the add-in refuses such a save).
+
+---
+
+## ISS-060 — Office save: a second person's save of the same email to the same record can lose its background work
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next |
+| **Filed** | 2026-12-28 |
+| **Source** | Review of #4848; read from code, not reproduced |
+| **GitHub Issue** | [#4858](https://github.com/spaarke-dev/spaarke/issues/4858) |
+
+The save key names the record and the email, not the person or the document. The background job skips every job whose key it finished in the last 7 days.

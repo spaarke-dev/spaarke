@@ -7,21 +7,13 @@
 | Field | Value |
 |-------|-------|
 | **Task** | #4848 (ISS-058): a first Outlook save whose attachments are not all saved is retried for the missing ones and ends Failed with their names. Owner's go 2026-12-28: "1. Yes fix it 2. Yes count them 3. Yes delete it" |
-| **Step** | Worktree `C:\wt4848`, branch `work/word-add-in-4848-attachments-not-saved` (from master after #4847). Built, NOT committed or pushed: `Workers/Office/UploadFinalizationWorker.cs`, new `UploadFinalizationAttachmentsNotSavedTests.cs`, a hook `OwnerTeams` in `UploadFinalizationSameNameAttachmentsTests.World`. First related test run was still going at this checkpoint |
-| **Next Action** | 1. Read the test result (`/tmp/t48-1.log` to `-3.log`; script `t48.sh "<filter>" ...` in the scratchpad: builds once, runs the filters side by side). 2. Add uac-r2's points below. 3. Remove each rule in turn; one Opus review; `dotnet format whitespace` on changed files; related tests; both BFF halves one after the other; size vs master; ArchTests by the slot rule. 4. PR "Closes #4848"; send uac-r2 the full SHA; merge by the standing rule |
-
-### uac-r2's points for #4848 (each needs a test)
-1. A retry uses the owner team, container and Access Permission that hold for the parent document at that moment, not the first try's. Unreadable: nothing is created.
-2. No second child for an attachment already stored (test exists).
-3. Parent moved, made secure or deleted between the tries: the child follows it as it is now, or isn't created.
-3. The person who saved lost access: the same answer as a first save.
-
-Today the worker takes owner team, filing and Access Permission from the queued payload; `WhereTheEmlIsAsync` only re-checks the container when the `.eml`'s item id changed. An attachments add already reads the `.eml` row's own filing, owner and level (`EmailAttachmentAddPlanner.FilingOf` + `EmailFilingAtCreate.CopyOfEmlFiling`, `OfficeService.cs` about 1040) and asks `RecordContainerResolver.MayStillStoreBesideEmlAsync` right before it stores. Plan: a retry of a first save does the same. Watch: `FilingOf` is null for an `.eml` with no filing lookups, but that row can still hold a narrowed level.
+| **Step** | PR #4859 open at 5fe213ce4d (worktree `C:\wt4848`, branch `work/word-add-in-4848-attachments-not-saved`). Reviewed and fixed. uac-r2 has the SHA |
+| **Next Action** | 1. Read the full local run (scratchpad `run4848.sh`, logs `d/full-a.log`, `full-b.log`, `full-arch.log`; rerun failures with `re4848.sh`). 2. CI clean, logs read. 3. uac-r2 agrees at the exact head. 4. Comment the test and size numbers on the PR, merge with `--merge --match-head-commit`. 5. Tell uac-r2 and the Release coordinator; ISS-058 closed; remove `C:\wt4848` |
 
 ### Decided for #4848
-- No add-in change, no package: the pane already names missing attachments after a save (about 30 seconds of checks) and when the email is reopened. **Earlier texts saying Outlook doesn't tell the user are wrong**: the owner is told; still to correct: issue #4848, ISS-058, design note 172 section 9.
+- No add-in change, no package: the pane already names missing attachments after a save and when the email is reopened (issue and notes corrected).
 - File names go only in the job row's `sprk_errormessage`, never in a log, an exception message or the dead letter.
-- To file separately: an attachment's document is created but the update after it fails, so a later try counts it as saved and it is never profiled or indexed.
+- Filed, older: #4857 (ISS-059, stored attachment never completed), #4858 (ISS-060, two people's saves of one email share the message key; suggest it to the owner as the next fix).
 
 ### Done today
 - Count on dev (read-only): 0 attachment copies more open than their source; nothing to repair. In git say only "existing attachment copies on dev were checked, nothing to repair". Another environment that sent emails with attachments on an older build needs the same count once, on the owner's go there; keep the query (`dv.py`, `m1.py`, `m2.py` in %TEMP%).
