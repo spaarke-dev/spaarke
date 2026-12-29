@@ -106,6 +106,12 @@ public sealed class RecordingStubAgentFactory : SprkChatAgentFactory
 
     public List<string> CreatedFor { get; } = [];
 
+    /// <summary>What happens while the agent answers.</summary>
+    public Func<Task> DuringTurn { get; set; } = () => Task.CompletedTask;
+
+    /// <summary>What each turn got of the session ledger: the rows for the context provider, and the prompt's messages.</summary>
+    public List<(IReadOnlyList<SessionOutput>? Ledger, IReadOnlyList<AiChatMessage> History)> Turns { get; } = [];
+
     public override Task<ISprkChatAgent> CreateAgentAsync(
         string sessionId,
         string documentId,
@@ -129,10 +135,10 @@ public sealed class RecordingStubAgentFactory : SprkChatAgentFactory
         CancellationToken cancellationToken = default)
     {
         CreatedFor.Add(documentId);
-        return Task.FromResult<ISprkChatAgent>(new StubAgent());
+        return Task.FromResult<ISprkChatAgent>(new StubAgent(history => Turns.Add((ledgerOutputs, history)), DuringTurn));
     }
 
-    private sealed class StubAgent : ISprkChatAgent
+    private sealed class StubAgent(Action<IReadOnlyList<AiChatMessage>> onTurn, Func<Task> duringTurn) : ISprkChatAgent
     {
         public ChatContext Context => null!;
 
@@ -143,7 +149,9 @@ public sealed class RecordingStubAgentFactory : SprkChatAgentFactory
             IReadOnlyList<AiChatMessage> history,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            onTurn(history);
             await Task.Yield();
+            await duringTurn();
             yield return new ChatResponseUpdate(ChatRole.Assistant, ChatAgentRouteProofFixture.AgentAnswer);
         }
     }

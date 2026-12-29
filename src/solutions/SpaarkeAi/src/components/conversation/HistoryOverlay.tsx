@@ -214,6 +214,7 @@ import {
   logTelemetryError,
   TELEMETRY_HISTORY_LOAD_FAILURE,
 } from "../../telemetry/errorTelemetry";
+import { announceDeletedChat } from "../../services/deletedChats";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1043,6 +1044,7 @@ export const HistoryMenu: React.FC<HistoryMenuProps> = ({
       // another tab) also removes the row; any other status is a genuine failure.
       await authenticatedFetch(url, { method: "DELETE" });
 
+      announceDeletedChat(deleteTarget.sessionId);
       setSessions((prev) => prev.filter((s) => s.sessionId !== deleteTarget.sessionId));
       setDeleting(false);
       setDeleteTarget(null);
@@ -1050,6 +1052,7 @@ export const HistoryMenu: React.FC<HistoryMenuProps> = ({
       // authenticatedFetch THROWS for a non-OK response. A 404 is "already gone" — the row goes, as
       // above; any other HTTP failure is the genuine-failure sentence.
       if (isApiError(err, 404)) {
+        announceDeletedChat(deleteTarget.sessionId);
         setSessions((prev) => prev.filter((s) => s.sessionId !== deleteTarget.sessionId));
         setDeleting(false);
         setDeleteTarget(null);

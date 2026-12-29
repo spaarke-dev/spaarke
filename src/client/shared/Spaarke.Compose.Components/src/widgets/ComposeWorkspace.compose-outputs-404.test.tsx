@@ -22,7 +22,7 @@
  */
 
 import * as React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 if (typeof (globalThis as { ResizeObserver?: unknown }).ResizeObserver === 'undefined') {
@@ -159,5 +159,30 @@ describe('ComposeWorkspace — compose-outputs 404 is non-fatal', () => {
     expect(screen.queryByText(/HTTP 404/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Failed to load the drafted document: HTTP/)).not.toBeInTheDocument();
     expect(screen.queryByTestId('compose-editor-stub')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['unavailable', 'This content is no longer available to you', 0],
+    ['try-again', 'This content could not be loaded just now', 1],
+  ])('says so in the open document when stored AI output comes back as %s', async (state, message, buttons) => {
+    let outputs: unknown[] = [{ key: 'b@t1', bindingId: 'b', turn: 1, disposition: 'compose', payload: null, state }];
+    authenticatedFetchMock.mockImplementation(async (url: string) => {
+      if (String(url).includes('/api/compose/upload')) {
+        return { ok: true, status: 200, json: async () => ({ content: 'YWJj', fileName: 'draft.docx', size: 3 }) };
+      }
+      if (String(url).includes('/compose-outputs')) return { ok: true, status: 200, json: async () => outputs };
+      throw new ApiError('HTTP 404', 404);
+    });
+    renderWorkspace({ initialUploadRef: { sessionId: 'sess-1', sessionFileId: 'file-abc', fileName: 'draft.docx' } });
+
+    const notice = await screen.findByTestId('compose-workspace-held-back-output');
+    expect(notice).toHaveTextContent(message);
+    expect(screen.getByTestId('compose-editor-stub')).toBeInTheDocument();
+    expect(within(notice).queryAllByRole('button', { name: 'Try again' })).toHaveLength(buttons);
+    if (buttons === 0) return;
+
+    outputs = [];
+    fireEvent.click(within(notice).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByTestId('compose-workspace-held-back-output')).not.toBeInTheDocument());
   });
 });

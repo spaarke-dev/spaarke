@@ -21,14 +21,17 @@ import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
 import { ApiError } from '@spaarke/auth';
 import * as errorTelemetry from '../../../telemetry/errorTelemetry';
 
-let tabsStatus = 404;
+/** The status of GET /tabs; null answers with no stored tabs. */
+let loadStatus: number | null = 404;
+let saveStatus = 404;
 
 const authenticatedFetchMock = jest.fn(async (url: string, init?: RequestInit): Promise<Response> => {
   if (url.includes('/tabs')) {
     // Production shape: a non-2xx is THROWN, never returned.
-    throw new ApiError(`HTTP ${tabsStatus}`, tabsStatus, null);
+    const status = init?.method === 'PATCH' ? saveStatus : loadStatus;
+    if (status !== null) throw new ApiError(`HTTP ${status}`, status, null);
+    return { ok: true, status: 200, json: async () => ({ tabs: [], activeTabId: null }) } as unknown as Response;
   }
-  void init;
   throw new ApiError('HTTP 404', 404, null);
 });
 
@@ -128,7 +131,10 @@ afterEach(() => {
   telemetrySpy.mockRestore();
 });
 
-async function renderAndSettle(): Promise<void> {
+const savesSent = (): number =>
+  authenticatedFetchMock.mock.calls.filter(([u, i]) => String(u).includes('/tabs') && i?.method === 'PATCH').length;
+
+async function renderPane(): Promise<void> {
   await act(async () => {
     render(
       <FluentProvider theme={webLightTheme}>
@@ -139,12 +145,14 @@ async function renderAndSettle(): Promise<void> {
     );
   });
   await waitFor(() => expect(screen.getByTestId('stub-analysis-hub')).toBeInTheDocument());
+}
+
+async function renderAndSettle(): Promise<void> {
+  await renderPane();
   // The installed tab drives the debounced (200 ms) PATCH write-through.
   await waitFor(
     () =>
-      expect(
-        authenticatedFetchMock.mock.calls.some(([u, i]) => String(u).includes('/tabs') && i?.method === 'PATCH'),
-      ).toBe(true),
+      expect(savesSent()).toBeGreaterThan(0),
     { timeout: 3000 },
   );
   await act(async () => {
@@ -156,7 +164,8 @@ const loggedNames = (): string[] => telemetrySpy.mock.calls.map(([name]) => Stri
 
 describe('WorkspacePane — /tabs 404 is benign', () => {
   it('a thrown 404 on GET and PATCH /tabs logs no tab-restore failure telemetry', async () => {
-    tabsStatus = 404;
+    loadStatus = 404;
+    saveStatus = 404;
     await renderAndSettle();
 
     expect(
@@ -166,11 +175,24 @@ describe('WorkspacePane — /tabs 404 is benign', () => {
     expect(loggedNames()).not.toContain(errorTelemetry.TELEMETRY_TAB_RESTORE_SAVE_FAILURE);
   });
 
-  it('a thrown 500 is still recorded as a load and a save failure', async () => {
-    tabsStatus = 500;
+  it('a thrown 500 on PATCH is recorded as a save failure', async () => {
+    loadStatus = null;
+    saveStatus = 500;
     await renderAndSettle();
 
     await waitFor(() => expect(loggedNames()).toContain(errorTelemetry.TELEMETRY_TAB_RESTORE_SAVE_FAILURE));
+    expect(loggedNames()).not.toContain(errorTelemetry.TELEMETRY_TAB_RESTORE_LOAD_FAILURE);
+  });
+
+  it('a thrown 500 on GET is recorded as a load failure, and no tabs are saved', async () => {
+    loadStatus = 500;
+    saveStatus = 404;
+    await renderPane();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400)); // past the 200 ms save delay
+    });
+
     expect(loggedNames()).toContain(errorTelemetry.TELEMETRY_TAB_RESTORE_LOAD_FAILURE);
+    expect(savesSent()).toBe(0);
   });
 });

@@ -81,6 +81,12 @@ public sealed record PendingInvocation
     /// </summary>
     public string ArgsJson { get; init; } = "{}";
 
+    /// <summary>
+    /// What <see cref="ArgsJson"/> was made from, in the form of <see cref="SessionOutput.DocumentRef"/>. The output of the resumed
+    /// invocation belongs to it too.
+    /// </summary>
+    public string? DocumentRef { get; init; }
+
     /// <summary>Human-readable title for the confirmation presentation (e.g. "Create matter record").</summary>
     public string? Title { get; init; }
 

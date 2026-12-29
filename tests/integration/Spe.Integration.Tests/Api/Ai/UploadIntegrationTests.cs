@@ -9,6 +9,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Xunit;
 
 namespace Spe.Integration.Tests.Api.Ai;
@@ -617,6 +619,10 @@ public class UploadTestFixture : IntegrationTestFixture
             services.RemoveAll<IChatDataverseRepository>();
             services.AddScoped(_ => MockDataverseRepository.Object);
 
+            // CosmosClient — a store that answers and holds no session, so a delete can complete.
+            services.RemoveAll<CosmosClient>();
+            services.AddSingleton(EmptySessionStore());
+
             // Override authentication to use JWT-based handler that passes tid claim
             // (IntegrationTestFixture uses a simpler FakeAuth that lacks tid)
             services.AddAuthentication("Test")
@@ -704,6 +710,21 @@ public class UploadTestFixture : IntegrationTestFixture
             .Setup(r => r.UpdateSessionSummaryAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
+    }
+
+    private static CosmosClient EmptySessionStore()
+    {
+        var notFound = new CosmosException("Not found", HttpStatusCode.NotFound, 0, "", 0);
+        var container = new Mock<Container>(MockBehavior.Loose);
+        container.Setup(c => c.ReadItemAsync<StoredSession>(
+                It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(notFound);
+        container.Setup(c => c.DeleteItemAsync<StoredSession>(
+                It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(notFound);
+        var cosmos = new Mock<CosmosClient>(MockBehavior.Loose);
+        cosmos.Setup(c => c.GetContainer(It.IsAny<string>(), It.IsAny<string>())).Returns(container.Object);
+        return cosmos.Object;
     }
 
     private void SetupTextExtractorMock()

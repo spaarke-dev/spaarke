@@ -59,6 +59,11 @@ public sealed class UpdateRecordToolContractTests
         var description = update.GetProperty("description").GetString()!;
         description.Length.Should().BeLessThanOrEqualTo(1024);
         description.Should().Contain("Use for").And.Contain("Not for").And.Contain("spaarke_create_record").And.Contain("spaarke_show_record");
+        description[..description.IndexOf("Not for", StringComparison.Ordinal)].Should().Contain(
+            "assigned attorney",
+            "FR-18: \"change the assigned attorney\" must reach this tool, which refuses it naming the editable fields; under \"Not for\" the host "
+            + "answered by itself or went to another connector (routing eval 2026-12-29)");
+        description.Should().Contain("never as Assigned To", "the server cannot tell a mislabelled attorney from a real Assigned To change");
 
         var ui = update.GetProperty("_meta").GetProperty("ui");
         ui.GetProperty("resourceUri").GetString().Should().Be(RecordCardWidgetResource.Uri).And.Be("ui://spaarke/record-card.html");

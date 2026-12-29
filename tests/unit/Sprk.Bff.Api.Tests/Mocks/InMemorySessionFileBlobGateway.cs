@@ -69,6 +69,9 @@ internal sealed class InMemorySessionFileBlobGateway : SessionFileBlobGateway
     /// <summary>When set, the next <see cref="DeleteAsync"/> throws instead of deleting.</summary>
     public bool FailNextDelete { get; set; }
 
+    /// <summary>When set, the next <see cref="DeleteAsync"/> gives up on its own, as the Azure client does on a network timeout.</summary>
+    public bool TimeOutNextDelete { get; set; }
+
     /// <summary>Deletes observed so far, in call order — proves WHAT a retention pass destroyed.</summary>
     public IReadOnlyList<string> DeletedBlobNames => _deleted.ToList();
 
@@ -88,6 +91,7 @@ internal sealed class InMemorySessionFileBlobGateway : SessionFileBlobGateway
         FailNextWrite = false;
         FailNextList = false;
         FailNextDelete = false;
+        TimeOutNextDelete = false;
         NextWriteCreatedOn = null;
     }
 
@@ -152,6 +156,12 @@ internal sealed class InMemorySessionFileBlobGateway : SessionFileBlobGateway
         {
             FailNextDelete = false;
             throw new InvalidOperationException("simulated durable-store delete failure");
+        }
+
+        if (TimeOutNextDelete)
+        {
+            TimeOutNextDelete = false;
+            throw new TaskCanceledException("simulated durable-store network timeout");
         }
 
         var removed = _blobs.TryRemove(blobName, out _);
