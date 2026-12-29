@@ -1314,6 +1314,22 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         said.GetProperty("missingFacts").EnumerateArray().Select(f => f.GetString()).Should().Contain("asset.parent.filingTypeCode");
     }
 
+    [Fact(DisplayName = "A caller without Read on the renewal table has the same timeline with and without renewal rows; one with it has the dates that follow from them")]
+    public async Task Timeline_WithoutReadOnTheRenewalTable_IsTheSame_WithAndWithoutRows()
+    {
+        var release = RulesReleaseFiles.Of(NationalPartReleaseFiles());
+        async Task<RightTimelineResponse> TimelineAsync(bool paid, bool mayReadTheTable) =>
+            (await NationalPartTimelineAsync(release, hasParent: true, parentReadable: true, paid, mayReadTheTable)).Timeline;
+
+        var (withRow, withoutRow) = (await TimelineAsync(paid: true, mayReadTheTable: false), await TimelineAsync(paid: false, mayReadTheTable: false));
+
+        JsonSerializer.Serialize(withRow).Should().Be(JsonSerializer.Serialize(withoutRow));
+        withRow.Entries.Should().NotContain(e => e.Kind == "RenewalPeriod", "no date is planned from a history the caller may not read");
+        var (allowedPaid, allowedNone) = (await TimelineAsync(paid: true, mayReadTheTable: true), await TimelineAsync(paid: false, mayReadTheTable: true));
+        allowedPaid.Entries.Should().Contain(e => e.Kind == "RenewalPeriod", "the control");
+        JsonSerializer.Serialize(allowedPaid).Should().NotBe(JsonSerializer.Serialize(allowedNone), "the control: the row changes what a caller who may read it sees");
+    }
+
     /// <summary>The newest release's catalogs, calendars and parameters, with the authored German yearly fee rules.</summary>
     private static List<ReleaseFile> NationalPartReleaseFiles()
     {
@@ -1332,7 +1348,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
     /// and the rights whose access the source asked about.
     /// </summary>
     private static async Task<(RightTimelineResponse Timeline, IReadOnlyList<Guid> Asked)> NationalPartTimelineAsync(
-        (byte[] Bundle, byte[] Manifest) release, bool hasParent, bool parentReadable)
+        (byte[] Bundle, byte[] Manifest) release, bool hasParent, bool parentReadable, bool paid = false, bool mayReadRenewals = true)
     {
         var scenario = new IpFactsScenario();
         var rows = scenario.World;
@@ -1358,8 +1374,13 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         AddGranted(NationalPart, validation, german, hasParent ? EuropeanParent : null);
         if (hasParent)
             AddGranted(EuropeanParent, application, european, null);
+        if (paid)
+        {
+            var row = IpRenewalHistoryCases.Row(NationalPart, 8, IpFactCodes.OutcomePaid);
+            rows.Add(row.LogicalName, row.Id, row.Attributes.Select(a => (a.Key, (object?)a.Value)).ToArray());
+        }
 
-        var probe = new CallerRecordAccessProbeDouble()
+        var probe = (mayReadRenewals ? scenario.WithRenewals(new CallerRecordAccessProbeDouble()) : new CallerRecordAccessProbeDouble())
             .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", family, AccessRights.Read)
             .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", NationalPart, AccessRights.Read)
             .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", EuropeanParent, parentReadable ? AccessRights.Read : AccessRights.None);

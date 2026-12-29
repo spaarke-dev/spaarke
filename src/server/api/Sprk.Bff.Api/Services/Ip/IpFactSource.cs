@@ -59,6 +59,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// their renewal rows and decides which rows no longer count as open. One that cannot be read or checked now fails the whole read, as the renewal rows and
 /// their creators do: it is thrown, so the engine's job retries, and it is never an answer about the right. A batch
 /// looks each identity the check needs up once.</para>
+/// <para><b>Renewal facts follow the caller's rights on the renewal rows.</b> The renewal facts of the right, and those of its parent, are given to a person
+/// only with Read on all they are judged from: the table (asked first, whether or not there are rows), every row, every reinstatement record and every
+/// field-secured column. One "no" and the history is one that cannot be read (<see cref="IpRenewalHistory.Withheld{T}"/>), whole; no answer is handled as for
+/// any other question. A background run is not asked.</para>
 /// <para><b>Logs</b> carry ids, counts and codes only (NFR-04, ADR-015); never a number, a title or a name.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.UnavailableIpFactSource"/> is the engine's placeholder for
 /// this very port (replaced by DI order, not edited); <see cref="CallerRecordAccessProbe"/> (the access question), <see cref="IpWizardRunWriter"/>
@@ -236,6 +240,25 @@ internal sealed class IpFactSource : IIpFactSource
     private Task<AccessRights?> AnswerAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
         _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(systemUserId, entitySet, recordId, ct);
 
+    /// <summary>Whether the named person holds Read on the renewal table; no answer throws, as in <see cref="MayReadAsync"/>.</summary>
+    private async Task<bool> MayReadRenewalTableAsync(Guid systemUserId, CancellationToken ct) =>
+        await _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(systemUserId, IpRenewalHistorySource.ReadPrivilege, ct).ConfigureAwait(false)
+        ?? throw new IpFactAccessUnansweredException(IpRenewalHistorySource.EntitySet, Guid.Empty);
+
+    /// <summary>Whether the named person may read every renewal column the history is judged from; no answer throws, as in <see cref="MayReadAsync"/>.</summary>
+    private async Task<bool> MayReadRenewalColumnsAsync(Guid systemUserId, Guid rightId, CancellationToken ct)
+    {
+        try
+        {
+            return await IpRenewalHistorySource.MayReadColumnsAsync(_entities, systemUserId, RenewalColumns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("IP facts: no answer about the renewal columns | RightId: {RightId} | ExceptionType: {ExceptionType}", rightId, ex.GetType().Name);
+            throw new IpFactAccessUnansweredException(IpRenewalHistorySource.EntitySet, Guid.Empty);
+        }
+    }
+
     // ── The read ────────────────────────────────────────────────────────────────────────────────
 
     private async Task<IpFactReadResult> ReadCoreAsync(
@@ -381,10 +404,32 @@ internal sealed class IpFactSource : IIpFactSource
         var renewalOwners = new List<Guid> { subject.Id };
         if (parent is not null)
             renewalOwners.Add(parent.Id);
+
+        // The rights of these whose history is judged. For a person: those with Read on all of it (class remarks), the table asked before a row is read.
+        var judged = userSystemUserId is { } tableReader && !await MayReadRenewalTableAsync(tableReader, ct).ConfigureAwait(false) ? [] : renewalOwners;
+        async Task<List<Guid>> WithReadOnAllAsync(Guid person, string entitySet, Func<Guid, IEnumerable<Guid>> recordsOf)
+        {
+            var readable = new List<Guid>();
+            foreach (var owner in judged)
+            {
+                var all = true;
+                foreach (var record in recordsOf(owner))
+                {
+                    if (!(all = await MayReadAsync(person, entitySet, record, ct).ConfigureAwait(false)))
+                        break;
+                }
+
+                if (all)
+                    readable.Add(owner);
+            }
+
+            return readable;
+        }
+
         // The judgement W3 enforces (IpRenewalHistory), over the same rows and columns. An unknown application identity or creator fails the
         // read: it is no answer about the history.
         var applicationIdentity = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        var renewals = (await IpRenewalHistorySource.ReadRowsAsync(_entities, renewalOwners, RenewalColumns, ct).ConfigureAwait(false))
+        var renewals = (judged.Count == 0 ? [] : await IpRenewalHistorySource.ReadRowsAsync(_entities, judged, RenewalColumns, ct).ConfigureAwait(false))
             .Select(e => new IpFactRenewal(Ref(e, "sprk_rightid"), Int(e, "sprk_periodnumber"), Opt(e, "sprk_outcome"), Date(e, "sprk_paidon"),
                 Int(e, "sprk_periodscovered"))
             {
@@ -394,16 +439,32 @@ internal sealed class IpFactSource : IIpFactSource
                 CreatedOnBehalfBy = Ref(e, "createdonbehalfby"),
             })
             .ToList();
+        if (userSystemUserId is { } rowReader)
+        {
+            // Then every row and every column. The rows of a history that is not judged go no further: nothing of them can fail or change the document.
+            judged = await WithReadOnAllAsync(rowReader, IpRenewalHistorySource.EntitySet, r => IpRenewalHistory.RowsOf(renewals, r).Select(row => row.Id)).ConfigureAwait(false);
+            if (judged.Count > 0 && !await MayReadRenewalColumnsAsync(rowReader, rightId, ct).ConfigureAwait(false))
+                judged = [];
+            var kept = judged.SelectMany(r => IpRenewalHistory.RowsOf(renewals, r)).Select(row => row.Id).ToHashSet();
+            renewals = renewals.Where(row => kept.Contains(row.Id)).ToList();
+        }
+
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, renewals, applicationIdentity, _logger, ct).ConfigureAwait(false);
         // The lasting reinstatement decides which rows no longer count as open. Not read now fails the read, as above; the cause says that it is this
         // read that failed, because the engine then tries again whichever way its renewal switch stands.
-        var reinstatements = await _reinstatements.ReadAsync(renewalOwners, identities, ct).ConfigureAwait(false);
+        var reinstatements = judged.Count == 0
+            ? new Dictionary<Guid, IpLastingReinstatement>()
+            : await _reinstatements.ReadAsync(judged, identities, ct).ConfigureAwait(false);
         foreach (var (owner, reinstatement) in reinstatements)
             IpReinstatementReader.LogNotUsed(_logger, owner, reinstatement);
         if (reinstatements.Values.Any(r => r is IpLastingReinstatement.Unavailable))
             throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.", new IpReinstatementUnreadException());
-        var histories = renewalOwners.ToDictionary(
-            r => r, r => IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod));
+        if (userSystemUserId is { } person)
+            judged = await WithReadOnAllAsync(person, SignalReadService.DecisionRecordEntitySet, r => reinstatements[r].Records.Select(record => record.RecordId)).ConfigureAwait(false);
+
+        var histories = renewalOwners.ToDictionary(r => r, r => judged.Contains(r)
+            ? IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod)
+            : IpRenewalHistory.Withheld<IpFactRenewal>());
         foreach (var (owner, history) in histories)
         {
             if (history is IpRenewalJudgedHistory<IpFactRenewal>.Unreadable unreadable)
@@ -449,7 +510,7 @@ internal sealed class IpFactSource : IIpFactSource
             Classes = classes,
             DesignItems = designItems,
             RenewalHistories = histories,
-            Reinstatements = reinstatements,
+            Reinstatements = renewalOwners.ToDictionary(r => r, r => judged.Contains(r) ? reinstatements[r] : new IpLastingReinstatement.None()),
             FamilyOwnership = familyOwners,
             RightOwnership = rightOwners,
             LinksPending = linksPending,

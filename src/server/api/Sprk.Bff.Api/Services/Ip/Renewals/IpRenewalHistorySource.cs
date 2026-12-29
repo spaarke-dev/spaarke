@@ -20,6 +20,12 @@ internal static class IpRenewalHistorySource
 {
     private const int InChunk = 200;
 
+    /// <summary>The rows' entity set, for the question whether a person holds Read on one of them.</summary>
+    internal const string EntitySet = "sprk_iprenewals";
+
+    /// <summary>The right to read the table, as Dataverse spells it (it compares the case).</summary>
+    internal const string ReadPrivilege = "prvRead" + IpRenewalPeriodWriter.Table;
+
     /// <summary>The code of the Warning that names the ignored rows of a judged right for which <c>createdonbehalfby</c> is an application, or a
     /// user that is not known (<see cref="IpRenewalRowKind.PersonWithApplication"/>).</summary>
     internal const string PersonRowsWithApplicationCode = "ip_renewal.person_rows_with_application";
@@ -108,6 +114,29 @@ internal static class IpRenewalHistorySource
         query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, rowId);
         var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The renewal row was not answered.");
         return answer.Entities.FirstOrDefault()?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="person"/> may read every one of <paramref name="columns"/>: each that the table's metadata does not say is open has to be granted
+    /// by a field security profile, the person's own or a team's, or the person is a System Administrator. No answer throws: it is not "no".
+    /// </summary>
+    internal static async Task<bool> MayReadColumnsAsync(
+        IGenericEntityService entities, Guid person, IReadOnlyCollection<string> columns, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(columns);
+        var metadata = await entities.GetColumnMetadataAsync(IpRenewalPeriodWriter.Table, ct).ConfigureAwait(false);
+        if (metadata is not { Count: > 0 })
+            throw new InvalidOperationException("The columns of the renewal rows were not answered.");
+        var secured = columns.Where(c => metadata.GetValueOrDefault(c)?.IsSecured != false).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var permissions = new SdkColumnReadPermissionSource(entities);
+        foreach (var throughTeam in new[] { false, true })
+        {
+            if (secured.Count > 0)
+                secured.ExceptWith(await permissions.ColumnsGrantingReadAsync(person, IpRenewalPeriodWriter.Table, [.. secured], throughTeam, ct).ConfigureAwait(false));
+        }
+
+        return secured.Count == 0 || await permissions.HoldsSystemAdministratorAsync(person, ct).ConfigureAwait(false);
     }
 
     /// <summary>
