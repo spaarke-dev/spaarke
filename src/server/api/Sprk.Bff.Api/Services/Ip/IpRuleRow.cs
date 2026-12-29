@@ -124,6 +124,12 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     /// </summary>
     internal IpInternationalFilingDateRule.StoredFilingDate? StoredFilingDate { get; init; }
 
+    /// <summary>
+    /// The application's answer whether a parent the caller opened without a filing type has one stored (<see cref="IpInternationalFilingDateRule.StoredTypeReads"/>),
+    /// for the parent rule and the filing date rule. <c>null</c> = none: such a parent is then one the caller can't open.
+    /// </summary>
+    internal IpFilingTypeReader.StoredFilingType? StoredParentType { get; init; }
+
     /// <summary>The clock of a check whose answer holds for a limited time (<see cref="PreWriteResult.Limit"/>): the create's, or the system's.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -162,6 +168,7 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
                 PartySiblings = row.Caller is null ? null : IpPartyChange.CallerSiblings(row.Caller),
                 ClassDesignSiblings = row.Caller is null ? null : IpClassDesignRules.CallerSiblings(row.Caller),
                 StoredFilingDate = row.Entities is null ? null : IpInternationalFilingDateRule.ApplicationReads(row.Entities),
+                StoredParentType = row.Entities is null ? null : IpInternationalFilingDateRule.StoredTypeReads(row.Entities),
                 Clock = row.Clock ?? TimeProvider.System,
             }, row.Records, ct));
     }

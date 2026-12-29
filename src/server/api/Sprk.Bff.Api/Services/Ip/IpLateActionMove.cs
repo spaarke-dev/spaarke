@@ -13,7 +13,8 @@ internal sealed record IpSavedDate(Guid RightId, Guid FilingTypeId, string Colum
 
 /// <summary>
 /// The move of a creating Action that was created between the read of its right's Actions and the write of the right's date. Its transaction holds the Action's
-/// base date and the change request of it, never the right. Its callers are <see cref="IpBaseDateChange"/> and <see cref="IpPctFilingDateCorrection.CopyAsync"/>;
+/// base date and the change request of it, never the right. Its callers are <see cref="IpBaseDateChange"/> and <see cref="IpPctFilingDateCorrection.CopyAsync"/>.
+/// Where none may move, after a date was cleared and after a key-field change with another date, it is only looked for (<see cref="LateActionThereAsync"/>);
 /// whether the Action may be moved is decided by <see cref="IpPctFilingDateCorrection.ActionToMoveAsync"/>.
 /// </summary>
 internal static class IpLateActionMove
@@ -23,6 +24,42 @@ internal static class IpLateActionMove
 
     /// <summary>The log code of an Action that was moved after its right's date was saved (Information, counted).</summary>
     internal const string LateActionMovedCode = "ip_date_copy.late_action_moved";
+
+    /// <summary>The log code of an Action that runs from the replaced date and stays on it, after its right's date was saved.</summary>
+    internal const string LateActionLeftCode = "ip_date_copy.late_action_left";
+
+    /// <summary>
+    /// After a right's date was saved and no Action moves for it: whether a creating Action of <paramref name="filingTypeId"/> is there that runs from the date that
+    /// was replaced, one that was created since the Actions were read before the write. The Actions are read once more; nothing is written. True also when that could
+    /// not be read. It never throws and does not end with the request: the right is saved.
+    /// </summary>
+    internal static async Task<bool> LateActionThereAsync(
+        IpRecordLookup read, IGenericEntityService entities, Guid rightId, Guid filingTypeId, string column, DateOnly replaced, ILogger logger)
+    {
+        string? why = null;
+        try
+        {
+            if ((await IpCreatingActionWriter.ReadActionsOfAsync(entities, rightId, CancellationToken.None).ConfigureAwait(false))
+                .All(a => IpCreatingActionWriter.BaseDateOf(a) != replaced))
+            {
+                return false;
+            }
+
+            // The one decision which Action is the filing type's and runs from the column; its update is not sent.
+            var (move, code) = await IpPctFilingDateCorrection.ActionToMoveAsync(read, entities, rightId, filingTypeId, column, replaced,
+                replaced.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), CancellationToken.None).ConfigureAwait(false);
+            if (move is null && code is null)
+                return false;
+            why = code ?? LateActionLeftCode;
+        }
+        catch (Exception ex)
+        {
+            why = ex.GetType().Name;
+        }
+
+        logger.LogWarning("[IP-PCT-DATE] {Id}: the right's date is saved, a creating action may run from the replaced one | Code: {Code}", rightId, why);
+        return true;
+    }
 
     /// <summary>
     /// After a right's date was saved while no creating Action was there to move with it: an Action that was created in between, from the date that was replaced,

@@ -1366,6 +1366,8 @@ public sealed partial class IpFactsChangedJobTests
     [Theory]
     [InlineData("a type that isn't there")]
     [InlineData("a route that is no choice")]
+    [InlineData("no route")]
+    [InlineData("a route that isn't known")]
     [InlineData("a date that is no date")]
     [InlineData("the PCT application's date is no date")]
     public async Task WhatCanNotBeUsed_LeavesTheRightOver_AndTheWalkGoesOn(string what)
@@ -1381,6 +1383,11 @@ public sealed partial class IpFactsChangedJobTests
             case "a route that is no choice":
                 _app.Setup(a => a.RetrieveAsync("sprk_ipfilingtype_ref", NationalType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new Entity("sprk_ipfilingtype_ref", NationalType) { ["sprk_route"] = "PCT" });
+                break;
+            case "no route":
+            case "a route that isn't known":
+                _app.Setup(a => a.RetrieveAsync("sprk_ipfilingtype_ref", NationalType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new Entity("sprk_ipfilingtype_ref", NationalType) { ["sprk_route"] = what == "no route" ? null : new OptionSetValue(659490099) });
                 break;
             case "a date that is no date":
                 _rights[N(1)]["sprk_filingdate"] = "soon";

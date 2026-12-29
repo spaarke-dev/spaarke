@@ -86,22 +86,13 @@ public partial class IpKeyFieldChangeTests
 
     private static (string, object?) Filed(string? date) => ("sprk_filingdate", date);
 
-    /// <summary>The one write's filing date: its text, <c>"null"</c> for a clear, or <c>"kept"</c> when the write does not name it. A write that names it is the
-    /// application's, one that does not is the caller's own.</summary>
+    /// <summary>The filing date of the one write, the application's: its text, <c>"null"</c> for a clear, or <c>"kept"</c> when the write does not name it.</summary>
     private string WrittenFilingDate()
     {
-        if (_transactions.Count > 0)
-        {
-            var right = WrittenByTheApplication();
-            right.Attributes.Should().ContainKey("sprk_filingdate", "a change without another date is the caller's own write");
-            return right["sprk_filingdate"] is DateTime day ? day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : "null";
-        }
-
-        var (_, json, version) = _caller.Patches.Should().ContainSingle().Subject;
-        version.Should().Be(Version);
-        using var written = JsonDocument.Parse(json);
-        written.RootElement.TryGetProperty("sprk_filingdate", out _).Should().BeFalse("the caller writes no filing date here");
-        return "kept";
+        var right = WrittenByTheApplication();
+        if (!right.Attributes.ContainsKey("sprk_filingdate"))
+            return "kept";
+        return right["sprk_filingdate"] is DateTime day ? day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : "null";
     }
 
     private ProblemHttpResult Refused(IResult result, string code, int status = StatusCodes.Status400BadRequest)
@@ -606,20 +597,13 @@ public partial class IpKeyFieldChangeTests
             return null;
         };
         var rest = (IpInternationalFilingDateRule.MaxParentAge / 2) + TimeSpan.FromSeconds(secondsPast);
-        if (change == "another route")
+        var before = _caller.OnGet;
+        _caller.OnGet = path =>
         {
-            _jobs.BeforeCreate = _ => _clock.Advance(rest);
-        }
-        else
-        {
-            var before = _caller.OnGet;
-            _caller.OnGet = path =>
-            {
-                if (path.Contains(")/Attributes?", StringComparison.Ordinal)) // the last question before the application's write
-                    _clock.Advance(rest);
-                return before(path);
-            };
-        }
+            if (path.Contains(")/Attributes?", StringComparison.Ordinal)) // the last question before the application's write
+                _clock.Advance(rest);
+            return before(path);
+        };
 
         var result = await Change(change switch
         {
@@ -632,13 +616,13 @@ public partial class IpKeyFieldChangeTests
         if (secondsPast < 0)
         {
             result.Should().BeOfType<NoContent>();
-            (_caller.Patches.Count + _transactions.Count).Should().Be(1);
+            WrittenByTheApplication();
             return;
         }
 
         Refused(result, IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)
             .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
-        _jobs.Stored.Should().HaveCount(change == "another route" ? 1 : 0, "the row of the caller's own write is stored before it; the follow-up closes it by its own rule");
+        _jobs.Stored.Should().BeEmpty();
     }
 
     [Theory]

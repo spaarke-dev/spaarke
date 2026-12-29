@@ -220,13 +220,28 @@ public static class IpFilingTypeReader
             : (IpRecordReadState.Unreadable, false);
     }
 
+    /// <summary>
+    /// Whether the right <paramref name="rightId"/> has a filing type stored, by the application's read; <c>null</c>: the question got no answer. Asked only of a
+    /// parent whose reader showed none (<see cref="ReadParentRightAsync"/>). It says never which one.
+    /// </summary>
+    public delegate Task<bool?> StoredFilingType(Guid rightId, CancellationToken ct);
+
     /// <summary>The parent right <paramref name="id"/>: its filing type and office lookups and its filing date, through <paramref name="read"/>. A
     /// filing date in a shape that is not a date is unreadable, and only that.</summary>
+    /// <param name="storedType">Asked when <paramref name="read"/> shows no filing type: only with the answer that none is stored is the parent one without a filing
+    /// type. One that is stored, and a question without an answer, is <see cref="IpRecordReadState.Missing"/>, the answer of a parent the reader can't open.
+    /// <c>null</c> only for a reader that is the application's own: what it shows is what is stored.</param>
     public static async Task<IpRecordRead<IpParentRight>> ReadParentRightAsync(
-        IpRecordLookup? read, Guid id, CancellationToken ct)
+        IpRecordLookup? read, Guid id, StoredFilingType? storedType, CancellationToken ct)
     {
         var (state, row) = await ReadRowAsync(read, IpNumbering.RightTable, id,
             [LookupSelect(IpNumbering.FilingTypeColumn), LookupSelect(IpNumbering.OfficeColumn), IpBaseDateMap.FilingDateColumn], ct).ConfigureAwait(false);
+        if (state == IpRecordReadState.Read && LookupOf(row!, IpNumbering.FilingTypeColumn) is null
+            && storedType is not null && await storedType(id, ct).ConfigureAwait(false) is not false)
+        {
+            return IpRecordRead<IpParentRight>.Missing;
+        }
+
         return state switch
         {
             IpRecordReadState.Missing => IpRecordRead<IpParentRight>.Missing,

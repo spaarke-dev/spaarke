@@ -164,31 +164,23 @@ internal static class IpPctFilingDateCorrection
             : null;
 
     /// <summary>
-    /// The rights directly below <paramref name="sourceRightId"/> that take its date and that the caller can read, in the order of their ids. A read that
-    /// faults, or a list that is not complete, throws: the caller asks before anything is written.
+    /// The rights directly below <paramref name="sourceRightId"/> that take its date and that the caller can read, in the order of their ids. The application lists
+    /// them with their filing types (<see cref="IpRightsBelow.ListAsync"/>); the caller's read says which they can open, and the others stay with the follow-up, unsaid. A
+    /// read that faults, a list that is not complete, or a filing type of an opened right whose route is not known, throws: the caller asks before anything is written.
     /// </summary>
     internal static async Task<IReadOnlyList<Guid>> ReadableRightsBelowAsync(
-        IDataverseUserClient user, Guid sourceRightId, string sourceCode, CancellationToken ct)
+        IDataverseUserClient user, IGenericEntityService entities, Guid sourceRightId, string sourceCode, CancellationToken ct)
     {
-        var typeColumn = IpFilingTypeReader.LookupSelect(IpIdentity.FilingTypeColumn);
-        var answer = await user.GetAsync(
-            $"sprk_iprights?$select=sprk_iprightid,{typeColumn}&$filter={IpFilingTypeReader.LookupSelect(IpClassificationRules.ParentColumn)} eq {sourceRightId:D}", ct)
-            .ConfigureAwait(false);
-        if (answer is not { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } body } || !body.TryGetProperty("value", out var rows)
-            || rows.ValueKind != JsonValueKind.Array || body.TryGetProperty("@odata.nextLink", out _))
-        {
-            throw new InvalidOperationException("The rights below could not all be read as the caller.");
-        }
-
+        var rights = await IpRightsBelow.ListAsync(entities, sourceRightId, ct).ConfigureAwait(false);
+        var opened = await IpRightsBelow.OpenedAsync(user, [.. rights.Select(r => r.Id)], ct).ConfigureAwait(false);
         var read = WithTypesOnce(IpInternationalFilingDateRule.CallerReads(user));
         var below = new List<Guid>();
-        foreach (var row in rows.EnumerateArray())
+        foreach (var right in rights.Where(r => opened.Contains(r.Id)))
         {
-            Guid? type = row.TryGetProperty(typeColumn, out var value) && value.ValueKind == JsonValueKind.String ? value.GetGuid() : null;
-            var takes = await TakesDateFromAsync(read, type, sourceCode, ct).ConfigureAwait(false)
+            var takes = await TakesDateFromAsync(read, right.FilingTypeId, sourceCode, ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The filing type of a right below could not be read as the caller.");
             if (takes)
-                below.Add(row.GetProperty("sprk_iprightid").GetGuid());
+                below.Add(right.Id);
         }
 
         return InOrder(below);
@@ -234,8 +226,8 @@ internal static class IpPctFilingDateCorrection
     /// <paramref name="ct"/> throws.
     /// </summary>
     /// <param name="read">Reads as the caller in a request, as the application in the follow-up.</param>
-    /// <param name="readAsCaller">Whether <paramref name="read"/> is the caller's: the date the right holds is then read once more, as the application, after the
-    /// caller's own read of the right, and must be of the same version.</param>
+    /// <param name="readAsCaller">Whether <paramref name="read"/> is the caller's: the parent, the filing type and the date the right holds are then read once more, as
+    /// the application, after the caller's own read of the right, and must be of the same version. They are what the copy goes by.</param>
     internal static async Task<(IpDateCopyOutcome? Outcome, string? NotYetCode)> CopyAsync(
         IpRecordLookup read, IGenericEntityService entities, IConfiguration configuration, Guid rightId, IpDateToCopy copy, WriteTimeLimit limit, ILogger logger,
         CancellationToken ct, bool readAsCaller = false)
@@ -254,6 +246,19 @@ internal static class IpPctFilingDateCorrection
                 return (null, null);
             if (state != IpRecordReadState.Read)
                 return NotYet(NotReadCode);
+            if (readAsCaller)
+            {
+                // The caller opened the right: its parent, filing type and date are what is stored, on the version they read.
+                var versionOpened = IpFilingTypeReader.NumberOf(row!, VersionColumn);
+                row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, rightId,
+                    [IpClassificationRules.ParentColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, VersionColumn], ct).ConfigureAwait(false);
+                if (row is null || versionOpened is null || IpKeyFieldChange.ApplicationVersionOf(row) is not { } stored)
+                    return NotYet(NotReadCode);
+                if (stored != versionOpened)
+                    return NotYet(VersionMovedCode);
+                row[VersionColumn] = stored;
+            }
+
             if (IpFilingTypeReader.LookupOf(row!, IpClassificationRules.ParentColumn) != copy.SourceRightId)
                 return (null, null);
 
@@ -266,15 +271,6 @@ internal static class IpPctFilingDateCorrection
                 || IpFilingTypeReader.NumberOf(row, VersionColumn) is not { } versionRead)
             {
                 return NotYet(NotReadCode);
-            }
-
-            if (readAsCaller)
-            {
-                if (await IpKeyFieldChange.StoredBaseDateAsApplicationAsync(rightId, IpBaseDateMap.FilingDateColumn, entities, ct).ConfigureAwait(false) is not { } stored)
-                    return NotYet(NotReadCode);
-                if (stored.Version != versionRead)
-                    return NotYet(VersionMovedCode);
-                held = stored.Date;
             }
 
             // A validation that has the date, now or already: its creating Action that still runs from the replaced one follows.

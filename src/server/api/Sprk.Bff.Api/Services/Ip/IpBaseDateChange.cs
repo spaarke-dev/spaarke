@@ -234,7 +234,7 @@ internal static class IpBaseDateChange
         {
             try
             {
-                rightsBelow = await IpPctFilingDateCorrection.ReadableRightsBelowAsync(user, id, correction.SourceCode, ct).ConfigureAwait(false);
+                rightsBelow = await IpPctFilingDateCorrection.ReadableRightsBelowAsync(user, entities, id, correction.SourceCode, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -329,8 +329,9 @@ internal static class IpBaseDateChange
 
     /// <summary>
     /// After the save: moves the right's creating Action that runs from the date this change replaced (<see cref="IpLateActionMove.MoveLateActionAsync"/>).
-    /// True: one is there and could not be moved. A date that was set for the first time, cleared or sent as it is stored has none to move. It never throws, and
-    /// it does not end with the request: the right is saved.
+    /// True: one is there and could not be moved. A date that was cleared has none to move to: true when one runs from the date it had
+    /// (<see cref="IpLateActionMove.LateActionThereAsync"/>). A date that was set for the first time or sent as it is stored has none to look for. It never throws,
+    /// and it does not end with the request: the right is saved.
     /// </summary>
     private static async Task<bool> LateActionLeftAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, Change change, Guid person, IDataverseUserClient user, IGenericEntityService entities,
@@ -342,7 +343,14 @@ internal static class IpBaseDateChange
         var left = false;
         foreach (var (column, value) in change.Dates)
         {
-            if (value is { } date && IpInternationalFilingDateRule.TryReadStoredDate(stored.Row, column, out var held) && held is { } replaced && replaced != date)
+            if (!IpInternationalFilingDateRule.TryReadStoredDate(stored.Row, column, out var held) || held is not { } replaced || replaced == value)
+                continue;
+            if (value is not { } date)
+            {
+                left |= await IpLateActionMove.LateActionThereAsync(
+                    IpInternationalFilingDateRule.CallerReads(user), entities, id, filingType, column, replaced, logger).ConfigureAwait(false);
+            }
+            else
             {
                 left |= await IpLateActionMove.MoveLateActionAsync(IpInternationalFilingDateRule.CallerReads(user), entities, configuration,
                     new IpSavedDate(id, filingType, column, replaced, date, person), limit, logger, CancellationToken.None).ConfigureAwait(false) is not null;
@@ -457,7 +465,7 @@ internal static class IpBaseDateChange
                 limit = WriteTimeLimit.Starting(clock, IpInternationalFilingDateRule.MaxParentAge);
             parent = origin is { } known
                 ? await IpInternationalFilingDateRule.ParentAsync(
-                    read, IpInternationalFilingDateRule.ApplicationReads(entities), known, parentId, ct).ConfigureAwait(false)
+                    read, IpInternationalFilingDateRule.ApplicationReads(entities), IpInternationalFilingDateRule.StoredTypeReads(entities), known, parentId, ct).ConfigureAwait(false)
                 : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

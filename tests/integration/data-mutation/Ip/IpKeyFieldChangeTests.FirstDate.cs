@@ -142,7 +142,7 @@ public partial class IpKeyFieldChangeTests
         {
             ["value"] = new[] { new Dictionary<string, object?> { ["sprk_iprightid"] = Guid.NewGuid().ToString("D"), ["_sprk_filingtypeid_value"] = PhaseType.ToString("D") } },
         };
-        AppOnlyChildren = 3;
+        UnopenedChildren = 3;
         var with = await Once();
 
         with.Answer.Should().Be(without.Answer);

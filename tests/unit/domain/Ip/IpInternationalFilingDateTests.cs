@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
 
@@ -316,6 +317,11 @@ public class IpInternationalFilingDateTests
         await reader(IpNumbering.RightTable, id, ["sprk_filingdate"], ct) is { } row
         && IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue("sprk_filingdate", out var value) ? value : null, out var date) ? (1, date) : null;
 
+    /// <summary>The application's read of whether the parent has a filing type.</summary>
+    private static Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.StoredFilingType StoredType(IpRecordLookup reader) => async (id, ct) =>
+        await reader(IpNumbering.RightTable, id, ["sprk_filingtypeid"], ct) is { } row
+            ? Spaarke.Dataverse.Ip.Registration.IpFilingTypeReader.LookupOf(row, "sprk_filingtypeid") is not null : null;
+
     private static async Task<string> BffAsync(TypeCase type, ParentCase parent, FilingCase filing, IpRecordLookup reader)
     {
         var values = new Dictionary<string, object?> { ["sprk_nationalphaseentrydate"] = "2025-01-10" };
@@ -327,13 +333,93 @@ public class IpInternationalFilingDateTests
             values["sprk_filingdate"] = FilingText(filing);
 
         var result = await IpInternationalFilingDateRule.CheckCreateAsync(
-            new IpRuleRow("sprk_ipright", values) { StoredFilingDate = Stored(reader) }, (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
+            new IpRuleRow("sprk_ipright", values) { StoredFilingDate = Stored(reader), StoredParentType = StoredType(reader) }, (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
         if (result.Refusal is not { } refusal)
             return result.AdditionalColumns.TryGetValue("sprk_filingdate", out var set) ? $"set {set}" : "admit";
         if (refusal.IsUndecided)
             return refusal.Code == IpErrorCodes.CheckFailed ? "undecided" : $"other {refusal.Code}";
         refusal.Detail.Should().EndWith(" Nothing was created.").And.NotMatchRegex("[0-9]").And.NotContain(ParentId.ToString("D"));
         return refusal.Code!;
+    }
+
+    /// <summary>
+    /// A parent the caller opens and whose filing type is not in their read: with one stored, or no answer to whether one is, both create rules answer as for a
+    /// parent that is not there; with none stored, as for a parent without one.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task ACreate_WithAParentWithoutAFilingTypeInTheCallersRead_GoesByWhetherOneIsStored(bool? stored)
+    {
+        async Task<(string FilingDate, string Parent)> VerdictAsync(ParentCase parent)
+        {
+            var reader = Reader(TypeCase.Phase, parent);
+            InvoiceFamilyCoreRecordGuard.RecordLookup read = async (t, i, c, ct) =>
+            {
+                var row = await reader(t, i, c, ct);
+                if (row is not null && t == IpNumbering.FilingTypeTable)
+                {
+                    row["sprk_parentrule"] = new OptionSetValue(659490001);
+                    row["sprk_allowedparentcodes"] = "WO-PAT-PCT";
+                    row["sprk_officecodes"] = "US";
+                }
+
+                return t == "sprk_countryregion_ref" ? new Entity(t, i) { ["sprk_countryregion_refid"] = i, ["sprk_st3code"] = "US", ["sprk_officekind"] = new OptionSetValue(659490000) } : row;
+            };
+            var row = new IpRuleRow("sprk_ipright", new Dictionary<string, object?>
+            {
+                ["sprk_filingtypeid"] = PhaseType,
+                ["sprk_parentrightid"] = ParentId,
+                ["sprk_officeid"] = PlainType,
+                ["sprk_iptype"] = 659490000L,
+            })
+            {
+                StoredFilingDate = Stored(reader),
+                StoredParentType = (id, _) => Task.FromResult(id == ParentId ? stored : throw new InvalidOperationException("another right (test)")),
+            };
+            var date = await IpInternationalFilingDateRule.CheckCreateAsync(row, read, CancellationToken.None);
+            var classification = await IpClassificationRules.CheckAsync(row, read, CancellationToken.None);
+            return ($"{date.Refusal?.Code}|{date.Refusal?.LogCode}", $"{classification.Refusal?.Code}|{classification.Refusal?.Detail}");
+        }
+
+        var given = await VerdictAsync(ParentCase.NoType);
+        var missing = await VerdictAsync(ParentCase.Missing);
+
+        missing.FilingDate.Should().Be($"{IpErrorCodes.CheckFailed}|ip_filing_date.parent_not_open");
+        if (stored == false)
+        {
+            given.FilingDate.Should().Be("|");
+            given.Parent.Should().StartWith(IpErrorCodes.ParentNotAllowed).And.NotBe(missing.Parent);
+        }
+        else
+        {
+            given.Should().Be(missing);
+        }
+    }
+
+    /// <summary>What the log of a refused create says of a check that could not be completed: a code, never null.</summary>
+    [Theory]
+    [InlineData(TypeCase.UnknownRoute, ParentCase.PctWithDate, "ip_filing_date.not_read")]
+    [InlineData(TypeCase.NoRoute, ParentCase.PctWithDate, "ip_filing_date.not_read")]
+    [InlineData(TypeCase.Phase, ParentCase.OddDate, "ip_filing_date.not_read")]
+    [InlineData(TypeCase.Phase, ParentCase.Missing, "ip_filing_date.parent_not_open")]
+    [InlineData(TypeCase.Phase, ParentCase.PctWithoutDate, "ip_filing_date.parent_not_open")]
+    public async Task ACreateThatCouldNotBeChecked_HasALogCode(TypeCase type, ParentCase parent, string code)
+    {
+        var reader = Reader(type, parent);
+
+        var result = await IpInternationalFilingDateRule.CheckCreateAsync(
+            new IpRuleRow("sprk_ipright", new Dictionary<string, object?> { ["sprk_filingtypeid"] = PhaseType, ["sprk_parentrightid"] = ParentId })
+            {
+                // One is stored that the caller's read does not show.
+                StoredFilingDate = (_, _) => Task.FromResult<(long, DateOnly?)?>((1, new DateOnly(2023, 6, 1))),
+                StoredParentType = StoredType(reader),
+            }, (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
+
+        result.Refusal!.IsUndecided.Should().BeTrue();
+        result.Refusal.Code.Should().Be(IpErrorCodes.CheckFailed);
+        result.Refusal.LogCode.Should().Be(code);
     }
 
     private static Entity Right(TypeCase type, ParentCase parent, FilingCase filing)

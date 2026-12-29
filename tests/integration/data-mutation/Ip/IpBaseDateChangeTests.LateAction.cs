@@ -22,7 +22,7 @@ public sealed partial class IpBaseDateChangeTests
 
     /// <summary>At the write of the right's date the row holds <paramref name="then"/> and, unless said, its Action is there; <paramref name="atTheMove"/> runs at the
     /// second transaction.</summary>
-    private void CreatedInBetween(string then = "2026-04-01", string column = "sprk_filingdate", bool withAction = true, string code = FilingCode, Action? atTheMove = null) =>
+    private void CreatedInBetween(string? then = "2026-04-01", string column = "sprk_filingdate", bool withAction = true, string code = FilingCode, Action? atTheMove = null) =>
         _beforeTransaction = () =>
         {
             if (++_transactionsSent == 2)
@@ -74,6 +74,51 @@ public sealed partial class IpBaseDateChangeTests
 
         _transactionsSent.Should().Be(1);
         _jobs.Stored.Should().ContainSingle();
+    }
+
+    /// <summary>A cleared date leaves none to move to: the Action that was created in between is only spoken of.</summary>
+    [Theory]
+    [InlineData("the replaced date", true)]
+    [InlineData("another date", false)]
+    [InlineData("none", false)]
+    [InlineData("a fault", true)]
+    public async Task LateAction_AfterAClearedDate_IsSpokenOf_AndStaysAsItIs(string what, bool said)
+    {
+        StoredRight["sprk_lifecycle"] = Planned;
+        CreatedInBetween(then: null, withAction: what is not ("none" or "a fault"));
+        var first = _beforeTransaction!;
+        _beforeTransaction = () =>
+        {
+            first();
+            if (what == "another date")
+                _actionRows.Values.Single()["sprk_basedate"] = CorrectedDate;
+            if (what == "a fault")
+                _app.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TimeoutException("down"));
+        };
+
+        var result = await ChangeLogged("""{"sprk_filingdate":null}""");
+
+        if (said)
+            SavedWithTheNotice(result);
+        else
+            result.Should().BeOfType<NoContent>();
+        _transactionsSent.Should().Be(1, "nothing is moved");
+        _writes.Should().ContainSingle();
+        _jobs.Stored.Should().ContainSingle("the right's own change request");
+        _log.Lines.Should().NotContain(l => l.Message.Contains("2026", StringComparison.Ordinal), "ids and codes only");
+    }
+
+    /// <summary>The first date of a right replaced none, so the Actions are not read once more.</summary>
+    [Fact]
+    public async Task LateAction_AfterAFirstDate_IsNotLookedFor()
+    {
+        StoredRight["sprk_filingdate"] = null;
+        CreatedInBetween();
+
+        (await ChangeLogged(Corrected)).Should().BeOfType<NoContent>();
+
+        _transactionsSent.Should().Be(1);
     }
 
     /// <summary>The right was set back in between: the Action runs from the date it has, and stays.</summary>

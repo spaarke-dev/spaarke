@@ -50,6 +50,36 @@ public sealed partial class IpBaseDateChangeTests
 
     private static string Text(ProblemHttpResult problem) => JsonSerializer.Serialize(problem.ProblemDetails);
 
+    /// <summary>A parent the caller opens and whose filing type is not in their read is one they can't open while one is stored, or while that can't be said; it is a
+    /// parent without a filing type, and no PCT application, only when none is stored.</summary>
+    [Theory]
+    [InlineData("stored")]
+    [InlineData("fault")]
+    [InlineData("none")]
+    public async Task Phase_AParentWithoutAFilingTypeInTheCallersRead_GoesByWhetherOneIsStored(string what)
+    {
+        PhaseWorld();
+        if (what == "none")
+            _caller.Rows[PctPath]["_sprk_filingtypeid_value"] = null;
+        else
+            _caller.MaskedOn.Add((PctPath, "_sprk_filingtypeid_value"));
+        if (what == "fault")
+            _app.Setup(a => a.RetrieveAsync("sprk_ipright", PctRight, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("down"));
+
+        var result = await Change("""{"sprk_filingdate":"2023-06-02"}""");
+
+        if (what == "none")
+        {
+            result.Should().BeOfType<NoContent>();
+            return;
+        }
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        problem.ProblemDetails.Detail.Should().Be(FromPctText);
+        Text(problem).Should().NotContain(PctFilingType.ToString("D")).And.NotContain("WO-PAT-PCT");
+        NothingWritten();
+    }
+
     [Theory]
     [InlineData(659490002)]
     [InlineData(659490004)]

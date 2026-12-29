@@ -62,6 +62,9 @@ public sealed partial class IpBaseDateChangeTests
                 row["sprk_filingdate"] = ((DateTime)fields["sprk_filingdate"]).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 return Task.CompletedTask;
             });
+        _app.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => IpKeyFieldChangeTests.ListedAsApplication(query, RightId,
+                _listed.Select(id => new Dictionary<string, object?>(_caller.Rows[$"sprk_iprights({id:D})"]) { ["sprk_iprightid"] = id.ToString("D") })));
         List();
     }
 
@@ -318,6 +321,10 @@ public sealed partial class IpBaseDateChangeTests
     [InlineData("fault")]
     [InlineData("next_page")]
     [InlineData("type")]
+    [InlineData("list fault")]
+    [InlineData("list next page")]
+    [InlineData("no route")]
+    [InlineData("unknown route")]
     public async Task PctCorrection_WhenTheRightsBelowCannotAllBeRead_NothingIsStored(string failure)
     {
         PctWorld();
@@ -326,11 +333,64 @@ public sealed partial class IpBaseDateChangeTests
             _caller.OnGet = path => path.StartsWith("sprk_iprights?", StringComparison.Ordinal) ? DataverseUserResponse.Fail(503, "x", "down") : null;
         else if (failure == "next_page")
             _caller.Rows["sprk_iprights"]["@odata.nextLink"] = "more";
+        else if (failure is "no route" or "unknown route")
+            _caller.Rows[$"sprk_ipfilingtype_refs({NationalType:D})"]["sprk_route"] = failure == "no route" ? null : 659490099L;
+        else if (failure.StartsWith("list", StringComparison.Ordinal))
+        {
+            var list = _app.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()));
+            if (failure == "list fault")
+                list.ThrowsAsync(new TimeoutException("down"));
+            else
+                list.ReturnsAsync(new EntityCollection { MoreRecords = true });
+        }
         else
             _caller.Denied.Add($"sprk_ipfilingtype_refs({NationalType:D})");
 
         Problem(await Correct(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
         NothingStored();
+        _phaseWrites.Should().BeEmpty();
+    }
+
+    /// <summary>A right below the caller opens but whose filing type or parent their read does not hold takes the date all the same: both are the stored ones.</summary>
+    [Theory]
+    [InlineData("_sprk_filingtypeid_value")]
+    [InlineData("_sprk_parentrightid_value")]
+    [InlineData("sprk_filingdate")]
+    public async Task PctCorrection_ARightBelow_WhoseColumnTheCallersReadDoesNotHold_FollowsByWhatIsStored(string column)
+    {
+        PctWorld();
+        Below(Phase(1));
+        _caller.MaskedOn.Add(($"sprk_iprights({Phase(1):D})", column));
+
+        Saved(await Correct()).Rights.Should().Equal(Row(Phase(1), "FOLLOWED"));
+
+        _phaseWrites.Should().ContainSingle().Which.Id.Should().Be(Phase(1));
+    }
+
+    /// <summary>What is stored could not be read, or is of another version than the caller's read: the right is left to the follow-up.</summary>
+    [Theory]
+    [InlineData("fault")]
+    [InlineData("another version")]
+    public async Task PctCorrection_ARightBelow_WhoseStoredRowIsNotTheOneTheCallerRead_IsNotYet(string what)
+    {
+        PctWorld();
+        Below(Phase(1));
+        _beforeTransaction = () =>
+        {
+            var read = _app.Setup(a => a.RetrieveAsync("sprk_ipright", Phase(1), It.IsAny<string[]>(), It.IsAny<CancellationToken>()));
+            if (what == "fault")
+                read.ThrowsAsync(new TimeoutException("down"));
+            else
+                read.ReturnsAsync((string table, Guid id, string[] columns, CancellationToken _) =>
+                {
+                    var row = IpKeyFieldChangeTests.StoredAsApplication(_caller, table, id, columns);
+                    row["versionnumber"] = 41L;
+                    return row;
+                });
+        };
+
+        Saved(await Correct()).Rights.Should().Equal(Row(Phase(1), "NOT_YET"));
+
         _phaseWrites.Should().BeEmpty();
     }
 

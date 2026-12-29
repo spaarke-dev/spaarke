@@ -12,8 +12,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <summary>
 /// spaarke-ip-module-r1: the BFF's side of the filing date rule of a right that takes it from its parent (<see cref="IpInternationalFilingDate"/>, the
 /// one decision). It holds the create's pre-write rule (<see cref="CreateRule"/>) and the reads the typed changes share
-/// (<see cref="IpBaseDateChange"/>, <see cref="IpKeyFieldChange"/>): the filing type's route and the parent, AS THE CALLER; then, for one question only, whether a
-/// parent they opened without a date has one stored (<see cref="ParentAsync"/>), as the application.
+/// (<see cref="IpBaseDateChange"/>, <see cref="IpKeyFieldChange"/>): the filing type's route and the parent, AS THE CALLER; then, for two questions only, whether a
+/// parent they opened without a filing type or without a date has one stored (<see cref="ParentAsync"/>), as the application.
 /// </summary>
 /// <remarks>
 /// <para><b>The create</b> (every one, a wizard's member included). A right that gives no filing date gets the one recorded on its PCT
@@ -59,6 +59,12 @@ internal static class IpInternationalFilingDateRule
     /// <summary>The server-log code of a read that faulted on the create (<see cref="PreWriteRefusal.LogCode"/>, Warning).</summary>
     internal const string ReadFaultCode = "ip_filing_date.read_fault";
 
+    /// <summary>The server-log code of a create whose filing type's route is not a known one, or whose parent's type or dates could not be read.</summary>
+    internal const string NotReadCode = "ip_filing_date.not_read";
+
+    /// <summary>The server-log code of a create whose parent the caller can't open, or holds a filing type or a filing date their read does not show.</summary>
+    internal const string ParentNotOpenCode = "ip_filing_date.parent_not_open";
+
     /// <summary>The server-log code of a create that came to its write later than <see cref="MaxParentAge"/> after the read of the parent.</summary>
     internal const string TooLateCode = "ip_filing_date.parent_read_too_long_ago";
 
@@ -97,7 +103,7 @@ internal static class IpInternationalFilingDateRule
             if (parentId is not null)
                 limit = new(WriteTimeLimit.Starting(row.Clock, MaxParentAge), Undecided(TooLateCode));
             parent = origin is { } known
-                ? await ParentAsync(read.ToShared(), row.StoredFilingDate, known, parentId, ct).ConfigureAwait(false)
+                ? await ParentAsync(read.ToShared(), row.StoredFilingDate, row.StoredParentType, known, parentId, ct).ConfigureAwait(false)
                 : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -109,7 +115,7 @@ internal static class IpInternationalFilingDateRule
             || !IpInternationalFilingDate.TryReadDate(row.Values.GetValueOrDefault(IpBaseDateMap.FilingDateColumn), out var filingDate)
             || !IpInternationalFilingDate.TryReadDate(row.Values.GetValueOrDefault(IpBaseDateMap.NationalPhaseEntryDateColumn), out var entryDate))
         {
-            return CheckFailed(null);
+            return CheckFailed(NotReadCode);
         }
 
         // An empty filing date on a create is none given, not a clear.
@@ -124,20 +130,20 @@ internal static class IpInternationalFilingDateRule
             { Limit = limit },
             IpFilingDateDecisionKind.Refuse => PreWriteResult.Refuse(PreWriteRefusal.Refused(decision.Code!,
                 $"{IpInternationalFilingDate.Detail(decision.Code!)} Nothing was created.")),
-            _ => CheckFailed(null),
+            _ => CheckFailed(ParentNotOpenCode),
         };
     }
 
-    private static PreWriteResult CheckFailed(string? logCode) => PreWriteResult.Refuse(Undecided(logCode));
+    private static PreWriteResult CheckFailed(string logCode) => PreWriteResult.Refuse(Undecided(logCode));
 
-    private static PreWriteRefusal Undecided(string? logCode) =>
+    private static PreWriteRefusal Undecided(string logCode) =>
         PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, IpBaseDateRule.CreateCheckFailedDetail) with { LogCode = logCode };
 
     /// <summary>A date as the Web API takes a date-only column.</summary>
     internal static string Text(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     // =====================================================================================
-    // The reads: as the caller, and one date as the application
+    // The reads: as the caller, and what a parent has stored as the application
     // =====================================================================================
 
     /// <summary>The filing date right <paramref name="rightId"/> holds, by the application's read; <c>null</c> when it could not be read. A fault is thrown.</summary>
@@ -148,6 +154,27 @@ internal static class IpInternationalFilingDateRule
     {
         ArgumentNullException.ThrowIfNull(entities);
         return (id, ct) => IpKeyFieldChange.StoredBaseDateAsApplicationAsync(id, IpBaseDateMap.FilingDateColumn, entities, ct);
+    }
+
+    /// <summary>
+    /// The application's answer whether a right has a filing type stored, for a parent the caller opened without one. A read that fails, or finds no row, is no
+    /// answer. The filing type itself goes nowhere from here.
+    /// </summary>
+    internal static IpFilingTypeReader.StoredFilingType StoredTypeReads(Spaarke.Dataverse.IGenericEntityService entities)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        return async (id, ct) =>
+        {
+            try
+            {
+                var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [IpIdentity.FilingTypeColumn], ct).ConfigureAwait(false);
+                return row is null ? null : row.Attributes.TryGetValue(IpIdentity.FilingTypeColumn, out var type) && type is not null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                return null;
+            }
+        };
     }
 
     /// <summary>
@@ -211,15 +238,17 @@ internal static class IpInternationalFilingDateRule
     /// The parent as the decision takes it: none, one the caller can't open (<see cref="IpPctParent.Unreadable"/>), or read. <c>null</c> when the
     /// parent was opened and its filing type or filing date could not be read. A read that faults throws.
     /// </summary>
-    /// <remarks>The caller's read comes first. Only when it opened a parent of the type <paramref name="origin"/> names and showed no filing date is
-    /// <paramref name="storedDate"/> asked, as the application, whether one is stored. One that is stored is the answer of a parent the caller can't open: "none
-    /// recorded" is said only of a parent that has none. The date itself goes nowhere from here: not into the decision, an answer or a log.</remarks>
+    /// <remarks>The caller's read comes first. When it opened a parent and showed no filing type, <paramref name="storedType"/> is asked, as the application,
+    /// whether one is stored. Only when it opened a parent of the type <paramref name="origin"/> names and showed no filing date is
+    /// <paramref name="storedDate"/> asked the same of the date. One that is stored, and a filing type nobody can say of, is the answer of a parent the caller can't
+    /// open: "none recorded" is said only of a parent that has none. The filing type and the date go nowhere from here: not into the decision, an answer or a log.</remarks>
     internal static async Task<IpPctParent?> ParentAsync(
-        IpRecordLookup? read, StoredFilingDate? storedDate, IpFilingDateOrigin origin, Guid? parentId, CancellationToken ct)
+        IpRecordLookup? read, StoredFilingDate? storedDate, IpFilingTypeReader.StoredFilingType? storedType, IpFilingDateOrigin origin, Guid? parentId,
+        CancellationToken ct)
     {
         if (parentId is not { } id)
             return IpPctParent.None;
-        var parent = await IpFilingTypeReader.ReadParentRightAsync(read, id, ct).ConfigureAwait(false);
+        var parent = await IpFilingTypeReader.ReadParentRightAsync(read, id, storedType ?? IpRuleFactAdapters.NotKnown, ct).ConfigureAwait(false);
         if (parent.State != IpRecordReadState.Read)
             return IpPctParent.Unreadable;
         if (parent.Value!.FilingDate is not { State: IpReadState.Read } date)

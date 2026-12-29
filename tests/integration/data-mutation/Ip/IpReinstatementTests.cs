@@ -956,11 +956,29 @@ public sealed partial class IpReinstatementTests
         NoOtherWriteOrRaise();
     }
 
+    /// <summary>The filing type or the parent the caller's read does not hold: as for a stage it does not hold, before any rule, with nothing written.</summary>
+    [Theory]
+    [InlineData("_sprk_filingtypeid_value")]
+    [InlineData("_sprk_parentrightid_value")]
+    public async Task AFilingTypeOrParentTheCallersReadDoesNotHold_IsCheckFailed_AndNothingIsWritten(string column)
+    {
+        Renewal(5);
+        StoredRight["_sprk_parentrightid_value"] = Guid.NewGuid().ToString("D");
+        _caller.Masked.Add(column);
+
+        Problem(await Reinstate(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be("The record could not be checked, so nothing was changed. Ask your administrator to check the record.");
+
+        _transactions.Should().BeEmpty();
+        NoOtherWriteOrRaise();
+    }
+
     /// <summary>After a failed transaction it is not known whether it committed, and the answer has a code of its own; after any other refusal nothing was
     /// sent or Dataverse took nothing, and the answer says so.</summary>
     [Theory]
     [InlineData("the transaction fails", false)]
     [InlineData("the transaction times out", false)]
+    [InlineData("Dataverse refuses one of the two writes by its number", true)]
     [InlineData("Dataverse refuses for lack of a privilege", true)]
     [InlineData("the record's owner is refused", true)]
     [InlineData("the writer cannot be reached", true)]
@@ -972,6 +990,10 @@ public sealed partial class IpReinstatementTests
             case "the transaction fails": TransactionFaults(Generic); break;
             case "the transaction times out":
                 _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("scripted"));
+                break;
+            case "Dataverse refuses one of the two writes by its number":
+                _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new FaultException<OrganizationServiceFault>(new ExecuteTransactionFault { ErrorCode = Generic, FaultedRequestIndex = 1 }, "scripted"));
                 break;
             case "Dataverse refuses for lack of a privilege": TransactionFaults(unchecked((int)0x80040220)); break;
             case "the writer cannot be reached": _h.WhoAmIFault = new HttpRequestException("scripted"); break;
