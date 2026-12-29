@@ -3876,3 +3876,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4906 (IP) landed f4b96514129db15b5b9fd945901c78f339131a33, verified. The two remaining report texts follow as one small PR of IP.
 - 2026-12-29 PR 4896 (onboarding 034 slice 8c) landed a1dd845f91f9ec5dc5ea07da1f2f90dfd205a977, verified (exactly the agreed head).
 - 2026-12-29 Rules 408b-2: the evaluator PR may land without a SHA to uac-r2 also with one classification line in RunDiagnostics.cs; landed SHA to come.
+- 2026-12-29 PR 4908 (shared sign-in library, popup lock limited to a minute): AGREE at 8bbff6eed5477191f1593f394a4173c82cf50433 by reading, once their own review ends without a change and checks are green; landed SHA to come.
