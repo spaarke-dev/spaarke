@@ -902,7 +902,8 @@ internal static partial class IpKeyFieldChange
     /// <remarks>
     /// <para><b>Answers.</b> <c>null</c> when the versions and the three values are the same. A version that moved is the ordinary 409
     /// <see cref="IpErrorCodes.ChangeConflict"/>. The same version with a different value is 500 <see cref="IpErrorCodes.CheckFailed"/>: the caller is
-    /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. A read that fails, returns no
+    /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. The same holds for a base date that is
+    /// in the caller's read and not in the application's. A read that fails, returns no
     /// row or returns no version is 500 <see cref="IpErrorCodes.CheckFailed"/> too. Nothing has been written when this answers.</para>
     /// <para>The status of the application's read reaches no rule and no answer. <b>The two base dates do:</b> the same read holds them
     /// (<see cref="IpBaseDateRule.BaseDateColumns"/>), and the row that is handed back (null with a refusal) carries them as stored. Every rule, every comparison and the date a
@@ -939,13 +940,17 @@ internal static partial class IpKeyFieldChange
                 "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId));
         }
 
+        // A base date the caller's read shows and the application's does not is not "no date" either.
         var different = StoredStatusColumns
             .Where(c => !Equals(stored.Values.TryGetValue(c, out var asCaller) ? asCaller : null, ApplicationValue(asApplication, c)))
+            .Concat(IpBaseDateRule.BaseDateColumns.Where(c =>
+                stored.Row.TryGetProperty(c, out var asCaller) && asCaller.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                && ApplicationValue(asApplication, c) is null))
             .ToList();
         if (different.Count == 0)
             return (stored with { Row = WithStoredBaseDates(stored.Row, asApplication) }, null);
 
-        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
+        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status or base dates is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
             logTag, id, string.Join(",", different), traceId);
         return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId));
