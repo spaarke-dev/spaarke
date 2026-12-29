@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~02:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~03:52Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -22,7 +22,7 @@
    - mcp-r3 retests the AI marks; result into the deploy log.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
-5. **Server build 110**, not planned: #4841 (ebilling, after its publish test; no restart during that test), #4859 (word-add-in, merged `ff5dc37501`; server only, back is safe; tell it LIVE), #4863 (mcp-r3, Copilot save wording, merged `cb3b9d1ca5`; no page; tell it LIVE, it repeats one check). Coming: rre-414's change (the timeline widget BEFORE the server or together with it), ai-consolidation's deleted conversations #4636 (server and Console together, people save open Compose drafts first). `Rules:Interpreter:*` stays unset.
+5. **Server build 110**, not planned: #4841 (ebilling, after its publish test; no restart during that test), #4859 (word-add-in, merged `ff5dc37501`; server only, back is safe; tell it LIVE), #4863 (mcp-r3, Copilot save wording, merged `cb3b9d1ca5`; no page; tell it LIVE, it repeats one check), #4866 (intake: email door and return ask where a document is filed, green, SHA follows). #4865 (onboarding job only, `0cb512617b`) needs no server deploy. Coming: rre-414's change (the timeline widget BEFORE the server or together with it), ai-consolidation's deleted conversations #4636 (server and Console together, people save open Compose drafts first). `Rules:Interpreter:*` stays unset.
 6. **Office add-ins** when they have something new.
 7. **Remove with the safe script:** `C:/wtpcf-aee6f64718`, `C:/wtbffe-2b99622153`, `C:/wtbffe-bd39b306fe`, `C:/wtpcf-3967cbe1cf` (after the look at the forms), `C:/wtbffe-c439983a87` (after 108 is final), `C:/wtcon-4b9813e656` (after 2). Keep `C:/wtbffe-7d5e4db55a` (snapshot of 107) while 108 is live.
 8. Open since 107: the next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked.
@@ -59,12 +59,12 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 01:47Z)
+## Open for the owner (survey of the sessions, 2026-12-29 03:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
-1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; the engine image waits for it.
-2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, build 109 with it and the ACME release wait for it.
+1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; the engine image waits for it. Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page.
+2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, build 110 with it and the ACME release wait for it.
 3. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: "Build it" for the #4817 fix as designed (recommend yes: two reviews and uac-r2 before the merge).
 4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: import a company although its main contact is refused, with a warning (recommend yes, as it does).
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
@@ -83,7 +83,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "You take it" (15:55Z), paused. Here: sign in to the browser pane for the look at the PCFs. One ordinary email with an attachment to the dev mailbox.
-Nudged 01:54Z: admin monitoring (next three tasks: its own decision by root CLAUDE.md 6). Answered by the owner 00:16Z to 00:25Z: renewal dates A to E, word-add-in's three questions, spa-r4 "Carry on", mcp-r2's checks. mcp-r3's 30 MB files need a time from me, on its request.
+Nudged 03:50Z: word-add-in (two older save defects, #4858 first: its own decision by root CLAUDE.md 6 and 8.5; if it asks again, owner's list), mcp-r3 (30 MB file test: window open from 03:50Z until I name build 110; it writes START and DONE). Nudged 01:54Z: admin monitoring, which went on. mcp-r3 also needs the owner for a routing test done together.
 
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
