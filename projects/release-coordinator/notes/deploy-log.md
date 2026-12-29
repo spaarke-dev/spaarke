@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-29 — Dev BFF build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`: LIVE, watch running
+
+- **Content since 108:** docket interpreter #4818, #4823, #4832, #4843, #4845 (off), #4826, #4828, #4829, #4838 (system alerts part 2, off), #4839 and #4852 (onboarding), #4840 and #4844 (intake), #4847 (Outlook save jobs: Failed OFFICE_012 instead of Completed without attachments), #4853 (docketing step, not registered), #4855 (Copilot widgets). NOT #4841, #4859. No setting, package, schema or role step.
+- **Checks:** full unit tests recorded as passed for this commit (status `master-full-unit-tests`); 245 settings, same names, must-be-off names absent; IP's stop condition not triggered; no import batch on dev; no engine execution running.
+- **Agreed at this commit:** uac-r2, intake, rules-engine (with rre-414, rre-408b), word-add-in, data-onboarding, ai-consolidation, ontology, mcp-r3, admin monitoring.
+- **Deploy:** `-SkipBuild` from `C:\wtbffe-edbca08cb3`, 02:17:16Z to 02:19:07Z. Read-back 02:19:14Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401; 245 settings; RQST-0031 unchanged.
+- **Rollback:** 108, snapshot `C:\wtbffe-edbca08cb3\deploy\rollback\wwwroot-20261229T015313Z`, only for a real fault, `CommunicationPostSend` empty first, and ONLY when no intake run is held at Return with "ad" or "wd" in `sprk_processingjob.sprk_stagestatus`, RQST-0031 is not between approval and Returned, onboarding's three batch columns are not on dev and `FiledEmailContainerSince` is unset.
+- **Open:** the watch to 02:50Z; mcp-r3 (Copilot), ai-consolidation (two browser checks), intake (read-only look); one Outlook save with an attachment ending Completed; tomorrow: nightly signal jobs recorded (ontology).
+
 ## 2026-12-28 — Console and four wizard pages from `f74ba49091ef93b806aa8fa190e9bbd376b710a5`: LIVE on dev
 
 - **Content:** #4810 (review screen), #4819 (AI marks stay), #4820 (Docketing button and tab). NOT #4840 (intake's card): it needs a server after build 108, so the workflow (which takes master's tip) was not used.
