@@ -654,8 +654,13 @@ foreach ($appId in $BffApplicationIds) {
 }
 $ontologyWriterUser = $null
 if ($OntologyWriterApplicationId) {
-    $ontologyWriterUser = @((Invoke-DvGet "systemusers?`$select=systemuserid&`$filter=applicationid eq $OntologyWriterApplicationId").value) | Select-Object -First 1
-    if (-not $ontologyWriterUser) { Report 'FAIL' '(p3) no application user for -OntologyWriterApplicationId in this environment' }
+    # Exactly one enabled application user, or nobody is taken for the Ontology writer. That it is none of -BffApplicationIds is checked above.
+    $found = @((Invoke-DvGet "systemusers?`$select=systemuserid,isdisabled&`$filter=applicationid eq $OntologyWriterApplicationId").value | Where-Object { $_ })
+    if ($found.Count -eq 0) { Report 'FAIL' '(p3) no application user for -OntologyWriterApplicationId in this environment' }
+    elseif ($found.Count -ne 1) { Report 'FAIL' "(p3) $($found.Count) application users for -OntologyWriterApplicationId in this environment; exactly one is required" }
+    elseif (-not $found[0].systemuserid -or $found[0].isdisabled -isnot [bool]) { Report 'FAIL' '(p3) whether the application user for -OntologyWriterApplicationId is enabled could not be read' }
+    elseif ($found[0].isdisabled) { Report 'FAIL' '(p3) the application user for -OntologyWriterApplicationId is disabled; an enabled one is required' }
+    else { $ontologyWriterUser = $found[0] }
 }
 elseif ($TargetSpec.NeedsOntologyWriter) {
     Report $(if ($Apply -or $Verify) { 'FAIL' } else { 'INFO' }) '(p3) -OntologyWriterApplicationId is required for -Apply and -Verify: the Ontology writer writes these columns too'
@@ -1296,7 +1301,8 @@ if ($IsIpTarget -and $Verify) {
 
     if ($TargetSpec.ReadersOf) {
         # Two questions about EVERY enabled user, whatever role, own or through a team, gives the Read: (1) who can read the table reads each
-        # secured column; (2) nobody of a reserved unit can read the table. The Ontology writer is left out by its exact id, never by its unit.
+        # secured column; (2) nobody of a reserved unit can read the table. The Ontology writer is left out by its exact id, never by its unit:
+        # its code uses none of the target's columns. Enforced by: OntologyWriterBaseDateGuardTests.
         # The platform answers per user. An answer that cannot be read is a FAIL; its error text is not printed: it can hold an id.
         $readTable = $TargetSpec.ReadersOf
         Write-Host "`nEvery enabled user with Read on $readTable (RetrieveUserSetOfPrivilegesByNames)"
@@ -1314,11 +1320,11 @@ if ($IsIpTarget -and $Verify) {
         if ($people.Count -gt 0) {
             $names = [Uri]::EscapeDataString((ConvertTo-Json -Compress -InputObject @($privilege[0])))
             $reservedIds = @($defaultTeamSplit.ReservedUnits | ForEach-Object { $_.BusinessUnitId } | Where-Object { $_ })
-            $readers = 0; $reservedReaders = 0; $unread = 0
+            $readers = 0; $reservedReaders = 0; $unread = 0; $leftOut = 0
             $canRead = @{}; foreach ($k in $securedIds.Keys) { $canRead[$k] = 0 }
             foreach ($person in $people) {
                 $id = "$($person.systemuserid)"
-                if ($ontologyWriterUser -and $id -eq "$($ontologyWriterUser.systemuserid)") { continue }
+                if ($ontologyWriterUser -and $id -eq "$($ontologyWriterUser.systemuserid)") { $leftOut++; continue }
                 try {
                     $held = @(Get-DvAnswerList (Invoke-DvGet "systemusers($id)/Microsoft.Dynamics.CRM.RetrieveUserSetOfPrivilegesByNames(PrivilegeNames=@p1)?@p1=$names") 'RolePrivileges')
                     if (@($held | Where-Object { -not $_.PrivilegeName }).Count -gt 0) { throw 'a privilege was answered without its name' }
@@ -1333,11 +1339,15 @@ if ($IsIpTarget -and $Verify) {
                     foreach ($k in $securedIds.Keys) { if ($isAdmin -or ($securedIds[$k] -and $securedIds[$k] -in $readable)) { $canRead[$k]++ } }
                 } catch { $unread++ }
             }
+            # While an answer is missing, only what is wrong is reported below: an OK would claim an answer for everyone.
+            $complete = $readers -gt 0 -and -not $unread -and (-not $ontologyWriterUser -or $leftOut -eq 1)
+            if ($leftOut -eq 1) { Report 'INFO' "1 account was left out of both questions: the Ontology writer, named by -OntologyWriterApplicationId. It does not use $(@($TargetSpec.Pairs | Sort-Object) -join ' or '): its code neither reads nor writes them" }
+            elseif ($ontologyWriterUser) { Report 'FAIL' "the Ontology writer is $leftOut time(s) among the enabled users that were read, not once, so neither question about every user is proved" }
             if ($unread) { Report 'FAIL' "$unread of $($people.Count) enabled user(s) gave no answer that could be read, so neither question about every user is proved" }
             # The BFF's own user has Read, so "nobody" is a wrong answer, not a good one.
             if ($readers -eq 0) { Report 'FAIL' "no enabled user has Read on $readTable by any role, so neither question about every user is proved" }
-            else { foreach ($k in @($securedIds.Keys | Sort-Object)) { $all = $canRead[$k] -eq $readers; Report $(if ($all) { 'OK' } else { 'FAIL' }) "$k read by $($canRead[$k]) of $readers enabled user(s) with Read on $readTable by any role: $(if ($all) { 'yes' } else { 'no' })" } }
-            Report $(if ($reservedReaders) { 'FAIL' } else { 'OK' }) "$reservedReaders enabled user(s) of the $($reservedIds.Count) reserved business unit(s) in this environment have Read on $readTable; none may, except the Ontology writer"
+            else { foreach ($k in @($securedIds.Keys | Sort-Object)) { $all = $canRead[$k] -eq $readers; if ($all -and -not $complete) { continue }; Report $(if ($all) { 'OK' } else { 'FAIL' }) "$k read by $($canRead[$k]) of $readers enabled user(s) with Read on $readTable by any role: $(if ($all) { 'yes' } else { 'no' })" } }
+            if ($reservedReaders -or $complete) { Report $(if ($reservedReaders) { 'FAIL' } else { 'OK' }) "$reservedReaders enabled user(s) of the $($reservedIds.Count) reserved business unit(s) in this environment have Read on $readTable; none may, except the Ontology writer" }
         }
     }
 }

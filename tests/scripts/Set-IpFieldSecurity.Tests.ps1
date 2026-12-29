@@ -72,6 +72,8 @@ BeforeAll {
             @{ Id = $w.Bff; Unit = 'unit-root'; Read = $true }, @{ Id = $w.Ontology; Unit = 'unit-reserved'; Read = $true }, @{ Id = $w.User; Unit = 'unit-one'; Read = $true }
             @{ Id = $w.Admin; Unit = 'unit-root'; Read = $true }, @{ Id = $w.IpAdmin; Unit = 'unit-one'; Read = $true }, @{ Id = $w.Stranger; Unit = 'unit-one'; Read = $false })
         $w.OntologyUsers = @($w.Ontology)
+        # The application users that answer to the Ontology writer's application id.
+        $w.OntologyAccounts = @(@{ systemuserid = $w.Ontology; fullname = 'Ontology App'; isdisabled = $false })
         $w.ReaderTeams = [System.Collections.Generic.List[string]]@($w.RootTeam, $w.UnitTeam)
         $w.WriterUsers = [System.Collections.Generic.List[string]]@($w.Bff)
         $w.WriterTeams = @()
@@ -181,7 +183,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                     "^businessunits\?.*name eq 'External Collaborators'" { return @{ value = @(if ($w.ExternalUnit) { & $row @{ businessunitid = 'unit-external'; name = 'Unit Reserved' } }) } }
                     '^businessunits\?' { return @{ value = @() } }
                     '^systemusers\?.*applicationid eq ([0-9a-f-]+)' {
-                        $found = switch ($Matches[1]) { $w.BffAppId { $w.Bff } $w.OntologyAppId { $w.Ontology } }
+                        if ($Matches[1] -eq $w.OntologyAppId) { return @{ value = @($w.OntologyAccounts | ForEach-Object { & $row $_ }) } }
+                        $found = switch ($Matches[1]) { $w.BffAppId { $w.Bff } }
                         return @{ value = @(if ($found) { & $row @{ systemuserid = $found; fullname = (& $userName $found) } }) }
                     }
                     '^systemusers\?.*filter=isdisabled eq false$' { return @{ value = @($w.People | Where-Object { -not $_.Disabled } | ForEach-Object { & $row @{ systemuserid = $_.Id; _businessunitid_value = $_.Unit } }) } }
@@ -683,6 +686,72 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match (& $script:ReservedLine 'OK' 0)
             foreach ($p in $script:Dates) { $r.Output | Should -Match ('OK\s+' + [regex]::Escape($p) + ' read by 1 of 1 writer application users: yes') }
             foreach ($id in $w.Stranger, $w.Ontology, $w.Admin) { $w.Asked.Contains($id) | Should -BeFalse }
+            # One account is left out, and the output says so and why, without a name.
+            $r.Output | Should -Match 'INFO\s+1 account was left out of both questions: the Ontology writer, named by -OntologyWriterApplicationId\. It does not use sprk_ipright\.sprk_filingdate or sprk_ipright\.sprk_nationalphaseentrydate: its code neither reads nor writes them'
+        }
+        It 'the Ontology writer''s id must name one enabled application user: <Case> (must fire)' -ForEach @(
+            @{ Case = 'none'; Change = { param($w) $w.OntologyAccounts = @() }; Pattern = 'no application user for -OntologyWriterApplicationId' }
+            @{ Case = 'two'; Change = { param($w) $w.OntologyAccounts += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $false } }; Pattern = '2 application users for -OntologyWriterApplicationId in this environment; exactly one is required' }
+            @{ Case = 'two, one of them disabled'; Change = { param($w) $w.OntologyAccounts += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $true } }; Pattern = '2 application users for -OntologyWriterApplicationId' }
+            @{ Case = 'a disabled one'; Change = { param($w) $w.OntologyAccounts[0].isdisabled = $true }; Pattern = 'the application user for -OntologyWriterApplicationId is disabled' }
+            @{ Case = 'one that does not say whether it is enabled'; Change = { param($w) $w.OntologyAccounts[0].Remove('isdisabled') }; Pattern = 'whether the application user for -OntologyWriterApplicationId is enabled could not be read' }
+        ) {
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; & $Change $w
+            $r = Invoke-Verify
+            # Nobody is left out then: the account in the reserved unit counts.
+            Assert-Fails $r "FAIL\s+\(p3\) $Pattern" 2
+            $r.Output | Should -Match (& $script:ReservedLine 'FAIL' 1)
+            $r.Output | Should -Not -Match 'left out of both questions'
+        }
+        It 'the Ontology writer''s id is none of the BFF''s: refused before anything is read (must fire)' {
+            [void](Reset-World 'IpRightBaseDates' 'Locked')
+            $r = Invoke-Script 'IpRightBaseDates' @{ Verify = $true; OntologyWriterApplicationId = $script:BffAppId }
+            $r.Error | Should -Match 'also one of the -BffApplicationIds'
+            $r.Output | Should -Not -Match 'PASS: |every user'
+        }
+        It 'fails when the Ontology writer is not once among the enabled users that were read: <Case> (must fire)' -ForEach @(
+            @{ Case = 'missing'; Change = { param($w) $w.People.RemoveAt(1) }; Times = 0 }
+            @{ Case = 'twice'; Change = { param($w) $w.People.Add($w.People[1]) }; Times = 2 }
+        ) {
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; & $Change $w
+            $r = Invoke-Verify
+            Assert-Fails $r "FAIL\s+the Ontology writer is $Times time\(s\) among the enabled users that were read, not once"
+            $r.Output | Should -Not -Match 'by any role: yes'
+        }
+        It 'the Ontology writer''s own profile with a write on a date fails: <Case> (must fire)' -ForEach @(
+            @{ Case = 'Update on the filing date'; Column = 'sprk_filingdate'; Create = 0; Update = 4 }
+            @{ Case = 'Create on the filing date'; Column = 'sprk_filingdate'; Create = 4; Update = 0 }
+            @{ Case = 'Update on the entry date'; Column = 'sprk_nationalphaseentrydate'; Create = 0; Update = 4 }
+            @{ Case = 'Create on the entry date'; Column = 'sprk_nationalphaseentrydate'; Create = 4; Update = 0 }
+        ) {
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.Perms["$($script:OntologyProfileId)|sprk_ipright.$Column"] = @{ canread = 4; cancreate = $Create; canupdate = $Update }
+            Assert-Fails (Invoke-Verify) "FAIL\s+profile 'Spaarke Ontology Writer IP Right Writers' can also write sprk_ipright\.$Column"
+        }
+        It 'the Ontology writer''s own profile with Read alone on a date is no write (must not fire)' {
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.Perms["$($script:OntologyProfileId)|sprk_ipright.sprk_filingdate"] = @{ canread = 4; cancreate = 0; canupdate = 0 }
+            (Invoke-Verify).ExitCode | Should -Be 0
+        }
+        It 'Read on the right counts at every depth: <_> (must fire)' -ForEach 'Basic', 'Local', 'Deep', 'Global' {
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.Held = @(@{ PrivilegeName = 'prvReadsprk_IPRight'; Depth = $_ })
+            $r = Invoke-Verify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match (& $script:ReadersLine 'sprk_ipright.sprk_filingdate' 'OK' 4 'yes')
+            $w.People[5].Read = $true; $w.People[5].Unit = 'unit-reserved'; $w.Masked = @{ $w.Stranger = 'sprk_ipright.sprk_filingdate' }
+            $r = Invoke-Verify
+            Assert-Fails $r (& $script:ReadersLine 'sprk_ipright.sprk_filingdate' 'FAIL' 5 'no') 2
+            $r.Output | Should -Match (& $script:ReservedLine 'FAIL' 1)
+        }
+        It 'the platform''s answer per user decides, not a team: <Case>' -ForEach @(
+            @{ Case = 'a user of a unit whose team holds the reader profile, and the platform says no (must fire)'; Unit = 'unit-one'; Reads = $false }
+            @{ Case = 'a user of a unit without such a team, and the platform says yes (must not fire)'; Unit = 'unit-two'; Reads = $true }
+        ) {
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.People[5].Read = $true; $w.People[5].Unit = $Unit
+            $w.FailRead = "^systemusers\($($w.Stranger)\)/team"   # their teams are not read
+            if (-not $Reads) { $w.Masked = @{ $w.Stranger = 'sprk_ipright.sprk_filingdate' } }
+            $r = Invoke-Verify
+            foreach ($id in $w.Bff, $w.User, $w.IpAdmin, $w.Stranger) { $w.Asked.Contains($id) | Should -BeTrue }
+            if ($Reads) { $r.ExitCode | Should -Be 0; $r.Output | Should -Match (& $script:ReadersLine 'sprk_ipright.sprk_filingdate' 'OK' 5 'yes') }
+            else { Assert-Fails $r (& $script:ReadersLine 'sprk_ipright.sprk_filingdate' 'FAIL' 5 'no') }
         }
         It 'fails for a user with Read by another role who cannot read one of the dates: <_> (must fire)' -ForEach 'sprk_ipright.sprk_filingdate', 'sprk_ipright.sprk_nationalphaseentrydate' {
             $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.People[5].Read = $true
@@ -753,7 +822,9 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'nobody has Read, not even the BFF'; Change = { param($w) $w.People | ForEach-Object { $_.Read = $false } }; Pattern = 'no enabled user has Read on sprk_ipright by any role, so neither question' }
         ) {
             $w = Reset-World 'IpRightBaseDates' 'Locked'; & $Change $w
-            Assert-Fails (Invoke-Verify) "FAIL\s+[^\r\n]*$Pattern" $(if ($Gaps) { $Gaps } else { 1 })
+            $r = Invoke-Verify
+            Assert-Fails $r "FAIL\s+[^\r\n]*$Pattern" $(if ($Gaps) { $Gaps } else { 1 })
+            $r.Output | Should -Not -Match 'OK\s+[^\r\n]*(by any role: yes|reserved business unit\(s\) in this environment have Read)' -Because 'neither question passes while an answer is missing'
         }
         It 'one user''s column rights that cannot be read are a FAIL: <_> (must fire)' -ForEach 'FailRead', 'NoList' {
             $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.People[5].Read = $true; $w[$_] = "^systemusers\($($w.Stranger)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipal"
