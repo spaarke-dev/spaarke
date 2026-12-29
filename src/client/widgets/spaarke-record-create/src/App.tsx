@@ -246,15 +246,17 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
               `The user pressed Finish and the ${recordType} is created in Spaarke${name ? `: ${name}` : ''} (record id ${result.id}).`,
               ...result.warnings,
               'That draft is finished; do not start it again.',
+              'Spaarke confirmed this, so it needs no check. Spaarke search may not list the new record for a while; spaarke_show_record opens it.',
             ].join(' ')
           );
         },
         onCommitEnd: () => {
           commitRunningRef.current = false;
-          // Refused, or no answer: the form says which; the model is only told not to claim either.
+          // Refused, or no answer: the form says which; the model is only told not to claim either. Search lags behind a create, so an empty search must
+          // never read as "not created" (it would start a second one).
           if (!committedRef.current)
             void tellModelRef.current?.(
-              `The user pressed Finish, but Spaarke did not confirm that the ${recordType} was created. Search for it before saying that it was or was not created.`
+              `The user pressed Finish, but Spaarke did not confirm that the ${recordType} was created. Do not say that it was or was not created, and do not start another create until the user has checked. Spaarke search may not list a new record for a while, so an empty search proves nothing; spaarke_show_record opens it by its exact title if it exists.`
             );
         },
       }),
@@ -283,7 +285,9 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
           ? failureText(result, MESSAGES.cancelUnknown)
           : MESSAGES.cancelUnknown;
       setCancelOutcome({ intent: result.isError ? 'warning' : 'info', text });
-      void tellModelRef.current?.(`The user pressed Cancel on the form to create the ${recordType}${draftTitle ? ` "${draftTitle}"` : ''}. ${text}`);
+      void tellModelRef.current?.(
+        `The user pressed Cancel on the form to create the ${recordType}${draftTitle ? ` "${draftTitle}"` : ''}. ${text}`
+      );
       setPhase('cancelled');
     });
   }, [transport, draftId, recordType, draftTitle]);

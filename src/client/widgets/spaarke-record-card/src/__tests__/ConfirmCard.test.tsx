@@ -56,8 +56,21 @@ const POLL = { intervalMs: 15, maxAttempts: 6, maxWaitMs: 5_000 };
 
 const confirmOpening = { draftId: DRAFT, mode: 'confirm' };
 
-function change(field: string, label: string, currentValue: string | null, newValue: string | null, extra: Record<string, unknown> = {}) {
-  return { field, label, ...(currentValue === null ? {} : { currentValue }), ...(newValue === null ? {} : { newValue }), source: 'typed', ...extra };
+function change(
+  field: string,
+  label: string,
+  currentValue: string | null,
+  newValue: string | null,
+  extra: Record<string, unknown> = {}
+) {
+  return {
+    field,
+    label,
+    ...(currentValue === null ? {} : { currentValue }),
+    ...(newValue === null ? {} : { newValue }),
+    source: 'typed',
+    ...extra,
+  };
 }
 
 /**
@@ -65,7 +78,13 @@ function change(field: string, label: string, currentValue: string | null, newVa
  * each entry's candidates are folded into the typed change of that field, where the real tool puts them.
  */
 function proposalBody(over: Record<string, unknown> = {}) {
-  const { recordId = MATTER, changes = [change('title', 'Title', 'Acme acquisition', 'Acme Corp acquisition')], fileProposals = [], lookupChoices = [], ...rest } = over;
+  const {
+    recordId = MATTER,
+    changes = [change('title', 'Title', 'Acme acquisition', 'Acme Corp acquisition')],
+    fileProposals = [],
+    lookupChoices = [],
+    ...rest
+  } = over;
   const choices = lookupChoices as Array<{ field: string; candidates: unknown[] }>;
   const withCandidates = (changes as Array<Record<string, unknown> | null>).map(c =>
     c && typeof c === 'object' && choices.some(l => l.field === c.field)
@@ -108,7 +127,10 @@ function savedCard(title = 'Acme Corp acquisition') {
   };
 }
 
-type Answer = { structuredContent?: unknown; isError?: boolean; content?: Array<{ type: string; text?: string }> } | Error | 'never';
+type Answer =
+  | { structuredContent?: unknown; isError?: boolean; content?: Array<{ type: string; text?: string }> }
+  | Error
+  | 'never';
 type Calls = Array<{ name: string; args: Record<string, unknown> }>;
 const ok = (structuredContent: unknown) => ({ structuredContent });
 const failed = (reasonCode: string, message = 'refused') => ({
@@ -161,7 +183,8 @@ const SAVE_TOOL = 'spaarke_save_record_changes';
 const CARD_TOOL = 'spaarke_get_record_card';
 
 const saveButton = () => screen.getByRole('button', { name: /^(Save|Saving…)$/ });
-const isDisabled = (el: HTMLElement) => el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled === true;
+const isDisabled = (el: HTMLElement) =>
+  el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled === true;
 const rows = () => within(screen.getByRole('list', { name: 'Proposed changes' })).getAllByRole('listitem');
 async function ready() {
   await screen.findByRole('list', { name: 'Proposed changes' });
@@ -198,7 +221,11 @@ describe('what the card shows (FR-11a)', () => {
   it('reads the proposal once and draws only the changed fields as old -> new with source and a tick, ticked by default', async () => {
     const body = proposalBody({
       changes: [change('title', 'Title', 'Acme acquisition', 'Acme Corp acquisition')],
-      fileProposals: [change('description', 'Description', 'Buy-side diligence.', 'Buy-side and sell-side diligence.', { source: 'file' })],
+      fileProposals: [
+        change('description', 'Description', 'Buy-side diligence.', 'Buy-side and sell-side diligence.', {
+          source: 'file',
+        }),
+      ],
       files: ATTACHED,
       preFill: { stage: 'done' },
     });
@@ -239,7 +266,12 @@ describe('what the card shows (FR-11a)', () => {
   });
 
   it('a project proposal uses the project words', async () => {
-    const body = proposalBody({ recordType: 'project', recordId: PROJECT, files: ATTACHED, preFill: { stage: 'done' } });
+    const body = proposalBody({
+      recordType: 'project',
+      recordId: PROJECT,
+      files: ATTACHED,
+      preFill: { stage: 'done' },
+    });
     mount(host({ [DRAFT_TOOL]: [ok(body)] }).connection);
     await ready();
     expect(screen.getByRole('heading', { name: 'Proposed changes to this project' })).toBeInTheDocument();
@@ -249,7 +281,10 @@ describe('what the card shows (FR-11a)', () => {
 
 describe('lookups (FR-11b)', () => {
   const ambiguous = () =>
-    proposalBody({ changes: [change('title', 'Title', 'Acme', 'Acme Corp'), assignedTo], lookupChoices: [threeCandidates] });
+    proposalBody({
+      changes: [change('title', 'Title', 'Acme', 'Acme Corp'), assignedTo],
+      lookupChoices: [threeCandidates],
+    });
 
   it('an ambiguous lookup is a RadioGroup with nothing selected; Save waits for a pick', async () => {
     const h = host({ [DRAFT_TOOL]: [ok(ambiguous())], [SAVE_TOOL]: [ok(savedCard())] });
@@ -418,7 +453,7 @@ describe('the file job (FR-03, FR-11d)', () => {
     expect(h.of(DRAFT_TOOL)).toHaveLength(reads); // terminal stage: no more reads
   });
 
-  it('keeps the user\'s ticks and answers when a later read arrives', async () => {
+  it("keeps the user's ticks and answers when a later read arrives", async () => {
     const h = host({ [DRAFT_TOOL]: [ok(running('reading')), ok(finished())] });
     mount(h.connection);
     await ready();
@@ -468,7 +503,9 @@ describe('the file job (FR-03, FR-11d)', () => {
   });
 
   it('a read that fails in the middle is one attempt and the poll goes on', async () => {
-    const h = host({ [DRAFT_TOOL]: [ok(running('reading')), failed('record.draft_store_unavailable'), ok(finished())] });
+    const h = host({
+      [DRAFT_TOOL]: [ok(running('reading')), failed('record.draft_store_unavailable'), ok(finished())],
+    });
     mount(h.connection);
     await ready();
     await waitFor(() => expect(rows()).toHaveLength(2));
@@ -479,7 +516,11 @@ describe('the file job (FR-03, FR-11d)', () => {
 describe('Save (FR-11, FR-12)', () => {
   const twoLookups = () =>
     proposalBody({
-      changes: [change('title', 'Title', 'Acme', 'Acme Corp'), change('description', 'Description', 'Old', 'New'), assignedTo],
+      changes: [
+        change('title', 'Title', 'Acme', 'Acme Corp'),
+        change('description', 'Description', 'Old', 'New'),
+        assignedTo,
+      ],
       lookupChoices: [threeCandidates],
       files: ATTACHED,
       preFill: { stage: 'done' },
@@ -625,7 +666,10 @@ describe('Save (FR-11, FR-12)', () => {
   });
 
   it('record.changed shows "The record changed; ask again.", writes nothing here and keeps Save disabled', async () => {
-    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [failed('record.changed', 'whatever the tool says')] });
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [failed('record.changed', 'whatever the tool says')],
+    });
     mount(h.connection);
     await ready();
     pressSave();
@@ -692,7 +736,10 @@ describe('Save (FR-11, FR-12)', () => {
 
 describe('what the model is told (#4850)', () => {
   const twoChanges = proposalBody({
-    changes: [change('title', 'Title', 'Acme acquisition', 'Acme Corp acquisition'), change('description', 'Description', null, 'New text')],
+    changes: [
+      change('title', 'Title', 'Acme acquisition', 'Acme Corp acquisition'),
+      change('description', 'Description', null, 'New text'),
+    ],
   });
 
   it('after Save: the record, the saved changes by label (never an unticked one), and that nothing is waiting', async () => {
@@ -708,6 +755,8 @@ describe('what the model is told (#4850)', () => {
     await screen.findByText('Saved.');
     expect(h.told).toHaveLength(1);
     expect(h.told[0]).toMatch(/are saved in Spaarke: Title\. Nothing on that card is waiting/);
+    // Search lags behind a save: without this the model searched, saw the old value and doubted a confirmed save.
+    expect(h.told[0]).toMatch(/confirmed this, so it needs no check\. Spaarke search can show the old values/);
     expect(h.told[0]).toContain(`matter ${MATTER}`);
     expect(h.told[0]).not.toContain('Description');
   });
@@ -727,29 +776,37 @@ describe('what the model is told (#4850)', () => {
     await waitFor(() => expect(h.told).toHaveLength(1));
     expect(h.told[0]).toMatch(expected);
     expect(h.told[0]).not.toContain('are saved in Spaarke');
+    expect(h.told[0]).not.toContain('needs no check');
   });
 
   it.each([
     ['Yes', [], /are saved in Spaarke: Title\. The attached files are saved to its documents\./],
     ['Yes', ['term-sheet.docx was not saved.'], /documents, except as follows\. term-sheet\.docx was not saved\./],
     ['No', [], /were not saved to its documents: the user chose not to\./],
-  ])('after Save with a file, answered %s (warnings %j): says what happened to the file', async (answer, warnings, expected) => {
-    const h = host({
-      [DRAFT_TOOL]: [ok(proposalBody({ files: ATTACHED, preFill: { stage: 'done' } }))],
-      [SAVE_TOOL]: [ok({ ...savedCard(), warnings })],
-    });
-    mount(h.connection);
-    await ready();
-    fireEvent.click(screen.getByRole('radio', { name: new RegExp(`^${answer}`) }));
-    pressSave();
-    await waitFor(() => expect(h.told).toHaveLength(1));
-    expect(h.told[0]).toMatch(expected);
-  });
+  ])(
+    'after Save with a file, answered %s (warnings %j): says what happened to the file',
+    async (answer, warnings, expected) => {
+      const h = host({
+        [DRAFT_TOOL]: [ok(proposalBody({ files: ATTACHED, preFill: { stage: 'done' } }))],
+        [SAVE_TOOL]: [ok({ ...savedCard(), warnings })],
+      });
+      mount(h.connection);
+      await ready();
+      fireEvent.click(screen.getByRole('radio', { name: new RegExp(`^${answer}`) }));
+      pressSave();
+      await waitFor(() => expect(h.told).toHaveLength(1));
+      expect(h.told[0]).toMatch(expected);
+    }
+  );
 
   it('a refusal after an unanswered Save stays "not known", for the model and for a Cancel that is not confirmed', async () => {
     const h = host({
       [DRAFT_TOOL]: [ok(proposalBody())],
-      [SAVE_TOOL]: [new Error('bridge down'), failed('mcp.idempotency_unavailable'), failed('record.draft_store_unavailable')],
+      [SAVE_TOOL]: [
+        new Error('bridge down'),
+        failed('mcp.idempotency_unavailable'),
+        failed('record.draft_store_unavailable'),
+      ],
     });
     mount(h.connection);
     await ready();
@@ -771,7 +828,9 @@ describe('what the model is told (#4850)', () => {
     await ready();
     fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
     await screen.findByText(CONFIRM_MESSAGES.cancelled);
-    expect(h.told).toEqual([`The user pressed Cancel on the Spaarke card for matter ${MATTER}. ${CONFIRM_MESSAGES.cancelled}`]);
+    expect(h.told).toEqual([
+      `The user pressed Cancel on the Spaarke card for matter ${MATTER}. ${CONFIRM_MESSAGES.cancelled}`,
+    ]);
   });
 
   it('a host without the capability still saves', async () => {
@@ -843,12 +902,23 @@ describe('a proposal that cannot be shown', () => {
     ['a store fault', failed('record.draft_store_unavailable'), CONFIRM_MESSAGES.unavailable],
     [
       'a proposal too large to show (the server words)',
-      failed('record.proposal_too_large', 'This change is too large to show on the record card. Stage it again with shorter values or fewer files.'),
+      failed(
+        'record.proposal_too_large',
+        'This change is too large to show on the record card. Stage it again with shorter values or fewer files.'
+      ),
       'This change is too large to show on the record card. Stage it again with shorter values or fewer files.',
     ],
-    ['a proposal too large to show with no words', { isError: true, structuredContent: { reasonCode: 'record.proposal_too_large' } }, CONFIRM_MESSAGES.tooLarge],
+    [
+      'a proposal too large to show with no words',
+      { isError: true, structuredContent: { reasonCode: 'record.proposal_too_large' } },
+      CONFIRM_MESSAGES.tooLarge,
+    ],
     ['no caller', failed('DATAVERSE_USER_CONTEXT_REQUIRED'), CONFIRM_MESSAGES.signIn],
-    ['a create draft (no changes, no record)', ok({ draftId: DRAFT, recordType: 'matter', hints: { title: 'x' }, files: [] }), CONFIRM_MESSAGES.malformed],
+    [
+      'a create draft (no changes, no record)',
+      ok({ draftId: DRAFT, recordType: 'matter', hints: { title: 'x' }, files: [] }),
+      CONFIRM_MESSAGES.malformed,
+    ],
     ['a body that is not a proposal', ok({ hello: 'world' }), CONFIRM_MESSAGES.malformed],
     ['a result with no body', {}, CONFIRM_MESSAGES.malformed],
     ['a record id that is not a GUID', ok(proposalBody({ recordId: 'not-a-guid' })), CONFIRM_MESSAGES.malformed],
@@ -868,7 +938,11 @@ describe('a proposal that cannot be shown', () => {
   });
 
   it('junk entries in the changes list are dropped and the one usable entry still renders', async () => {
-    const h = host({ [DRAFT_TOOL]: [ok(proposalBody({ changes: [null, 5, { field: '' }, { field: 'title', label: 7, newValue: {} }] }))] });
+    const h = host({
+      [DRAFT_TOOL]: [
+        ok(proposalBody({ changes: [null, 5, { field: '' }, { field: 'title', label: 7, newValue: {} }] })),
+      ],
+    });
     mount(h.connection);
     await screen.findByRole('button', { name: SAVE_LABEL });
     // The one usable entry (a title with no readable values) still renders; the junk entries are dropped.
@@ -899,7 +973,12 @@ describe('theme, isolation and accessibility', () => {
   });
 
   it('every control is a real keyboard-operable control and the disabled Save is focusable with its reason attached', async () => {
-    const body = proposalBody({ changes: [assignedTo], lookupChoices: [threeCandidates], files: ATTACHED, preFill: { stage: 'done' } });
+    const body = proposalBody({
+      changes: [assignedTo],
+      lookupChoices: [threeCandidates],
+      files: ATTACHED,
+      preFill: { stage: 'done' },
+    });
     mount(host({ [DRAFT_TOOL]: [ok(body)] }).connection);
     await ready();
     const save = saveButton();
@@ -912,7 +991,11 @@ describe('theme, isolation and accessibility', () => {
   });
 
   it('makes no network request, uses no XMLHttpRequest and never reads window.Xrm, across read, save, cancel and open', async () => {
-    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [ok(savedCard())], [CARD_TOOL]: [ok(savedCard())] });
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [ok(savedCard())],
+      [CARD_TOOL]: [ok(savedCard())],
+    });
     mount(h.connection);
     await ready();
     fireEvent.click(screen.getByRole('button', { name: OPEN_LABEL }));
@@ -935,7 +1018,10 @@ describe('theme, isolation and accessibility', () => {
 describe('opening result and proposal parsing', () => {
   it('opens confirm mode from { draftId, mode: confirm }, with the id as a bare lowercase GUID', () => {
     expect(parseOpening({ draftId: DRAFT, mode: 'confirm' })).toEqual({ status: 'confirm', draftId: DRAFT });
-    expect(parseOpening({ draftId: `{${DRAFT.toUpperCase()}}`, mode: 'confirm' })).toEqual({ status: 'confirm', draftId: DRAFT });
+    expect(parseOpening({ draftId: `{${DRAFT.toUpperCase()}}`, mode: 'confirm' })).toEqual({
+      status: 'confirm',
+      draftId: DRAFT,
+    });
   });
 
   it.each([
@@ -953,7 +1039,10 @@ describe('opening result and proposal parsing', () => {
   });
 
   it('opens from the real update result, which also names the record type and id', () => {
-    expect(parseOpening({ draftId: DRAFT, mode: 'confirm', recordType: 'matter', recordId: MATTER })).toEqual({ status: 'confirm', draftId: DRAFT });
+    expect(parseOpening({ draftId: DRAFT, mode: 'confirm', recordType: 'matter', recordId: MATTER })).toEqual({
+      status: 'confirm',
+      draftId: DRAFT,
+    });
   });
 
   it('a draft id without the confirm mode is not a record to show', () => {
@@ -964,7 +1053,10 @@ describe('opening result and proposal parsing', () => {
     const parsed = parseProposal(
       proposalBody({
         changes: [change('title', 'Title', 'a', 'b', { source: undefined }), change('title', 'Title', 'a', 'repeated')],
-        fileProposals: [change('title', 'Title', 'a', 'from file'), change('description', 'Description', null, 'd', { source: undefined })],
+        fileProposals: [
+          change('title', 'Title', 'a', 'from file'),
+          change('description', 'Description', null, 'd', { source: undefined }),
+        ],
       })
     );
     expect(parsed?.changes.map(c => [c.field, c.source, c.proposed])).toEqual([
@@ -977,7 +1069,15 @@ describe('opening result and proposal parsing', () => {
     const parsed = parseProposal(
       proposalBody({
         changes: [assignedTo],
-        lookupChoices: [{ field: 'assignedTo', candidates: [{ id: `{${DANA.toUpperCase()}}`, label: 'Dana' }, { id: 'x', label: 'bad' }] }],
+        lookupChoices: [
+          {
+            field: 'assignedTo',
+            candidates: [
+              { id: `{${DANA.toUpperCase()}}`, label: 'Dana' },
+              { id: 'x', label: 'bad' },
+            ],
+          },
+        ],
       })
     );
     expect(parsed?.changes[0].candidates).toEqual([{ id: DANA, label: 'Dana' }]);
@@ -1025,7 +1125,11 @@ describe('lookups proposed from a file (FR-11b, decisions.md "Task 044 - lookups
     mount(h.connection);
     await ready();
     const group = screen.getByRole('radiogroup', { name: 'Choose Assigned To' });
-    expect(within(group).getAllByRole('radio').some(r => (r as HTMLInputElement).checked)).toBe(false);
+    expect(
+      within(group)
+        .getAllByRole('radio')
+        .some(r => (r as HTMLInputElement).checked)
+    ).toBe(false);
     fireEvent.click(screen.getByRole('radio', { name: 'No' }));
     await waitFor(() => expect(saveButton()).toHaveAccessibleDescription(BLOCKER_TEXT.pick));
     expect(isDisabled(saveButton())).toBe(true);
@@ -1033,18 +1137,27 @@ describe('lookups proposed from a file (FR-11b, decisions.md "Task 044 - lookups
     await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
     pressSave();
     await waitFor(() => expect(h.of(SAVE_TOOL)).toHaveLength(1));
-    expect(h.of(SAVE_TOOL)[0].args).toMatchObject({ fields: ['title', 'assignedTo'], lookupPicks: { assignedTo: DANIELLE } });
+    expect(h.of(SAVE_TOOL)[0].args).toMatchObject({
+      fields: ['title', 'assignedTo'],
+      lookupPicks: { assignedTo: DANIELLE },
+    });
   });
 
   it('one resolved candidate is the value and its id is the pick; an empty list is "No match" and cannot be ticked', async () => {
-    const h = host({ [DRAFT_TOOL]: [ok(fileLookup([{ id: DANA, label: 'Dana Reyes' }]))], [SAVE_TOOL]: [ok(savedCard())] });
+    const h = host({
+      [DRAFT_TOOL]: [ok(fileLookup([{ id: DANA, label: 'Dana Reyes' }]))],
+      [SAVE_TOOL]: [ok(savedCard())],
+    });
     mount(h.connection);
     await ready();
     fireEvent.click(screen.getByRole('radio', { name: 'No' }));
     await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
     pressSave();
     await waitFor(() => expect(h.of(SAVE_TOOL)).toHaveLength(1));
-    expect(h.of(SAVE_TOOL)[0].args).toMatchObject({ fields: ['title', 'assignedTo'], lookupPicks: { assignedTo: DANA } });
+    expect(h.of(SAVE_TOOL)[0].args).toMatchObject({
+      fields: ['title', 'assignedTo'],
+      lookupPicks: { assignedTo: DANA },
+    });
     cleanup();
 
     mount(host({ [DRAFT_TOOL]: [ok(fileLookup([]))] }).connection);
@@ -1069,7 +1182,10 @@ describe('lookups proposed from a file (FR-11b, decisions.md "Task 044 - lookups
 
   it('a typed lookup with a targetEntity and no candidates is not saveable either; other rows still save, without it', async () => {
     const body = proposalBody({
-      changes: [change('title', 'Title', 'Acme', 'Acme Corp'), change('assignedTo', 'Assigned To', 'Dana', 'Dan', { targetEntity: 'systemuser' })],
+      changes: [
+        change('title', 'Title', 'Acme', 'Acme Corp'),
+        change('assignedTo', 'Assigned To', 'Dana', 'Dan', { targetEntity: 'systemuser' }),
+      ],
     });
     const h = host({ [DRAFT_TOOL]: [ok(body)], [SAVE_TOOL]: [ok(savedCard())] });
     mount(h.connection);
@@ -1089,7 +1205,9 @@ describe('lookups proposed from a file (FR-11b, decisions.md "Task 044 - lookups
     mount(host({ [DRAFT_TOOL]: [ok(body)] }).connection);
     await ready();
     expect(isDisabled(saveButton())).toBe(true);
-    expect(BLOCKER_TEXT.unmatched).toBe('No match was found, so nothing can be saved. Cancel, then ask again with the full name.');
+    expect(BLOCKER_TEXT.unmatched).toBe(
+      'No match was found, so nothing can be saved. Cancel, then ask again with the full name.'
+    );
     expect(saveButton()).toHaveAccessibleDescription(BLOCKER_TEXT.unmatched);
   });
 
@@ -1114,7 +1232,9 @@ describe('Cancel when a Save may be outstanding (F1)', () => {
     await waitFor(() => expect(isDisabled(screen.getByRole('button', { name: CANCEL_LABEL }))).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
     expect(await screen.findByText(CONFIRM_MESSAGES.cancelMaybeSaved)).toBeInTheDocument();
-    expect(CONFIRM_MESSAGES.cancelMaybeSaved).toBe('Your earlier Save may have gone through; open the record to check.');
+    expect(CONFIRM_MESSAGES.cancelMaybeSaved).toBe(
+      'Your earlier Save may have gone through; open the record to check.'
+    );
     expect(screen.queryByText(CONFIRM_MESSAGES.cancelled)).toBeNull();
     expect(screen.queryByText(CONFIRM_MESSAGES.cancelUnconfirmed)).toBeNull();
     expect(screen.getAllByRole('status')).toHaveLength(1);
@@ -1164,7 +1284,10 @@ describe('mcp.idempotency_in_progress (F1)', () => {
   it('is an unknown outcome, not a refusal: its own line, and the next press re-sends the same key', async () => {
     const h = host({
       [DRAFT_TOOL]: [ok(proposalBody())],
-      [SAVE_TOOL]: [failed('mcp.idempotency_in_progress', 'A request with this key is still running.'), ok(savedCard())],
+      [SAVE_TOOL]: [
+        failed('mcp.idempotency_in_progress', 'A request with this key is still running.'),
+        ok(savedCard()),
+      ],
     });
     mount(h.connection);
     await ready();
@@ -1210,14 +1333,19 @@ describe('the server reason codes of spaarke_save_record_changes (043 contract)'
   it('mcp.idempotency_key_reused is "already saved with other choices": its own line, Save locked, Open offered, no second call', async () => {
     const h = host({
       [DRAFT_TOOL]: [ok(proposalBody())],
-      [SAVE_TOOL]: [failed('mcp.idempotency_key_reused', 'Server wording the card does not show.'), failed('record.already_saved')],
+      [SAVE_TOOL]: [
+        failed('mcp.idempotency_key_reused', 'Server wording the card does not show.'),
+        failed('record.already_saved'),
+      ],
       [CARD_TOOL]: [ok(savedCard())],
     });
     mount(h.connection);
     await ready();
     pressSave();
     expect(await screen.findByText(CONFIRM_MESSAGES.saveAlreadySaved)).toBeInTheDocument();
-    expect(CONFIRM_MESSAGES.saveAlreadySaved).toBe('These changes were already saved with other choices. Open the record to check.');
+    expect(CONFIRM_MESSAGES.saveAlreadySaved).toBe(
+      'These changes were already saved with other choices. Open the record to check.'
+    );
     expect(screen.queryByText('Server wording the card does not show.')).toBeNull();
     expect(screen.queryByText(CONFIRM_MESSAGES.saveMaybeSaved)).toBeNull();
     expect(isDisabled(saveButton())).toBe(true);
@@ -1237,7 +1365,10 @@ describe('the server reason codes of spaarke_save_record_changes (043 contract)'
   it('record.draft_not_found on Save locks Save with the not-found line, and sends no second Save', async () => {
     const h = host({
       [DRAFT_TOOL]: [ok(proposalBody())],
-      [SAVE_TOOL]: [failed('record.draft_not_found', 'Server wording the card does not show.'), failed('record.draft_not_found')],
+      [SAVE_TOOL]: [
+        failed('record.draft_not_found', 'Server wording the card does not show.'),
+        failed('record.draft_not_found'),
+      ],
     });
     mount(h.connection);
     await ready();
@@ -1272,7 +1403,8 @@ describe('the server reason codes of spaarke_save_record_changes (043 contract)'
   });
 
   it('record.proposal_too_large on Save shows the server words and leaves Save usable (nothing was written)', async () => {
-    const words = 'This change is too large to show on the record card. Stage it again with shorter values or fewer files.';
+    const words =
+      'This change is too large to show on the record card. Stage it again with shorter values or fewer files.';
     const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [failed('record.proposal_too_large', words)] });
     mount(h.connection);
     await ready();
@@ -1282,8 +1414,12 @@ describe('the server reason codes of spaarke_save_record_changes (043 contract)'
   });
 
   it('record.unavailable on Save (a ticked change that could not be checked) shows the server words and leaves Save usable', async () => {
-    const words = 'Spaarke could not check one of the ticked changes just now, so nothing was saved. Try again shortly.';
-    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [failed('record.unavailable', words), ok(savedCard())] });
+    const words =
+      'Spaarke could not check one of the ticked changes just now, so nothing was saved. Try again shortly.';
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [failed('record.unavailable', words), ok(savedCard())],
+    });
     mount(h.connection);
     await ready();
     pressSave();
@@ -1359,17 +1495,24 @@ describe('the server reason codes of spaarke_save_record_changes (043 contract)'
 });
 
 describe('a refused opening of the card (F1)', () => {
-  it.each(['record.field_not_editable', 'record.files_too_large', 'record.files_unreadable', 'mcp.rate_limited', 'inquiry.not_ready'])(
-    '%s is the tool-neutral line, not a "show the record again" line',
-    reasonCode => {
-      expect(parseOpening({ reasonCode, message: 'x', status: 400 })).toEqual({ status: 'failed', kind: 'error', message: MESSAGES.notOpened });
-      const h = host({}, { reasonCode, message: 'x', status: 400 });
-      mount(h.connection);
-      expect(screen.getByRole('alert')).toHaveTextContent("Spaarke could not open this card; Copilot's reply says why.");
-      expect(screen.getByRole('alert')).not.toHaveTextContent(/show the record/i);
-      expect(h.calls).toHaveLength(0);
-    }
-  );
+  it.each([
+    'record.field_not_editable',
+    'record.files_too_large',
+    'record.files_unreadable',
+    'mcp.rate_limited',
+    'inquiry.not_ready',
+  ])('%s is the tool-neutral line, not a "show the record again" line', reasonCode => {
+    expect(parseOpening({ reasonCode, message: 'x', status: 400 })).toEqual({
+      status: 'failed',
+      kind: 'error',
+      message: MESSAGES.notOpened,
+    });
+    const h = host({}, { reasonCode, message: 'x', status: 400 });
+    mount(h.connection);
+    expect(screen.getByRole('alert')).toHaveTextContent("Spaarke could not open this card; Copilot's reply says why.");
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/show the record/i);
+    expect(h.calls).toHaveLength(0);
+  });
 
   it('summary codes keep their summary-mode text', () => {
     expect(parseOpening({ reasonCode: 'record.not_found' })).toMatchObject({ message: MESSAGES.notFound });
@@ -1431,7 +1574,10 @@ describe('the file job bounds and lifecycle (F2, K4)', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Yes' }));
     expect(screen.getByRole('checkbox', { name: 'Title' })).not.toBeChecked();
 
-    const second = host({ [DRAFT_TOOL]: [ok(proposalBody({ draftId: OTHER, files: ATTACHED, preFill: { stage: 'done' } }))] }, { draftId: OTHER, mode: 'confirm' });
+    const second = host(
+      { [DRAFT_TOOL]: [ok(proposalBody({ draftId: OTHER, files: ATTACHED, preFill: { stage: 'done' } }))] },
+      { draftId: OTHER, mode: 'confirm' }
+    );
     view.rerender(
       <McpHostContext.Provider value={second.connection}>
         <App polling={POLL} />
