@@ -904,3 +904,7 @@ uac-r2, 2026-12-25. DEF-59: each of the 13 shared members is listed with its rea
 The release with the IP features is planned as 1.6.0.0. It needs the column security of `sprk_stageid` and `sprk_closedreasonid`, with the BFF profiles' permissions, in the solution source (DEF-40, #4405): an IP PR of its own, right after the IP branch is on master; uac-r2 reviews.
 
 The order for every environment, the rule on releases and the rollback rule are in `release-order.md`, the text for the PR to master. #4661 (DEF-58) is fixed before the IP branch goes to master.
+
+## DEF-64 (#4860): the name of an open renewal period follows the years it covers
+
+rules-engine-r1, 2026-12-28. `sprk_name` is written on create only; an update that changes the periods covered leaves the old years in it. The name follows when it is still the one the writer gave; a name a person changed stays. With the next change to `IpRenewalPeriodWriter` (slice A of the lapse work), and before renewals are switched on for customers.
