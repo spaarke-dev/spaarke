@@ -25,7 +25,7 @@ internal sealed class ValidateSample : IDisposable
     public const string Clients = "sprk_organization";
     public static readonly Guid Team = Guid.Parse("03400000-0000-4000-8000-0000000000a1");
 
-    /// <summary>The sections whose checks later slices build.</summary>
+    /// <summary>The sections with a stand-in: the check of the record rules has tests of its own, and the other is not built.</summary>
     public static readonly string[] NotBuilt = ["invariants", "fieldMapping"];
 
     /// <summary>Matters may lose a row; people may not.</summary>
@@ -104,6 +104,9 @@ internal sealed class ValidateSample : IDisposable
     /// <summary>Whether the job's own check of duplicates and records is registered.</summary>
     public bool HasDedupeCheck { get; set; } = true;
 
+    /// <summary>Whether the job's own check of the record rules is registered; without a stand-in in its place nothing gives the section.</summary>
+    public bool HasInvariantCheck { get; set; }
+
     /// <summary>The records Dataverse has.</summary>
     public StoredParents Stored { get; } = new();
 
@@ -137,7 +140,7 @@ internal sealed class ValidateSample : IDisposable
 
         schema.Column(People, Text("lastname", 50));
         schema.Column(Matters, Text("sprk_mattername", 20));
-        schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "DateOnly"));
+        schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "TimeZoneIndependent"));
         schema.Column(Matters, new ColumnMetadata("statuscode", "Status", true, false, null, OptionValues: [1, 2], IsValidForCreate: true));
         schema.Column(Matters, new ColumnMetadata("sprk_assignedlawfirm1", "Lookup", true, false, null, Targets: [Clients], IsValidForCreate: true));
         sample.Job.Settings["Onboarding:Bff:BaseUrl"] = "https://bff.example.test";
@@ -187,6 +190,11 @@ internal sealed class ValidateSample : IDisposable
             if (!HasDedupeCheck)
             {
                 services.Remove(services.Single(service => service.ImplementationType == typeof(DedupeCheck)));
+            }
+
+            if (!HasInvariantCheck)
+            {
+                services.Remove(services.Single(service => service.ImplementationType == typeof(InvariantCheck)));
             }
 
             foreach (var check in StandIns.Values.Concat(more))
