@@ -2,7 +2,13 @@ import type { IAuthConfig } from './types';
 import { AuthError } from './errors';
 import { resolveConfig, discoverTenantSync, PROACTIVE_REFRESH_INTERVAL_MS } from './config';
 import { normalizeTenant, tenantFromAuthority } from './tenant';
-import type { AuthStrategy, InteractiveSignInFailure, SignInResult } from './strategies/AuthStrategy';
+import type {
+  AuthStrategy,
+  AutomaticPopupHoldOptions,
+  InteractiveSignInFailure,
+  PopupInProgress,
+  SignInResult,
+} from './strategies/AuthStrategy';
 import { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
 import { InMemoryCache } from './strategies/InMemoryCache';
 import { broadcastLogout, onAuthBroadcast } from './broadcastChannel';
@@ -118,6 +124,27 @@ export class SpaarkeAuthProvider {
     }
     console.warn(`[SpaarkeAuth] User-initiated sign-in did not complete: ${failure}`);
     return { ok: false, failure };
+  }
+
+  /**
+   * The sign-in popup this page is waiting for, or `null`. 'blocking' (msal-browser 3/4): its window is still open and a
+   * click cannot open another, so do not offer one. 'replaceable' (msal-browser 5): the window may be long closed, and a
+   * click opens a new one.
+   */
+  popupInProgress(): PopupInProgress | null {
+    if (this._successor) return this._successor.popupInProgress();
+    return this._cache.popupInProgress();
+  }
+
+  /**
+   * Until the returned function is called, `getAccessToken()` tries silently and opens no popup of its own. A page that
+   * shows a Sign in button calls it with `{ allowFirst: true }`: one popup may then still open by itself if none has yet,
+   * which saves the user the click where the browser allows pop-ups; later ones would only get in the way of the click.
+   * After a sign-in click none opens by itself, whatever came of the click. `signInInteractive()` is not affected.
+   */
+  holdAutomaticPopups(options?: AutomaticPopupHoldOptions): () => void {
+    if (this._successor) return this._successor.holdAutomaticPopups(options);
+    return this._cache.holdAutomaticPopups(options);
   }
 
   /**

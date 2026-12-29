@@ -21,16 +21,21 @@ jest.mock("../components/shell/ThreePaneShell", () => ({
 jest.mock("../ensureNavigatorPane", () => ({ ensureNavigatorPane: jest.fn() }));
 jest.mock("../config/runtimeConfig", () => ({ getBffBaseUrl: () => "https://bff.test" }));
 jest.mock("../utils/reloadPage", () => ({ reloadPage: jest.fn() }));
+jest.mock("../services/authInit", () => ({ ensureAuthInitialized: jest.fn(async () => undefined) }));
+jest.mock("../services/notificationsBootstrap", () => ({ connectNotifications: jest.fn() }));
 
 import { getAuthProvider } from "@spaarke/auth";
 import { App } from "../App";
-import { AUTH_PROBE_RETRY_DELAYS_MS } from "../hooks/useAuthProbe";
+import { AUTH_PROBE_RETRY_DELAYS_MS, SIGN_IN_PROMPT_AFTER_MS } from "../hooks/useAuthProbe";
 import { reloadPage } from "../utils/reloadPage";
+import { connectNotifications } from "../services/notificationsBootstrap";
 import { SIGN_IN_FAILED_MESSAGE, SIGN_IN_MISMATCH_MESSAGE } from "../components/auth/SignInPrompt";
 import { hasReloadedForSignIn } from "../utils/signInReloadGuard";
 
 const mockedGetAuthProvider = getAuthProvider as jest.Mock;
 const mockedReload = reloadPage as jest.Mock;
+
+const popupState = { holdAutomaticPopups: () => () => undefined, popupInProgress: () => null };
 
 /** Run the probe to exhaustion: every attempt returns no token. */
 async function exhaustProbe(): Promise<void> {
@@ -60,6 +65,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     }
     jest.useFakeTimers();
     mockedReload.mockReset();
+    (connectNotifications as jest.Mock).mockClear();
     token = "";
     failure = "failed";
     sessionStorage.clear();
@@ -67,6 +73,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     mockedGetAuthProvider.mockReturnValue({
       getAccessToken: jest.fn(async () => token),
       signInInteractive,
+      ...popupState,
     });
     warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
   });
@@ -141,6 +148,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     expect(mockedReload).not.toHaveBeenCalled();
     expect(screen.queryByTestId("sign-in-prompt")).toBeNull();
     expect(hasReloadedForSignIn()).toBe(false);
+    expect(connectNotifications).toHaveBeenCalledTimes(1); // no reload to do it
   });
 
   it("a flag left over from an abandoned attempt long ago does not stop a new sign-in from reloading", async () => {
@@ -199,5 +207,62 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(SIGN_IN_MISMATCH_MESSAGE);
     expect(mockedReload).not.toHaveBeenCalled();
+  });
+
+  describe("while silent attempts are still running behind the prompt (#4627)", () => {
+    /** Every silent attempt waits here until released, like an ssoSilent that gets no answer. */
+    let release: (t: string) => void;
+    const pass = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+
+    beforeEach(() => {
+      const attempt = new Promise<string>(resolve => (release = resolve));
+      mockedGetAuthProvider.mockReturnValue({ getAccessToken: jest.fn(() => attempt), signInInteractive, ...popupState });
+    });
+
+    it("the prompt replaces the shell before the first attempt has even ended; a late silent success brings the shell back", async () => {
+      render(<App />);
+      await pass(SIGN_IN_PROMPT_AFTER_MS);
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+      expect(screen.queryByTestId("shell")).toBeNull();
+
+      await act(async () => release("tok-silent"));
+
+      expect(screen.getByTestId("shell").getAttribute("data-authenticated")).toBe("true");
+      expect(screen.queryByTestId("sign-in-prompt")).toBeNull();
+      expect(mockedReload).not.toHaveBeenCalled();
+    });
+
+    it("a click whose token also ends the running attempt reloads once, and keeps the guard for the reloaded page", async () => {
+      signInInteractive.mockImplementation(async () => {
+        release("tok-from-popup"); // @spaarke/auth hands the click's result to everyone waiting
+        return { ok: true };
+      });
+      render(<App />);
+      await pass(SIGN_IN_PROMPT_AFTER_MS);
+
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      await pass(0);
+
+      expect(screen.getByTestId("shell").getAttribute("data-authenticated")).toBe("true");
+      expect(mockedReload).toHaveBeenCalledTimes(1);
+      expect(hasReloadedForSignIn()).toBe(true);
+    });
+
+    it("...and on a load that already came from that reload it stays in place instead of reloading again", async () => {
+      sessionStorage.setItem("spaarke.console.signInReload", String(Date.now()));
+      signInInteractive.mockImplementation(async () => {
+        release("tok-from-popup");
+        return { ok: true };
+      });
+      render(<App />);
+      await pass(SIGN_IN_PROMPT_AFTER_MS);
+
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      await pass(0);
+
+      expect(mockedReload).not.toHaveBeenCalled();
+      expect(screen.getByTestId("shell").getAttribute("data-authenticated")).toBe("true");
+      expect(hasReloadedForSignIn()).toBe(false);
+    });
   });
 });

@@ -2548,11 +2548,6 @@
       "count": 1
     }
   },
-  "src/solutions/SpaarkeAi/src/hooks/useAuthProbe.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/solutions/SpaarkeAi/src/hooks/useContextTool.ts": {
     "no-restricted-syntax": {
       "count": 2
@@ -2579,11 +2574,6 @@
   "src/solutions/SpaarkeAi/src/services/contextToolPin.ts": {
     "no-restricted-syntax": {
       "count": 2
-    }
-  },
-  "src/solutions/SpaarkeAi/src/services/notificationsBootstrap.ts": {
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "src/solutions/SpaarkeAi/src/services/pinnedWorkspaces.ts": {
