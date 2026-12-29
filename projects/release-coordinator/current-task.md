@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~07:52Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~09:52Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -16,10 +16,10 @@
 ## Queue, in this order
 
 1. **Tomorrow, after the first night on 108:** check that the scheduled jobs still record their runs, tell ontology. uac-r2 has my finding on the refused access table read (looks or files, tells me).
-2. **Docketing as a workspace** (rre-601): both merged, #4871 `63a6025c54` and #4874 `ae92ff8e48`; client only. HELD until the owner answers on the layout row (item 25), because a Console without the row leaves Docketing with no way in. Then publish the Console at `ae92ff8e48` or later (master's full unit tests green on that commit), the row directly after it; steps and checklist in `notes/conditions.md`. The look at the PCF forms still needs the owner's sign-in here.
+2. **Docketing as a workspace** (rre-601): both merged, #4871 `63a6025c54` and #4874 `ae92ff8e48`; client only. HELD until the owner answers on the layout row (item 25), because a Console without the row leaves Docketing with no way in. Then publish the Console at `ae92ff8e48` or later (gate met: full tests green on `8da470be79`, only client changes after it, all push runs on `ae92ff8e48` green; its Console bundle is built), the row directly after it; steps and checklist in `notes/conditions.md`. The look at the PCF forms still needs the owner's sign-in here.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
-5. **Server build 110**, not planned: #4841 (ebilling, after its publish test; no restart during that test), #4859 (word-add-in, merged `ff5dc37501`; server only, back is safe; tell it LIVE), #4863 (mcp-r3, Copilot save wording, merged `cb3b9d1ca5`; no page; tell it LIVE, it repeats one check), #4866 (intake: email door and return ask where a document is filed, merged `1e0bb3350c`, server only; tell intake BEFORE the restart), #4870 (mcp-r3, no file lost on a slow Copilot create, merged `ba36244ca9`, server only; after LIVE it repeats the 30 MB create with START and DONE), #4875 (intake, merged `8da470be79`, new read-only MCP tool `spaarke_get_request_status`: ask mcp-r2 and mcp-r3 at the gate; tell intake LIVE, uac-r2 wants two real calls on dev). #4865 (onboarding job only, `0cb512617b`) needs no server deploy. Coming: rre-414's change (the timeline widget BEFORE the server or together with it), ai-consolidation's deleted conversations #4636 (server and Console together, people save open Compose drafts first). `Rules:Interpreter:*` stays unset.
+5. **Server build 110**, planned for the morning of 12-29 at `8da470be79` or later (full tests green there): #4841 (ebilling, after its publish test; no restart during that test), #4859 (word-add-in, merged `ff5dc37501`; server only, back is safe; tell it LIVE), #4863 (mcp-r3, Copilot save wording, merged `cb3b9d1ca5`; no page; tell it LIVE, it repeats one check), #4866 (intake: email door and return ask where a document is filed, merged `1e0bb3350c`, server only; tell intake BEFORE the restart), #4870 (mcp-r3, no file lost on a slow Copilot create, merged `ba36244ca9`, server only; after LIVE it repeats the 30 MB create with START and DONE), #4875 (intake, merged `8da470be79`, new read-only MCP tool `spaarke_get_request_status`: ask mcp-r2 and mcp-r3 at the gate; tell intake LIVE, uac-r2 wants two real calls on dev). #4865 (onboarding job only, `0cb512617b`) needs no server deploy. Close to merging: #4879 (spa-r4, #4817, external access), #4876 (onboarding job only, waits for uac-r2), #4872 (waits for the owner). Coming: rre-414's change (the timeline widget BEFORE the server or together with it), ai-consolidation's deleted conversations #4636 (server and Console together, people save open Compose drafts first). `Rules:Interpreter:*` stays unset.
 6. **Office add-ins** when they have something new.
 7. **Remove with the safe script:** `C:/wtpcf-aee6f64718`, `C:/wtbffe-2b99622153`, `C:/wtbffe-bd39b306fe`, `C:/wtpcf-3967cbe1cf` (after the look at the forms), `C:/wtbffe-c439983a87` (after 108 is final), `C:/wtcon-4b9813e656` (after 2). Keep `C:/wtbffe-7d5e4db55a` (snapshot of 107) while 108 is live.
 8. Open since 107: the next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked.
@@ -56,7 +56,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 07:47Z)
+## Open for the owner (survey of the sessions, 2026-12-29 09:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -84,6 +84,8 @@ The rest of task 511 waits for RQST-0031 too.
 
 24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: merge #4872 (held emails, Azure alerts, failed rules runs)? Green, no conflicts, alerts stay off (recommend yes; it then joins build 110).
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: may the Docketing entry go into the workspace list on dev, seen by everybody there, right after the Console publish (recommend yes; without it Docketing has neither a button nor an entry).
+26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: when its branch goes to master: after the renewal step is in (its and my recommendation), or now.
+27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: push the branch and open the PR for the reopened chat tabs #4636 (recommend yes; uac-r2 agreed; server and Console together later, own check before that).
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
