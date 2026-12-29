@@ -32,6 +32,8 @@
  *      of them is shown the agent's payment confirmation is not editable. The rules and the
  *      launchers of "Close period", "Closed by mistake" and "Record true outcome": a command is offered only when the server says that
  *      it is available; the page sprk_iprightactions does the change through the BFF.
+ *   5. DECIDED ON (IP Renewal form) is shown only beside a decision or an outcome. An open period whose standing decision was taken back
+ *      keeps the date, for the BFF's own use, and nobody has decided it.
  *
  * This script NEVER writes a record (ADR-002 WP-2, project rule: forms preview, the BFF writes). Its only data calls are
  * Xrm.WebApi.retrieveRecord on the filing-type reference row and, for 4, two GETs of the BFF. Pinned by ipRightForm.test.ts
@@ -41,7 +43,7 @@
  * Numbers, Dates, Parties) and logs one console.warn; it never throws into the form.
  *
  * @namespace Spaarke.IpRight
- * @version 1.1.1
+ * @version 1.1.2
  */
 var Spaarke = window.Spaarke || {};
 Spaarke.IpRight = Spaarke.IpRight || {};
@@ -49,7 +51,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
 (function (ns) {
   "use strict";
 
-  ns.VERSION = "1.1.1";
+  ns.VERSION = "1.1.2";
 
   var FILING_TYPE_COLUMN = "sprk_filingtypeid";
   var FILING_TYPE_TABLE = "sprk_ipfilingtype_ref";
@@ -250,6 +252,9 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   var TAKES_NO_REPORT = [PERIOD_NOT_OPEN, "ip_renewal.history_unreadable"];
   var OUTCOME_COLUMN = "sprk_outcome";
   var DECIDED_BY_COLUMN = "sprk_decidedbyid";
+  /** sprk_iprenewal.sprk_decision: Undecided. */
+  var DECISION_UNDECIDED = 100000000;
+
   /** sprk_iprenewal.sprk_outcome: Paid by another channel, Not payable. Only a period closed with one of them can be reported. */
   var CLOSED_BY_HAND = [100000001, 100000002];
   /** The ribbon asks its rules one after the other: one read answers them all. */
@@ -428,7 +433,22 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     });
   };
 
+  /** Decided on is not a decision by itself: without a decision and without an outcome its control is hidden. */
+  function showDecidedOn(formContext) {
+    var decidedOn = formContext.getAttribute("sprk_decidedon");
+    if (!decidedOn) { return; }
+    var stated = ["sprk_decision", "sprk_outcome"].some(function (column) {
+      var attribute = formContext.getAttribute(column);
+      var value = attribute ? attribute.getValue() : null;
+      return value !== null && value !== undefined && value !== DECISION_UNDECIDED;
+    });
+    decidedOn.controls.forEach(function (control) {
+      if (control && typeof control.setVisible === "function") { control.setVisible(stated); }
+    });
+  }
+
   function onRenewalDataLoad(executionContext) {
+    showDecidedOn(executionContext.getFormContext());
     ns.refreshRenewal(executionContext.getFormContext());
   }
 
@@ -528,6 +548,7 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   ns.onLoadRenewal = function (executionContext) {
     var formContext = executionContext.getFormContext();
     lockColumns(formContext, ns.RENEWAL_READ_ONLY);
+    showDecidedOn(formContext);
     if (!savedRecordId(formContext)) { return; }
     // What was held for the record shown before is not this record's.
     var controls = confirmControls(formContext);

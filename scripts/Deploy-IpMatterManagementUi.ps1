@@ -212,9 +212,10 @@ $Views = @(
         Cols = @('sprk_periodnumber', 'sprk_name', 'sprk_duedate', 'sprk_designitemid', 'sprk_decision', 'sprk_pipeline', 'sprk_outcome', 'sprk_payerkind', 'sprk_officialfee', 'sprk_amountbasis'); Type = $null; Order = @('sprk_duedate') }
     @{ Key = 'renewal-all'; Table = $Renewal; Name = 'All Renewals'; Desc = 'Every open renewal period (the next period of each right), soonest due first.'
         Cols = @('sprk_name', 'sprk_rightid', 'sprk_periodnumber', 'sprk_duedate', 'sprk_instructiondeadline', 'sprk_decision', 'sprk_pipeline', 'sprk_payerkind', 'ownerid'); Type = $null; Order = @('sprk_duedate') }
+    # Undecided is stored as the option (the column's default on a new row) or as no value (a standing decision that was taken back).
     @{ Key = 'renewal-undecided'; Table = $Renewal; Name = 'Renewals Awaiting a Decision'; Desc = 'Renewal periods nobody has decided on yet (Pay, Abandon or Hold), soonest due first.'
         Cols = @('sprk_name', 'sprk_rightid', 'sprk_periodnumber', 'sprk_duedate', 'sprk_instructiondeadline', 'sprk_pipeline', 'ownerid'); Type = $null; Order = @('sprk_duedate')
-        Filter = '<condition attribute="sprk_decision" operator="eq" value="100000000" />' }
+        Filter = '<filter type="or"><condition attribute="sprk_decision" operator="eq" value="100000000" /><condition attribute="sprk_decision" operator="null" /></filter>' }
     @{ Key = 'family-all'; Table = $Family; Name = 'IP Families'; Desc = 'Every IP family of every type.'; Cols = $FamilyCols; Type = $null; Order = @('sprk_referencenumber') }
     @{ Key = 'family-patents'; Table = $Family; Name = 'Patent Families'; Desc = 'Patent families.'; Cols = $FamilyCols; Type = $IpType.Patent; Order = @('sprk_referencenumber') }
     @{ Key = 'family-trademarks'; Table = $Family; Name = 'Trademark Families'; Desc = 'Trademark (mark) families.'; Cols = $FamilyCols; Type = $IpType.Trademark; Order = @('sprk_referencenumber') }

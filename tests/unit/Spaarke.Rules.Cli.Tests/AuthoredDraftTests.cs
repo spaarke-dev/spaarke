@@ -324,6 +324,7 @@ public sealed partial class AuthoredDraftTests
             [ScopeField] = FactValue.OfText("ENGINE_MANAGED"),
             ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
             ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT"),
         };
         change?.Invoke(facts);
         return Evaluator.Evaluate(new EvaluationContext

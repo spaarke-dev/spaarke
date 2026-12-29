@@ -44,10 +44,11 @@ public sealed class RenewalPlannerPairTests
         new(5, "cf6b4d2a08ed31e729dba49edc8826f6", "A period counted from the first application, above the parent; the first period by a date, and an end a period after a date; a year with no record and a fact nobody recorded are said. No other plan of the cases before."),
         new(6, "bd9e4aca396e930cf0f4355986af58a7", "A period that was not paid is recorded with no payment, as an abandoned one: nothing after it, unless a reinstatement left it behind. Three more cases, no other plan of the cases before."),
         new(7, "271c1c964e38fe0fed1d25e62822ea7c", "The payment after a late grant: a rule can have it take the terms whose anniversary is within its offset from the grant, and end with its month; when what is done ends inside it, the terms after that are planned. Fifteen more cases, no other plan of the cases before."),
+        new(8, "8aa3108b6d4bb9f8c07e67ce912e3dea", "An instruction of a parent or family that starts after the first period decides no period: no standing decision and the ordinary open Tasks, whatever its code. Its cases replace the one that read such a level; no other plan of the cases before."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (7, "49a05e12fb18518976457959e4153ad1");
+    private static readonly (int Lines, string Chain) Pin = (8, "91055e5794a07909b4ebcf2b3ccd8a5d");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -403,23 +404,34 @@ public sealed class RenewalPlannerPairTests
         // Each standing decision, at each level, with and without somebody to ask.
         foreach (var code in new[] { "ASK", "PAY_AUTO", "DO_NOT_RENEW", "PAID_OTHER_CHANNEL", "NEW_CODE" })
         {
-            yield return ("standing " + code, Case(Patent("2023-08-15").With("asset.renewalInstruction.code", code)));
-            yield return ("standing " + code + ", with an instruction Task", Case(Patent("2023-08-15").With("asset.renewalInstruction.code", code), edit: Asked));
+            yield return ("standing " + code, Case(Patent("2023-08-15").Instructed(code)));
+            yield return ("standing " + code + ", with an instruction Task", Case(Patent("2023-08-15").Instructed(code), edit: Asked));
         }
 
-        var fromPeriod2 = Patent("2023-08-15").With("asset.renewalInstruction.code", "DO_NOT_RENEW").With("asset.renewalInstruction.fromPeriod", Whole(2));
+        var fromPeriod2 = Patent("2023-08-15").Instructed("DO_NOT_RENEW", 2);
         yield return ("not renewed from period 2, period 1", Case(fromPeriod2.With(BelowLevel, FactValue.Null), edit: Asked));
         yield return ("not renewed from period 2, period 2", Case(fromPeriod2.With("asset.dates.grant", Day("2020-02-18")).Recorded(1, 1), edit: Asked));
-        yield return ("the level below decides period 1", Case(fromPeriod2.With(BelowLevel + ".code", "PAY_AUTO"), edit: Asked));
-        yield return ("the third level decides period 1", Case(
-            fromPeriod2.With(BelowLevel + ".code", "PAY_AUTO").With(BelowLevel + ".fromPeriod", Whole(2)).With(BelowLevel + ".belowFromPeriod.code", "PAID_OTHER_CHANNEL"), edit: Asked));
-        yield return ("not renewed, grace as a Task of its own", Case(Patent("2023-08-15").With("asset.renewalInstruction.code", "DO_NOT_RENEW"), edit: c => c["grace"]!["asTier"] = true));
+        yield return ("the level below decides period 1", Case(fromPeriod2.With(BelowLevel + ".code", "PAY_AUTO").With(BelowLevel + ".source", "FAMILY"), edit: Asked));
+
+        // A parent or family level that starts after period 1 ends the walk for every period (task 405ap), also where a level behind it covers the period.
+        var parentFrom2 = fromPeriod2.With(BelowLevel + ".code", "PAY_AUTO").With(BelowLevel + ".source", "PARENT").With(BelowLevel + ".fromPeriod", Whole(2));
+        yield return ("the parent's level from period 2 ends the walk, period 1", Case(
+            parentFrom2.With(BelowLevel + ".belowFromPeriod.code", "PAID_OTHER_CHANNEL").With(BelowLevel + ".belowFromPeriod.source", "FAMILY"), edit: Asked));
+        foreach (var (source, code) in new[] { ("PARENT", "DO_NOT_RENEW"), ("FAMILY", "DO_NOT_RENEW"), ("PARENT", "PAY_AUTO"), ("FAMILY", "PAY_AUTO") })
+        {
+            var numbered = Patent("2020-02-18").Recorded(1, 1).Instructed(code, 2).With("asset.renewalInstruction.source", source);
+            yield return ($"{source} {code} from period 2, period 2", Case(numbered.With(BelowLevel, FactValue.Null), edit: Asked));
+            yield return ($"{source} {code} from period 2, period 2, nobody to ask", Case(numbered.With(BelowLevel, FactValue.Null)));
+        }
+
+        yield return ("the right's own level covers the period above a parent's from period 2", Case(parentFrom2.With("asset.dates.grant", Day("2020-02-18")).Recorded(1, 1), edit: Asked));
+        yield return ("not renewed, grace as a Task of its own", Case(Patent("2023-08-15").Instructed("DO_NOT_RENEW"), edit: c => c["grace"]!["asTier"] = true));
 
         // On, before and after the service start; the due date is 2027-02-15 computed and 2027-02-16 rolled.
         foreach (var start in new[] { "2027-02-15", "2027-02-16", "2027-02-17" })
         {
             yield return ("paid automatically, service from " + start, Case(
-                Patent("2023-08-15").With("asset.renewalInstruction.code", "PAY_AUTO").With("asset.renewalInstruction.serviceStartDate", Day(start)), edit: Asked));
+                Patent("2023-08-15").Instructed("PAY_AUTO").With("asset.renewalInstruction.serviceStartDate", Day(start)), edit: Asked));
         }
 
         // A yearly series from the filing date, with the terms before the grant due together.
@@ -459,7 +471,7 @@ public sealed class RenewalPlannerPairTests
         yield return ("scope off, the grant date missing", Case(Patent("2023-08-15").With("asset.renewalScope.code", "OFF").Without("asset.dates.grant")));
         yield return ("a scope nobody knows", Case(Patent("2023-08-15").With("asset.renewalScope.code", "NEW_SCOPE")));
         yield return ("monitor only, not renewed", Case(
-            Patent("2023-08-15").With("asset.renewalScope.code", "MONITOR_ONLY").With("asset.renewalInstruction.code", "DO_NOT_RENEW"), edit: Asked));
+            Patent("2023-08-15").With("asset.renewalScope.code", "MONITOR_ONLY").Instructed("DO_NOT_RENEW"), edit: Asked));
 
         // A missing fact.
         foreach (var fact in new[] { "asset.dates.grant", "asset.status.stageCode", "asset.renewalScope.code", "asset.renewalInstruction.code", "asset.renewal.lastPaidPeriod" })

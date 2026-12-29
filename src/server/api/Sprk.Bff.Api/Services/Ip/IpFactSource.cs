@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
@@ -457,7 +458,7 @@ internal sealed class IpFactSource : IIpFactSource
         _logger.LogInformation(
             "IP facts read | RightId: {RightId} | Caller: {CallerKind} | Links: {Links} | Classes: {Classes} | DesignItems: {DesignItems} | LinksPending: {LinksPending}",
             rightId, userSystemUserId is null ? "background" : "user", links.Count, classes.Count, designItems.Count, linksPending);
-        LogUnknownInstruction(rightId, IpFactReadModel.InstructionChainOf(world));
+        LogUnknownInstruction(rightId, IpFactReadModel.InstructionLevelsOf(world));
         LogUnknownScope(rightId, IpFactReadModel.RenewalScopeOf(world));
         return IpFactReadResult.Found(IpFactReadModel.ToElement(IpFactReadModel.Build(world, asOf)));
     }
@@ -469,11 +470,18 @@ internal sealed class IpFactSource : IIpFactSource
             _logger.LogWarning("IP facts: renewal scope | RightId: {RightId} | Code: {Code} | Source: {Source}", rightId, scope.Code, scope.Source);
     }
 
-    /// <summary>One warning for a document that gives an instruction this code does not know, naming every level that holds one; ids and codes only.</summary>
-    private void LogUnknownInstruction(Guid rightId, IpInstructionChain chain)
+    /// <summary>One warning for a document that gives an instruction this code does not know, naming every level that holds one, and
+    /// one for a level that ends the look-up without being stated in the document (<c>endedBy</c>, contract 1.13.0); ids and codes only.</summary>
+    private void LogUnknownInstruction(Guid rightId, IReadOnlyList<IpInstructionLevel> levels)
     {
+        if (IpFactCodes.InstructionEnd(levels) is { } end && InstructionWalk.RelatedLevelThatEnds(end.Source, end.FromPeriod) is null)
+        {
+            _logger.LogWarning("IP facts: renewal instruction | RightId: {RightId} | Code: {Code} | Source: {Source}",
+                rightId, IpFactCodes.InstructionEndedCode, end.Source);
+        }
+
         var sources = new List<string>();
-        for (var level = chain; level is not null; level = level.BelowFromPeriod)
+        for (var level = IpFactCodes.InstructionChain(levels); level is not null; level = level.BelowFromPeriod)
         {
             if (level.Code == IpFactCodes.InstructionUnknownCode)
                 sources.Add(level.Source);

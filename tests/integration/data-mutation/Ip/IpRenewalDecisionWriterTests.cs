@@ -46,6 +46,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private static readonly Guid BffApplication = Guid.Parse("06400000-0000-4000-8000-0000000000ac");
     private Exception? _identityFault;
     private Exception? _bffLookUpFault;
+    private Exception? _historyFault;
     private bool _bffUserIsAbsent;
     private HashSet<Guid> _bffApplications = [BffApplication];
     private readonly StubConfirmation _confirmation = new();
@@ -534,6 +535,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             return Reinstatements(q);
 
         // The right's renewal rows, or those at given ids.
+        if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && _historyFault is { } historyFault)
+            throw historyFault;
         if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
             return new EntityCollection(_renewals.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(r => Selected(r, q)).ToList());
 

@@ -117,6 +117,7 @@ function renewalForm({
   canReadDecidedBy = true,
   withoutDecidedBy = false,
   disabled = [] as string[],
+  decision = null as number | null,
 } = {}) {
   const shown: Record<string, { text: string; level: string }> = {};
   const loads: Array<(ctx: unknown) => void> = [];
@@ -133,19 +134,27 @@ function renewalForm({
     controls[column] = control;
   }
   const record = { id };
+  const decided = { on: true, decision };
+  const decidedOn = {
+    controls: [{ setDisabled: () => undefined, setVisible: (on: boolean) => void (decided.on = on) }],
+  };
   const formContext = {
     getAttribute: (name: string) =>
-      name === 'sprk_outcome'
-        ? { controls: [], getValue: () => (canRead ? outcome : null), getUserPrivilege: () => ({ canRead }) }
-        : name === 'sprk_decidedbyid' && !withoutDecidedBy
-          ? {
-              controls: [],
-              getValue: () => (canReadDecidedBy ? decidedBy : null),
-              getUserPrivilege: () => ({ canRead: canReadDecidedBy }),
-            }
-          : controls[name]
-            ? { controls: [controls[name]] }
-            : null,
+      name === 'sprk_decidedon'
+        ? decidedOn
+        : name === 'sprk_decision'
+          ? { controls: [], getValue: () => decided.decision }
+          : name === 'sprk_outcome'
+            ? { controls: [], getValue: () => (canRead ? outcome : null), getUserPrivilege: () => ({ canRead }) }
+            : name === 'sprk_decidedbyid' && !withoutDecidedBy
+              ? {
+                  controls: [],
+                  getValue: () => (canReadDecidedBy ? decidedBy : null),
+                  getUserPrivilege: () => ({ canRead: canReadDecidedBy }),
+                }
+              : controls[name]
+                ? { controls: [controls[name]] }
+                : null,
     data: {
       entity: { getId: () => record.id },
       addOnLoad: (fn: (ctx: unknown) => void) => void loads.push(fn),
@@ -164,7 +173,7 @@ function renewalForm({
   };
   const executionContext = { getFormContext: () => formContext };
   const locked = () => CONFIRM.filter(c => controls[c].value);
-  return { formContext, executionContext, notice: () => shown[NOTICE], locked, controls, record, loads };
+  return { formContext, executionContext, notice: () => shown[NOTICE], locked, controls, record, loads, decided };
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -182,6 +191,27 @@ beforeEach(() => {
 afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
+});
+
+describe('decided on: shown only beside a decision or an outcome', () => {
+  const UNDECIDED = 100000000;
+  const PAY = 100000001;
+  it.each([
+    ['no decision and no outcome (a standing decision taken back)', null, null, false],
+    ['undecided and no outcome', UNDECIDED, null, false],
+    ['a decision', PAY, null, true],
+    ['an outcome without a decision (a close by a person)', null, OTHER_CHANNEL, true],
+  ])('%s', async (_name, decision, outcome, shown) => {
+    const { decided } = await opened({}, { decision, outcome });
+    expect(decided.on).toBe(shown);
+  });
+
+  it('is judged again after the record is read again', async () => {
+    const { decided, formContext } = await opened({}, { decision: PAY, outcome: null });
+    decided.decision = null;
+    await formContext.data.refresh();
+    expect(decided.on).toBe(false);
+  });
 });
 
 const FAILURES: Array<[string, Answer]> = [

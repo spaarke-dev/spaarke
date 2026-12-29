@@ -37,7 +37,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20", filings: [("pat-us-ns", "2025-01-10")]);
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.12.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.13.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -229,7 +229,7 @@ public class IpFactReadModelTests
             "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.12.0");
+        read.ContractVersion.Should().Be("1.13.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -687,7 +687,7 @@ public class IpFactReadModelTests
             parentInstruction: DoNotRenewValue, parentInstructionFrom: 4, familyInstruction: PayAutoValue, familyInstructionFrom: 2);
 
         var top = InstructionOf(doc);
-        top.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod");
+        top.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod", "endedBy");
         var below = top["belowFromPeriod"]!.AsObject();
         below.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod");
         below["belowFromPeriod"]!.AsObject().Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod");
@@ -715,7 +715,7 @@ public class IpFactReadModelTests
     [Fact]
     public void BelowFromPeriod_OfTwoThresholds_IsTheNextLevelUp()
     {
-        // right PAY_AUTO from 5, family DO_NOT_RENEW from 3: periods 1-2 ASK, 3-4 DO_NOT_RENEW, 5+ PAY_AUTO
+        // right PAY_AUTO from 5, family DO_NOT_RENEW from 3: both levels are given as stored
         var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 5, "2027-01-01"), familyInstruction: DoNotRenewValue, familyInstructionFrom: 3);
 
         var top = InstructionOf(doc);
@@ -729,7 +729,7 @@ public class IpFactReadModelTests
     [Fact]
     public void BelowFromPeriod_OfThreeThresholds_NestsRightParentFamily_ThreeDeep()
     {
-        // right PAY_AUTO from 7, parent DO_NOT_RENEW from 4, family PAY_AUTO from 2: 1 ASK, 2-3 PAY_AUTO, 4-6 DO_NOT_RENEW, 7+ PAY_AUTO
+        // right PAY_AUTO from 7, parent DO_NOT_RENEW from 4, family PAY_AUTO from 2: every level is given as stored, also the one behind the parent
         var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 7, "2027-01-01"),
             parentInstruction: DoNotRenewValue, parentInstructionFrom: 4, familyInstruction: PayAutoValue, familyInstructionFrom: 2);
 
@@ -742,7 +742,8 @@ public class IpFactReadModelTests
                   "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2, "serviceStartDate": null,
                   "belowFromPeriod": null
                 }
-              }
+              },
+              "endedBy": "PARENT"
             }
             """);
         JsonNode.DeepEquals(InstructionOf(doc), expected).Should().BeTrue("the whole member, three levels: " + InstructionOf(doc).ToJsonString());
@@ -760,6 +761,40 @@ public class IpFactReadModelTests
         (top["source"]!.GetValue<string>(), top["fromPeriod"]!.GetValue<int>()).Should().Be(("PARENT", 4));
         At(doc, "renewalInstruction.belowFromPeriod.source").Should().Be("FAMILY");
         At(doc, "renewalInstruction.belowFromPeriod.code").Should().Be("PAY_AUTO");
+    }
+
+    /// <summary>
+    /// Contract 1.13.0: <c>endedBy</c> is the first parent or family level that ends the look-up, and the member is absent when none does: a level that
+    /// covers every period is in front of it, it applies from period 1, or the look-up ends for another reason (a from-period below 1).
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, true, 10, false, null, "PARENT")]
+    [InlineData(null, null, true, 2, true, null, "PARENT")]
+    [InlineData(true, 10, true, 10, false, null, "PARENT")]
+    [InlineData(true, 10, true, 10, true, 3, "PARENT")]
+    [InlineData(null, null, false, null, true, 3, "FAMILY")]
+    [InlineData(true, 10, false, null, true, 3, "FAMILY")]
+    [InlineData(true, null, true, 10, false, null, null)]
+    [InlineData(true, 1, true, 10, false, null, null)]
+    [InlineData(null, null, true, null, true, 3, null)]
+    [InlineData(true, 10, true, 1, true, 3, null)]
+    [InlineData(true, 10, false, null, false, null, null)]
+    [InlineData(null, null, false, null, false, null, null)]
+    [InlineData(true, 0, true, 10, false, null, null)]
+    [InlineData(null, null, true, 0, true, 3, null)]
+    public void EndedBy_IsOnTheTopObjectOnly_AndOnlyWhenAParentOrFamilyLevelEndsTheLookUp(
+        bool? right, int? rightFrom, bool parent, int? parentFrom, bool family, int? familyFrom, string? endedBy)
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up",
+            rightInstruction: right is null ? null : (PayAutoValue, rightFrom, "2027-01-01"), parentInstruction: parent ? DoNotRenewValue : null, parentInstructionFrom: parentFrom,
+            familyInstruction: family ? PayAutoValue : null, familyInstructionFrom: familyFrom);
+
+        var top = InstructionOf(doc);
+        top.ContainsKey("endedBy").Should().Be(endedBy is not null, "the member is left out, never null");
+        top["endedBy"]?.GetValue<string>().Should().Be(endedBy);
+        top["source"]!.GetValue<string>().Should().Be(right is not null ? "RIGHT" : parent ? "PARENT" : family ? "FAMILY" : "DEFAULT", "the levels are given as stored");
+        for (var node = top["belowFromPeriod"] as JsonObject; node is not null; node = node["belowFromPeriod"] as JsonObject)
+            node.ContainsKey("endedBy").Should().BeFalse("a nested node never has the member");
     }
 
     /// <summary>The document and W5's derivation agree for every combination: reading the document at a period IS the resolver's answer.</summary>
@@ -797,7 +832,10 @@ public class IpFactReadModelTests
     {
         for (JsonObject? node = top; node is not null; node = node["belowFromPeriod"] as JsonObject)
         {
-            if (node["fromPeriod"] is null || period >= node["fromPeriod"]!.GetValue<int>())
+            var from = node["fromPeriod"]?.GetValue<int>();
+            if (from < 1 || (node["source"]!.GetValue<string>() is "PARENT" or "FAMILY" && from > 1))
+                break;
+            if (from is null || period >= from)
                 return (node["code"]!.GetValue<string>(), node["source"]!.GetValue<string>());
         }
 
@@ -812,7 +850,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.12.0");
+        read.ContractVersion.Should().Be("1.13.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");
@@ -822,6 +860,7 @@ public class IpFactReadModelTests
         read.Facts.TryGet("asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod", out var from).Should().BeTrue();
         from!.Integer.Should().Be(2);
         read.Facts.TryGet("asset.renewalInstruction.belowFromPeriod.serviceStartDate", out _).Should().BeTrue("a held null: every level carries the member");
+        Text("asset.renewalInstruction.endedBy").Should().Be("PARENT");
     }
 
     // =====================================================================================

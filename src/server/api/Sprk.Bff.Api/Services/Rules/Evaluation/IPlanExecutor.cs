@@ -58,6 +58,10 @@ public interface IPlanExecutor
 /// other one ends as "not in this pass" with nothing read or written for it. It alone shows held items whose Task it did not plan. Null: the whole plan, as for any
 /// evaluation.
 /// </param>
+/// <param name="EarlierIntents">
+/// Task 405ap: how an earlier delivery of this run left each intent, as the run stored it; null when there was none or it is not known. It says whether the raise of a
+/// plan that no renewal is raised from any more was applied before.
+/// </param>
 public sealed record PlanExecutionRequest(
     Guid RunId,
     Guid ActionEventId,
@@ -71,7 +75,8 @@ public sealed record PlanExecutionRequest(
     IReadOnlyDictionary<string, string>? OfficeZones = null,
     RenewalInputs? RenewalInputs = null,
     Sprk.Bff.Api.Services.Rules.Facts.FactCaller? Caller = null,
-    RenewalCheckPeriod? CheckPeriod = null)
+    RenewalCheckPeriod? CheckPeriod = null,
+    IReadOnlyList<IntentOutcome>? EarlierIntents = null)
 {
     /// <summary>
     /// Task 411-pre: calendar id to IANA zone id for every calendar of a release (<see cref="OfficeCalendar.TimeZone"/>, which the content loader

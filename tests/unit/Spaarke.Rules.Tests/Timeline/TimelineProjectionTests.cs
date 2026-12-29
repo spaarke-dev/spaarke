@@ -403,8 +403,9 @@ public sealed class TimelineProjectionTests
     // ── task 405c: the projection agrees with the plan on scope and do not renew ─────────────────────────────────────
 
     private static FactSnapshot Instructed(FactSnapshot facts, string scope, string instruction, long? from = null) =>
-        With(With(With(facts, "asset.renewalScope.code", FactValue.OfText(scope)), "asset.renewalInstruction.code", FactValue.OfText(instruction)),
-            "asset.renewalInstruction.fromPeriod", from is { } period ? FactValue.OfInteger(period) : FactValue.Null);
+        With(With(With(With(facts, "asset.renewalScope.code", FactValue.OfText(scope)), "asset.renewalInstruction.code", FactValue.OfText(instruction)),
+            "asset.renewalInstruction.fromPeriod", from is { } period ? FactValue.OfInteger(period) : FactValue.Null),
+            "asset.renewalInstruction.source", FactValue.OfText(instruction == "ASK" && from is null ? "DEFAULT" : "RIGHT"));
 
     private static CompiledRule InstructedMaintenance() => Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", rule =>
     {

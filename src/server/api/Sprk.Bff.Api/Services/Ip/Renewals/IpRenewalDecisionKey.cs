@@ -21,6 +21,9 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// decided-on, UTC to the second, <c>yyyyMMddTHHmmssZ</c> (<c>0</c> when the row has none). A resume reads the same unchanged row, so it
 /// finds the same record; each real transition gets a new one, so a record written for an attempt that never reached the row is never
 /// reused, with its out-of-date content, for a later decision.</para>
+/// <para><b>A withdrawal</b> of an earlier standing decision, recorded by the standing path as well, is
+/// <c>ip-renewal-withdraw-dr-sprk_iprenewal-{renewalId}-{PAY|ABANDON}-{STAMP}</c>: the decision it withdraws is the whole transition, so one decision
+/// has one withdrawal.</para>
 /// <para><b>A person's close of a period</b> (slice S1) has three keys of its own, each with its prefix: the close
 /// (<c>ip-renewal-close-dr-sprk_iprenewal-</c>), the statement that a close was a mistake (<c>ip-renewal-mistake-dr-sprk_iprenewal-</c>) and the true
 /// outcome recorded after it (<c>ip-renewal-true-outcome-dr-sprk_decisionrecord-</c>). A close and a true outcome name the person and the hash of the
@@ -56,8 +59,23 @@ internal static class IpRenewalDecisionKey
     /// <summary>The decisions a standing instruction makes.</summary>
     internal static readonly IReadOnlyList<string> StandingDecisions = [PayAuto, DoNotRenew];
 
+    /// <summary>The row's decisions a withdrawal takes back, as <see cref="PriorText"/> names them.</summary>
+    private static readonly IReadOnlyList<string> WithdrawnDecisions = [Pay, Abandon];
+
+    /// <summary>Whether a row with this decision and decided-on holds a decision that a withdrawal can take back and name.</summary>
+    internal static bool CanWithdraw(long? priorDecision, DateTime? priorDecidedOn) =>
+        priorDecidedOn is not null && WithdrawnDecisions.Contains(PriorText(priorDecision), StringComparer.Ordinal);
+
+    /// <summary>What a withdrawal's record and the log say of the level at which the look-up ends: its kind, never the stored source and never anything of the
+    /// record that holds it. <see cref="OtherLevelKind"/> stands for every source this build does not know.</summary>
+    internal static readonly IReadOnlyList<string> LevelKinds =
+        [IpFactCodes.InstructionSourceRight, IpFactCodes.InstructionSourceParent, IpFactCodes.InstructionSourceFamily, OtherLevelKind];
+
+    internal const string OtherLevelKind = "OTHER";
+
     private const string EnginePrefix = "rules-renewal-dr-sprk_iprenewal-";
     private const string StandingPrefix = "ip-renewal-dr-sprk_iprenewal-";
+    private const string WithdrawalPrefix = "ip-renewal-withdraw-dr-sprk_iprenewal-";
     private const string PersonClosePrefix = "ip-renewal-close-dr-sprk_iprenewal-";
     private const string MistakePrefix = "ip-renewal-mistake-dr-sprk_iprenewal-";
     private const string TrueOutcomePrefix = "ip-renewal-true-outcome-dr-sprk_decisionrecord-";
@@ -96,6 +114,12 @@ internal static class IpRenewalDecisionKey
     internal static string StandingKeyOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision) =>
         StandingPrefix + RenewalText(renewalId) + "-" + TransitionText(priorDecision, priorDecidedOn) + "-" + Checked(decision, StandingDecisions);
 
+    /// <summary>The key text of the withdrawal of the standing <paramref name="priorDecision"/> that the row held, decided on
+    /// <paramref name="priorDecidedOn"/>.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="priorDecision"/> is not Pay or Abandon.</exception>
+    internal static string WithdrawalKeyOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn) =>
+        WithdrawalPrefix + RenewalText(renewalId) + "-" + Checked(PriorText(priorDecision), WithdrawnDecisions) + "-" + StampText(priorDecidedOn);
+
     /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256).</summary>
     internal static Guid KeyIdOf(string key) => new(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
 
@@ -107,6 +131,10 @@ internal static class IpRenewalDecisionKey
     /// <summary>The Decision Record id of a standing instruction's decision on <paramref name="renewalId"/> from the prior state.</summary>
     internal static Guid StandingRecordIdOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn, string decision) =>
         DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(StandingKeyOf(renewalId, priorDecision, priorDecidedOn, decision)));
+
+    /// <summary>The Decision Record id of the withdrawal of a standing decision on <paramref name="renewalId"/>.</summary>
+    internal static Guid WithdrawalRecordIdOf(Guid renewalId, long? priorDecision, DateTime? priorDecidedOn) =>
+        DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(WithdrawalKeyOf(renewalId, priorDecision, priorDecidedOn)));
 
     /// <summary>A stored date-time as Dataverse keeps it: UTC, to the whole second (uac-r2 review 2 of 064a, F4). An unspecified kind is
     /// read as UTC (the SDK's answer for a UTC column).</summary>
@@ -165,6 +193,14 @@ internal static class IpRenewalDecisionKey
     internal static Guid? StandingRecordIdOfFacts(Guid renewalId, string? priorDecisionFact, string? priorDecidedOnFact, string decision) =>
         TransitionOfFacts(priorDecisionFact, priorDecidedOnFact) is { } transition
             ? DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(StandingPrefix + RenewalText(renewalId) + "-" + transition + "-" + Checked(decision, StandingDecisions)))
+            : null;
+
+    /// <summary>The record id a withdrawal's facts name on <paramref name="renewalId"/>; null when the facts are unreadable, or name an earlier decision
+    /// that a standing instruction does not make.</summary>
+    internal static Guid? WithdrawalRecordIdOfFacts(Guid renewalId, string? priorDecisionFact, string? priorDecidedOnFact) =>
+        priorDecisionFact is not null && WithdrawnDecisions.Contains(priorDecisionFact, StringComparer.Ordinal)
+        && TransitionOfFacts(priorDecisionFact, priorDecidedOnFact) is { } transition
+            ? DecisionRecordWriter.DecisionRecordIdOf(KeyIdOf(WithdrawalPrefix + RenewalText(renewalId) + "-" + transition))
             : null;
 
     private static string? TransitionOfFacts(string? priorDecisionFact, string? priorDecidedOnFact)
@@ -280,6 +316,10 @@ internal static class IpRenewalDecisionKey
         PayAuto => Signals.Actions.DecisionActionCatalog.IpRenewalPayCode,
         _ => Signals.Actions.DecisionActionCatalog.IpRenewalDoNotRenewCode,
     };
+
+    /// <summary>The action code the record of a withdrawal carries. No other record has it, so a withdrawal never stands for a decision or the
+    /// reverse.</summary>
+    internal static string WithdrawalActionCode() => Signals.Actions.DecisionActionCatalog.IpRenewalStandingWithdrawnCode;
 
     private static string RenewalText(Guid renewalId) =>
         renewalId == Guid.Empty

@@ -500,7 +500,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
         IpRenewalPeriodWriter.RightTable => Rights,
         IpRenewalPeriodWriter.Table => Renewals,
         IpRenewalDecisionWriter.RecordTable => Records,
-        "sprk_ipfamily" => [],
+        "sprk_ipfamily" => new Dictionary<Guid, Entity> { [Family] = new Entity("sprk_ipfamily", Family) },
         IpStatusRules.ClosedReasonTable => ClosedReasons,
         RunRecorder.RunEntity => Runs,
         _ => throw new InvalidOperationException($"Unexpected table {name}"),
