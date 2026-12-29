@@ -5,6 +5,7 @@ using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -23,6 +24,16 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>The log code of a second change request that could not be recorded (Error): an administrator looks at the rights below the right.</summary>
     internal const string SecondRequestNotRecordedCode = "ip_key_change.second_request_not_recorded";
+
+    /// <summary>The log code of a new parent with more parents above it than are followed (<see cref="IpRightParents.MaxParentRights"/>). A limit, not a fault.</summary>
+    internal const string ParentChainOverLimitCode = "ip_key_change.parent_chain_over_limit";
+
+    /// <summary>The log code of a new parent whose parents were not read to the end: one is missing, they are a loop, or a read failed.</summary>
+    internal const string ParentChainNotReadCode = "ip_key_change.parent_chain_not_read";
+
+    /// <summary>The answer of a new parent that is the right itself or is filed below it: the whole text, the same in every case.</summary>
+    internal const string ParentNotPossibleDetail =
+        "This IP right can't be filed under the right you chose, so nothing was changed. Choose another parent.";
 
     /// <summary>The answer of a parent change whose owner was not settled: the whole text, before what is left to look at.</summary>
     internal const string OwnerUnsettledDetail =
@@ -51,6 +62,61 @@ internal static partial class IpKeyFieldChange
     /// </summary>
     internal static IReadOnlyList<string> AttachColumnsOf(Entity right) =>
         [.. right.Attributes.Keys.Where(c => c is not (IpClassificationRules.ParentColumn or IpKeyChangePerson.Column))];
+
+    /// <summary>
+    /// Whether the right can be filed under <paramref name="newParent"/>: that is neither the right itself nor a right filed below it. The parents are followed up from
+    /// <paramref name="newParent"/>, read as the application, active or not (<see cref="IpRightParents"/>). <c>null</c>: the top was reached without meeting the right.
+    /// Meeting it is 400 <see cref="IpErrorCodes.ParentNotPossible"/>, with one text wherever it is met; parents that are not followed to the top are 500
+    /// <see cref="IpErrorCodes.CheckFailed"/>. Nothing has been written. Asked after the person's own rights (<see cref="CallerMayMakeChangeAsync"/>).
+    /// Enforced by: <c>IpKeyFieldApplicationWriteGuardTests</c>.
+    /// </summary>
+    /// <remarks>The check goes by the parents as they are read here. Two parent changes made at the same moment can each pass it and together file rights in a loop;
+    /// that is accepted.</remarks>
+    private static async Task<IResult?> ParentChainRefusalAsync(
+        Guid id, Guid newParent, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+    {
+        static Guid? ParentOf(Entity row) => row.GetAttributeValue<EntityReference>(IpClassificationRules.ParentColumn)?.Id;
+
+        var code = ParentChainNotReadCode;
+        var fault = "none";
+        try
+        {
+            var asWillBe = new Entity(IpFamilyInvariant.RightTable, id)
+            {
+                [IpClassificationRules.ParentColumn] = new EntityReference(IpFamilyInvariant.RightTable, newParent),
+            };
+            var walk = (await IpRightParents.ReadAsync(entities, [asWillBe], ct).ConfigureAwait(false)).From(asWillBe);
+            var passed = new HashSet<Guid>();
+            bool? moved = true;
+            while (moved == true)
+            {
+                if (ParentOf(walk.Current) == id)
+                {
+                    logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, IpErrorCodes.ParentNotPossible, traceId);
+                    return Problem(StatusCodes.Status400BadRequest, IpErrorCodes.ParentNotPossible, ParentNotPossibleDetail, traceId);
+                }
+
+                moved = walk.Up();
+                if (moved == true)
+                    passed.Add(walk.Current.Id);
+            }
+
+            if (moved == false)
+                return null;
+
+            // The walk doesn't say why it stopped: one more parent, not met before, above as many as are followed is the limit.
+            if (passed.Count == IpRightParents.MaxParentRights && ParentOf(walk.Current) is { } above && !passed.Contains(above))
+                code = ParentChainOverLimitCode;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id}: the parents above the new parent were not followed to the top; nothing was changed | Code: {Code} | ExceptionType: {ExceptionType} (traceId={TraceId})",
+            id, code, fault, traceId);
+        return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, "A check could not be completed, so nothing was changed.", traceId);
+    }
 
     /// <summary>
     /// The change inside the reparent. <c>null</c>: written, the owner settled and the step after a re-file run. Else the answer. A write that was refused, met a
