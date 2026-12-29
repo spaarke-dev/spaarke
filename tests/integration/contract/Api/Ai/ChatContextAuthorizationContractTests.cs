@@ -751,7 +751,7 @@ public class ChatContextAuthorizationContractTests
     }
 
     /// <summary>
-    /// #4893: a session that is gone when the checks have passed is not written back.
+    /// #4893: a session that can no longer be found when the checks have passed is not written back.
     /// MUTATION: saving the session read before the checks brings it back.
     /// </summary>
     [Fact]
