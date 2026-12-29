@@ -444,6 +444,36 @@ describe('the calls', () => {
     }
   });
 
+  it.each<[string, string, true | undefined]>([
+    ['the server could not confirm the save', 'ip_save_not_confirmed', true],
+    ['a check that failed (must not fire)', 'ip_check_failed', undefined],
+  ])('%s: the words of the server, and whether it may have been saved', async (_name, errorCode, mayBeSaved) => {
+    const body = { title: 'Not confirmed', detail: 'The words of the server.', errorCode };
+    const base = 'https://bff.test';
+    const answered = async () => failed(500, body);
+    // @spaarke/auth throws for the same answer.
+    const thrown = async () => {
+      throw Object.assign(new Error('x'), { name: 'ApiError', status: 500, problemDetails: body });
+    };
+    for (const fetch of [answered, thrown]) {
+      const calls: Array<() => Promise<unknown>> = [
+        () => changeIpRightStage(fetch, base, RIGHT, { sprk_stageid: G(21) }),
+        () => changeIpRightBaseDates(fetch, base, RIGHT, { sprk_filingdate: null }),
+        () => changeIpRightKeyFields(fetch, base, RIGHT, { sprk_register: 'X' }),
+      ];
+      for (const call of calls) {
+        const err = (await call().catch(e => e)) as IpRightActionError;
+        expect(err.problem).toEqual({
+          status: 500,
+          title: body.title,
+          detail: body.detail,
+          code: errorCode,
+          mayBeSaved,
+        });
+      }
+    }
+  });
+
   it('negative: a body that is not ProblemDetails gives the status alone, never the body', async () => {
     const fetch = jest.fn(async () => failed(500, '<html>secret</html>'));
     const err = (await changeIpRightBaseDates(fetch, 'https://bff.test', RIGHT, { sprk_filingdate: null }).catch(
