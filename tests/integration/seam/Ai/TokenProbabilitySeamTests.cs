@@ -126,6 +126,27 @@ public sealed class TokenProbabilitySeamTests : IDisposable
         JsonNode.DeepEquals(sentPlain, sentScored).Should().BeTrue();
     }
 
+    /// <summary>Both calls send the shared ceiling unless the run's context asks for another limit (contracts-r2 task 043: a whole position plan).</summary>
+    [Theory]
+    [InlineData(null, ActionRunner.MaxOutputTokensCeiling)]
+    [InlineData(16000, 16000)]
+    public async Task TheOutputLimit_IsTheSharedCeiling_UnlessTheRunAsksForAnother(int? asked, int sent)
+    {
+        ServiceReturns(Tokens);
+        var context = Context with { MaxOutputTokens = asked };
+
+        await Runner().RunAsync(Action, Inputs, context, CancellationToken.None);
+        Limit().Should().Be(sent);
+        await Runner().RunScoredAsync(Action, Inputs, "actionTypeCode", context, CancellationToken.None);
+        Limit().Should().Be(sent);
+
+        int Limit()
+        {
+            var body = Sent();
+            return (body["max_completion_tokens"] ?? body["max_tokens"])!.GetValue<int>();
+        }
+    }
+
     [Fact]
     public async Task AReasoningDeployment_IsNotAsked_AndGivesNoProbability()
     {

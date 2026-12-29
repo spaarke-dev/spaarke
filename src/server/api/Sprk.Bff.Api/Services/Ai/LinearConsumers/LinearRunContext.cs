@@ -58,7 +58,8 @@ public sealed record LinearRunContext
     /// <summary>
     /// The output-token limit of this run when its answer cannot fit the shared <see cref="ActionRunner.MaxOutputTokensCeiling"/> and cannot be split into
     /// batches. Null (the default, every other caller) keeps the shared ceiling. Set in code by the capability that owns the answer's shape, never from
-    /// configuration (ADR-039). Azure counts it against the deployment's token rate, so only a run that needs it sets it. A reasoning deployment has no limit either way.
+    /// configuration (ADR-039). Azure counts it against the deployment's token rate, so only a run that needs it sets it. It must stay within the output limit of
+    /// EVERY model the run's tier can map to (the call fails above it): check it when a deployment changes. A reasoning deployment has no limit either way.
     /// </summary>
     public int? MaxOutputTokens { get; init; }
 }

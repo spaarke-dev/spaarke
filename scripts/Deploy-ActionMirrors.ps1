@@ -123,8 +123,12 @@ $jpsPromptKeys = @('$schema', '$version', 'instruction', 'input', 'output', 'exa
 # the model sees. Arrays are walked so per-example comments are stripped too.
 function Remove-CommentKeys {
     param($Node)
-    if ($Node -is [System.Collections.IEnumerable] -and $Node -isnot [string] -and $Node -isnot [pscustomobject]) {
-        return @($Node | ForEach-Object { Remove-CommentKeys -Node $_ })
+    # Strings and numbers first: a value that came through the pipeline is wrapped, and a wrapped string also passes
+    # `-is [pscustomobject]`. It was then rebuilt from its properties and stored as {"Length":N} (#3763).
+    if ($null -eq $Node -or $Node -is [string] -or $Node -is [ValueType]) { return $Node }
+    if ($Node -is [System.Collections.IList]) {
+        # The leading comma keeps an empty or one-item list a list.
+        return , @($Node | ForEach-Object { Remove-CommentKeys -Node $_ })
     }
     if ($Node -is [pscustomobject]) {
         $clean = [ordered]@{}
