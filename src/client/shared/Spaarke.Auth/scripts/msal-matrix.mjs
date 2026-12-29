@@ -18,10 +18,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
-const legsArg = args.find((a) => a.startsWith('--legs='));
-const jestArgs = args.filter((a) => a !== legsArg);
+const legsArg = args.find(a => a.startsWith('--legs='));
+const jestArgs = args.filter(a => a !== legsArg);
 const LEGS = legsArg ? legsArg.slice('--legs='.length).split(',') : ['3', '4', '5-min', '5'];
-const bin = (name) => join(root, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
+const bin = name => join(root, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
 
 const run = (label, cmd, args, env = {}) => {
   console.log(`\n=== ${label}: ${cmd} ${args.join(' ')} ===`);
@@ -47,4 +47,4 @@ console.log('\n=== MSAL matrix summary ===');
 for (const r of results) {
   console.log(`MSAL ${r.leg}: typecheck ${r.typecheck ? 'PASS' : 'FAIL'}, jest ${r.tests ? 'PASS' : 'FAIL'}`);
 }
-process.exit(results.every((r) => r.typecheck && r.tests) ? 0 : 1);
+process.exit(results.every(r => r.typecheck && r.tests) ? 0 : 1);
