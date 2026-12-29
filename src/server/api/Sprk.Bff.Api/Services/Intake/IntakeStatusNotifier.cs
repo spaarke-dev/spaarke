@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Models;
 
@@ -76,7 +77,9 @@ public enum IntakeStatusEmailOutcome
 /// context; never <c>SendMode.User</c>, never Graph directly. To is the requester alone (the request's <c>sprk_requestedby</c> contact; no
 /// address means no send); no Cc or Bcc. The email is a reply under the request's EARLIEST usable communication (its originating mail, or
 /// else the first status email, both regarding the request and held by the sending mailbox), so every status email of a request lands in
-/// one thread; with no usable parent it is sent unthreaded.</para>
+/// one thread; with no usable parent it is sent unthreaded. A reply that provably did not go out (Graph refused or failed before the send,
+/// or the mailbox no longer holds the parent) is sent once more, unthreaded: the requester is told either way. A reply whose outcome is
+/// unknown is never followed by a second email.</para>
 /// <para><b>Content (ADR-015).</b> The subject and body are built only from fixed text per stage change, the request number and a link. No
 /// request, run or document text can reach them: the builder takes no free text. Logs carry ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - <see cref="CommunicationService"/> (the send) and <see cref="IScheduledJobLease"/> (the atomic claim).
@@ -233,25 +236,36 @@ public class IntakeStatusNotifier
 
         var reference = IntakeRequesterThread.Reference(request.GetAttributeValue<string>(RequestNumber), change.RequestId);
         var link = BuildLink(settings, request.GetAttributeValue<OptionSetValue>(IntakeRunStore.RequestChannel)?.Value, change.RequestId);
+        var email = new SendCommunicationRequest
+        {
+            To = [recipient],
+            Subject = $"Request {reference}: status update",
+            Body = BuildBody(statusText, reference, link),
+            BodyFormat = BodyFormat.HTML,
+            SendMode = SendMode.SharedMailbox,
+            FromMailbox = mailbox,
+            CommunicationType = CommunicationType.Email,
+            CorrelationId = request.GetAttributeValue<string>(RequestCorrelation),
+            Associations = [new CommunicationAssociation { EntityType = IntakeRunStore.RequestEntity, EntityId = change.RequestId }],
+            InReplyToMessageId = parent,
+            ReplyParentSetByServer = parent is not null,
+        };
         try
         {
-            await _communications.SendAsync(
-                new SendCommunicationRequest
-                {
-                    To = [recipient],
-                    Subject = $"Request {reference}: status update",
-                    Body = BuildBody(statusText, reference, link),
-                    BodyFormat = BodyFormat.HTML,
-                    SendMode = SendMode.SharedMailbox,
-                    FromMailbox = mailbox,
-                    CommunicationType = CommunicationType.Email,
-                    CorrelationId = request.GetAttributeValue<string>(RequestCorrelation),
-                    Associations = [new CommunicationAssociation { EntityType = IntakeRunStore.RequestEntity, EntityId = change.RequestId }],
-                    InReplyToMessageId = parent,
-                    ReplyParentSetByServer = parent is not null,
-                },
-                httpContext: null,
-                ct).ConfigureAwait(false);
+            try
+            {
+                await _communications.SendAsync(email, httpContext: null, ct).ConfigureAwait(false);
+            }
+            catch (SdapProblemException problem) when (parent is not null && EmailReturn.SendProvablyDidNotGoOut(problem))
+            {
+                // Nothing went out, so the marker's one email is still owed: sent once, unthreaded. The email's content is the same.
+                _logger.LogWarning(
+                    "Intake status email: request {RequestId} run {RunId} stage {Stage}: the threaded reply was not sent ({ProblemCode}); sending it unthreaded",
+                    change.RequestId, change.RunId, change.Stage, problem.Code);
+                parent = null;
+                await _communications.SendAsync(
+                    email with { InReplyToMessageId = null, ReplyParentSetByServer = false }, httpContext: null, ct).ConfigureAwait(false);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
