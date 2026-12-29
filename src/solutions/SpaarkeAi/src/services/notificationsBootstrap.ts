@@ -78,7 +78,7 @@ export async function initNotificationsClient(): Promise<void> {
   client.registerHandler("suggestion", (event: NotificationEventLite) => {
     console.info("[SpaarkeAi] suggestion:", event.outboxRowId, `(source=${event.source})`);
   });
-  // rules-engine task 609: the Docketing button and an open Docketing tab read the person's notices again. The event itself says
+  // rules-engine task 609: an open Docketing workspace reads the person's notices again. The event itself says
   // nothing about the notice; what is shown comes from the pending list.
   client.registerHandler("rules-notice", () => announceNoticesArrived());
 
