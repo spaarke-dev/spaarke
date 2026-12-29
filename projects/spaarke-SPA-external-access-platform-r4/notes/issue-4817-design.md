@@ -1,6 +1,6 @@
 # #4817 design: work out only the access a request uses
 
-**Status:** DRAFT, 2026-12-28. No code written. Needs unified-access-control-r2's review, then the owner's go.
+**Status:** design agreed by unified-access-control-r2 with the rules in section 8 (2026-12-28). No code written. Waits for the owner's go.
 **Base:** `origin/master` `286edf0c59`. Call counts below are read from code, not measured; the issue's table is the measurement.
 
 ## 1. Cause
@@ -53,7 +53,7 @@ Per-request memo only (`RequestAccessMemo`, its three rules unchanged: live per 
 
 - Contact standing grant: read 3 times with an identical query, once is enough.
 - Organization standing grant: 3 times per conferring organization, once each.
-- `systemuser.sprk_isexternal`: up to 3 times, once is enough. A false answer is still never kept across requests (#3732).
+- `systemuser.sprk_isexternal` stays live, as today (rule 13).
 
 This also helps the routes that need all three types.
 
@@ -71,7 +71,7 @@ This also helps the routes that need all three types.
 
 Two visible differences:
 1. `fetch` sets `truncated` when ANY root type is capped. With a declaration it is set only when a type that list uses is capped.
-2. A fault reading a type the route does not use no longer fails that request.
+2. A fault reading a type the route does not use no longer fails that request. Sign-in refusals are unchanged.
 
 ## 5. Not in this change
 
@@ -88,7 +88,8 @@ Two visible differences:
 - Must not fire: an undeclared route composes all three; the record-dependent routes are undeclared.
 - Same answer as today: for each declared module, rows and refusals equal to the all-types principal, with a revoked grant, a contact wall, an
   organization wall, a Restricted record, a secure ancestor of another type, and a linked home contact with and without the role's Read.
-- Repeated reads: each standing-grant and external-flag query is sent once per request; after a fault it is sent again.
+- Repeated reads: each standing-grant query is sent once per request; after a fault it is sent again.
+- Section 8: a test per rule, through the real handlers, for a user with a linked term on every declared route, role with and without Read.
 - A guard: an endpoint in the group with a declaration must be on a reviewed list, so a new narrow declaration is a visible decision.
 - Call counts with `RouteCallProfile` before and after, then the issue's walk repeated on dev after deploy.
 
@@ -99,9 +100,30 @@ surface, the endpoint declaration. Existing: `WorkforceCeilingMetadata` says whi
 reads. Extension: joining the two would let a change to one silently alter the other. Cost of doing nothing: about 27 calls on requests that
 use none of the answers.
 
-## 8. Questions for unified-access-control-r2
+## 8. Rules for the build (agreed with unified-access-control-r2, 2026-12-28)
 
-1. Is any veto or check lost by not composing a type the route does not read? In particular the linked home contact case.
-2. Is the narrower `truncated` flag acceptable, or must it stay set for any capped type (which would need all three)?
-3. Is one memoized answer per request right for the standing grants and the external-user flag?
-4. `me/entitlements` for a licensed user with a linked home contact that only carries walls: is "none" right, as it adds no grants?
+**Declared types**
+1. The principal carries the list of composed types, and every copy of it (`WithoutLinkedContactOnlyRights`) keeps that list. Copies and count
+   logs read the raw fields, not the guarded views.
+2. `LinkedContactGrantsOpenRecords`, `ReadableRecordLevels` and `UndatedAccessTermEntityTypes` are refused unless all three types were composed;
+   `DataverseConfirmsWrites` is refused when none was. `HoldsLinkedContactTerm` stays readable, for what was composed.
+3. The refusal has its own exception type. No catch-all turns it into "hidden" or "truncated"; it fails the request.
+4. `fetch` takes its module from the same `registry.FindByEntity(request.EntityName)` the handler uses. Unknown, empty or unreadable: all three.
+5. The registry refuses a narrow statement for a module with the secure-roots rule, document narrowing, a per-request dimension or invoice rows.
+6. A module's stated types are tested against its real dimensions.
+7. The principal is built once per request and never composed further. No write route gets a declaration.
+8. `me/entitlements`: every workforce contact composes all three. A licensed user composes all three only when `LinkedHomeContactId` is set and
+   differs from its own `ContactId`, otherwise none. The strategy decides this after sign-in is resolved.
+9. `truncated` on `fetch` follows the types the list uses. The per-request and invoice parts keep their own flags. `/me` and the notification
+   feed stay on all three. The comment in `ExecuteScopedFetchCoreAsync` is corrected with it.
+
+**Standing grants**
+10. The state says when a grant was not read (a fault, or a secured column missing from the row). That state and `BaselineUnreadable` are never
+    remembered. They confer nothing, as today.
+11. The memo is used in `AccessibleRecordSetService`, not in `SubjectStandingGrantReader`; `AssignedAccessMaterializer` keeps reading live.
+12. `ClearStandingGrantAsync` forgets the memo right after its write, also when the write throws.
+
+**External-user flag**
+13. Not shared in this change. Every check reads it live.
+
+**Review:** two adversarial passes, call counts before and after, then the full SHA to unified-access-control-r2 before merge.
