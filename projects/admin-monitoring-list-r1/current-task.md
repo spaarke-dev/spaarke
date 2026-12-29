@@ -18,7 +18,8 @@
 - The owner chose the commands and a clickable list for held e-mail (2026-12-28): tasks 023, 023b, 023c, 023d.
 - Later, each its own yes: reading Azure alerts on dev (032). A code on the list of shown rules codes needs spaarke-rules-engine-r1 and uac-r2.
 - Goes with the next change: in the guide, step 1 of adding an alert reason must name uac-r2 next to the engine's owner.
-- Filed: #4824, #4825 (inbound e-mail), #4834 (daily send count), #4835 (Office queues without an alert).
+- Fixed by messaging-communication-app-r4 in PR 4887, on master: #4824, #4825, #4834. 023b builds on it (see its task file).
+- Filed and open: #4835 (Office queues without an alert).
 - On a branch with another name than the project, run the drift check with `-Project admin-monitoring-list-r1`.
 - Rights in `notes/002-role-rights.md`: reviewed by uac-r2, agreed with conditions on order and texts; the conditions are in tasks 004, 005, 013 and 017.
 - For the uac-r2 code review: the entry for `SystemAlertService::WriteRowAsync` in `ExternalDocumentNarrowingGuardTests.cs`, and the one for `SystemAlertRecipients.cs` in `NoticeGroupGrantsNothingGuardTests.cs`.
