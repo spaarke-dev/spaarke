@@ -2,6 +2,9 @@
  * DocketReviewQueueWidgetDrafts - the corrections the person has typed on review cards and has neither saved nor dropped
  * (spaarke-rules-engine-r1, issue #4873). They are held for the life of the page, outside the widget: the Console takes a workspace tab
  * off the page when another one is opened, and what was typed must be there on the way back.
+ *
+ * One page is one signed-in person. If the Console ever changes account without a page load, this store must start empty, together with
+ * the open lists.
  */
 import * as React from 'react';
 import type { CorrectionDraft } from './DocketReviewQueueWidgetModel';

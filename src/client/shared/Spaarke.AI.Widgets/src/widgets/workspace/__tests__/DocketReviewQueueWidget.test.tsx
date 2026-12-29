@@ -525,6 +525,31 @@ describe('the queue and the card', () => {
       expect(screen.queryByRole('article')).not.toBeInTheDocument();
     });
 
+    it('shows only what the person changed when it can no longer be edited', async () => {
+      const fact = (name: string, value: string | null, valueState = 'shown') => ({
+        name,
+        value,
+        valueState,
+        grounding: null,
+      });
+      const before = card({ facts: [fact('assetNumber', '7654321'), fact('kindCode', 'B9')] });
+      const after = card({ facts: [fact('assetNumber', '7654321'), fact('kindCode', null, 'withheld')] });
+      const routes = (now: unknown) => ({ [QUEUE]: { body: page([item()]) }, [`GET ${ONE}`]: { body: now } });
+      const first = setup(routes(before));
+      await waitFor(() => expect(rows()).toHaveLength(1));
+      await openRow();
+      await click(await screen.findByRole('button', { name: 'Correct' }));
+      expect(screen.getByDisplayValue('B9')).toBeInTheDocument();
+      fireEvent.change(screen.getByDisplayValue('7654321'), { target: { value: '7654322' } });
+      first.unmount();
+
+      const { container } = setup(routes(after));
+      expect(await screen.findByDisplayValue('7654322')).toHaveAttribute('readonly');
+      expect(screen.queryByDisplayValue('B9')).not.toBeInTheDocument();
+      expect(container).not.toHaveTextContent('B9');
+      expect(within(screen.getByRole('form', { name: 'Correction' })).getAllByRole('textbox')).toHaveLength(1);
+    });
+
     it('is not there when the person had put the first values back', async () => {
       const first = await typeDate(plain);
       fireEvent.change(screen.getByLabelText('Office date'), { target: { value: '2026-12-01' } });
