@@ -126,6 +126,31 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Delivers:** `Checks/OwnerPreviewCheck.cs`, `Checks/PeopleCheck.cs` (section 5).
 **Needs:** slices 4 and 5 (which parents are in the batch, which records matched).
 
+**Decided before the build (2026-12-29; wins over section 5 where they differ):**
+
+*Both checks*
+- They judge every row that is loaded: a dropped or skipped row is not asked about and not counted. A row that another check rejects is still counted, because the rejection of children comes after every check; the section says so (`countsRejectedRows: true`).
+- Two passes over a table: the first collects the distinct questions, the second counts and reports. Rows are never held.
+- More calls than `Validation:MaxAnswerCalls` (200, for each check) stop the run before the first call: `ONBOARDING_TOO_MANY_QUESTIONS`; the log has the number.
+- Every owner-answers response of the run is compared with the first call's: status, team, count of people, columns. A difference ends the run with `ONBOARDING_BATCH_CHANGED`.
+
+*Owners*
+- The parents of a row are its lookups in `OwnershipLookups`. A parent that has a record in Dataverse (found there, or a batch row tied to a record) is asked with that record's id. One without is a batch parent, and the row is not asked about.
+- A row that itself takes a record found by a dedupe key is not asked about: an update never writes the owner. It has a line of its own (`existingRecord`).
+- A parent that is not exactly one: the row is rejected by `referential`; here it stands under `parentUnknown` and is not asked about. An ownership column with a value that no descriptor makes a parent, or a regarding pair the job cannot read as ids, is never read as "names no parent": the row is rejected with `ONBOARDING_OWNER_UNDECIDED`.
+- `Owned`: counted by team, or by the reason of the fallback team. `Secure`: a line of its own; slice 8 judges it. `Refused`: the row is rejected with `ONBOARDING_OWNER_REFUSED`, the route's code in the reason. `Undecided`: the section blocks with `ONBOARDING_OWNER_UNDECIDED` and the number of rows.
+- Rows under a batch parent are counted by the outcome of the top row they hang from. A row whose parents lead to more than one top, or to a record and a batch row, stands under `severalParents`; a circle under `circle`. The section does not say who owns them: that is decided at the load.
+- Rows without an acting user are counted by the staged creator code, only where the acting user would decide.
+
+*People*
+- Judged are the columns of `ConferringColumns` that the table's rows fill. For each: rows that name a user's contact, rows that name another contact, rows that name a record of another table.
+- Each contact is asked about by the question that names it: a users-map entry as the map stage asked it, a parent key by source key (that of the row that stands for a dropped one). A users-map answer that names another person than the staged value blocks: `ONBOARDING_PERSON_CHANGED`, map again.
+- A contact that is found neither by the route nor in the batch, though `referential` found a record, is undecided.
+- A contact row of the batch that a dedupe key ties to a record is not "created by this batch"; it has a line of its own, and `dedupe` holds the batch.
+- `matchOn` on an access-giving column blocks, whatever list the column is on: `ONBOARDING_ACCESS_COLUMN_MATCHED`. So does a value in an access-giving column that no descriptor makes a lookup: `ONBOARDING_ACCESS_COLUMN_UNREADABLE`.
+- `contact-linked` and `contact-inactive` reject the row: `ONBOARDING_PERSON_REFUSED`, the route's code in the reason, for the first with the hint to name the user in the users map. Undecided blocks with its causes: `ONBOARDING_PERSON_UNDECIDED`.
+- A table whose access-giving columns are not known reads "not known"; `ownerAnswers` blocks for it.
+
 ### Slice 8: the record rules
 **Delivers:** `Checks/InvariantCheck.cs`, `JOB/Stages/Rows/RowBinder.cs` (staged row to SDK values; the load uses it too), the job's fact loaders, and the field-mapping part of the report (`FilingParentFillSummary`).
 - The registry is asked for each row's table. `RulesIncomplete` or `Unregistered` blocks and names the table.

@@ -1,21 +1,21 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-28
+> **Last Updated**: 2026-12-29
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4852 (0a8d645cbe, slice 3 of 034; uac-r2 agreed the BFF part) |
+| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4876 (314d0cb403, slice 5 of 034; uac-r2 agreed at 2c80acc7e6) |
 | **Active** | Task 034 (validation stage and report), FULL. Task 035 is closed (parts 1 and 2 merged). Design: `notes/034-validation-design.md`, ten slices, each its own PR. uac-r2 ruled on U1 to U6 on 2026-12-28: section 9 of the note, which wins over the sections above it. |
-| **Next action** | (a) Slices 4 and 6 are on master (PR #4865, 0cb512617b). Slice 5 is built (f5ddff7990) with the fixes of its Opus review and uac-r2's six conditions of 2026-12-29 in the next commit; not pushed. Next: scoped re-check of the fix commit, master in, complete run (scratchpad `run-034c.ps1`, `size-034c.ps1`: new folder name, new master commit), push, pull request, full SHA to uac-r2, merge after its AGREE under the standing go. (b) Owner question below; if yes: a refused or missing `sprk_primarycontact1` to `3` of an organization becomes a warning, the value is left out by a decision-list line, no other lookup changes. (c) Then 7, 8, 9, 10. Before the job is deployed anywhere: a BFF build with 0a8d645cbe is live there. (e) After 034: 042 with 043. The three fallback-team columns on DEV wait for 042 and go with the live step of 049: a fresh read-only dry run then, sent to uac-r2, which asks the owner. (f) Before the first load: `-Verify` and `-VerifyRoles` in one session. A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there. |
+| **Next action** | (a) Slices 1 to 6 are on master. Slice 7 (owners and people) is being built; its decisions stand in the 034 note, slice 7. Then one Opus review, master in, complete run (scratchpad `run-034d.ps1`, `size-034d.ps1`: new folder name, new master commit), pull request, full SHA to uac-r2 (one read), merge after its AGREE under the standing go. (b) Owner question below; if yes: a refused or missing `sprk_primarycontact1` to `3` of an organization becomes a warning, the value is left out by a decision-list line, no other lookup changes. (c) Then 8, 9, 10. Before the job is deployed anywhere: a BFF build with 0a8d645cbe is live there. (e) After 034: 042 with 043. The three fallback-team columns on DEV wait for 042 and go with the live step of 049: a fresh read-only dry run then, sent to uac-r2, which asks the owner. (f) Before the first load: `-Verify` and `-VerifyRoles` in one session. A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | (1) Asked 2026-12-28, unanswered: if a main contact of a company is refused or missing, import the company without it and list a warning (recommended), or refuse the company too (as built)? (2) Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
 ## State
 
-- **Last complete run, at 6c7fae1ff7 (PR #4852):** ArchTests 5073, BFF 88908, job 1507 (75 skipped), Spe 431, BFF integration 428, control plane 5655; 21 failures under load (server start and time limits), every affected class passed alone and CI was green. Package 45.907 MB, master 45.906 MB.
+- **Last complete run, at 3e652a9b06 (PR #4876):** ArchTests 5089, BFF 89370, job 1877 (75 skipped), Spe 431, BFF integration 428, control plane 5655; 3 time-outs under load, their classes passed alone and CI was green. At the merged head 2c80acc7e6: job 1919, ArchTests 5089. Package 45.967 MB, master the same.
 - **Owner decisions of 2026-12-28:** D-ON-28 (an import may update a record matched by name or email; rules in the 034 note, section 9, O2) and D-ON-29 (IP rights carry their renewal values; conditions in POML 070). Both agreed with uac-r2.
 - **Release:** build 109 for DEV (edbca08cb3) was agreed for our part. Back to 108 is safe while the fallback-team columns are not on DEV and no batch exists; after that the coordinator asks us first. Tell it when 049's live step is planned.
 - **Slice 3, choices to keep:** creates and updates are null until a `dedupe` check is registered; the first owner call reports under `ownerAnswers`; guests are asked about again in `UnresolvedUsersCheck`; no real batch can become Validated until slices 4 to 8 are built
