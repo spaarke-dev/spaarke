@@ -1558,10 +1558,24 @@ The rebuilt email has no attachment text, so approval answers 422 `CITATION_NOT_
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | In progress (branch `work/word-add-in-4848-attachments-not-saved`) |
 | **Urgency** | next |
 | **Filed** | 2026-12-28 |
 | **Source** | Task 172 slice 2, uac-r2's read; read from code, not reproduced |
 | **GitHub Issue** | [#4848](https://github.com/spaarke-dev/spaarke/issues/4848) |
 
-The job still ends as Completed when no owner team is found or every attachment fails one by one. Only the log shows it.
+The job still ends as Completed when no owner team is found or every attachment fails one by one. Only the log shows it. The add-in does name a missing attachment (about 30 seconds after the save, and when the email is reopened), so only the server changes.
+
+---
+
+## ISS-059 — Office save: a stored attachment whose details or index job failed is never completed
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | later |
+| **Filed** | 2026-12-28 |
+| **Source** | #4848, own reading and its review; not reproduced |
+| **GitHub Issue** | [#4857](https://github.com/spaarke-dev/spaarke/issues/4857) |
+
+The document exists, so a retry counts it as saved. Also: a ticked attachment that arrives without content is left out silently (the add-in refuses such a save).

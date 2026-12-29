@@ -139,7 +139,7 @@ Where this differs from sections 4 to 7, this section wins.
 - Files that can never move are tried again and use part of the 25 moves per run.
 - An index job queued before a move can fail once for the old place; the move queues its own.
 - The saved container is checked again on a first save only when the `.eml` has already moved. Otherwise the attachments are stored beside it and move with it (as before this change).
-- A first save still ends Completed without attachments when no owner team is found, or when every attachment fails one by one (older behaviour, logged only; follow-up issue filed 2026-12-28).
+- A first save still ends Completed without attachments when no owner team is found, or when every attachment fails one by one (older behaviour, the job row says Completed; the add-in does name what is missing; fixed by #4848).
 - When a first save's attachments fail for good, the pane has already said "saved": only the job row, the log and the dead-lettered message show it. Sending that message again runs it, and makes a second email artifact.
 - Another email's attachment row whose level stays unreadable is asked again every run by the Make Secure backstop.
 - A level that stays unreadable is dropped after `MaxUndecidableRuns` runs, until the document changes again.
