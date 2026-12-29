@@ -347,6 +347,20 @@ describe('reading and dismissing', () => {
     expect(screen.queryByText('Your notices could not be read.')).not.toBeInTheDocument();
   });
 
+  it('takes the numbers away when the notices can no longer be read', async () => {
+    const both = pending(taskNotice('n-1', 'reminder'), notice('c-1', KINDS[0]));
+    open({ [NOTICES]: [both, problem(503, 'x')] });
+    await loaded(1);
+    expect(tab(/^Notices.*1 notice$/)).toBeInTheDocument();
+    expect(tab(/^Suggested Actions.*1 notice$/)).toBeInTheDocument();
+
+    await act(async () => announceNoticesChanged());
+
+    expect(await screen.findByText('Your notices could not be read.')).toBeInTheDocument();
+    expect(tab(/^Notices$/)).toBeInTheDocument();
+    expect(tab(/^Suggested Actions$/)).toBeInTheDocument();
+  });
+
   it('takes a dismissed notice out of the list and the count, and a late read does not bring it back', async () => {
     const both = pending(taskNotice('n-1', 'reminder'), taskNotice('n-2', 'task-missed'));
     open({

@@ -1,6 +1,6 @@
 /**
- * The Docketing workspace in the Console (spaarke-rules-engine-r1 task 609): the standard workspace row mounts the section, the section
- * shows the person's notices, and a `rules-notice` push makes it read them again.
+ * The Docketing workspace in the Console (spaarke-rules-engine-r1 task 609): the standard workspace row names a section of the
+ * registry, that section shows the person's notices, and a `rules-notice` push makes it read them again.
  */
 
 import "@testing-library/jest-dom";
@@ -11,8 +11,14 @@ import { act, render, screen } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { SECTION_METADATA_CATALOG, type SectionFactoryContext } from "@spaarke/ui-components";
 import { AiSessionContext } from "@spaarke/ai-widgets/providers/AiSessionProvider";
-import { docketingRegistration } from "../../../../../LegalWorkspace/src/sections/docketing.registration";
+import { getSectionById } from "../../../../../LegalWorkspace/src/sectionRegistry";
 import { getNotificationsClient, initNotificationsClient } from "../../../services/notificationsBootstrap";
+
+const { layouts } = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "../../../../../../../scripts/system-layouts.json"), "utf8"),
+) as { layouts: { name: string; sectionId: string; isDefault: boolean }[] };
+const rows = layouts.filter(layout => layout.name === "Docketing");
+const docketingRegistration = getSectionById(rows[0].sectionId)!;
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -25,10 +31,7 @@ const pending = (count: number) => ({
 });
 
 it("is offered as a standard workspace: one layout row, its section and the layout wizard agree", () => {
-  const { layouts } = JSON.parse(
-    fs.readFileSync(path.resolve(__dirname, "../../../../../../../scripts/system-layouts.json"), "utf8"),
-  ) as { layouts: { name: string; sectionId: string; isDefault: boolean }[] };
-  const rows = layouts.filter(layout => layout.sectionId === docketingRegistration.id);
+
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ name: docketingRegistration.label, isDefault: false });
 

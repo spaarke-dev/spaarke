@@ -76,6 +76,9 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
   const items = React.useMemo(() => docketingNotices(all.items), [all.items]);
   const suggested = React.useMemo(() => candidateNotices(all.items).length, [all.items]);
 
+  // A number that could not be confirmed is not shown.
+  const shownCount = (count: number): number => (all.readFailed ? 0 : count);
+
   const host = React.useMemo<DocketingNoticesHost>(() => {
     const xrm = getXrm();
     const navigation = xrm ? createXrmNavigationService() : null;
@@ -103,10 +106,10 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
         onTabSelect={(_, data) => setView(data.value as View)}
       >
         <Tab value="notices" id={`${id}-notices`} aria-controls={`${id}-notices-panel`}>
-          <TabText label={NOTICES_TAB_LABEL} count={items.length} />
+          <TabText label={NOTICES_TAB_LABEL} count={shownCount(items.length)} />
         </Tab>
         <Tab value="suggested" id={`${id}-suggested`} aria-controls={`${id}-suggested-panel`}>
-          <TabText label={SUGGESTED_ACTIONS_TAB_LABEL} count={suggested} />
+          <TabText label={SUGGESTED_ACTIONS_TAB_LABEL} count={shownCount(suggested)} />
         </Tab>
       </TabList>
       <div {...panel('notices')}>
