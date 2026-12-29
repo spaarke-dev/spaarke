@@ -9,6 +9,7 @@ using Sprk.Onboarding.Job.Mapping.Versioning;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job.Stages.Validate;
@@ -40,6 +41,8 @@ public sealed class ValidateStage(
     PolicyStep policies,
     OwnerStep owners,
     ValidationCheckRegistry checks,
+    KeyIndexes indexes,
+    DedupeDecisions dedupe,
     ParentCascade parents,
     DecisionLists decisions,
     AcceptedRows accepted,
@@ -61,6 +64,8 @@ public sealed class ValidateStage(
         var policy = policies.Decide(batch.Extra[ImportBatchStore.TriggerPolicyRequestColumn] as string);
         var owner = await owners.AskAsync(batchId, batch.FallbackTeamId, context.Definition.Entities.Select(entity => entity.Table), ct).ConfigureAwait(false);
 
+        context = context with { ConferringColumns = owner.ConferringColumns, FirstOwnerAnswers = owner.Response };
+
         if (context.Mapping.Tables?.Sum(table => table.Rows) > options.Value.MaxRowsPerBatch)
         {
             throw new StageRefusedException(StageCodes.BatchTooLarge);
@@ -71,9 +76,10 @@ public sealed class ValidateStage(
         Take(findings, RequiredChecks.TriggerPolicy, policy.Content, blocks: policy.Policy is null);
         Take(findings, OwnerStep.SectionName, owner.Content, owner.Blocks);
         await CheckAsync(runId, context, findings, ct).ConfigureAwait(false);
+        IReadOnlyDictionary<string, List<RowDecision>> repointed = new Dictionary<string, List<RowDecision>>();
         if (context.Mapping.Stop is null)
         {
-            await parents.RejectChildrenAsync(runId, context, findings, ct).ConfigureAwait(false); // after every check: each may reject a parent
+            repointed = await parents.RejectChildrenAsync(runId, context, findings, ct).ConfigureAwait(false); // after every check: each may reject a parent
         }
 
         // Which rows take an existing record is that check's to say; without it nobody knows.
@@ -81,11 +87,11 @@ public sealed class ValidateStage(
         var tables = new Dictionary<string, ValidationReportTable>(StringComparer.Ordinal);
         foreach (var table in context.Mapping.Tables ?? [])
         {
-            var counts = await AcceptAsync(context, table, findings, policy.Policy, recordsKnown, ct).ConfigureAwait(false);
+            var counts = await AcceptAsync(context, table, findings, repointed[table.Table], policy.Policy, recordsKnown, ct).ConfigureAwait(false);
             tables[table.Table] = counts;
             logger.LogInformation(
-                "Table validated. BatchId={BatchId} RunId={RunId} Table={Table} Mapped={Mapped} Rejected={Rejected} Warned={Warned} Accepted={Accepted}",
-                batchId, runId, table.Table, counts.Mapped, counts.Rejected, counts.Warned, counts.Accepted.Rows);
+                "Table validated. BatchId={BatchId} RunId={RunId} Table={Table} Mapped={Mapped} Rejected={Rejected} Dropped={Dropped} Skipped={Skipped} Warned={Warned} Accepted={Accepted}",
+                batchId, runId, table.Table, counts.Mapped, counts.Rejected, counts.Dropped, counts.Skipped, counts.Warned, counts.Accepted.Rows);
         }
 
         var blocked = findings.Blocks;
@@ -315,10 +321,16 @@ public sealed class ValidateStage(
 
     /// <summary>Writes the table's decision list, and hashes and counts the rows it leaves, in one pass.</summary>
     private async Task<ValidationReportTable> AcceptAsync(
-        ValidationContext context, MappedTableCounts table, ValidationFindings findings, ImportTriggerPolicy? policy, bool recordsKnown, CancellationToken ct)
+        ValidationContext context, MappedTableCounts table, ValidationFindings findings, List<RowDecision> repointed, ImportTriggerPolicy? policy,
+        bool recordsKnown, CancellationToken ct)
     {
         var rejected = findings.Rejected(table.Table);
-        var list = await decisions.WriteAsync(context.BatchId, table.Table, rejected.Select(RowDecision.Reject), ct).ConfigureAwait(false);
+        var index = await indexes.OfAsync(context, ct).ConfigureAwait(false);
+        var decided = await dedupe.OfAsync(context, ct).ConfigureAwait(false);
+        var (first, end) = (index.FirstOf(table.Table), index.FirstOf(table.Table) + index.RowsOf(table.Table));
+        var ties = new long[Enum.GetValues<RecordTie>().Length];
+        long dropped = 0;
+        var list = await decisions.WriteAsync(context.BatchId, table.Table, DecisionsOf(), ct).ConfigureAwait(false);
         long updates = 0;
         var monitoring = new long[Enum.GetValues<RowMonitoring>().Length];
         var content = await accepted.HashAsync(context.BatchId, context.Mapping, list, row =>
@@ -330,14 +342,27 @@ public sealed class ValidateStage(
             }
         }, ct).ConfigureAwait(false);
 
+        if (recordsKnown)
+        {
+            AddDecided(findings.Sections[RequiredChecks.Dedupe], table.Table, new JsonObject
+            {
+                ["dropped"] = dropped,
+                ["skipped"] = ties[(int)RecordTie.Skip],
+                ["repointed"] = repointed.Count,
+                ["updatesBySourceKey"] = ties[(int)RecordTie.SourceKey],
+                ["updatesByKey"] = ties[(int)RecordTie.Update],
+                ["updatesOfAnotherBatch"] = ties[(int)RecordTie.AnotherBatch],
+            });
+        }
+
         return new ValidationReportTable
         {
             In = table.Entities.Sum(entity => entity.In),
             Filtered = table.Entities.Sum(entity => entity.Filtered),
             Mapped = table.Rows,
             Rejected = rejected.Count,
-            Dropped = 0, // no check gives these two decisions yet
-            Skipped = 0,
+            Dropped = dropped,
+            Skipped = ties[(int)RecordTie.Skip],
             Warned = findings.Warned(table.Table),
             Creates = recordsKnown ? content.Rows - updates : null,
             Updates = recordsKnown ? updates : null,
@@ -349,6 +374,51 @@ public sealed class ValidateStage(
         };
 
         long? CountOf(RowMonitoring kind) => policy is null ? null : monitoring[(int)kind];
+
+        // A rejected row has the line that rejects it and no other.
+        IEnumerable<RowDecision> DecisionsOf()
+        {
+            foreach (var position in rejected)
+            {
+                yield return RowDecision.Reject(position);
+            }
+
+            foreach (var row in decided.Survivors.Keys.Where(row => row >= first && row < end))
+            {
+                if (index.PositionOf(row) is var position && !rejected.Contains(position))
+                {
+                    dropped++;
+                    yield return RowDecision.Drop(position);
+                }
+            }
+
+            foreach (var (row, record) in decided.Records.Where(record => record.Key >= first && record.Key < end))
+            {
+                if (index.PositionOf(row) is var position && !rejected.Contains(position))
+                {
+                    ties[(int)record.Tie]++;
+                    yield return record.Tie is RecordTie.Skip
+                        ? RowDecision.Skip(position, record.Id, record.RowVersion)
+                        : RowDecision.Match(position, record.Id, record.RowVersion, record.Tie, record.Rule);
+                }
+            }
+
+            foreach (var decision in repointed)
+            {
+                yield return decision;
+            }
+        }
+    }
+
+    /// <summary>Adds to the section what the decision list of <paramref name="table"/> holds.</summary>
+    private static void AddDecided(JsonObject section, string table, JsonObject counts)
+    {
+        if (section["decided"] is not JsonObject decided)
+        {
+            section["decided"] = decided = [];
+        }
+
+        decided[table] = counts;
     }
 
     /// <summary>The tables of which one rejected row holds the batch back: those an entity of the mapping marks so.</summary>

@@ -61,7 +61,12 @@ public class RequiredChecksTests
     [InlineData("DataverseParallelism", "52", 52)]
     [InlineData("DataverseParallelism", "0", null)]
     [InlineData("DataverseParallelism", "53", null)]
-    public void WhatOneQueryAndOneRunAskOfDataverse_IsBounded(string option, string? configured, int? expected)
+    [InlineData("MaxAnswerCalls", null, 200)]
+    [InlineData("MaxAnswerCalls", "1", 1)]
+    [InlineData("MaxAnswerCalls", "10000", 10000)]
+    [InlineData("MaxAnswerCalls", "0", null)]
+    [InlineData("MaxAnswerCalls", "10001", null)]
+    public void WhatOneQueryAndOneRunAskOfDataverseAndTheBff_IsBounded(string option, string? configured, int? expected)
     {
         using var services = new ServiceCollection().AddOnboardingValidation(
             new ConfigurationBuilder().AddInMemoryCollection(configured is null ? [] : [new($"Validation:{option}", configured)]).Build()).BuildServiceProvider();
@@ -74,7 +79,9 @@ public class RequiredChecksTests
         }
         else
         {
-            (option == "DataverseChunkSize" ? read().DataverseChunkSize : read().DataverseParallelism).Should().Be(expected);
+            var options = read();
+            (option switch { "DataverseChunkSize" => options.DataverseChunkSize, "DataverseParallelism" => options.DataverseParallelism, _ => options.MaxAnswerCalls })
+                .Should().Be(expected);
         }
     }
 

@@ -140,13 +140,36 @@ internal sealed class KeyIndex
     }
 
     /// <summary>The first row with <paramref name="key"/> in <paramref name="column"/>, or -1, and how many have it.</summary>
-    public (int Row, int Count) Find(KeyColumn column, string key)
+    /// <param name="column">The column.</param>
+    /// <param name="key">The key.</param>
+    /// <param name="gone">The rows that do not count, or null when each does.</param>
+    public (int Row, int Count) Find(KeyColumn column, string key, BitArray? gone = null)
     {
         var hash = _hashOf(column, key);
-        return _shared.TryGetValue(hash, out var keys)
-            ? keys.Find(shared => shared.Is(column, key)) is { } found ? (found.Row, found.Count) : (-1, 0)
-            : _rowByHash.TryGetValue(hash, out var row) ? (row, 1)
-            : (-1, 0);
+        if (_shared.TryGetValue(hash, out var keys))
+        {
+            var (first, count) = (-1, 0);
+            foreach (var one in keys.Find(shared => shared.Is(column, key))?.Rows ?? [])
+            {
+                if (gone?[one] != true)
+                {
+                    first = count++ == 0 ? one : first;
+                }
+            }
+
+            return (first, count);
+        }
+
+        return _rowByHash.TryGetValue(hash, out var row) && gone?[row] != true ? (row, 1) : (-1, 0);
+    }
+
+    /// <summary>The rows with <paramref name="key"/> in <paramref name="column"/>, in their order.</summary>
+    public IReadOnlyList<int> RowsWith(KeyColumn column, string key)
+    {
+        var hash = _hashOf(column, key);
+        return _shared.TryGetValue(hash, out var keys) ? keys.Find(shared => shared.Is(column, key))?.Rows ?? []
+            : _rowByHash.TryGetValue(hash, out var row) ? [row]
+            : [];
     }
 
     /// <summary>Whether the row with the number <paramref name="row"/> states a value in <paramref name="column"/>, not the source id.</summary>
@@ -169,6 +192,15 @@ internal sealed class KeyIndex
 
         var row = rows.Parts[position.Part] + position.RowNumber - 1;
         return row < (position.Part + 1 < rows.Parts.Count ? rows.Parts[position.Part + 1] : rows.End) ? (int)row : -1;
+    }
+
+    /// <summary>The position of the row with the number <paramref name="row"/>.</summary>
+    public StagedRowPosition PositionOf(int row)
+    {
+        var parts = _tables[TableOf(row)].Parts;
+        var part = parts.BinarySearch(row);
+        part = part < 0 ? ~part - 1 : part;
+        return new StagedRowPosition(part, row - parts[part] + 1);
     }
 
     /// <summary>The table of the row with the number <paramref name="row"/>.</summary>
@@ -236,7 +268,7 @@ internal sealed class KeyIndex
             }
             else
             {
-                found.Count++;
+                found.Rows.Add(number);
                 if (column.IsSourceId || column == KeyColumn.NumberOf(column.Table))
                 {
                     TablesWithDefects.Add(column.Table);
@@ -262,9 +294,8 @@ internal sealed class KeyIndex
 
     private sealed class SharedKey(KeyColumn column, string key, int row)
     {
-        public int Row => row;
-
-        public int Count { get; set; } = 1;
+        /// <summary>The rows that have it, in their order.</summary>
+        public List<int> Rows { get; } = [row];
 
         public bool Is(KeyColumn other, string value) => other == column && column.Comparer.Equals(value, key);
     }

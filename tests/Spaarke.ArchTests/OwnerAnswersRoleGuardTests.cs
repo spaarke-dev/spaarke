@@ -24,6 +24,7 @@ public class OwnerAnswersRoleGuardTests
     private const string RouteFile = "src/server/api/Sprk.Bff.Api/Api/Onboarding/OwnerAnswersEndpoints.cs";
     private const string Route = "/api/onboarding/batches/{batchId:guid}/owner-answers";
     private const string PersonRouteFile = "src/server/api/Sprk.Bff.Api/Api/Onboarding/PersonAnswersEndpoints.cs";
+    private const string RatePolicyFile = "src/server/api/Sprk.Bff.Api/Infrastructure/DI/RateLimitingModule.cs";
     private const string PersonRoute = "/api/onboarding/batches/{batchId:guid}/person-answers";
 
     private static SyntaxNode Parse(string source) =>
@@ -72,7 +73,8 @@ public class OwnerAnswersRoleGuardTests
     /// <item><c>Unavailable</c>: the route's one 503.</item>
     /// <item>The registration extension, which attaches the filter (<see cref="RoutesWithTheFilter"/> pins to which route).</item>
     /// </list>
-    /// The person-answers route's file may use the last one only: its gate is the owner-answers file's.
+    /// The person-answers route's file may use the last one only: its gate is the owner-answers file's. The rate policies' file may use
+    /// <c>ImportApplicationOf</c> only: it names a rate partition and admits nobody.
     /// <c>AppRoleValue</c> is not on the list: nothing outside the filter's file needs it. A <c>nameof</c> of the filter itself and a
     /// logger's category use no member. A using directive that opens the registration class is reported, since its members then have no
     /// receiver; <see cref="NamesTheRole"/> reports one that names the filter.
@@ -86,6 +88,7 @@ public class OwnerAnswersRoleGuardTests
         {
             RouteFile => [$"{Filter}.CallerOf", $"{Filter}.Unavailable", $"{Extensions}.{Attach}"],
             PersonRouteFile => [$"{Extensions}.{Attach}"],
+            RatePolicyFile => [$"{Filter}.ImportApplicationOf"],
             _ => [],
         };
         var nodes = Parse(source).DescendantNodes().ToList();
@@ -245,6 +248,13 @@ public class OwnerAnswersRoleGuardTests
             Assert.Single(MembersNotAllowed(use, PersonRouteFile));
             Assert.Empty(MembersNotAllowed(use, RouteFile));
         }
+
+        var partition = Body("var x = OwnerAnswersAuthorizationFilter.ImportApplicationOf(h);");
+        Assert.Empty(MembersNotAllowed(partition, RatePolicyFile));
+        foreach (var file in new[] { keyless, RouteFile, PersonRouteFile })
+            Assert.Single(MembersNotAllowed(partition, file));
+        foreach (var member in new[] { "CallerOf", "Unavailable", "AppRoleValue" })
+            Assert.Single(MembersNotAllowed(Body($"var x = OwnerAnswersAuthorizationFilter.{member};"), RatePolicyFile));
 
         Assert.Single(MembersNotAllowed(Body("var x = OwnerAnswersAuthorizationFilter.Admits(u, t, c);"), RouteFile));
         Assert.Single(MembersNotAllowed(Body("var x = OwnerAnswersAuthorizationFilter.AppRoleValue;"), RouteFile));
