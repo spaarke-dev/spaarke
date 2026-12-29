@@ -124,6 +124,9 @@ internal static class RunDiagnostics
             [PlanDiagnosticKind.SeriesComplete] = RunDiagnosticSeverity.Info,
             [PlanDiagnosticKind.OutsideRuleRange] = RunDiagnosticSeverity.Info,
             [PlanDiagnosticKind.RuleNotMatched] = RunDiagnosticSeverity.Info,
+
+            // Informational: a person chose not to create this Task.
+            [PlanDiagnosticKind.LeftOutByPerson] = RunDiagnosticSeverity.Info,
         };
 
     /// <summary>The severity of <paramref name="kind"/>: its table entry, or Review for a kind nobody classified yet (visible, never silent).</summary>
