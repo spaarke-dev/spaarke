@@ -178,7 +178,7 @@ Policy composition order (inner to outer): Timeout -> Retry -> Circuit Breaker.
 | **Retry** | Schedule a copy (`ScheduleMessageAsync`) `JobContract.RetryDelay` later (1, 2, 4, 8 min; 15 min in all) with application property `PriorDeliveryCount`, then `CompleteMessageAsync`; if the complete fails, peek the queue at the original's sequence number and cancel the copy (`CancelScheduledMessageAsync`) only if the original is still there (gone, or the peek fails: keep the copy); `AbandonMessageAsync` (immediate redelivery) only if the schedule fails. A failed complete or dead-letter of a settled outcome, or a lost lock, is logged and never retried. Same rules in `CommunicationJobProcessor` (shared `JobMessageRetry`) | Handler fails (or throws) but `attempt < maxAttempts` and logical `deliveryCount < 5` (`< 3` for a throw) |
 | **Dead-letter** | `DeadLetterMessageAsync` with reason code | `JobStatus.Poisoned`, `maxAttempts` reached, or logical `deliveryCount >= 5` (`PriorDeliveryCount` + broker delivery count) |
 
-Dead-letter reason codes: `InvalidFormat`, `NoHandler`, `HandlerResolutionFailed`, `MaxRetriesExceeded`, `Poisoned`, `ProcessingError`.
+Dead-letter reason codes: `InvalidFormat`, `NoHandler`, `HandlerResolutionFailed`, `MaxRetriesExceeded`, `Poisoned`, `ProcessingError`. On the communication queue also `WrongQueue` and `LeftMailbox` (the e-mail had left the mailbox before its first delivery; nothing to do).
 
 ### Retry / Timeout Policy
 

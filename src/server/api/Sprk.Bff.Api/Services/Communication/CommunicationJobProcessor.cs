@@ -177,8 +177,11 @@ public class CommunicationJobProcessor : BackgroundService
             }
             else if (outcome.Status == JobStatus.Poisoned || job.IsFinalDelivery)
             {
+                // A message an administrator sent again keeps the usual reason, so its e-mail still counts as held (admin-monitoring-list-r1 FR-22).
+                var sentAgain = args.Message.ApplicationProperties.ContainsKey(DeadLetterQueueService.RedriveTimestampProperty);
+                var poisonedReason = sentAgain ? "Poisoned" : outcome.DeadLetterReason ?? "Poisoned";
                 if (await DeadLetterAsync(args,
-                        outcome.Status == JobStatus.Poisoned ? "Poisoned" : "MaxRetriesExceeded",
+                        outcome.Status == JobStatus.Poisoned ? poisonedReason : "MaxRetriesExceeded",
                         outcome.ErrorMessage ?? "Job failed after maximum attempts"))
                 {
                     _logger.LogError(

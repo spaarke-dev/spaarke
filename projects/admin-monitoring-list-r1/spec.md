@@ -103,14 +103,14 @@ Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical
 17. **FR-17**: On the form, only status, handled by and note can be edited. Under the note stands "Don't enter client or matter names". The "affected" number carries the text "may include records you can't open". - Acceptance: checked on dev.
 18. **FR-18**: One role covers this table alone: Read and Write in the whole organization, plus the rights needed to fill the user lookup "Handled by". It has no Create, Delete, Assign or Share. No existing Spaarke role for people gets the table. The application's own role gets Create, Read, Write and what the lookup needs, but not Delete. - Acceptance: the role's complete privilege set is pinned in `FeatureRolePrivilegeGuardTests`, and the guard fails when a privilege is added; a user without the role cannot read the table.
 19. **FR-19**: Nothing in the product decides anything from this table. - Acceptance: a source guard fails when code outside the service names `sprk_systemalert`, with a control that must fire and one that must not.
-20. **FR-20**: One setting turns the writing on per environment. It is off by default, so an environment without the table logs no errors. The service is always registered. - Acceptance: with the setting off, a failed job writes no row and sends no bell, and its run is recorded as today.
+20. **FR-20**: One setting turns the writing on per environment. It is off by default, so an environment without the table logs no errors. The service is always registered. A second setting, `SystemAlerts:AzureResourceGroupId`, turns on the read of Azure alerts (FR-26); it is empty by default, and without it nothing is read. - Acceptance: with the setting off, a failed job writes no row and sends no bell, and its run is recorded as today.
 
 **Step 2** (each producer can ship on its own after step 1 is on master)
 
 21. **FR-21**: The scheduled job `system-alert-sweep` reads the failed-message part of each queue in `DeadLetterQueueService.AllowedQueueNames` and raises one row per queue with the number, or resolves it at 0. From 100 messages on, the text says "100 or more". - Acceptance: tests for 0, some and 100 messages; a queue that cannot be read neither raises nor closes its own row, and does not stop the others.
 22. **FR-22**: An inbound e-mail is held while its message is in the failed-message part of the communication queue. The sweep shows this as one row, code `communications:held` (Critical), with the number of different e-mails; that queue gets no `queues:failed` row. Admin commands list the held e-mails, send one again or remove one. A message that left the mailbox before its first delivery is not counted. The row is resolved only when the queue was read to its end and none is held; if a person closes it earlier, the next sweep opens it again. - Acceptance: tests for some, none, closed by a person, unreadable, limit reached, the same e-mail twice, and one row only; every held message is in the list.
 23. **FR-23**: The bells for e-mails that FR-22 covers (`IncomingCommunicationJobHandler`: `HoldAsync`, and `UnfinishedAsync` except "intake refused") stay until FR-22 and FR-27 are shown to work on dev, and are removed only where system alerts are switched on. The other bells about inbound e-mail and the setting `Communication:OwnershipHoldAlertUserIds` stay. - Acceptance: until that change, the existing behaviour and its tests are untouched; after it, the tests of the bells that stay are unchanged.
-24. **FR-24**: Rules engine producers use the table below. The rules engine sends nothing before step 1 is on master. - Acceptance: per producer, a test for raise and for resolve; counts are totals only.
+24. **FR-24**: Rules engine producers use the table below. The rules engine sends nothing before step 1 is on master. - Acceptance: per producer, a test for raise and, where the BFF resolves the row, for resolve; counts are totals only.
 25. **FR-25**: Critical alerts also go by e-mail, through the existing `CommunicationService`, to the recipients of FR-13 after the checks of FR-14, once per opening. - Acceptance: tests that Warning sends none and that a person who fails a check gets none.
 27. **FR-27**: The alert row for held e-mail opens a list in the app with one line per held e-mail: when, why (fixed text), technical ids and, when filed, the communication id. Each line is a row of `sprk_systemalert` with its own alert code that never rings or mails, so the list has the readers of the system alerts; a view shows them. The sweep keeps it equal to the queue; the queue stays the source of truth. - Acceptance: tests for a new, a settled and an unreadable case; the link opens the view.
 
@@ -121,12 +121,29 @@ Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical
 | Rights with findings and no paralegal | One row with the number of rights | The number is 0 |
 | Tasks nobody could be given (planned) | One row with the number of Tasks | The number is 0 |
 | Run stopped at its limit (planned) | The run itself | A later complete run |
-| Runs that failed for good | One row per reason code, link to a view of failed runs | A person closes it |
+| Runs that failed for good (`rules.evaluate`) | One row per reason code on the closed list of shown codes (`rules:run-failed`); every other code shares one general code (`rules:run-stopped-other`), and the exact code is in the log. A run whose Action was deleted raises none. No link until a view of failed rules runs exists | A person closes it |
 | Rules job outside the BFF (planned) | The BFF, from the completion message or its own time limit | A later run completes |
 
 **Step 3**
 
-26. **FR-26**: The sweep reads fired alerts from Azure Monitor and shows them as rows. Known rule names map to alert codes; an unknown one gets a general text. A row is resolved when Azure reports the alert resolved. No inbound route is added, and the Azure e-mail stays. - Acceptance: tests for known, unknown and resolved; a failed read changes no row.
+26. **FR-26**: The sweep reads fired alerts from Azure Monitor and shows them as rows. Known rule names map to the alert codes below; all unknown ones share `azure:other` with a general text, and the rule's own name goes to the log only. One row per code: "affected" is the number of alerts fired, the correlation id is that of the newest one. A row is resolved when Azure returns alerts of its kind and none is still fired; an answer without an alert of that kind changes nothing. A read that is refused, fails, has another form or is not complete changes no Azure row. No inbound route is added, and the Azure e-mail stays. - Acceptance: tests for known, unknown and resolved; a failed read changes no row.
+
+| Alert rule (`*` is the prefix or environment set at deployment) | Code | Severity |
+|---|---|---|
+| `*-ai-failure-rate` | `azure:ai-failure-rate` | Critical |
+| `*-circuit-breaker-open` | `azure:circuit-breaker-open` | Critical |
+| `*-rag-high-latency` | `azure:search-slow` | Warning |
+| `*-tool-failures` | `azure:tool-failures` | Warning |
+| `*-cache-miss-spike` | `azure:cache-miss-spike` | Warning |
+| `*-high-token-usage` | `azure:token-usage-high` | Warning |
+| `*-ontology-writer-failures` | `azure:ontology-writer-failures` | Critical |
+| `*-ontology-evaluator-stalled` | `azure:ontology-evaluator-stalled` | Critical |
+| `redis-cache-hit-rate-low-*` | `azure:redis-hit-rate-low` | Warning |
+| `redis-cache-p95-latency-high-*` | `azure:redis-slow` | Warning |
+| `redis-cache-memory-high-*` | `azure:redis-memory-high` | Warning |
+| `notification-playbook-total-failure-*` | `azure:notification-total-failure` | Critical |
+| `notification-playbook-every-user-skipped-*` | `azure:notification-all-skipped` | Warning |
+| Any other | `azure:other` | Warning |
 
 ### Non-Functional Requirements
 - **NFR-01 (no names)**: rows, bells, e-mails and logs hold fixed texts, codes, technical ids and totals. Never the name of a client, matter, person or document, an exception's message, or content. A total is never split by matter, client or person. Keys and links never hold a business record's id.
@@ -267,8 +284,8 @@ Details the design leaves open. Each is a default that can still be changed chea
 
 ## Unresolved Questions
 
-None blocks step 1. To be answered during later steps:
-- [ ] Which Azure rule names map to which alert codes? - Blocks: FR-26 only
+None blocks step 1.
+- [x] Which Azure rule names map to which alert codes? - Answered: the table under FR-26 (`notes/030-azure-alerts.md`).
 
 ---
 

@@ -327,6 +327,7 @@ Options class: `LlamaParseOptions` (`Options/LlamaParseOptions.cs`)
 | `DemoProvisioning:DefaultEnvironment` | `Dev` | appsettings |
 | `SystemAlerts:Enabled` | `false`. Set to `true` on an environment after its `sprk_systemalert` table exists; the BFF then writes the "System alerts" list | Env Var |
 | `SystemAlerts:AdministratorTeamId` | Empty: nobody is told. Per environment: the id of the Dataverse Access team whose members get a bell when an alert opens, and also an e-mail when it is Critical | Env Var |
+| `SystemAlerts:AzureResourceGroupId` | Empty: nothing is read from Azure. Per environment: `/subscriptions/{subscription id}/resourceGroups/{name}` of the resource group whose fired Azure alerts are shown in the list | Env Var |
 
 ---
 
