@@ -344,7 +344,7 @@ Three commands show and settle the messages behind `communications:held`. They n
 | `TooOldToResume` | Check the filed e-mail and complete it by hand, then remove |
 | `IntakeRefused` | Create or correct the request by hand, then remove |
 | `MessageGone`, `InvalidPayload`, `InvalidFormat`, `WrongQueue` | File the e-mail by hand if it is still needed, then remove |
-| `LeftMailbox` (`held` is false) | Nothing. Remove it to keep the list short |
+| `LeftMailbox` (`held` is false) | Nothing. Remove it to keep the list short; do not send it again, because it would then most likely come back as a held e-mail (`MessageGone`) |
 | `Poisoned`, `Unknown` | A message from before these codes existed, or with a reason that is not on the list: find the cause in the log by the job id |
 
 For an e-mail at an intake mailbox, sending again after 14 days or more only files it: create its request by hand.
