@@ -3790,3 +3790,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 intake PR 4875 LANDED 8da470be79da93ce9cb3c34eb0b5f277da08297b (compared, identical to the agreed head). Two real calls on dev after the deploy: with and without Read.
 - 2026-12-29 spa-r4 #4817, build rule 10: an empty contact standing-grant flag counts as read once the BFF's read of that column is proven; AGREE with 7 conditions by message. Not proven, faulted or no row stays unread. Full SHA after two Opus passes.
 - 2026-12-29 rules PR 4874 LANDED ae92ff8e4876e9fbb71a651ce4cbfb64bd332ae6 (compared, identical to the agreed head). The Docketing layout row on dev still waits for the owner's go in that session.
+- 2026-12-29 IP lock of the two base dates LANDED on the IP branch 3783b8d92d2d4b9587818648ffe3fe8db657d5b3 (compared: only IP's current-task.md differs from the agreed head). Not on master, nothing on DEV.
