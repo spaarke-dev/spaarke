@@ -104,6 +104,8 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Tests, must fire:** a date order that is broken; a value out of range. **Must not fire:** a blank value under any rule but `required`; equal dates.
 **Needs:** slice 3. It can be built beside slices 4 and 5.
 
+**As built:** a broken rule is a warning, never a rejection (design.md 6.3); `required` stays with `schema` and rejects. `laterPasses` states null when no column of the mapping tells: today the `sprk_document` descriptor has no parent document and marks an email by its document type only. Slice 4f settles these columns with B8 and B9.
+
 ### Slice 7: owners and people
 **Delivers:** `Checks/OwnerPreviewCheck.cs`, `Checks/PeopleCheck.cs` (section 5).
 **Needs:** slices 4 and 5 (which parents are in the batch, which records matched).
@@ -281,7 +283,7 @@ The BFF reads at most 4 MiB by default (`MaxReportBytes`, highest setting 32 MiB
 | `referential` | parents | 4 | as `schema` |
 | `sourceKeys` | ids and numbers used twice | 4 | as `schema` |
 | `dedupe` | within the source, against Dataverse | 5 | a flagged row in an all-or-nothing table; an `update` match |
-| `plausibility` | rules of the mapping | 6 | as `schema` |
+| `plausibility` | rules of the mapping except `required`; `laterPasses` counts rows left to a later pass | 6 | never: warnings (design.md 6.3) |
 | `owners` | owner preview | 7 | section 5 |
 | `people` | people preview, access-giving columns | 7 | section 5 |
 | `invariants` | the registry | 8 | a closed table; as `schema` |

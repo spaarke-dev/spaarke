@@ -28,9 +28,7 @@ internal sealed record KeyColumn(string Table, string Column)
 
     /// <summary>The record number of <paramref name="table"/>, or null when Dataverse itself keeps it unique or the table has none.</summary>
     public static KeyColumn? NumberOf(string table) =>
-        !RecordColumnSets.R1RecordNumberTablesWithoutKey.Contains(table) ? null
-        : table == "sprk_event" ? new KeyColumn(table, RecordColumnSets.EventNumberColumn)
-        : throw new InvalidOperationException($"The record number of '{table}' has no column here.");
+        RecordColumnSets.R1RecordNumberTablesWithoutKey.Contains(table) ? new KeyColumn(table, RecordColumnSets.EventNumberColumn) : null;
 
     public bool IsSourceId => Column == LandingColumns.SourceId;
 

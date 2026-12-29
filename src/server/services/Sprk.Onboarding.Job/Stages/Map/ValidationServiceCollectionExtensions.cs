@@ -38,7 +38,11 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<IValidationCheck, VolumeCheck>();
         services.AddSingleton<IValidationCheck, ReferentialCheck>();
         services.AddSingleton<IValidationCheck, SourceKeyCheck>();
+        services.AddSingleton<IValidationCheck, PlausibilityCheck>();
         services.AddSingleton<IQualityRule, RequiredRule>();
+        services.AddSingleton<IQualityRule, RangeRule>();
+        services.AddSingleton<IQualityRule, OneOfRule>();
+        services.AddSingleton<IQualityRule, DateOrderRule>();
 
         return services;
     }

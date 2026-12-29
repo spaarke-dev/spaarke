@@ -19,6 +19,12 @@ public interface IQualityRule
     /// <summary>Judges <paramref name="row"/>, a mapped row by target column, with the arguments the definition gives the rule.</summary>
     /// <returns>Null when the row passes; otherwise what is wrong with it, in words, for the report.</returns>
     string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments);
+
+    /// <summary>
+    /// Whether the rule could compare the values of a row that passes. False says that one is of another type than the rule compares: the
+    /// report counts such rows. A blank value is compared, as it passes.
+    /// </summary>
+    bool Compares(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments) => true;
 }
 
 /// <summary>The quality rules a mapping definition may use, by name.</summary>

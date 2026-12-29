@@ -162,8 +162,14 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     // Columns the server owns are in no descriptor, so no rule fills them.
     [InlineData("sprk_highpriority: {", "ownerid: {", "ownerid: {", "The table 'sprk_matter' has no column 'ownerid' that a mapping may fill.")]
     [InlineData("sprk_highpriority: {", "overriddencreatedon: {", "overriddencreatedon: {", "The table 'sprk_matter' has no column 'overriddencreatedon' that a mapping may fill.")]
-    [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: required, sample_required.")]
+    [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: dateOrder, oneOf, range, required, sample_required.")]
     [InlineData("args: [sprk_mattername]", "args: [sprk_nosuchcolumn]", "sprk_nosuchcolumn", "The quality rule 'sample_required': it takes one column of the table.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_nosuchcolumn, 1]", "sprk_nosuchcolumn", "The quality rule 'range': the table has no column 'sprk_nosuchcolumn'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_openeddate, 2026-02-01, 2026-01-01]", "2026-02-01", "The quality rule 'range': the lowest value is above the highest.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_openeddate, \"\", soon]", "soon", "The quality rule 'range': argument 3 is neither a number nor a date such as 2026-01-31.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, severity: warn, args: [sprk_openeddate, 1]", "severity", "This member is not known here.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: oneOf, args: [sprk_mattername]", "oneOf", "The quality rule 'oneOf': it takes a column and at least one value.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: dateOrder, args: [sprk_openeddate, sprk_closed]", "sprk_closed", "The quality rule 'dateOrder': the table has no column 'sprk_closed'.")]
     [InlineData("key: [sprk_mattername,", "key: [sprk_nosuchcolumn,", "sprk_nosuchcolumn", "The table 'sprk_matter' has no column 'sprk_nosuchcolumn'")]
     [InlineData("  qualityRules:\n    patents:", "  qualityRules:\n    designs:", "    designs:", "The definition has no entity 'designs'.")]
     // Values a row's value is compared with, after trimming.
@@ -191,6 +197,20 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         var yaml = MappingFixture.With(text, replacement);
 
         ErrorsOf(yaml).Should().Contain(error => error.Line == MappingFixture.LineOf(yaml, marker) && error.Reason.Contains(reason, StringComparison.Ordinal));
+    }
+
+    /// <summary>A bound and a list keep the form the file writes: a date is no moment, and 1.50 is a number.</summary>
+    [Theory]
+    [InlineData("rule: range, args: [sprk_openeddate, 2026-01-01, 2026-12-31]", "sprk_openeddate|2026-01-01|2026-12-31")]
+    [InlineData("rule: range, args: [sprk_openeddate, \"\", 1.50]", "sprk_openeddate||1.50")]
+    [InlineData("rule: oneOf, args: [sprk_mattername, 007, no, true]", "sprk_mattername|007|no|true")]
+    [InlineData("rule: dateOrder, args: [sprk_openeddate, sprk_closeddate]", "sprk_openeddate|sprk_closeddate")]
+    public void Load_AQualityRule_TakesItsArgumentsAsTheFileWritesThem(string rule, string arguments)
+    {
+        var result = _fixture.Loader.Load(MappingFixture.With("rule: sample_required, args: [sprk_mattername]", rule));
+
+        result.Errors.Should().BeEmpty();
+        result.Definition!.QualityRules["patents"].Checks.Should().ContainSingle().Which.Arguments.Should().Equal(arguments.Split('|'));
     }
 
     /// <summary>Every lookup of the shipped descriptors to a table that holds people or that gives access takes no <c>matchOn</c>; every other

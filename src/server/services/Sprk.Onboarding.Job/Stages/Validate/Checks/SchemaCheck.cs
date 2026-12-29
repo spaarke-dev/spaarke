@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
@@ -8,25 +7,25 @@ using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Registry.QualityRules;
 using Sprk.Onboarding.Job.Stages.Map;
 
 namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
 /// <summary>
 /// The section <c>schema</c>: every field of every mapped row fits its column (type, length, range, choice), the map stage could map it, and
-/// the row passes the quality rules of its mapping entity. A row that does not is rejected. The section counts per table and field; a finding
-/// names columns, rules and codes, never a value.
+/// the row has the values its mapping entity requires (<see cref="RequiredRule"/>). A row that does not is rejected. The section counts per
+/// table and field; a finding names columns, rules and codes, never a value.
 /// </summary>
 /// <remarks>
-/// <para>One read of the column metadata per table and one pass over its rows. Whether a parent key names a row is another check's question.</para>
+/// <para>One read of the column metadata per table and one pass over its rows. Whether a parent key names a row is another check's question,
+/// and so is every other quality rule (<see cref="PlausibilityCheck"/>).</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="MappedValueFit"/> judges one value, and this asks it. Extension:
 /// it knows no staged row. Cost of doing nothing: a value Dataverse refuses is found out while the load writes.</para>
 /// </remarks>
 internal sealed class SchemaCheck(
     IGenericEntityService dataverse, MappedRowReader rows, TableDescriptorRegistry descriptors, QualityRuleRegistry rules) : IValidationCheck
 {
-    private const string StagedDateFormat = "yyyy-MM-ddTHH:mm:sszzz"; // what parse_date gives
-
     public string SectionName => "schema";
 
     /// <exception cref="StageRefusedException">The mapped rows are not those of the summary.</exception>
@@ -79,7 +78,7 @@ internal sealed class SchemaCheck(
         }
 
         var entity = (string)row[MappedRowMembers.Entity]!;
-        foreach (var check in definition.QualityRules.GetValueOrDefault(entity)?.Checks ?? [])
+        foreach (var check in definition.QualityRules.GetValueOrDefault(entity)?.Checks.Where(check => check.Rule == RequiredRule.RuleName) ?? [])
         {
             if (rules.Find(check.Rule)!.Judge(row, check.Arguments) is { } wrong) // the loader found each
             {
@@ -97,7 +96,7 @@ internal sealed class SchemaCheck(
     {
         // A value that has no form for the column's type stays as it is, and is then of the wrong type.
         var type = columns.GetValueOrDefault(column)?.AttributeType;
-        var date = type is "DateTime" ? Moment(value) : null;
+        var date = type is "DateTime" ? TransformValues.Moment(value) : null;
         var bound = lookup is not null ? Reference(value, lookup.TargetTable, isId: lookup.Reference || isContact)
             : type is "Picklist" or "State" or "Status" ? value is long and >= int.MinValue and <= int.MaxValue ? new OptionSetValue((int)(long)value) : value
             : date?.DateTime ?? value;
@@ -112,12 +111,6 @@ internal sealed class SchemaCheck(
 
     private static object Reference(object value, string table, bool isId) =>
         value is string { Length: > 0 } text && (!isId || Guid.TryParseExact(text, "D", out _)) ? new EntityReference(table) : value;
-
-    /// <summary>The day, time and offset the text states, or null when it states none.</summary>
-    private static DateTimeOffset? Moment(object value) =>
-        value is string text && DateTimeOffset.TryParseExact(text, StagedDateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment)
-            ? moment
-            : null;
 
     /// <summary>
     /// Whether the date is in the range of Dataverse. A date-only column takes the day shown, any other column the moment, and the metadata

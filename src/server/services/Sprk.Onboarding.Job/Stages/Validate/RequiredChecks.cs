@@ -26,6 +26,9 @@ internal static class RequiredChecks
     /// <summary>The section that decides which rows take an existing record.</summary>
     public const string Dedupe = "dedupe";
 
+    /// <summary>The section of the quality rules of the mapping, <c>required</c> apart, and of the rows that a later pass loads.</summary>
+    public const string Plausibility = "plausibility";
+
     /// <summary>What the report says of a section of <see cref="NotBlocking"/> that no check gives.</summary>
     public const string NotChecked = "not checked: the load refuses until this is asked again";
 
@@ -40,7 +43,7 @@ internal static class RequiredChecks
         Referential,
         SourceKeys,
         Dedupe,
-        "plausibility",
+        Plausibility,
         "owners",
         "people",
         "invariants",
