@@ -147,8 +147,11 @@ public sealed class HeldEmailListTests
             ["sprk_alertstatus"] = new OptionSetValue(Open),
             ["sprk_reasoncode"] = "Poisoned",
         });
-        _bed.Bus.Reset();
 
+        await _bed.RunAsync();
+        StatusOf(Row(RowIdOf("mail-1"))).Should().Be(Open, "its e-mail is still held, whatever another row says");
+
+        _bed.Bus.Reset();
         await _bed.RunAsync();
 
         StatusOf(Row(other)).Should().Be(Open);
