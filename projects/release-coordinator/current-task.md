@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~05:52Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~07:52Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -16,7 +16,7 @@
 ## Queue, in this order
 
 1. **Tomorrow, after the first night on 108:** check that the scheduled jobs still record their runs, tell ontology. uac-r2 has my finding on the refused access table read (looks or files, tells me).
-2. **Docketing as a workspace** (rre-601, #4871, not merged; the owner replaced the header button, 2026-12-29). The old checklist is dropped: nobody looks at the button. After its merge rre-601 sends SHA, steps and a new checklist. Order (uac-r2): the Console FIRST, the layout row right after it (`scripts/Deploy-SystemWorkspaceLayouts.ps1`, `-WhatIf` first, never `-Force`; the row is seen by everybody on dev, so check that the owner's go for it exists). Then the look, keyboard included, on that version; the condition for `Rules:DocketCandidates` stays open until then, and until #4873 (typed correction lost on a tab switch) is fixed. The look at the PCF forms still needs the owner's sign-in here.
+2. **Docketing as a workspace** (rre-601, #4871 merged `63a6025c54`, full tests passed; #4874 green, not merged; the owner replaced the header button, 2026-12-29). The old checklist is dropped: nobody looks at the button. After its merge rre-601 sends SHA, steps and a new checklist. Order (uac-r2): the Console FIRST, the layout row right after it (`scripts/Deploy-SystemWorkspaceLayouts.ps1`, `-WhatIf` first, never `-Force`; the row is seen by everybody on dev, so check that the owner's go for it exists). Then the look, keyboard included, on that version; the condition for `Rules:DocketCandidates` stays open until then, and until #4873 (typed correction lost on a tab switch) is fixed. The look at the PCF forms still needs the owner's sign-in here.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
 5. **Server build 110**, not planned: #4841 (ebilling, after its publish test; no restart during that test), #4859 (word-add-in, merged `ff5dc37501`; server only, back is safe; tell it LIVE), #4863 (mcp-r3, Copilot save wording, merged `cb3b9d1ca5`; no page; tell it LIVE, it repeats one check), #4866 (intake: email door and return ask where a document is filed, merged `1e0bb3350c`, server only; tell intake BEFORE the restart), #4870 (mcp-r3, no file lost on a slow Copilot create, merged `ba36244ca9`, server only; after LIVE it repeats the 30 MB create with START and DONE), #4875 (intake, merged `8da470be79`, new read-only MCP tool `spaarke_get_request_status`: ask mcp-r2 and mcp-r3 at the gate; tell intake LIVE, uac-r2 wants two real calls on dev). #4865 (onboarding job only, `0cb512617b`) needs no server deploy. Coming: rre-414's change (the timeline widget BEFORE the server or together with it), ai-consolidation's deleted conversations #4636 (server and Console together, people save open Compose drafts first). `Rules:Interpreter:*` stays unset.
@@ -56,11 +56,11 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 05:47Z)
+## Open for the owner (survey of the sessions, 2026-12-29 07:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
-1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; the engine image waits for it. Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page.
+1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; the engine image waits for it. Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. New 06:38Z: submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, build 110 with it and the ACME release wait for it.
 3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: may a create with about 30 MB of files take longer than the 30-second target (33 s measured; no file is lost with #4870)? Recommend yes; the alternative is saving the files in the background. Also a routing test done together.
 4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: import a company although its main contact is refused, with a warning (recommend yes, as it does).
@@ -80,8 +80,10 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "Build it" (04:44Z), being built. Here: sign in to the browser pane for the look at the PCFs. One ordinary email with an attachment to the dev mailbox.
-Nudged 05:50Z: rre-601 (#4871 green, then #4874; hand-over with the owner's go for the layout row). Answered by the owner 04:38Z to 04:44Z: admin monitoring's next tasks (#4872, green, asks about its merge soon), rre-408b, rre-601 (Docketing as a workspace), spa-r4. The rest of task 511 waits for RQST-0031 too.
+Nudged 07:50Z: rre-601 (#4874 green: merge, then the hand-over). The rest of task 511 waits for RQST-0031 too.
 
+24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: merge #4872 (held emails, Azure alerts, failed rules runs)? Green, no conflicts, alerts stay off (recommend yes; it then joins build 110).
+25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: may the Docketing entry go into the workspace list on dev, seen by everybody there, right after the Console publish (recommend yes; without it Docketing has neither a button nor an entry).
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
