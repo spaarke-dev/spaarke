@@ -347,6 +347,21 @@ public class OutputRouterTests
     }
 
     [Fact]
+    public async Task RouteToStoredSessionAsync_WorkProductDisposition_PersistsToTheRecordTheRunStartedFrom()
+    {
+        var persister = new RecordingWorkProductPersister(_sessionManager);
+        var started = BuildSessionWithHostContext();
+        _sessionManager.Stored = started with { HostContext = new ChatHostContext("matter", "0b4c30d1-bbbb-f111-ab0e-70a8a590c51c") };
+
+        await new OutputRouter(
+                _sessionManager, Mock.Of<ILogger<OutputRouter>>(), emailSender: null, workProductPersister: persister)
+            .RouteToStoredSessionAsync(started, BuildBinding() with { Disposition = BindingDisposition.WorkProduct }, ParseJson("{}"));
+
+        persister.Persisted.Should().ContainSingle().Which.HostContext.Should().Be(started.HostContext);
+        _sessionManager.PersistedSessions.Should().ContainSingle().Which.HostContext.Should().Be(_sessionManager.Stored.HostContext);
+    }
+
+    [Fact]
     public async Task RouteAsync_WorkProductDisposition_NoPersisterRegistered_StoresThenThrowsLoud()
     {
         var binding = BuildBinding() with { Disposition = BindingDisposition.WorkProduct };
@@ -622,6 +637,12 @@ public class OutputRouterTests
         }
 
         public List<ChatSession> PersistedSessions { get; } = new();
+
+        /// <summary>The session as it is stored now.</summary>
+        public ChatSession? Stored { get; set; }
+
+        internal override Task<ChatSession?> GetSessionReportingFaultsAsync(string tenantId, string sessionId, CancellationToken ct = default) =>
+            Task.FromResult(Stored);
 
         internal override Task UpdateSessionCacheAsync(ChatSession session, CancellationToken ct = default, bool awaitCosmosWrite = false)
         {

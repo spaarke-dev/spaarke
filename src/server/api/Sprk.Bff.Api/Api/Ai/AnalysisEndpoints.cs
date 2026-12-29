@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services;
@@ -18,6 +19,7 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.RecordCreation;
 
 namespace Sprk.Bff.Api.Api.Ai;
@@ -1389,8 +1391,13 @@ public static class AnalysisEndpoints
                 "Promote: bind failed after Analysis {AnalysisId} create for session {SessionId} — compensating by deleting the Analysis (corr={CorrelationId})",
                 analysisId, request.SessionId, correlationId);
             await CompensatePromoteAnalysisDeleteAsync(entityService, analysisId, correlationId, logger);
-            return AnalysisProblem(StatusCodes.Status500InternalServerError, "Internal Server Error",
-                "Failed to bind the session to the new analysis.");
+            return ex switch
+            {
+                SdapProblemException { Code: DeletedSessionMarker.SessionDeletedCode } => DeletedSessionMarker.SessionDeletedProblem(httpContext),
+                SdapProblemException { Code: SessionPersistenceService.StoreUnavailableCode } => SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext),
+                _ => AnalysisProblem(StatusCodes.Status500InternalServerError, "Internal Server Error",
+                    "Failed to bind the session to the new analysis."),
+            };
         }
 
         if (promoted is null)

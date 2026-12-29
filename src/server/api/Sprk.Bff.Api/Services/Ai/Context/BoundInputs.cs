@@ -94,14 +94,6 @@ public sealed record BoundInputs
     public SessionContextFingerprint? Fingerprint { get; init; }
 
     /// <summary>
-    /// The session AS RETURNED by the fingerprint append (fingerprint-inclusive), or null when no
-    /// fingerprint was written. The caller MUST route its output write on top of THIS instance — the
-    /// fingerprint write and the output write are both read-modify-write on the session, so writing the
-    /// output over a pre-fingerprint snapshot would clobber the just-written fingerprint (ADR-040 append-only).
-    /// </summary>
-    public ChatSession? UpdatedSession { get; init; }
-
-    /// <summary>
     /// The per-turn ContextEnvelope token-budget report (FR-B-05, task 054) — counts only (NFR-07). Covers
     /// the stable-prefix fragment slices the Binder assembles (Environment/User/Business) plus the envelope
     /// ceiling; the Conversation ledger tail carries no content in the envelope (ADR-040 references-only), so

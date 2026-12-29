@@ -70,6 +70,30 @@ public interface IOutputRouter
         JsonElement output,
         IReadOnlyList<string>? sourceRefs = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <see cref="RouteAsync"/> for the result of a run in a stored session: the entry is added to the session as it is stored
+    /// now, with everything that was saved to it while the run worked.
+    /// </summary>
+    /// <param name="startedFrom">
+    /// The session the run was made from. What the entry belongs to (<see cref="SessionOutput.DocumentRef"/>) and the host record a
+    /// <c>work_product</c> is saved to come from it, never from the session as it is stored now.
+    /// </param>
+    /// <param name="binding">As in <see cref="RouteAsync"/>.</param>
+    /// <param name="output">As in <see cref="RouteAsync"/>.</param>
+    /// <param name="sourceRefs">As in <see cref="RouteAsync"/>.</param>
+    /// <param name="change">What else the run changes in the session, applied to the stored one and saved in the same write.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <exception cref="Infrastructure.Exceptions.SdapProblemException">
+    /// Nothing was saved: the session is deleted, or it could not be read (<see cref="ChatSessionManager.GetSessionToSaveAsync"/>).
+    /// </exception>
+    Task<RoutedOutput> RouteToStoredSessionAsync(
+        ChatSession startedFrom,
+        Binding binding,
+        JsonElement output,
+        IReadOnlyList<string>? sourceRefs = null,
+        Func<ChatSession, ChatSession>? change = null,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -178,12 +202,44 @@ public sealed class OutputRouter : IOutputRouter
     }
 
     /// <inheritdoc />
-    public async Task<RoutedOutput> RouteAsync(
+    public Task<RoutedOutput> RouteAsync(
         ChatSession session,
         Binding binding,
         JsonElement output,
         IReadOnlyList<string>? sourceRefs = null,
+        CancellationToken cancellationToken = default) =>
+        StoreAndRouteAsync(session, session, binding, output, sourceRefs, cancellationToken);
+
+    /// <inheritdoc />
+    public async Task<RoutedOutput> RouteToStoredSessionAsync(
+        ChatSession startedFrom,
+        Binding binding,
+        JsonElement output,
+        IReadOnlyList<string>? sourceRefs = null,
+        Func<ChatSession, ChatSession>? change = null,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(startedFrom);
+
+        var stored = await _sessionManager
+            .GetSessionToSaveAsync(startedFrom.TenantId, startedFrom.SessionId, cancellationToken)
+            .ConfigureAwait(false);
+        return await StoreAndRouteAsync(
+                startedFrom, change is null ? stored : change(stored), binding, output, sourceRefs, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Adds the entry to <paramref name="session"/>, saves it, then routes. What the entry belongs to comes from
+    /// <paramref name="startedFrom"/>.
+    /// </summary>
+    private async Task<RoutedOutput> StoreAndRouteAsync(
+        ChatSession startedFrom,
+        ChatSession session,
+        Binding binding,
+        JsonElement output,
+        IReadOnlyList<string>? sourceRefs,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(binding);
@@ -209,7 +265,7 @@ public sealed class OutputRouter : IOutputRouter
             Disposition = binding.Disposition.ToLedgerValue(),
             Payload = capped.Payload,
             SourceRefs = sourceRefs is { Count: > 0 } ? sourceRefs : null,
-            DocumentRef = SessionContentRestore.DocumentRefOfNewRow(_httpContextAccessor?.HttpContext, session),
+            DocumentRef = SessionContentRestore.DocumentRefOfNewRow(_httpContextAccessor?.HttpContext, startedFrom),
             CreatedAt = DateTimeOffset.UtcNow,
         };
 
@@ -318,7 +374,7 @@ public sealed class OutputRouter : IOutputRouter
             // store-precedes-persistence); a persistence failure propagates AFTER the
             // ledger write — the entry stays addressable, the invocation fails loudly.
             case BindingDisposition.WorkProduct:
-                await PersistWorkProductAsync(entry, binding, session, cancellationToken).ConfigureAwait(false);
+                await PersistWorkProductAsync(entry, binding, startedFrom, cancellationToken).ConfigureAwait(false);
                 return new RoutedOutput { Entry = entry, Session = updated, Outcome = outcome };
 
             // Notification (FR-14, task 033): create the durable appnotification via the Layer-A seam
