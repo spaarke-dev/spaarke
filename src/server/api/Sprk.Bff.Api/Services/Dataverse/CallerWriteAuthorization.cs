@@ -126,10 +126,15 @@ internal static class CallerWriteAuthorization
             : Outcome.Allowed;
     }
 
-    /// <summary>The one column of an IP right a create may name while it is field-secured: the stage the right starts in.</summary>
-    private static bool IsStageOfANewRight(string table, string column) =>
+    /// <summary>The columns of an IP right a create may name while they are field-secured, because the right's create rules decide on their values: the stage
+    /// the right starts in, its filing date and its national-phase entry date. A closed list of its own: a further column needs its own decision, also one
+    /// that joins <see cref="Ip.IpBaseDateRule.BaseDateColumns"/>.</summary>
+    internal static readonly IReadOnlyList<string> SecuredColumnsOfANewRight =
+        [Ip.IpClassificationRules.StageColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.FilingDateColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.NationalPhaseEntryDateColumn];
+
+    private static bool IsDecidedByTheRulesOfANewRight(string table, string column) =>
         string.Equals(table.Trim(), Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(column, Ip.IpClassificationRules.StageColumn, StringComparison.OrdinalIgnoreCase);
+        && SecuredColumnsOfANewRight.Contains(column, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>(3) of <see cref="CheckCallerMayCreateAsync"/>: no column the row sets is under field-level security.</summary>
     private static async Task<Outcome> NoFieldSecuredColumnAsync(
@@ -142,13 +147,15 @@ internal static class CallerWriteAuthorization
         // #2799 (uac-r2): and a LOCKED invoice-family column (InvoiceFamilyLockedWrite.LockedColumnsOf) — secured so that only this
         // server writes it — for the same reason: what this server asks before writing it is (2) (AppendTo AS THE CALLER on
         // every record a lookup names) and (1) (the table's Create and Append), and the create is written app-only.
-        // spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22): and the stage a new IP right starts in (IsStageOfANewRight) — secured so that
-        // only this server writes it — for the same reason: what this server asks before writing it is (2) (AppendTo AS THE CALLER on
-        // the stage row), (1), and the right's create rules, which decide the stage (IpStatusRules.CheckAsync, IpBaseDateRule.CreateRule,
-        // IpCreateApprovalRule). Those rules run only on the create pipeline, so only it may ask this question (CreateCheckCallSiteGuardTests).
+        // spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22 the stage, 2026-12-28 the dates): and the stage a new IP right starts in, its filing date and
+        // its national-phase entry date (SecuredColumnsOfANewRight) — secured so that only this server writes them — for the same reason: what this
+        // server asks before writing them is (2) (AppendTo AS THE CALLER on the stage row; a date names no record), (1), and the right's create rules,
+        // which decide on them: the stage by IpStatusRules.CheckAsync, IpBaseDateRule.CreateRule and IpCreateApprovalRule; the dates by
+        // IpInternationalFilingDateRule.CreateRule (a filing date that comes from the parent is the parent's, in every stage) and IpBaseDateRule.CreateRule.
+        // Those rules run only on the create pipeline, so only it may ask this question (CreateCheckCallSiteGuardTests).
         var bffManaged = BffManagedPairColumnsOf(table);
         var locked = InvoiceFamilyLockedWrite.LockedColumnsOf(table);
-        var asked = item.Columns.Where(c => !bffManaged.Contains(c) && !locked.ContainsKey(c) && !IsStageOfANewRight(table, c)).ToArray();
+        var asked = item.Columns.Where(c => !bffManaged.Contains(c) && !locked.ContainsKey(c) && !IsDecidedByTheRulesOfANewRight(table, c)).ToArray();
         var columnFilter = string.Join(" or ", asked.Select(c => $"LogicalName eq '{c}'"));
         if (asked.Length > 0 || item.Columns.Count == 0)
         {

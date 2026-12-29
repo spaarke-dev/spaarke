@@ -399,6 +399,31 @@ public class IpInternationalFilingDateTests
         Verdict(await SharedAsync(new InvariantRow(Right(type, parent, filing), InvariantOperation.Create), reader)).Should().Be(expected, "the registry");
     }
 
+    /// <summary>The create rule goes by the filing type and the parent only: the same answer in every stage, without a read of it.</summary>
+    [Theory]
+    [InlineData(false, false, "ip_filing_date_not_pct")]
+    [InlineData(false, true, "ip_filing_date_not_pct")]
+    [InlineData(true, false, "ip_filing_date_not_european")]
+    [InlineData(true, true, "ip_filing_date_not_european")]
+    public async Task ACreate_WithAnotherDateThanTheParents_IsRefused_WhateverTheStage(bool european, bool namesAStage, string code)
+    {
+        var values = new Dictionary<string, object?>
+        {
+            ["sprk_filingtypeid"] = european ? PartType : PhaseType,
+            ["sprk_parentrightid"] = ParentId,
+            ["sprk_filingdate"] = "2023-06-02",
+        };
+        if (namesAStage)
+            values["sprk_stageid"] = Guid.NewGuid(); // Planned, active or closed: the reader below knows no stage
+
+        var type = european ? TypeCase.Validation : TypeCase.Phase;
+        var reader = Reader(type, european ? ParentCase.EuropeanWithDate : ParentCase.PctWithDate);
+        var result = await IpInternationalFilingDateRule.CheckCreateAsync(
+            new IpRuleRow("sprk_ipright", values), (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
+
+        result.Refusal!.Code.Should().Be(code);
+    }
+
     [Fact]
     public async Task ACreate_WhoseReadFaults_IsUndecided_WithItsLogCode()
     {
