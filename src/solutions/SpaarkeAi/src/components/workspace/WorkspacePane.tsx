@@ -411,7 +411,8 @@ const COMPOSE_LAYOUT_NAME = 'Compose';
 
 /**
  * The workspace `layout` is open, so it is not opened again at the start. The Compose layout opens as a tab of the type `compose`:
- * it is open when a Compose tab has neither a document nor text. A tab that came back without its content does not count.
+ * it is open when a Compose tab has neither a document nor text in its data. A tab that came back without its content does not
+ * count. A tab whose typed text is only in the browser does: it comes back with that text, and no empty tab opens beside it.
  */
 export function isLayoutOpen(
   tabs: readonly Pick<SerializableWorkspaceTab, 'widgetType' | 'widgetData' | 'state'>[],
