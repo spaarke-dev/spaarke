@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="609" project="spaarke-rules-engine-r1">
   <metadata>
-    <title>Console Docketing screen: rules notices and suggested Actions, opened from the Workspace header (issue #4477)</title>
+    <title>Console Docketing screen: rules notices and suggested Actions, as a standard workspace (issue #4477)</title>
     <phase>1 Official-rule spine</phase>
     <gate>/conflict-check (SpaarkeAi hot path)</gate>
     <status>completed</status>
@@ -15,13 +15,13 @@
     <tags>frontend, react, fluent-ui, spaarke-ai</tags>
   </metadata>
 
-  <prompt>Show the rules engine's notices in the Console. Add one Workspace tab, Docketing, with two views: Notices and Suggested Actions (the review queue of task 600). A Docketing button in the Workspace pane header opens it and shows how many notices are waiting.</prompt>
+  <prompt>Show the rules engine's notices in the Console. Add one standard workspace, Docketing, with two views: Notices and Suggested Actions (the review queue of task 600). It is chosen, pinned and opened as Calendar, Matters and Email are.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke Console workspace widget framework.</role>
   <goal>A person who has a rules notice sees it in the Console, in words that fit its outcome kind, with the name of the record it names when that person can read it, opens the record from there, and dismisses the notice.</goal>
 
   <context>
-    <background>Owner, 2026-12-28: one Docketing entry with both screens, opened by a button at the top of the Workspace pane. Client only: the notice reads (GET /api/notifications/pending, POST /api/notifications/{id}/dismiss) exist. A live push carries only a row id and a kind, so the screen reads the pending list.</background>
-    <hot-path-declaration>src/solutions/SpaarkeAi: components/workspace/WorkspacePane.tsx (one element in the header slot), components/workspace/DocketingButton.tsx (new), services/notificationsBootstrap.ts (one handler). Spaarke.AI.Widgets register-workspace-widgets.ts: one entry. No BFF file. /conflict-check 2026-12-28: no open PR touches these files.</hot-path-declaration>
+    <background>Owner, 2026-12-28: one Docketing entry with both screens. It was first built with a button in the Workspace header (PR 4820); the owner then asked for a standard workspace section and no button. Client only: the notice reads (GET /api/notifications/pending, POST /api/notifications/{id}/dismiss) exist. A live push carries only a row id and a kind, so the screen reads the pending list.</background>
+    <hot-path-declaration>src/solutions/SpaarkeAi: components/workspace/WorkspacePane.tsx (the button of PR 4820 removed), services/notificationsBootstrap.ts (one handler). The section itself is in src/solutions/LegalWorkspace, which the Console bundles. Spaarke.AI.Widgets register-workspace-widgets.ts: one entry. No BFF file. /conflict-check 2026-12-28: no open PR touches these files.</hot-path-declaration>
     <outcome-kinds>
       Every kind the server writes (RulesNoticeEnvelope.cs):
       Notify: names a Matter, Project, Work Assignment or, when the source Action names none of them, the source Action (sprk_event). ruleKey: the rule's key.
@@ -35,8 +35,9 @@
     <keep-apart>One function decides, `candidateNotices` of task 600. The Suggested Actions view shows what it takes; the Notices view shows every other rules-notice row. So no row is in both, and no row is in neither.</keep-apart>
     <restored-tab>Widget type `docketing` takes no mount data: no members to keep (told to spaarke-ai-platform-consolidation-r1 for #4636). `docket-review-queue` has none either.</restored-tab>
     <relevant-files>
-      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketingWidget.tsx, DocketingNotices.tsx, DocketingNoticesModel.ts, pendingNotices.tsx, noticesChanged.ts, docketingEntry.ts (what the host loads: type, label, count)</file>
-      <file role="new">src/solutions/SpaarkeAi/src/components/workspace/DocketingButton.tsx</file>
+      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketingWidget.tsx, DocketingNotices.tsx, DocketingNoticesModel.ts, pendingNotices.tsx, noticesChanged.ts</file>
+      <file role="new">src/solutions/LegalWorkspace/src/sections/docketing.registration.ts</file>
+      <file role="modify">src/solutions/LegalWorkspace/src/sectionRegistry.ts, sections/index.ts, Spaarke.UI.Components WorkspaceShell/sectionMetadataCatalog.ts, scripts/system-layouts.json (one entry each)</file>
       <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketReviewQueueWidgetNotices.tsx (uses the shared hook and list)</file>
       <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/register-workspace-widgets.ts (one entry), src/index.ts (exports for the host)</file>
       <file role="modify">src/client/shared/Spaarke.Notifications/src/types.ts (comments on outcomeKind and ruleKey)</file>
@@ -70,7 +71,7 @@
     <step order="1">Move the reading, dismissing and focus handling of task 600's notices into a shared hook and list; its tests stay unchanged and pass.</step>
     <step order="2">Write the words per outcome kind and the record read.</step>
     <step order="3">Build the Docketing tab with its two views and register it.</step>
-    <step order="4">Add the header button with its count, and the `rules-notice` handler that asks the open views and the button to read again.</step>
+    <step order="4">Register the workspace section with its layout row, and the `rules-notice` handler that asks the open views to read again.</step>
     <step order="5">Tests for every criterion below; light and dark pictures for the owner.</step>
     <step order="6">Run client-tests.yml on the branch with package_filter=Spaarke.AI.Widgets and dry_run_alerts=true before the merge: a PR's own checks do not run that package's tests.</step>
   </steps>
@@ -80,7 +81,7 @@
   </escalation>
 
   <justification>
-    <existing>The notices list above the review queue (task 600), the review queue widget, the pending and dismiss routes, the Workspace pane header.</existing>
+    <existing>The notices list above the review queue (task 600), the review queue widget, the pending and dismiss routes, the workspace sections of LegalWorkspace.</existing>
     <extension>The hook, the list and the queue are reused; a second widget type is needed because the queue is for reviewers and a notice can reach anyone.</extension>
     <cost-of-doing-nothing>A person must be able to see, open and dismiss their docketing notices in the Console, and to open the review queue there.</cost-of-doing-nothing>
   </justification>
@@ -93,18 +94,20 @@
     <criterion testable="true">For any mix of kinds every rules-notice row appears in exactly one of the two views.</criterion>
     <criterion testable="true">Negative: a record that cannot be read is not named and has no Open button; the notice can still be dismissed.</criterion>
     <criterion testable="true">The same row delivered twice shows one notice.</criterion>
-    <criterion testable="true">A dismissed notice goes away in the list and in the count, and a late read does not bring it back. A failed dismissal keeps it and says so.</criterion>
-    <criterion testable="true">Negative: when the notices cannot be read, the view says so, and the button shows no number.</criterion>
-    <criterion testable="true">The button opens the Docketing tab, is absent in Compose launch mode, and its accessible name says how many notices wait.</criterion>
+    <criterion testable="true">A dismissed notice goes away in the list and in its view's count, and a late read does not bring it back. A failed dismissal keeps it and says so.</criterion>
+    <criterion testable="true">Negative: when the notices cannot be read, the view says so, and shows no number.</criterion>
+    <criterion testable="true">Docketing is one of the standard workspaces: its layout row, its section and the layout wizard's entry agree, and the Workspace header has no Docketing button.</criterion>
     <criterion testable="true">A correction typed on a review card is still there after switching to Notices and back.</criterion>
     <criterion testable="true">No text a person reads holds the word "Missed".</criterion>
   </acceptance-criteria>
 
   <notes>Issue: https://github.com/spaarke-dev/spaarke/issues/4477. TASK-INDEX.md and current-task.md are edited by the project coordinator.
 
-Completed 2026-12-28. Choices: the owner chose a button in the Workspace header over a Dataverse bell or a menu entry. The count covers both views. A record is read once per notice and again on Refresh, not on each push. A dismissal is told to the other lists with its id, so that a late answer does not bring it back there. The count goes on while the session renews its token.
+Completed 2026-12-28; changed to a standard workspace on 2026-12-28 on the owner's decision. Choices: Docketing is a LegalWorkspace section over the shared widget, as Calendar, Matters and Email are. A record is read once per notice and again on Refresh, not on each push. A dismissal is told to the other lists with its id, so that a late answer does not bring it back there.
 
-Known limits: the button shows no number both when none wait and when the notices cannot be read (the tab says which); a tab that is opened again starts on Notices; a person the queue refuses as external sees no notices about suggestions in it.
+Rollout: run scripts/Deploy-SystemWorkspaceLayouts.ps1 before or together with the Console deploy. Docketing is listed only where its layout row exists; a Console deploy does not create the row.
+
+Known limits: the number of waiting notices is shown inside the workspace only, because a workspace tab has no place for a number; a tab that is opened again starts on Notices; a person the queue refuses as external sees no notices about suggestions in it.
 
 Review: one independent pass, seven findings, all fixed, each with a test or the Console type check. spaarke-ai-platform-consolidation-r1 has been told: `docketing` needs no members to be restored.
 
