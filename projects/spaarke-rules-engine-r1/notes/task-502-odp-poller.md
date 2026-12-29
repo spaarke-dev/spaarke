@@ -45,8 +45,10 @@ are not read. None of these is an office quota.
   (`ScheduledJobHostOptions.MaxRunDuration`).
 - A response is read only when a bag names the asked number. Five or more requests all answered "no record" end the run as not successful
   (`connector.all_no_record`).
-- Shortly before every request, the 429 retry included, the poller asks again whether the right is still ordinary, in groups of at most 50; an
-  answer counts for two minutes. A right that no longer is, or could not be checked, is counted in `leftOut` and keeps its cursor.
+- An answer is written only when the row's Access Permission can be told. The poller asks this after the office answered and before anything of
+  the answer is kept or logged. Otherwise the right is counted in `waiting`, its cursor stays, and the next run asks the office again. A question
+  that faults counts as a right that could not be read.
+- An answer the candidate store cannot take leaves nothing of itself either: no unmapped code and no count.
 - A 429 wait is kept for at most 24 hours; a wait asked for over one hour is logged as a warning.
 - Calls to the office's host are left out of HTTP traces, because the request path carries the application number. They therefore do not
   appear as dependencies in Azure Monitor; the job's heartbeat carries the counts.
@@ -56,7 +58,11 @@ are not read. None of these is an office quota.
 Held in `ITenantCache` with no expiry (the existing watermark precedent, `RecordSyncJob`). No Dataverse column or table.
 
 - Per right, kept under its id with the number's hash inside the value: the first window start and the set of events the intake has taken; and the keys of unmapped events already counted.
-- Per connector: the resume point, the 429 wait, and the unmapped-codes list.
+- Per connector: the resume point, the 429 wait, the unmapped-codes list, and the list of rights whose answer could not be written.
+
+**Answers that could not be written.** The list holds the right's id and the first day, at most 200 rights, the oldest kept. A right leaves it when an
+answer was written or when it is no longer watched. After more than 7 days the right is a case (`officeAnswerWaiting`) on the docketing
+administrators' list, for those who can read it. A flushed cache starts the days again.
 
 **A corrected number** starts its own window, so its events are offered even when the earlier number had one with the same code and date:
 
@@ -81,8 +87,7 @@ logged when a code is new to the list; a code leaves the list once it maps for e
 ## What leaves the environment
 
 For each watched right (active, not closed, US patent or design, digits-only number): its application number, sent with the
-environment's key. Nothing else from the right. Rights that are secure or Restricted, or whose state cannot be determined, are left out
-and counted in the heartbeat (`leftOut`); a check that could not be made also makes the run not successful (`connector.secure_check_failed`).
+environment's key. Nothing else from the right. The USPTO pollers may ask about every active right.
 
 ## Placement Justification
 

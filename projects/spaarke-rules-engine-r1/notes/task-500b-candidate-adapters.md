@@ -267,8 +267,9 @@ Component justification: the adapters replace the existing stand-ins and need no
 | `reviewerCannotRead` | none | the entry | the reviewer can read the right, or is another person |
 | `eventNotTold` | none | the entry (`RunCandidate.EventNotTold`) | it stays |
 | `actionNotAsConfirmed` | `moved`, `not_as_confirmed` | the entry (`RunCandidate.ActionMismatch`) | the Action is as confirmed again, or is deleted |
+| `officeAnswerWaiting` | none; it has no candidate id | the office connectors' lists of answers that could not be written, after more than 7 days (task 502) | an answer is written, or the right is no longer watched |
 
-- **Route.** `GET /api/rules/review-queue/attention`, gated like the labelled examples and paged by candidate. A case is listed when the caller can read its right. `notAllShown` is one flag for the whole list and is the same on every page.
+- **Route.** `GET /api/rules/review-queue/attention`, gated like the labelled examples and paged by candidate, or by right where a case has none. A case is listed when the caller can read its right. `notAllShown` is one flag for the whole list and is the same on every page.
 - **Confirming a stopped candidate again** stores the person and time of that confirmation, clears the reason and begins the tries again.
 - **Other readers of the table.** The job status, the intake's runs, the onboarding's stage runs and the readers of rules runs do not take an entry; the secure child reconciler, the repair pass and the core stamps do not read the table. `CandidateRegisterTests.Readers.cs` holds one test for each.
 
