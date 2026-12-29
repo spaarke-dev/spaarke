@@ -91,11 +91,10 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         [FactsType + ".FamilyUnread"] = ["sprk_ipright.sprk_familyid"],
     };
 
-    /// <summary>The columns of the derivation that the renewal targets do not cover, each with its reason.</summary>
+    /// <summary>The columns of the derivation that no target covers, each with its reason.</summary>
     private static readonly IReadOnlyDictionary<string, string> KeyFieldsOfTheDerivation = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["sprk_ipright.sprk_parentrightid"] = "A key field of the right: how it is changed is pinned by the key-field guards (IpKeyFieldApplicationWriteGuardTests).",
-        ["sprk_ipright.sprk_familyid"] = "A key field of the right: it changes only with the move to another family, pinned by the same guards.",
+        ["sprk_ipright.sprk_familyid"] = "How a right's family is changed is decided before the renewal switch goes on.",
     };
 
     private static List<string> DerivationColumnsNotRequired(string psd1)
@@ -283,7 +282,7 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
             Assert.Contains(column, KeptAbandonColumnsNotRequired(text.Replace($"'{column.Split('.')[1]}'", "'sprk_other'", StringComparison.Ordinal))));
     }
 
-    [Fact(DisplayName = "IP renewal standing decision: StandingDerivationColumns is exactly what the derivation reads, and each but the right's two look-ups is in the required field-security list; controls fire")]
+    [Fact(DisplayName = "IP renewal standing decision: StandingDerivationColumns is exactly what the derivation reads, and each but the right's family is in the required field-security list; controls fire")]
     public void TheStandingDerivation_ReadsThePinnedList_AndItIsRequired()
     {
         var start = MethodOf(typeof(IpRenewalDecisionRules), nameof(IpRenewalDecisionRules.StandingDecisionOf));
@@ -294,6 +293,7 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
 
         var text = File.ReadAllText(ExpectedListPath);
         Assert.Empty(DerivationColumnsNotRequired(text));
+        Assert.Empty(KeyFieldsOfTheDerivation.Keys.Intersect(ExpectedColumns(text))); // a column that a target covers is no exception
 
         // Must fire: a read with no mapping, and each column dropped from the required list.
         var withoutParent = ColumnsOfStandingFacts.Where(p => p.Key != FactsType + ".ParentUnread").ToDictionary(p => p.Key, p => p.Value);
