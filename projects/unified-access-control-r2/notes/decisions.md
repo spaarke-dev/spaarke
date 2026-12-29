@@ -3870,3 +3870,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4906 (IP, script reports): AGREE at 418b6baca965b1a3ac5362e98068a1c391a618ee by reading; landed SHA to come. Same report rule for OntologyWriterUnit.ps1 and the Set-SecureFlag, Set-ThreadFlag, Set-RegardingPair field-security scripts: uac-r2, one small PR later.
 - 2026-12-29 PR 4901 (consolidation-r1, current chat and playbook kept per signed-in person): AGREE at 60602a3196bdbef620b0f25f3f903266a88bed24 by reading; landed SHA to come; two looks on dev with the #4636 checks.
 - 2026-12-29 PR 4889 (system alerts 023b) landed 2bb283572d22027600d09458e384cc4dde038cd4, verified; the only change after the AGREE is one guide sentence. Not deployed.
+- 2026-12-29 PR 4897 landed bca7946f89702ab2f4f52d91113d1f10695773c7, verified (exactly the agreed head).
