@@ -3847,3 +3847,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 IP PR 4888 (IP branch to master): AGREE at a662c959f02122879b07623bbfc9ebbcb7d7cbc2 (one checkout line, a note, clean merge of master); replaces cf444d0e11. Landed SHA to come.
 - 2026-12-29 consolidation-r1 PR 4890: AGREE at 19f6e9fa52de510946494b640794d7dbb9e2278d (the 20-file limit is checked again before a file is added, clean merge of master); replaces 1439b95b0b. Landed SHA to come.
 - 2026-12-29 issue #4893 (clearing the host of a chat session can overwrite what was saved in between): uac-r2 fixes it after PR 4890 is merged.
+- 2026-12-29 rules row 160 (a person's change to a Task stays visible after an engine write, before the switch goes on): shape v1 answered YES with conditions (private note). Own slice after 405ap S3; one pass and the full SHA to uac-r2.
