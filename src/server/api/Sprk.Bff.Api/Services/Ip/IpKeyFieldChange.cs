@@ -42,8 +42,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>The stored base dates</b> are the application's read of them, after the person's own read of the right: for every comparison, for whether the right
 /// holds a filing date, and for the date a change request names as replaced. One that is stored and is no date is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
 /// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
-/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: one 403
-/// <c>record_creation.denied</c>), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
+/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: 403
+/// <c>record_creation.denied</c>, or 503 when a question got no answer), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
 /// (<see cref="StoredStatusRefusalAsync"/>). A family has none of the three, so its change asks neither.</para>
 /// <para><b>Identity.</b> The identity columns are derived again from the row as it will be (<see cref="IpIdentity.DeriveAsync"/>,
 /// the same derive as the create). The write is conditional on the row's version as read: a write in between answers 412 and
@@ -1013,8 +1013,8 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>
     /// DEF-40 (c): Write on the right, asked AS THE CALLER before the comparison above and any rule, and Append too when the change points a lookup at
-    /// another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. Denied, unknown and faulted are the stage change's one 403
-    /// <c>record_creation.denied</c>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
+    /// another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. A right that is missing is 403
+    /// <c>record_creation.denied</c>; a question that got no answer is 503, as in <see cref="CallerMayMakeChangeAsync"/>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
     /// </summary>
     private static async Task<(Guid Person, IResult? Refusal)> CallerWriteAsync(
         Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
@@ -1026,10 +1026,11 @@ internal static partial class IpKeyFieldChange
         string? fault = null;
         try
         {
-            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+            var me = await CallerWriteAuthorization.WhoAmIAsync(asked, ct).ConfigureAwait(false);
             if (me.Failure is null)
             {
-                var rights = await CallerWriteAuthorization.RightsOnAsync(user, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
+                var rights = await CallerWriteAuthorization.RightsOnAsync(asked, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
+        var asked = new CallerQuestions(user);
                     .ConfigureAwait(false);
                 if (rights.HasFlag(needed))
                     return (me.SystemUserId, null);
@@ -1040,8 +1041,15 @@ internal static partial class IpKeyFieldChange
             fault = ex.GetType().Name;
         }
 
-        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Needed: {Needed} | Fault: {Fault} (traceId={TraceId})",
-            id, RecordCreationRefusal.DeniedCode, needed, fault, traceId);
+        if (fault is not null || asked.OneWasNotAnswered)
+        {
+            logger.LogWarning("[IP-KEY-CHANGE] {Id}: the caller's rights were not answered; nothing was changed | Needed: {Needed} | Fault: {Fault} (traceId={TraceId})",
+                id, needed, fault, traceId);
+            return (Guid.Empty, CallerFailure(
+                DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The caller's rights were not answered."), traceId));
+        }
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Needed: {Needed} (traceId={TraceId})", id, RecordCreationRefusal.DeniedCode, needed, traceId);
         return (Guid.Empty, Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
             "Your permission to make this change could not be confirmed, so nothing was changed.", traceId));
     }

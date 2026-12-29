@@ -60,7 +60,7 @@ public static class IpEndpoints
                 "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller, but a change that gives a right another " +
                 "filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
                 "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written); for a right, " +
-                "the caller's Write on it is confirmed first (403 record_creation.denied when denied or not confirmed), then its stored status " +
+                "the caller's Write on it is confirmed first (403 record_creation.denied; 503 when a question gets no answer), then its stored status " +
                 "(500 ip_check_failed when it cannot be confirmed; 409 ip_change_conflict when the right changed); " +
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
                 "ip_identity_duplicate. A new filing type on a right in an active stage needs the base date its creating Action code names, " +
