@@ -2,6 +2,7 @@
 # subgrid Add / Delete that would write an IP row outside the BFF. Pure file transformation, dry run by default.
 #
 # Task 054 adds the trademark class and design item tables to the hide list (their subgrids are on the trademark and design forms).
+# The right's sub-lists offer no Add Existing: a right is filed under a family or a parent right only through Spaarke's own dialogs.
 # Must-fire: the right and family New are hidden and replaced by a wizard button carrying the create privilege rule; a link,
 # inventor and owner table loses Add New / Add Existing / New and every Delete; a second -Apply gives the same file (idempotent);
 # an existing command survives.
@@ -58,6 +59,29 @@ Describe 'Merge-IpCreateRibbon.ps1' {
             $cmd.SelectSingleNode(".//*[local-name()='DisplayRule']").GetAttribute('Id') | Should -Be 'sprk.CreatePrivilege.sprk_ipright.DisplayRule'
         }
         $doc.SelectSingleNode("//*[local-name()='CommandDefinition' and @Id='sprk.IpCreate.sprk_ipright.SubGrid.New.Command']//*[local-name()='JavaScriptFunction']").GetAttribute('FunctionName') | Should -Be 'Spaarke.Commands.Wizards.openCreateIpRightFromForm'
+        Remove-Item $p
+    }
+
+    It 'hides the platform Add Existing on the sub-lists of the right' {
+        $p = New-Ribbon
+        Merge $p 'sprk_ipright' -apply
+        (Hides $p) | Should -Contain 'Mscrm.SubGrid.sprk_ipright.AddExistingStandard'
+        Remove-Item $p
+    }
+
+    It 'the SpaarkeMaster ribbon of the right carries exactly the hides the script writes' {
+        $p = New-Ribbon
+        Merge $p 'sprk_ipright' -apply
+        $source = Join-Path $PSScriptRoot '../../src/dataverse/solutions/SpaarkeMaster/Entities/sprk_ipright/RibbonDiff.xml'
+        (Hides $source | Sort-Object) | Should -Be (Hides $p | Sort-Object)
+        (Hides $source) | Should -Contain 'Mscrm.SubGrid.sprk_ipright.AddExistingStandard'
+        Remove-Item $p
+    }
+
+    It 'hides no Add Existing of a table that does not ask for it' {
+        $p = New-Ribbon
+        Merge $p 'sprk_ipfamily' -apply
+        (Hides $p) | Should -Not -Contain 'Mscrm.SubGrid.sprk_ipfamily.AddExistingStandard'
         Remove-Item $p
     }
 
