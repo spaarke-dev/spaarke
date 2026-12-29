@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
 
@@ -266,8 +267,7 @@ public class SessionDispatchOrchestrator
             .ConfigureAwait(false);
         if (session is null)
         {
-            throw new InvalidOperationException(
-                $"Chat session '{request.SessionId}' not found for tenant '{request.TenantId}'.");
+            throw SessionNotFound(request);
         }
 
         // ── ADR-039: resolve the Binding BY ID — the chip's binding_id IS the routing
@@ -300,7 +300,7 @@ public class SessionDispatchOrchestrator
         // engine internals stay behind ICodedWorkflow.ExecuteAsync), and ANY other/undefined kind →
         // the same loud 422 as before (no silent fallback, no second dispatch protocol — ADR-039).
         // The kind decision lives ONLY here; the two executor legs below join the SAME
-        // store-before-render tail (OutputRouter.RouteAsync), so there is one ledger write and one
+        // store-before-render tail (OutputRouter.RouteToStoredSessionAsync), so there is one ledger write and one
         // render boundary regardless of kind.
         if (binding.ActionKind is not (ActionKind.Prompted or ActionKind.Coded))
         {
@@ -431,7 +431,7 @@ public class SessionDispatchOrchestrator
         }
 
         // Both executor legs (prompted / coded) produce the output JsonElement + its grounding source
-        // refs, then join the SAME store-before-render tail (OutputRouter.RouteAsync) below — one ledger
+        // refs, then join the SAME store-before-render tail (OutputRouter.RouteToStoredSessionAsync) below — one ledger
         // write, one render boundary, regardless of ActionKind (ADR-039 / ADR-040).
         JsonElement output;
         IReadOnlyList<string> sourceRefs = Array.Empty<string>();
@@ -570,8 +570,8 @@ public class SessionDispatchOrchestrator
             };
 
             // The context fingerprint + the output entry share the turn ordinal (max prior output turn + 1),
-            // so the "context selected" leg is anchored to the turn it grounds (OutputRouter allocates the
-            // SAME ordinal for the SessionOutput below — no output is appended between).
+            // so the "context selected" leg is anchored to the turn it grounds. The ordinal of the SessionOutput below is
+            // allocated when it is stored.
             var contextTurn = (session.Outputs is { Count: > 0 } ? session.Outputs.Max(o => o.Turn) : 0) + 1;
             var conversationTail = ConversationContextProducer.BuildConversationTail(session);
 
@@ -655,17 +655,12 @@ public class SessionDispatchOrchestrator
                 }
 
                 boundInputs = fileBind.Inputs!;
-                // The manifest readiness probe may have refreshed the session — carry the refreshed instance
-                // to the ledger write (preserves the pre-E-10 behavior where the probe's session flowed to RouteAsync).
+                // The manifest readiness probe may have refreshed the session: the run is made from the one its files were
+                // resolved in. The result belongs to the session it started from too.
+                SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [SessionLedger.DocumentRefOf(session)]);
                 session = fileBind.Session;
                 sourceRefs = fileBind.SourceRefs;
             }
-
-            // Route the output write on top of the fingerprint-inclusive session ContextBinder returned, so the
-            // output write (read-modify-write) does not clobber the context fingerprint just written (ADR-040
-            // append-only; both writes mutate the session). Falls back to the current session when no fingerprint
-            // was written (e.g. the session vanished from the store mid-turn).
-            session = boundInputs.UpdatedSession ?? session;
 
             // ai-advanced-capabilities-nda-r1 task 011 (corrected by the task-011 quality-gate fix bundle):
             // compose the per-request tier override (if any) OVER the resolved Binding's STORED override,
@@ -773,14 +768,25 @@ public class SessionDispatchOrchestrator
         // the addressable SessionOutput ({bindingId}@t{n}) through the session store FIRST, then routes
         // by disposition; the terminal chunk below renders FROM the stored entry's payload (render
         // follows store). SourceRefs carry the grounding file ids (identifiers only, NFR-07).
-        var routed = await _outputRouter
-            .RouteAsync(
-                session,
-                binding,
-                output,
-                sourceRefs: sourceRefs,
-                cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        // `session` is the one the run was made from: the entry belongs to what that session is about, and is added to the
+        // session as it is stored now.
+        RoutedOutput routed;
+        try
+        {
+            routed = await _outputRouter
+                .RouteToStoredSessionAsync(
+                    session,
+                    binding,
+                    output,
+                    sourceRefs: sourceRefs,
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+        {
+            throw SessionNotFound(request, ex);
+        }
+
         run.Stored(_timeProvider.GetUtcNow());
 
         // ── FR-P2-03: a successful dispatch of this Binding resolves any pending elicitation gate
@@ -818,6 +824,10 @@ public class SessionDispatchOrchestrator
             yield return AnalysisChunk.FromChips(transitionChips);
         }
     }
+
+    /// <summary>The session is not there, at the start or when the result is saved: the endpoints answer it with 404.</summary>
+    private static InvalidOperationException SessionNotFound(SessionDispatchRequest request, Exception? inner = null) =>
+        new($"Chat session '{request.SessionId}' not found for tenant '{request.TenantId}'.", inner);
 
     /// <summary>
     /// Whether <paramref name="args"/> name an output of the session ledger that the person may not have now, by the same

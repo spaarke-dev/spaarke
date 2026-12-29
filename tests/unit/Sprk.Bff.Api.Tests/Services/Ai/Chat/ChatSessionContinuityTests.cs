@@ -97,7 +97,7 @@ public class ChatSessionContinuityTests
         var initialFile = BuildEnrichedFile("f-001", "nda.pdf", classifiedDocType: "NDA");
         var session = BuildSessionWithFiles(new[] { initialFile });
 
-        SetupCacheSetSuccess();
+        SetupCacheHolding(session);
         _repoMock
             .Setup(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
@@ -168,7 +168,7 @@ public class ChatSessionContinuityTests
         var fileB = BuildEnrichedFile("f-B", "memo.pdf", classifiedDocType: "memo");
         var session = BuildSessionWithFiles(new[] { fileA, fileB });
 
-        SetupCacheSetSuccess();
+        SetupCacheHolding(session);
         _repoMock
             .Setup(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
@@ -447,8 +447,14 @@ public class ChatSessionContinuityTests
         { OwnerOid = TestSessionOwner.Oid };
     }
 
-    private void SetupCacheSetSuccess()
+    /// <summary>The cache holds <paramref name="session"/> until a write replaces it.</summary>
+    private void SetupCacheHolding(ChatSession session)
     {
+        _cacheMock
+            .Setup(c => c.GetAsync<ChatSession>(
+                TenantId, CacheResource, SessionId, CacheVersion,
+                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => session);
         _cacheMock
             .Setup(c => c.SetSlidingAsync(
                 It.IsAny<string>(),
@@ -459,6 +465,8 @@ public class ChatSessionContinuityTests
                 It.IsAny<TimeSpan>(),
                 It.IsAny<string>(),
                 It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, int, ChatSession, TimeSpan, string, CancellationToken>(
+                (_, _, _, _, written, _, _, _) => session = written)
             .Returns(Task.CompletedTask);
     }
 }

@@ -633,7 +633,9 @@ public static class ChatEndpoints
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
                 SequenceNumber: session.Messages.Count + 1);
-            session = await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+            // The turn goes on with the session it started from.
+            await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+            session = session with { Messages = [.. session.Messages, markerMessage] };
 
             // Emit matter_context_change SSE event before the turn is processed.
             // The client uses this to notify the user that prior document references are gone.
@@ -674,7 +676,9 @@ public static class ChatEndpoints
                     TokenCount: 0,
                     CreatedAt: DateTimeOffset.UtcNow,
                     SequenceNumber: session.Messages.Count + 1);
-                session = await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+                // The turn goes on with the session it started from.
+                await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+                session = session with { Messages = [.. session.Messages, markerMessage] };
             }
         }
         // === End AIPU2-028 ===
@@ -1137,10 +1141,8 @@ public static class ChatEndpoints
                 sessionId, fullResponse.Length);
 
             // Persist user message then assistant response to history (outside SSE stream). They are appended to the session as it
-            // is stored now, with everything that was written to it while the turn ran. A session store that cannot be read fails
-            // the turn; only a session that is not there is a deleted one.
-            var storedSession = await sessionManager.GetSessionReportingFaultsAsync(tenantId, sessionId, CancellationToken.None)
-                ?? throw DeletedSessionMarker.SessionDeleted();
+            // is stored now, with everything that was written to it while the turn ran. A session that cannot be read fails the turn.
+            var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, CancellationToken.None);
             var seqBase = storedSession.Messages.Count;
 
             var userMessage = new DvChatMessage(
@@ -1161,7 +1163,7 @@ public static class ChatEndpoints
                 Content: fullResponse.ToString(),
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
-                SequenceNumber: seqBase + 2);
+                SequenceNumber: updatedSession.Messages.Count + 1);
 
             await historyManager.AddMessageAsync(updatedSession, assistantMessage, CancellationToken.None);
 
@@ -1216,7 +1218,7 @@ public static class ChatEndpoints
         }
         catch (SdapProblemException ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
         {
-            // The session was deleted while the turn ran, or is no longer stored, so the turn is not kept. The stream is committed:
+            // The session was deleted while the turn ran, so the turn is not kept. The stream is committed:
             // the stable code goes in-band, the same shape as the errors above.
             logger.LogInformation("SendMessage not saved: session={SessionId}, code={Code}", sessionId, ex.Code);
             if (!cancellationToken.IsCancellationRequested)
