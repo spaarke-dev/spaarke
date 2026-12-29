@@ -241,7 +241,7 @@ Describe 'Set-IpFactsChangedJobType' {
             Get-Content -Raw (Join-Path $RepoRoot 'docs/data-model/sprk_processingjob.md') | Should -Match '\| \*\*10\*\* \| \*\*IP facts changed\*\* \|'
         }
         It 'never deletes, updates or relabels an option, and publishes one table' {
-            $script:Text | Should -Not -Match "UpdateOptionValue|DeleteOptionValue|OrderOption|PublishAllXml|-Method\s+'?(PUT|PATCH|DELETE)"
+            $script:Text | Should -Not -Match ('UpdateOptionValue|DeleteOptionValue|OrderOption|Publish' + "AllXml|-Method\s+'?(PUT|PATCH|DELETE)")
             $script:Text | Should -Match '<entity>\$Table</entity>'
         }
     }
