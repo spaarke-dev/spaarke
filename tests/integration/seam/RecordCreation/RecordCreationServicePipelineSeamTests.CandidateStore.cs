@@ -6,6 +6,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
@@ -193,6 +194,44 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         await FluentActions.Awaiting(() => CandidateStore().CreateAsync(Cand.Candidate(), CancellationToken.None)).Should().ThrowAsync<CandidateUnavailableException>();
         _creates.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "502 must-fire: while the row's owner is not decided nothing is written, no register entry is opened however often it is tried, and one code is logged and answered")]
+    [InlineData("the owner is refused")]
+    [InlineData("the owner cannot be read")]
+    public async Task CandidateCreate_WithoutAnOwner_LeavesNothing(string why)
+    {
+        var isRefused = why == "the owner is refused";
+        TheMatchedRight();
+        if (isRefused)
+            _world.WithRecord("sprk_ipfamily", CandidateFamily, Directory.ChildBu, isSecure: true, owningTeam: Directory.ChildTeam);
+        else
+            _resolverFault = new TimeoutException("down");
+        var code = isRefused ? CandidateEventCreator.OwnerNotDecidedCode : RecordCreationRefusal.OwnerUnavailableCode;
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            (await FluentActions.Awaiting(() => CandidateStore().CreateAsync(Cand.Candidate(), CancellationToken.None)).Should().ThrowAsync<CandidateUnavailableException>())
+                .Which.Message.Should().Contain(code).And.NotContain("record_owner_");
+        }
+
+        _creates.Should().BeEmpty();
+        _candidates.Entries.Should().BeEmpty();
+        _logger.Entries.Should().Contain(e => e.Message.Contains(isRefused ? RecordOwnerRefusal.SecureParentNotIsolated : code), "the create itself says why");
+        _creatorLog.Lines.Should().HaveCount(2).And.OnlyContain(l => l.Contains(code) && l.Contains(Cand.Right.ToString()) && !l.Contains("record_owner_"));
+    }
+
+    [Fact(DisplayName = "502 must-fire: a refusal that is not about the owner is still the create's own, after the register entry")]
+    public async Task CandidateCreate_RefusedForAnotherReason_IsTheCreatesOwnAnswer()
+    {
+        TheMatchedRight();
+        WithTestRule(_ => null); // a pre-write rule is a caller's only, so a system create is refused
+
+        (await FluentActions.Awaiting(() => CandidateStore().CreateAsync(Cand.Candidate(), CancellationToken.None)).Should().ThrowAsync<CandidateUnavailableException>())
+            .Which.Message.Should().Contain(RecordCreationRefusal.SystemPrincipalUnsupportedCode);
+
+        _creates.Should().BeEmpty();
+        _candidates.Entries.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "500b must-fire: an id that is another table's record is not a right: nothing is written")]
