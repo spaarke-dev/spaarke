@@ -91,7 +91,7 @@ The rest of task 511 waits for RQST-0031 too.
 26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: #4888 MERGED 18:16Z (`973580ff5c`). Every build after 111 carries it unless cut at `58bd8d462b`: conditions.md, last section.
 27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: #4890 merged. Answered 19:49Z with CLAUDE.md §6: #4901 and #4903 may merge without asking. #4884 waits for build 111.
 30. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: NEW: fix the empty Related Record box on sent messages, #4898 (recommend yes; uac-r2 reviews).
-31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: NEW: restore the two NDA action rows on dev (recommend yes; intake runs it itself, as ebilling did).
+31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: restore of the two NDA action rows on dev: ANSWERED "Yes, restore them" (read in its transcript 22:08Z); it runs it itself and sends time and read-back. Then one synthetic NDA: it says "starting" and "ended"; NO restart of dev in between.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: NEW: restore its four contract action rows on dev (recommend yes; it runs it itself), and treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
