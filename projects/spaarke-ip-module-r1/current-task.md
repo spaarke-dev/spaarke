@@ -9,7 +9,7 @@
 |-------|-------|
 | **Task** | Follow-ups after the merge to master |
 | **Step** | PR #4888 is on master as 973580ff5cac4eaa90a46df67703cc8f29723f4b (2026-12-29); uac-r2, the Release coordinator, provisioning-r1 and data-onboarding-r1 have the SHA. `DecidedOn` is merged into this branch |
-| **Next Action** | PR #4900 (`DecidedOn`, head 596d4b05d9, uac-r2 agreed to that head): merge pinned when every check is green and the unit logs are read; SHA to uac-r2, rules-engine-r1 and Rules engine task 414. Then read the reports of the slices in work (below), one Opus pass and the SHA to uac-r2 for each |
+| **Next Action** | PR #4900 is on master as f3f7cdefc1 (all told). Read the reports of the slices in work (below); for each one Opus pass, fixes, full SHA to uac-r2, then its own PR to master |
 | **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
 | **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
