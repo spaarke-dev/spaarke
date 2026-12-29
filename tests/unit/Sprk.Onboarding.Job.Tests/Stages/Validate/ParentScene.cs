@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
@@ -8,6 +9,7 @@ using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Rows;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
@@ -80,6 +82,21 @@ internal sealed class ParentScene
 
     /// <summary>The answer routes of the BFF. When set, the checks of the owners and the people run too, after the others.</summary>
     public AnswersRoutes? Routes { get; set; }
+
+    /// <summary>What the record rules read of Dataverse. When set, with <see cref="Routes"/>, the check of the record rules runs too, last.</summary>
+    public RuleWorld? Rules { get; set; }
+
+    /// <summary>Whether every table with rules is open to loads, as none is yet. Only a test can say so.</summary>
+    public bool IsOpen { get; init; }
+
+    /// <summary>What the registry says of every table with rules, when <see cref="IsOpen"/>.</summary>
+    public RecordTableAdmission Admission { get; set; } = RecordTableAdmission.Admitted;
+
+    /// <summary>What stands in for the registry of the rows under a row of the batch.</summary>
+    public Func<IRecordInvariantRegistry, IRecordInvariantRegistry> UnderBatchParent { get; set; } = registry => registry;
+
+    /// <summary>The rows that the schema check rejected.</summary>
+    public HashSet<(string Table, int Part, int Row)> RejectedBySchema { get; } = [];
 
     public UsersMap? Users { get; set; }
 
@@ -171,7 +188,11 @@ internal sealed class ParentScene
                 Tables = counts,
             },
             new ExtractSummary { RunId = MappedRowsFixture.ExtractRun, MappingVersion = 3, Sets = [] }, new JsonObject())
-        { ConferringColumns = Conferring };
+        {
+            ConferringColumns = Conferring,
+            RejectedBySchema = RejectedBySchema.GroupBy(row => row.Table).ToDictionary(
+                rows => rows.Key, rows => (IReadOnlySet<StagedRowPosition>)rows.Select(row => new StagedRowPosition(row.Part, row.Row)).ToHashSet()),
+        };
         var reader = new MappedRowReader(Staging);
         var indexes = HashOf is null ? new KeyIndexes(reader) : new KeyIndexes(reader) { HashOf = HashOf };
         var records = Answers = new ParentRecords(
@@ -191,20 +212,28 @@ internal sealed class ParentScene
             var bff = Microsoft.Extensions.Options.Options.Create(
                 new OnboardingBffOptions { BaseUrl = "https://bff.example.test", Scope = "api://sample/.default" });
             var limits = Microsoft.Extensions.Options.Options.Create(Options);
-            checks.Add(new OwnerPreviewCheck(
-                indexes, decisions, records, reader, Tables,
-                new OwnerAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<OwnerAnswersClient>()),
-                limits, _logs.For<OwnerPreviewCheck>()));
+            var owners = new OwnerAnswers(
+                new OwnerAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<OwnerAnswersClient>()), limits, _logs.For<OwnerAnswers>());
+            checks.Add(new OwnerPreviewCheck(indexes, decisions, records, reader, Tables, owners));
             checks.Add(new PeopleCheck(
                 indexes, decisions, records, reader, Tables,
                 new PersonAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<PersonAnswersClient>()),
                 limits, _logs.For<PeopleCheck>()));
+            if (Rules is not null)
+            {
+                Rules.Describe(Tables);
+                var units = Microsoft.Extensions.Options.Options.Create(Rules.Units);
+                checks.Add(new InvariantCheck(
+                    indexes, decisions, records, reader, Tables, Rules.Dataverse, owners,
+                    IsOpen ? new OpenRegistries(Rules.Dataverse, units, new LoggerFactory([_logs])) { UnderBatchParent = UnderBatchParent, Admission = Admission } : new RecordRuleRegistries(Rules.Dataverse, units, new LoggerFactory([_logs])),
+                    limits, _logs.For<InvariantCheck>()));
+            }
         }
 
         foreach (var check in checks)
         {
             var result = await check.CheckAsync(context, finding => Findings.AddAsync(check.SectionName, finding, default), default);
-            if (check is not (OwnerPreviewCheck or PeopleCheck))
+            if (check is not (OwnerPreviewCheck or PeopleCheck or InvariantCheck))
             {
                 result.Blocks.Should().Be(check is DedupeCheck && result.Content["codes"]!.AsArray().Count > 0, "whether a rejected row blocks is a matter of its table");
             }

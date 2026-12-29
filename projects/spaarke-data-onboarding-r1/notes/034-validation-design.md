@@ -113,7 +113,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Rate policy U4: inside `job-submission` in `RateLimitingModule`.
 
 **Known limits of slice 5:** a matched row that another check rejects still holds the batch; the fold drops non-spacing marks, so some names in other scripts that differ only in such marks share a key; time and memory of the full read are not measured; a table's descriptor holds no Access Permission or Secure column today, so that comparison is tested at check level only.
-**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2. The filing of the second pass is judged again there (`OwnerCheck`), and a row whose owner it would change is refused; the owner preview shows only the number of such rows (`filedInSecondPass`).
+**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2. The filing of the second pass is judged again there (`OwnerCheck`), and a row whose owner it would change is refused; the owner preview shows only the number of such rows (`filedInSecondPass`). Rule for that pass (uac-r2, 2026-12-29): the owner and Secure are both judged as they stand at that moment, before the lookup is written; a row whose owner would change, or that would become Secure, is refused with a code; an undecided answer writes nothing.
 
 ### Slice 6: quality rules and plausibility
 **Delivers:** the `range`, `oneOf` and `dateOrder` rules in `JOB/Registry/QualityRules/`, `Checks/PlausibilityCheck.cs`, and the counts of rows that later passes load (documents that come from an email, documents under a document: staging plan B8 and B9).
@@ -177,6 +177,61 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Tests, must fire:** a planted violation per registered check; a fact kind without a loader rejects; a table closed to loads blocks. **Must not fire:** a clean row of each table. One query per fact kind, table and chunk.
 **Needs:** slices 4, 5 and 7, and the ruling on U1.
 
+**Cut into three pull requests (2026-12-29):**
+- **8a. Row values and double numbers.** `JOB/Stages/Rows/RowBinder.cs` and `BatchParentId.cs`; `SchemaCheck` uses the binder, so there is one conversion. A matter or project number twice in the batch rejects its rows (`invariant.I-11.number_duplicate_in_batch`).
+- **8b. Record rules.** The registry with its loaders, `InvariantCheck`, the U1 tests, `checkedAtVerify`. uac-r2's one read.
+- **8c. Field-mapping report, rule warnings, circles.**
+
+**Rules of the binder (8a):**
+- Input: the table, the staged values, the column metadata, the descriptor's lookups, and a function that finds a parent. Output: the bound columns, the batch parents apart, the deferred lookups apart, and refusals (column and code). It reads nothing, logs nothing, and never makes a reference by alternate key.
+- Blank values are left out. `$` members and landing columns are not bound.
+- A decimal, double or money column takes a decimal or a whole number; a whole-number column takes a whole decimal.
+- A date-only column gets the day as written; a user-local column the moment in UTC; a time-zone-independent column the wall-clock value as written. A column whose behaviour the metadata does not state is refused, and so is a multi-select choice.
+- A lookup to a row of the batch gives a `BatchParentId`, a type of its own without a conversion to `Guid` and without its number in `ToString`.
+
+**8a as built.** `Stages/Rows/RowBinder.cs` and `BatchParentId.cs`.
+- `RowBinder.Bind` gives the SDK values by column name (it makes no `Entity`: the census of record creates counts one), the batch parents, the deferred lookups, the mapped creator and the refusals. The caller hands over what each parent key names, by lookup column: a record, a batch row, or nothing (no parent, several, a dropped one); nothing is refused as `ONBOARDING_PARENT_MISSING`. A row with a refusal has no columns at all. Dedupe compares a date as the binder writes it: the time as written, the moment, or the day, by the column's behaviour. A `$error` member is a refusal with the map's code.
+- `SchemaCheck` asks `RowBinder.Refusal`. A date is now judged on the value the column gets, so a column with a stated behaviour takes some values at the range limits that it refused before.
+- A column that states no behaviour takes no date, in the binder and in the schema check. Dataverse states one for every date column.
+- Record numbers are compared for matter, project and event. The number column is picked from the three shared constants by the table's name, because the shared column map may be read only by reviewed refusals; a test pins the two equal. The source-key check asks for the dedupe decisions itself, although its section stands before `dedupe`: a dropped or skipped row does not count, for events too (a skipped one counted before).
+
+*Known limits of 8a:*
+- A blank value is left out by the binder; the schema check still judges it (a blank in a number column is refused).
+- How the bulk path takes a date-only or a time-zone-independent value was not tried against Dataverse. POML 037 says "any other column the moment"; a time-zone-independent column gets the time as written.
+- A matter or project number takes an entry of the key index for each row that states one, about twice the 16 bytes of the hash.
+- A row that another check rejects still counts for a shared number, so the other row with that number is rejected too.
+
+**Rules of the record rules (8b; agreed with uac-r2, 2026-12-29):**
+- *One rule list, two loader sets.* `RecordRuleRegistries` is the one registry module of the job, for validate and the load. It builds the registry over `RecordInvariants.Entries` twice: with every loader, and without exactly the loaders of `OwnerAnswer` and `OwnerTeamScope`. The second set is made from the first by type. It judges rows under a parent of the batch, and is used under `Stages/Validate` only.
+- *Decided at the load.* Only one outcome of the second registry reads so: `invariant.I-6.owner_undecided` on `ownerid`. Every other refusal rejects the row; an accept ends the run. The closed list is 275, 300 and 310, and 260, 280, 290 and 320 as rules that wait. 260 is shown as "judged without its parent, judged again at the load".
+- *At the load* every rule runs again on the whole row with its real parents. Nothing from validate counts there, and no owner answer from validate reaches it.
+- *Secure.* A row is rejected with the shared Secure code when it is Secure, when a row of the batch above it is Secure, or when a record that it names is or stands under a Secure one. Lookups of the second pass count as the others do, whichever table is judged first. Each case has a line of its own.
+- *Records beside a batch parent, and records in a lookup of the second pass.* The owner is asked for all records that the row names, without a creator. Secure and refused reject; no answer blocks; an owner is used for nothing and not shown.
+- *Reserved units.* Four, each by name: Secure Record and Direct Messages from the job's settings without a default (the same values as the BFF's), External Collaborators and Spaarke Ontology Writer from the constants, pinned to the BFF's by a test. Each must resolve to exactly one unit, or the stage ends with a code that names the unit. A unit below a reserved one is reserved, and reserved comes before in scope. The stage also ends when the job's own unit is the root, is reserved, or is below a reserved one. An unknown team, a partial page or a chain of units not read to its end is undetermined.
+- *Loaders.* A test holds every fact that the entries ask for to have a loader, with an explicit list of the missing ones: `IntermediateRow` today. That list is empty, and `InheritedPermission` walks the whole chain, before task 037 writes anything. A pair that names a work assignment is read as a top or is undetermined.
+- *A number that Spaarke already has:* the finding says that it is already used, and nothing about the record.
+
+**8b as built.** `Checks/InvariantCheck.cs`, `Stages/Rows/RecordRuleRegistries.cs`, `Stages/Rows/Facts/`, `Stages/Validate/OwnerAnswers.cs`.
+- *Passes.* One over the tables with rules to collect the owner questions, one to judge, and one more over the tables in which a row follows a Secure row. The Secure state is spread after the last table over links held in memory (12 bytes for each lookup to a batch row), so the order of the tables does not matter. The first pass is the price for full calls: `owners` and `invariants` share the answers and the limit of calls of a run.
+- *Section.* `codes` (what blocks), `secure`, and per table: `state` (`judged`, `closed`, `not registered`), `rows`, `judged`, `rejected`, `findings`, `updatesNotJudged`, `ownerUndecided`, `parentNeedsWalk`, `rowsDecidedAtLoad`, `decidedAtLoad` (`order`, `name`, `rows`, `state`).
+- *The lines of `secure`:* `own` (the row says so), `record` (its one owner question), `recordBesides` (a record beside a batch parent), `secondPassRecord`, `parentInBatch`, `aboveInDataverse` (a batch row above it stands under a Secure record), `secondPass`. A row counts on one line.
+- *Codes that block:* `ONBOARDING_TABLE_CLOSED`, `ONBOARDING_TABLE_NOT_REGISTERED`, `ONBOARDING_UPDATE_NOT_JUDGED`, `ONBOARDING_OWNER_UNDECIDED`, `ONBOARDING_ROW_NOT_BOUND` (rejects too), `invariant.registry.fault` (rejects too). *Codes that end the stage:* `ONBOARDING_RULE_FACTS_UNDECIDED`, `ONBOARDING_RULES_DISAGREE`, `ONBOARDING_OWN_UNIT_NOT_ALLOWED`, and one for each reserved unit.
+- *Settings, without a default:* `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`. Without them the validate stage fails, and the log names the setting. The deployment templates do not set them yet.
+- *`checkedAtVerify`* is a fixed list; a test holds it to section 5 of `invariant-registry-contract.md`.
+
+*The judged row* carries the owner that the load would give it, and is never sent. The places are named in `OnboardingJobMessageGuardTests` (`InvariantCheck.BindOwnerToJudge`, `InvariantCheck.IsOwnerUndecided`) and in the owner and create census (`JudgedOnly`, `JudgedAndNeverSent`); uac-r2 agreed to them on 2026-12-29. A compiled scan in `OnboardingRecordRulesGuardTests` holds that the row goes to the registry and the owner rule only. The load's owner route (037) needs entries and a review of its own.
+
+*Known limits of 8b:*
+- Every table is closed or not registered today, so every batch blocks here until task 015 opens the tables.
+- The shared loaders of the field mapping turn a failed read into undetermined: the rows are rejected, and the stage does not end.
+- A row under a batch parent that names, beside it, only a record that decides no owner (a document's canonical document) can be refused for want of an owner source, because it is asked without a creator.
+- Rows under a work assignment are rejected as undetermined: only matter and project are read as tops.
+- The writer also refuses a source value that contradicts a derived one. That is no registered rule and shows at the load.
+- The registry gives a row's first refusal only. A Secure row or record is reported, counted and handed down as Secure also when another rule refused the row first; a rule that fails blocks whatever the row is rejected for.
+- The Secure Record owner team is the one owner team of the unit beside its default team; with none or several, the field mapping is undetermined.
+
+**Decided by the main session:** a matter or project number that Spaarke already has rejects the row at validate, as the load would (8b). Rows on a circle of filing lookups are rejected and listed (8c). Rows under an event that Spaarke already has are rejected until task 037 brings the walk above an event; the section counts them on a line of their own (8b). A row that updates a record is not judged; it is counted and blocks until task 037.
+
 ### Slice 9: checks of the environment
 **Delivers:** the role check and the list of automations (sections 1.1 and 3.4).
 **Needs:** task 021's one derivation of the needed privileges.
@@ -184,6 +239,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 ### Slice 10: a person confirms a match
 **Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
 **Pairs of two source rows (uac-r2, 2026-12-29):** a confirmation names both source ids, is given by a named person, counts for that map run only, and is void when the mapping or either row changes. No "confirm all" that hides the pairs.
+- The approver sees, per table and each on its own line, `otherContacts`, `otherTables`, `externalAccessNotKnown`, `decidedAtLoad`, `underBatchParent`, `severalParents` and `filedInSecondPass`; no total replaces them (uac-r2, 2026-12-29).
 
 ### 1.1 What belongs to another task
 

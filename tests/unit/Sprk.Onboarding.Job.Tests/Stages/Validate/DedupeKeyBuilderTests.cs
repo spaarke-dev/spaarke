@@ -74,7 +74,7 @@ public class DedupeKeyBuilderTests
     }
 
     [Fact]
-    public void KeyOf_ADate_IsTheDayShownInAColumnOfDays_AndTheMomentInAnyOther()
+    public void KeyOf_ADate_IsTheDayShownInAColumnOfDays_AndTheMomentInAUserLocalOne()
     {
         object?[] staged = ["2026-02-01T00:00:00+02:00"];
 
@@ -83,4 +83,22 @@ public class DedupeKeyBuilderTests
             .And.Be(KeyOf("UserLocal", ["2026-01-31T22:00:00+00:00"]));
         KeyOf("UserLocal", ["Lynx"]).Should().BeNull();
     }
+
+    [Theory]
+    [InlineData("TimeZoneIndependent", "2026-02-01T23:30:00+02:00", "2026-02-01T23:30:00-05:00", "2026-02-01T23:30:00", true)]
+    [InlineData("TimeZoneIndependent", "2026-02-01T23:30:00+00:00", "2026-02-01T18:30:00-05:00", "2026-02-01T23:30:00", false)]
+    [InlineData("UserLocal", "2026-02-02T01:30:00+02:00", "2026-02-01T18:30:00-05:00", "2026-02-01T23:30:00", true)]
+    [InlineData("UserLocal", "2026-02-01T23:30:00+00:00", "2026-02-01T23:30:00-05:00", "2026-02-01T23:30:00", false)]
+    [InlineData("DateOnly", "2026-02-01T23:30:00-05:00", "2026-02-01T00:30:00+02:00", "2026-02-01T00:00:00", true)]
+    [InlineData("DateOnly", "2026-02-01T23:30:00-05:00", "2026-02-02T04:30:00+00:00", "2026-02-01T00:00:00", false)]
+    public void KeyOf_ADate_IsTheValueTheLoadWrites(string behavior, string one, string other, string stored, bool isOneKey)
+    {
+        var record = DateTime.Parse(stored, System.Globalization.CultureInfo.InvariantCulture);
+
+        KeyOf(behavior, [one]).Should().NotBeNull().And.Be(KeyOf(behavior, [record]));
+        (KeyOf(behavior, [other]) == KeyOf(behavior, [one])).Should().Be(isOneKey);
+    }
+
+    [Fact]
+    public void KeyOf_ADateInAColumnOfAnotherBehaviour_IsNoKey() => KeyOf("Another", ["2026-02-01T00:00:00+02:00"]).Should().BeNull();
 }
