@@ -612,6 +612,100 @@ public class ConnectorPollerTests
         (await world.Counted(1)).Should().ContainSingle();
     }
 
+    // ── Rights whose answer could not be written ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task A_right_whose_answer_could_not_be_written_is_listed_from_the_first_day_until_an_answer_is_written()
+    {
+        var world = new PollerWorld(rights: 2) { CanBeTold = id => id != R(2) };
+        var first = world.Today;
+        await world.RunAsync();
+        world.Time.Advance(TimeSpan.FromDays(3));
+        world.CanBeTold = _ => true;
+        world.Store.Refuses = id => id == R(2);
+        await world.RunAsync();
+
+        (await world.Unwritten()).Should().Equal(new ConnectorUnwritten(R(2), first));
+        JsonSerializer.Serialize(await world.Unwritten()).Should().NotContain(Number(2), "a right and a day, no number and no reason");
+
+        world.Store.Refuses = _ => false;
+        await world.RunAsync();
+        (await world.Unwritten()).Should().BeEmpty();
+
+        world.Events[R(2)] = [Event("ABC", 30), Event("ABC", 29)];
+        world.CanBeTold = _ => false;
+        await world.RunAsync();
+        (await world.Unwritten()).Should().Equal([new ConnectorUnwritten(R(2), first.AddDays(3))], "a new wait has a new first day");
+    }
+
+    [Theory]
+    [InlineData("not read", true)]
+    [InlineData("no record", true)]
+    [InlineData("nothing new", false)]
+    public async Task Only_an_answer_with_nothing_left_to_write_takes_a_right_off_the_list(string next, bool isListed)
+    {
+        var world = new PollerWorld(rights: 1);
+        await world.RunAsync();
+        world.Events[R(1)] = [Event("ABC", 29)];
+        world.CanBeTold = _ => false;
+        await world.RunAsync();
+        world.OnFetch = _ => next switch
+        {
+            "not read" => ConnectorFetch.Of(ConnectorFetchState.Failed, "test.failed"),
+            "no record" => ConnectorFetch.Of(ConnectorFetchState.NoRecord),
+            _ => new ConnectorFetch(ConnectorFetchState.Ok, []),
+        };
+
+        await world.RunAsync();
+
+        (await world.Unwritten()).Should().HaveCount(isListed ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // nothing is watched any more
+    public async Task A_right_that_is_no_longer_watched_leaves_the_list_at_the_start_of_the_next_run(bool all)
+    {
+        var world = new PollerWorld(rights: 2) { CanBeTold = _ => false };
+        await world.RunAsync();
+        (await world.Unwritten()).Should().HaveCount(2);
+
+        world.Gone.UnionWith(all ? [R(1), R(2)] : [R(1)]);
+        await world.RunAsync();
+
+        (await world.Unwritten()).Select(e => e.RightId).Should().Equal(all ? [] : [R(2)]);
+    }
+
+    [Fact]
+    public async Task The_list_holds_at_most_200_rights_and_the_oldest_stay()
+    {
+        var world = new PollerWorld(rights: 205) { CanBeTold = _ => false, MaxRequestsPerRun = 205 };
+
+        await world.RunAsync();
+        world.Time.Advance(TimeSpan.FromDays(1));
+        await world.RunAsync();
+
+        (await world.Unwritten()).Select(e => e.RightId).Should().Equal(Enumerable.Range(1, 200).Select(R));
+    }
+
+    [Theory]
+    [InlineData("read")]
+    [InlineData("write")]
+    public async Task A_fault_of_the_list_ends_the_run_and_it_does_not_succeed(string fault)
+    {
+        var world = new PollerWorld(rights: 2) { CanBeTold = _ => false };
+        static bool OfTheList(string id) => id.EndsWith(":unwritten", StringComparison.Ordinal);
+        if (fault == "read")
+            world.Cache.FailGet = OfTheList;
+        else
+            world.Cache.FailSet = OfTheList;
+
+        var summary = await world.RunAsync();
+
+        (summary.StopCode, summary.Success).Should().Be(("connector.cursor_unavailable", false));
+        world.Fetched.Should().HaveCount(fault == "read" ? 0 : 1);
+    }
+
     // ── Support ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static int Taken(ConnectorPollSummary summary) => summary.Created + summary.Merged + summary.Unchanged;
@@ -679,7 +773,7 @@ public class ConnectorPollerTests
             var poller = new ConnectorPoller(
                 Cursors, new CandidateIntake(Store, _logs.CreateLogger<CandidateIntake>()), Notices.Notifier(new FakeCandidateAccess()), Time,
                 _logs.CreateLogger<ConnectorPoller>());
-            var assets = Enumerable.Range(1, _rights).Select(Asset).ToList();
+            var assets = Enumerable.Range(1, _rights).Select(Asset).Where(a => !Gone.Contains(a.RightId)).ToList();
 
             return poller.RunAsync(
                 Connector,
@@ -714,6 +808,13 @@ public class ConnectorPollerTests
         }
 
         internal Dictionary<Guid, string> Numbers { get; } = [];
+
+        /// <summary>Rights that are not watched any more.</summary>
+        internal HashSet<Guid> Gone { get; } = [];
+
+        internal DateOnly Today => DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime);
+
+        internal Task<IReadOnlyList<ConnectorUnwritten>> Unwritten() => Cursors.ReadUnwrittenAsync(Connector, CancellationToken.None);
 
         private WatchedAsset Asset(int right) => new(
             R(right), Numbers.GetValueOrDefault(R(right), Number(right)), Designs.Contains(R(right)) ? ContentIpType.Design : ContentIpType.Patent, "UTIL", false);
