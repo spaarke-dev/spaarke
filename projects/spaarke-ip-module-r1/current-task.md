@@ -11,7 +11,7 @@
 | **Step** | Two parts are being built: server (`C:\wt\ipmerge`, branch `ip-r1/base-date-lock`) and field security script with its checks plus the dialog (`C:\wt\ippct3`, branch `ip-r1/base-date-lock-script`), both LOCAL ONLY, from b404e0d4c5 |
 | **Next Action** | (a) Read both reports and diffs. (b) Merge the two branches and current master. (c) Two independent Opus passes, complete run with size, secret scan. (d) field-mapping-r1 reads the mapping part, uac-r2 the exact head (full SHA). (e) Land here. Nothing on DEV: uac-r2 asks the owner per environment |
 | **Plan** | Shared notes: `ip-base-date-columns-lock-2026-12-28.md` (PRIVATE; later sections win) |
-| **Work branch** | `work/spaarke-ip-module-r1`: b404e0d4c5 holds the European filing date (contract 1.12.0, uac-r2 agreed, complete run clean, master up to ea08a26ec2). rules-engine-r1 puts its joined head (405ap S1, golden files) on it and tells us. **Never rebase or force-push** |
+| **Work branch** | `work/spaarke-ip-module-r1`: aa6224cca5 holds the European filing date (contract 1.12.0) and the joined head of rules-engine-r1 (405ap S1, 405am, planner 7; complete run clean, uac-r2 agreed, master up to ea08a26ec2). Next from it: InstructionWalk.EndsAt on its own local branch, SHA to us. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The move of this branch to master, deploys and live steps each need a go |
@@ -27,7 +27,7 @@
 8. Administrators' list step 2: own design, to uac-r2 and rules-engine-r1 first.
 9. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + 56; DEF-46 A to D; 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; DEF-63; page 043; task 031 (ask uac-r2 for the reasons of its two conditions first); #4023 before customers. On hold: 064f, 064g-2.
 10. Shared library `Spaarke.Rules.Data`: rre-t414 sends its list after S8 and slice A.
-11. Remove finished worktrees with the safe script: ipeurev, ippct3 after the lock, ippctfix, iphand2b, ipfieldsec, iplint, ipreinform, ipreinst, ipreinfact, iponto, iptrace, iprole, ipscope, ipstagefix, iprowstate, ipstanding, ipbasedate, ipbatch, iprowid, ipstagecheck. `C:\wt\ipzone` is an unusable partial checkout.
+11. Remove finished worktrees with the safe script: ipeurev, and ippct3 after the lock. `C:\wt\ipzone` is an unusable partial checkout git no longer knows; `C:\wt\ipsrc` holds an uncommitted change to AccessPermissionTablesGuardTests.cs: look at it first.
 
 ## DEV and releases
 - All release conditions: `notes/release-order.md`. DEV runs build 106.
