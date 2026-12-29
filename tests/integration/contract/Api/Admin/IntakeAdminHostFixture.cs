@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Intake;
 
 namespace Sprk.Bff.Api.Tests.Api.Admin;
@@ -30,9 +31,13 @@ public class IntakeAdminHostFixture : AdminJobsTestFixture
 
     internal FakeDlqServiceBus Bus { get; } = new();
 
+    /// <summary>The test's own email door; null: the host's.</summary>
+    internal IntakeMailboxStep? Door { get; private set; }
+
     /// <summary>Starts a test on a fresh run store double and an empty Service Bus double.</summary>
-    internal IntakeRunTestBed Arrange(IntakeRunTestBed? bed = null)
+    internal IntakeRunTestBed Arrange(IntakeRunTestBed? bed = null, IntakeMailboxStep? door = null)
     {
+        Door = door;
         Bed = bed ?? new IntakeRunTestBed();
         Bus.Reset();
         Bus.MarkerWritten = () => Bed.Dataverse.Writes.Any(w => w.Fields.ContainsKey("sprk_redrivecount"));
@@ -73,6 +78,10 @@ public class IntakeAdminHostFixture : AdminJobsTestFixture
         {
             services.RemoveAll<IGenericEntityService>();
             services.AddScoped<IGenericEntityService>(_ => Bed.Dataverse.Object);
+
+            var door = services.Single(d => d.ServiceType == typeof(IntakeMailboxStep)).ImplementationFactory!;
+            services.RemoveAll<IntakeMailboxStep>();
+            services.AddScoped(sp => Door ?? (IntakeMailboxStep)door(sp));
 
             services.RemoveAll<ServiceBusClient>();
             services.AddSingleton(Bus.Client);
