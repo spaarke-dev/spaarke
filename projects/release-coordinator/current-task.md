@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~13:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~15:00Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -19,7 +19,7 @@
 2. **Docketing as a workspace** (rre-601): both merged, #4871 `63a6025c54` and #4874 `ae92ff8e48`; client only. HELD until the owner answers on the layout row (item 25), because a Console without the row leaves Docketing with no way in. Then publish the Console at `ae92ff8e48` or later (gate met: full tests green on `8da470be79`, only client changes after it, all push runs on `ae92ff8e48` green; its Console bundle is built), the row directly after it; steps and checklist in `notes/conditions.md`. The look at the PCF forms still needs the owner's sign-in here.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
-5. **Server build 111**, not dated. Merged since 110: #4881 `9bc45a2114` (rre-408b), #4872 `28fdba1338` (system alerts part 2b, `SystemAlerts:Enabled` stays unset); #4880 only the onboarding job. Coming: #4884 (ai-consolidation: server and Console together, people save open Compose drafts first), messaging's three email fixes, #4841 (ebilling, after its publish test; no restart during that test), IP's branch (stop condition: count creating Actions first; timeline widget before the server or together with it). `Rules:Interpreter:*` stays unset. Tell intake before every restart while RQST-0031 is open.
+5. **Server build 111**, not dated. Merged since 110: #4881 `9bc45a2114` (rre-408b), #4872 `28fdba1338` (system alerts part 2b, `SystemAlerts:Enabled` stays unset); #4880 only the onboarding job. #4884 `58a80c01f2` (ai-consolidation, deploy requested 14:5xZ; conditions in `notes/conditions.md`, "Reopened chat sessions"). From #4884 on, a build waits for the Console, so for the owner's answer on item 25. A build without it can only be cut at `28fdba1338` or `32948d8c62`. Coming: messaging's three email fixes, #4841 (ebilling, after its publish test; no restart during that test), IP's branch (stop condition: count creating Actions first; timeline widget before the server or together with it). `Rules:Interpreter:*` stays unset. Tell intake before every restart while RQST-0031 is open.
 6. **Office add-ins** when they have something new.
 7. **Remove with the safe script:** `C:/wtpcf-3967cbe1cf` (after the look at the forms), `C:/wtcon-4b9813e656` (after 2). Keep `C:/wtbffe-314d0cb403` (110, snapshot of 109) and `C:/wtbffe-edbca08cb3` (snapshot of 108).
 8. Open since 107: the next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked.
@@ -87,7 +87,7 @@ The rest of task 511 waits for RQST-0031 too.
 24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: #4872 merged on the owner's yes (13:41Z). New: start building the admin commands for held emails (list, send again, remove)? (recommend yes; building only). messaging fixes its three email bugs ("Yes fix it", 13:41Z).
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: may the Docketing entry go into the workspace list on dev, seen by everybody there, right after the Console publish (recommend yes; without it Docketing has neither a button nor an entry).
 26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: ANSWERED 13:39Z: its branch goes to master after the filing type and parent protection; then the notes in conditions.md on the timeline widget and the creating-Action count apply.
-27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: ANSWERED 13:37Z "open and merge": #4884 is open, checks being fixed.
+27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: done: #4884 merged 14:56Z (`58a80c01f2`), waits for build 111.
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 

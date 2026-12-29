@@ -100,3 +100,15 @@ The look, in a real Console on dev, light and dark; look only (no confirm, corre
 7. Only with Suggested Actions on, and only on a suggestion the tester made and marked as a test: type a correction, change tab, come back (card open with the text), save, recorded once.
 
 uac-r2's condition before `Rules:DocketCandidates:Enabled` goes on anywhere. With the switch off on dev, item 7 cannot be done and stays open.
+
+## Reopened chat sessions (#4884, ai-consolidation, 2026-12-29)
+
+First server build containing `58a80c01f2`, every environment:
+
+1. Server and Console from the same master commit, in one window. If not exactly together: the Console first.
+2. Old and new server instances never serve at the same time; one instance, no scale-out during the swap. More than one instance needs a change in the session store first (PR text).
+3. Before: people save their open Compose drafts. After: they reload the Console.
+4. No new setting, column, package or role.
+5. On dev that Console also carries Docketing as a workspace: the owner's answer on the layout row comes first.
+6. Rollback of the server or the Console after it: not stated in the PR; asked ai-consolidation 2026-12-29. No deploy before the answer.
+7. After it: tell ai-consolidation the build number and time; it runs the access checks in a browser and reports to uac-r2.
