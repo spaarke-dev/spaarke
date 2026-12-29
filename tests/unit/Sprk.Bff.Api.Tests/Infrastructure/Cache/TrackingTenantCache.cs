@@ -27,6 +27,9 @@ public sealed class TrackingTenantCache : ITenantCache
     public Exception? SetThrows { get; set; }
     public Exception? RemoveThrows { get; set; }
 
+    /// <summary>Runs before a write ("set" or "remove") with its resource and lifetime. When it throws, the write is not made.</summary>
+    public Action<string, string, TimeSpan?>? BeforeWrite { get; set; }
+
     public Task<T?> GetAsync<T>(
         string tenantId, string resource, string id, int version,
         string cacheInstance = "default", CancellationToken ct = default)
@@ -45,6 +48,7 @@ public sealed class TrackingTenantCache : ITenantCache
         SetCount++;
         LastTenantId = tenantId; LastResource = resource; LastId = id; LastSetTtl = ttl;
         if (SetThrows is not null) throw SetThrows;
+        BeforeWrite?.Invoke("set", resource, ttl);
         return _inner.SetAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
     }
 
@@ -55,6 +59,7 @@ public sealed class TrackingTenantCache : ITenantCache
         RemoveCount++;
         LastTenantId = tenantId; LastResource = resource; LastId = id;
         if (RemoveThrows is not null) throw RemoveThrows;
+        BeforeWrite?.Invoke("remove", resource, null);
         return _inner.RemoveAsync(tenantId, resource, id, version, cacheInstance, ct);
     }
 
@@ -98,6 +103,7 @@ public sealed class TrackingTenantCache : ITenantCache
         SetCount++;
         LastTenantId = tenantId; LastResource = resource; LastId = id;
         if (SetThrows is not null) throw SetThrows;
+        ct.ThrowIfCancellationRequested();
         return _inner.SetSlidingAsync(tenantId, resource, id, version, value, slidingExpiration, cacheInstance, ct);
     }
 }

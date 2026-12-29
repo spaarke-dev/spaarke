@@ -282,7 +282,7 @@ Every write happens only when the user presses Create or Save in a widget, runs 
       - User guidance says Chat pre-fills from text only, gives the file limits, says Assigned Attorney and Paralegal can't be changed from Copilot in v1, and recommends saying "in Spaarke".
 
 ### Non-Functional Requirements
-- **NFR-01 — Time.** Every tool call answers within 30 s (r2 rule). The pre-fill never runs inside a tool call.
+- **NFR-01 — Time.** Every tool call answers within 30 s (r2 rule). The pre-fill never runs inside a tool call. Exception (owner, 2026-12-29): `spaarke_commit_record_create` with about 30 MB of files may take longer (`notes/decisions.md`).
 - **NFR-02 — Size.** Every tool result is under 64 KiB at realistic maxima.
 - **NFR-03 — Pre-fill speed.** p95 ≤ 15 s from the user's request to a filled form, for a typical file (one DOCX or PDF of about 20 pages or fewer; the exact definition is set in Phase 0).
   - Phase 0 measures the Console baseline (p50/p95, extraction vs AI split) and reports the gap and the levers (input cut, model deployment, parallel extraction, queue delay) to the owner before Phase 1 commits to the number.

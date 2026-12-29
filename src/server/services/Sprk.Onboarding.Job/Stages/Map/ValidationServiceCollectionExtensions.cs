@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Registry.QualityRules;
+using Sprk.Onboarding.Job.Stages.Rows;
+using Sprk.Onboarding.Job.Stages.Rows.Facts;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
@@ -36,6 +38,10 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<DedupeDecisions>();
         services.AddSingleton<ParentRecords>();
         services.AddSingleton<ParentCascade>();
+        services.AddSingleton<OwnerAnswers>();
+        services.AddSingleton<IValidateOptions<ReservedUnitOptions>, ReservedUnitOptionsValidator>();
+        services.AddOptions<ReservedUnitOptions>().Bind(configuration.GetSection(ReservedUnitOptions.SectionName)); // checked on first use: the other stages need no unit
+        services.AddSingleton<RecordRuleRegistries>();
         services.AddSingleton<IValidationCheck, SchemaCheck>();
         services.AddSingleton<IValidationCheck, VolumeCheck>();
         services.AddSingleton<IValidationCheck, ReferentialCheck>();
@@ -44,6 +50,7 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<IValidationCheck, PlausibilityCheck>();
         services.AddSingleton<IValidationCheck, OwnerPreviewCheck>();
         services.AddSingleton<IValidationCheck, PeopleCheck>();
+        services.AddSingleton<IValidationCheck, InvariantCheck>();
         services.AddSingleton<IQualityRule, RequiredRule>();
         services.AddSingleton<IQualityRule, RangeRule>();
         services.AddSingleton<IQualityRule, OneOfRule>();

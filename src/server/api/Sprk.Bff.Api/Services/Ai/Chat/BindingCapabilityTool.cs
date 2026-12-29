@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
@@ -288,7 +289,16 @@ public sealed class BindingCapabilityTool : AIFunction
             {
                 var currentSession = await ResolveCurrentSessionAsync(sessionManager, cancellationToken).ConfigureAwait(false);
                 var documentSessionId = currentSession?.ActiveDocument?.DocumentSessionId;
-                if (!string.IsNullOrWhiteSpace(documentSessionId))
+                if (!string.IsNullOrWhiteSpace(documentSessionId)
+                    && await IsOtherOwnersSessionAsync(sessionManager, currentSession!, documentSessionId, cancellationToken).ConfigureAwait(false))
+                {
+                    // The id is the browser's. Only a document session of the same owner is used.
+                    _logger.LogWarning(
+                        "[agent-turn.capability] the document session belongs to another owner; the dispatch stays in the chat session — " +
+                        "binding={BindingId} chatSession={ChatSessionId}",
+                        _binding.BindingId, _sessionId);
+                }
+                else if (!string.IsNullOrWhiteSpace(documentSessionId))
                 {
                     dispatchSessionId = documentSessionId!;
                     _logger.LogInformation(
@@ -517,6 +527,7 @@ public sealed class BindingCapabilityTool : AIFunction
                 MissingFields = missing.Select(f => f.Name).ToList(),
                 Risk = MapRisk(_binding.Risk),
                 ArgsJson = providedArgsJson,
+                DocumentRef = SessionContentRestore.UsedSourcesOf(_rootServices.GetService<IHttpContextAccessor>()?.HttpContext),
                 Title = _binding.ConsumerType,
                 Turn = existing?.Turn ?? 0,
             },
@@ -591,6 +602,12 @@ public sealed class BindingCapabilityTool : AIFunction
 
         return null;
     }
+
+    /// <summary>Whether <paramref name="documentSessionId"/> is a session of somebody other than the owner of <paramref name="session"/>.</summary>
+    private async Task<bool> IsOtherOwnersSessionAsync(
+        ChatSessionManager sessionManager, ChatSession session, string documentSessionId, CancellationToken cancellationToken) =>
+        await sessionManager.GetSessionAsync(_tenantId, documentSessionId, cancellationToken).ConfigureAwait(false) is { } document
+        && !string.Equals(document.OwnerOid, session.OwnerOid, StringComparison.Ordinal);
 
     /// <summary>Yields <paramref name="sessionId"/> then its GUID "N"/"D" normalizations (when parseable).</summary>
     private static IEnumerable<string> EnumerateSessionIdForms(string sessionId)

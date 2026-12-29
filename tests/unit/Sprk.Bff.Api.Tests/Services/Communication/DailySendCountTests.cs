@@ -45,7 +45,7 @@ public class DailySendCountTests
     {
         // Arrange
         var accountId = Guid.NewGuid();
-        var entity = new DataverseEntity("sprk_communicationaccount") { Id = accountId };
+        var entity = new DataverseEntity("sprk_communicationaccount") { Id = accountId, RowVersion = "77" };
         entity["sprk_sendstoday"] = 5;
 
         _dataverseMock
@@ -53,16 +53,17 @@ public class DailySendCountTests
             .ReturnsAsync(entity);
 
         _dataverseMock
-            .Setup(d => d.UpdateAsync("sprk_communicationaccount", accountId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.UpdateIfRowVersionMatchesAsync("sprk_communicationaccount", accountId, "77", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         // Act
         await _accountService.IncrementSendCountAsync(accountId);
 
         // Assert
-        _dataverseMock.Verify(d => d.UpdateAsync(
+        _dataverseMock.Verify(d => d.UpdateIfRowVersionMatchesAsync(
             "sprk_communicationaccount",
             accountId,
+            "77",
             It.Is<Dictionary<string, object>>(dict => (int)dict["sprk_sendstoday"] == 6),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -72,7 +73,7 @@ public class DailySendCountTests
     {
         // Arrange
         var accountId = Guid.NewGuid();
-        var entity = new DataverseEntity("sprk_communicationaccount") { Id = accountId };
+        var entity = new DataverseEntity("sprk_communicationaccount") { Id = accountId, RowVersion = "77" };
         entity["sprk_sendstoday"] = 0;
 
         _dataverseMock
@@ -80,16 +81,17 @@ public class DailySendCountTests
             .ReturnsAsync(entity);
 
         _dataverseMock
-            .Setup(d => d.UpdateAsync("sprk_communicationaccount", accountId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.UpdateIfRowVersionMatchesAsync("sprk_communicationaccount", accountId, "77", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         // Act
         await _accountService.IncrementSendCountAsync(accountId);
 
         // Assert
-        _dataverseMock.Verify(d => d.UpdateAsync(
+        _dataverseMock.Verify(d => d.UpdateIfRowVersionMatchesAsync(
             "sprk_communicationaccount",
             accountId,
+            "77",
             It.Is<Dictionary<string, object>>(dict => (int)dict["sprk_sendstoday"] == 1),
             It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -99,7 +101,7 @@ public class DailySendCountTests
     {
         // Arrange
         var accountId = Guid.NewGuid();
-        var entity = new DataverseEntity("sprk_communicationaccount") { Id = accountId };
+        var entity = new DataverseEntity("sprk_communicationaccount") { Id = accountId, RowVersion = "77" };
         entity["sprk_sendstoday"] = 0;
 
         _dataverseMock
@@ -107,7 +109,7 @@ public class DailySendCountTests
             .ReturnsAsync(entity);
 
         _dataverseMock
-            .Setup(d => d.UpdateAsync("sprk_communicationaccount", accountId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Setup(d => d.UpdateIfRowVersionMatchesAsync("sprk_communicationaccount", accountId, "77", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         // Act

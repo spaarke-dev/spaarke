@@ -1,8 +1,11 @@
 using System.Diagnostics;
 using Microsoft.Azure.Cosmos;
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.DI;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Telemetry;
+using StackExchange.Redis;
 
 namespace Sprk.Bff.Api.Services.Ai.Sessions;
 
@@ -28,6 +31,16 @@ namespace Sprk.Bff.Api.Services.Ai.Sessions;
 /// but the caller now observes the completed (failed-and-swallowed) attempt before proceeding,
 /// rather than a detached background task.
 /// The SSE streaming pipeline is never blocked by a persistence failure.
+///
+/// Every read prefers Redis. When Redis does not take a document, its older copy is removed once Cosmos DB has taken the document
+/// (see <c>WriteThroughAsync</c>, the one way a changed document is written). Reads return the older copy until it is removed or
+/// replaced. A removal that fails is tried again with growing pauses, for as long as Redis keeps a copy nobody reads
+/// (<see cref="RedisTtl"/>), and stops when Redis takes a newer document. A tab save answers 503 when its write did not reach the
+/// copy the next read returns. When Cosmos DB does not take a document that Redis took, reads return it from Redis and the next
+/// write, which starts from it, writes all of it to Cosmos DB. When neither store took it, the older documents stay.
+///
+/// The gates, the running writes and the pending removals are kept per process. That a session was deleted is kept in Redis, for
+/// every instance: each copy is written through <see cref="DeletedSessionMarker.WriteUnlessDeletedAsync"/>.
 ///
 /// Tenant isolation: all keys and Cosmos partition values are scoped by tenantId (ADR-015, NFR-09).
 /// GDPR: <see cref="DeleteSessionAsync"/> removes data from both stores (Art. 17).
@@ -62,6 +75,68 @@ public class SessionPersistenceService : ISessionPersistenceService
     /// <summary>Cosmos DB container name (ADR-015 Tier 3 container mapping).</summary>
     private const string ContainerName = "sessions";
 
+    /// <summary>The stable error code of an answer that needs the stored session when it could not be read or written (503).</summary>
+    internal const string StoreUnavailableCode = "session.store-unavailable";
+
+    /// <summary>
+    /// Whether <paramref name="ex"/> says that Redis or Cosmos DB could not be reached or did not carry out a call (a refused
+    /// credential and a store's own timeout included), rather than a defect or a caller that left.
+    /// </summary>
+    internal static bool IsStoreFault(Exception ex, CancellationToken caller) =>
+        !caller.IsCancellationRequested
+        && ex is RedisException or TimeoutException or CosmosException or OperationCanceledException or HttpRequestException
+            or System.Net.Sockets.SocketException or Azure.RequestFailedException or Azure.Identity.AuthenticationFailedException;
+
+    /// <summary>The stable error code of a tab save after which the stored session would be larger than <see cref="MaxSessionBytes"/> (413).</summary>
+    internal const string TabsTooLargeCode = "session.tabs-too-large";
+
+    /// <summary>
+    /// The largest stored session a tab save may leave behind, in bytes as the warm store holds it. Cosmos DB takes an item of at
+    /// most 2 MB; the difference is room for the conversation, which grows after the save.
+    /// </summary>
+    internal const int MaxSessionBytes = 1536 * 1024;
+
+    /// <summary>
+    /// One writer at a time per session within this process, for the methods that read the stored document, change part of it and
+    /// write it back. The service is scoped, so the gates are static; sessions share a fixed number of them, so nothing accumulates.
+    /// </summary>
+    private static readonly SemaphoreSlim[] WriteGates =
+        Enumerable.Range(0, 512).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    /// <summary>The last warm-store write of each gate: the next one starts after it, so the warm store ends with the newest document.</summary>
+    private static readonly Task[] LastWarmWrites = Enumerable.Repeat(Task.CompletedTask, WriteGates.Length).ToArray();
+
+    /// <summary>
+    /// Per gate, the warm-store writes that may still be running, an overtaken one included: a delete waits for those of its
+    /// session. Read and changed only while holding the gate.
+    /// </summary>
+    private static readonly List<(string TenantId, string SessionId, Task Write)>[] RunningWarmWrites =
+        Enumerable.Range(0, WriteGates.Length).Select(_ => new List<(string, string, Task)>()).ToArray();
+
+    /// <summary>
+    /// Per gate, the hot copies that are older than a document Redis did not take, until they are removed or replaced. Read and
+    /// changed only while holding the gate.
+    /// </summary>
+    private static readonly List<OlderHotCopy>[] OlderHotCopies = Enumerable.Range(0, WriteGates.Length).Select(_ => new List<OlderHotCopy>()).ToArray();
+
+    private sealed class OlderHotCopy(string tenantId, string sessionId)
+    {
+        public string TenantId { get; } = tenantId;
+
+        public string SessionId { get; } = sessionId;
+    }
+
+    /// <summary>How long a warm-store write is waited for. A write that hangs holds up nobody for longer.</summary>
+    private static readonly TimeSpan WarmWriteWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>The pause after the first failed removal of an older hot copy; each next one is twice as long, up to the longest.</summary>
+    private static readonly TimeSpan FirstRemovalPause = TimeSpan.FromSeconds(1);
+
+    private static readonly TimeSpan LongestRemovalPause = TimeSpan.FromMinutes(5);
+
+    /// <summary>The clock of the waits above.</summary>
+    internal TimeProvider Time { get; init; } = TimeProvider.System;
+
     private readonly ITenantCache _cache;
     private readonly CosmosClient _cosmosClient;
     private readonly string _databaseName;
@@ -94,20 +169,27 @@ public class SessionPersistenceService : ISessionPersistenceService
         SessionMessage message,
         CancellationToken ct = default)
     {
-        // Load existing session from Redis (or initialise an empty document)
-        var session = await LoadFromRedisAsync(tenantId, sessionId, ct)
-            ?? CreateEmptySession(tenantId, sessionId);
+        await ChangeOrCreateAsync(tenantId, sessionId, session => session.Messages.Add(message), ct);
+    }
 
-        session.Messages.Add(message);
-        session.LastActivity = DateTimeOffset.UtcNow;
-
-        // Write to Redis (hot tier) — non-blocking on failure
-        await WriteToRedisAsync(tenantId, sessionId, session, ct);
-
-        // Upsert to Cosmos DB (warm tier) — fire-and-forget, non-blocking on failure
-        // We do NOT pass the request CancellationToken to the background task because
-        // the HTTP request may complete (or be cancelled) before the Cosmos write finishes.
-        _ = UpsertToCosmosAsync(session, CancellationToken.None);
+    /// <summary>
+    /// Changes the stored document, or an empty one when there is none, and writes it through. A failure of either store is
+    /// logged and does not reach the caller.
+    /// </summary>
+    private async Task ChangeOrCreateAsync(string tenantId, string sessionId, Action<StoredSession> change, CancellationToken ct)
+    {
+        var gate = await EnterWriteGateAsync(tenantId, sessionId, ct);
+        try
+        {
+            var session = (await ReadStoredAsync(tenantId, sessionId, ct)).Session ?? CreateEmptySession(tenantId, sessionId);
+            change(session);
+            session.LastActivity = DateTimeOffset.UtcNow;
+            await WriteThroughAsync(gate, session);
+        }
+        finally
+        {
+            WriteGates[gate].Release();
+        }
     }
 
     /// <inheritdoc/>
@@ -145,15 +227,23 @@ public class SessionPersistenceService : ISessionPersistenceService
             "SessionPersistenceService: Redis MISS for session {SessionId} — loading from Cosmos DB (tenant={TenantId})",
             sessionId, tenantId);
 
-        var fromCosmos = await LoadFromCosmosAsync(tenantId, sessionId, ct, reportReadFaults);
-        if (fromCosmos is null)
+        // Re-warm Redis so subsequent requests hit the hot path. One writer at a time: a save that lands in between is not
+        // replaced by the older warm copy.
+        var gate = await EnterWriteGateAsync(tenantId, sessionId, ct);
+        try
         {
-            return null;
-        }
+            var (stored, _) = await ReadStoredAsync(tenantId, sessionId, ct, reportReadFaults);
+            if (stored is not null)
+            {
+                await WriteToRedisAsync(tenantId, sessionId, stored);
+            }
 
-        // Re-warm Redis so subsequent requests hit the hot path
-        await WriteToRedisAsync(tenantId, sessionId, fromCosmos, ct);
-        return fromCosmos;
+            return stored;
+        }
+        finally
+        {
+            WriteGates[gate].Release();
+        }
     }
 
     /// <inheritdoc/>
@@ -163,23 +253,8 @@ public class SessionPersistenceService : ISessionPersistenceService
         SessionSummary summary,
         CancellationToken ct = default)
     {
-        // Load existing session from Redis (or Cosmos on cache miss)
-        var session = await LoadFromRedisAsync(tenantId, sessionId, ct)
-            ?? await LoadFromCosmosAsync(tenantId, sessionId, ct)
-            ?? CreateEmptySession(tenantId, sessionId);
-
-        // Write the structured summary alongside the verbatim messages (never remove messages).
-        session.Summary = summary;
-        session.LastActivity = DateTimeOffset.UtcNow;
-
-        // Write updated document to Redis (hot tier) — non-blocking on failure
-        await WriteToRedisAsync(tenantId, sessionId, session, ct);
-
-        // Upsert to Cosmos DB (warm tier) — fire-and-forget, non-blocking on failure.
-        // We do NOT pass the request CancellationToken because the HTTP request may have
-        // completed (or been cancelled) before the Cosmos write finishes (same pattern as
-        // PersistMessageAsync — ADR-015 D-06).
-        _ = UpsertToCosmosAsync(session, CancellationToken.None);
+        // The structured summary is written alongside the verbatim messages (never remove messages).
+        await ChangeOrCreateAsync(tenantId, sessionId, session => session.Summary = summary, ct);
     }
 
     /// <inheritdoc/>
@@ -192,19 +267,63 @@ public class SessionPersistenceService : ISessionPersistenceService
             "SessionPersistenceService: Deleting session {SessionId} from both stores (tenant={TenantId})",
             sessionId, tenantId);
 
-        // Delete from Redis (tenant-scoped via ITenantCache per FR-05)
+        // The gate is held to the end, so no read brings the document back to Redis between the two deletes. Every warm-store write
+        // of the session that is still running is waited for first: one that landed after the delete would bring the session back.
+        // When one is still running after the wait, nothing is deleted. Redis goes first: when it fails, both copies are still
+        // there; when Cosmos DB fails after it, the session is still listed and read from Cosmos DB. Deleting again completes each.
+        // The session is marked as deleted before either goes, so no write or read of any instance brings a copy back.
+        var gate = await EnterWriteGateAsync(tenantId, sessionId, ct);
         try
         {
-            await _cache.RemoveAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
+            var running = Task.WhenAll(RunningWarmWrites[gate]
+                .Where(w => w.TenantId == tenantId && w.SessionId == sessionId)
+                .Select(w => w.Write));
+            if (!await CompletesInTimeAsync(running, ct) || !await DeleteBothCopiesAsync(tenantId, sessionId, ct))
+            {
+                throw DeleteIncomplete();
+            }
+
+            OlderHotCopies[gate].RemoveAll(older => older.TenantId == tenantId && older.SessionId == sessionId);
+        }
+        finally
+        {
+            WriteGates[gate].Release();
+        }
+    }
+
+    /// <summary>
+    /// Marks the session as deleted and deletes both copies. True when they are gone; otherwise the marker is withdrawn, before
+    /// the gate opens for the next write.
+    /// </summary>
+    private async Task<bool> DeleteBothCopiesAsync(string tenantId, string sessionId, CancellationToken ct)
+    {
+        try
+        {
+            await DeletedSessionMarker.SetAsync(_cache, tenantId, sessionId, DeletedSessionMarker.RunningDeleteTtl);
+            if (await RemoveHotCopyAsync(tenantId, sessionId) && await DeleteFromCosmosAsync(tenantId, sessionId, ct))
+            {
+                return true;
+            }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex,
-                "SessionPersistenceService: Redis delete failed for session {SessionId} (tenant={TenantId}) — continuing",
+                "SessionPersistenceService: session {SessionId} could not be marked as deleted (tenant={TenantId}) — neither stored copy was deleted",
                 sessionId, tenantId);
         }
 
-        // Delete from Cosmos DB (GDPR Art. 17 erasure)
+        await DeletedSessionMarker.WithdrawAsync(_cache, _logger, tenantId, sessionId);
+        return false;
+    }
+
+    /// <summary>The 503 of a delete that a store did not carry out. Deleting again completes it.</summary>
+    internal static SdapProblemException DeleteIncomplete() => new(
+        StoreUnavailableCode, "Service Unavailable", "The session could not be deleted completely right now. Try again shortly.",
+        StatusCodes.Status503ServiceUnavailable);
+
+    /// <summary>Deletes the document from Cosmos DB (GDPR Art. 17 erasure). True when it is gone.</summary>
+    private async Task<bool> DeleteFromCosmosAsync(string tenantId, string sessionId, CancellationToken ct)
+    {
         try
         {
             var container = GetContainer();
@@ -212,6 +331,7 @@ public class SessionPersistenceService : ISessionPersistenceService
                 id: sessionId,
                 partitionKey: new PartitionKey(tenantId),
                 cancellationToken: ct);
+            return true;
         }
         catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
@@ -219,23 +339,50 @@ public class SessionPersistenceService : ISessionPersistenceService
             _logger.LogDebug(
                 "SessionPersistenceService: Cosmos delete skipped — session {SessionId} not found (tenant={TenantId})",
                 sessionId, tenantId);
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex,
-                "SessionPersistenceService: Cosmos delete failed for session {SessionId} (tenant={TenantId}) — continuing",
+                "SessionPersistenceService: Cosmos delete failed for session {SessionId} (tenant={TenantId}) — the session is still stored",
                 sessionId, tenantId);
+            return false;
         }
     }
 
     /// <inheritdoc/>
     public async Task PersistSessionAsync(StoredSession session, CancellationToken ct = default, bool awaitCosmosWrite = false)
     {
-        // Write to Redis (hot tier) — non-blocking on failure
-        await WriteToRedisAsync(session.TenantId, session.SessionId, session, ct);
+        Task warmWrite;
+        var gate = await EnterWriteGateAsync(session.TenantId, session.SessionId, ct);
+        try
+        {
+            // The open tabs and the active tab are written only by the tab save, so the document written here keeps the stored
+            // ones. When the stored document could not be read, nothing is written: the next write carries this session again.
+            var (stored, answered) = await ReadStoredAsync(session.TenantId, session.SessionId, ct);
+            if (!answered)
+            {
+                _logger.LogWarning(
+                    "SessionPersistenceService: stored session {SessionId} could not be read (tenant={TenantId}) — document not written, so its open tabs are kept",
+                    session.SessionId, session.TenantId);
+                return;
+            }
 
-        // Upsert to Cosmos DB (warm tier).
-        //
+            if (stored is not null)
+            {
+                session.Tabs = stored.Tabs;
+                session.ActiveTabId = stored.ActiveTabId;
+            }
+
+            // A failure does not reach the turn. When reads still return an older document, that document misses only what this
+            // turn added to the conversation: the turn did not change the open tabs, and the next turn writes the whole conversation.
+            (_, warmWrite) = await WriteThroughAsync(gate, session);
+        }
+        finally
+        {
+            WriteGates[gate].Release();
+        }
+
         // FR-D2 (task 030): the caller (ChatSessionManager, for messages[0] ONLY) may request a
         // CONFIRMED write via awaitCosmosWrite — this method then does not return until the Cosmos
         // upsert completes, so the transcript + title seed survive a Redis eviction that happens
@@ -246,11 +393,7 @@ public class SessionPersistenceService : ISessionPersistenceService
         // is to outlive the request; only the AWAIT boundary changes between the two branches.
         if (awaitCosmosWrite)
         {
-            await UpsertToCosmosAsync(session, CancellationToken.None);
-        }
-        else
-        {
-            _ = UpsertToCosmosAsync(session, CancellationToken.None);
+            await warmWrite;
         }
     }
 
@@ -270,38 +413,114 @@ public class SessionPersistenceService : ISessionPersistenceService
     //   - All four BFF decision criteria from ADR-013 answer "BFF" → stays here.
 
     /// <inheritdoc/>
-    public async Task<bool> SaveTabsAsync(
+    public Task<bool> SaveTabsAsync(
         string sessionId,
         string tenantId,
         IReadOnlyList<StoredWorkspaceTab> tabs,
         string? activeTabId,
-        CancellationToken cancellationToken = default)
-    {
-        // Load existing session: try Redis first, fall back to Cosmos. Mirrors LoadSessionAsync
-        // but without re-warming Redis (we'll write the full session back below anyway).
-        var session = await LoadFromRedisAsync(tenantId, sessionId, cancellationToken)
-            ?? await LoadFromCosmosAsync(tenantId, sessionId, cancellationToken);
-
-        if (session is null)
+        IReadOnlyCollection<string>? closedTabIds = null,
+        IReadOnlyCollection<string>? discardedDraftTabIds = null,
+        CancellationToken cancellationToken = default) =>
+        SaveTabsReportingFaultsAsync(sessionId, tenantId, session =>
         {
-            _logger.LogDebug(
-                "SessionPersistenceService.SaveTabsAsync: session {SessionId} not found (tenant={TenantId}) — returning false",
-                sessionId, tenantId);
-            return false;
+            // Mutate only tab-related fields + LastActivity. All other state (Messages, WidgetStates,
+            // Summary, EntityRefs) is preserved verbatim.
+            var tabsBefore = session.Tabs;
+            var merged = SessionTabMerge.Merge(tabsBefore, tabs, closedTabIds, discardedDraftTabIds);
+            session.Tabs = merged;
+            session.ActiveTabId = activeTabId;
+            session.LastActivity = DateTimeOffset.UtcNow;
+            var bytes = StoredBytesOf(session);
+            if (bytes <= MaxSessionBytes)
+            {
+                return;
+            }
+
+            // A session that is over the limit already can still be saved when its tabs do not grow.
+            session.Tabs = tabsBefore;
+            if (bytes > StoredBytesOf(session))
+            {
+                throw new SdapProblemException(
+                    TabsTooLargeCode,
+                    "Open tabs too large",
+                    "The open tabs are too large to keep with this session. Save or close a draft. Nothing of this save was stored.",
+                    StatusCodes.Status413PayloadTooLarge);
+            }
+
+            session.Tabs = merged;
+        }, cancellationToken);
+
+    /// <summary>The size of <paramref name="session"/> as the warm store holds it: its JSON, escaped as the Cosmos client writes it.</summary>
+    private static int StoredBytesOf(StoredSession session) =>
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(session, AiPersistenceModule.CosmosJsonSerializerOptions).Length;
+
+    /// <summary>A tab save: a stored session that cannot be read, or whose write did not hold, is a <see cref="StoreUnavailableCode"/>.</summary>
+    private async Task<bool> SaveTabsReportingFaultsAsync(
+        string sessionId, string tenantId, Action<StoredSession> change, CancellationToken ct)
+    {
+        var outcome = await ChangeStoredTabsAsync(sessionId, tenantId, change, ct);
+        return outcome == TabWrite.Written
+            || (outcome == TabWrite.NoSession
+                ? false
+                : throw new SdapProblemException(
+                    StoreUnavailableCode, "Service Unavailable", "The open tabs could not be saved right now. Try again shortly.",
+                    StatusCodes.Status503ServiceUnavailable));
+    }
+
+    /// <summary>What became of a change of the stored tabs.</summary>
+    private enum TabWrite
+    {
+        /// <summary>The stored session could not be read, neither store took the write, or Redis kept an older document.</summary>
+        StoreFault,
+
+        /// <summary>Neither store holds the session.</summary>
+        NoSession,
+
+        /// <summary>A store took the write, and the next read returns it.</summary>
+        Written,
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> RecordReturnedTabsAsync(
+        string sessionId,
+        string tenantId,
+        IReadOnlyCollection<string> withheldTabIds,
+        IReadOnlyCollection<string> returnedTabIds,
+        CancellationToken cancellationToken = default) =>
+        await ChangeStoredTabsAsync(sessionId, tenantId, session => session.Tabs = session.Tabs
+            .Select(tab =>
+                withheldTabIds.Contains(tab.Id) ? tab with { Withheld = StoredWorkspaceTab.WithheldNow }
+                : tab.Withheld is not null && returnedTabIds.Contains(tab.Id) ? tab with { Withheld = StoredWorkspaceTab.WithheldBefore }
+                : tab)
+            .ToList(), cancellationToken) == TabWrite.Written;
+
+    /// <summary>
+    /// Reads the stored document, changes its tab fields and writes it back (D-06 write-through), one writer at a time.
+    /// </summary>
+    private async Task<TabWrite> ChangeStoredTabsAsync(
+        string sessionId, string tenantId, Action<StoredSession> change, CancellationToken cancellationToken)
+    {
+        var gate = await EnterWriteGateAsync(tenantId, sessionId, cancellationToken);
+        try
+        {
+            var (session, answered) = await ReadStoredAsync(tenantId, sessionId, cancellationToken);
+            if (session is null)
+            {
+                _logger.LogDebug(
+                    "SessionPersistenceService: session {SessionId} not read (tenant={TenantId}, storeAnswered={Answered}) — its tabs were not written",
+                    sessionId, tenantId, answered);
+                return answered ? TabWrite.NoSession : TabWrite.StoreFault;
+            }
+
+            change(session);
+
+            var (holds, _) = await WriteThroughAsync(gate, session);
+            return holds ? TabWrite.Written : TabWrite.StoreFault;
         }
-
-        // Mutate only tab-related fields + LastActivity. All other state (Messages, WidgetStates,
-        // Summary, EntityRefs) is preserved verbatim.
-        session.Tabs = tabs.ToList();
-        session.ActiveTabId = activeTabId;
-        session.LastActivity = DateTimeOffset.UtcNow;
-
-        // Write-through (D-06): Redis hot tier first, then Cosmos warm tier (fire-and-forget).
-        // Neither failure surfaces to the caller — matches the existing PersistMessageAsync contract.
-        await WriteToRedisAsync(tenantId, sessionId, session, cancellationToken);
-        _ = UpsertToCosmosAsync(session, CancellationToken.None);
-
-        return true;
+        finally
+        {
+            WriteGates[gate].Release();
+        }
     }
 
     // =========================================================================
@@ -341,30 +560,43 @@ public class SessionPersistenceService : ISessionPersistenceService
         ArgumentNullException.ThrowIfNull(enrichedFiles);
 
         var stopwatch = Stopwatch.StartNew();
+        bool holds;
 
-        // Load existing session: try Redis first, fall back to Cosmos. Mirrors SaveTabsAsync.
-        var session = await LoadFromRedisAsync(tenantId, sessionId, cancellationToken)
-            ?? await LoadFromCosmosAsync(tenantId, sessionId, cancellationToken);
-
-        if (session is null)
+        // One writer at a time, so a tab save or a chat turn that overlaps this one is not undone by it.
+        var gate = await EnterWriteGateAsync(tenantId, sessionId, cancellationToken);
+        try
         {
-            stopwatch.Stop();
-            _logger.LogInformation(
-                "SessionPersistenceService.UpdateUploadedFilesAsync: session {SessionId} not found (tenant={TenantId}) — durationMs={DurationMs}",
-                sessionId, tenantId, stopwatch.ElapsedMilliseconds);
-            return false;
+            // Load existing session: try Redis first, fall back to Cosmos. Mirrors SaveTabsAsync.
+            var (session, _) = await ReadStoredAsync(tenantId, sessionId, cancellationToken);
+            if (session is null)
+            {
+                stopwatch.Stop();
+                _logger.LogInformation(
+                    "SessionPersistenceService.UpdateUploadedFilesAsync: session {SessionId} not found (tenant={TenantId}) — durationMs={DurationMs}",
+                    sessionId, tenantId, stopwatch.ElapsedMilliseconds);
+                return false;
+            }
+
+            // REPLACE strategy (per architecture §6.1) — wholesale swap of the manifest with the
+            // orchestrator's complete enrichment snapshot.
+            session.UploadedFiles = MapToStored(enrichedFiles);
+            session.LastActivity = DateTimeOffset.UtcNow;
+
+            (holds, _) = await WriteThroughAsync(gate, session);
+        }
+        finally
+        {
+            WriteGates[gate].Release();
         }
 
-        // REPLACE strategy (per architecture §6.1) — wholesale swap of the manifest with the
-        // orchestrator's complete enrichment snapshot.
-        session.UploadedFiles = MapToStored(enrichedFiles);
-        session.LastActivity = DateTimeOffset.UtcNow;
-
-        // Write-through (D-06): Redis hot tier first, then Cosmos warm tier (fire-and-forget).
-        await WriteToRedisAsync(tenantId, sessionId, session, cancellationToken);
-        _ = UpsertToCosmosAsync(session, CancellationToken.None);
-
         stopwatch.Stop();
+        if (!holds)
+        {
+            _logger.LogWarning(
+                "SessionPersistenceService.UpdateUploadedFilesAsync: manifest of session {SessionId} is not what the next read returns (tenant={TenantId}, fileCount={FileCount}, durationMs={DurationMs})",
+                sessionId, tenantId, enrichedFiles.Count, stopwatch.ElapsedMilliseconds);
+            return false;
+        }
 
         // ADR-015 Tier-1 logging: sessionId + fileCount + durationMs ONLY.
         // NEVER log per-file SummaryText / ClassifiedDocType / Sections content / FileName.
@@ -517,6 +749,7 @@ public class SessionPersistenceService : ISessionPersistenceService
                 Payload = o.Payload.GetRawText(),
                 WidgetId = o.WidgetId,
                 SourceRefs = o.SourceRefs?.ToList(),
+                DocumentRef = o.DocumentRef,
                 CreatedAt = o.CreatedAt
             }).ToList();
 
@@ -533,6 +766,7 @@ public class SessionPersistenceService : ISessionPersistenceService
                 Payload = ParsePayload(s.Payload),
                 WidgetId = s.WidgetId,
                 SourceRefs = s.SourceRefs,
+                DocumentRef = s.DocumentRef,
                 CreatedAt = s.CreatedAt
             }).ToList();
 
@@ -714,30 +948,178 @@ public class SessionPersistenceService : ISessionPersistenceService
         }
     }
 
-    private async Task WriteToRedisAsync(
+    /// <summary>What became of a write to Redis.</summary>
+    private enum HotWrite
+    {
+        /// <summary>Redis did not take the document.</summary>
+        NotTaken,
+
+        /// <summary>Redis holds the document.</summary>
+        Taken,
+
+        /// <summary>The session is deleted, so Redis does not hold the document.</summary>
+        SessionDeleted,
+    }
+
+    /// <summary>
+    /// The one way a document is put in Redis, by a write and by a read that brings it back from Cosmos DB. Not tied to the
+    /// request: a client that leaves does not make it look as if Redis had not taken the document.
+    /// </summary>
+    private async Task<HotWrite> WriteToRedisAsync(
         string tenantId,
         string sessionId,
-        StoredSession session,
-        CancellationToken ct)
+        StoredSession session)
     {
         try
         {
             // Sliding expiry per ADR-009 / NFR-07; tenant-scoped via ITenantCache per FR-05.
-            await _cache.SetSlidingAsync(
-                tenantId,
-                CacheResource,
-                sessionId,
-                CacheVersion,
-                session,
-                RedisTtl,
-                ct: ct);
+            var written = await DeletedSessionMarker.WriteUnlessDeletedAsync(
+                _cache, _logger, tenantId, sessionId,
+                write: () => _cache.SetSlidingAsync(
+                    tenantId,
+                    CacheResource,
+                    sessionId,
+                    CacheVersion,
+                    session,
+                    RedisTtl,
+                    ct: CancellationToken.None),
+                takeBack: () => RemoveHotCopyAsync(tenantId, sessionId));
+            return written ? HotWrite.Taken : HotWrite.SessionDeleted;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex,
                 "SessionPersistenceService: Redis write failed for session {SessionId} (tenant={TenantId}) — continuing without hot cache",
                 sessionId, tenantId);
+            return HotWrite.NotTaken;
         }
+    }
+
+    /// <summary>Removes the hot copy. Not tied to the request: a client that leaves does not leave an older copy behind.</summary>
+    private async Task<bool> RemoveHotCopyAsync(string tenantId, string sessionId)
+    {
+        try
+        {
+            await _cache.RemoveAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: CancellationToken.None);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "SessionPersistenceService: Redis delete failed for session {SessionId} (tenant={TenantId}) — Redis may hold an older document",
+                sessionId, tenantId);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The one way a changed document is written (D-06 write-through): Redis, then Cosmos DB in the order of the gate. Call it while
+    /// holding the gate. <c>Holds</c>: a store took the document and the next read returns it. The document of a deleted session is
+    /// not written.
+    /// </summary>
+    /// <remarks>
+    /// When Redis does not take it, the older Redis copy is removed after Cosmos DB took the document, not before: Redis can hold
+    /// a change that Cosmos DB did not take, and the document written here contains it. Cosmos DB is waited for at most
+    /// <see cref="WarmWriteWait"/>; when it takes the document later, the copy is removed then. A removal that fails is tried
+    /// again (<see cref="RemoveHotCopyAfterAsync"/>). When Cosmos DB does not take the document at all, the copy stays: it is the
+    /// newest document there is. One removal per session goes on: once Cosmos DB took a document, those of the session's earlier
+    /// documents end.
+    /// </remarks>
+    private async Task<(bool Holds, Task WarmWrite)> WriteThroughAsync(int gate, StoredSession session)
+    {
+        var hotWrite = await WriteToRedisAsync(session.TenantId, session.SessionId, session);
+        if (hotWrite == HotWrite.SessionDeleted)
+        {
+            return (false, Task.CompletedTask);
+        }
+
+        var warmWrite = EnqueueWarmWrite(gate, session);
+        if (hotWrite == HotWrite.Taken)
+        {
+            // The Redis copy is the newest document again, so the removal of an earlier one stops.
+            OlderHotCopies[gate].RemoveAll(older => older.TenantId == session.TenantId && older.SessionId == session.SessionId);
+            return (true, warmWrite);
+        }
+
+        var removalPause = TimeSpan.Zero;
+        if (await CompletesInTimeAsync(warmWrite, CancellationToken.None))
+        {
+            if (!await warmWrite)
+            {
+                return (false, warmWrite);
+            }
+
+            OlderHotCopies[gate].RemoveAll(older => older.TenantId == session.TenantId && older.SessionId == session.SessionId);
+            if (await RemoveHotCopyAsync(session.TenantId, session.SessionId))
+            {
+                return (true, warmWrite);
+            }
+
+            removalPause = FirstRemovalPause;
+        }
+
+        var olderCopy = new OlderHotCopy(session.TenantId, session.SessionId);
+        OlderHotCopies[gate].Add(olderCopy);
+        _ = RemoveHotCopyAfterAsync(gate, olderCopy, warmWrite, removalPause);
+        return (false, warmWrite);
+    }
+
+    /// <summary>
+    /// Removes <paramref name="older"/> once Cosmos DB took the newer document, trying again with growing pauses. It stops when
+    /// either store takes a newer document, when the session is deleted, and after <see cref="RedisTtl"/>.
+    /// </summary>
+    private async Task RemoveHotCopyAfterAsync(int gate, OlderHotCopy older, Task<bool> warmWrite, TimeSpan pause)
+    {
+        var warmWritten = await warmWrite;
+        var lastTry = Time.GetUtcNow() + RedisTtl;
+        while (true)
+        {
+            if (pause > TimeSpan.Zero)
+            {
+                await Task.Delay(pause, Time);
+            }
+
+            await WriteGates[gate].WaitAsync();
+            try
+            {
+                if (!OlderHotCopies[gate].Contains(older))
+                {
+                    return;
+                }
+
+                if (warmWritten)
+                {
+                    var earlier = OlderHotCopies[gate].TakeWhile(copy => copy != older).ToHashSet();
+                    OlderHotCopies[gate].RemoveAll(copy =>
+                        earlier.Contains(copy) && copy.TenantId == older.TenantId && copy.SessionId == older.SessionId);
+                }
+
+                if (!warmWritten || await RemoveHotCopyAsync(older.TenantId, older.SessionId) || Time.GetUtcNow() >= lastTry)
+                {
+                    OlderHotCopies[gate].Remove(older);
+                    return;
+                }
+            }
+            finally
+            {
+                WriteGates[gate].Release();
+            }
+
+            pause = pause == TimeSpan.Zero ? FirstRemovalPause
+                : pause * 2 < LongestRemovalPause ? pause * 2
+                : LongestRemovalPause;
+        }
+    }
+
+    /// <summary>Waits for <paramref name="write"/>, at most <see cref="WarmWriteWait"/>. True when it is done.</summary>
+    private async Task<bool> CompletesInTimeAsync(Task write, CancellationToken ct)
+    {
+        if (!write.IsCompleted)
+        {
+            await Task.WhenAny(write, Task.Delay(WarmWriteWait, Time, ct));
+        }
+
+        return write.IsCompleted;
     }
 
     // =========================================================================
@@ -796,11 +1178,17 @@ public class SessionPersistenceService : ISessionPersistenceService
         }
     }
 
-    private async Task<StoredSession?> LoadFromCosmosAsync(
-        string tenantId,
-        string sessionId,
-        CancellationToken ct,
-        bool reportReadFaults = false)
+    /// <summary>
+    /// The stored document (Redis, then Cosmos), and whether the stores answered. A read that failed is not "no document".
+    /// </summary>
+    private async Task<(StoredSession? Session, bool Answered)> ReadStoredAsync(
+        string tenantId, string sessionId, CancellationToken ct, bool reportReadFaults = false) =>
+        await LoadFromRedisAsync(tenantId, sessionId, ct) is { } cached
+            ? (cached, true)
+            : await ReadCosmosAsync(tenantId, sessionId, ct, reportReadFaults);
+
+    private async Task<(StoredSession? Session, bool Answered)> ReadCosmosAsync(
+        string tenantId, string sessionId, CancellationToken ct, bool reportReadFaults = false)
     {
         try
         {
@@ -810,19 +1198,55 @@ public class SessionPersistenceService : ISessionPersistenceService
                 partitionKey: new PartitionKey(tenantId),
                 cancellationToken: ct);
 
-            return response.Resource;
+            return (response.Resource, true);
         }
         catch (CosmosException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            return null;
+            return (null, true);
         }
         catch (Exception ex) when (!reportReadFaults)
         {
             _logger.LogWarning(ex,
                 "SessionPersistenceService: Cosmos DB read failed for session {SessionId} (tenant={TenantId}) — returning null",
                 sessionId, tenantId);
-            return null;
+            return (null, false);
         }
+    }
+
+    /// <summary>Waits for the session's turn to write; returns the index of the gate the caller must release.</summary>
+    private static async Task<int> EnterWriteGateAsync(string tenantId, string sessionId, CancellationToken ct)
+    {
+        var gate = (int)((uint)HashCode.Combine(tenantId, sessionId) % (uint)WriteGates.Length);
+        await WriteGates[gate].WaitAsync(ct);
+        return gate;
+    }
+
+    /// <summary>
+    /// Starts the warm-store write of <paramref name="session"/> after the previous one of its gate. Call it while holding the
+    /// gate. The write does not take the request's cancellation token: it outlives the request.
+    /// </summary>
+    private Task<bool> EnqueueWarmWrite(int gate, StoredSession session)
+    {
+        var write = WriteAfterAsync(LastWarmWrites[gate], session);
+        LastWarmWrites[gate] = write;
+        RunningWarmWrites[gate].RemoveAll(w => w.Write.IsCompleted);
+        RunningWarmWrites[gate].Add((session.TenantId, session.SessionId, write));
+        return write;
+    }
+
+    /// <summary>
+    /// Writes <paramref name="session"/> once <paramref name="previous"/> ended. The deleted marker is always asked for; one that
+    /// cannot be read counts as not set.
+    /// </summary>
+    private async Task<bool> WriteAfterAsync(Task previous, StoredSession session)
+    {
+        await CompletesInTimeAsync(previous, CancellationToken.None);
+        var taken = false;
+        var kept = await DeletedSessionMarker.WriteUnlessDeletedAsync(
+            _cache, _logger, session.TenantId, session.SessionId,
+            write: async () => taken = await UpsertToCosmosAsync(session, CancellationToken.None),
+            takeBack: () => DeleteFromCosmosAsync(session.TenantId, session.SessionId, CancellationToken.None));
+        return taken && kept;
     }
 
     /// <inheritdoc/>
@@ -952,10 +1376,10 @@ public class SessionPersistenceService : ISessionPersistenceService
     }
 
     /// <summary>
-    /// FR-D7 (DI-01) — joins the session's persisted workspace-tab <c>displayName</c>s (e.g.
-    /// "Email · Compose") for the History row's tab summary. Only <see cref="StoredWorkspaceTab.DisplayName"/>
-    /// is read — never <c>widgetData</c> (opaque, potentially larger payload; out of scope for a list
-    /// row). Empty/absent tabs → null (client omits the segment; never renders "undefined").
+    /// FR-D7 (DI-01) — joins the general titles of the session's persisted workspace tabs (e.g.
+    /// "Email · Compose") for the History row's tab summary. The title comes from the tab's widget type
+    /// (<see cref="SessionTabContentRules.TitleOf"/>), whatever title is stored with it; a type without a row is
+    /// left out. Empty/absent tabs → null (client omits the segment; never renders "undefined").
     /// </summary>
     private static string? BuildTabSummary(List<StoredWorkspaceTab>? tabs)
     {
@@ -965,8 +1389,8 @@ public class SessionPersistenceService : ISessionPersistenceService
         }
 
         var names = tabs
-            .Select(t => t.DisplayName)
-            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Select(t => SessionTabContentRules.TitleOf(t.WidgetType))
+            .OfType<string>()
             .ToList();
 
         return names.Count > 0 ? string.Join(" · ", names) : null;
@@ -1041,7 +1465,7 @@ public class SessionPersistenceService : ISessionPersistenceService
     /// because CosmosClient has built-in retry policy. Any remaining failure is logged and swallowed
     /// so it never blocks the streaming SSE response.
     /// </summary>
-    private async Task UpsertToCosmosAsync(StoredSession session, CancellationToken ct)
+    private async Task<bool> UpsertToCosmosAsync(StoredSession session, CancellationToken ct)
     {
         try
         {
@@ -1050,6 +1474,7 @@ public class SessionPersistenceService : ISessionPersistenceService
                 item: session,
                 partitionKey: new PartitionKey(session.TenantId),
                 cancellationToken: ct);
+            return true;
         }
         catch (Exception ex)
         {
@@ -1061,6 +1486,7 @@ public class SessionPersistenceService : ISessionPersistenceService
             _logger.LogWarning(ex,
                 "SessionPersistenceService: Cosmos DB write failed for session {SessionId} (tenant={TenantId}, store=Cosmos) — streaming continues",
                 session.SessionId, session.TenantId);
+            return false;
         }
     }
 

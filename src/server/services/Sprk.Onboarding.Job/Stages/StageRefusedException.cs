@@ -181,6 +181,42 @@ public static class StageCodes
     /// <summary>The decisions about a table's rows contradict each other, fit no row, or are not those that were stated.</summary>
     public const string DecisionsInvalid = "ONBOARDING_DECISIONS_INVALID";
 
+    /// <summary>What the record rules need to know of Dataverse could not be read, or not whole.</summary>
+    public const string RuleFactsUndecided = "ONBOARDING_RULE_FACTS_UNDECIDED";
+
+    /// <summary>The record rules accepted a row whose owner they were not told.</summary>
+    public const string RulesDisagree = "ONBOARDING_RULES_DISAGREE";
+
+    /// <summary>The name of the Secure Record unit in the job's settings does not name exactly one business unit.</summary>
+    public const string SecureRecordUnitUnclear = "ONBOARDING_SECURE_RECORD_UNIT_UNCLEAR";
+
+    /// <summary>The name of the direct messages unit in the job's settings does not name exactly one business unit of its own.</summary>
+    public const string DirectMessagesUnitUnclear = "ONBOARDING_DIRECT_MESSAGES_UNIT_UNCLEAR";
+
+    /// <summary>There is not exactly one business unit External Collaborators.</summary>
+    public const string ExternalCollaboratorsUnitUnclear = "ONBOARDING_EXTERNAL_COLLABORATORS_UNIT_UNCLEAR";
+
+    /// <summary>There is not exactly one business unit Spaarke Ontology Writer.</summary>
+    public const string OntologyWriterUnitUnclear = "ONBOARDING_ONTOLOGY_WRITER_UNIT_UNCLEAR";
+
+    /// <summary>The job's own business unit is the root, a reserved one, or below a reserved one.</summary>
+    public const string OwnUnitNotAllowed = "ONBOARDING_OWN_UNIT_NOT_ALLOWED";
+
+    /// <summary>In the report: the record rules of a table are not complete, so nothing is loaded into it.</summary>
+    public const string TableClosed = "ONBOARDING_TABLE_CLOSED";
+
+    /// <summary>In the report: a table has no record rules, so its rows were not judged.</summary>
+    public const string TableNotRegistered = "ONBOARDING_TABLE_NOT_REGISTERED";
+
+    /// <summary>In the report: a row updates a record that exists, and the record rules did not judge it.</summary>
+    public const string UpdateNotJudged = "ONBOARDING_UPDATE_NOT_JUDGED";
+
+    /// <summary>In the report: a row that the schema check passed has a value its column does not take.</summary>
+    public const string RowNotBound = "ONBOARDING_ROW_NOT_BOUND";
+
+    /// <summary>In the report: a row stands under a record of Dataverse that is itself filed, and what is above it is not known here.</summary>
+    public const string ParentNeedsWalk = "ONBOARDING_PARENT_NEEDS_WALK";
+
     /// <summary>The validation report is larger than the limit; it was not stored.</summary>
     public const string ReportTooLarge = "ONBOARDING_REPORT_TOO_LARGE";
 }

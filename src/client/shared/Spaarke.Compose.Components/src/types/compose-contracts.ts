@@ -715,7 +715,7 @@ export interface ComposeDocumentRef {
    * FR-07(b) (spaarkeai-compose-r7, task 010): the **non-rotating logical document id** for an
    * unsaved Compose document. Distinct from {@link transientKey} (a per-mount server-dedup key that
    * is minted fresh at every door and is `undefined` for loaded/promoted docs): `composeLogicalId`
-   * is minted ONCE per logical document, persisted to client storage (single active-draft slot,
+   * is minted ONCE per logical document, persisted to client storage (the list of a tab's drafts,
    * `composeIdentity.ts`), and **rehydrated on re-mount/reload** so the same document keeps one
    * identity. It is the SHARED key for the FR-03 draft-recovery store (task 040) and the FR-07
    * client dedup path (task 011).

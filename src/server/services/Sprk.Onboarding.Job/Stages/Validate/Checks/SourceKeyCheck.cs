@@ -9,8 +9,8 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
 /// <summary>
 /// The section <c>sourceKeys</c>: every row has a source id the load takes, and no two rows of a table share one, whichever entities of the
-/// mapping made them. In a table whose record number has no key in Dataverse, no two rows share a number; a row that is dropped as a duplicate
-/// does not count there. All rows that share are rejected.
+/// mapping made them. In a table with record numbers no two rows share a number; a row that is dropped or skipped as a duplicate is not written
+/// and does not count there. All rows that share are rejected.
 /// </summary>
 /// <remarks>
 /// <para>A table's rows are read again only when <see cref="KeyIndex"/> knows of a defect in it.</para>
@@ -56,7 +56,7 @@ internal sealed class SourceKeyCheck(KeyIndexes indexes, DedupeDecisions decisio
                 await RejectAsync(id.Column, BulkWriteCodes.DuplicateKey, "another row for this table has the same source id.").ConfigureAwait(false);
             }
 
-            if (number is not null && !decided.Survivors.ContainsKey(position) && IsShared(number, row))
+            if (number is not null && !decided.Gone[position] && IsShared(number, row))
             {
                 await RejectAsync(number.Column, RecordNumberCheck.NumberDuplicateInBatchCode, "another row for this table has the same number.").ConfigureAwait(false);
             }
@@ -71,6 +71,6 @@ internal sealed class SourceKeyCheck(KeyIndexes indexes, DedupeDecisions decisio
         return counts.ToJson();
 
         bool IsShared(KeyColumn column, MappedRow row) =>
-            column.KeyOf(row.Values.GetValueOrDefault(column.Column)) is { } key && index.RowsWith(column, key).Where(other => !decided.Survivors.ContainsKey(other)).Skip(1).Any();
+            column.KeyOf(row.Values.GetValueOrDefault(column.Column)) is { } key && index.Find(column, key, decided.Gone).Count > 1;
     }
 }

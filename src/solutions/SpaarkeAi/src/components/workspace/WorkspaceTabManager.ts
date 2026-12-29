@@ -4,7 +4,8 @@
  * Manages an ordered array of workspace tabs with a configurable cap on the
  * number of non-Home tabs (`MAX_WORKSPACE_TABS`). When a new non-Home tab is
  * added and the count of non-Home tabs would exceed the cap, the oldest
- * non-Home tab (by insertion order) is evicted first — a FIFO eviction policy.
+ * non-Home tab (by insertion order) that holds no unsaved work is evicted
+ * first. When every tab holds unsaved work, the new tab is not added.
  *
  * The Home tab (kind === 'home') is exempt from the cap and never evicted
  * by FIFO. It also cannot be closed via closeTab. This supports the
@@ -17,7 +18,8 @@
  *
  * Tab lifecycle:
  *   ensureHomeTab(displayName?, widgetData?, Component?) → returns the Home tab id
- *   addTab(widgetType, data) → returns the new (non-Home) tab id
+ *   addTab(widgetType, data) → returns the new (non-Home) tab id, or null when
+ *                              there is no room for it
  *   updateTab(tabId, data)   → updates an existing tab's data payload
  *   closeTab(tabId)          → removes a non-Home tab; returns the id that
  *                              became active (or null). No-op for Home.
@@ -39,8 +41,8 @@ import type React from "react";
  * Maximum number of concurrent **non-Home** workspace tabs.
  *
  * When a new non-Home tab is added and `nonHomeTabCount >= MAX_WORKSPACE_TABS`,
- * the oldest non-Home tab (by insertion order) is evicted first (FIFO). The
- * Home tab — if present — is exempt from the cap and never evicted by FIFO.
+ * the oldest non-Home tab (by insertion order) without unsaved work is evicted
+ * first. The Home tab — if present — is exempt from the cap and never evicted.
  *
  * Single source of truth (ADR-012): consumers MUST import this constant by
  * name rather than hardcoding a numeric value.
@@ -71,6 +73,17 @@ export type WorkspaceTabKind = "home" | "widget";
 // restore.
 // ---------------------------------------------------------------------------
 
+/**
+ * Why a restored tab has no content: `unavailable` - it is no longer available to the person; `try-again` - it could not be
+ * loaded just now. Absent on every other tab.
+ */
+export type WorkspaceTabState = "unavailable" | "try-again";
+
+/** `value` as a {@link WorkspaceTabState}, or undefined when it is none of them. */
+export function asWorkspaceTabState(value: unknown): WorkspaceTabState | undefined {
+  return value === "unavailable" || value === "try-again" ? value : undefined;
+}
+
 /** Serializable view of a non-Home tab (Component excluded; widgetType drives re-resolution on restore). */
 export interface SerializableWorkspaceTab {
   /** Stable tab id; preserved across restore so deep-linking and event tabId carry over. */
@@ -89,6 +102,8 @@ export interface SerializableWorkspaceTab {
    * tab's `displayName` is already the complete label (no truncation).
    */
   tooltip?: string;
+  /** Set by the server on a tab it returns without content; never part of a save. */
+  state?: WorkspaceTabState;
 }
 
 /** Persistence snapshot returned by serializeForPersistence(). */
@@ -128,7 +143,41 @@ export interface ActiveTabSnapshot {
   kind: WorkspaceTabKind | null;
 }
 
+/** How {@link WorkspaceTabManager.restoreFromPersistence} treats tabs that are already open. */
+export interface RestoreOptions {
+  /** Add the returned tabs beside the open ones. Without it a restore does nothing while a widget tab is open. */
+  addToOpenTabs?: boolean;
+  /**
+   * Whether an open tab shows the same thing as a returned one; the returned one is then left out. Ids say nothing about that:
+   * each browser window numbers its own tabs, so a returned tab whose id is in use gets a new one.
+   */
+  isSameTab?: (open: WorkspaceTab, returned: SerializableWorkspaceTab) => boolean;
+  /** Asked once the widgets are resolved: true leaves the tabs out, for example because another session was opened meanwhile. */
+  isCancelled?: () => boolean;
+}
+
+/** Tab ids numbered by the clock (`firstSequence`) start here; a lower number can be the number of tabs in several sessions. */
+const FIRST_CLOCK_SEQUENCE = 1e12;
+
+/**
+ * What stands for a tab across page loads and sessions: its id when that is numbered by the clock, otherwise its id within
+ * `sessionId`. Null when neither tells it apart from other tabs.
+ */
+export function distinctTabId(tabId: string, sessionId: string | null | undefined): string | null {
+  if (Number(/^wstab-(\d+)-/.exec(tabId)?.[1] ?? 0) >= FIRST_CLOCK_SEQUENCE) return tabId;
+  return sessionId ? `${sessionId}:${tabId}` : null;
+}
+
 export interface WorkspaceTabManagerOptions {
+  /** Whether the tab holds work of the person that is not saved. Such a tab is never evicted. Without it no tab holds any. */
+  holdsUnsavedWork?: (tab: WorkspaceTab) => boolean;
+  /** Called with a tab that is evicted, before the snapshot without it is emitted. */
+  onTabEvicted?: (tab: WorkspaceTab) => void;
+  /**
+   * Tab ids are numbered from here (default 0). A host that restores saved tabs passes a number no earlier page load used, so a
+   * tab opened before the saved ones arrive never has the id of one of them.
+   */
+  firstSequence?: number;
   /** Called after every state-mutating operation with the current snapshot. Optional. */
   onPersistChange?: (snapshot: WorkspaceTabPersistenceSnapshot) => void;
   /**
@@ -183,6 +232,10 @@ export interface WorkspaceTab {
    * @see Pillar 9 / FR-31 / task 098
    */
   visibleToAssistant: boolean;
+  /** Set on a restored tab that has no content (see {@link WorkspaceTabState}). */
+  state?: WorkspaceTabState;
+  /** The tab came from a saved copy and has received no new data since. */
+  restored?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -237,6 +290,7 @@ export class WorkspaceTabManager {
    */
   constructor(options: WorkspaceTabManagerOptions = {}) {
     this._options = options;
+    this._nextSeq = options.firstSequence ?? 0;
   }
 
   /**
@@ -356,17 +410,30 @@ export class WorkspaceTabManager {
     return HOME_TAB_ID;
   }
 
+  /**
+   * Make room for one more tab: at the cap, evict the oldest non-Home tab without unsaved work. False when there is none.
+   */
+  private _makeRoom(): boolean {
+    const widgetTabs = this._tabs.filter((t) => t.kind === "widget");
+    if (widgetTabs.length < MAX_WORKSPACE_TABS) return true;
+    const evicted = widgetTabs.find((t) => !this._options.holdsUnsavedWork?.(t));
+    if (!evicted) return false;
+    this._tabs = this._tabs.filter((t) => t !== evicted);
+    this._options.onTabEvicted?.(evicted);
+    return true;
+  }
+
   // -------------------------------------------------------------------------
-  // addTab — add a widget tab (subject to FIFO eviction)
+  // addTab — add a widget tab (subject to eviction)
   // -------------------------------------------------------------------------
 
   /**
    * Add a new widget tab.
    *
    * If the count of existing non-Home tabs is at or above `MAX_WORKSPACE_TABS`,
-   * the oldest non-Home tab (by insertion order) is silently evicted first
-   * (FIFO). The Home tab — if present — is excluded from eviction candidates
-   * and remains untouched.
+   * the oldest non-Home tab (by insertion order) without unsaved work is evicted
+   * first. The Home tab — if present — is excluded from eviction candidates
+   * and remains untouched. When every tab holds unsaved work, nothing changes.
    *
    * The new tab becomes the active tab.
    *
@@ -377,23 +444,20 @@ export class WorkspaceTabManager {
    *                      enhancements-r2 Phase 0 Fix 2), e.g. the full Compose
    *                      document filename when `displayName` is a truncated
    *                      form of it. Omit when `displayName` is already complete.
-   * @returns The new tab's stable id.
+   * @param ownId       - Optional id the tab had before; used when no open tab has it.
+   * @returns The new tab's stable id, or null when there is no room for it.
    */
-  addTab(widgetType: string, widgetData: unknown, displayName?: string, tooltip?: string): string {
-    // Enforce MAX_WORKSPACE_TABS — evict the oldest non-Home tab when at cap.
-    const nonHomeIndices = this._tabs
-      .map((t, i) => (t.kind === "widget" ? i : -1))
-      .filter((i) => i >= 0);
+  addTab(
+    widgetType: string,
+    widgetData: unknown,
+    displayName?: string,
+    tooltip?: string,
+    ownId?: string
+  ): string | null {
+    if (!this._makeRoom()) return null;
 
-    if (nonHomeIndices.length >= MAX_WORKSPACE_TABS) {
-      const oldestNonHomeIdx = nonHomeIndices[0];
-      this._tabs = [
-        ...this._tabs.slice(0, oldestNonHomeIdx),
-        ...this._tabs.slice(oldestNonHomeIdx + 1),
-      ];
-    }
-
-    const id = `wstab-${++this._nextSeq}-${widgetType}`;
+    const isOwnIdFree = !!ownId && !this._tabs.some((t) => t.id === ownId);
+    const id = isOwnIdFree ? ownId : `wstab-${++this._nextSeq}-${widgetType}`;
 
     const newTab: WorkspaceTab = {
       id,
@@ -429,31 +493,18 @@ export class WorkspaceTabManager {
    * tab that hosts `StructuredOutputStreamWidget` for chat-driven streaming
    * AI output.
    *
-   * Like `addTab`, this enforces `MAX_WORKSPACE_TABS` by FIFO-evicting the
-   * OLDEST non-Home tab — the newly prepended tab itself is exempt from the
-   * eviction-candidate set. Unlike `addTab`, the new tab does NOT auto-
+   * Like `addTab`, this enforces `MAX_WORKSPACE_TABS` by evicting the OLDEST
+   * non-Home tab without unsaved work — the newly prepended tab itself is exempt
+   * from the eviction-candidate set. Unlike `addTab`, the new tab does NOT auto-
    * activate. Callers that want it active call `setActiveTab(newId)` after.
    *
    * @param widgetType   - Widget type string (e.g. `"structured-output-stream"`).
    * @param widgetData   - Arbitrary payload to pass to the widget component.
    * @param displayName  - Optional display label; defaults to widgetType.
-   * @returns The new tab's stable id.
+   * @returns The new tab's stable id, or null when there is no room for it.
    */
-  prependTab(widgetType: string, widgetData: unknown, displayName?: string): string {
-    // Enforce MAX_WORKSPACE_TABS — evict the oldest non-Home tab when at cap.
-    // Note: identical policy to addTab(); the new prepended tab is exempt from
-    // the eviction candidate set because it is not yet in `_tabs`.
-    const nonHomeIndices = this._tabs
-      .map((t, i) => (t.kind === "widget" ? i : -1))
-      .filter((i) => i >= 0);
-
-    if (nonHomeIndices.length >= MAX_WORKSPACE_TABS) {
-      const oldestNonHomeIdx = nonHomeIndices[0];
-      this._tabs = [
-        ...this._tabs.slice(0, oldestNonHomeIdx),
-        ...this._tabs.slice(oldestNonHomeIdx + 1),
-      ];
-    }
+  prependTab(widgetType: string, widgetData: unknown, displayName?: string): string | null {
+    if (!this._makeRoom()) return null;
 
     const id = `wstab-${++this._nextSeq}-${widgetType}`;
 
@@ -538,9 +589,53 @@ export class WorkspaceTabManager {
     if (!exists) return;
 
     this._tabs = this._tabs.map((t) =>
-      t.id === tabId ? { ...t, widgetData } : t
+      t.id === tabId ? { ...t, widgetData, state: undefined, restored: undefined } : t
     );
     this._notifyPersistChange();
+  }
+
+  // -------------------------------------------------------------------------
+  // setTabTitle
+  // -------------------------------------------------------------------------
+
+  /**
+   * Set a tab's title once its content has loaded (a restored tab starts with a general one). The title is not part of a
+   * saved copy, so nothing is persisted.
+   */
+  setTabTitle(tabId: string, displayName: string, tooltip?: string): void {
+    this._tabs = this._tabs.map((t) =>
+      t.id === tabId ? { ...t, displayName, tooltip } : t
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // replaceStateTab
+  // -------------------------------------------------------------------------
+
+  /**
+   * Put the server's new answer in a tab that has no content. A tab that has content is left as it is, so an answer that
+   * arrives late never replaces what the person has open. Not persisted: the server sent it. Content without a component to
+   * show it leaves the tab with "Try again".
+   */
+  replaceStateTab(
+    returned: SerializableWorkspaceTab,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    Component: React.ComponentType<any> | null,
+  ): void {
+    const state = asWorkspaceTabState(returned.state);
+    this._tabs = this._tabs.map((t) => {
+      if (t.id !== returned.id || !t.state) return t;
+      const shownBy = Component ?? t.Component;
+      if (!state && !shownBy) return { ...t, state: "try-again" };
+      return {
+        ...t,
+        widgetData: returned.widgetData,
+        Component: shownBy,
+        displayName: returned.displayName,
+        state,
+        restored: true,
+      };
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -723,8 +818,9 @@ export class WorkspaceTabManager {
    * No side effects; safe to call from inside React render or effects.
    */
   serializeForPersistence(): WorkspaceTabPersistenceSnapshot {
+    // A tab without content is left out: the server keeps what it has stored for such a tab until the person closes it.
     const tabs: SerializableWorkspaceTab[] = this._tabs
-      .filter((t) => t.kind === "widget")
+      .filter((t) => t.kind === "widget" && !t.state)
       .map((t) => ({
         id: t.id,
         widgetType: t.widgetType,
@@ -748,7 +844,9 @@ export class WorkspaceTabManager {
    *
    * Semantics:
    *   - No-op if the manager already has at least one non-Home tab (don't
-   *     clobber an in-flight active session).
+   *     clobber an in-flight active session), unless `options.addToOpenTabs`.
+   *   - A tab with a `state` is restored without content, whether or not its
+   *     widget type resolves.
    *   - Each snapshot tab's `widgetType` is resolved via the provided
    *     `resolveWidget` factory. Tabs whose widget cannot be resolved
    *     (e.g. widget unregistered, lazy-import error) are skipped — restore
@@ -756,6 +854,8 @@ export class WorkspaceTabManager {
    *   - Restored tabs are added in insertion order via direct splice into
    *     `_tabs` (bypassing addTab so the FIFO eviction logic does NOT fire
    *     and so the onPersistChange callback does NOT re-emit during restore).
+   *   - A returned tab whose id an open tab already has gets a new id, so
+   *     both stay.
    *   - `activeTabId` is set only if it matches one of the restored tab ids
    *     (or the existing Home tab) — otherwise the current active tab is
    *     preserved (or null if no Home tab exists either).
@@ -773,10 +873,11 @@ export class WorkspaceTabManager {
     snapshot: WorkspaceTabPersistenceSnapshot,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     resolveWidget: (widgetType: string) => Promise<React.ComponentType<any> | null>,
+    options: RestoreOptions = {},
   ): Promise<void> {
     // Guard: don't clobber an active session.
     const hasNonHomeTab = this._tabs.some((t) => t.kind === "widget");
-    if (hasNonHomeTab) return;
+    if (hasNonHomeTab && !options.addToOpenTabs) return;
 
     if (!snapshot || !Array.isArray(snapshot.tabs)) return;
 
@@ -795,9 +896,14 @@ export class WorkspaceTabManager {
       }),
     );
 
+    if (options.isCancelled?.()) return;
+
     const restoredTabs: WorkspaceTab[] = [];
     for (const { t, Component } of resolutions) {
-      if (Component == null) continue; // skip unresolvable widgets
+      const state = asWorkspaceTabState(t.state);
+      if (Component == null && !state) continue; // skip unresolvable widgets
+      const openTabs = this._tabs.filter((open) => open.kind === "widget");
+      if (openTabs.some((open) => options.isSameTab?.(open, t) === true)) continue;
       // Bump _nextSeq so any subsequent addTab() generates a non-colliding id.
       // G-P3 UAT round-3 R3-3 follow-on (2026-07-07): restored tabs KEEP their
       // original `wstab-{seq}-{type}` ids, which may carry seq numbers HIGHER
@@ -812,8 +918,9 @@ export class WorkspaceTabManager {
       } else {
         this._nextSeq++;
       }
+      const isIdInUse = [...openTabs, ...restoredTabs].some((other) => other.id === t.id);
       restoredTabs.push({
-        id: t.id,
+        id: isIdInUse ? `wstab-${++this._nextSeq}-${t.widgetType}` : t.id,
         kind: "widget",
         widgetType: t.widgetType,
         widgetData: t.widgetData,
@@ -821,14 +928,20 @@ export class WorkspaceTabManager {
         isLoading: false,
         displayName: t.displayName,
         tooltip: t.tooltip,
+        state,
+        restored: true,
         // R6 Pillar 9 default: restored tabs default to private. Server-side
         // visibility state is reconciled by the workspace-state fetch path.
         visibleToAssistant: false,
       });
     }
 
+    const hasOpenWidgetTab = this._tabs.some((t) => t.kind === "widget");
+
     // Splice restored tabs in AFTER any existing Home tab so Home stays at idx 0.
     this._tabs = [...this._tabs, ...restoredTabs];
+    // The person already works in an open tab: it stays the active one.
+    if (hasOpenWidgetTab && this._tabs.some((t) => t.id === this._activeTabId)) return;
 
     // Honor snapshot.activeTabId only if it matches a tab now in the manager.
     if (
