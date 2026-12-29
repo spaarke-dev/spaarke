@@ -109,7 +109,7 @@ public sealed class OfficeSaveLogsCarryNoFileNameTests
                 new InvalidOperationException($"The item {SpeUploadPath.SanitizeFileName(failing)} is refused.")));
 
         (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: [AttachmentName, failing])), CancellationToken.None))
-            .IsSuccess.Should().BeTrue();
+            .IsSuccess.Should().BeFalse("#4848: a first save with an attachment missing is retried");
 
         world.Created.Should().ContainSingle().Which.Name.Should().Be(AttachmentName, "the record keeps its name");
         logs.Lines.Should().Contain(l => l.Contains("User selected"), "the add-in sends the ticked names on every such save");
@@ -133,7 +133,7 @@ public sealed class OfficeSaveLogsCarryNoFileNameTests
                 new InvalidOperationException($"The item {stored} is refused.")));
 
         (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: [AttachmentName])), CancellationToken.None))
-            .IsSuccess.Should().BeTrue();
+            .IsSuccess.Should().BeFalse("#4848: a first save with an attachment missing is retried");
 
         world.Created.Should().ContainSingle("the numbered one failed");
         logs.Lines.Should().Contain(l => l.Contains("Failed to process an attachment") && l.Contains("[file name]"));

@@ -1259,6 +1259,22 @@ public class EmailAttachmentAddPlanner
         if (emlRow is null)
             return null;
 
+        var targets = TargetsOf(emlRow);
+        if (targets.Count == 0)
+            return null;
+
+        var permission = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+        var record = NonEmpty(emlRow.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
+        var withRecord = permission is not null && record is not null;
+        return new EmlFiling(
+            targets,
+            OwnerTeamOf(emlRow),
+            withRecord ? permission : null,
+            withRecord ? record : null);
+    }
+
+    private static Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsOf(Microsoft.Xrm.Sdk.Entity emlRow)
+    {
         var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in EmailDocumentFilingMap.OwnedColumns)
         {
@@ -1266,17 +1282,65 @@ public class EmailAttachmentAddPlanner
                 targets[column] = new Microsoft.Xrm.Sdk.EntityReference(link.LogicalName, link.Id);
         }
 
-        if (targets.Count == 0)
+        return targets;
+    }
+
+    private static Guid? OwnerTeamOf(Microsoft.Xrm.Sdk.Entity emlRow) =>
+        emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(OwnerColumn) is { LogicalName: "team" } owner && owner.Id != Guid.Empty
+            ? owner.Id
+            : null;
+
+    /// <summary>
+    /// #4848: <paramref name="payload"/> of a first save's RETRY, with what decides its attachments' owner team, filing, communication
+    /// and Access Permission taken from the <c>.eml</c> row as it is now: it may have been re-filed, narrowed or made secure since the
+    /// save queued them. As an attachments add copies them (<see cref="FilingOf"/>), and also for an <c>.eml</c> that has no filing.
+    /// <see langword="null"/> when the row is gone or its children cannot be made like it: no owner team, a filing a create cannot
+    /// write, or an unknown level. A level the create cannot write (no level record, or no communication) makes the child Restricted.
+    /// A read that faults throws.
+    /// </summary>
+    internal static async Task<UploadFinalizationPayload?> AsTheEmlIsNowAsync(
+        IGenericEntityService entities, Guid emlDocumentId, UploadFinalizationPayload payload, CancellationToken cancellationToken)
+    {
+        var columns = DocumentLinkFields.LogicalNames.Concat(EmlFilingColumns).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var row = await entities.RetrieveAsync("sprk_document", emlDocumentId, columns, cancellationToken);
+        if (row is null || OwnerTeamOf(row) is not { } team)
             return null;
 
-        var owner = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(OwnerColumn);
-        var permission = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
-        var record = NonEmpty(emlRow.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
-        var withRecord = permission is not null && record is not null;
-        return new EmlFiling(
-            targets,
-            owner is { LogicalName: "team" } && owner.Id != Guid.Empty ? owner.Id : null,
-            withRecord ? permission : null,
-            withRecord ? record : null);
+        var targets = TargetsOf(row);
+        var communication = CommunicationOf(row);
+        if (!EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = "probe", ContainerId = "probe" }, targets)
+            || (communication is null && targets.Count > 1)) // without a communication a create names one record
+        {
+            return null;
+        }
+
+        var permission = row.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+        var record = NonEmpty(row.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
+        if (Sprk.Bff.Api.Services.Access.SecureRootInheritance.RankOf(permission) < 0)
+            return null; // no known level
+
+
+        var only = communication is null ? targets.Values.SingleOrDefault() : null;
+        return payload with
+        {
+            OwningTeamId = team,
+            AssociationType = only?.LogicalName,
+            AssociationId = only?.Id,
+            RelatedCommunicationId = communication,
+            EmailFilingDecision = communication is null ? null : new EmailFilingDecisionPayload
+            {
+                Outcome = EmailFilingDecisionOutcome.Pick,
+                Targets = targets
+                    .Select(target => new RecordLinkPayload
+                    {
+                        Column = target.Key,
+                        LogicalName = target.Value!.LogicalName,
+                        Id = target.Value.Id,
+                    })
+                    .ToArray(),
+                AccessPermission = permission,
+                AccessRecord = record,
+            },
+        };
     }
 }
