@@ -7,6 +7,7 @@
 #   - member homes: a member homed outside that unit's subtree fails, one homed below it warns;
 #   - administrators are members, and nobody holds IP User directly, across EVERY business unit's copy of each role (a child-unit copy);
 #   - isinherited = 1 on the IP User root role and every copy;
+#   - no business-unit copy of either role holds a privilege the role never holds;
 #   - the IP row census (owners other than an IP owner team or Secure Record Owners).
 
 BeforeAll {
@@ -20,7 +21,7 @@ BeforeAll {
     $wantedVariables = 'IpUserRoleId', 'IpAdminRoleId', 'Right', 'CloseReasonTable', 'CloseColumns', 'Rank', 'PlatformDefaults', 'EngineCreatedTables',
         'Family', 'Inventor', 'Link', 'Ownership', 'CoreTables', 'ServerWrittenTables', 'RefTables', 'BindAppendToTables', 'CoreVerbs', 'EngineCreatedVerbs', 'AllVerbs'
     $wantedFunctions = 'Get-IpTeams', 'Get-AllBusinessUnits', 'Get-DvCollection', 'Get-IpRoleCopy', 'Get-IpRoleUserHolder', 'Test-IpOwnerTeamUnit',
-        'Test-IpMemberHome', 'Test-IpRoleHolder', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess', 'Get-UnsecuredCloseColumns', 'Get-WantedPrivileges', 'Sync-Role'
+        'Test-IpMemberHome', 'Test-IpRoleHolder', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess', 'Get-UnsecuredCloseColumns', 'Get-WantedPrivileges', 'Test-RoleCopies', 'Sync-Role'
     $pieces = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[string]]::new()
     foreach ($statement in $ast.EndBlock.Statements) {
@@ -509,6 +510,55 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             $fail.Count | Should -Be 1
             $fail[0] | Should -Match "'$Role' holds prv$Verb$($script:FilingType) \(Global\); this role never holds it .*Apply never removes a privilege: the operator removes it"
             $script:Writes.Count | Should -Be 0
+        }
+    }
+
+    Describe 'No business-unit copy holds a privilege the role never holds' {
+        BeforeAll {
+            $script:CopyId = 'eeeeeeee-0000-4000-8000-000000000001'
+            $script:Never = @(
+                [pscustomobject]@{ Name = 'prvDeletesprk_ipright'; Id = 'p-delete' }
+                [pscustomobject]@{ Name = 'prvWritesprk_ipfilingtype_ref'; Id = 'p-write' })
+            function Get-RootBusinessUnitId { $script:Root }
+            function Get-RootRoleByName([string]$Name) { [pscustomobject]@{ roleid = $script:RoleId } }
+            function Get-DvOrNull([string]$Path, [int]$Retries) { [pscustomobject]@{ roleid = $script:RoleId; name = $script:RoleName; _businessunitid_value = $script:Root } }
+            function Get-WantedPrivileges { [pscustomobject]@{ NotYet = @(); Forbidden = $script:Never; Wanted = @([pscustomobject]@{ Name = 'prvReadsprk_ipright'; Id = 'p-read'; Depth = 'Deep' }) } }
+            function Get-RolePrivilegeMap([string]$Id) {
+                $m = @{ 'p-read' = [pscustomobject]@{ Name = 'prvReadsprk_ipright'; Depth = 'Deep' } }
+                if ($Id -eq $script:CopyId) { foreach ($k in $script:CopyHolds) { $m[$k] = [pscustomobject]@{ Name = ($script:Never | Where-Object { $_.Id -eq $k }).Name; Depth = 'Global' } } }
+                $m
+            }
+            function Wait-Settled([scriptblock]$Read, [scriptblock]$Test) { & $Read }
+            function Test-ColumnSecured([string]$Table, [string]$Column) { [pscustomobject]@{ IsSecured = $true } }
+            function Invoke-Dv([string]$Path, [string]$Method, $Body) {
+                if ($Method) { throw "unexpected write $Path" }
+                if ($Path -match '^roles\?') { return [pscustomobject]@{ value = @([pscustomobject]@{ roleid = $script:CopyId; _businessunitid_value = $script:Child }) } }
+                if ($Path -like 'roles(*)/teamroles_association*') { return [pscustomobject]@{ value = @() } }
+                throw "unexpected read $Path"
+            }
+        }
+        BeforeEach {
+            $script:Reports = [System.Collections.Generic.List[object]]::new()
+            $script:State = [pscustomobject]@{ Skipped = [System.Collections.Generic.List[string]]::new(); Changed = [System.Collections.Generic.List[string]]::new() }
+            $script:CopyHolds = @()
+        }
+
+        It 'must fire: a copy of <Role> holds one; the line names the copy and the privilege (write: <Write>)' -ForEach @(
+            foreach ($role in 'Spaarke IP User', 'Spaarke IP Administrator') { foreach ($write in $false, $true) { @{ Role = $role; Write = $write } } }
+        ) {
+            $script:RoleName = $Role; $script:RoleId = $(if ($Role -eq 'Spaarke IP User') { $IpUserRoleId } else { $IpAdminRoleId })
+            $script:CopyHolds = @('p-write')
+            Sync-Role $script:RoleId $Role ($Role -eq 'Spaarke IP Administrator') '' $Write 6>$null
+            $fail = @(Get-ReportLine 'FAIL')
+            $fail.Count | Should -Be 1
+            $fail[0] | Should -BeLike "'$Role' business-unit copies hold privileges this role never holds*$($script:CopyId) (business unit $($script:Child)): prvWritesprk_ipfilingtype_ref (Global)"
+        }
+
+        It 'must not fire: no copy holds one (<_>)' -ForEach 'Spaarke IP User', 'Spaarke IP Administrator' {
+            $script:RoleName = $_; $script:RoleId = $(if ($_ -eq 'Spaarke IP User') { $IpUserRoleId } else { $IpAdminRoleId })
+            Sync-Role $script:RoleId $_ ($_ -eq 'Spaarke IP Administrator') '' $false 6>$null
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            @(Get-ReportLine 'OK') -like '*business-unit copies (1) hold the set' | Should -HaveCount 1
         }
     }
 

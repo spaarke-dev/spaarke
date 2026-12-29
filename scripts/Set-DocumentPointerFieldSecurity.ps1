@@ -1215,6 +1215,17 @@ function Grant-Permission([string]$ProfileId, [string]$Column, [int]$Create, [in
         }
     }
 }
+# The platform's answer that each BFF application user that is no System Administrator reads the column, asked up to 12 times each.
+function Test-BffColumnRead([string]$Column) {
+    $columnId = "$((Read-ColumnSecurity $Table $Column 'MetadataId,IsSecured').MetadataId)"
+    foreach ($id in @($bffUsers | ForEach-Object { "$($_.systemuserid)" } | Where-Object { $_ -notin $adminBffIds })) {
+        for ($attempt = 1; -not $columnId -or $columnId -notin @(Get-DvReadableColumn $id); $attempt++) {
+            if ($attempt -ge 12) { return $false }
+            Start-Sleep -Seconds 5
+        }
+    }
+    return $true
+}
 function Write-MaskedRecovery([string]$Column, [string]$Cause) {
     Write-Host ''
     Write-Host "  !!! RECOVERY REQUIRED NOW — $Table.$Column may be field-secured WITHOUT its reader permission !!!" -ForegroundColor Red
@@ -1252,6 +1263,16 @@ foreach ($pairToLock in $Pairs) {
         if ($Apply) {
             try { foreach ($s in $specs) { if (-not (Get-Permission $s.P.fieldsecurityprofileid $column)) { Grant-Permission $s.P.fieldsecurityprofileid $column $s.Create $s.Update } } }
             catch { Write-MaskedRecovery $column "granting a missing profile permission on the already-secured column failed: $($_.Exception.Message)"; throw }
+            if ($TargetSpec.ReadBeforeApply) {
+                # Asked of an already secured column too. This run did not secure it, so it is never reverted here: the run stops.
+                # The error text of a question that failed is not printed: it can hold an id.
+                $unproved = try { if (-not (Test-BffColumnRead $column)) { 'the platform says that a BFF application user does not read it' } } catch { 'the platform could not be asked whether the BFF application users read it' }
+                if ($unproved) {
+                    Report 'FAIL' "$Table.$column is field-secured and granted, but $unproved. This run did not secure it and leaves it secured"
+                    Write-Host "  STOPPED. The columns that this run reported as DONE stay secured with their grants, not published yet: re-run -Apply (it finishes the rest and publishes), or run -Revert -Apply." -ForegroundColor Yellow
+                    exit 1
+                }
+            }
         }
     }
     elseif ($Verify) { if ($IsIpTarget) { $unsecuredColumns.Add("$Table.$column") }; Report 'MISSING' "$Table.$column is NOT field-secured$(if ($IsMarkerTarget) { ' — any user with Write can lower it' } elseif (-not $IsIpTarget) { ' — any user with Write can re-point a row' })" }
@@ -1271,13 +1292,7 @@ foreach ($pairToLock in $Pairs) {
             }
             if ($TargetSpec.ReadBeforeApply) {
                 # The platform says so, too, for each BFF application user that is no System Administrator, before the next column is secured.
-                $columnId = "$((Read-ColumnSecurity $Table $column 'MetadataId,IsSecured').MetadataId)"
-                foreach ($id in @($bffUsers | ForEach-Object { "$($_.systemuserid)" } | Where-Object { $_ -notin $adminBffIds })) {
-                    for ($attempt = 1; -not $columnId -or $columnId -notin @(Get-DvReadableColumn $id); $attempt++) {
-                        if ($attempt -ge 12) { throw "$Table.$column was secured and granted, but the platform says that a BFF application user does not read it" }
-                        Start-Sleep -Seconds 5
-                    }
-                }
+                if (-not (Test-BffColumnRead $column)) { throw "$Table.$column was secured and granted, but the platform says that a BFF application user does not read it" }
             }
         } catch {
             $grantError = $_
