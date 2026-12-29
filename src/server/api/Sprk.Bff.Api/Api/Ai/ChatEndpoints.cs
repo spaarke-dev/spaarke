@@ -229,7 +229,7 @@ public static class ChatEndpoints
             .WithMetadata(new ReportsSessionStoreFaults())
             .WithName("SaveSessionTabs")
             .WithSummary("Persist workspace tabs and active tab id for a session (NFR-09)")
-            .WithDescription("Write-through persistence of non-Home workspace tabs and active selection. Used by SpaarkeAi WorkspacePane on every tab mutation (debounced ~200ms client-side). Home tab is recreated by ensureHomeTab() and is not persisted. The body lists every open tab. closedTabIds names every tab the person closed: a stored tab with an unsaved draft, or one the last read did not return in full, is removed only then. discardedDraftTabIds names tabs whose stored draft the person discarded or saved as a document. Nothing is stored on 400 session.too-many-tabs, 413 session.tab-draft-too-large (one draft), 413 session.tabs-too-large (the whole session) and 503 session.store-unavailable (retry).")
+            .WithDescription("Write-through persistence of non-Home workspace tabs and active selection. Used by SpaarkeAi WorkspacePane on every tab mutation (debounced ~200ms client-side). Home tab is recreated by ensureHomeTab() and is not persisted. The body lists every open tab. closedTabIds names every tab the person closed: a stored tab with an unsaved draft, or one the last read did not return in full, is removed only then. discardedDraftTabIds names tabs whose stored draft the person discarded or saved as a document. Nothing is stored on 400 session.too-many-tabs, 400 session.tab-reference-invalid (a draft that names its document or Analysis by something that is not an id), 413 session.tab-draft-too-large (one draft), 413 session.tabs-too-large (the whole session) and 503 session.store-unavailable (retry).")
             .Produces(204)
             .ProducesProblem(400)
             .ProducesProblem(401)
@@ -715,7 +715,7 @@ public static class ChatEndpoints
             // the effective message (same composed-message pattern as attachments); the
             // PERSISTED history keeps request.Message verbatim.
             var elicitationTurn = await ResolveElicitationTurnAsync(
-                session, request.Message, effectiveMessage,
+                httpContext, session, request.Message, effectiveMessage,
                 tenantId, sessionId, pendingPlanManager, logger, cancellationToken);
             // FR-P2-05 hard cutover: the ONLY surviving consumer of elicitation-turn
             // routing is the effective-message substitution below — an answer turn rides
@@ -770,8 +770,16 @@ public static class ChatEndpoints
                     Label: request.ActiveItem.Label ?? string.Empty);
             }
 
-            // A draft in the session ledger goes into this turn's prompt only when the person may have it now.
-            var heldBackDrafts = await SessionContentRestore.HeldBackDraftsAsync(
+            // What the turn writes to a session ledger, this session's or another one's, belongs to what this session is about
+            // now, to the document the message names, and to the rows of its prompt.
+            SessionContentRestore.UseSources(httpContext,
+            [
+                SessionLedger.DocumentRefOf(session),
+                SessionLedger.DocumentRecordOf(request.DocumentId)?.ToString("D") ?? SessionLedger.NoDocument,
+            ]);
+
+            // A row of the session ledger goes into this turn's prompt only when the person may have it now.
+            var heldBackRows = await SessionContentRestore.HeldBackRowsAsync(
                 httpContext, session, SessionContentRestore.PromptWindowOf(session.Outputs), logger, cancellationToken);
 
             // Create agent for this session — pass the user's message for conversation-aware
@@ -792,8 +800,8 @@ public static class ChatEndpoints
                 // F-1/F-2/F-7 envelope-convergence (D1): forward the session ledger so the provider performs
                 // the ONE per-turn ContextEnvelope bind (fingerprint write, ADR-040) and consumes the bound
                 // envelope for the interactive prompt. The endpoint's separate bind below is retired.
-                // A held-back draft keeps its row (turn ordinal, key) and has no payload.
-                ledgerOutputs: heldBackDrafts.Count == 0 ? session.Outputs : SessionContentRestore.WithoutPayloads(session.Outputs!, heldBackDrafts),
+                // A held-back row stays in the list (turn ordinal, key) and has no payload.
+                ledgerOutputs: heldBackRows.Count == 0 ? session.Outputs : SessionContentRestore.WithoutPayloads(session.Outputs!, heldBackRows),
                 // spaarkeai-compose-r2 "summarize this document" reinforcement: forward the active
                 // document's session-file id so the Session Files manifest marks the active file and
                 // names it the default target when the LLM omits fileIds. Deterministic scoping lives
@@ -830,11 +838,11 @@ public static class ChatEndpoints
             // question. Appended AFTER history, BEFORE the user turn: volatile content
             // rides the tail so the [system]+[history] prefix stays prompt-cache-stable
             // (NFR-04). Recent-window + per-output caps in ChatHistoryManager.
-            // A draft the person may not have now is left out; the rows of the window are otherwise unchanged.
+            // A row the person may not have now is left out; the rows of the window are otherwise unchanged.
             var ledgerOutputsContext = ConversationContextProducer.BuildLedgerOutputsContext(
-                heldBackDrafts.Count == 0
+                heldBackRows.Count == 0
                     ? session.Outputs
-                    : SessionContentRestore.PromptWindowOf(session.Outputs).Where(output => !heldBackDrafts.Contains(output.Key)).ToList());
+                    : SessionContentRestore.PromptWindowOf(session.Outputs).Where(output => !heldBackRows.Contains(output.Key)).ToList());
             if (ledgerOutputsContext is not null)
             {
                 var augmented = new List<AiChatMessage>(history.Count + 1);
@@ -1128,8 +1136,12 @@ public static class ChatEndpoints
                 "SendMessage completed: session={SessionId}, responseLen={ResponseLen}",
                 sessionId, fullResponse.Length);
 
-            // Persist user message then assistant response to history (outside SSE stream)
-            var seqBase = session.Messages.Count;
+            // Persist user message then assistant response to history (outside SSE stream). They are appended to the session as it
+            // is stored now, with everything that was written to it while the turn ran. A session store that cannot be read fails
+            // the turn; only a session that is not there is a deleted one.
+            var storedSession = await sessionManager.GetSessionReportingFaultsAsync(tenantId, sessionId, CancellationToken.None)
+                ?? throw DeletedSessionMarker.SessionDeleted();
+            var seqBase = storedSession.Messages.Count;
 
             var userMessage = new DvChatMessage(
                 MessageId: Guid.NewGuid().ToString("N"),
@@ -1140,7 +1152,7 @@ public static class ChatEndpoints
                 CreatedAt: DateTimeOffset.UtcNow,
                 SequenceNumber: seqBase + 1);
 
-            var updatedSession = await historyManager.AddMessageAsync(session, userMessage, CancellationToken.None);
+            var updatedSession = await historyManager.AddMessageAsync(storedSession, userMessage, CancellationToken.None);
 
             var assistantMessage = new DvChatMessage(
                 MessageId: Guid.NewGuid().ToString("N"),
@@ -1203,8 +1215,8 @@ public static class ChatEndpoints
         }
         catch (SdapProblemException ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
         {
-            // The session was deleted while the turn ran, so the turn is not kept. The stream is committed: the stable code goes
-            // in-band, the same shape as the errors above.
+            // The session was deleted while the turn ran, or is no longer stored, so the turn is not kept. The stream is committed:
+            // the stable code goes in-band, the same shape as the errors above.
             logger.LogInformation("SendMessage not saved: session={SessionId}, code={Code}", sessionId, ex.Code);
             if (!cancellationToken.IsCancellationRequested)
             {
@@ -1673,7 +1685,7 @@ public static class ChatEndpoints
             return ProblemDetailsHelper.FromLegacyError(StatusCodes.Status404NotFound, $"Session {sessionId} not found");
         }
 
-        var states = await SessionContentRestore.DecideDraftsAsync(
+        var states = await SessionContentRestore.DecideRowsAsync(
             httpContext, session, ReadableComposeOutputs(session.Outputs).Where(o => !IsComposeRetraction(o)), logger, cancellationToken);
         var outputs = ProjectComposeOutputs(session.Outputs, states);
 
@@ -1693,7 +1705,7 @@ public static class ChatEndpoints
     /// </summary>
     /// <param name="ledger">The session's outputs.</param>
     /// <param name="states">
-    /// The decision per ledger key (<see cref="SessionContentRestore.DecideDraftsAsync"/>): an output with a state is listed
+    /// The decision per ledger key (<see cref="SessionContentRestore.DecideRowsAsync"/>): an output with a state is listed
     /// without its draft. A retraction has no draft and is always returned.
     /// </param>
     internal static IReadOnlyList<ComposeLedgerOutputDto> ProjectComposeOutputs(
@@ -2894,6 +2906,7 @@ public static class ChatEndpoints
     /// checks (<see cref="ElicitationTurnRouter"/>) — no intent classification (ADR-039).
     /// </summary>
     private static async Task<ElicitationTurnState?> ResolveElicitationTurnAsync(
+        HttpContext httpContext,
         ChatSession session,
         string userMessage,
         string effectiveMessage,
@@ -2954,6 +2967,7 @@ public static class ChatEndpoints
             "missingFieldCount={MissingFieldCount}, session={SessionId}",
             pending.GateId, invocation.ToolId, invocation.MissingFields?.Count ?? 0, sessionId);
 
+        SessionContentRestore.UseSources(httpContext, [invocation.DocumentRef ?? SessionLedger.NoDocument]);
         return new ElicitationTurnState(
             ElicitationTurnRouter.BuildAnswerFrame(invocation, effectiveMessage),
             pending.GateId);
@@ -3113,6 +3127,7 @@ public static class ChatEndpoints
             return GateNotPendingProblem();
         }
 
+        SessionContentRestore.UseSources(httpContext, [invocation.DocumentRef ?? SessionLedger.NoDocument]);
         JsonElement? args = null;
         if (!string.IsNullOrWhiteSpace(invocation.ArgsJson))
         {

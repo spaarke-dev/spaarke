@@ -184,7 +184,7 @@ public class SessionPersistenceService : ISessionPersistenceService
             var session = (await ReadStoredAsync(tenantId, sessionId, ct)).Session ?? CreateEmptySession(tenantId, sessionId);
             change(session);
             session.LastActivity = DateTimeOffset.UtcNow;
-            await WriteThroughAsync(gate, session, ct);
+            await WriteThroughAsync(gate, session);
         }
         finally
         {
@@ -235,7 +235,7 @@ public class SessionPersistenceService : ISessionPersistenceService
             var (stored, _) = await ReadStoredAsync(tenantId, sessionId, ct, reportReadFaults);
             if (stored is not null)
             {
-                await WriteToRedisAsync(tenantId, sessionId, stored, ct);
+                await WriteToRedisAsync(tenantId, sessionId, stored);
             }
 
             return stored;
@@ -376,7 +376,7 @@ public class SessionPersistenceService : ISessionPersistenceService
 
             // A failure does not reach the turn. When reads still return an older document, that document misses only what this
             // turn added to the conversation: the turn did not change the open tabs, and the next turn writes the whole conversation.
-            (_, warmWrite) = await WriteThroughAsync(gate, session, ct);
+            (_, warmWrite) = await WriteThroughAsync(gate, session);
         }
         finally
         {
@@ -514,7 +514,7 @@ public class SessionPersistenceService : ISessionPersistenceService
 
             change(session);
 
-            var (holds, _) = await WriteThroughAsync(gate, session, cancellationToken);
+            var (holds, _) = await WriteThroughAsync(gate, session);
             return holds ? TabWrite.Written : TabWrite.StoreFault;
         }
         finally
@@ -582,7 +582,7 @@ public class SessionPersistenceService : ISessionPersistenceService
             session.UploadedFiles = MapToStored(enrichedFiles);
             session.LastActivity = DateTimeOffset.UtcNow;
 
-            (holds, _) = await WriteThroughAsync(gate, session, cancellationToken);
+            (holds, _) = await WriteThroughAsync(gate, session);
         }
         finally
         {
@@ -961,12 +961,14 @@ public class SessionPersistenceService : ISessionPersistenceService
         SessionDeleted,
     }
 
-    /// <summary>The one way a document is put in Redis, by a write and by a read that brings it back from Cosmos DB.</summary>
+    /// <summary>
+    /// The one way a document is put in Redis, by a write and by a read that brings it back from Cosmos DB. Not tied to the
+    /// request: a client that leaves does not make it look as if Redis had not taken the document.
+    /// </summary>
     private async Task<HotWrite> WriteToRedisAsync(
         string tenantId,
         string sessionId,
-        StoredSession session,
-        CancellationToken ct)
+        StoredSession session)
     {
         try
         {
@@ -980,7 +982,7 @@ public class SessionPersistenceService : ISessionPersistenceService
                     CacheVersion,
                     session,
                     RedisTtl,
-                    ct: ct),
+                    ct: CancellationToken.None),
                 takeBack: () => RemoveHotCopyAsync(tenantId, sessionId));
             return written ? HotWrite.Taken : HotWrite.SessionDeleted;
         }
@@ -1023,15 +1025,15 @@ public class SessionPersistenceService : ISessionPersistenceService
     /// newest document there is. One removal per session goes on: once Cosmos DB took a document, those of the session's earlier
     /// documents end.
     /// </remarks>
-    private async Task<(bool Holds, Task WarmWrite)> WriteThroughAsync(int gate, StoredSession session, CancellationToken ct)
+    private async Task<(bool Holds, Task WarmWrite)> WriteThroughAsync(int gate, StoredSession session)
     {
-        var hotWrite = await WriteToRedisAsync(session.TenantId, session.SessionId, session, ct);
+        var hotWrite = await WriteToRedisAsync(session.TenantId, session.SessionId, session);
         if (hotWrite == HotWrite.SessionDeleted)
         {
             return (false, Task.CompletedTask);
         }
 
-        var warmWrite = EnqueueWarmWrite(gate, session, redisAnswers: hotWrite == HotWrite.Taken);
+        var warmWrite = EnqueueWarmWrite(gate, session);
         if (hotWrite == HotWrite.Taken)
         {
             // The Redis copy is the newest document again, so the removal of an earlier one stops.
@@ -1223,9 +1225,9 @@ public class SessionPersistenceService : ISessionPersistenceService
     /// Starts the warm-store write of <paramref name="session"/> after the previous one of its gate. Call it while holding the
     /// gate. The write does not take the request's cancellation token: it outlives the request.
     /// </summary>
-    private Task<bool> EnqueueWarmWrite(int gate, StoredSession session, bool redisAnswers)
+    private Task<bool> EnqueueWarmWrite(int gate, StoredSession session)
     {
-        var write = WriteAfterAsync(LastWarmWrites[gate], session, redisAnswers);
+        var write = WriteAfterAsync(LastWarmWrites[gate], session);
         LastWarmWrites[gate] = write;
         RunningWarmWrites[gate].RemoveAll(w => w.Write.IsCompleted);
         RunningWarmWrites[gate].Add((session.TenantId, session.SessionId, write));
@@ -1233,17 +1235,12 @@ public class SessionPersistenceService : ISessionPersistenceService
     }
 
     /// <summary>
-    /// Writes <paramref name="session"/> once <paramref name="previous"/> ended. The deleted marker is asked for when Redis took the
-    /// document; when Redis did not, the write goes to Cosmos DB directly.
+    /// Writes <paramref name="session"/> once <paramref name="previous"/> ended. The deleted marker is always asked for; one that
+    /// cannot be read counts as not set.
     /// </summary>
-    private async Task<bool> WriteAfterAsync(Task previous, StoredSession session, bool redisAnswers)
+    private async Task<bool> WriteAfterAsync(Task previous, StoredSession session)
     {
         await CompletesInTimeAsync(previous, CancellationToken.None);
-        if (!redisAnswers)
-        {
-            return await UpsertToCosmosAsync(session, CancellationToken.None);
-        }
-
         var taken = false;
         var kept = await DeletedSessionMarker.WriteUnlessDeletedAsync(
             _cache, _logger, session.TenantId, session.SessionId,

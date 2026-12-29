@@ -119,6 +119,39 @@ describe('composeDraftStore', () => {
     expect(getComposeDraft('old-0')?.html).toBe('<p>second person</p>');
   });
 
+  it('removes a draft that names no person after 30 days, counted from when it was first seen when it has no date', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const start = Date.now();
+    const put = (key: string, value: object): void => window.localStorage.setItem(key, JSON.stringify(value));
+    const at = (time: number): string => new Date(time).toISOString();
+    const left = (): string[] =>
+      ['old', 'recent', 'undated', 'broken']
+        .filter(id => window.localStorage.getItem(composeDraftKey(id)) !== null)
+        .concat(window.localStorage.getItem('spaarke.compose.draftContent') !== null ? ['one-slot'] : []);
+    put(composeDraftKey('old'), { logicalId: 'old', html: 'x', savedAt: at(start - 31 * DAY) });
+    put('spaarke.compose.draftContent', { logicalId: 'one-slot', html: 'x', savedAt: at(start - 31 * DAY) });
+    put(composeDraftKey('recent'), { logicalId: 'recent', html: 'x', savedAt: at(start - 29 * DAY) });
+    put(composeDraftKey('undated'), { logicalId: 'undated', html: 'x' });
+    window.localStorage.setItem(composeDraftKey('broken'), '{ not valid json');
+    store(composeDraftKey('mine'), JSON.stringify({ logicalId: 'mine', html: 'x', savedAt: at(start - 300 * DAY) }));
+
+    saveComposeDraft('lid-1', '<p>a</p>');
+    expect(left()).toEqual(['recent', 'undated', 'broken']);
+    expect(getComposeDraft('undated')).toBeNull();
+
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start + 29 * DAY);
+    try {
+      saveComposeDraft('lid-1', '<p>b</p>');
+      expect(left()).toEqual(['undated', 'broken']);
+      now.mockReturnValue(start + 31 * DAY);
+      saveComposeDraft('lid-1', '<p>c</p>');
+      expect(left()).toEqual([]);
+    } finally {
+      now.mockRestore();
+    }
+    expect(getComposeDraft('mine')?.html).toBe('x');
+  });
+
   it('leaves every stored draft when the storage is full, also the earlier text of the same document', () => {
     for (let i = 0; i < 55; i += 1)
       store(composeDraftKey(`full-${i}`), JSON.stringify({ logicalId: `full-${i}`, html: 'x' }));

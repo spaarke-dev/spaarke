@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Ai.Telemetry;
 using Sprk.Bff.Api.Services.Compose;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
+using Sprk.Bff.Api.Tests.Mocks;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.DataMutation.ChatSessions;
@@ -466,6 +467,110 @@ public class SessionDocumentWritersTests
         (await resolution.RebindSessionDocumentIdAsync(Tenant, Session, "drive-item", "document", CancellationToken.None)).Should().BeNull();
     }
 
+    [Fact]
+    public async Task ATurnThatRedisRefused_IsNotWrittenToTheWarmStore_WhenTheSessionIsDeletedMeanwhile()
+    {
+        // The turn's warm write waits for an earlier one; the session is marked as deleted in that time.
+        await SeedAsync(Tab("t1"));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _beforeWarmWrite = session => session.Messages.Count == 0 ? release.Task : Task.CompletedTask;
+        await _sut.SaveTabsAsync(Session, Tenant, [Tab("t1")], "t1");
+        _cache.SetThrows = new TimeoutException();
+        var turn = _sut.PersistSessionAsync(TurnDocument("hello"), awaitCosmosWrite: true);
+        _cache.SetThrows = null;
+        await MarkAsync(Session);
+
+        release.SetResult();
+        await turn;
+
+        _warmWrites.Should().NotContain(session => session.Messages.Count > 0);
+    }
+
+    [Fact]
+    public async Task AClientThatLeavesDuringASave_DoesNotKeepTheDocumentOutOfRedis()
+    {
+        using var client = new CancellationTokenSource();
+        _container.Setup(c => c.ReadItemAsync<StoredSession>(
+                It.IsAny<string>(), It.IsAny<PartitionKey>(), It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                client.Cancel();
+                throw new CosmosException("Not found", HttpStatusCode.NotFound, 0, "", 0);
+            });
+
+        await _sut.PersistSessionAsync(TurnDocument("hello"), client.Token, awaitCosmosWrite: true);
+
+        (await StoredAsync()).Messages.Should().ContainSingle(m => m.Content == "hello");
+    }
+
+    [Fact]
+    public async Task AFileUploadedDuringTheDelete_IsErased()
+    {
+        await SeedAsync(Tab("t1"));
+        var blobs = new InMemorySessionFileBlobGateway();
+        UploadWhileArchiving(blobs);
+
+        await Manager(files: blobs).DeleteSessionAsync(Tenant, Session);
+
+        blobs.Count.Should().Be(0);
+        (await _cache.GetAsync<string>(Tenant, SessionUploadCacheKeys.BinaryResource, SessionUploadCacheKeys.CacheId(Session, "late"), SessionUploadCacheKeys.Version))
+            .Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenAFileUploadedDuringTheDeleteCannotBeErased_TheDeleteEndsWith503_AndDeletingAgainErasesIt(bool storageTimesOut)
+    {
+        await SeedAsync(Tab("t1"));
+        var blobs = new InMemorySessionFileBlobGateway();
+        UploadWhileArchiving(blobs, () => (blobs.FailNextDelete, blobs.TimeOutNextDelete) = (!storageTimesOut, storageTimesOut));
+        var signal = new Mock<ISessionFilesCleanupSignal>();
+        var manager = Manager(files: blobs, signal: signal.Object);
+
+        var delete = () => manager.DeleteSessionAsync(Tenant, Session);
+
+        (await delete.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(503);
+        blobs.Count.Should().Be(1);
+        signal.VerifyNoOtherCalls();
+        (await manager.GetSessionAsync(Tenant, Session)).Should().NotBeNull("the route finds the session, so it can be deleted again");
+        _dataverse.Setup(d => d.ArchiveSessionAsync(Tenant, Session, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        await manager.DeleteSessionAsync(Tenant, Session);
+        blobs.Count.Should().Be(0);
+        await ShouldBeGoneAsync(Session);
+    }
+
+    [Fact]
+    public async Task WhenOnlyTheMarkerForADayFails_TheSearchChunksAreStillRemoved()
+    {
+        await SeedAsync(Tab("t1"));
+        var signal = new Mock<ISessionFilesCleanupSignal>();
+        _cache.BeforeWrite = (_, _, ttl) =>
+        {
+            if (ttl == DeletedSessionMarker.Ttl)
+            {
+                throw new TimeoutException();
+            }
+        };
+
+        var delete = () => Manager(signal: signal.Object).DeleteSessionAsync(Tenant, Session);
+
+        (await delete.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(503);
+        signal.Verify(s => s.SignalSessionEnded(Tenant, Session), Times.Once());
+    }
+
+    /// <summary>An upload that stores its bytes after the delete erased the session's files, while the delete archives the session.</summary>
+    private void UploadWhileArchiving(InMemorySessionFileBlobGateway blobs, Action? then = null)
+    {
+        _dataverse.Setup(d => d.ArchiveSessionAsync(Tenant, Session, It.IsAny<CancellationToken>())).Returns(async () =>
+        {
+            blobs.Seed(SessionFileBlobStore.BuildBlobName(Tenant, Session, "late"), BinaryData.FromString("bytes"));
+            await _cache.SetAsync(
+                Tenant, SessionUploadCacheKeys.BinaryResource, SessionUploadCacheKeys.CacheId(Session, "late"), SessionUploadCacheKeys.Version, "bytes");
+            then?.Invoke();
+        });
+    }
+
     // ── one store takes a document and the other does not ─────────────────────────────────────────────────────────
 
     [Fact]
@@ -790,8 +895,10 @@ public class SessionDocumentWritersTests
 
     private readonly Mock<IChatDataverseRepository> _dataverse = new();
 
-    private ChatSessionManager Manager(ISessionPersistenceService? store = null) =>
-        new(_cache, _dataverse.Object, NullLogger<ChatSessionManager>.Instance, store ?? _sut);
+    private ChatSessionManager Manager(
+        ISessionPersistenceService? store = null, InMemorySessionFileBlobGateway? files = null, ISessionFilesCleanupSignal? signal = null) =>
+        new(_cache, _dataverse.Object, NullLogger<ChatSessionManager>.Instance, store ?? _sut, signal,
+            files is null ? null : new SessionFileBlobStore(files, NullLogger<SessionFileBlobStore>.Instance));
 
     private Task MarkAsync(string sessionId) =>
         DeletedSessionMarker.SetAsync(_cache, Tenant, sessionId, DeletedSessionMarker.Ttl);

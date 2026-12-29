@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Sprk.Bff.Api.Api.Filters;
 
 namespace Sprk.Bff.Api.Models.Ai.Chat;
 
@@ -38,27 +39,174 @@ public static class SessionLedger
     /// </summary>
     public static string BuildOutputKey(string bindingId, int turn) => $"{bindingId}@t{turn}";
 
-    /// <summary><see cref="SessionOutput.DocumentRef"/> of an output that belongs to no document.</summary>
+    /// <summary><see cref="SessionOutput.DocumentRef"/> of an output that belongs to nothing: the session's owner check stands alone.</summary>
     public const string NoDocument = "none";
 
     /// <summary>
-    /// The value a new output of <paramref name="session"/> carries in <see cref="SessionOutput.DocumentRef"/>: the document
-    /// the server read as the caller when it became the active document, else the session's own document (authorized on every
-    /// turn), else <see cref="NoDocument"/>.
+    /// <see cref="SessionOutput.DocumentRef"/> of an output that belongs to more than <see cref="MaxDocumentRefLength"/> holds. It
+    /// names nothing that can be checked, so the output is held back.
+    /// </summary>
+    internal const string TooManySources = "too-many-sources";
+
+    /// <summary>The longest <see cref="SessionOutput.DocumentRef"/> that is stored: about 55 document records.</summary>
+    internal const int MaxDocumentRefLength = 2048;
+
+    private const char SourceSeparator = ';';
+    private const string StoredFilePrefix = "spe:";
+    private const char StoredFileSeparator = '|';
+    private const string AnalysisPrefix = "analysis:";
+    private const string RecordPrefix = "record:";
+    private const char RecordSeparator = '|';
+
+    /// <summary>The source of a host whose type can be checked and whose id names no record: it cannot be decided, so the output is held back.</summary>
+    internal const string UnreadableHost = "unreadable-host";
+
+    /// <summary>
+    /// What <paramref name="session"/> is about now, as the value a new output carries in <see cref="SessionOutput.DocumentRef"/>:
+    /// everything a request on the session is checked against (<see cref="AiAuthorizationFilter.AddStoredContext"/>, except the
+    /// playbook, which is no content), and the active document. <see cref="NoDocument"/> when that is nothing.
     /// </summary>
     /// <remarks>
-    /// Null when the session's document is a stored file without a document record: such an output is decided by the session's
-    /// document, like an output that carries no value.
+    /// A source is a document record id, <c>spe:{drive}|{item}</c> for a stored file without a record, <c>analysis:{id}</c>, or
+    /// <c>record:{table}|{id}</c> for a matter, project, work assignment or invoice. Several are joined with <c>;</c>
+    /// (<see cref="Join"/>) and all of them are required. A source that cannot be read (<see cref="SourcesOf"/>) holds the output
+    /// back. A host of any other type is not used by a request, and is no source.
     /// </remarks>
-    public static string? DocumentRefOf(ChatSession session)
+    public static string DocumentRefOf(ChatSession session)
     {
-        if (DocumentRecordOf(session.ActiveDocument?.SprkDocumentId) is { } active)
+        var sources = new List<string>(4);
+        AddDocument(session.DocumentId, session.DocumentDriveId);
+        foreach (var additional in session.AdditionalDocumentIds ?? [])
         {
-            return active.ToString("D");
+            AddDocument(additional, driveId: null);
         }
 
-        return string.IsNullOrWhiteSpace(session.DocumentId) ? NoDocument : DocumentRecordOf(session.DocumentId)?.ToString("D");
+        if (DocumentRecordOf(session.ActiveDocument?.SprkDocumentId)?.ToString("D") is { } active)
+        {
+            sources.Add(active);
+        }
+
+        var (kind, entitySet, hostId) = AiAuthorizationFilter.Classify(session.HostContext);
+        switch (kind)
+        {
+            case AiAuthorizationFilter.HostKind.Record:
+                sources.Add(RecordSource(entitySet!, hostId));
+                break;
+            case AiAuthorizationFilter.HostKind.Document:
+                sources.Add(hostId.ToString("D"));
+                break;
+            case AiAuthorizationFilter.HostKind.Analysis:
+                sources.Add(AnalysisSource(hostId));
+                break;
+            case AiAuthorizationFilter.HostKind.Invalid:
+                sources.Add(UnreadableHost);
+                break;
+        }
+
+        return Join(sources);
+
+        void AddDocument(string? documentId, string? driveId)
+        {
+            if (DocumentRecordOf(documentId) is { } id)
+            {
+                sources.Add(id.ToString("D"));
+            }
+            else if (!string.IsNullOrWhiteSpace(documentId) && !Guid.TryParse(documentId.Trim(), out _))
+            {
+                // An all-zero id names no document, so it adds nothing.
+                sources.Add(StoredFileSource(driveId, documentId));
+            }
+        }
     }
+
+    /// <summary>
+    /// One <see cref="SessionOutput.DocumentRef"/> that requires every source of <paramref name="documentRefs"/>, each once and in
+    /// ordinal order. <see cref="NoDocument"/> adds nothing; a source that cannot be read stays and holds the output back. A
+    /// value over <see cref="MaxDocumentRefLength"/> becomes <see cref="TooManySources"/>.
+    /// </summary>
+    internal static string Join(IEnumerable<string> documentRefs)
+    {
+        var sources = documentRefs.SelectMany(SourcesOf).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (sources.Count == 0)
+        {
+            return NoDocument;
+        }
+
+        var joined = string.Join(SourceSeparator, sources);
+        return joined.Length > MaxDocumentRefLength ? TooManySources : joined;
+    }
+
+    /// <summary>
+    /// <paramref name="session"/> with <see cref="DocumentRefOf"/> in every output that carries no value. It is applied to a
+    /// session when it is loaded, so a write that changes what the session is about stores, in the same write, what its earlier
+    /// outputs belong to.
+    /// </summary>
+    internal static ChatSession WithDocumentRefs(ChatSession session)
+    {
+        if (session.Outputs is not { } outputs || outputs.All(output => output.DocumentRef is not null))
+        {
+            return session;
+        }
+
+        var documentRef = DocumentRefOf(session);
+        return session with
+        {
+            Outputs = outputs.Select(output => output.DocumentRef is null ? output with { DocumentRef = documentRef } : output).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// <paramref name="outputs"/> where an output that names the stored file <paramref name="itemId"/> without its drive names
+    /// <paramref name="driveId"/> too: the file was opened from that drive.
+    /// </summary>
+    internal static IReadOnlyList<SessionOutput>? WithDriveOf(IReadOnlyList<SessionOutput>? outputs, string? itemId, string? driveId)
+    {
+        if (outputs is null || string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(driveId))
+        {
+            return outputs;
+        }
+
+        var (withoutDrive, withDrive) = (StoredFileSource(null, itemId), StoredFileSource(driveId, itemId));
+        return outputs.Select(output => output.DocumentRef is { } documentRef && SourcesOf(documentRef).Contains(withoutDrive)
+            ? output with { DocumentRef = Join(SourcesOf(documentRef).Select(s => s == withoutDrive ? withDrive : s)) }
+            : output).ToList();
+    }
+
+    /// <summary>The sources a <see cref="SessionOutput.DocumentRef"/> names; none for <see cref="NoDocument"/>. All are required.</summary>
+    internal static IReadOnlyList<string> SourcesOf(string documentRef) =>
+        documentRef == NoDocument ? [] : documentRef.Split(SourceSeparator);
+
+    /// <summary>The Analysis a source names, or null when it names none or is not readable.</summary>
+    internal static Guid? AnalysisOf(string source) =>
+        source.StartsWith(AnalysisPrefix, StringComparison.Ordinal) ? DocumentRecordOf(source[AnalysisPrefix.Length..]) : null;
+
+    /// <summary>The stored file a source names, or null when it names none, or not both of its ids.</summary>
+    internal static (string DriveId, string ItemId)? StoredFileOf(string source) =>
+        source.StartsWith(StoredFilePrefix, StringComparison.Ordinal)
+        && source[StoredFilePrefix.Length..].Split(StoredFileSeparator) is [{ Length: > 0 } driveId, { Length: > 0 } itemId]
+            ? (driveId, itemId)
+            : null;
+
+    /// <summary>
+    /// The entity set and id of the record a source names, or null when it names none, a table whose access is not checked for a
+    /// host, or no record id.
+    /// </summary>
+    internal static (string EntitySet, Guid RecordId)? RecordOf(string source) =>
+        source.StartsWith(RecordPrefix, StringComparison.Ordinal)
+        && source[RecordPrefix.Length..].Split(RecordSeparator) is [var table, var id]
+        && SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(table, out var entitySet)
+        && DocumentRecordOf(id) is { } recordId
+            ? (entitySet, recordId)
+            : null;
+
+    internal static string StoredFileSource(string? driveId, string itemId) =>
+        $"{StoredFilePrefix}{driveId?.Trim()}{StoredFileSeparator}{itemId.Trim()}";
+
+    internal static string AnalysisSource(Guid analysisId) => $"{AnalysisPrefix}{analysisId:D}";
+
+    /// <summary>The source of a record, by the logical name of its table whichever name the host was opened with.</summary>
+    internal static string RecordSource(string entitySet, Guid recordId) =>
+        $"{RecordPrefix}{SemanticSearchAuthorizationFilter.LogicalNameOf(entitySet)}{RecordSeparator}{recordId:D}";
 
     /// <summary><paramref name="documentId"/> as a document record id, or null when it is not one.</summary>
     internal static Guid? DocumentRecordOf(string? documentId) =>
@@ -192,8 +340,10 @@ public sealed record SessionOutput
     public IReadOnlyList<string>? SourceRefs { get; init; }
 
     /// <summary>
-    /// The document this output belongs to, set by the server (<see cref="SessionLedger.DocumentRefOf"/>): a document record
-    /// id or <see cref="SessionLedger.NoDocument"/>. Null: decided by the session's own document or Analysis.
+    /// What this output belongs to, set by the server when it is written: what the session is about
+    /// (<see cref="SessionLedger.DocumentRefOf"/>) and what the request that wrote it used of other outputs and documents. No later
+    /// change of the session changes it. Null on an output stored without the value: the session's load sets it
+    /// (<see cref="SessionLedger.WithDocumentRefs"/>).
     /// </summary>
     public string? DocumentRef { get; init; }
 

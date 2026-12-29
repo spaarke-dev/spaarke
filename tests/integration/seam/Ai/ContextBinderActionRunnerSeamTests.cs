@@ -174,7 +174,7 @@ public sealed class ContextBinderActionRunnerSeamTests
     }
 
     [Fact]
-    public async Task DispatchAsync_LedgerResolutionOfADraft_WithoutARequestToDecideItFor_IsRefused()
+    public async Task DispatchAsync_LedgerResolutionOfADocumentsOutput_WithoutARequestToDecideItFor_IsRefused()
     {
         var h = new Harness();
         var draft = new SessionOutput
@@ -185,6 +185,7 @@ public sealed class ContextBinderActionRunnerSeamTests
             Turn = 1,
             Disposition = "compose",
             Payload = JsonSerializer.SerializeToElement(new { html = "<p>Dear Acme</p>" }),
+            DocumentRef = Guid.NewGuid().ToString("D"),
             CreatedAt = DateTimeOffset.UtcNow,
         };
         await h.SeedSessionAsync(BuildSession() with { Outputs = new[] { draft } });

@@ -344,6 +344,14 @@ public class SessionDispatchOrchestrator
             binding.BindingId, binding.Ucid, binding.ConsumerType, action.Id, action.Name,
             binding.Disposition, request.TenantId, request.SessionId, requestedFileIds?.Count ?? 0);
 
+        // The arguments can complete a call of this Binding that waits for them, and then they hold what that call already had.
+        if (PendingPlanManager.FindPendingGate(session.Gates, PendingPlanManager.GateKindElicitation, binding.BindingId.ToString()) is { } waiting
+            && await _pendingPlanManager.GetInvocationAsync(request.TenantId, request.SessionId, waiting.GateId, cancellationToken).ConfigureAwait(false)
+                is { DocumentRef: { } madeFrom })
+        {
+            SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [madeFrom]);
+        }
+
         // ── Task 021 (FR-D1) — sprk_risk confirmation gate ══════════════════════════════════════
         // The resolved Binding's DECLARED risk posture (sprk_risk) feeds the ONE metadata-driven gate
         // decision (PendingPlanManager.RequiresConfirmation — ADR-041 tier × risk × origin, the
@@ -374,6 +382,10 @@ public class SessionDispatchOrchestrator
                 .ConfigureAwait(false);
             gateAlreadyConfirmed = resumed is not null
                 && string.Equals(resumed.BindingId, binding.BindingId.ToString(), StringComparison.OrdinalIgnoreCase);
+            if (resumed?.DocumentRef is { } confirmedRef)
+            {
+                SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [confirmedRef]);
+            }
         }
 
         if (!gateAlreadyConfirmed
@@ -401,6 +413,7 @@ public class SessionDispatchOrchestrator
                         ArgsJson = request.Args is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } a
                             ? a.GetRawText()
                             : "{}",
+                        DocumentRef = SessionContentRestore.UsedSourcesOf(_httpContextAccessor?.HttpContext),
                         Title = binding.Ucid ?? binding.ConsumerType,
                     },
                     cancellationToken)
@@ -569,10 +582,10 @@ public class SessionDispatchOrchestrator
                 // ── Structured-operand path (args-text / ledger_resolution — the compose-B2 shape). No
                 // session files are required; the no-file hard stop is relaxed. ContextBinder resolves the
                 // declared operand (and, for ledger_resolution, a prior SessionOutput by reference — ADR-040).
-                if (await IsReferencedDraftHeldBackAsync(session, request.Args, cancellationToken).ConfigureAwait(false))
+                if (await IsReferencedRowHeldBackAsync(session, request.Args, cancellationToken).ConfigureAwait(false))
                 {
                     _logger.LogInformation(
-                        "SessionDispatchOrchestrator: the referenced draft is held back; binding {BindingId} action {ActionId} not run. TenantId={TenantId} SessionId={SessionId}",
+                        "SessionDispatchOrchestrator: the referenced output is held back; binding {BindingId} action {ActionId} not run. TenantId={TenantId} SessionId={SessionId}",
                         binding.BindingId, action.Id, request.TenantId, request.SessionId);
                     yield return AnalysisChunk.FromError(InputsNotResolvedMessage);
                     yield break;
@@ -807,10 +820,10 @@ public class SessionDispatchOrchestrator
     }
 
     /// <summary>
-    /// Whether <paramref name="args"/> name a compose draft of the session ledger that the person may not have now, by the same
-    /// decision as <c>GET /compose-outputs</c>. Only the named row is checked.
+    /// Whether <paramref name="args"/> name an output of the session ledger that the person may not have now, by the same
+    /// decision as the turn's prompt and <c>GET /compose-outputs</c>. Only the named row is checked.
     /// </summary>
-    private async Task<bool> IsReferencedDraftHeldBackAsync(ChatSession session, JsonElement? args, CancellationToken cancellationToken)
+    private async Task<bool> IsReferencedRowHeldBackAsync(ChatSession session, JsonElement? args, CancellationToken cancellationToken)
     {
         if (args is not { ValueKind: JsonValueKind.Object } members
             || !ContextBinder.TryReadLedgerResolutionKey(members, out var key)
@@ -820,7 +833,7 @@ public class SessionDispatchOrchestrator
         }
 
         var heldBack = await SessionContentRestore
-            .HeldBackDraftsAsync(_httpContextAccessor?.HttpContext, session, [row], _logger, cancellationToken)
+            .HeldBackRowsAsync(_httpContextAccessor?.HttpContext, session, [row], _logger, cancellationToken)
             .ConfigureAwait(false);
         return heldBack.Count > 0;
     }

@@ -27,13 +27,17 @@ internal static partial class SessionTabMerge
     /// <summary>The stable error code of a save that adds more than <see cref="MaxNewTabs"/> tabs.</summary>
     internal const string TooManyTabsCode = "session.too-many-tabs";
 
+    /// <summary>The stable error code of a save with a draft whose document or Analysis is named by something that is not an id.</summary>
+    internal const string ReferenceInvalidCode = "session.tab-reference-invalid";
+
     /// <summary>The tabs to store.</summary>
     /// <param name="stored">The tabs stored now.</param>
     /// <param name="sent">The tabs of the save, as sent.</param>
     /// <param name="closedTabIds">Tabs the person closed.</param>
     /// <param name="discardedDraftTabIds">Tabs whose stored draft the person discarded, or saved as a document.</param>
     /// <exception cref="SdapProblemException">
-    /// <see cref="DraftTooLargeCode"/> (413) or <see cref="TooManyTabsCode"/> (400): nothing of the save is stored.
+    /// <see cref="DraftTooLargeCode"/> (413), <see cref="TooManyTabsCode"/> (400) or <see cref="ReferenceInvalidCode"/> (400):
+    /// nothing of the save is stored.
     /// </exception>
     internal static List<StoredWorkspaceTab> Merge(
         IReadOnlyList<StoredWorkspaceTab> stored,
@@ -68,6 +72,7 @@ internal static partial class SessionTabMerge
                 continue;
             }
 
+            EnsureDraftReferences(tab, saved);
             EnsureDraftSize(saved, storedDrafts);
             if (before is not null && discardedDraftTabIds?.Contains(tab.Id) == true)
             {
@@ -174,6 +179,23 @@ internal static partial class SessionTabMerge
                 $"A save cannot add more than {MaxNewTabs} tabs. It adds {added}. Nothing of this save was stored.",
                 StatusCodes.Status400BadRequest);
         }
+    }
+
+    /// <summary>A draft is stored only with the document and the Analysis it names: they decide who gets it back.</summary>
+    private static void EnsureDraftReferences(StoredWorkspaceTab sent, StoredWorkspaceTab saved)
+    {
+        if (SessionTabContentRules.ComposeOf(sent) is not { DraftHtml: not null } named
+            || SessionTabContentRules.ComposeOf(saved) is not { } kept
+            || (named.NamesAnalysis == kept.NamesAnalysis && named.NamesDocument == kept.NamesDocument))
+        {
+            return;
+        }
+
+        throw new SdapProblemException(
+            ReferenceInvalidCode,
+            "Invalid reference",
+            "An unsaved draft names a document or an Analysis by something that is not an id. Nothing of this save was stored.",
+            StatusCodes.Status400BadRequest);
     }
 
     private static void EnsureDraftSize(StoredWorkspaceTab saved, HashSet<string> storedDrafts)

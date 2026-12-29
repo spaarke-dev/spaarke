@@ -15,6 +15,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Ai;
+using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -31,6 +32,7 @@ using Sprk.Bff.Api.Services.Documents;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using StackExchange.Redis;
 using Xunit;
+using AIFunctionArguments = Microsoft.Extensions.AI.AIFunctionArguments;
 using static Sprk.Bff.Api.Tests.Api.Ai.ChatContextAuthorizationContractTests;
 using static Sprk.Bff.Api.Tests.Api.Ai.PlaybookRouteAuthorizationContractTests;
 
@@ -286,6 +288,28 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
         await StoreAsync(ComposeTab(new { analysisId = "Acme review", draft = new { html = Html } }));
 
         ShouldBe((await ReadTabsAsync()).Single(), "unavailable");
+    }
+
+    [Theory]
+    [InlineData("analysisId")]
+    [InlineData("sprkDocumentId")]
+    public async Task ASaveOfADraftThatNamesSomethingByNoId_IsRefused_AndNothingOfItIsStored(string member)
+    {
+        await SaveAsync(ListTab("t1"));
+
+        var response = await SendTabsAsync(new
+        {
+            tabs = new object[]
+            {
+                new { id = "t2", widgetType = "matters-list", displayName = "Matters" },
+                new { id = "c1", widgetType = "compose", displayName = "Compose", widgetData = new { compose = new Dictionary<string, object> { [member] = "Acme review", ["draft"] = new { html = Html } } } },
+            },
+            activeTabId = "home",
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ErrorCodeAsync(response)).Should().Be("session.tab-reference-invalid");
+        (await StoredAsync()).Tabs.Select(tab => tab.Id).Should().Equal("t1");
     }
 
     [Fact]
@@ -750,7 +774,416 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
         (await ReadDraftsAsync()).Single().State.Should().Be(documents == "fault" ? "try-again" : "unavailable");
     }
 
-    // ── ledger drafts in a turn's prompt ───────────────────────────────────────────────────────────────────────────
+    // ── a ledger row keeps what it was stored with ────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("document", "document", false)]
+    [InlineData("document", "document", true)]
+    [InlineData("file", "document", false)]
+    [InlineData("file", "document", true)]
+    [InlineData("analysis", "document", false)]
+    [InlineData("analysis", "document", true)]
+    [InlineData("analysis", "analysis", false)]
+    [InlineData("analysis", "analysis", true)]
+    [InlineData("analysis", "unsupported host", false)]
+    [InlineData("analysis", "unsupported host", true)]
+    [InlineData("document host", "unsupported host", true)]
+    [InlineData("matter", "matter", false)]
+    [InlineData("matter", "matter", true)]
+    [InlineData("matter", "document", true)]
+    [InlineData("matter", "unsupported host", false)]
+    [InlineData("matter", "unsupported host", true)]
+    public async Task ARowOfSomethingThePersonMayNoLongerRead_StaysHeldBack_WhenTheSessionIsSwitched(string about, string switchedTo, bool storedWithoutAValue)
+    {
+        var (session, removeAccess) = SessionAbout(about);
+        await LedgerAsync(session, LedgerDraft(null));
+        if (!storedWithoutAValue)
+        {
+            await _host.ChangeSessionAsync(_session, stored => stored);
+        }
+
+        (await ReadDraftsAsync()).Single().State.Should().BeNull();
+        removeAccess();
+
+        await SwitchAsync(switchedTo switch
+        {
+            "document" => new { documentId = Document().ToString("D"), hostContext = new { entityType = "sprk_unknown", entityId = Guid.NewGuid() } },
+            "analysis" => new { hostContext = new { entityType = "sprk_analysis", entityId = _host.Analysis(("sprk_regardingmatter", _host.Readable(MatterSet))) } },
+            "matter" => new { hostContext = new { entityType = "sprk_matter", entityId = _host.Readable(MatterSet) } },
+            _ => new { hostContext = new { entityType = "sprk_unknown", entityId = Guid.NewGuid() } },
+        });
+
+        await ShouldHoldBackAsync("unavailable");
+        (await SendMessageAsync()).Prompt.Should().NotContain("Dear Acme");
+        (await DispatchAsync("loop@t1")).Should().NotContain("Acme");
+        _operands.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARowThePersonMayRead_StaysReadable_WhenTheSessionIsSwitchedToADocumentThatIsRefused(bool storedWithoutAValue)
+    {
+        var (session, _) = SessionAbout("document");
+        await LedgerAsync(session, LedgerDraft(null));
+        if (!storedWithoutAValue)
+        {
+            await _host.ChangeSessionAsync(_session, stored => stored);
+        }
+
+        var next = Document();
+        await SwitchAsync(new { documentId = next.ToString("D") });
+        _host.Access.Grant(DocumentSet, next, AccessRights.None);
+
+        (await ReadDraftsAsync()).Single().Payload.GetProperty("html").GetString().Should().Be(Html);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ARowOfTwoDocuments_NeedsReadOnBoth(int refused)
+    {
+        var documents = new[] { Document(), Document() };
+        await LedgerAsync(session => session with
+        {
+            DocumentId = documents[0].ToString("D"),
+            ActiveDocument = new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceStored, SprkDocumentId: documents[1].ToString("D")),
+        }, LedgerDraft(null));
+        (await ReadDraftsAsync()).Single().State.Should().BeNull();
+
+        _host.Access.Grant(DocumentSet, documents[refused], AccessRights.None);
+
+        await ShouldHoldBackAsync("unavailable");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Acme review")]
+    [InlineData("analysis:")]
+    [InlineData("analysis:Acme review")]
+    [InlineData("spe:|01TABTABTABTABTABTABTABTABTABTAB33")]
+    [InlineData("spe:b!TabDrive")]
+    [InlineData("none;none")]
+    [InlineData("record:")]
+    [InlineData("record:sprk_matter")]
+    [InlineData("record:sprk_matter|")]
+    [InlineData("record:sprk_matter|Acme review")]
+    [InlineData("record:sprk_matter|7c9e6679-7425-40de-944b-e07fc1f90ae7|7c9e6679-7425-40de-944b-e07fc1f90ae7")]
+    [InlineData("record:contact|7c9e6679-7425-40de-944b-e07fc1f90ae7")]
+    [InlineData(SessionLedger.UnreadableHost)]
+    [InlineData(SessionLedger.TooManySources)]
+    public async Task ARowWhoseValueCannotBeRead_IsHeldBack(string documentRef)
+    {
+        await LedgerAsync(session => session, LedgerDraft(documentRef));
+
+        await ShouldHoldBackAsync("unavailable");
+        (await SendMessageAsync()).Prompt.Should().NotContain("Dear Acme");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matters")]
+    [InlineData("sprk_project", "sprk_projects")]
+    [InlineData("sprk_workassignment", "sprk_workassignments")]
+    [InlineData("sprk_invoice", "sprk_invoices")]
+    public async Task ARowOfARecord_NeedsReadOnThatRecord_WhereverItIsUsed(string table, string entitySet)
+    {
+        var record = _host.Readable(entitySet);
+        await LedgerAsync(session => session with { HostContext = new ChatHostContext(table, record.ToString("D")) }, LedgerDraft(null));
+        await SwitchAsync(new { hostContext = new { entityType = "sprk_unknown", entityId = Guid.NewGuid() } });
+        (await RowsAsync()).Single().DocumentRef.Should().Be($"record:{table}|{record:D}");
+
+        _host.Access.Grant(entitySet, record, AccessRights.None);
+        await ShouldHoldBackAsync("unavailable");
+        (await SendMessageAsync()).Prompt.Should().NotContain("Dear Acme");
+        (await DispatchAsync("loop@t1")).Should().Contain("could not resolve its inputs");
+        _operands.Should().BeEmpty();
+
+        _host.Access.Grant(entitySet, record, AccessRights.Read);
+        (await ReadDraftsAsync()).Single().State.Should().BeNull();
+        (await SendMessageAsync()).Prompt.Should().Contain("Dear Acme");
+        await DispatchAsync("loop@t1");
+        _operands.Should().ContainSingle().Which.Should().Contain("Dear Acme");
+    }
+
+    [Fact]
+    public async Task ARowOfARecordThatCannotBeCheckedNow_SaysTryAgain()
+    {
+        await LedgerAsync(session => session, LedgerDraft($"record:sprk_matter|{_host.Readable(MatterSet):D}"));
+        _host.Access.ThrowOnRecordCalls = new InvalidOperationException("Dataverse did not answer");
+
+        await ShouldHoldBackAsync("try-again");
+    }
+
+    [Theory]
+    [InlineData("the document")]
+    [InlineData("an additional document")]
+    [InlineData("the matter")]
+    [InlineData("the matter of the analysis")]
+    public async Task ARow_NeedsReadOnEverythingTheSessionIsAbout(string refused)
+    {
+        var (document, additional, matter) = (Document(), Document(), _host.Readable(MatterSet));
+        var host = refused == "the matter of the analysis"
+            ? new ChatHostContext("sprk_analysis", _host.Analysis(("sprk_regardingmatter", matter)).ToString("D"))
+            : new ChatHostContext("sprk_matter", matter.ToString("D"));
+        await LedgerAsync(session => session with
+        {
+            DocumentId = document.ToString("D"),
+            AdditionalDocumentIds = [additional.ToString("D")],
+            HostContext = host,
+        }, LedgerDraft(null));
+        (await ReadDraftsAsync()).Single().State.Should().BeNull();
+
+        var (set, id) = refused switch
+        {
+            "the document" => (DocumentSet, document),
+            "an additional document" => (DocumentSet, additional),
+            _ => (MatterSet, matter),
+        };
+        _host.Access.Grant(set, id, AccessRights.None);
+
+        await ShouldHoldBackAsync("unavailable");
+    }
+
+    // ── a ledger row made from other rows, or in a turn on another document ───────────────────────────────────────
+
+    [Fact]
+    public async Task ARowMadeFromAnotherRow_IsHeldBack_WhenThatRowsDocumentCannotBeReadAnyMore()
+    {
+        var (session, removeAccess) = SessionAbout("document");
+        _actionDisposition = BindingDisposition.Compose;
+        await LedgerAsync(session, LedgerDraft(null));
+        var next = Document();
+        await SwitchAsync(new { documentId = next.ToString("D") });
+        await DispatchAsync("loop@t1");
+        (await ReadDraftsAsync()).Select(draft => draft.State).Should().Equal(null, null);
+
+        removeAccess();
+
+        (await ReadDraftsAsync()).Select(draft => draft.State).Should().Equal("unavailable", "unavailable");
+        (await SendMessageAsync()).Prompt.Should().NotContain("Shorter.").And.NotContain("Dear Acme");
+        _operands.Clear();
+        (await DispatchAsync($"{ActionBinding}@t2")).Should().Contain("could not resolve its inputs");
+        _operands.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARowMadeFromAnOutputOfNoDocument_BelongsToTheSessionsDocumentOnly()
+    {
+        var document = Document();
+        await LedgerAsync(session => session with { DocumentId = document.ToString("D") }, LedgerDraft(SessionLedger.NoDocument));
+
+        await DispatchAsync("loop@t1");
+
+        (await RowsAsync())[^1].DocumentRef.Should().Be(document.ToString("D"));
+    }
+
+    [Theory]
+    [InlineData("the message's document")]
+    [InlineData("an additional document")]
+    [InlineData("a row of the prompt")]
+    public async Task ARowATurnWrites_BelongsToEverythingTheTurnUses_AndNeedsReadOnAllOfIt(string used)
+    {
+        var (own, other) = (Document(), Document());
+        var row = Summary("sum@t1") with { DocumentRef = used == "a row of the prompt" ? other.ToString("D") : SessionLedger.NoDocument };
+        await LedgerAsync(session => session with
+        {
+            DocumentId = own.ToString("D"),
+            AdditionalDocumentIds = used == "an additional document" ? [other.ToString("D")] : null,
+        }, row);
+        _agents.DuringTurn = WriteARowAsync;
+
+        await SendMessageAsync(used == "the message's document" ? other : null);
+
+        _written!.DocumentRef.Should().Be(SessionLedger.Join([own.ToString("D"), other.ToString("D")]));
+        await LedgerAsync(session => session, _written);
+        foreach (var refused in new[] { own, other })
+        {
+            _host.Access.Grant(DocumentSet, refused, AccessRights.None);
+            (await ReadDraftsAsync()).Single().State.Should().Be("unavailable");
+            _host.Access.Grant(DocumentSet, refused, AccessRights.Read);
+        }
+
+        (await ReadDraftsAsync()).Single().State.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ARowATurnWrites_DoesNotBelongToARowThatWasLeftOutOfItsPrompt()
+    {
+        var (own, unreadable) = (Document(), Document());
+        _host.Access.Grant(DocumentSet, unreadable, AccessRights.None);
+        await LedgerAsync(session => session with { DocumentId = own.ToString("D") }, Summary("sum@t1") with { DocumentRef = unreadable.ToString("D") });
+        _agents.DuringTurn = WriteARowAsync;
+
+        await SendMessageAsync();
+
+        _written!.DocumentRef.Should().Be(own.ToString("D"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARowATurnWritesToTheDocumentsOwnSession_BelongsToTheChatSessionsDocumentToo(bool switchedDuringTheTurn)
+    {
+        var (own, active) = (Document(), Document());
+        var documentSession = _host.SeedSession();
+        await _host.ChangeSessionAsync(documentSession, session => session with
+        {
+            DocumentId = active.ToString("D"),
+            Outputs = [Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument }],
+        });
+        await LedgerAsync(session => session with
+        {
+            DocumentId = own.ToString("D"),
+            ActiveDocument = new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceStored, SprkDocumentId: active.ToString("D"), DocumentSessionId: documentSession),
+        });
+        _actionDisposition = BindingDisposition.Compose;
+        _agents.DuringTurn = async () =>
+        {
+            if (switchedDuringTheTurn)
+            {
+                await SwitchAsync(new { documentId = Document().ToString("D") });
+            }
+
+            await new BindingCapabilityTool(
+                new Binding { BindingId = ActionBinding, ConsumerType = "shorten", ToolDescription = "Shortens a text.", Disposition = BindingDisposition.Compose },
+                new HttpContextAccessor().HttpContext!.RequestServices, Tenant, _session, NullLogger.Instance)
+                .InvokeAsync(new AIFunctionArguments { ["ledger_resolution"] = new { key = "sum@t1" } });
+        };
+
+        await SendMessageAsync();
+
+        var row = (await _host.ReadSessionAsync(documentSession))!.Outputs!.Should().HaveCount(2).And.Subject.Last();
+        row.DocumentRef.Should().Be(SessionLedger.Join([own.ToString("D"), active.ToString("D")]));
+    }
+
+    [Theory]
+    [InlineData("confirmed in the dialog")]
+    [InlineData("confirmed with the chip")]
+    [InlineData("completed in the wizard")]
+    [InlineData("answered in a turn")]
+    public async Task ARowOfACallThatWaitedForThePerson_BelongsToWhatTheSessionWasAboutWhenItWasMade(string resumed)
+    {
+        var (before, after) = (Document(), Document());
+        await LedgerAsync(session => session with { DocumentId = before.ToString("D") }, Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument });
+        var args = new { ledger_resolution = new { key = "sum@t1" }, confirmGateId = "gate-1" };
+        await _host.WithServicesAsync(services => services.GetRequiredService<PendingPlanManager>().SuspendInvocationAsync(new PendingInvocation
+        {
+            GateId = "gate-1",
+            Kind = resumed.StartsWith("confirmed", StringComparison.Ordinal) ? PendingPlanManager.GateKindConfirmation : PendingPlanManager.GateKindElicitation,
+            SessionId = _session,
+            TenantId = Tenant,
+            ToolId = "shorten",
+            BindingId = ActionBinding.ToString(),
+            MissingFields = ["tone"],
+            ArgsJson = JsonSerializer.Serialize(new { args.ledger_resolution }),
+        }));
+        await SwitchAsync(new { documentId = after.ToString("D") });
+
+        if (resumed == "confirmed in the dialog")
+        {
+            var resolve = Request(HttpMethod.Post, "gates/gate-1/resolve");
+            resolve.Content = JsonContent.Create(new { approved = true });
+            (await _host.SendAsync(resolve)).StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        else if (resumed == "answered in a turn")
+        {
+            _agents.DuringTurn = WriteARowAsync;
+            await SendMessageAsync();
+        }
+        else
+        {
+            await DispatchAsync(resumed == "confirmed with the chip" ? args : new { args.ledger_resolution });
+        }
+
+        var row = _written ?? (await RowsAsync()).Should().HaveCount(2).And.Subject.Last();
+        row.DocumentRef.Should().Be(SessionLedger.Join([before.ToString("D"), after.ToString("D")]));
+    }
+
+    // ── the end of a turn ─────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task WhatIsWrittenToTheSessionDuringATurn_StaysWhenTheTurnIsSaved()
+    {
+        await LedgerAsync(session => session with { Title = "New chat", DocumentId = Document().ToString("D") });
+        var next = Document();
+        _agents.DuringTurn = async () =>
+        {
+            await WriteARowAsync();
+            await new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<PendingPlanManager>().SuspendInvocationAsync(new PendingInvocation
+            {
+                GateId = "gate-1",
+                Kind = PendingPlanManager.GateKindElicitation,
+                SessionId = _session,
+                TenantId = Tenant,
+                ToolId = "shorten",
+                BindingId = ActionBinding.ToString(),
+                MissingFields = ["tone"],
+                ArgsJson = "{}",
+            });
+            var rename = Request(HttpMethod.Patch, "");
+            rename.Content = JsonContent.Create(new { title = "Acme lease" });
+            (await _host.SendAsync(rename)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            await SwitchAsync(new { documentId = next.ToString("D") });
+            await _host.ChangeSessionAsync(_session, session => session with
+            {
+                UploadedFiles = [new ChatSessionFile("file-1", "Acme.docx", "text/plain", 1, "", DateTimeOffset.UnixEpoch)],
+                Messages = [new ChatMessage("m1", _session, ChatMessageRole.Assistant, "The gate is open.", 1, DateTimeOffset.UnixEpoch, 1)],
+            });
+        };
+
+        await SendMessageAsync();
+
+        var stored = (await _host.ReadSessionAsync(_session))!;
+        stored.Outputs.Should().ContainSingle().Which.Key.Should().Be(_written!.Key);
+        stored.Gates.Should().ContainSingle(gate => gate.GateId == "gate-1");
+        stored.Title.Should().Be("Acme lease");
+        stored.DocumentId.Should().Be(next.ToString("D"));
+        stored.UploadedFiles.Should().ContainSingle(file => file.FileId == "file-1");
+        stored.Messages.Select(message => (message.SequenceNumber, message.Content)).Should().Equal(
+            (1, "The gate is open."), (2, "Shorter, please."), (3, ChatAgentRouteProofFixture.AgentAnswer));
+    }
+
+    [Fact]
+    public async Task ASessionThatIsGoneAtTheEndOfATurn_IsNotCreatedAgain()
+    {
+        _agents.DuringTurn = () =>
+        {
+            _host.Repo.Setup(r => r.GetSessionAsync(Tenant, _session, It.IsAny<CancellationToken>())).ReturnsAsync((ChatSession?)null);
+            return new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ITenantCache>().RemoveAsync(Tenant, "session", _session, 1);
+        };
+        var message = Request(HttpMethod.Post, "messages");
+        message.Content = JsonContent.Create(new { message = "Shorter, please." });
+
+        var response = await _host.SendAsync(message);
+
+        (await response.Content.ReadAsStringAsync()).Should().Contain("[session.deleted]");
+        (await _host.ReadSessionAsync(_session)).Should().BeNull();
+        _host.Repo.Verify(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Fact]
+    public async Task AStoreThatCannotBeReadAtTheEndOfATurn_FailsTheTurn_AndIsNotReportedAsADeletedSession()
+    {
+        await using var host = await StartWithAStoredSessionAsync();
+        _agents.DuringTurn = async () =>
+        {
+            WarmStoreAnswers(host, new CosmosException("test", HttpStatusCode.ServiceUnavailable, 0, "", 0));
+            var redis = new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ITenantCache>();
+            await redis.RemoveAsync(Tenant, "session", _session, 1);
+            await redis.RemoveAsync(Tenant, "stored-session", _session, 1);
+        };
+        var message = Request(HttpMethod.Post, "messages");
+        message.Content = JsonContent.Create(new { message = "Shorter, please." });
+
+        var stream = await (await host.SendAsync(message)).Content.ReadAsStringAsync();
+
+        stream.Should().Contain("\"type\":\"error\"").And.NotContain("session.deleted");
+        host.SessionStore.Verify(c => c.UpsertItemAsync(
+            It.IsAny<StoredSession>(), It.IsAny<PartitionKey?>(), It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()), Times.Never());
+        host.Repo.Verify(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    // ── ledger rows in a turn's prompt ───────────────────────────────────────────────────────────────────────────
 
     [Theory]
     [InlineData("readable", true)]
@@ -780,8 +1213,56 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
         (ledger![1].Payload.ValueKind == JsonValueKind.Null).Should().Be(!included);
     }
 
+    [Theory]
+    [InlineData("informational")]
+    [InlineData("work_product")]
+    [InlineData("record")]
+    public async Task ARowOfAnyKind_AboutADocumentThePersonMayNoLongerRead_IsInNeitherAPromptNorAnAction(string disposition)
+    {
+        var document = Document();
+        var row = Summary("sum@t1") with { DocumentRef = document.ToString("D"), Disposition = disposition };
+        await LedgerAsync(session => session, row, Summary("sum@t2") with { Payload = Element("The term is five years.") });
+        _host.Access.Grant(DocumentSet, document, AccessRights.None);
+
+        var (_, prompt) = await SendMessageAsync();
+        var stream = await DispatchAsync("sum@t1");
+
+        prompt.Should().NotContain("The rent is due monthly.").And.NotContain("sum@t1").And.Contain("The term is five years.");
+        _operands.Should().BeEmpty();
+        stream.Should().Contain("could not resolve its inputs").And.NotContain("rent");
+    }
+
     [Fact]
-    public async Task ATurnsPrompt_ChecksOnlyTheDraftsItWouldInclude()
+    public async Task ATurn_ChecksADocumentOnce_HoweverManyRowsBelongToIt()
+    {
+        var (one, other) = (Document(), Document());
+        await LedgerAsync(session => session, [
+            .. Enumerable.Range(1, 5).Select(n => Summary($"sum@t{n}") with { DocumentRef = one.ToString("D") }),
+            Summary("sum@t6") with { DocumentRef = other.ToString("D") }]);
+
+        await SendMessageAsync();
+
+        _host.Access.Calls.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task ATurnOnAMatter_ChecksTheMatterForItsRowsOnce_HoweverManyThereAre()
+    {
+        var matter = _host.Readable(MatterSet);
+        var host = new ChatHostContext("sprk_matter", matter.ToString("D"));
+        await LedgerAsync(session => session with { HostContext = host });
+        await SendMessageAsync();
+        _host.Access.Calls.Should().ContainSingle("the turn itself is checked");
+        _host.Access.Calls.Clear();
+        await LedgerAsync(session => session, [.. Enumerable.Range(1, 5).Select(n => Summary($"sum@t{n}"))]);
+
+        (await SendMessageAsync()).Prompt.Should().Contain("The rent is due monthly.");
+
+        _host.Access.Calls.Should().HaveCount(2).And.OnlyContain(call => call.Id == matter);
+    }
+
+    [Fact]
+    public async Task ATurnsPrompt_ChecksOnlyTheRowsItWouldInclude()
     {
         var document = Document();
         await LedgerAsync(session => session, [
@@ -852,6 +1333,8 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
 
     private readonly List<Entity> _runRows = [];
 
+    private BindingDisposition _actionDisposition = BindingDisposition.Informational;
+
     private bool _warmStoreDown;
 
     /// <summary>The real dispatch, input binder and output router; the catalog rows and the model run are substituted.</summary>
@@ -865,7 +1348,7 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
             ConsumerType = "shorten",
             ActionId = action.Id,
             ActionKind = ActionKind.Prompted,
-            Disposition = BindingDisposition.Informational,
+            Disposition = _actionDisposition,
         });
         var scopes = new Mock<IScopeResolverService>();
         scopes.Setup(s => s.GetActionAsync(action.Id, It.IsAny<CancellationToken>())).ReturnsAsync(action);
@@ -884,7 +1367,7 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
             sessions, routing.Object, scopes.Object, runner.Object,
             new ContextBinder(sessions, NullLogger<ContextBinder>.Instance),
             Mock.Of<ICodedWorkflowRegistry>(), Mock.Of<ISessionFileTextSource>(),
-            new OutputRouter(sessions, NullLogger<OutputRouter>.Instance),
+            Router(sessions),
             services.GetRequiredService<PendingPlanManager>(),
             Options.Create(new EventRulesOptions { ReadinessProbeAttempts = 1, ReadinessProbeDelayMs = 0 }),
             services.GetRequiredService<Sprk.Bff.Api.Telemetry.AiTelemetry>(),
@@ -893,16 +1376,36 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
             httpContextAccessor: services.GetRequiredService<IHttpContextAccessor>());
     }
 
+    private static OutputRouter Router(ChatSessionManager sessions) =>
+        new(sessions, NullLogger<OutputRouter>.Instance, httpContextAccessor: new HttpContextAccessor());
+
+    private SessionOutput? _written;
+
+    /// <summary>Writes a draft to the session ledger, as a tool of the turn does.</summary>
+    private async Task WriteARowAsync()
+    {
+        var sessions = new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ChatSessionManager>();
+        var routed = await Router(sessions).RouteAsync(
+            (await sessions.GetSessionAsync(Tenant, _session))!,
+            new Binding { BindingId = Guid.NewGuid(), ConsumerType = "draft", Disposition = BindingDisposition.Compose },
+            Element(new { html = Html }));
+        _written = routed.Entry;
+    }
+
+    private async Task<IReadOnlyList<SessionOutput>> RowsAsync() => (await _host.ReadSessionAsync(_session))!.Outputs!;
+
     private static string TextIn(JsonElement operand) =>
         operand.ValueKind == JsonValueKind.Object
             ? string.Join('\n', operand.EnumerateObject().Select(member => member.Value.ToString()))
             : operand.ToString();
 
     /// <summary>Runs the action over the ledger row <paramref name="key"/> through the route and returns the stream.</summary>
-    private async Task<string> DispatchAsync(string key)
+    private Task<string> DispatchAsync(string key) => DispatchAsync(new { ledger_resolution = new { key } });
+
+    private async Task<string> DispatchAsync(object args)
     {
         var request = Request(HttpMethod.Post, "dispatch");
-        request.Content = JsonContent.Create(new { bindingId = ActionBinding, args = new { ledger_resolution = new { key } } });
+        request.Content = JsonContent.Create(new { bindingId = ActionBinding, args });
         var response = await _host.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         return await response.Content.ReadAsStringAsync();
@@ -1013,16 +1516,60 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
     private Task LedgerAsync(Func<ChatSession, ChatSession> session, params SessionOutput[] drafts) =>
         _host.ChangeSessionAsync(_session, stored => session(stored) with { Outputs = drafts });
 
+    /// <summary>A session about something the caller may read, and what removes that access.</summary>
+    private (Func<ChatSession, ChatSession> Session, Action RemoveAccess) SessionAbout(string about)
+    {
+        if (about == "file")
+        {
+            var read = _host.Files.Setup(f => f.GetFileMetadataAsUserAsync(It.IsAny<HttpContext>(), TabDrive, TabItem, It.IsAny<CancellationToken>()));
+            read.ReturnsAsync(new FileHandleDto(TabItem, "draft.docx", null, 10, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, false, null));
+            return (session => session with { DocumentId = TabItem, DocumentDriveId = TabDrive },
+                () => _host.Files.Setup(f => f.GetFileMetadataAsUserAsync(It.IsAny<HttpContext>(), TabDrive, TabItem, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((FileHandleDto?)null));
+        }
+
+        if (about == "analysis")
+        {
+            var matter = _host.Readable(MatterSet);
+            var analysis = _host.Analysis(("sprk_regardingmatter", matter));
+            return (session => session with { HostContext = new ChatHostContext("sprk_analysis", analysis.ToString("D")) },
+                () => _host.Access.Grant(MatterSet, matter, AccessRights.None));
+        }
+
+        if (about == "matter")
+        {
+            var matter = _host.Readable(MatterSet);
+            return (session => session with { HostContext = new ChatHostContext("sprk_matter", matter.ToString("D")) },
+                () => _host.Access.Grant(MatterSet, matter, AccessRights.None));
+        }
+
+        var document = Document();
+        return (session => about == "document host"
+                ? session with { HostContext = new ChatHostContext("sprk_document", document.ToString("D")) }
+                : session with { DocumentId = document.ToString("D") },
+            () => _host.Access.Grant(DocumentSet, document, AccessRights.None));
+    }
+
+    /// <summary>Changes what the session is about through the route.</summary>
+    private async Task SwitchAsync(object context)
+    {
+        var request = Request(HttpMethod.Patch, "context");
+        request.Content = JsonContent.Create(context);
+        (await _host.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
     /// <summary>Sends one message and returns what the turn got of the ledger.</summary>
-    private async Task<(IReadOnlyList<SessionOutput>? Ledger, string Prompt)> SendMessageAsync()
+    private async Task<(IReadOnlyList<SessionOutput>? Ledger, string Prompt)> SendMessageAsync(Guid? documentId = null)
     {
         var request = Request(HttpMethod.Post, "messages");
-        request.Content = JsonContent.Create(new { message = "Shorter, please." });
+        request.Content = JsonContent.Create(new { message = "Shorter, please.", documentId });
+        var turns = _agents.Turns.Count;
         var response = await _host.SendAsync(request);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         await response.Content.ReadAsStringAsync();
 
-        var turn = _agents.Turns.Should().ContainSingle().Subject;
+        _agents.Turns.Should().HaveCount(turns + 1);
+        var turn = _agents.Turns[^1];
         return (turn.Ledger, string.Join('\n', turn.History.Select(message => message.Text)));
     }
 

@@ -241,7 +241,20 @@ public class ChatSessionManager
         CancellationToken ct = default) =>
         ReadSessionAsync(tenantId, sessionId, reportReadFaults: true, ct);
 
+    /// <summary>
+    /// The one way a session is loaded. Every writer of a session starts from one, so an output without a stored
+    /// <see cref="SessionOutput.DocumentRef"/> gets what the session is about before that writer changes it.
+    /// </summary>
     private async Task<ChatSession?> ReadSessionAsync(
+        string tenantId,
+        string sessionId,
+        bool reportReadFaults,
+        CancellationToken ct) =>
+        await ReadStoredSessionAsync(tenantId, sessionId, reportReadFaults, ct) is { } session
+            ? SessionLedger.WithDocumentRefs(session)
+            : null;
+
+    private async Task<ChatSession?> ReadStoredSessionAsync(
         string tenantId,
         string sessionId,
         bool reportReadFaults,
@@ -439,13 +452,73 @@ public class ChatSessionManager
                 "Stored session {SessionId} deleted (tenant={TenantId})",
                 sessionId, tenantId);
         }
+        else
+        {
+            await MarkWithoutStoreAsync(tenantId, sessionId);
+        }
 
+        // 5. The files once more, now that the session is marked: an upload that stored its bytes after step 1 is erased here, and
+        //    one that stores them later finds the marker (EraseUploadIfSessionDeletedAsync).
+        await EraseFilesOfMarkedSessionAsync(tenantId, sessionId);
+
+        // 6. The conversation, the marker for a day, and the signal for the AI-Search hot chunks.
         await DeleteHotCopyAsync(tenantId, sessionId);
 
-        // 5. The AI-Search hot chunks (spec NFR-02 "Aggressive cleanup on session-end").
-        SignalSessionEnded(tenantId, sessionId);
-
         return erasure;
+    }
+
+    /// <summary>Marks the session as deleted where no session store does it. Ends the delete with a 503 when Redis does not take it.</summary>
+    private async Task MarkWithoutStoreAsync(string tenantId, string sessionId)
+    {
+        try
+        {
+            await DeletedSessionMarker.SetAsync(_cache, tenantId, sessionId, DeletedSessionMarker.RunningDeleteTtl);
+        }
+        catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, CancellationToken.None))
+        {
+            _logger.LogWarning(ex,
+                "Session {SessionId} could not be marked as deleted (tenant={TenantId}) — uploaded files deleted, conversation kept",
+                sessionId, tenantId);
+            await DeletedSessionMarker.WithdrawAsync(_cache, _logger, tenantId, sessionId);
+            throw SessionPersistenceService.DeleteIncomplete();
+        }
+    }
+
+    /// <summary>
+    /// Erases the files of a session that is marked as deleted. Not tied to the request. When bytes may remain, or a store gave up
+    /// on a call, the marker is withdrawn and the delete ends with a 503: the conversation is still in the Redis hot cache, so the
+    /// session is found and can be deleted again.
+    /// </summary>
+    private async Task EraseFilesOfMarkedSessionAsync(string tenantId, string sessionId)
+    {
+        try
+        {
+            var manifestFileIds = await TryReadManifestFileIdsAsync(tenantId, sessionId, CancellationToken.None);
+            var erasure = await SessionFileEraser.EraseSessionFilesAsync(
+                _durableFileStore, tenantId, sessionId, _logger, CancellationToken.None);
+            if (erasure.State != SessionFileErasureState.Incomplete)
+            {
+                await SessionFileEraser.EvictUploadCachesAsync(
+                    _cache, tenantId, sessionId, manifestFileIds.Concat(erasure.FileIds), _logger, CancellationToken.None);
+                return;
+            }
+
+            _logger.LogError(
+                "Session {SessionId} (tenant={TenantId}): file bytes could not be confirmed erased after the session was marked " +
+                "(reason={Reason}, remaining={Remaining}, failures={Failures}). The conversation is kept so the deletion can be retried.",
+                sessionId, tenantId, erasure.Reason, erasure.BlobsRemaining, erasure.Failures);
+        }
+        catch (OperationCanceledException ex)
+        {
+            // No caller can cancel these calls, so this is a store's own timeout.
+            _logger.LogError(ex,
+                "Session {SessionId} (tenant={TenantId}): a store gave up while file bytes were erased after the session was marked. " +
+                "The conversation is kept so the deletion can be retried.",
+                sessionId, tenantId);
+        }
+
+        await DeletedSessionMarker.WithdrawAsync(_cache, _logger, tenantId, sessionId);
+        throw SessionPersistenceService.DeleteIncomplete();
     }
 
     /// <summary>Ends the delete with a 503 when Redis does not answer: no later step can be completed without it.</summary>
@@ -473,18 +546,14 @@ public class ChatSessionManager
     /// <remarks>
     /// Until the last step the marker lasts <see cref="DeletedSessionMarker.RunningDeleteTtl"/>, so a delete that stops here refuses
     /// writes for no longer. When the conversation is not removed, the marker is withdrawn: the session goes on and can be deleted
-    /// again. When only the last step fails, the marker stays as it is: no copy of the session is left.
+    /// again. When only the last step fails, the marker stays as it is: no copy of the session is left. The search chunks are
+    /// signalled for removal (spec NFR-02) once the conversation is gone, also when that last step fails.
     /// </remarks>
     private async Task DeleteHotCopyAsync(string tenantId, string sessionId)
     {
         var removed = false;
         try
         {
-            if (_persistence is null)
-            {
-                await DeletedSessionMarker.SetAsync(_cache, tenantId, sessionId, DeletedSessionMarker.RunningDeleteTtl);
-            }
-
             await _cache.RemoveAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: CancellationToken.None);
             removed = true;
             await DeletedSessionMarker.SetAsync(_cache, tenantId, sessionId, DeletedSessionMarker.Ttl);
@@ -501,6 +570,13 @@ public class ChatSessionManager
             }
 
             throw SessionPersistenceService.DeleteIncomplete();
+        }
+        finally
+        {
+            if (removed)
+            {
+                SignalSessionEnded(tenantId, sessionId);
+            }
         }
     }
 
@@ -520,6 +596,21 @@ public class ChatSessionManager
                 "Session-files cleanup signal failed for session {SessionId} (tenant={TenantId}) — eviction will run on the next scheduled scan",
                 sessionId, tenantId);
         }
+    }
+
+    /// <summary>
+    /// For an upload that ends without its session write, which asks for the marker itself: when the session is marked as
+    /// deleted, removes what the upload stored (<see cref="EraseUploadOfDeletedSessionAsync"/>). True when it is deleted.
+    /// </summary>
+    internal async Task<bool> EraseUploadIfSessionDeletedAsync(string tenantId, string sessionId, string fileId)
+    {
+        if (!await DeletedSessionMarker.IsSetAsync(_cache, _logger, tenantId, sessionId))
+        {
+            return false;
+        }
+
+        await EraseUploadOfDeletedSessionAsync(tenantId, sessionId, fileId);
+        return true;
     }
 
     /// <summary>

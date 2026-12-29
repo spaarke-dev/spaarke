@@ -103,6 +103,7 @@ public sealed class TrackingTenantCache : ITenantCache
         SetCount++;
         LastTenantId = tenantId; LastResource = resource; LastId = id;
         if (SetThrows is not null) throw SetThrows;
+        ct.ThrowIfCancellationRequested();
         return _inner.SetSlidingAsync(tenantId, resource, id, version, value, slidingExpiration, cacheInstance, ct);
     }
 }

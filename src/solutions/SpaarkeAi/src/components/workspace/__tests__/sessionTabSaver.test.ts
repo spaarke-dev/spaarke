@@ -20,6 +20,8 @@ let sent: Array<{ sessionId: string; body: TabSaveBody }>;
 let answers: Array<unknown>;
 let problems: Array<TabSaveProblem | null>;
 let failures: number;
+let deleted: Array<{ sessionId: string; tabIds: string[] }>;
+let refused: Array<{ sessionId: string; tabIds: string[] }>;
 let saver: SessionTabSaver;
 
 /** Runs the timers up to `ms` and the promises they start. */
@@ -31,6 +33,8 @@ beforeEach(() => {
   answers = [];
   problems = [];
   failures = 0;
+  deleted = [];
+  refused = [];
   saver = new SessionTabSaver({
     isSameTab: (open, stored) => JSON.stringify(open.widgetData) === JSON.stringify(stored.widgetData),
     send: async (sessionId, body) => {
@@ -41,6 +45,8 @@ beforeEach(() => {
     },
     onProblem: (_sessionId, problem) => problems.push(problem),
     onFailure: () => (failures += 1),
+    onRefused: (sessionId, open) => refused.push({ sessionId, tabIds: open.map((t) => t.id) }),
+    onDeleted: (sessionId, open) => deleted.push({ sessionId, tabIds: open.map((t) => t.id) }),
   });
 });
 
@@ -216,25 +222,125 @@ describe('a failed save', () => {
     ['session.tab-draft-too-large', 413, 'draft-too-large'],
     ['session.tabs-too-large', 413, 'tabs-too-large'],
     ['session.too-many-tabs', 400, 'too-many-tabs'],
-  ])('reports %s until a save succeeds, and is not sent again by itself', async (errorCode, status, problem) => {
+    ['session.tab-reference-invalid', 400, 'refused'],
+    ['auth.tid-missing', 401, 'sign-in'],
+    [undefined, 413, 'tabs-too-large'],
+    [undefined, 400, 'refused'],
+    [undefined, 401, 'sign-in'],
+    [undefined, 403, 'refused'],
+  ])('reports %s (%d) until a save succeeds, and is not sent again by itself', async (errorCode, status, problem) => {
     answers.push(httpError(status, { title: 'x', errorCode }));
     saver.save(SESSION, tabs('a'));
     await pass(300_000);
     expect(sent).toHaveLength(1);
     expect(problems).toEqual([problem]);
+    expect(refused).toEqual([{ sessionId: SESSION, tabIds: ['a'] }]);
 
     saver.save(SESSION, tabs('a'));
     await pass();
     expect(problems).toEqual([problem, null]);
   });
 
-  it('is neither reported nor sent again when the server does not know the session', async () => {
+  it.each([
+    ['session.store-unavailable', 503],
+    [undefined, 429],
+    [undefined, 500],
+  ])('is sent again by itself after %s (%d), without a report to the person', async (errorCode, status) => {
+    answers.push(httpError(status, { title: 'x', errorCode }));
+    saver.save(SESSION, tabs('a'));
+    await pass(300_000);
+    expect(sent).toHaveLength(2);
+    expect(problems).toEqual([null]);
+    expect(refused).toEqual([]);
+  });
+
+  it('is neither reported nor sent again when the server does not know the session yet', async () => {
     answers.push(httpError(404));
     saver.save(SESSION, tabs('a'));
     await pass(300_000);
     expect(sent).toHaveLength(1);
     expect(failures).toBe(0);
+    expect(deleted).toEqual([]);
+    saver.save(SESSION, tabs('a'));
+    await pass();
+    expect(sent).toHaveLength(2);
   });
+});
+
+describe('a session the server no longer has', () => {
+  const gone = (errorCode = 'session.deleted'): Error => httpError(404, { title: 'x', errorCode });
+
+  it.each(['session.deleted', 'session.not-found-or-not-owned'])(
+    'is not saved again after %s, and its tabs are handed over once, also those out of view',
+    async (errorCode) => {
+      saver.received(SESSION, draftTab('unseen', '<p>1</p>'), tabs());
+      saver.save(SESSION, draftTab('open', '<p>2</p>'));
+      await pass();
+      expect(saver.isDraftStored(SESSION, 'open', '<p>2</p>')).toBe(true);
+      expect(saver.isDeleted(SESSION)).toBe(false);
+
+      answers.push(gone(errorCode));
+      saver.tabClosed(SESSION, 'closed');
+      saver.save(SESSION, draftTab('open', '<p>2</p>'));
+      await pass();
+      saver.save(SESSION, tabs('later'));
+      saver.flush(SESSION);
+      await pass(300_000);
+      expect(sent).toHaveLength(2);
+      expect(deleted).toEqual([{ sessionId: SESSION, tabIds: ['open', 'unseen'] }]);
+      expect(saver.isDeleted(SESSION)).toBe(true);
+      expect(saver.isDraftStored(SESSION, 'open', '<p>2</p>')).toBe(false);
+      expect(saver.isDraftStored(SESSION, 'unseen', '<p>1</p>')).toBe(false);
+      expect(saver.hasUnsentIds(SESSION)).toBe(false);
+      expect(failures).toBe(0);
+    }
+  );
+
+  it('hands over the tabs as they are when the answer comes, without one that was closed meanwhile', async () => {
+    let refuse!: (error: Error) => void;
+    answers.push(new Promise<void>((_resolve, reject) => (refuse = reject)));
+    saver.received(SESSION, null);
+    saver.save(SESSION, tabs('a', 'b'));
+    await pass();
+    saver.tabClosed(SESSION, 'a');
+    saver.save(SESSION, tabs('b', 'c'));
+    refuse(gone());
+    await pass(1_000);
+    expect(deleted).toEqual([{ sessionId: SESSION, tabIds: ['b', 'c'] }]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('does not stop the saves of another session', async () => {
+    saver.received(SESSION, null);
+    saver.received('session-2', null);
+    answers.push(gone());
+    saver.save(SESSION, tabs('a'));
+    await pass();
+    saver.save('session-2', tabs('b'));
+    await pass();
+    expect(sent.map((s) => s.sessionId)).toEqual([SESSION, 'session-2']);
+  });
+});
+
+it('knows which tabs the server holds: the returned ones and those of the last save that succeeded', async () => {
+  const isStored = (...ids: string[]): boolean[] => ids.map((id) => saver.isTabStored(SESSION, id));
+  expect(isStored('a')).toEqual([false]);
+  saver.received(SESSION, tabs('a', 'b'));
+  expect(isStored('a', 'b', 'c')).toEqual([true, true, false]);
+  answers = [httpError(400)];
+  saver.save(SESSION, tabs('a', 'c'));
+  await pass();
+  expect(isStored('a', 'b', 'c')).toEqual([true, true, false]);
+  saver.save(SESSION, tabs('a', 'c'));
+  await pass();
+  expect(isStored('a', 'b', 'c')).toEqual([true, false, true]);
+  saver.tabClosed(SESSION, 'a');
+  expect(isStored('a', 'c')).toEqual([false, true]);
+  answers = [httpError(404)];
+  saver.save(SESSION, tabs('c'));
+  await pass();
+  expect(isStored('c')).toEqual([false]);
+  expect(saver.isTabStored(null, 'c')).toBe(false);
 });
 
 describe('whether the server holds a draft', () => {

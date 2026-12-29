@@ -413,7 +413,7 @@ describe('unsaved drafts', () => {
   });
 
   it('stay, unopened, under a key without a person, and nothing else does', () => {
-    const named = { ...draftTab(NOW), instanceKey: 'name:Draft response' };
+    const named = { ...draftTab(Date.now()), instanceKey: 'name:Draft response' };
     localStorage.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, JSON.stringify(snapshot(named, tab({ savedAt: NOW }))));
     expect(readComposeRunState(NOW)).toBeNull();
     writeComposeRunState(snapshot(tab({ savedAt: NOW })));
@@ -425,6 +425,32 @@ describe('unsaved drafts', () => {
       localStorage.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, raw);
       expect(readComposeRunState(NOW)).toBeNull();
       expect(localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY)).toBeNull();
+    }
+  });
+
+  it('are removed from a key without a person 30 days after their date, or after they were first seen', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const start = Date.UTC(2026, 0, 31);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    const left = (): string[] => {
+      readComposeRunState(start);
+      const raw = localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as ComposeRunPersistenceSnapshot).tabs.map(t => tabIdOfDraftKey(t.instanceKey)) : [];
+    };
+    const at = (id: string, savedAt: unknown) => ({ ...draftTab(0), instanceKey: draftTabKey(id), savedAt: savedAt as number });
+    try {
+      localStorage.setItem(
+        COMPOSE_RUN_STATE_STORAGE_KEY,
+        JSON.stringify(snapshot(at('old', start - 31 * DAY), at('recent', start - 29 * DAY), at('undated', undefined)))
+      );
+      expect(left()).toEqual(['recent', 'undated']);
+      now.mockReturnValue(start + 2 * DAY);
+      expect(left()).toEqual(['undated']);
+      now.mockReturnValue(start + 31 * DAY);
+      expect(left()).toEqual([]);
+      expect(localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY)).toBeNull();
+    } finally {
+      now.mockRestore();
     }
   });
 

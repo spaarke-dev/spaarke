@@ -106,7 +106,8 @@ internal static class DeletedSessionMarker
         return false;
     }
 
-    private static async Task<bool> IsSetAsync(ITenantCache cache, ILogger logger, string tenantId, string sessionId)
+    /// <summary>Whether the session is marked as deleted. A marker that cannot be read counts as not set.</summary>
+    internal static async Task<bool> IsSetAsync(ITenantCache cache, ILogger logger, string tenantId, string sessionId)
     {
         try
         {
@@ -115,7 +116,7 @@ internal static class DeletedSessionMarker
         catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "Deleted-session marker of session {SessionId} could not be read (tenant={TenantId}) — the write goes on",
+                "Deleted-session marker of session {SessionId} could not be read (tenant={TenantId}) — it counts as not set",
                 sessionId, tenantId);
             return false;
         }

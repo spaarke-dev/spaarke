@@ -9,7 +9,7 @@
 import { personalStorage } from '@spaarke/ui-components';
 import type { SerializableWorkspaceTab, WorkspaceTabPersistenceSnapshot } from './WorkspaceTabManager';
 import { generalTitleOf, reduceTabData, unsavedDraftHtmlOf, withDraftHtml } from './sessionTabContentRules';
-import { keepOnlyDrafts } from './unnamedCopy';
+import { firstSeenAt, isUnnamedDraftExpired, keepOnlyDrafts } from './unnamedCopy';
 
 /** One tab of the copy. */
 export interface LocalTab extends SerializableWorkspaceTab {
@@ -63,10 +63,12 @@ function parseCopy(raw: string | null): LocalTabCopy | null {
   }
 }
 
-/** The stored copy `raw` with its unsaved drafts only, or null when it has none. */
-function draftTabsIn(raw: string): LocalTabCopy | null {
+/** The stored copy `raw`, which names no person, with its unsaved drafts only, or null when it has none or they are too old. */
+function draftTabsIn(raw: string, now: number): (LocalTabCopy & { seenAt: number }) | null {
   const tabs = (parseCopy(raw)?.tabs ?? []).filter(holdsDraft);
-  return tabs.length > 0 ? { tabs, activeTabId: null } : null;
+  if (tabs.length === 0) return null;
+  const seenAt = firstSeenAt((JSON.parse(raw) as { seenAt?: unknown }).seenAt, now);
+  return isUnnamedDraftExpired(seenAt, now) ? null : { tabs, activeTabId: null, seenAt };
 }
 
 /** The person's copy under `key`, or null when there is none or it cannot be read. */
@@ -113,6 +115,23 @@ export function removeLocalTab(key: string, tabId: string): void {
   const copy = readLocalTabCopy(key);
   if (!copy?.tabs.some((tab) => tab.id === tabId)) return;
   store(key, { ...copy, tabs: copy.tabs.filter((tab) => tab.id !== tabId) });
+}
+
+const withoutSession = ({ sessionId: _sessionId, ...tab }: LocalTab): LocalTab => tab;
+
+/**
+ * Session `sessionId` was deleted: keep the text of `drafts` in the copy, and take its session off every draft of it, so that any
+ * session opens them. False when the text could not be written.
+ */
+export function keepDraftsOfDeletedSession(key: string, sessionId: string, drafts: readonly SerializableWorkspaceTab[]): boolean {
+  const copy = readLocalTabCopy(key);
+  const kept = drafts.flatMap((tab) => reduceForLocalCopy(withoutSession(tab), true) ?? []);
+  const others = (copy?.tabs ?? [])
+    .map((tab) => (tab.sessionId === sessionId ? withoutSession(tab) : tab))
+    .filter((tab) => (holdsDraft(tab) && !!tab.sessionId) || !kept.some(({ id }) => id === tab.id));
+  if (kept.length + others.length > 0) store(key, { tabs: [...others, ...kept], activeTabId: copy?.activeTabId ?? null });
+  const written = (readLocalTabCopy(key)?.tabs ?? []).map((tab) => JSON.stringify(tab));
+  return kept.every((tab) => written.includes(JSON.stringify(tab)));
 }
 
 /** Take the draft texts that the server has confirmed out of the copy. */

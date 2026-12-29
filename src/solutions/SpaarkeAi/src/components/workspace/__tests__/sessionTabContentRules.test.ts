@@ -248,6 +248,12 @@ describe('the unsaved draft', () => {
     expect(unsavedDraftHtmlOf('compose', { compose: { draft: { html: '<p>x</p>' }, ...compose } })).toBeNull();
   });
 
+  it('is the text of a draft that names its document by something that is not an id', () => {
+    const data = { compose: { sprkDocumentId: 'not-an-id', draft: { html: '<p>x</p>' } } };
+    expect(unsavedDraftHtmlOf('compose', data)).toBe('<p>x</p>');
+    expect(withDraftHtml(reduceTabData('compose', data), '<p>x</p>')).toEqual({ compose: { draft: { html: '<p>x</p>' } } });
+  });
+
   it('is null for a type that has no Compose data', () => {
     expect(unsavedDraftHtmlOf('email', { compose: { draft: { html: '<p>x</p>' } } })).toBeNull();
   });

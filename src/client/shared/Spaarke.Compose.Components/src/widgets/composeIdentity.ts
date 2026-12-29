@@ -94,6 +94,9 @@ function trimNotes(notes: DraftNote[]): DraftNote[] {
   );
 }
 
+/** What the drafts of this window were started from, by logical id, also when the note could not be written. */
+const seedsOfThisWindow = new Map<string, string>();
+
 /** Best-effort: storage can be full or blocked, and then there is no draft to get back. */
 function changeNotes(tabId: string | null, change: (notes: DraftNote[], tab: string) => DraftNote[]): void {
   try {
@@ -162,7 +165,9 @@ export function draftsOfTab(tabId: string | null): ComposeTabDraft[] {
     .reverse()
     .flatMap(([, id, seed]) => {
       const draft = getComposeDraft(id);
-      return draft && draft.html.length > 0 ? [{ ...draft, seed }] : [];
+      if (!draft || draft.html.length === 0) return [];
+      seedsOfThisWindow.set(id, seed);
+      return [{ ...draft, seed }];
     })
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
@@ -176,10 +181,21 @@ export function draftToReopen(tabId: string | null, seed: string): ComposeTabDra
 export function persistActiveComposeLogicalId(id: string, tabId: string | null, seed = ''): void {
   if (!id) return;
   markDraftOfThisWindow(id);
+  seedsOfThisWindow.set(id, seed);
   changeNotes(tabId, (notes, tab) => [
     ...notes.filter(note => note[1] !== id && (note[0] !== tab || getComposeDraft(note[1]) !== null)),
     [tab, id, seed],
   ]);
+}
+
+/**
+ * Note the draft `id` of `tabId` when it has no note there. Called whenever its text is written, because a text without a note is
+ * not found again, and the person may not have been known, or the storage may have been full, when the draft was started. Never throws.
+ */
+export function keepDraftNoted(id: string, tabId: string | null): void {
+  const place = placeOf(tabId);
+  if (!place || readNotes(place.store).some(note => note[0] === place.tab && note[1] === id)) return;
+  persistActiveComposeLogicalId(id, tabId, seedsOfThisWindow.get(id));
 }
 
 /**

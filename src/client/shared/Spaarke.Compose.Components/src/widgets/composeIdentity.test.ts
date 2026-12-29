@@ -4,6 +4,7 @@ import {
   COMPOSE_ACTIVE_DRAFT_ID_KEY,
   mintComposeLogicalId,
   startNewComposeLogicalId,
+  keepDraftNoted,
   composeSeedKey,
   draftsOfTab,
   draftToReopen,
@@ -112,6 +113,27 @@ describe('composeIdentity — mint + persistence (FR-07b)', () => {
     expect(idIn('tab-1')).toBeNull();
     signInAs('person-1');
     expect(idIn('tab-1')).toBeNull();
+  });
+
+  it('notes a draft that has no note yet, with what its tab was opened with, and leaves a note that is there', () => {
+    signInAs(null);
+    const id = startNewComposeLogicalId('tab-1', 'upload:s-1:f-1');
+    signInAs('person-1');
+    saveComposeDraft(id, '<p>text</p>');
+    expect(draftsOfTab('tab-1')).toEqual([]);
+
+    keepDraftNoted(id, 'tab-1');
+    expect(draftsOfTab('tab-1').map(({ logicalId, seed }) => [logicalId, seed])).toEqual([[id, 'upload:s-1:f-1']]);
+
+    const write = jest.spyOn(Storage.prototype, 'setItem');
+    try {
+      keepDraftNoted(id, 'tab-1');
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+    keepDraftNoted(id, NO_DRAFT_TAB);
+    expect(idIn('tab-1')).toEqual(id);
   });
 
   it('notes nothing for a tab that cannot be told apart from others', () => {

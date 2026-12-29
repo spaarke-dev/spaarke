@@ -194,6 +194,7 @@ import {
   mintComposeLogicalId,
   startNewComposeLogicalId,
   clearActiveComposeLogicalId,
+  keepDraftNoted,
   isTextOfUpload,
   BROWSED_FILE_SEED,
   uniquifyForkFileName,
@@ -1198,6 +1199,9 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   const draftTab = useComposeDraftTab();
   const draftTabRef = React.useRef(draftTab);
   draftTabRef.current = draftTab;
+  const reportUnsavedWork = React.useContext(ComposeUnsavedWorkContext);
+  const reportUnsavedWorkRef = React.useRef(reportUnsavedWork);
+  reportUnsavedWorkRef.current = reportUnsavedWork;
   // What the tab was opened with: a draft started here is given back when the tab is opened with the same again.
   const seedKey = initialDocumentRef
     ? ''
@@ -4290,6 +4294,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
     const html = editor.getDraftHtml?.();
     if (!id || speDriveItemId || typeof html !== 'string') return false;
     saveComposeDraft(id, html, fileName);
+    keepDraftNoted(id, draftTabRef.current);
+    reportUnsavedWorkRef.current?.(true);
     return isInDrafts(html);
   }, []);
 
@@ -4378,6 +4384,11 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       if (typeof html !== 'string') return;
       // CLIENT-ONLY write — localStorage, never the BFF (NFR-03).
       saveComposeDraft(logicalId, html, fileName);
+      // A stored document is found by its own id; any other text only by the note that ties it to the tab.
+      if (logicalId === documentRefRef.current?.composeLogicalId) {
+        keepDraftNoted(logicalId, draftTabRef.current);
+        reportUnsavedWorkRef.current?.(true);
+      }
     }, COMPOSE_DRAFT_AUTOSAVE_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
     // Re-arm only when the loaded/unloaded status flips; live inputs ride the mirror ref.
@@ -5176,9 +5187,6 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   const hasSaveConfiguration = bffBaseUrl.length > 0 && !!tenantId;
   const hasUnsavedWorkToSave = isDirty || hasTransientDraft;
   const canSaveNow = !isSavingNow && hasSaveConfiguration && hasUnsavedWorkToSave;
-  const reportUnsavedWork = React.useContext(ComposeUnsavedWorkContext);
-  const reportUnsavedWorkRef = React.useRef(reportUnsavedWork);
-  reportUnsavedWorkRef.current = reportUnsavedWork;
   React.useEffect(() => {
     reportUnsavedWorkRef.current?.(hasUnsavedWorkToSave);
     return () => reportUnsavedWorkRef.current?.(false);

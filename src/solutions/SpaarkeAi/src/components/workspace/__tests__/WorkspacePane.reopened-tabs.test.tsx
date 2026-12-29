@@ -7,13 +7,20 @@
 
 import '@testing-library/jest-dom';
 import * as React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
-import { ComposeUnsavedWorkContext } from '@spaarke/compose-components/context/composeDraftTab';
+import { ComposeUnsavedWorkContext, useComposeDraftTab } from '@spaarke/compose-components/context/composeDraftTab';
 import { saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
-import { persistActiveComposeLogicalId } from '@spaarke/compose-components/widgets/composeIdentity';
+import {
+  composeSeedKey,
+  draftsOfTab,
+  draftToReopen,
+  persistActiveComposeLogicalId,
+} from '@spaarke/compose-components/widgets/composeIdentity';
+import { installBroadcastChannel } from '../../../__tests__/helpers/broadcastChannel';
 import { httpError } from '../../../__tests__/helpers/httpError';
+import { announceDeletedChat } from '../../../services/deletedChats';
 import type { TabSaveBody } from '../sessionTabSaver';
 
 const DOCUMENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -95,9 +102,26 @@ jest.mock('@spaarke/ai-widgets', () => {
     function Stub({ data, onDataChange, onTitleChange }: any): React.JSX.Element {
       if (data?.isBroken) throw new Error('broken widget');
       const reportUnsavedWork = React.useContext(ComposeUnsavedWorkContext);
+      const draftTab = useComposeDraftTab();
+      // As the editor does: it reports when it has written its text, and it writes the text when it leaves the page.
+      const hasTextRef = React.useRef(false);
+      const reportRef = React.useRef(reportUnsavedWork);
+      reportRef.current = reportUnsavedWork;
+      React.useLayoutEffect(
+        () => () => {
+          if (!hasTextRef.current) return;
+          reportRef.current?.(true);
+          reportRef.current?.(false);
+        },
+        []
+      );
+      const type = (): void => {
+        hasTextRef.current = true;
+        reportUnsavedWork?.(true);
+      };
       return (
-        <div data-testid={`stub-${widgetType}`}>
-          <button onClick={() => reportUnsavedWork?.(true)}>type text</button>
+        <div data-testid={`stub-${widgetType}`} data-draft-tab={draftTab}>
+          <button onClick={type}>type text</button>
           <span>{JSON.stringify(data)}</span>
           <button onClick={() => onTitleChange?.('Synthetic letter.docx')}>report title</button>
           <button
@@ -476,6 +500,7 @@ describe('closing, discarding and size limits', () => {
     stored = [tab()];
     renderPane();
     fireEvent.click(await screen.findByRole('button', { name: /^close/i }));
+    if ('state' in tab()) fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(lastSave().closedTabIds).toEqual([tab().id]);
     expect(lastSave().tabs).toEqual([]);
@@ -483,6 +508,41 @@ describe('closing, discarding and size limits', () => {
     await openDraft();
     await waitFor(() => expect(saves).toHaveLength(2));
     expect(lastSave().closedTabIds).toBeUndefined();
+  });
+
+  const CLOSE_MESSAGE =
+    'The content of this tab is not shown. If it has an unsaved draft, the draft may be lost when you close the tab.';
+  it.each([
+    ['a Compose tab that is unavailable', { ...draft, widgetData: null, state: 'unavailable' }],
+    ['a Compose tab that can be tried again', { ...draft, widgetData: null, state: 'try-again' }],
+    ['another tab that is unavailable', { ...worklist, widgetData: null, state: 'unavailable' }],
+  ])('asks before closing %s, always with the same text', async (_name, tab) => {
+    stored = [tab];
+    renderPane();
+    const close = await screen.findByRole('button', { name: /^close/i });
+    fireEvent.click(close);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Close this tab?');
+    expect(dialog).toHaveTextContent(CLOSE_MESSAGE);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep tab' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await wait(300);
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(saves).toHaveLength(0);
+
+    fireEvent.click(close);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+    await waitFor(() => expect(lastSave().closedTabIds).toEqual([tab.id]));
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+  });
+
+  it('closes a tab that shows its content without asking', async () => {
+    stored = [draft];
+    renderPane();
+    fireEvent.click(await screen.findByRole('button', { name: /^close/i }));
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('names a draft that was saved as a document, and keeps the ids of the document', async () => {
@@ -500,6 +560,13 @@ describe('closing, discarding and size limits', () => {
     ['session.tab-draft-too-large', 413, /An unsaved draft is too large/],
     ['session.tabs-too-large', 413, /Together they are too large/],
     ['session.too-many-tabs', 400, /There are too many of them/],
+    [
+      'session.tab-reference-invalid',
+      400,
+      /They could not be saved as they are\. Everything is still open here\. Save drafts as documents to keep them\./,
+    ],
+    ['a refusal without a code', 403, /They could not be saved as they are/],
+    ['auth.tid-missing', 401, /Your sign-in has expired\. Refresh the page and sign in again\./],
   ])('shows %s, keeps the draft open, and takes the message back after a save', async (errorCode, status, message) => {
     saveAnswer = httpError(status, { title: 'x', errorCode });
     renderPane();
@@ -580,6 +647,45 @@ describe('one tab more than there is room for', () => {
 });
 
 describe('unsaved drafts in the browser', () => {
+  const surfaces: Array<[string, () => void, string]> = [
+    ['a record', () => (mockSession.entityContext = RECORD), RECORD_KEY],
+    ['the home surface', () => undefined, HOME_KEY],
+    ['a page opened for an Analysis', () => (mockAnalysisLaunch = { mode: 'new' }), HOME_KEY],
+  ];
+  describe.each(surfaces)('on %s', (_surface, begin, key) => {
+    it.each([['analysisId'], ['sprkDocumentId']])(
+      'are kept there when a save is refused because of the %s of a draft, and nothing is sent until the tabs change',
+      async member => {
+        begin();
+        saveAnswer = httpError(400, { title: 'x', errorCode: 'session.tab-reference-invalid' });
+        const { unmount } = renderPane();
+        await open({
+          widgetType: 'compose',
+          widgetData: { compose: { [member]: 'not-an-id', draft: { html: HTML } } },
+          displayName: 'Synthetic',
+        });
+        await waitFor(() => expect(JSON.stringify(saves)).toContain('Synthetic draft'));
+        expect(await screen.findByText(/They could not be saved as they are/)).toBeInTheDocument();
+        const sentSaves = saves.length;
+        await wait(300);
+        expect(saves).toHaveLength(sentSaves);
+        expect(localStorage.getItem(key)).toContain('Synthetic draft');
+        expect(localStorage.getItem(key)).not.toContain('not-an-id');
+
+        // The same conversation, opened again where the copy is read.
+        unmount();
+        mockAnalysisLaunch = null;
+        bus = new PaneEventBus();
+        saves = [];
+        saveAnswer = null;
+        renderPane();
+        expect(await screen.findByTestId('stub-compose')).toHaveTextContent('Synthetic draft');
+        await waitFor(() => expect(JSON.stringify(saves)).toContain('Synthetic draft'));
+        await waitFor(() => expect(localStorage.getItem(key) ?? '').not.toContain('Synthetic draft'));
+      }
+    );
+  });
+
   it('stay in the copy of a record until the server holds them', async () => {
     mockSession.entityContext = RECORD;
     saveAnswer = httpError(413, { title: 'x', errorCode: 'session.tabs-too-large' });
@@ -684,6 +790,241 @@ describe('unsaved drafts in the browser', () => {
     expect(localStorage.getItem(HOME_KEY)).toContain('Synthetic draft');
   });
 
+  /** The editor of the tab writes its text and says so. No tab changes. */
+  const autosave = (tabId: string, html: string): void => {
+    if (draftsOfTab(tabId).length === 0) persistActiveComposeLogicalId('typed-1', tabId);
+    saveComposeDraft('typed-1', html);
+    fireEvent.click(screen.getByText('type text'));
+  };
+  const openBlankPage = async (): Promise<string> => {
+    await open({ widgetType: 'compose', widgetData: null, displayName: 'Blank' });
+    return (await screen.findByTestId('stub-compose')).getAttribute('data-draft-tab')!;
+  };
+  /** The page is loaded again: the text the one Compose tab opens with. */
+  const reloadPage = async (unmount: () => void, tabId: string): Promise<string | undefined> => {
+    unmount();
+    bus = new PaneEventBus();
+    saves = [];
+    renderPane();
+    const tabs = await screen.findAllByRole('tab', { name: /compose/i });
+    expect(tabs).toHaveLength(1);
+    fireEvent.click(tabs[0]);
+    const data = JSON.parse((await screen.findByTestId('stub-compose')).querySelector('span')!.textContent!);
+    return draftToReopen(tabId, composeSeedKey(data?.compose ?? {}))?.html;
+  };
+
+  const faults: Array<[string, () => Error]> = [
+    ['are refused', () => httpError(400, { title: 'x', errorCode: 'session.tab-reference-invalid' })],
+    ['find the store down', () => httpError(503)],
+    ['do not reach the server', () => new TypeError('Failed to fetch')],
+  ];
+  const blankPageSurfaces: Array<[string, object | null, string]> = [
+    ['the home surface', null, HOME_KEY],
+    ['a record', RECORD, RECORD_KEY],
+  ];
+  describe.each(blankPageSurfaces)('typed on a blank page that stays in front, on %s', (_name, entityContext, key) => {
+    const copy = (): string => localStorage.getItem(key) ?? '';
+    const isSaved = (tabId: string): boolean => saves.some(save => save.body.tabs.some(tab => tab.id === tabId));
+    beforeEach(() => {
+      mockSession.entityContext = entityContext;
+    });
+
+    it.each(faults)('is there again after a reload while the saves %s, as it was typed last', async (_name, fault) => {
+      stored = [worklist];
+      saveAnswer = fault();
+      const { unmount } = renderPane();
+      await screen.findByTestId('stub-worklist');
+      const tabId = await openBlankPage();
+      await waitFor(() => expect(isSaved(tabId)).toBe(true));
+      await wait(50);
+      autosave(tabId, '<p>Typed</p>');
+      autosave(tabId, '<p>Typed, and more</p>');
+      expect(await reloadPage(unmount, tabId)).toBe('<p>Typed, and more</p>');
+      autosave(tabId, '<p>Typed, and more, and the end</p>');
+      cleanup();
+      expect(await reloadPage(() => undefined, tabId)).toBe('<p>Typed, and more, and the end</p>');
+    });
+
+    it('leaves the copy when a later save succeeds, and is not copied while the server has the tab', async () => {
+      saveAnswer = httpError(503);
+      const { unmount } = renderPane();
+      const tabId = await openBlankPage();
+      await waitFor(() => expect(isSaved(tabId)).toBe(true));
+      autosave(tabId, '<p>Typed</p>');
+      expect(copy()).toContain('<p>Typed</p>');
+
+      saveAnswer = null;
+      await open({ widgetType: 'document-viewer', widgetData: { documentId: 'd-1' }, displayName: 'Viewer' });
+      await waitFor(() => expect(copy()).not.toContain('<p>Typed'));
+      fireEvent.click(screen.getByRole('tab', { name: /blank/i }));
+      autosave(tabId, '<p>Typed, and more</p>');
+      expect(copy()).not.toContain('<p>Typed');
+
+      stored = [{ id: tabId, widgetType: 'compose', widgetData: null, displayName: 'Compose' }];
+      expect(await reloadPage(unmount, tabId)).toBe('<p>Typed, and more</p>');
+    });
+
+    it('opens in one tab when the server has the tab and the copy still names it', async () => {
+      saveAnswer = httpError(503);
+      const { unmount } = renderPane();
+      const tabId = await openBlankPage();
+      autosave(tabId, '<p>Typed</p>');
+      expect(copy()).toContain('<p>Typed</p>');
+      stored = [{ id: tabId, widgetType: 'compose', widgetData: null, displayName: 'Compose' }];
+      expect(await reloadPage(unmount, tabId)).toBe('<p>Typed</p>');
+    });
+
+    it('does not come back when the person closed the tab', async () => {
+      saveAnswer = httpError(503);
+      const { unmount } = renderPane();
+      const tabId = await openBlankPage();
+      autosave(tabId, '<p>Typed</p>');
+      expect(copy()).toContain('<p>Typed</p>');
+      fireEvent.click(await screen.findByRole('button', { name: /^close blank/i }));
+      await wait(300);
+      expect(copy()).not.toContain('<p>Typed</p>');
+      unmount();
+      renderPane();
+      await wait(300);
+      expect(screen.queryByTestId('stub-compose')).toBeNull();
+    });
+
+    it('does not come back when it was saved as a document', async () => {
+      saveAnswer = httpError(503);
+      renderPane();
+      const tabId = await openBlankPage();
+      autosave(tabId, '<p>Typed</p>');
+      expect(copy()).toContain('<p>Typed</p>');
+      fireEvent.click(screen.getByText('save draft'));
+      await waitFor(() => expect(copy()).toContain(DOCUMENT_ID));
+      expect(copy()).not.toContain('<p>Typed</p>');
+    });
+
+    it('is not there for another person who uses the same browser', async () => {
+      saveAnswer = httpError(503);
+      const { unmount } = renderPane();
+      const tabId = await openBlankPage();
+      autosave(tabId, '<p>Typed</p>');
+      expect(copy()).toContain('<p>Typed</p>');
+      unmount();
+      mockPersonId = 'person-2';
+      saves = [];
+      renderPane();
+      await wait(300);
+      expect(screen.queryByTestId('stub-compose')).toBeNull();
+      expect(JSON.stringify(saves)).not.toContain('Typed');
+    });
+
+    it('is kept before there is a session, and leaves the copy once a session has the tab', async () => {
+      mockSession.chatSessionId = null;
+      const { rerender, unmount } = renderPane();
+      const tabId = await openBlankPage();
+      autosave(tabId, '<p>Typed</p>');
+      expect(copy()).toContain('<p>Typed</p>');
+      mockSession.chatSessionId = 'session-1';
+      rerender(pane());
+      await waitFor(() => expect(isSaved(tabId)).toBe(true));
+      await waitFor(() => expect(copy()).not.toContain('<p>Typed</p>'));
+      expect(screen.getAllByRole('tab')).toHaveLength(1);
+      unmount();
+    });
+
+    it('comes back in each of two tabs that held the same text for a while', async () => {
+      stored = [worklist];
+      saveAnswer = httpError(503);
+      const { unmount } = renderPane();
+      await screen.findByTestId('stub-worklist');
+      const editor = (tabId: string): HTMLElement =>
+        screen.getAllByTestId('stub-compose').find(stub => stub.dataset.draftTab === tabId)!;
+      const typeInto = (tabId: string, html: string): void => {
+        if (draftsOfTab(tabId).length === 0) persistActiveComposeLogicalId(`typed-${tabId}`, tabId);
+        saveComposeDraft(`typed-${tabId}`, html);
+        fireEvent.click(within(editor(tabId)).getByText('type text'));
+      };
+      for (const name of ['First', 'Second']) {
+        await open({ widgetType: 'compose', widgetData: { compose: {} }, displayName: name });
+        await wait(50);
+      }
+      const ids = screen.getAllByTestId('stub-compose').map(stub => stub.dataset.draftTab!);
+      expect(ids).toHaveLength(2);
+      ids.forEach(id => typeInto(id, '<p></p>'));
+      ids.forEach((id, index) => typeInto(id, `<p>Page ${index}</p>`));
+      unmount();
+      bus = new PaneEventBus();
+      renderPane();
+      await waitFor(() => expect(screen.getAllByRole('tab', { name: /compose/i })).toHaveLength(2));
+      expect(ids.map(id => draftsOfTab(id)[0].html)).toEqual(['<p>Page 0</p>', '<p>Page 1</p>']);
+      expect(copy()).toContain('<p>Page 0</p>');
+      expect(copy()).toContain('<p>Page 1</p>');
+    });
+
+    it('comes back after a reload without a session', async () => {
+      mockSession.chatSessionId = null;
+      const { unmount } = renderPane();
+      const tabId = await openBlankPage();
+      autosave(tabId, '<p>Typed</p>');
+      expect(await reloadPage(unmount, tabId)).toBe('<p>Typed</p>');
+    });
+  });
+
+  describe('typed in a blank tab of the home surface', () => {
+    const refused = (): Error => httpError(413, { title: 'x', errorCode: 'session.tabs-too-large' });
+    const change = (n: number): Promise<void> =>
+      open({ widgetType: 'document-viewer', widgetData: { documentId: `d-${n}` }, displayName: `Viewer ${n}` });
+    const typeIn = (tabId: string, html: string): void => {
+      if (draftsOfTab(tabId).length === 0) persistActiveComposeLogicalId('typed-1', tabId);
+      saveComposeDraft('typed-1', html);
+    };
+    const openBlank = async (): Promise<string> => {
+      await open({ widgetType: 'compose', widgetData: null, displayName: 'Blank' });
+      await waitFor(() => expect(saves).toHaveLength(1));
+      return lastSave().tabs[0].id;
+    };
+
+    it('is there again after a reload when the saves were refused, as it was typed last', async () => {
+      saveAnswer = refused();
+      const { unmount } = renderPane();
+      const tabId = await openBlank();
+      typeIn(tabId, '<p>Typed</p>');
+      await change(1);
+      await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toContain('<p>Typed</p>'));
+      typeIn(tabId, '<p>Typed, and more</p>');
+      await change(2);
+      await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toContain('<p>Typed, and more</p>'));
+      typeIn(tabId, '<p>Typed, and more, and the end</p>');
+
+      saveAnswer = null;
+      expect(await reloadPage(unmount, tabId)).toBe('<p>Typed, and more, and the end</p>');
+    });
+
+    it('opens in one tab when the server has the blank tab', async () => {
+      const { unmount } = renderPane();
+      const tabId = await openBlank();
+      typeIn(tabId, '<p>Typed</p>');
+      saveAnswer = refused();
+      await change(1);
+      await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toContain('<p>Typed</p>'));
+
+      stored = [{ id: tabId, widgetType: 'compose', widgetData: null, displayName: 'Compose' }];
+      saveAnswer = null;
+      expect(await reloadPage(unmount, tabId)).toBe('<p>Typed</p>');
+    });
+
+    it('leaves the store of the home surface once the server has the tab', async () => {
+      saveAnswer = refused();
+      renderPane();
+      const tabId = await openBlank();
+      typeIn(tabId, '<p>Typed</p>');
+      await change(1);
+      await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toContain('<p>Typed</p>'));
+      saveAnswer = null;
+      await change(2);
+      await waitFor(() => expect(saves).toHaveLength(3));
+      await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toBeNull());
+      expect(draftsOfTab(tabId)).toHaveLength(1);
+    });
+  });
+
   it('on the home surface leave the store when the person closes the tab', async () => {
     saveAnswer = httpError(503);
     renderPane();
@@ -691,6 +1032,186 @@ describe('unsaved drafts in the browser', () => {
     await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toContain('Synthetic draft'));
     fireEvent.click(await screen.findByRole('button', { name: /^close/i }));
     expect(localStorage.getItem(HOME_KEY)).toBeNull();
+  });
+});
+
+describe('the unsaved drafts of a conversation that was deleted', () => {
+  const TITLE = 'The conversation was deleted';
+  const KEPT = /The text of your unsaved drafts is kept in this browser\. Save a draft as a document to keep it for good\./;
+  const NOT_KEPT = /could not be kept in this browser\. Save the drafts that are open here as documents\./;
+  const gone = (errorCode = 'session.not-found-or-not-owned'): Error => httpError(404, { title: 'x', errorCode });
+  const change = (n = 1): Promise<void> =>
+    open({ widgetType: 'document-viewer', widgetData: { documentId: `d-${n}` }, displayName: `Viewer ${n}` });
+  /** The server has the draft, so the browser's own copy does not hold its text. */
+  const saveDraft = async (key: string): Promise<void> => {
+    await openDraft();
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await wait(50);
+    expect(localStorage.getItem(key) ?? '').not.toContain('Synthetic draft');
+  };
+  const reload = async (unmount: () => void, sessionId: string | null = 'session-1'): Promise<void> => {
+    unmount();
+    bus = new PaneEventBus();
+    saves = [];
+    stored = gone();
+    mockSession.chatSessionId = sessionId;
+    renderPane();
+    await wait(300);
+  };
+
+  const surfaces: Array<[string, object | null, string]> = [
+    ['the home surface', null, HOME_KEY],
+    ['a record', RECORD, RECORD_KEY],
+  ];
+
+  describe.each(surfaces)('on %s', (_surface, entityContext, key) => {
+    beforeEach(() => {
+      mockSession.entityContext = entityContext;
+    });
+
+    it.each(['session.deleted', 'session.not-found-or-not-owned'])(
+      'are kept in the browser when a save answers %s, which is said once, and nothing more is sent',
+      async (errorCode) => {
+        const { unmount } = renderPane();
+        await saveDraft(key);
+        saveAnswer = gone(errorCode);
+        await change();
+        expect(await screen.findByText(TITLE)).toBeInTheDocument();
+        expect(screen.getByText(KEPT)).toBeInTheDocument();
+        expect(localStorage.getItem(key)).toContain('Synthetic draft');
+        expect(localStorage.getItem(key)).not.toContain('session-1');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+        await change(2);
+        await wait(300);
+        expect(saves).toHaveLength(2);
+        expect(screen.queryByText(TITLE)).toBeNull();
+        expect(localStorage.getItem(key)).toContain('Synthetic draft');
+        expect(localStorage.getItem(key)).not.toContain('session-1');
+
+        saveAnswer = null;
+        await reload(unmount, 'session-2');
+        await waitFor(() => expect(JSON.stringify(saves)).toContain('Synthetic draft'));
+        expect(lastSave().tabs.filter((t) => t.widgetType === 'compose')).toHaveLength(1);
+      }
+    );
+
+    it.each([
+      ['the same page', 'session-1'],
+      ['a page without a conversation', null],
+    ])('come back after a reload of %s', async (_name, sessionId) => {
+      const { unmount } = renderPane();
+      await saveDraft(key);
+      saveAnswer = gone();
+      await change();
+      await screen.findByText(TITLE);
+      await reload(unmount, sessionId);
+      fireEvent.click(screen.getByRole('tab', { name: /compose/i }));
+      expect(await screen.findByTestId('stub-compose')).toHaveTextContent('Synthetic draft');
+      expect(screen.getAllByRole('tab', { name: /compose/i })).toHaveLength(1);
+    });
+
+    it('come back when the conversation is deleted in any window and no tab has changed since the save', async () => {
+      const restore = installBroadcastChannel();
+      try {
+        const { unmount } = renderPane();
+        await saveDraft(key);
+        saveAnswer = gone();
+        act(() => announceDeletedChat('session-9'));
+        await wait(300);
+        expect(saves).toHaveLength(1);
+        act(() => announceDeletedChat('session-1'));
+        expect(await screen.findByText(TITLE)).toBeInTheDocument();
+        await reload(unmount);
+        expect(await screen.findByTestId('stub-compose')).toHaveTextContent('Synthetic draft');
+      } finally {
+        restore();
+      }
+    });
+
+    it('are not there for another person who uses the same browser', async () => {
+      const { unmount } = renderPane();
+      await saveDraft(key);
+      saveAnswer = gone();
+      await change();
+      await screen.findByText(TITLE);
+      mockPersonId = 'person-2';
+      await reload(unmount);
+      expect(screen.queryByTestId('stub-compose')).toBeNull();
+      expect(screen.queryByText(TITLE)).toBeNull();
+      expect(JSON.stringify(saves)).not.toContain('Synthetic draft');
+    });
+
+    it('with text typed in a tab without a document come back with that text, in one tab', async () => {
+      const { unmount, rerender } = renderPane();
+      await open({ widgetType: 'compose', widgetData: null, displayName: 'Blank' });
+      await waitFor(() => expect(saves).toHaveLength(1));
+      const tabId = lastSave().tabs[0].id;
+      persistActiveComposeLogicalId('typed-1', tabId);
+      saveComposeDraft('typed-1', '<p>Typed text</p>');
+      saveAnswer = gone();
+      await change();
+      expect(await screen.findByText(KEPT)).toBeInTheDocument();
+      saveComposeDraft('typed-1', '<p>Typed text, and more</p>');
+
+      // The conversation pane starts another conversation: the tab is still the same one.
+      stored = [];
+      saveAnswer = null;
+      mockSession.chatSessionId = null;
+      rerender(pane());
+      await wait(100);
+      mockSession.chatSessionId = 'session-2';
+      rerender(pane());
+      await wait(300);
+      expect(screen.getAllByRole('tab', { name: /blank|compose/i })).toHaveLength(1);
+
+      await reload(unmount, null);
+      fireEvent.click(screen.getByRole('tab', { name: /compose/i }));
+      await screen.findByTestId('stub-compose');
+      expect(draftsOfTab(tabId).map((d) => d.html)).toEqual(['<p>Typed text, and more</p>']);
+      if (!entityContext) {
+        const data = JSON.parse(screen.getByTestId('stub-compose').querySelector('span')!.textContent!);
+        expect(draftToReopen(tabId, composeSeedKey(data.compose))?.html).toBe('<p>Typed text, and more</p>');
+      }
+    });
+
+    it('leave the browser when the person closes the tab', async () => {
+      const { unmount } = renderPane();
+      await saveDraft(key);
+      saveAnswer = gone();
+      await change();
+      await screen.findByText(TITLE);
+      fireEvent.click(screen.getByRole('tab', { name: /syntheti/i }));
+      fireEvent.click(await screen.findByRole('button', { name: /^close syntheti/i }));
+      await wait(300);
+      expect(localStorage.getItem(key) ?? '').not.toContain('Synthetic draft');
+      unmount();
+    });
+  });
+
+  it('are said to be not kept when the browser cannot take them', async () => {
+    renderPane();
+    await saveDraft(HOME_KEY);
+    saveAnswer = gone();
+    const full = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('full');
+    });
+    try {
+      await change();
+      expect(await screen.findByText(NOT_KEPT)).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /syntheti/i })).toBeInTheDocument();
+    } finally {
+      full.mockRestore();
+    }
+  });
+
+  it('are not mentioned when there are none', async () => {
+    saveAnswer = gone();
+    renderPane();
+    await change();
+    await waitFor(() => expect(saves).toHaveLength(1));
+    await wait(50);
+    expect(screen.queryByTestId('workspace-notices')).toBeNull();
   });
 });
 

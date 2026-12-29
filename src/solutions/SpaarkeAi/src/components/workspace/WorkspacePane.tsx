@@ -31,6 +31,7 @@ import * as React from 'react';
 import { makeStyles, tokens, Spinner } from '@fluentui/react-components';
 import { AppsListRegular } from '@fluentui/react-icons';
 import {
+  ConfirmModal,
   PaneHeader,
   createXrmDataService,
   createXrmNavigationService,
@@ -72,7 +73,11 @@ import { usePaneCollapseContext, useComposeLaunch, useAnalysisLaunch } from '../
 // TipTap editor widgets — mirrors ConversationPane's deep-import rationale. Resolves in Vite + jest.
 import { useComposeVisibility } from '@spaarke/compose-components/context/composeActionBridge';
 import { NO_DRAFT_TAB } from '@spaarke/compose-components/context/composeDraftTab';
-import { draftsOfTab } from '@spaarke/compose-components/widgets/composeIdentity';
+import {
+  composeSeedKey,
+  draftsOfTab,
+  persistActiveComposeLogicalId,
+} from '@spaarke/compose-components/widgets/composeIdentity';
 // spaarkeai-assistant-enhancements-r3 task 001 — the widget-agnostic active-item conduit. The tab-focus
 // feed below publishes the active single-item tab's thin handle (id/type/label; NEVER bytes — ADR-015)
 // and clears it for multi-item / dashboard / no tab. Additive to the existing composeVisibility flow.
@@ -86,10 +91,18 @@ import type {
   WorkspaceTabPersistenceSnapshot,
 } from './WorkspaceTabManager';
 import { WorkspaceTabManagerComponent } from './WorkspaceTabManagerComponent';
-import { dropStoredDrafts, holdsDraft, localTabsOf, readLocalTabCopy, removeLocalTab, writeLocalTabCopy } from './localTabCopy';
+import {
+  dropStoredDrafts,
+  holdsDraft,
+  keepDraftsOfDeletedSession,
+  localTabsOf,
+  readLocalTabCopy,
+  removeLocalTab,
+  writeLocalTabCopy,
+} from './localTabCopy';
 import { SessionTabSaver, isTemporaryFault, retryDelay, type TabSaveProblem } from './sessionTabSaver';
-import { generalTitleOf, reduceTabData, unsavedDraftHtmlOf } from './sessionTabContentRules';
-import { WorkspaceNotices } from './WorkspaceNotices';
+import { generalTitleOf, reduceTabData, unsavedDraftHtmlOf, withDraftHtml } from './sessionTabContentRules';
+import { WorkspaceNotices, type DeletedChatDrafts } from './WorkspaceNotices';
 import { WorkspacePaneMenu } from './WorkspacePaneMenu';
 import { DocketingButton } from './DocketingButton';
 // spaarkeai-compose-r2 UNIFY — the DIRECT 'compose' widget's seed shape. Used to
@@ -108,6 +121,7 @@ import {
   TELEMETRY_UI_ACTION_ACK_FAILURE,
 } from '../../telemetry/errorTelemetry';
 import { getPinnedWorkspaces, prunePinnedToKnown } from '../../services/pinnedWorkspaces';
+import { onChatDeleted } from '../../services/deletedChats';
 // ai-advanced-capabilities-analysis-hub-r1: headless analysis open (grid row-click →
 // openSpaarkeAi target:2). Owns the code-page modal primitive (ADR-039 code-routing).
 import { openSpaarkeAi } from '../../utils/launch-resolver';
@@ -127,6 +141,8 @@ import {
   upsertPersistedComposeTab,
   removePersistedComposeTab,
   movePersistedComposeTab,
+  keepDraftsOfDeletedSession as keepHomeDraftsOfDeletedSession,
+  keepDraftsOfSession,
   draftTabsOf,
   clearRunInFlight,
   clearRunInFlightBySession,
@@ -135,6 +151,7 @@ import {
   findLatestFindingsPayload,
   draftHtmlOfEntry,
   draftTabKey,
+  removeDraftsOfTabs,
   removeStoredDrafts,
   withComposeSessionId,
   COMPOSE_RUN_IN_FLIGHT_MAX_MS,
@@ -292,6 +309,46 @@ function keepsUnsavedWork(tab: WorkspaceTab, sessionId: string | null | undefine
   const edits = (tab.widgetData as { draftSections?: unknown } | null)?.draftSections;
   return holdsDraft(tab) || edits != null || draftsOfTab(distinctTabId(tab.id, sessionId) ?? NO_DRAFT_TAB).length > 0;
 }
+
+/** The text that was typed in a tab without a document, which the browser keeps under the tab's id. */
+function typedTextOf(
+  tab: SerializableWorkspaceTab,
+  sessionId: string | null | undefined
+): { draftTab: string; typed: ReturnType<typeof draftsOfTab>[number] } | null {
+  if (holdsDraft(tab) || tab.widgetType !== 'compose' || tab.state || composeTabInstanceKey(tab)?.startsWith('stored:')) return null;
+  const draftTab = distinctTabId(tab.id, sessionId);
+  const typed = draftTab ? draftsOfTab(draftTab)[0] : undefined;
+  return draftTab && typed ? { draftTab, typed } : null;
+}
+
+/**
+ * The tabs with unsaved text, as they are kept when the server does not have them: their session is gone, or they are not saved
+ * in it. A tab without a document is kept with the text that was typed in it, so that it opens again and gets the text back.
+ */
+function tabsWithUnsavedText(
+  tabs: readonly SerializableWorkspaceTab[],
+  sessionId: string | null | undefined
+): SerializableWorkspaceTab[] {
+  return tabs.flatMap(tab => {
+    if (holdsDraft(tab)) return [tab];
+    const text = typedTextOf(tab, sessionId);
+    if (!text) return [];
+    const { draftTab, typed } = text;
+    // The tab opens with this text from now on. What is typed later goes on as the same draft, and comes back in its place.
+    if (typed.seed === '' || typed.seed.startsWith('html:')) {
+      persistActiveComposeLogicalId(typed.logicalId, draftTab, composeSeedKey({ draft: { html: typed.html } }));
+    }
+    return [{ ...tab, widgetData: withDraftHtml(null, typed.html) }];
+  });
+}
+
+/** The ids of the open tabs without a draft of their own: what the home-surface store has for them is text that was typed in them. */
+const idsWithoutDraft = (tabs: readonly SerializableWorkspaceTab[]): string[] =>
+  tabs.filter(tab => !tab.state && !holdsDraft(tab)).map(tab => tab.id);
+
+/** The Compose tab was opened without a document, an upload or a drafted text. */
+const isBlankPage = (tab: SerializableWorkspaceTab): boolean =>
+  tab.widgetType === 'compose' && (composeTabInstanceKey(tab)?.startsWith('name:') ?? true);
 
 /** An open tab shows the same thing as a saved one, so the saved one is not opened beside it. */
 export function isSameTab(
@@ -571,10 +628,6 @@ export function WorkspacePane({
 
   /** The tabs whose Compose editor holds unsaved work now. */
   const unsavedTabsRef = React.useRef(new Set<string>());
-  const handleTabUnsavedWorkChange = React.useCallback((tabId: string, hasUnsavedWork: boolean): void => {
-    if (hasUnsavedWork) unsavedTabsRef.current.add(tabId);
-    else unsavedTabsRef.current.delete(tabId);
-  }, []);
   const forgetTabRef = React.useRef<((tab: WorkspaceTab) => void) | null>(null);
   /** A tab was not opened, because every open one holds unsaved work. */
   const [isTabRefused, setIsTabRefused] = React.useState(false);
@@ -637,6 +690,7 @@ export function WorkspacePane({
   // ---------------------------------------------------------------------------
 
   const [saveProblem, setSaveProblem] = React.useState<{ sessionId: string; problem: TabSaveProblem } | null>(null);
+  const [deletedChatDrafts, setDeletedChatDrafts] = React.useState<DeletedChatDrafts | null>(null);
   const tabRequestRef = React.useRef({ bffBaseUrl, authenticatedFetch, tabAnchorKey });
   tabRequestRef.current = { bffBaseUrl, authenticatedFetch, tabAnchorKey };
 
@@ -656,13 +710,24 @@ export function WorkspacePane({
       });
     },
     onProblem: (sessionId, problem) => setSaveProblem(problem ? { sessionId, problem } : null),
-    onSaved: sessionId => {
+    onSaved: (sessionId, tabs) => {
       // The server holds these drafts now, so the browser's own copies of them can go.
       const isStored = (tabId: string, html: string): boolean => saverRef.current!.isDraftStored(sessionId, tabId, html);
-      if (tabRequestRef.current.tabAnchorKey) dropStoredDrafts(tabRequestRef.current.tabAnchorKey, isStored);
+      const typedIn = idsWithoutDraft(tabs);
+      const anchorKey = tabRequestRef.current.tabAnchorKey;
+      if (anchorKey) {
+        dropStoredDrafts(anchorKey, isStored);
+        const isTextKept = readLocalTabCopy(anchorKey)?.tabs.some(tab => holdsDraft(tab) && typedIn.includes(tab.id));
+        if (isTextKept && sessionId === chatSessionIdRef.current) {
+          writeLocalCopy(anchorKey, managerRef.current.serializeForPersistence(), sessionId);
+        }
+      }
       const homeTabs = readComposeRunState(Date.now());
       if (homeTabs?.tabs.some(entry => draftHtmlOfEntry(entry) !== null)) {
-        writeComposeRunState(removeStoredDrafts(homeTabs, isStored));
+        // It returns a tab without a draft too, and that tab finds the text that was typed in it under its id.
+        const others = removeDraftsOfTabs(removeStoredDrafts(homeTabs, isStored), sessionId, typedIn);
+        const keptBefore = typedIn.filter(id => keptWithoutSessionRef.current.delete(id));
+        writeComposeRunState(removeDraftsOfTabs(others, undefined, keptBefore));
       }
     },
     onFailure: (sessionId, err) =>
@@ -670,8 +735,95 @@ export function WorkspacePane({
         sessionId,
         message: err instanceof Error ? err.message : String(err),
       }),
+    onRefused: (sessionId, openTabs) => {
+      // The copy of a record has the tabs already: it is written when they change.
+      if (!tabRequestRef.current.tabAnchorKey) keepHomeText(openTabs, sessionId);
+    },
+    onDeleted: (sessionId, openTabs) => {
+      const drafts = tabsWithUnsavedText(openTabs, sessionId);
+      const anchorKey = tabRequestRef.current.tabAnchorKey;
+      let isKept: boolean;
+      if (anchorKey) {
+        isKept = keepDraftsOfDeletedSession(anchorKey, sessionId, drafts);
+      } else {
+        const now = Date.now();
+        writeComposeRunState(keepHomeDraftsOfDeletedSession(readComposeRunState(now), sessionId, drafts, now));
+        const written = readComposeRunState(now)?.tabs.map(draftHtmlOfEntry) ?? [];
+        isKept = drafts.every(tab => written.includes(unsavedDraftHtmlOf(tab.widgetType, tab.widgetData)));
+      }
+      if (drafts.length > 0) setDeletedChatDrafts(isKept ? 'kept' : 'not-kept');
+    },
   });
   const saver = saverRef.current;
+  /** The session that unsaved text in the browser belongs to: none, when the session is deleted. */
+  const sessionOfDrafts = React.useCallback(
+    (sessionId: string | null | undefined): string | undefined =>
+      sessionId && !saver.isDeleted(sessionId) ? sessionId : undefined,
+    [saver]
+  );
+
+  /** Tabs whose text was kept in the home-surface store before there was a session. */
+  const keptWithoutSessionRef = React.useRef(new Set<string>());
+
+  /** Keep the unsaved text of the open tabs `openTabs` in the home-surface store, as far as the server does not hold it. */
+  const keepHomeText = React.useCallback(
+    (openTabs: readonly SerializableWorkspaceTab[], sessionId: string | null | undefined): void => {
+      const now = Date.now();
+      const owner = sessionOfDrafts(sessionId);
+      const drafts = tabsWithUnsavedText(openTabs, sessionId).filter(
+        tab => !saver.isDraftStored(sessionId, tab.id, unsavedDraftHtmlOf(tab.widgetType, tab.widgetData)!)
+      );
+      const others = removeDraftsOfTabs(readComposeRunState(now), owner, idsWithoutDraft(openTabs));
+      writeComposeRunState(keepDraftsOfSession(others, drafts, now, owner));
+    },
+    [saver, sessionOfDrafts]
+  );
+
+  /** Write the open tabs to the copy of a record. A blank page the server does not hold goes with the text typed in it. */
+  const writeLocalCopy = React.useCallback(
+    (anchorKey: string, snapshot: WorkspaceTabPersistenceSnapshot, sessionId: string | null | undefined): void => {
+      const isTextOnlyHere = (tab: SerializableWorkspaceTab): boolean =>
+        isBlankPage(tab) && !saver.isTabStored(sessionId, tab.id);
+      const tabs = snapshot.tabs.map(tab => (isTextOnlyHere(tab) && tabsWithUnsavedText([tab], sessionId)[0]) || tab);
+      writeLocalTabCopy(anchorKey, { ...snapshot, tabs }, sessionOfDrafts(sessionId), (tabId, html) =>
+        saver.isDraftStored(sessionId, tabId, html)
+      );
+    },
+    [saver, sessionOfDrafts]
+  );
+
+  /**
+   * An editor holds unsaved work, or has written its text. A tab that opens blank finds that text only when the tab itself is
+   * opened again, so while the server does not hold the tab, the browser's own copy names it, with the text as it is now: two
+   * blank pages with the same text would open as one.
+   */
+  const handleTabUnsavedWorkChange = React.useCallback(
+    (tabId: string, hasUnsavedWork: boolean): void => {
+      if (!hasUnsavedWork) {
+        unsavedTabsRef.current.delete(tabId);
+        return;
+      }
+      unsavedTabsRef.current.add(tabId);
+      const sessionId = chatSessionIdRef.current;
+      const snapshot = managerRef.current.serializeForPersistence();
+      const tab = snapshot.tabs.find(({ id }) => id === tabId);
+      const text = tab && !saver.isTabStored(sessionId, tabId) ? typedTextOf(tab, sessionId) : null;
+      if (!tab || !text) return;
+      const anchorKey = tabRequestRef.current.tabAnchorKey;
+      if (anchorKey && !isBlankPage(tab)) return;
+      const kept = anchorKey
+        ? readLocalTabCopy(anchorKey)?.tabs.find(({ id }) => id === tabId)
+        : readComposeRunState(Date.now())?.tabs.find(({ instanceKey }) => instanceKey === draftTabKey(tabId));
+      const html = unsavedDraftHtmlOf('compose', kept?.widgetData);
+      if (html === text.typed.html) return;
+      if (anchorKey) writeLocalCopy(anchorKey, snapshot, sessionId);
+      else {
+        if (html === null && !sessionOfDrafts(sessionId)) keptWithoutSessionRef.current.add(tabId);
+        keepHomeText([tab], sessionId);
+      }
+    },
+    [saver, sessionOfDrafts, writeLocalCopy, keepHomeText]
+  );
 
   /** The upload a Compose tab was opened from, by tab id, once it was saved as a document: opening the upload again shows that tab. */
   const savedUploadsRef = React.useRef(new Map<string, string>());
@@ -698,15 +850,12 @@ export function WorkspacePane({
       // so a pre-session/ribbon-compose tab survives a refresh.
       if (tabAnchorKey) {
         endLocalCopyWait(false);
-        pendingLocalCopyRef.current = () =>
-          writeLocalTabCopy(tabAnchorKey, snapshot, chatSessionId, (tabId, html) =>
-            saver.isDraftStored(chatSessionId, tabId, html)
-          );
+        pendingLocalCopyRef.current = () => writeLocalCopy(tabAnchorKey, snapshot, chatSessionId);
         localCopyTimerRef.current = window.setTimeout(() => endLocalCopyWait(true), 200);
       }
       if (chatSessionId && bffBaseUrl && isAuthenticated) saver.save(chatSessionId, snapshot);
     },
-    [chatSessionId, tabAnchorKey, bffBaseUrl, isAuthenticated, saver, endLocalCopyWait]
+    [chatSessionId, tabAnchorKey, bffBaseUrl, isAuthenticated, saver, writeLocalCopy, endLocalCopyWait]
   );
 
   // Update the forwarding ref every render so the manager calls the latest
@@ -714,6 +863,16 @@ export function WorkspacePane({
   React.useEffect(() => {
     persistTabsRef.current = persistTabs;
   }, [persistTabs]);
+
+  // The open conversation was deleted, here or in another window. The server answers a save with that, and then the text of the
+  // unsaved drafts is kept here (see `onDeleted` above).
+  React.useEffect(
+    () =>
+      onChatDeleted(sessionId => {
+        if (sessionId === chatSessionId) persistTabs(managerRef.current.serializeForPersistence());
+      }),
+    [chatSessionId, persistTabs]
+  );
 
   // ---------------------------------------------------------------------------
   // D-F3 UI-action truthfulness — client-ack (FR-A1-08 / task AIR2-037)
@@ -1068,6 +1227,7 @@ export function WorkspacePane({
     };
 
     const load = async (failures: number): Promise<void> => {
+      const openBefore = manager.getSnapshot().tabs;
       let stored: WorkspaceTabPersistenceSnapshot | null = null;
       if (chatSessionId) {
         try {
@@ -1097,11 +1257,17 @@ export function WorkspacePane({
         const heldBackIds = (stored?.tabs ?? []).filter((t) => t.state).map((t) => t.id);
         const copy = tabAnchorKey ? readLocalTabCopy(tabAnchorKey) : null;
         const homeDrafts = isHomeSurfaceRef.current ? draftTabsOf(readComposeRunState(Date.now()), chatSessionId) : [];
+        // Text that was typed in a tab that is still open: the session changed, not the page.
+        const isTabOpen = ({ id }: SerializableWorkspaceTab): boolean =>
+          distinctTabId(id, null) !== null && openBefore.some((open) => open.id === id && !open.state && !holdsDraft(open));
+        // The server returned the tab the text was typed in, and that tab finds the text by itself.
+        const isTextOfStoredTab = ({ id }: SerializableWorkspaceTab): boolean =>
+          !!chatSessionId && (stored?.tabs ?? []).some((t) => t.id === id && typedTextOf(t, chatSessionId) !== null);
         await addTabs({
           tabs: [
             ...localTabsOf(copy, chatSessionId).filter((t) => isLocalCopyNeeded || holdsDraft(t)),
             ...homeDrafts,
-          ].filter((t) => !heldBackIds.includes(t.id)),
+          ].filter((t) => !heldBackIds.includes(t.id) && !isTabOpen(t) && !isTextOfStoredTab(t)),
           activeTabId: isLocalCopyNeeded ? (copy?.activeTabId ?? null) : null,
         });
         if (cancelled) return;
@@ -1431,12 +1597,12 @@ export function WorkspacePane({
         widgetData: t.widgetData,
         displayName: t.displayName,
         savedAt: now,
-        sessionId: chatSessionId ?? undefined,
+        sessionId: sessionOfDrafts(chatSessionId),
       });
       changed = true;
     }
     if (changed) writeComposeRunState(snap);
-  }, [tabState.tabs, chatSessionId, isHomeSurface, saver]);
+  }, [tabState.tabs, chatSessionId, isHomeSurface, saver, sessionOfDrafts]);
 
   // Background-run capture (round-4 dismiss signal): `nda_review_background_run` fires true when a
   // review whose progress modal was dismissed ("Continue working in background") is still executing.
@@ -1477,7 +1643,7 @@ export function WorkspacePane({
           widgetData: activeTab.widgetData,
           displayName: activeTab.displayName,
           savedAt: now,
-          sessionId: chatSessionIdRef.current ?? undefined,
+          sessionId: sessionOfDrafts(chatSessionIdRef.current),
           run: { inFlight: true, dispatchedAt: now },
         })
       );
@@ -1485,7 +1651,7 @@ export function WorkspacePane({
       // Dispatch failed — clear the active tab's flag so a return trip doesn't resume a dead run.
       writeComposeRunState(clearRunInFlight(current, instanceKey));
     }
-  }, []);
+  }, [sessionOfDrafts]);
 
   // Completion clear (UAT round-6 item #15a): a review completion — including a zero-findings clean
   // review, which now dispatches unconditionally (see useNdaReviewAdvisoryCommentsBridge) — arrives as
@@ -2658,11 +2824,11 @@ export function WorkspacePane({
 
       // UAT round-5 (item #13): do not resurrect this Compose tab on return: drop it from the home-surface persisted snapshot.
       // (Navigation teardown never comes here, so those tabs are retained.)
-      if (isHomeSurfaceRef.current && tab.widgetType === 'compose') {
-        const instanceKey = tab.state ? draftTabKey(tab.id) : persistedComposeKey(tab);
-        if (instanceKey) {
-          writeComposeRunState(removePersistedComposeTab(readComposeRunState(Date.now()), instanceKey));
-        }
+      if (!anchorKey && tab.widgetType === 'compose') {
+        const instanceKey = tab.state || !isHomeSurfaceRef.current ? undefined : persistedComposeKey(tab);
+        let entries = removePersistedComposeTab(readComposeRunState(Date.now()), draftTabKey(tab.id));
+        if (instanceKey) entries = removePersistedComposeTab(entries, instanceKey);
+        writeComposeRunState(entries);
       }
     },
     [saver]
@@ -2702,6 +2868,16 @@ export function WorkspacePane({
       }
     },
     [dispatch, syncState, forgetTab]
+  );
+
+  /** The tab the person asked to close and has to confirm: the server returned it without content, so it may hold a draft. */
+  const [closingTabId, setClosingTabId] = React.useState<string | null>(null);
+  const handleTabCloseRequest = React.useCallback(
+    (tabId: string): void => {
+      if (managerRef.current.getSnapshot().tabs.some(t => t.id === tabId && t.state)) setClosingTabId(tabId);
+      else handleTabClose(tabId);
+    },
+    [handleTabClose]
   );
 
   // ---------------------------------------------------------------------------
@@ -2770,6 +2946,11 @@ export function WorkspacePane({
       // The tab shows another document from here on, for example the one its upload or draft was saved as.
       const priorKey = current.widgetType === 'compose' ? persistedComposeKey(current) : undefined;
       const nextKey = composeTabInstanceKey({ widgetData: nextData });
+      const isMovedBelow = isHomeSurfaceRef.current && holdsDraft(current);
+      if (current.widgetType === 'compose' && nextKey?.startsWith('stored:') && !tabRequestRef.current.tabAnchorKey && !isMovedBelow) {
+        // The text that was kept for the tab is that document's now.
+        writeComposeRunState(removePersistedComposeTab(readComposeRunState(Date.now()), draftTabKey(tabId)));
+      }
       if (priorKey && priorKey !== nextKey) {
         if (priorKey.startsWith('upload:')) savedUploadsRef.current.set(tabId, priorKey);
         if (isHomeSurfaceRef.current) {
@@ -2853,7 +3034,7 @@ export function WorkspacePane({
               tabs={tabs}
               activeTabId={activeTabId}
               onTabSelect={handleTabChange}
-              onTabClose={handleTabClose}
+              onTabClose={handleTabCloseRequest}
             />
           </>
         )
@@ -2863,6 +3044,8 @@ export function WorkspacePane({
 
   const notices = (
     <WorkspaceNotices
+      deletedChatDrafts={deletedChatDrafts}
+      onDeletedChatRead={() => setDeletedChatDrafts(null)}
       saveProblem={saveProblem && saveProblem.sessionId === chatSessionId ? saveProblem.problem : null}
       isTabLoadFailed={isTabLoadFailed}
       isTabRefused={isTabRefused}
@@ -2896,7 +3079,7 @@ export function WorkspacePane({
         tabs={tabs}
         activeTabId={activeTabId}
         onTabChange={handleTabChange}
-        onTabClose={handleTabClose}
+        onTabClose={handleTabCloseRequest}
         onTabDataChange={handleTabDataChange}
         onTabTitleChange={handleTabTitleChange}
         onTabUnsavedWorkChange={handleTabUnsavedWorkChange}
@@ -2911,6 +3094,21 @@ export function WorkspacePane({
         // mode; the Compose widget renders full-pane. See the block comment
         // above the header definition for rationale + widget-add contract.
         hideTabBar={isComposeLaunchMode}
+      />
+
+      {/* The same text for every such tab: whether there is a draft in it is not known here. */}
+      <ConfirmModal
+        open={tabs.some(t => t.id === closingTabId && t.state)}
+        title="Close this tab?"
+        message="The content of this tab is not shown. If it has an unsaved draft, the draft may be lost when you close the tab."
+        confirmLabel="Close tab"
+        cancelLabel="Keep tab"
+        destructive
+        onClose={() => setClosingTabId(null)}
+        onConfirm={() => {
+          setClosingTabId(null);
+          if (closingTabId) handleTabClose(closingTabId);
+        }}
       />
 
       {/* ai-advanced-capabilities-analysis-hub-r1 (tabbed Quick Start): the Create

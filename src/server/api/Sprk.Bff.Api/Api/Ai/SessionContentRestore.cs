@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
@@ -6,7 +7,6 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Context;
-using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Compose;
 using Sprk.Bff.Api.Services.Documents;
@@ -14,15 +14,16 @@ using Sprk.Bff.Api.Services.Documents;
 namespace Sprk.Bff.Api.Api.Ai;
 
 /// <summary>
-/// What a person gets back of a stored chat session's open tabs and drafts: a reopened tab loads its content with the person's
-/// current access.
+/// What a person gets back of a stored chat session's open tabs and ledger rows: a reopened tab loads its content, and a ledger
+/// row is used, with the person's current access.
 /// </summary>
 /// <remarks>
 /// It asks the existing checks and holds no access rule of its own: a document through
 /// <see cref="FinanceAuthorizationFilter.EvaluateCheckForCallerAsync"/> (the caller's Read and the document narrowing), an
 /// Analysis through <see cref="AnalysisAuthorizationFilter.DecideAnalysisReadAsync"/>, a session document that is a stored file
-/// without a record through <see cref="AiAuthorizationFilter.DecideStoredSpeDocumentReadAsync"/>. The session's owner is checked
-/// by the route's <c>SessionOwnershipFilter</c>. Logs carry counts and codes only (ADR-015).
+/// without a record through <see cref="AiAuthorizationFilter.DecideStoredSpeDocumentReadAsync"/>, a matter, project, work
+/// assignment or invoice through <see cref="AiAuthorizationFilter.DecideStoredRecordReadAsync"/>. The session's owner is checked by
+/// the route's <c>SessionOwnershipFilter</c>. Logs carry counts and codes only (ADR-015).
 /// </remarks>
 internal static class SessionContentRestore
 {
@@ -71,23 +72,26 @@ internal static class SessionContentRestore
     }
 
     /// <summary>
-    /// The state of each compose draft of <paramref name="session"/>, by ledger key: null when the caller may have the draft.
+    /// The state of each of <paramref name="rows"/>, by ledger key: null when the caller may have the row now. A row is decided by
+    /// what it was stored with (<see cref="SessionOutput.DocumentRef"/>), never by what the session is about now.
     /// </summary>
-    internal static async Task<IReadOnlyDictionary<string, string?>> DecideDraftsAsync(
-        HttpContext httpContext, ChatSession session, IEnumerable<SessionOutput> drafts, ILogger logger, CancellationToken ct)
+    internal static async Task<IReadOnlyDictionary<string, string?>> DecideRowsAsync(
+        HttpContext httpContext, ChatSession session, IEnumerable<SessionOutput> rows, ILogger logger, CancellationToken ct)
     {
         var states = new Dictionary<string, string?>(StringComparer.Ordinal);
-        var decided = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var draft in drafts)
+        foreach (var row in rows)
         {
-            var documentRef = draft.DocumentRef ?? string.Empty;
-            if (!decided.TryGetValue(documentRef, out var state))
+            string? state = null;
+            foreach (var source in SourcesOf(session, row))
             {
-                state = await DecideDraftAsync(httpContext, session, draft.DocumentRef, logger, ct).ConfigureAwait(false);
-                decided[documentRef] = state;
+                state = await DecideSourceOnceAsync(httpContext, source, logger, ct).ConfigureAwait(false) ?? state;
+                if (state == Unavailable)
+                {
+                    break;
+                }
             }
 
-            states[draft.Key] = state;
+            states[row.Key] = state;
         }
 
         return states;
@@ -98,48 +102,89 @@ internal static class SessionContentRestore
         (outputs ?? []).TakeLast(ConversationContextProducer.MaxContextOutputs);
 
     /// <summary>
-    /// The keys of the compose drafts among <paramref name="rows"/>, the ledger rows whose content is about to be used, that
-    /// <see cref="DecideDraftsAsync"/> does not return to the caller now, or that could not be decided. Nothing is checked
-    /// when there is no draft among them.
+    /// The keys of those of <paramref name="rows"/>, the ledger rows whose content is about to be used, that the caller may not
+    /// have now (<see cref="DecideRowsAsync"/>) or that could not be decided. A row that belongs to nothing needs no check. What
+    /// the other rows belong to is used by the request from here on (<see cref="UseSources"/>).
     /// </summary>
-    /// <remarks>A shortened draft counts: it carries the beginning of the text. A retraction has no text.</remarks>
-    internal static async Task<IReadOnlySet<string>> HeldBackDraftsAsync(
+    internal static async Task<IReadOnlySet<string>> HeldBackRowsAsync(
         HttpContext? httpContext, ChatSession session, IEnumerable<SessionOutput> rows, ILogger logger, CancellationToken ct)
     {
-        var drafts = rows
-            .Where(output => string.Equals(output.Disposition, ComposeDisposition.DispositionValue, StringComparison.Ordinal)
-                && !ChatEndpoints.IsComposeRetraction(output))
-            .ToList();
-        if (drafts.Count == 0)
+        var named = rows.Where(row => SourcesOf(session, row).Count > 0).ToList();
+        if (named.Count == 0)
         {
             return new HashSet<string>();
         }
 
         if (httpContext is null)
         {
-            logger.LogWarning("Session drafts: {Count} draft(s) could not be decided without a request and are left out", drafts.Count);
-            return drafts.Select(draft => draft.Key).ToHashSet(StringComparer.Ordinal);
+            logger.LogWarning("Session ledger: {Count} row(s) could not be decided without a request and are left out", named.Count);
+            return named.Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
         }
 
         HashSet<string> heldBack;
         try
         {
-            var states = await DecideDraftsAsync(httpContext, session, drafts, logger, ct).ConfigureAwait(false);
-            heldBack = drafts.Select(draft => draft.Key).Where(key => states.GetValueOrDefault(key) is not null).ToHashSet(StringComparer.Ordinal);
+            var states = await DecideRowsAsync(httpContext, session, named, logger, ct).ConfigureAwait(false);
+            heldBack = named.Select(row => row.Key).Where(key => states.GetValueOrDefault(key) is not null).ToHashSet(StringComparer.Ordinal);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Session drafts: {Count} draft(s) could not be decided and are left out", drafts.Count);
-            return drafts.Select(draft => draft.Key).ToHashSet(StringComparer.Ordinal);
+            logger.LogWarning(ex, "Session ledger: {Count} row(s) could not be decided and are left out", named.Count);
+            return named.Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
         }
 
         if (heldBack.Count > 0)
         {
-            logger.LogInformation("Session drafts: {HeldBack} of {Count} left out", heldBack.Count, drafts.Count);
+            logger.LogInformation("Session ledger: {HeldBack} of {Count} row(s) left out", heldBack.Count, named.Count);
         }
 
+        UseSources(httpContext, named.Where(row => !heldBack.Contains(row.Key)).SelectMany(row => SourcesOf(session, row)));
         return heldBack;
     }
+
+    private static readonly object UsedSourcesKey = new();
+
+    /// <summary>
+    /// Records that the request uses content of <paramref name="documentRefs"/> (values of <see cref="SessionOutput.DocumentRef"/>):
+    /// every ledger row it writes from here on belongs to them too.
+    /// </summary>
+    internal static void UseSources(HttpContext? httpContext, IEnumerable<string> documentRefs)
+    {
+        if (httpContext is null)
+        {
+            return;
+        }
+
+        lock (UsedSourcesKey)
+        {
+            httpContext.Items[UsedSourcesKey] =
+                (httpContext.Items[UsedSourcesKey] as IReadOnlySet<string> ?? new HashSet<string>()).Concat(documentRefs)
+                    .ToHashSet(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The <see cref="SessionOutput.DocumentRef"/> of a row that the request writes now: what <paramref name="session"/> is about,
+    /// with everything the request has used (<see cref="UseSources"/>). The row's content is used by the request too, because the
+    /// next step of a turn gets it.
+    /// </summary>
+    internal static string DocumentRefOfNewRow(HttpContext? httpContext, ChatSession session)
+    {
+        UseSources(httpContext, [SessionLedger.DocumentRefOf(session)]);
+        return UsedSourcesOf(httpContext) ?? SessionLedger.DocumentRefOf(session);
+    }
+
+    /// <summary>Everything the request has used (<see cref="UseSources"/>), as one value; null without a request or when it used nothing.</summary>
+    internal static string? UsedSourcesOf(HttpContext? httpContext)
+    {
+        lock (UsedSourcesKey)
+        {
+            return httpContext?.Items[UsedSourcesKey] is IReadOnlySet<string> used ? SessionLedger.Join(used) : null;
+        }
+    }
+
+    private static IReadOnlyList<string> SourcesOf(ChatSession session, SessionOutput row) =>
+        SessionLedger.SourcesOf(row.DocumentRef ?? SessionLedger.DocumentRefOf(session));
 
     /// <summary><paramref name="outputs"/> with no payload in the rows of <paramref name="keys"/>.</summary>
     internal static IReadOnlyList<SessionOutput> WithoutPayloads(IReadOnlyList<SessionOutput> outputs, IReadOnlySet<string> keys) =>
@@ -228,49 +273,60 @@ internal static class SessionContentRestore
         }
     }
 
-    /// <summary>
-    /// An output with a document: the caller's Read on it. Without a value: the session's document. An output of no document, or
-    /// of a session without one: the Analysis the session is about, when there is one; otherwise the owner check stands alone.
-    /// </summary>
-    private static async Task<string?> DecideDraftAsync(
-        HttpContext httpContext, ChatSession session, string? documentRef, ILogger logger, CancellationToken ct)
+    private static readonly object DecidedSourcesKey = new();
+
+    /// <summary>The state of one source, decided once per request: a turn's prompt and its actions share the answer.</summary>
+    private static async Task<string?> DecideSourceOnceAsync(HttpContext httpContext, string source, ILogger logger, CancellationToken ct)
     {
-        var belongsToNoDocument = documentRef == SessionLedger.NoDocument;
-        var documentId = belongsToNoDocument
-            ? null
-            : SessionLedger.DocumentRecordOf(documentRef)
-              ?? SessionLedger.DocumentRecordOf(session.DocumentId);
-        if (documentId is { } id)
+        ConcurrentDictionary<string, string?> decided;
+        lock (DecidedSourcesKey)
         {
-            return StateOf(await DecideDocumentAsync(httpContext, id, logger, ct).ConfigureAwait(false));
+            if (httpContext.Items[DecidedSourcesKey] is not ConcurrentDictionary<string, string?> existing)
+            {
+                httpContext.Items[DecidedSourcesKey] = existing = new ConcurrentDictionary<string, string?>(StringComparer.Ordinal);
+            }
+
+            decided = existing;
         }
 
-        if (!belongsToNoDocument && !string.IsNullOrWhiteSpace(session.DocumentId))
+        if (!decided.TryGetValue(source, out var state))
         {
-            var filter = new AiAuthorizationFilter(
-                httpContext.RequestServices.GetRequiredService<IAiAuthorizationService>(),
-                httpContext.RequestServices.GetService<ILogger<AiAuthorizationFilter>>());
-            return StateOf(await filter.DecideStoredSpeDocumentReadAsync(httpContext, session.DocumentId, session.DocumentDriveId).ConfigureAwait(false));
+            decided[source] = state = await DecideSourceAsync(httpContext, source, logger, ct).ConfigureAwait(false);
         }
 
-        if (!belongsToNoDocument && SessionLedger.DocumentRecordOf(session.ActiveDocument?.SprkDocumentId) is { } activeId)
-        {
-            return StateOf(await DecideDocumentAsync(httpContext, activeId, logger, ct).ConfigureAwait(false));
-        }
-
-        if (session.HostContext is not { } host || !IsAnalysisHost(host.EntityType))
-        {
-            return null;
-        }
-
-        return Guid.TryParse(host.EntityId?.Trim(), out var analysisId) && analysisId != Guid.Empty
-            ? StateOf(await AnalysisAuthorizationFilter.DecideAnalysisReadAsync(httpContext, analysisId, logger).ConfigureAwait(false))
-            : Unavailable;
+        return state;
     }
 
-    private static bool IsAnalysisHost(string? entityType) =>
-        string.Equals(entityType?.Trim(), AiAuthorizationFilter.AnalysisHostEntityType, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(entityType?.Trim(), ChatSessionManager.AnalysisHostContextEntityType, StringComparison.OrdinalIgnoreCase);
+    /// <summary>The caller's current access to one source (<see cref="SessionLedger.DocumentRefOf"/>). One that cannot be read is held back.</summary>
+    private static async Task<string?> DecideSourceAsync(HttpContext httpContext, string source, ILogger logger, CancellationToken ct)
+    {
+        if (SessionLedger.DocumentRecordOf(source) is { } documentId)
+        {
+            return StateOf(await DecideDocumentAsync(httpContext, documentId, logger, ct).ConfigureAwait(false));
+        }
+
+        if (SessionLedger.AnalysisOf(source) is { } analysisId)
+        {
+            return StateOf(await AnalysisAuthorizationFilter.DecideAnalysisReadAsync(httpContext, analysisId, logger).ConfigureAwait(false));
+        }
+
+        if (SessionLedger.StoredFileOf(source) is { } file)
+        {
+            return StateOf(await ChatContextFilter(httpContext).DecideStoredSpeDocumentReadAsync(httpContext, file.ItemId, file.DriveId).ConfigureAwait(false));
+        }
+
+        if (SessionLedger.RecordOf(source) is { } record)
+        {
+            return StateOf(await ChatContextFilter(httpContext).DecideStoredRecordReadAsync(httpContext, record.EntitySet, record.RecordId).ConfigureAwait(false));
+        }
+
+        logger.LogWarning("Session ledger: what a row belongs to could not be read (reason=source_unreadable)");
+        return Unavailable;
+    }
+
+    private static AiAuthorizationFilter ChatContextFilter(HttpContext httpContext) => new(
+        httpContext.RequestServices.GetRequiredService<IAiAuthorizationService>(),
+        httpContext.RequestServices.GetService<ILogger<AiAuthorizationFilter>>());
 
     private static Task<FinanceCheckVerdict> DecideDocumentAsync(
         HttpContext httpContext, Guid documentId, ILogger logger, CancellationToken ct) =>

@@ -4071,7 +4071,7 @@ public partial class RouteAuthorizationGuardTests
         // the caller's own session (SessionOwnershipFilterExtensions.FindOwnedSessionAsync; SessionOwnershipGuardTests Rule 4).
         Pending("DELETE /api/ai/chat/context-mappings/cache", "164", Gap.NoDecision,
             "[low] Any signed-in user evicts EVERY cached context mapping, not tenant-scoped "
-            + "(EvictAllCachedMappingsAsync, ChatEndpoints.cs:2047). An operator action with no admin policy."),
+            + "(EvictAllCachedMappingsAsync, ChatEndpoints.cs:2058). An operator action with no admin policy."),
         Pending("POST /api/ai/chat/export/word", "164", Gap.NoDecision,
             "[low] Loads the body SessionId in the tenant with no owner check (ChatWordExportEndpoints.cs:117): "
             + "a session-existence oracle. The container comes from configuration (:249-267) and the upload is "
@@ -4135,7 +4135,7 @@ public partial class RouteAuthorizationGuardTests
             + "`surface` query value filters the catalog and selects no record."),
         Permanent("GET /api/ai/chat/context-mappings", PermanentBasis.ReferenceData, "167",
             "Chat context-mapping configuration for an entity TYPE (ChatContextMappingService.ResolveAsync, "
-            + "ChatEndpoints.cs:2015). `entityType` is a table name, not a record id."),
+            + "ChatEndpoints.cs:2026). `entityType` is a table name, not a record id."),
         Permanent("GET /api/ai/tools/handlers", PermanentBasis.ReferenceData, "167",
             "In-process catalog of registered IAiToolHandler classes (HandlerEndpoints.cs:82-87): class, tool "
             + "name and description. No Dataverse, no id."),
@@ -4224,13 +4224,13 @@ public partial class RouteAuthorizationGuardTests
         // ---------- P:CallerScopedOnly ----------
         Permanent("GET /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Reads the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1642-1651). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1667-1676). Takes no id."),
         Permanent("PUT /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Writes the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1666-1675). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1691-1700). Takes no id."),
         Permanent("GET /api/ai/chat/sessions", PermanentBasis.CallerScopedOnly, "167",
             "Lists only sessions whose owner is the caller: ListRecentSessionsAsync(tenantId, ownerOid) with "
-            + "ownerOid from the token (ChatEndpoints.cs:2223-2236, issue #863). Takes no id."),
+            + "ownerOid from the token (ChatEndpoints.cs:2234-2247, issue #863). Takes no id."),
         Permanent("POST /api/ai/daily-briefing/render", PermanentBasis.CallerScopedOnly, "167",
             "The caller's own briefing: the systemuserid is server-derived (DailyBriefingEndpoints.cs:115, "
             + ":131) and the collector reads every row AS the caller via IImpersonatedCommunicationQuery "
@@ -4375,7 +4375,7 @@ public partial class RouteAuthorizationGuardTests
             + "ever reads rows, re-classify."),
         Permanent("GET /api/ai/chat/playbooks", PermanentBasis.CallerScopedOnly, "167",
             "The picker list: the caller's own playbooks (ListUserPlaybooksAsync with the server-derived caller "
-            + "id, ChatEndpoints.cs:1914-1920) plus public ones. Takes no id. Owner round 12 item 6; the filter fix "
+            + "id, ChatEndpoints.cs:1925-1931) plus public ones. Takes no id. Owner round 12 item 6; the filter fix "
             + "is task 164's."),
 
         // ---------- P:OwnerComparison (owner round 12 item 4) ----------

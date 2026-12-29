@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -89,6 +90,27 @@ public class ConfirmationPolicyGateLiveDecisionTests
         var outputs = (await sessionManager.GetSessionAsync(TenantId, sessionId))!.Outputs ?? [];
         outputs.Should().ContainSingle(o => o.BindingId == "loop", "the executed outcome is stored as a loop@t{n} ledger output (ADR-040)");
         outputs.Single().DocumentRef.Should().NotBeNull("a new entry says which document it belongs to, or none");
+    }
+
+    [Theory]
+    [InlineData(Tier2bReversibleCreate, false)]
+    [InlineData(IrreversibleDeleteSupersede, true)]
+    public async Task Invoke_InATurnThatUsesADocument_TheOutputOrTheSuspendedCallBelongsToIt(string riskProfile, bool suspended)
+    {
+        const string document = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        var request = new DefaultHttpContext();
+        _ = new HttpContextAccessor { HttpContext = request };
+        SessionContentRestore.UseSources(request, [document]);
+        var gate = BuildGate(new SpyHandler { UserSummary = "Done." }, riskProfile, SchemaTablenameRequired,
+            ToolSideEffectClass.Write, out var sessionManager, out var sessionId, out _, out var pending);
+
+        await gate.InvokeAsync(new AIFunctionArguments { ["tablename"] = "sprk_task" }, CancellationToken.None);
+
+        var session = (await sessionManager.GetSessionAsync(TenantId, sessionId))!;
+        var documentRef = suspended
+            ? (await pending.GetInvocationAsync(TenantId, sessionId, session.Gates!.Single().GateId))!.DocumentRef
+            : session.Outputs!.Single().DocumentRef;
+        documentRef.Should().Be(document);
     }
 
     // =====================================================================================
@@ -374,6 +396,20 @@ public class ConfirmationPolicyGateLiveDecisionTests
         out string sessionId,
         out List<ChatSseEvent> sseEvents,
         Func<bool>? dispatchUncertaintyProbe = null,
+        Func<bool>? safetyPerimeterDegradedProbe = null) =>
+        BuildGate(handler, configurationJson, jsonSchema, sideEffectClass, out sessionManager, out sessionId, out sseEvents, out _,
+            dispatchUncertaintyProbe, safetyPerimeterDegradedProbe);
+
+    private static SideEffectGateAIFunction BuildGate(
+        SpyHandler handler,
+        string configurationJson,
+        string jsonSchema,
+        ToolSideEffectClass sideEffectClass,
+        out ChatSessionManager sessionManager,
+        out string sessionId,
+        out List<ChatSseEvent> sseEvents,
+        out PendingPlanManager pending,
+        Func<bool>? dispatchUncertaintyProbe = null,
         Func<bool>? safetyPerimeterDegradedProbe = null)
     {
         var cache = new InMemoryTenantCache();
@@ -399,9 +435,11 @@ public class ConfirmationPolicyGateLiveDecisionTests
         services.AddSingleton(sessionManager);
         services.AddSingleton<ILogger<PendingPlanManager>>(NullLogger<PendingPlanManager>.Instance);
         services.AddScoped<PendingPlanManager>();
+        services.AddHttpContextAccessor();
         services.AddSingleton<IOptions<DataverseOptions>>(
             Options.Create(new DataverseOptions { EnvironmentUrl = EnvUrl }));
         var rootServices = services.BuildServiceProvider();
+        pending = rootServices.GetRequiredService<PendingPlanManager>();
 
         var tool = new AnalysisTool
         {

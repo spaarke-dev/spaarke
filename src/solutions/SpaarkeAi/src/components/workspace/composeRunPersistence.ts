@@ -52,7 +52,7 @@
 import type { SerializableWorkspaceTab } from './WorkspaceTabManager';
 import { personalStorage } from '@spaarke/ui-components';
 import { generalTitleOf, reduceTabData, unsavedDraftHtmlOf, withDraftHtml } from './sessionTabContentRules';
-import { keepOnlyDrafts } from './unnamedCopy';
+import { firstSeenAt, isUnnamedDraftExpired, keepOnlyDrafts } from './unnamedCopy';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -173,8 +173,8 @@ function resolveStorage(storage?: StorageLike): StorageLike | null {
   return personalStorage();
 }
 
-/** The stored snapshot `raw` with its unsaved drafts only, or null when it has none. */
-function draftEntriesOf(raw: string): ComposeRunPersistenceSnapshot | null {
+/** The stored snapshot `raw`, which names no person, with its unsaved drafts only, or null when it has none or they are too old. */
+function draftEntriesOf(raw: string, now: number): ComposeRunPersistenceSnapshot | null {
   let parsed: ComposeRunPersistenceSnapshot | null;
   try {
     parsed = JSON.parse(raw) as ComposeRunPersistenceSnapshot | null;
@@ -182,7 +182,11 @@ function draftEntriesOf(raw: string): ComposeRunPersistenceSnapshot | null {
     return null;
   }
   if (!Array.isArray(parsed?.tabs)) return null;
-  const tabs = reduceEntries(parsed.tabs.filter((entry) => !!entry && draftHtmlOfEntry(entry) !== null));
+  const drafts = parsed.tabs
+    .filter((entry) => !!entry && draftHtmlOfEntry(entry) !== null)
+    .map((entry) => ({ ...entry, savedAt: firstSeenAt(entry.savedAt, now) }))
+    .filter((entry) => !isUnnamedDraftExpired(entry.savedAt, now));
+  const tabs = reduceEntries(drafts);
   return tabs.length > 0 ? { version: parsed.version, tabs } : null;
 }
 
@@ -378,6 +382,51 @@ export function removeStoredDrafts(
   };
   const tabs = (prev?.tabs ?? []).filter(entry => !isStoredDraft(entry));
   return tabs.length === 0 ? null : { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs };
+}
+
+/** Remove the drafts that are kept for session `sessionId`, or without one for no session, under the tabs `tabIds`. */
+export function removeDraftsOfTabs(
+  prev: ComposeRunPersistenceSnapshot | null,
+  sessionId: string | undefined,
+  tabIds: readonly string[]
+): ComposeRunPersistenceSnapshot | null {
+  const keys = new Set(tabIds.map(draftTabKey));
+  const tabs = (prev?.tabs ?? []).filter(entry => entry.sessionId !== sessionId || !keys.has(entry.instanceKey));
+  return tabs.length === 0 ? null : { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs };
+}
+
+/** Keep the text of `drafts`, for session `sessionId` or, without one, for any session. */
+export function keepDraftsOfSession(
+  prev: ComposeRunPersistenceSnapshot | null,
+  drafts: readonly SerializableWorkspaceTab[],
+  now: number,
+  sessionId?: string
+): ComposeRunPersistenceSnapshot {
+  return drafts.reduce<ComposeRunPersistenceSnapshot>(
+    (snapshot, tab) =>
+      upsertPersistedComposeTab(snapshot, {
+        instanceKey: draftTabKey(tab.id),
+        widgetType: 'compose',
+        widgetData: tab.widgetData,
+        displayName: tab.displayName,
+        savedAt: now,
+        sessionId,
+      }),
+    { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: prev?.tabs ?? [] }
+  );
+}
+
+/**
+ * Session `sessionId` was deleted: keep `drafts`, and take the session off every entry of it, so that any session opens them.
+ */
+export function keepDraftsOfDeletedSession(
+  prev: ComposeRunPersistenceSnapshot | null,
+  sessionId: string,
+  drafts: readonly SerializableWorkspaceTab[],
+  now: number
+): ComposeRunPersistenceSnapshot {
+  const tabs = (prev?.tabs ?? []).map(entry => (entry.sessionId === sessionId ? { ...entry, sessionId: undefined } : entry));
+  return keepDraftsOfSession({ version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs }, drafts, now);
 }
 
 /** Mark a tab's review run in-flight (persist-on-run-start). No-op when the tab is absent. */

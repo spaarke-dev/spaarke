@@ -22,6 +22,7 @@
 // two open documents never overwrite each other's draft. Drafts are kept per person; while the person is not known, none is kept. The
 // `MAX_RETAINED_DRAFTS` most recent drafts of the person are kept, and every draft an editor of this window has noted, read or
 // written. Older ones are pruned after a write. When the storage is full, nothing is removed and the new text is not written.
+// A draft under a key that names no person is not shown to anyone, and is removed after `UNNAMED_DRAFT_TTL_MS`.
 //
 // localStorage (not sessionStorage) so recovery survives a tab CLOSE + reopen, not
 // only an in-tab reload — matching the owner's "never lose work on crash/close/nav"
@@ -32,7 +33,7 @@
 // comment/test flip are task 041, NOT here — this task is the store + recovery only.
 // -----------------------------------------------------------------------------
 
-import { personalStorage, type PersonalStorage } from '@spaarke/ui-components';
+import { personalKey, personalStorage, type PersonalStorage } from '@spaarke/ui-components';
 
 /** Prefix for the per-document draft slots. The suffix is the task-010 logical id. */
 const DRAFT_KEY_PREFIX = 'spaarke.compose.draftContent:';
@@ -42,6 +43,9 @@ const DRAFT_KEY_PREFIX = 'spaarke.compose.draftContent:';
  * first, so the store stays bounded without documents colliding with each other.
  */
 export const MAX_RETAINED_DRAFTS = 50;
+
+/** How long a draft that names no person stays, from its date or, without one, from when it was first seen here. */
+export const UNNAMED_DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** The logical ids that editors of this window work with: these drafts stay, whatever their number. */
 const idsOfThisWindow = new Set<string>();
@@ -131,6 +135,35 @@ function pruneOldDrafts(s: PersonalStorage): void {
   }
 }
 
+/** The key of a draft that names no person: a slot per document, or the one slot for all of them. */
+const isUnnamedDraftKey = (key: string): boolean =>
+  key === DRAFT_KEY_PREFIX.slice(0, -1) || (key.startsWith(DRAFT_KEY_PREFIX) && !key.includes(personalKey('', '')));
+
+function parseObject(raw: string | null): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw ?? 'null') as unknown;
+    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remove the drafts that name no person and are older than {@link UNNAMED_DRAFT_TTL_MS}. One without a date gets today's. */
+function pruneUnnamedDrafts(now: number): void {
+  try {
+    for (const key of Object.keys(window.localStorage).filter(isUnnamedDraftKey)) {
+      const raw = window.localStorage.getItem(key);
+      const entry = parseObject(raw) ?? { html: raw };
+      const savedAt = typeof entry.savedAt === 'string' ? Date.parse(entry.savedAt) : NaN;
+      if (Number.isNaN(savedAt)) {
+        window.localStorage.setItem(key, JSON.stringify({ ...entry, savedAt: new Date(now).toISOString() }));
+      } else if (now - savedAt > UNNAMED_DRAFT_TTL_MS) window.localStorage.removeItem(key);
+    }
+  } catch {
+    // best-effort
+  }
+}
+
 /**
  * Best-effort persist of a dirty draft's content for `logicalId`. Never throws (quota /
  * disabled storage degrade to "no draft found" on recovery).
@@ -152,6 +185,7 @@ export function saveComposeDraft(logicalId: string, html: string, fileName?: str
     s.setItem(composeDraftKey(logicalId), JSON.stringify(entry));
 
     pruneOldDrafts(s);
+    pruneUnnamedDrafts(Date.now());
   } catch {
     // quota / disabled / serialization — best-effort only.
   }

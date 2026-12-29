@@ -220,6 +220,35 @@ public sealed class ComposeReferenceMapSessionLedgerSeamTests : IClassFixture<Co
         session.DocumentDriveId.Should().Be(driveId, "the turn-time SPE read needs the drive as well as the item");
     }
 
+    /// <summary>An output written while the session named its file without a drive names the drive once the file is opened.</summary>
+    [Fact]
+    public async Task Load_PathB_ResumingASessionWithoutADrive_CompletesTheFileItsOutputsBelongTo()
+    {
+        _fixture.ResetBoundaries();
+        var speId = $"spe-item-drive-{Guid.NewGuid():N}";
+        var driveId = $"drive-drive-{Guid.NewGuid():N}";
+        SetupLoadBoundary(driveId, speId, ComposeCorpusFixtureLocator.LoadVerifiedBytes(LoadCorpusDoc(CorpusFileName)));
+        using var client = _fixture.CreateAuthenticatedClient();
+        var route = $"/api/compose/documents/{speId}?driveId={Uri.EscapeDataString(driveId)}&tenantId={Uri.EscapeDataString(ComposeFidelitySeamFixture.TestTenantId)}";
+        var load = await (await client.GetAsync(route)).Content.ReadFromJsonAsync<LoadComposeDocumentResponse>();
+        using var scope = _fixture.Services.CreateScope();
+        var sessions = scope.ServiceProvider.GetRequiredService<ChatSessionManager>();
+        var session = await sessions.GetSessionAsync(ComposeFidelitySeamFixture.TestTenantId, load!.SessionId, CancellationToken.None);
+        await sessions.UpdateSessionCacheAsync(session! with
+        {
+            DocumentDriveId = null,
+            Outputs =
+            [
+                new SessionOutput { Key = "loop@t1", BindingId = "loop", UcId = "draft", Turn = 1, Disposition = "compose", Payload = System.Text.Json.JsonSerializer.SerializeToElement("text") },
+            ],
+        });
+
+        (await client.GetAsync($"{route}&sessionId={load.SessionId}")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        session = await sessions.GetSessionAsync(ComposeFidelitySeamFixture.TestTenantId, load.SessionId, CancellationToken.None);
+        session!.Outputs.Should().ContainSingle().Which.DocumentRef.Should().Be($"spe:{driveId}|{speId}");
+    }
+
     // ── Shared arrange + OOXML helpers ────────────────────────────────────────────────────────────
 
     private void SetupLoadBoundary(string driveId, string speId, byte[] bytes)

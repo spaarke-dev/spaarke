@@ -22,6 +22,7 @@
 import "@testing-library/jest-dom";
 import * as React from "react";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { installBroadcastChannel } from "../../../__tests__/helpers/broadcastChannel";
 import userEvent from "@testing-library/user-event";
 import {
   FluentProvider,
@@ -358,6 +359,31 @@ describe("HistoryMenu (task 037, FR-D6/D7/D8)", () => {
     await waitFor(() =>
       expect(screen.queryByText("Review the Acme NDA")).not.toBeInTheDocument()
     );
+  });
+
+  it.each([
+    [204, ["s1"]],
+    [404, ["s1"]],
+    [500, []],
+  ])("after a %s on Delete tells the open windows about %j", async (status, announced) => {
+    const { onChatDeleted } = await import("../../../services/deletedChats");
+    const restore = installBroadcastChannel();
+    const heard: string[] = [];
+    const stop = onChatDeleted((id) => heard.push(id));
+    try {
+      const onDelete = jest.fn().mockReturnValue({ ok: status === 204, status });
+      renderMenu({ fetchScript: { sessions, onDelete } });
+      const user = await openHistoryMenu();
+      await user.click(await screen.findByTestId("history-menu-overflow-s1"));
+      await user.click(await screen.findByTestId("history-menu-overflow-delete-s1"));
+      await user.click(await screen.findByTestId("delete-session-confirm"));
+      await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByTestId("delete-session-confirm")?.textContent ?? "Delete").toBe("Delete"));
+      expect(heard).toEqual(announced);
+    } finally {
+      stop();
+      restore();
+    }
   });
 
   it("shows an error and keeps the row when Delete fails", async () => {

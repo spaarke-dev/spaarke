@@ -1205,6 +1205,12 @@ public class ChatContextAuthorizationContractTests
             await sessions.UpdateSessionCacheAsync(change((await sessions.GetSessionAsync(Tenant, sessionId))!), CancellationToken.None);
         }
 
+        public async Task WithServicesAsync(Func<IServiceProvider, Task> action)
+        {
+            using var scope = _app!.Services.CreateScope();
+            await action(scope.ServiceProvider);
+        }
+
         public void VerifyNoSessionCreated() =>
             Repo.Verify(r => r.CreateSessionAsync(It.IsAny<ChatSession>(), It.IsAny<CancellationToken>()), Times.Never());
 

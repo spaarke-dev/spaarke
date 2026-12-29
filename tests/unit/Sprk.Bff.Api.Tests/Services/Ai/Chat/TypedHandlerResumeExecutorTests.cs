@@ -147,7 +147,8 @@ public class TypedHandlerResumeExecutorTests
             {
                 ["tablename"] = "sprk_event",
                 ["item"] = new Dictionary<string, object> { ["sprk_description"] = freeText },
-            }));
+            })) with
+        { DocumentRef = "7c9e6679-7425-40de-944b-e07fc1f90ae7" };
 
         var resolution = await executor.TryResolveAsync(invocation.ToolId, CancellationToken.None);
         var outcome = await executor.ExecuteAsync(resolution!, invocation, userObjectId: null, CancellationToken.None);
@@ -163,7 +164,7 @@ public class TypedHandlerResumeExecutorTests
         output.Key.Should().Be("loop@t1");
         output.BindingId.Should().Be("loop");
         output.UcId.Should().Be(invocation.ToolId);
-        output.DocumentRef.Should().NotBeNull().And.Be(SessionLedger.DocumentRefOf(session), "a new entry says which document it belongs to, or none");
+        output.DocumentRef.Should().Be(invocation.DocumentRef, "the session is about no document, and the arguments were made from one");
         output.Disposition.Should().Be("record",
             "the payload documents an already-executed record write (the rendering is the endpoint's JSON response)");
         output.Payload.GetProperty("recordId").GetString().Should().Be("11111111-2222-3333-4444-555555555555");

@@ -16,8 +16,9 @@ export const ComposeDraftTabContext = React.createContext<string | null>(null);
 ComposeDraftTabContext.displayName = 'ComposeDraftTabContext';
 
 /**
- * Called by an editor when it starts or stops to hold work that is not saved as a document, so that a host with tabs can keep a
- * tab that has some. Null for a host that does not ask.
+ * Called by an editor when it starts or stops to hold work that is not saved as a document, and with `true` each time it has
+ * written the text of the tab's unsaved draft, so that a host with tabs can keep a tab that has some. Null for a host that does
+ * not ask.
  */
 export const ComposeUnsavedWorkContext = React.createContext<((hasUnsavedWork: boolean) => void) | null>(null);
 ComposeUnsavedWorkContext.displayName = 'ComposeUnsavedWorkContext';

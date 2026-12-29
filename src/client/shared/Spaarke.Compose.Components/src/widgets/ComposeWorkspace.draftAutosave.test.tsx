@@ -120,9 +120,9 @@ type Props = Partial<React.ComponentProps<typeof ComposeWorkspace>>;
 const unsavedWork: boolean[] = [];
 const reportUnsavedWork = (hasUnsavedWork: boolean): void => void unsavedWork.push(hasUnsavedWork);
 
-const workspace = (props: Props = {}, tab: string | null = 'tab-1') => (
+const workspace = (props: Props = {}, tab: string | null = 'tab-1', report = reportUnsavedWork) => (
   <FluentProvider theme={webLightTheme}>
-    <ComposeUnsavedWorkContext.Provider value={reportUnsavedWork}>
+    <ComposeUnsavedWorkContext.Provider value={report}>
       <ComposeDraftTabContext.Provider value={tab}>
         <ComposeWorkspace bffBaseUrl="https://bff.example.test" driveId="" tenantId="tenant-1" {...props} />
       </ComposeDraftTabContext.Provider>
@@ -179,6 +179,66 @@ describe('ComposeWorkspace — FR-03 draft-safe autosave (client-only)', () => {
 
     // NFR-03: the autosave tick never created an SPE version / hit a persistence endpoint.
     expect(persistenceCalls()).toHaveLength(0);
+  });
+
+  it('tells its host each time the text of the tab was written, when the text is there to be read', async () => {
+    jest.useFakeTimers();
+    const written: Array<string | undefined> = [];
+    const report = (hasUnsavedWork: boolean): void => {
+      if (hasUnsavedWork) written.push(draftsOfTab('tab-1')[0]?.html);
+    };
+    render(workspace({ initialDraftRef: { html: '<p>seed</p>' } }, 'tab-1', report));
+    await act(() => jest.advanceTimersByTimeAsync(0));
+    written.length = 0;
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    expect(written).toEqual([DRAFT_HTML]);
+    typed.html = '<p>typed on</p>';
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(written).toEqual([DRAFT_HTML, '<p>typed on</p>']);
+    typed.isDirty = false;
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    expect(written).toHaveLength(2);
+  });
+
+  const NOTES_KEY = 'spaarke.compose.activeDraftId';
+  it.each([
+    [
+      'the person is known only after the editor has opened',
+      () => {
+        signInAs(null);
+        return () => signInAs('person-1');
+      },
+    ],
+    [
+      'the storage takes no note when the editor opens',
+      () => {
+        const write = Storage.prototype.setItem;
+        const full = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+          if (key.startsWith(NOTES_KEY)) throw new Error('full');
+          write.call(this, key, value);
+        });
+        return () => full.mockRestore();
+      },
+    ],
+  ])('ties the autosaved text to its tab when %s', (_name, begin) => {
+    jest.useFakeTimers();
+    const end = begin();
+    let unmount!: () => void;
+    act(() => {
+      ({ unmount } = renderWorkspace({ initialDraftRef: { html: '<p>seed</p>' } }));
+    });
+    end();
+    expect(draftsOfTab('tab-1')).toEqual([]);
+    act(() => {
+      jest.advanceTimersByTime(15000);
+    });
+    expect(draftsOfTab('tab-1').map(draft => draft.html)).toEqual([DRAFT_HTML]);
+    typed.isDirty = false;
+    unmount();
+    act(() => {
+      renderWorkspace({ initialDraftRef: { html: '<p>seed</p>' } });
+    });
+    expect(editorProps.initialHtml).toBe(DRAFT_HTML);
   });
 
   it('recovers a persisted draft into the editor on reopen with no real mount door', () => {

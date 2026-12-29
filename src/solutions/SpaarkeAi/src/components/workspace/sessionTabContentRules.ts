@@ -278,16 +278,16 @@ const isPresent = (value: unknown): boolean =>
 
 /**
  * The text of an unsaved Compose draft in a tab's data, or null. A draft that names a document, storage ids or a session ledger
- * entry is loaded from there, so its text is not an unsaved one.
+ * entry is loaded from there, so its text is not an unsaved one. A document named by something that is not an id cannot be loaded.
  */
 export function unsavedDraftHtmlOf(widgetType: string, widgetData: unknown): string | null {
   if (!rowOf(widgetType)?.members.compose) return null;
   const compose = asObject(asObject(widgetData)?.compose);
   const draft = asObject(compose?.draft);
   if (!compose || !draft || typeof draft.html !== 'string' || draft.html.length === 0) return null;
-  const isSavedElsewhere = [compose.sprkDocumentId, compose.speDriveItemId, compose.speDriveId, draft.ledgerRef].some(
-    isPresent
-  );
+  const isSavedElsewhere =
+    applyForm(compose.sprkDocumentId, 'Id') !== undefined ||
+    [compose.speDriveItemId, compose.speDriveId, draft.ledgerRef].some(isPresent);
   return isSavedElsewhere ? null : draft.html;
 }
 

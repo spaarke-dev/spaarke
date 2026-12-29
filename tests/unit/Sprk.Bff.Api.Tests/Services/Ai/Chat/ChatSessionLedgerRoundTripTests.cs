@@ -472,7 +472,8 @@ public class ChatSessionLedgerRoundTripTests
             actual.Disposition.Should().Be(expected.Disposition);
             actual.WidgetId.Should().Be(expected.WidgetId);
             actual.SourceRefs.Should().BeEquivalentTo(expected.SourceRefs, o => o.WithStrictOrdering());
-            actual.DocumentRef.Should().Be(expected.DocumentRef);
+            actual.DocumentRef.Should().Be(
+                expected.DocumentRef ?? SessionLedger.DocumentRefOf(original), "a loaded output always says what it belongs to");
             actual.CreatedAt.Should().Be(expected.CreatedAt);
             actual.Payload.GetRawText().Should().Be(expected.Payload.GetRawText(),
                 "the schema-validated payload must round-trip byte-identical");

@@ -276,7 +276,7 @@ public class AiAuthorizationFilter : IEndpointFilter
     // =====================================================================================================
 
     /// <summary>How a host context is authorized (owner round 16 item 2).</summary>
-    private enum HostKind
+    internal enum HostKind
     {
         /// <summary>No host context.</summary>
         None,
@@ -298,7 +298,7 @@ public class AiAuthorizationFilter : IEndpointFilter
     }
 
     /// <summary>The checks one chat request needs, collected before any of them runs.</summary>
-    private sealed class ChatContextChecks
+    internal sealed class ChatContextChecks
     {
         public HashSet<Guid> Documents { get; } = [];
 
@@ -325,7 +325,7 @@ public class AiAuthorizationFilter : IEndpointFilter
     /// <see cref="SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet"/> (no new map); the document and
     /// analysis kinds are the two named types above plus the analysis sentinel.
     /// </summary>
-    private static (HostKind Kind, string? EntitySet, Guid RecordId) Classify(ChatHostContext? host)
+    internal static (HostKind Kind, string? EntitySet, Guid RecordId) Classify(ChatHostContext? host)
     {
         if (host is null)
         {
@@ -581,9 +581,10 @@ public class AiAuthorizationFilter : IEndpointFilter
     /// <summary>
     /// The STORED session context a turn will use: the document (a GUID → document Read; an SPE drive-item id → the
     /// caller's SPE read, which needs the recorded drive), every additional document, the host (an unsupported type is
-    /// dropped and the drop persisted; a malformed one cannot be decided) and the playbook.
+    /// dropped and the drop persisted; a malformed one cannot be decided) and the playbook. What is added here, the playbook
+    /// apart, is stored with every ledger row of the session (<see cref="SessionLedger.DocumentRefOf"/>).
     /// </summary>
-    private static void AddStoredContext(ChatSession session, ChatContextChecks checks, bool includeDocument, bool includePlaybook)
+    internal static void AddStoredContext(ChatSession session, ChatContextChecks checks, bool includeDocument, bool includePlaybook)
     {
         if (includeDocument)
         {
@@ -808,6 +809,17 @@ public class AiAuthorizationFilter : IEndpointFilter
     {
         var checks = new ChatContextChecks();
         AddStoredDocument(documentId, driveId, checks);
+        return AreChatContextChecksAllowedAsync(httpContext, checks, CallerResolution.ResolveObjectId(httpContext.User) ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Whether the caller may read the record a stored ledger row belongs to: the check a turn makes for a record host. A fault
+    /// answers <see cref="FinanceCheckVerdict.Faulted"/>.
+    /// </summary>
+    internal Task<FinanceCheckVerdict> DecideStoredRecordReadAsync(HttpContext httpContext, string entitySet, Guid recordId)
+    {
+        var checks = new ChatContextChecks();
+        checks.Records.Add((entitySet, recordId, "session.ledger"));
         return AreChatContextChecksAllowedAsync(httpContext, checks, CallerResolution.ResolveObjectId(httpContext.User) ?? string.Empty);
     }
 
