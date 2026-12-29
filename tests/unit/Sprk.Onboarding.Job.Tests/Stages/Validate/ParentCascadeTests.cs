@@ -94,7 +94,7 @@ public class ParentCascadeTests
         await scene.CheckAsync();
 
         scene.Findings.Rejected(Events).Should().HaveCount(Depth);
-        scene.PassesOver(Events).Should().Be(4, "the keys, the parents, who names whom, and the findings");
+        scene.PassesOver(Events).Should().Be(5, "the keys, the records, the parents, who names whom, and the findings");
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
@@ -418,6 +419,11 @@ internal sealed class RecordUpdateService
                     await FollowCurrentRowAsync(tablename, recordId, mapped.Item!.Columns, grantorOid, correlation).ConfigureAwait(false);
                     throw;
                 }
+                finally
+                {
+                    // #4817: a contact or an organization carries a standing grant, so the request forgets what it read of it.
+                    RequestAccessMemo.ForgetAfterRecordWrite(_requests?.HttpContext, tablename);
+                }
 
                 if (!versioned.IsSuccess)
                 {
@@ -458,6 +464,11 @@ internal sealed class RecordUpdateService
                 {
                     await FollowCurrentRowAsync(tablename, recordId, mapped.Item!.Columns, grantorOid, correlation).ConfigureAwait(false);
                     throw;
+                }
+                finally
+                {
+                    // #4817: a contact or an organization carries a standing grant, so the request forgets what it read of it.
+                    RequestAccessMemo.ForgetAfterRecordWrite(_requests?.HttpContext, tablename);
                 }
 
                 if (response.Kind == InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure)

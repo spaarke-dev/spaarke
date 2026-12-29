@@ -1,10 +1,12 @@
 /**
- * DocketingWidget - the Docketing tab (spaarke-rules-engine-r1 task 609, issue #4477), registered as the workspace widget type
- * `docketing`: the person's rules notices, and the suggested Actions that wait for a review (task 600's queue, as it is).
+ * DocketingWidget - the Docketing workspace (spaarke-rules-engine-r1 task 609, issue #4477): the person's rules notices, and the
+ * suggested Actions that wait for a review (task 600's queue, as it is). LegalWorkspace's `docketing` section renders it; it is also
+ * registered as the workspace widget type `docketing`.
  *
  * It takes no mount data and decides no access: the routes answer as the caller, and records are read as the signed-in user.
  *
  * Suggested Actions is mounted on its first visit and stays, so that a correction typed there survives a look at the notices.
+ * With such a correction the workspace opens on it again.
  *
  * ADR-021: Fluent v9 and tokens only. ADR-028: the session's authenticated fetch. React 19, NOT PCF-safe.
  */
@@ -14,18 +16,20 @@ import { createXrmNavigationService, getXrm } from '@spaarke/ui-components';
 import { useAiSession } from '../../providers/useAiSession';
 import type { WorkspaceWidgetProps } from '../../types/widget-types';
 import { DocketReviewQueueWidget, DOCKET_REVIEW_QUEUE_WIDGET_TYPE } from './DocketReviewQueueWidget';
+import { suggestionToResume } from './DocketReviewQueueWidgetDrafts';
 import { candidateNotices } from './DocketReviewQueueWidgetModel';
 import { createReviewQueueService } from './DocketReviewQueueWidgetService';
 import { DocketingNotices, type DocketingNoticesHost } from './DocketingNotices';
 import { docketingNotices, rulesNotices, type NoticeRecordSource } from './DocketingNoticesModel';
-import { DOCKETING_LABEL, noticeCountLabel } from './docketingEntry';
-import { announceNoticesChanged } from './noticesChanged';
 import { usePendingNotices } from './pendingNotices';
 
 export const NOTICES_TAB_LABEL = 'Notices';
 export const SUGGESTED_ACTIONS_TAB_LABEL = 'Suggested Actions';
 
 type View = 'notices' | 'suggested';
+
+/** "1 notice", "3 notices": what a count says to a screen reader. */
+const noticeCountLabel = (count: number): string => `${count} ${count === 1 ? 'notice' : 'notices'}`;
 
 const useStyles = makeStyles({
   root: {
@@ -61,7 +65,7 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
   const styles = useStyles();
   const id = React.useId();
   const { authenticatedFetch, bffBaseUrl } = useAiSession();
-  const [view, setView] = React.useState<View>('notices');
+  const [view, setView] = React.useState<View>(() => (suggestionToResume() ? 'suggested' : 'notices'));
   const suggestedVisited = React.useRef(false);
   if (view === 'suggested') suggestedVisited.current = true;
 
@@ -69,12 +73,13 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
     () => createReviewQueueService({ fetch: authenticatedFetch, baseUrl: bffBaseUrl }),
     [authenticatedFetch, bffBaseUrl]
   );
-  // The header button counts again when the tab opens, so that the two agree. Before this tab listens itself: it reads anyway.
-  React.useEffect(() => announceNoticesChanged(), []);
   // One read for both views' counts. The Notices view shows its part; the queue reads and shows the other part itself.
   const all = usePendingNotices(service, rulesNotices);
   const items = React.useMemo(() => docketingNotices(all.items), [all.items]);
   const suggested = React.useMemo(() => candidateNotices(all.items).length, [all.items]);
+
+  // A number that could not be confirmed is not shown.
+  const shownCount = (count: number): number => (all.readFailed ? 0 : count);
 
   const host = React.useMemo<DocketingNoticesHost>(() => {
     const xrm = getXrm();
@@ -98,15 +103,15 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
     <div className={className ? `${styles.root} ${className}` : styles.root} data-testid="docketing-widget">
       <TabList
         className={styles.tabs}
-        aria-label={DOCKETING_LABEL}
+        aria-label="Docketing"
         selectedValue={view}
         onTabSelect={(_, data) => setView(data.value as View)}
       >
         <Tab value="notices" id={`${id}-notices`} aria-controls={`${id}-notices-panel`}>
-          <TabText label={NOTICES_TAB_LABEL} count={items.length} />
+          <TabText label={NOTICES_TAB_LABEL} count={shownCount(items.length)} />
         </Tab>
         <Tab value="suggested" id={`${id}-suggested`} aria-controls={`${id}-suggested-panel`}>
-          <TabText label={SUGGESTED_ACTIONS_TAB_LABEL} count={suggested} />
+          <TabText label={SUGGESTED_ACTIONS_TAB_LABEL} count={shownCount(suggested)} />
         </Tab>
       </TabList>
       <div {...panel('notices')}>

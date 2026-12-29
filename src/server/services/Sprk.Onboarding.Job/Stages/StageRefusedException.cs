@@ -100,8 +100,77 @@ public static class StageCodes
     /// <summary>In the report: the parent that a row names is a rejected row of the batch.</summary>
     public const string ParentRejected = "ONBOARDING_PARENT_REJECTED";
 
+    /// <summary>In the report: the parent that a row names was dropped as a duplicate, and the lookup names the row that stands for it.</summary>
+    public const string ParentRepointed = "ONBOARDING_PARENT_REPOINTED";
+
+    /// <summary>In the report: the parent that a row names was dropped as a duplicate, and the row that stands for it is the row itself.</summary>
+    public const string ParentIsItself = "ONBOARDING_PARENT_IS_ITSELF";
+
+    /// <summary>Whether Dataverse has records with the keys of the rows could not be told: a question failed, or its answer was not whole.</summary>
+    public const string RecordsUndecided = "ONBOARDING_RECORDS_UNDECIDED";
+
+    /// <summary>In the report: other rows of the table have the same dedupe key, and the rule leaves it to a person.</summary>
+    public const string DuplicateRow = "ONBOARDING_DUPLICATE_ROW";
+
+    /// <summary>In the report: the dedupe rules lead to different answers about a row.</summary>
+    public const string DuplicateUndecided = "ONBOARDING_DUPLICATE_UNDECIDED";
+
+    /// <summary>In the report: a row was dropped; another row of the table stands for it.</summary>
+    public const string DuplicateDropped = "ONBOARDING_DUPLICATE_DROPPED";
+
+    /// <summary>In the report: the row that stands for a duplicate is rejected.</summary>
+    public const string DuplicateRejected = "ONBOARDING_DUPLICATE_REJECTED";
+
+    /// <summary>In the report: a dropped row has a record by its source id. The record stays, and the lookups that name the row move.</summary>
+    public const string DroppedRowHasRecord = "ONBOARDING_DROPPED_ROW_HAS_RECORD";
+
+    /// <summary>In the report: a record has the dedupe key of a row, and the rule leaves it to a person.</summary>
+    public const string RecordExists = "ONBOARDING_RECORD_EXISTS";
+
+    /// <summary>In the report: more than one record is found for a row, or more than one row for a record.</summary>
+    public const string RecordNotUnique = "ONBOARDING_RECORD_NOT_UNIQUE";
+
+    /// <summary>In the report: the one record with the dedupe key of a row is inactive.</summary>
+    public const string RecordInactive = "ONBOARDING_RECORD_INACTIVE";
+
+    /// <summary>In the report: a row is not loaded, because a record has its dedupe key.</summary>
+    public const string RecordSkipped = "ONBOARDING_RECORD_SKIPPED";
+
+    /// <summary>In the report: a row is to update a record that only a dedupe key ties to it. The load cannot write it yet.</summary>
+    public const string RecordMatched = "ONBOARDING_RECORD_MATCHED";
+
+    /// <summary>In the report: a person has to confirm a pair that only a dedupe key makes, two rows or a row and a record, before the batch goes on.</summary>
+    public const string MatchUnconfirmed = "ONBOARDING_MATCH_UNCONFIRMED";
+
+    /// <summary>In the report: a dedupe rule has a column whose values cannot be compared; the rule was not applied.</summary>
+    public const string DedupeColumnUnsupported = "ONBOARDING_DEDUPE_COLUMN_UNSUPPORTED";
+
     /// <summary>In the report: a row fills more than one lookup of the second pass that files it.</summary>
     public const string FilingAmbiguous = "ONBOARDING_FILING_AMBIGUOUS";
+
+    /// <summary>A check has more distinct questions for an answer route than its calls allow; none was made.</summary>
+    public const string TooManyQuestions = "ONBOARDING_TOO_MANY_QUESTIONS";
+
+    /// <summary>In the report: who owns a row could not be told.</summary>
+    public const string OwnerUndecided = "ONBOARDING_OWNER_UNDECIDED";
+
+    /// <summary>In the report: the owner-answers route refuses a row an owner; the reason holds its code.</summary>
+    public const string OwnerRefused = "ONBOARDING_OWNER_REFUSED";
+
+    /// <summary>In the report: the users map gives another person than the map stage staged. Map again.</summary>
+    public const string PersonChanged = "ONBOARDING_PERSON_CHANGED";
+
+    /// <summary>In the report: a relationship fills a column that gives somebody access by <c>matchOn</c>.</summary>
+    public const string AccessColumnMatched = "ONBOARDING_ACCESS_COLUMN_MATCHED";
+
+    /// <summary>In the report: a column that gives somebody access has a value that no descriptor makes a lookup.</summary>
+    public const string AccessColumnUnreadable = "ONBOARDING_ACCESS_COLUMN_UNREADABLE";
+
+    /// <summary>In the report: the person-answers route refuses the person a row names; the reason holds its code.</summary>
+    public const string PersonRefused = "ONBOARDING_PERSON_REFUSED";
+
+    /// <summary>In the report: who a row names could not be told.</summary>
+    public const string PersonUndecided = "ONBOARDING_PERSON_UNDECIDED";
 
     /// <summary>A code list names a target that Dataverse does not have; the mapping summary names them.</summary>
     public const string CodeListsInvalid = "ONBOARDING_CODE_LISTS_INVALID";

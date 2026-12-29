@@ -326,6 +326,24 @@ public sealed class DocketingMatchStepTests
         var items = await world.MatchAsync();
 
         items.Should().ContainSingle().Which.Should().BeEquivalentTo(new DocketingItem { Number = 1, Reason = DocketingReasons.NotReadWhole });
+        world.Logs.Count(l => l.Contains("a pattern timed out")).Should().Be(DocketingMatchStep.MaxTries);
+        world.Logs.Should().NotContain(l => l.Contains("99/000,001"));
+    }
+
+    [Theory]
+    [InlineData(DocketingMatchStep.MaxTries - 1, true)]
+    [InlineData(DocketingMatchStep.MaxTries, false)]
+    public async Task ATimeOutOfABusyServer_IsTriedAgain_AndLogged(int timeOuts, bool isRead)
+    {
+        var world = new DocketingWorld(Head + "US Application No. 99/000,001") { TimeOuts = timeOuts };
+        var right = world.Add(app: Norm(1));
+
+        var item = (await world.MatchAsync()).Should().ContainSingle().Subject;
+
+        item.RightId.Should().Be(isRead ? right.Id : null);
+        (item.Reason == DocketingReasons.NotReadWhole).Should().Be(!isRead);
+        world.Logs.Where(l => l.Contains("a pattern timed out")).Should().HaveCount(timeOuts).And.OnlyContain(l => l.Contains("the pattern"));
+        world.Logs.Should().NotContain(l => l.Contains("the text of the letter"));
     }
 
     // ---------- whose text it is ----------

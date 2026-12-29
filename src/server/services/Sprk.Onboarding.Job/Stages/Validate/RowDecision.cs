@@ -1,4 +1,5 @@
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 namespace Sprk.Onboarding.Job.Stages.Validate;
 
@@ -43,6 +44,12 @@ public readonly record struct RowDecision
     /// <summary>That record's row version as it was read.</summary>
     public string? RowVersion { get; private init; }
 
+    /// <summary>What ties the row to the record, with <see cref="RowAction.Match"/>: never <see cref="RecordTie.Skip"/>.</summary>
+    public RecordTie? Tie { get; private init; }
+
+    /// <summary>The dedupe rule that found the record, with <see cref="RecordTie.Update"/>.</summary>
+    public string? Rule { get; private init; }
+
     /// <summary>The column that is changed, with <see cref="RowAction.Repoint"/>.</summary>
     public string? Column { get; private init; }
 
@@ -52,6 +59,9 @@ public readonly record struct RowDecision
     /// <summary>The parent key that takes its place.</summary>
     public string? To { get; private init; }
 
+    /// <summary>The parent's column that holds <see cref="To"/>, or null when it is the one by which the mapping names the parent.</summary>
+    public string? By { get; private init; }
+
     public static RowDecision Reject(StagedRowPosition position) => Checked(new(position, RowAction.Reject));
 
     public static RowDecision Drop(StagedRowPosition position) => Checked(new(position, RowAction.Drop));
@@ -59,11 +69,11 @@ public readonly record struct RowDecision
     public static RowDecision Skip(StagedRowPosition position, Guid recordId, string rowVersion) =>
         Checked(new(position, RowAction.Skip) { RecordId = recordId, RowVersion = rowVersion });
 
-    public static RowDecision Match(StagedRowPosition position, Guid recordId, string rowVersion) =>
-        Checked(new(position, RowAction.Match) { RecordId = recordId, RowVersion = rowVersion });
+    public static RowDecision Match(StagedRowPosition position, Guid recordId, string rowVersion, RecordTie tie, string? rule = null) =>
+        Checked(new(position, RowAction.Match) { RecordId = recordId, RowVersion = rowVersion, Tie = tie, Rule = rule });
 
-    public static RowDecision Repoint(StagedRowPosition position, string column, string from, string to) =>
-        Checked(new(position, RowAction.Repoint) { Column = column, From = from, To = to });
+    public static RowDecision Repoint(StagedRowPosition position, string column, string from, string to, string? by = null) =>
+        Checked(new(position, RowAction.Repoint) { Column = column, From = from, To = to, By = by });
 
     /// <summary>The order of a list: the position, then the action by name, then the column.</summary>
     internal static int Compare(RowDecision left, RowDecision right) =>
@@ -82,7 +92,7 @@ public readonly record struct RowDecision
     /// <summary>The decision as a staged row.</summary>
     internal IReadOnlyDictionary<string, object?> ToRow()
     {
-        var row = new Dictionary<string, object?>(8, StringComparer.Ordinal)
+        var row = new Dictionary<string, object?>(7, StringComparer.Ordinal)
         {
             ["part"] = (long)Position.Part,
             ["row"] = Position.RowNumber,
@@ -94,11 +104,26 @@ public readonly record struct RowDecision
             row["rowVersion"] = RowVersion;
         }
 
+        if (Tie is { } tie)
+        {
+            row["kind"] = NameOf(tie);
+        }
+
+        if (Rule is not null)
+        {
+            row["rule"] = Rule;
+        }
+
         if (Column is not null)
         {
             row["column"] = Column;
             row["from"] = From;
             row["to"] = To;
+        }
+
+        if (By is not null)
+        {
+            row["by"] = By;
         }
 
         return row;
@@ -118,9 +143,12 @@ public readonly record struct RowDecision
         {
             RecordId = Guid.TryParseExact(row.GetValueOrDefault("recordId") as string, "D", out var record) ? record : null,
             RowVersion = row.GetValueOrDefault("rowVersion") as string,
+            Tie = row.GetValueOrDefault("kind") is { } kind ? TieOf(kind) : null,
+            Rule = row.GetValueOrDefault("rule") as string,
             Column = row.GetValueOrDefault("column") as string,
             From = row.GetValueOrDefault("from") as string,
             To = row.GetValueOrDefault("to") as string,
+            By = row.GetValueOrDefault("by") as string,
         });
     }
 
@@ -131,16 +159,41 @@ public readonly record struct RowDecision
         var namesRecord = decision is { RecordId: { } record, RowVersion.Length: > 0 } && record != Guid.Empty;
         var namesNoRecord = decision is { RecordId: null, RowVersion: null };
         var namesColumn = decision is { Column.Length: > 0, From.Length: > 0, To.Length: > 0 } && decision.Column[0] != '$';
-        var namesNoColumn = decision is { Column: null, From: null, To: null };
+        var namesNoColumn = decision is { Column: null, From: null, To: null, By: null };
+        var namesNoTie = decision is { Tie: null, Rule: null };
+        var namesTie = decision is { Tie: RecordTie.Update, Rule.Length: > 0 } or { Tie: RecordTie.SourceKey or RecordTie.AnotherBatch, Rule: null };
         var isWhole = decision.Action switch
         {
-            RowAction.Reject or RowAction.Drop => namesNoRecord && namesNoColumn,
-            RowAction.Skip or RowAction.Match => namesRecord && namesNoColumn,
-            RowAction.Repoint => namesNoRecord && namesColumn,
+            RowAction.Reject or RowAction.Drop => namesNoRecord && namesNoTie && namesNoColumn,
+            RowAction.Skip => namesRecord && namesNoTie && namesNoColumn,
+            RowAction.Match => namesRecord && namesTie && namesNoColumn,
+            RowAction.Repoint => namesNoRecord && namesNoTie && namesColumn && (decision.By is null or { Length: > 0 }),
             _ => false,
         };
         return isWhole && decision.Position is { Part: >= 0, RowNumber: >= 1 } ? decision : throw Invalid();
     }
+
+    private static RecordTie TieOf(object name)
+    {
+        foreach (var tie in Enum.GetValues<RecordTie>())
+        {
+            if (NameOf(tie) is { } known && known.Equals(name))
+            {
+                return tie;
+            }
+        }
+
+        throw Invalid();
+    }
+
+    /// <summary>The name of a tie of a <see cref="RowAction.Match"/>, or null for another.</summary>
+    internal static string? NameOf(RecordTie? tie) => tie switch
+    {
+        RecordTie.SourceKey => "sourceKey",
+        RecordTie.AnotherBatch => "anotherBatch",
+        RecordTie.Update => "key",
+        _ => null,
+    };
 
     private static string? NameOf(RowAction action) => action switch
     {
