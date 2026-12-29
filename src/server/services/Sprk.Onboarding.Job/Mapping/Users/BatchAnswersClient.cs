@@ -58,8 +58,13 @@ public abstract class BatchAnswersClient<TQuestion, TResponse, TAnswer>(
     /// <summary>The answer to each distinct question, for <paramref name="use"/>.</summary>
     /// <exception cref="InvalidOperationException">A setting is missing.</exception>
     /// <exception cref="ArgumentException">A question the route would refuse; nothing has been asked.</exception>
-    public async Task<IReadOnlyDictionary<TQuestion, TAnswer>> AskAsync(
-        Guid batchId, IReadOnlyCollection<TQuestion> questions, OwnerAnswerUse use, CancellationToken ct)
+    public Task<IReadOnlyDictionary<TQuestion, TAnswer>> AskAsync(
+        Guid batchId, IReadOnlyCollection<TQuestion> questions, OwnerAnswerUse use, CancellationToken ct) =>
+        AskAsync(batchId, questions, use, each: null, ct);
+
+    /// <summary>As the other one, and hands each call's response to <paramref name="each"/> with what it asked; null when a call gave none.</summary>
+    protected async Task<IReadOnlyDictionary<TQuestion, TAnswer>> AskAsync(
+        Guid batchId, IReadOnlyCollection<TQuestion> questions, OwnerAnswerUse use, Action<TResponse?, IReadOnlyCollection<TQuestion>>? each, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(questions);
         var (address, scope) = Settings(batchId);
@@ -71,6 +76,7 @@ public abstract class BatchAnswersClient<TQuestion, TResponse, TAnswer>(
         {
             var asked = chunk.ToDictionary(_ => Guid.NewGuid());
             var response = await CallAsync(address, scope, JsonSerializer.SerializeToUtf8Bytes(RequestOf(asked)), ct).ConfigureAwait(false);
+            each?.Invoke(response, asked.Values);
             foreach (var (id, answer) in Read(response, asked, use))
             {
                 answers[asked[id]] = answer;

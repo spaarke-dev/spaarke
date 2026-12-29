@@ -1,8 +1,10 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed;
@@ -420,6 +422,71 @@ public class IntakeStatusNotifierTests
 
         bed.Run.RequestStage().Should().Be(IntakeRequestStages.Returned);
         Texts(bed.Run).Should().Equal(InReviewText, AwaitingApprovalText, ReturnedText);
+    }
+
+    // ── Task 041: a run finished without documents ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ARunFinishedWithoutDocuments_TellsTheRequesterThatOnce_OverAFailedLastWriteAndARedelivery()
+    {
+        var bed = OptedIn();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        (bed.Door.HoldWith, bed.Door.HoldDetail) = (null, null);
+        await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments: true);
+        var failures = 0;
+        bed.Dataverse.RunWriteHook = (_, fields) =>
+            fields.TryGetValue(IntakeRunStore.RunStatus, out var status) && status is OptionSetValue { Value: (int)ProcessingJobStatus.Completed } && failures++ == 0
+                ? new TimeoutException("Test: the last run write timed out.")
+                : null;
+
+        for (var delivery = 0; delivery < 3; delivery++)
+        {
+            try
+            {
+                await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+            }
+            catch (TimeoutException)
+            {
+                // The delivery that ended after the email: the next one does the step again.
+            }
+        }
+
+        failures.Should().BeGreaterThan(1, "the last write failed once and was done again");
+        bed.RunStatus(runId).Should().Be((int)ProcessingJobStatus.Completed);
+        bed.RequestStage().Should().Be(IntakeRequestStages.Returned);
+        Texts(bed).Should().Equal(InReviewText, AwaitingApprovalText, "Your request has been reviewed. No documents are returned with it.");
+    }
+
+    [Theory]
+    [InlineData(true, IntakeStatusCycles.ReturnWithoutDocuments)]
+    [InlineData(false, IntakeStatusCycles.Return)]
+    public async Task TheHandler_NamesTheReturnByTheRunsDecision(bool withoutDocuments, string cycleKey)
+    {
+        var bed = OptedIn();
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        (bed.Door.HoldWith, bed.Door.HoldDetail) = (null, null);
+        await bed.Store.RecordRedriveAsync(runId, CancellationToken.None, requireHeld: true, "admin-1", withoutDocuments);
+
+        await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        bed.Status.Markers.Claimed.Keys.Where(k => k.StartsWith($"intake-status:{runId:N}:{IntakeRequestStages.Returned}:", StringComparison.Ordinal))
+            .Should().Equal(IntakeStatusNotifier.MarkerKey(new IntakeStageChange(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, cycleKey)));
+    }
+
+    [Theory]
+    [InlineData(IntakeStatusCycles.Return, ReturnedText)]
+    [InlineData(IntakeStatusCycles.ReturnWithoutDocuments, IntakeDoorReturnBase.WithoutDocumentsText)]
+    public async Task TheReturnedEmail_SaysWhatTheCycleNames_Once(string cycleKey, string text)
+    {
+        var bed = OptedIn();
+        var runId = await bed.CreateRunAsync("return-pass");
+
+        for (var write = 0; write < 2; write++)
+        {
+            await bed.Store.WriteRequestStageAsync(IntakeRunTestBed.RequestId, runId, IntakeRequestStages.Returned, makeCurrentRun: true, cycleKey, CancellationToken.None);
+        }
+
+        Texts(bed).Should().Equal(text);
     }
 
     // ── Task 043: the email door's return email is the requester's notice of the return ────────────────────────

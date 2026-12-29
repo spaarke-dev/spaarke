@@ -1402,7 +1402,7 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordRedriveAsync"] =
-            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time (task 023), under the row version read.",
+            "Writes sprk_processingjob only (RunEntity), three keys: the re-drive count, the last re-drive time (task 023) and, for an administrator's decision at Return, the run state, under the row version read.",
         // Task 014: the engine plumbing's two further run writes - the end of a wait (hold or fail) and the continuation marker.
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::StopAwaitedStepAsync"] =
             "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
@@ -1413,6 +1413,9 @@ public class ExternalDocumentNarrowingGuardTests
             "spaarke-ip-module-r1 DEF-40 (c): writes a sprk_ipright's 8 stage-change columns only (IpStageChange.StageChangeColumns: stage, closed reason, derived status, approval; ParseChange refuses any other column), after the caller's rights are checked; never a document.",
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ApplyAsync"] =
             "spaarke-ip-module-r1 B4: writes a sprk_ipright's two base dates only (sprk_filingdate, sprk_nationalphaseentrydate; ParseChange refuses any other column) and, in the same transaction, its creating Action's sprk_basedate only (sprk_event, IpCreatingActionWriter.BaseDateUpdate); never a document.",
+        // admin-monitoring-list-r1 task 012: the table is a constant, and the columns come from SystemAlertState only.
+        ["Sprk.Bff.Api.Services.SystemAlerts.SystemAlertService::WriteRowAsync"] =
+            "Writes sprk_systemalert only (EntityLogicalName, a constant): the alert columns SystemAlertState gives, conditional on the row version; never a document.",
         // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
         // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",

@@ -4,6 +4,7 @@
   "actionCode": "docket-interpret",
   "actionVersion": "0123456789abcdef",
   "model": "example-model",
+  "answeringModel": "example-model-2025-04-14",
   "modelTier": "Fast",
   "gate": {
     "high": 0.999,

@@ -76,7 +76,7 @@ public class EmailReturn : IntakeDoorReturnBase
         /// <summary>The request did not come in by email: it is never answered by email.</summary>
         public const string NotAnEmailRequest = "not_an_email_request";
 
-        /// <summary>An output does not have the ordinary level after the release: a person or a parent narrowed it.</summary>
+        /// <summary>An output does not have the ordinary level after the release: a person, a parent or a subject document narrowed it.</summary>
         public const string OutputKeptRestricted = "output_kept_restricted";
 
         /// <summary>An email of the run or the request is under a secure record, or restricted itself or through a record above it.</summary>
@@ -218,7 +218,7 @@ public class EmailReturn : IntakeDoorReturnBase
         }
 
         IReadOnlyList<CommunicationPostSendAttachment> attachments = [];
-        var held = await ReleaseOutputsAsync(context, cancellationToken, async (outputs, narrowed) =>
+        var (held, documents) = await ReleaseOutputsAsync(context, cancellationToken, async (outputs, narrowed) =>
         {
             // A narrowed output is not emailed, and the email is never a part of the outputs.
             if (narrowed > 0)
@@ -236,7 +236,14 @@ public class EmailReturn : IntakeDoorReturnBase
             return held;
         }
 
-        return await SendOnceAsync(context, addressing, attachments, cancellationToken).ConfigureAwait(false);
+        // Without documents nothing is released, and the requester is written to only where the request may be answered now, as always.
+        if (documents == Returned.None
+            && await CheckFilingAsync(context, addressing.RequesterContactId, cancellationToken).ConfigureAwait(false) is { } refused)
+        {
+            return Hold(context, IntakeRunCodes.ReturnMessageFailed, refused);
+        }
+
+        return await SendOnceAsync(context, addressing, attachments, documents, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -405,14 +412,16 @@ public class EmailReturn : IntakeDoorReturnBase
     }
 
     private async Task<IntakeDoorReturnOutcome> SendOnceAsync(
-        IntakeReturnContext context, Addressing to, IReadOnlyList<CommunicationPostSendAttachment> attachments, CancellationToken ct)
+        IntakeReturnContext context, Addressing to, IReadOnlyList<CommunicationPostSendAttachment> attachments, Returned documents,
+        CancellationToken ct)
     {
+        var none = documents == Returned.None;
         var email = new SendCommunicationRequest
         {
             To = [to.Requester],
             Cc = [to.AttorneyAddress],
-            Subject = $"Request {to.Reference}: reviewed documents",
-            Body = BuildBody(to.Reference, to.AttorneyName),
+            Subject = none ? $"Request {to.Reference}: reviewed" : $"Request {to.Reference}: reviewed documents",
+            Body = BuildBody(to.Reference, to.AttorneyName, none ? WithoutDocumentsText : EmailText),
             BodyFormat = BodyFormat.HTML,
             SendMode = SendMode.SharedMailbox,
             FromMailbox = to.Mailbox,
@@ -421,8 +430,8 @@ public class EmailReturn : IntakeDoorReturnBase
             Associations = [new CommunicationAssociation { EntityType = IntakeRunStore.RequestEntity, EntityId = context.RequestId }],
             InReplyToMessageId = to.Parent,
             ReplyParentSetByServer = true,
-            AttachmentDocumentIds = attachments.Select(a => a.DocumentId).ToArray(),
-            PinnedAttachments = attachments,
+            AttachmentDocumentIds = none ? null : attachments.Select(a => a.DocumentId).ToArray(),
+            PinnedAttachments = none ? null : attachments,
         };
 
         // Marker BEFORE the send (FR-07; one email per run).
@@ -532,10 +541,10 @@ public class EmailReturn : IntakeDoorReturnBase
     }
 
     /// <summary>The body: the fixed sentence, the request number and the attorney's name, each encoded.</summary>
-    internal static string BuildBody(string reference, string attorneyName)
+    internal static string BuildBody(string reference, string attorneyName, string text = EmailText)
     {
         var encoder = HtmlEncoder.Default;
-        return $"<p>{encoder.Encode(EmailText)}</p><p>Request: {encoder.Encode(reference)}</p>"
+        return $"<p>{encoder.Encode(text)}</p><p>Request: {encoder.Encode(reference)}</p>"
                + $"<p>Reviewed by {encoder.Encode(attorneyName)}</p>";
     }
 

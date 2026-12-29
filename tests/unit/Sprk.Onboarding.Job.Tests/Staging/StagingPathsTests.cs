@@ -1,4 +1,6 @@
 using FluentAssertions;
+using Spaarke.Dataverse.Invariants;
+using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Staging;
 using Xunit;
 
@@ -21,8 +23,100 @@ public class StagingPathsTests
     [Fact]
     public void Report_AndLedger_BuildTheDocumentedLayout()
     {
-        StagingPaths.Report(Batch, StagingReportName.Validation).Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/reports/validation.json");
+        StagingPaths.Report(Batch, StagingReportName.ValidationLatest).Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/reports/validation-latest.json");
         StagingPaths.LedgerEntry(Batch, "sprk_event", "00003-9f2c").Should().Be("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/ledger/sprk_event/00003-9f2c.json");
+    }
+
+    private const string Hash = "0123456789abcdef0123456789abcdeffedcba9876543210fedcba9876543210";
+
+    [Fact]
+    public void WhatIsNamedByItsHash_CarriesTheHash()
+    {
+        StagingPaths.ValidationReport(Batch, Hash).Should().Be($"0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/reports/validation-{Hash}.json");
+        StagingPaths.RowsFile(Batch, Hash).Should().Be($"0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/reports/rows-{Hash}.csv");
+        StagingPaths.DecisionTable(Hash, "sprk_matter").Should().Be("d0123456789abcdef0123456789abcdef_sprk_matter");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0123456789ABCDEF0123456789ABCDEFFEDCBA9876543210FEDCBA9876543210")]
+    [InlineData("0123456789abcdef0123456789abcdeffedcba9876543210fedcba987654321")]
+    [InlineData("0123456789abcdef0123456789abcdeffedcba9876543210fedcba98765432100")]
+    [InlineData("0123456789abcdef0123456789abcdeffedcba9876543210fedcba9876543210\n")]
+    [InlineData("../3456789abcdef0123456789abcdeffedcba9876543210fedcba9876543210")]
+    public void AValueThatIsNoHash_NamesNothing(string? sha256)
+    {
+        foreach (var name in new Func<string>[]
+                 {
+                     () => StagingPaths.ValidationReport(Batch, sha256!),
+                     () => StagingPaths.RowsFile(Batch, sha256!),
+                     () => StagingPaths.DecisionTable(sha256!, "sprk_matter"),
+                 })
+        {
+            name.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("sha256");
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("a/b")]
+    [InlineData("this_table_name_is_too_long_for")]
+    public void DecisionTable_ATableThatGivesNoName_IsRefused(string table) =>
+        FluentActions.Invoking(() => StagingPaths.DecisionTable(Hash, table)).Should().Throw<ArgumentException>();
+
+    [Fact]
+    public void MappedTable_NamesTheRunAndTheName()
+    {
+        var run = Guid.Parse("0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9");
+
+        var table = StagingPaths.MappedTable(run, "sprk_matter");
+
+        table.Should().Be("m0a1b2c3d4e5f60718293a4b5c6d7e8f9_sprk_matter");
+        StagingPaths.RowPart(Batch, StagingArea.Mapped, table, 0).Should().Contain($"/mapped/{table}/");
+        StagingPaths.MappedTable(Guid.NewGuid(), "sprk_matter").Should().NotBe(table);
+        StagingPaths.IsExtractTable(table).Should().BeFalse("a mapped table is not removed as a raw one");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Sprk_Matter")]
+    [InlineData("a/b")]
+    [InlineData("..")]
+    [InlineData("matter\n")]
+    public void MappedTable_ANameThatGivesNoTableName_IsRefusedWithoutEchoingIt(string? name)
+    {
+        var act = () => StagingPaths.MappedTable(Guid.NewGuid(), name!);
+
+        act.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("name");
+    }
+
+    [Fact]
+    public void MappedTable_WithoutARun_IsRefused()
+    {
+        var act = () => StagingPaths.MappedTable(Guid.Empty, "sprk_matter");
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void MappedTable_NameAtTheLengthLimit_IsAccepted_AndOneOver_IsRefused()
+    {
+        var run = Guid.NewGuid();
+
+        StagingPaths.MappedTable(run, new string('x', 30)).Should().HaveLength(64);
+        var act = () => StagingPaths.MappedTable(run, new string('x', 31));
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void MappedTable_EveryTableWithADescriptor_HasAName()
+    {
+        var tables = new TableDescriptorRegistry(TableDescriptorFile.Embedded(), RecordInvariants.Entries).Tables;
+
+        tables.Should().NotBeEmpty().And.AllSatisfy(table =>
+            FluentActions.Invoking(() => StagingPaths.MappedTable(Guid.NewGuid(), table)).Should().NotThrow());
     }
 
     [Fact]
@@ -98,6 +192,8 @@ public class StagingPathsTests
             () => StagingPaths.RowPart(Guid.Empty, StagingArea.Raw, "t", 1),
             () => StagingPaths.AreaPrefix(Guid.Empty, StagingArea.Raw),
             () => StagingPaths.Report(Guid.Empty, StagingReportName.Load),
+            () => StagingPaths.ValidationReport(Guid.Empty, Hash),
+            () => StagingPaths.RowsFile(Guid.Empty, Hash),
             () => StagingPaths.LedgerEntry(Guid.Empty, "t", "c"),
             () => StagingPaths.LedgerPrefix(Guid.Empty, "t"),
         }.Should().AllSatisfy(act => act.Should().Throw<ArgumentException>());

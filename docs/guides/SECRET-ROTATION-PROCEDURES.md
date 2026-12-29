@@ -1,10 +1,16 @@
 # Secret Rotation Procedures
 
-> **Last Updated**: 2026-10-05 (Redis: no key to rotate — task 242/242b)
+> **Last Updated**: 2026-12-28 (production is per customer; the shared production vault is gone). 2026-10-05 (Redis: no key to rotate — task 242/242b)
 >
 > **Applies To**: Spaarke Production Environment
 >
 > **Automation Script**: `scripts/Rotate-Secrets.ps1`
+
+> ⚠️ **Production has no shared secrets to rotate any more.** `sprk-platform-prod-kv` and the app `spaarke-bff-prod` were
+> deleted with the shared stack on 2026-08-31, so `Rotate-Secrets.ps1 -Scope Platform` (also part of `-Scope All`) with the
+> default `-Environment prod` targets names that no longer exist. In a customer environment the BFF reaches Storage, Service
+> Bus and Redis with its managed identity: keys are disabled there, and `-Scope Customer` reports "nothing to rotate". In the
+> checks below, replace `{customerId}` and use the customer's own subscription.
 
 ---
 
@@ -44,15 +50,15 @@ All Spaarke secrets are stored in Azure Key Vault (per FR-08 — zero plaintext 
 
 | Secret Name | Type | Source Resource | Rotation Method |
 |-------------|------|-----------------|-----------------|
-| `Storage-ConnectionString` | Storage account key | sprk{customerId}{env}sa | Automated (`Rotate-Secrets.ps1 -SecretType StorageKey`) |
-| `ServiceBus-ConnectionString` | Service Bus access key | sprk-{customerId}-{env}-sb | Automated (`Rotate-Secrets.ps1 -SecretType ServiceBus`) |
+| ~~`Storage-ConnectionString`~~ | ~~Storage account key~~ | — | Not created for customer stamps: shared-key access is disabled, managed identity only (task 244). Nothing to rotate. |
+| ~~`ServiceBus-ConnectionString`~~ | ~~Service Bus access key~~ | — | Not created for customer stamps: SAS is disabled, managed identity only (task 244). Nothing to rotate. |
 | ~~`Redis-ConnectionString`~~ | ~~Redis access key~~ | — | Not created for customer stamps — the stamp cache is Azure Managed Redis, Entra only (task 242). Nothing to rotate. |
 
 ### Secrets Not Managed by Rotate-Secrets.ps1
 
 | Secret | Location | Rotation Method |
 |--------|----------|-----------------|
-| Azure-managed SSL certificates | App Service (api.spaarke.com) | Auto-renewed by Azure |
+| Azure-managed SSL certificates | App Service (`*.azurewebsites.net`) | Auto-renewed by Azure |
 | Managed identity credentials | App Service system-assigned identity | Auto-rotated by Azure (no manual action) |
 | GitHub Actions secrets | GitHub repository settings | Manual — see [Manual Procedures](#manual-procedures) |
 
@@ -138,7 +144,7 @@ Verify all entries show `Success`. Investigate any `Failed` entries.
 **Step 4 — Verify application health**:
 The script automatically restarts the App Service and runs a health check after platform rotation. Confirm manually:
 ```powershell
-curl https://api.spaarke.com/healthz
+curl https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
 # Expected: 200 OK — "Healthy"
 ```
 
@@ -272,7 +278,7 @@ Use `-Force` to skip confirmation prompts during an emergency.
 
 **Step 3 — Verify the application is healthy**:
 ```powershell
-curl https://api.spaarke.com/healthz
+curl https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
 ```
 
 If the health check fails, check the audit log for rotation failures:
@@ -283,7 +289,7 @@ Get-Content .\logs\secret-rotation-*.log | Where-Object { $_ -match "ERROR|Faile
 **Step 4 — Check for unauthorized access**:
 - Review Azure Activity Log for the affected resources:
   ```powershell
-  az monitor activity-log list --resource-group rg-spaarke-platform-prod --start-time (Get-Date).AddDays(-7).ToString("yyyy-MM-dd") --query "[?authorization.action=='Microsoft.KeyVault/vaults/secrets/getSecret/action']"
+  az monitor activity-log list --subscription <customer subscription id> --resource-group rg-spaarke-{customerId}-prod --start-time (Get-Date).AddDays(-7).ToString("yyyy-MM-dd") --query "[?authorization.action=='Microsoft.KeyVault/vaults/secrets/getSecret/action']"
   ```
 - Review Key Vault diagnostic logs for unusual access patterns.
 - Review Entra ID sign-in logs for the affected app registration.
@@ -305,11 +311,11 @@ After any rotation (scheduled or emergency), verify the following:
 
 ```powershell
 # Basic health
-curl https://api.spaarke.com/healthz
+curl https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
 # Expected: 200 — "Healthy"
 
 # Dataverse connectivity
-curl https://api.spaarke.com/healthz/dataverse
+curl https://sprk-{customerId}-prod-api.azurewebsites.net/healthz/dataverse
 # Expected: 200 — "healthy"
 ```
 
@@ -341,7 +347,7 @@ The log contains a JSON summary at the end with counts of succeeded, failed, and
 | Secret Type | Verification Command |
 |-------------|---------------------|
 | Storage | `az storage container list --account-name sprk{cid}{env}sa --auth-mode login` |
-| Service Bus | `az servicebus namespace show --name sprk-{cid}-{env}-sb --resource-group rg-spaarke-{cid}-{env} --query status` |
+| Service Bus | `az servicebus namespace show --name spaarke-{cid}-{env}-sbus --resource-group rg-spaarke-{cid}-{env} --query status` |
 | Entra ID | `az ad app credential list --id <app-id> --query "[].{name:displayName, expiry:endDateTime}"` |
 
 ---
@@ -380,12 +386,12 @@ az role assignment create `
 **Fix**:
 1. Restart the App Service manually:
    ```powershell
-   az webapp restart --name spaarke-bff-prod --resource-group rg-spaarke-platform-prod
+   az webapp restart --subscription <customer subscription id> --name sprk-{customerId}-prod-api --resource-group rg-spaarke-{customerId}-prod
    ```
 2. Wait 30 seconds, then re-check `/healthz`.
 3. If still unhealthy, check App Service logs:
    ```powershell
-   az webapp log tail --name spaarke-bff-prod --resource-group rg-spaarke-platform-prod
+   az webapp log tail --subscription <customer subscription id> --name sprk-{customerId}-prod-api --resource-group rg-spaarke-{customerId}-prod
    ```
 
 ### Entra ID Rotation Fails with "Insufficient privileges"

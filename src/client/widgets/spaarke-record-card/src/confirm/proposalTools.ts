@@ -47,7 +47,8 @@ export const PROPOSAL_TOO_LARGE_REASON = 'record.proposal_too_large';
 /** One-line texts of the confirm card. Plain words; no code, no tool name. */
 export const CONFIRM_MESSAGES = {
   malformed: 'The change could not be read. Ask Copilot to update the record again.',
-  notFound: 'This change was not found. It may have expired or already been saved. Ask Copilot to update the record again.',
+  notFound:
+    'This change was not found. It may have expired or already been saved. Ask Copilot to update the record again.',
   signIn: 'Spaarke could not tell who you are. Sign in again, then ask Copilot to update the record.',
   unavailable: 'Spaarke could not read the change just now. Ask Copilot to update the record again in a moment.',
   host: 'Your host did not answer. Ask Copilot to update the record again in a moment.',
@@ -59,7 +60,8 @@ export const CONFIRM_MESSAGES = {
   saveInProgress: 'Your earlier Save is still being processed. Press Save again in a moment to see how it ended.',
   saveRefused: 'The changes could not be saved.',
   fileNotSaved: 'The file could not be saved to the documents. Nothing was changed. You can press Save to try again.',
-  saveMaybeSaved: 'Spaarke cannot tell whether your earlier Save went through. Open the record to check before you try again.',
+  saveMaybeSaved:
+    'Spaarke cannot tell whether your earlier Save went through. Open the record to check before you try again.',
   saveMaybeSavedHint: 'Open the record to check whether the changes were saved.',
   saveAlreadySaved: 'These changes were already saved with other choices. Open the record to check.',
   saveAlreadySavedHint: 'Open the record to check.',
@@ -68,12 +70,15 @@ export const CONFIRM_MESSAGES = {
   cancelled: 'Cancelled. Nothing was saved.',
   cancelMaybeSaved: 'Your earlier Save may have gone through; open the record to check.',
   cancelAlreadySaved: 'These changes were already saved, so there is nothing to cancel.',
-  cancelUnconfirmed: 'Spaarke could not confirm that the change was discarded. Nothing was saved; it will expire on its own.',
+  cancelUnconfirmed:
+    'Spaarke could not confirm that the change was discarded. Nothing was saved; it will expire on its own.',
   linkNotOpened: 'Your host did not open that link. Open the record from the Spaarke Console.',
   savedFile: 'The file was saved.',
 } as const;
 
-export type ReadOutcome = { status: 'ok'; proposal: Proposal } | { status: 'failed'; kind: 'not-found' | 'error'; message: string };
+export type ReadOutcome =
+  | { status: 'ok'; proposal: Proposal }
+  | { status: 'failed'; kind: 'not-found' | 'error'; message: string };
 
 /** The message the tool sent in its failure body (`{ reasonCode, message, status }`), when it sent one. */
 function toolMessage(result: WidgetToolResult): string | null {
@@ -112,7 +117,9 @@ export async function readProposal(transport: WidgetMcpTransport, draftId: strin
     return readFailure(result.reasonCode);
   }
   const proposal = parseProposal(result.structuredContent);
-  return proposal ? { status: 'ok', proposal } : { status: 'failed', kind: 'error', message: CONFIRM_MESSAGES.malformed };
+  return proposal
+    ? { status: 'ok', proposal }
+    : { status: 'failed', kind: 'error', message: CONFIRM_MESSAGES.malformed };
 }
 
 /** What Save did. `saved` carries the summary card when the tool sent a readable one (else the widget reads the card itself). */
@@ -166,6 +173,60 @@ export async function saveProposal(
   return { status: 'saved', card, warnings, notices, fileOnly };
 }
 
+/** The record of a proposal, as the model knows it. */
+export function recordName(proposal: Proposal): string {
+  return `${proposal.recordType} ${proposal.recordNumber ?? proposal.recordId}`;
+}
+
+/** The find tool reads the search index, which follows a save with a delay. */
+const SEARCH_LAGS = 'Spaarke search can show the old values for a while.';
+
+/**
+ * What the model is told once Save has an answer (#4850): it cannot see the card, so it would go on saying that the change is waiting. It names what
+ * was saved (the user may have unticked a change) and never reports a doubtful outcome as saved or as not saved. It also says that search lags: live, the
+ * model checked a confirmed save with a search, got the old value from the index and answered that it could not confirm the save.
+ */
+export function saveContext(
+  outcome: SaveOutcome,
+  proposal: Proposal,
+  args: Record<string, unknown>,
+  earlierUnknown: boolean
+): string {
+  const record = recordName(proposal);
+  const notKnown = `The user pressed Save on the Spaarke card for ${record}, but it is not known whether the changes were saved. Do not say either. ${SEARCH_LAGS} Show the record by its number so the user can check it.`;
+  switch (outcome.status) {
+    case 'saved': {
+      const fields = Array.isArray(args.fields) ? args.fields : [];
+      const labels = proposal.changes.filter(c => fields.includes(c.field)).map(c => c.label);
+      const parts = [`The user pressed Save on the Spaarke card for ${record}.`];
+      if (labels.length > 0) parts.push(`These changes are saved in Spaarke: ${labels.join(', ')}.`);
+      // A warning is one line per file that was NOT saved, so with one the files are never called saved as a whole.
+      if (args.saveFile === false)
+        parts.push('The attached files were not saved to its documents: the user chose not to.');
+      else if (args.saveFile === true && outcome.warnings.length === 0)
+        parts.push('The attached files are saved to its documents.');
+      else if (args.saveFile === true)
+        parts.push('The attached files are saved to its documents, except as follows.', ...outcome.warnings);
+      return [
+        ...parts,
+        'Nothing on that card is waiting to be saved.',
+        `Spaarke confirmed this, so it needs no check. ${SEARCH_LAGS}`,
+      ].join(' ');
+    }
+    case 'unknown':
+    case 'maybe-saved':
+      return notKnown;
+    case 'already-saved':
+      return `Changes from the Spaarke card for ${record} were already saved earlier. The last Save changed nothing more. ${SEARCH_LAGS} Showing the record by its number opens its current values for the user.`;
+    case 'gone':
+      return `The proposal on the Spaarke card for ${record} no longer exists: it expired, was cancelled or was already saved. ${SEARCH_LAGS} Showing the record by its number opens its current values for the user.`;
+    default:
+      // This text replaces the previous one: a refusal does not settle an earlier Save that got no answer.
+      if (earlierUnknown) return notKnown;
+      return `The user pressed Save on the Spaarke card for ${record}, but Spaarke refused it and that Save changed nothing.`;
+  }
+}
+
 /**
  * `discarded`: the proposal was deleted; `gone`: it was already gone (expired, or consumed by a Save); `unconfirmed`: no answer;
  * `already-saved`: the server says a Save of it went through (`record.already_saved`); `maybe-saved`: the server says an earlier Save may have
@@ -174,7 +235,11 @@ export async function saveProposal(
 export type DiscardOutcome = 'discarded' | 'gone' | 'unconfirmed' | 'already-saved' | 'maybe-saved';
 
 /** Calls Cancel once. The card decides what a proposal that is already gone means (it depends on whether a Save may be outstanding). */
-export async function discardProposal(transport: WidgetMcpTransport, draftId: string, idempotencyKey: string): Promise<DiscardOutcome> {
+export async function discardProposal(
+  transport: WidgetMcpTransport,
+  draftId: string,
+  idempotencyKey: string
+): Promise<DiscardOutcome> {
   const result = await transport.callTool(SAVE_TOOL, buildDiscardArguments(draftId, idempotencyKey));
   if (result.isError !== true) return 'discarded';
   switch (result.reasonCode) {

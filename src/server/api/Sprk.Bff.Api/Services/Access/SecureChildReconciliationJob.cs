@@ -1883,7 +1883,8 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
             files.Unresolvable, passComplete);
         return new MakeSecureRelocationRun(mode, owing.Count, stranded.Count, files, passComplete, null)
         {
-            Taken = outcomes.Where(o => DocumentRelocationBatchResult.IsSettled(o)
+            // Task 172: "in place" here is only "in an allowed container"; the re-file pass also asks which of them.
+            Taken = outcomes.Where(o => (DocumentRelocationBatchResult.IsSettled(o) && o.State != RelocationState.InPlace)
                                         || o.State is RelocationState.HeldIsolated or RelocationState.CheckedOut
                                         || terminal.ContainsKey(o.DocumentId))
                 .Select(o => o.DocumentId).ToHashSet(),
@@ -2226,7 +2227,18 @@ public sealed class SecureChildReconciliationJob : IScheduledJob
                     continue;
                 }
 
-                if (derivation.Allows(candidates[documentId]))
+                // word-add-in-r1 task 172: a filed email's file whose Access Permission could not be told is asked for again.
+                if (derivation.IsPlaceUnknown)
+                {
+                    _logger.LogWarning(
+                        "[SECURE-CHILD-RECONCILE] refile run={RunId}: where the file of document {DocumentId} belongs is not known: {Reason}. "
+                        + "Nothing was moved.", runId, documentId, derivation.Reason);
+                    Undecidable(documentId);
+                    Handled(documentId, inWindow);
+                    continue;
+                }
+
+                if (derivation.Allows(candidates[documentId]) && !derivation.MovesFrom(candidates[documentId]))
                 {
                     inPlace++;
                     Handled(documentId, inWindow);

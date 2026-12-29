@@ -96,6 +96,24 @@ public sealed class SubmitAsRequestProposalTests
     }
 
     [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(InheritedAccessPermission.Limited, null, true)]
+    [InlineData(null, InheritedAccessPermission.Limited, true)] // only the second of the two files
+    public async Task ARequestWithALimitedCopy_IsNotNamedAfterAFile(int? emailLevel, int? secondDocumentLevel, bool neutral)
+    {
+        var world = new World();
+        SetLevel(world, World.Communication, World.Email, emailLevel);
+        SetLevel(world, IntakeRunStore.DocumentEntity, World.SecondDocument, secondDocumentLevel);
+
+        await world.AcceptAsync();
+
+        var request = world.Requests.Should().ContainSingle().Subject;
+        request.GetAttributeValue<string>("sprk_name").Should().Be(neutral
+            ? $"Email request {request.GetAttributeValue<DateTime>("createdon"):yyyy-MM-dd}"
+            : Path.GetFileNameWithoutExtension(World.FirstName));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ACopy_WhoseLevelCannotBeTold_IsNotMade(bool ofTheEmail)
@@ -143,6 +161,7 @@ public sealed class SubmitAsRequestProposalTests
         ASecureEmail, ARestrictedEmail, AFilingNotComplete, AFilingNotWritten, AnIntakeMailboxReceivedIt, TheMailboxesNotTold,
         ADocumentRestrictedItself, ADocumentUnderASecureMatter, ADocumentUnderARestrictedMatter, ADocumentsFilingNotTold,
         ADocumentOfASecureEmail, ADocumentOfARestrictedRequest, ACopyOfASecureDocument, ADocumentOfAnActivity, ADocumentWhoseRegardingIsNotTold,
+        ARegardingTypeWithoutARecord,
         AlreadyDismissed, DismissedWhileTheFilesAreRead, TooManyFiles, AnAttachmentWithoutADocument, AttachmentsNotStored, AnInactiveDocument,
         AFileInAnotherPlace, AFilesPlaceNotTold, AFileThatIsGone, AFileNotRead, TheAttachmentsNotTold,
         NoStorage, TheStorageNotTold, APersonWhoMayNotStore, NoOwnerForTheRequest, NoOwnerForTheDecision, TheRequestNotTold,
@@ -173,6 +192,7 @@ public sealed class SubmitAsRequestProposalTests
     [InlineData(Refusal.ACopyOfASecureDocument, 409, SubmitAsRequestAccept.EmailRefusedCode)]
     [InlineData(Refusal.ADocumentOfAnActivity, 503, IntakeSubmitEndpoints.UnavailableCode)]
     [InlineData(Refusal.ADocumentWhoseRegardingIsNotTold, 503, IntakeSubmitEndpoints.UnavailableCode)]
+    [InlineData(Refusal.ARegardingTypeWithoutARecord, 409, SubmitAsRequestAccept.EmailRefusedCode)]
     [InlineData(Refusal.AlreadyDismissed, 409, "PROPOSAL_ALREADY_RESOLVED")]
     [InlineData(Refusal.DismissedWhileTheFilesAreRead, 409, "PROPOSAL_ALREADY_RESOLVED")]
     [InlineData(Refusal.TooManyFiles, 409, SubmitAsRequestAccept.FilesRefusedCode)]
@@ -308,6 +328,9 @@ public sealed class SubmitAsRequestProposalTests
                 break;
             case Refusal.AnAttachmentWithoutADocument:
                 world.Set(World.Attachment, world.Dataverse.All(World.Attachment)[0].Id, document, null);
+                break;
+            case Refusal.ARegardingTypeWithoutARecord:
+                world.Set(email, World.Email, "sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", Guid.NewGuid()));
                 break;
             case Refusal.AttachmentsNotStored:
                 RemoveTheAttachments(world);
@@ -737,6 +760,101 @@ public sealed class SubmitAsRequestProposalTests
         world.Runs.Should().ContainSingle();
         world.Intake.Uploads.Should().HaveCount(uploads);
         world.Intake.RunJobsSent.Should().Be(1);
+    }
+
+    // ── The record of a run that another person finds under way ──────────────────────────────────────────────────
+
+    /// <summary>Alex's run is sent and the record of the decision is not written: the suggestion still looks open.</summary>
+    private static async Task<World> AStartedRunWithoutItsRecordAsync()
+    {
+        var world = new World { DecisionFault = new TimeoutException("down") };
+        (await RefusalOf(() => world.AcceptAsync(World.Alex))).Code.Should().Be(SubmitAsRequestAccept.AuditFailedCode);
+        world.DecisionFault = null;
+        world.Decisions.Should().BeEmpty();
+        return world;
+    }
+
+    [Fact]
+    public async Task ASecondPersonsAttempt_RecordsTheDecisionOfThePersonWhoStartedTheRun_AndIsAnsweredAsBefore()
+    {
+        var world = await AStartedRunWithoutItsRecordAsync();
+        var uploads = world.Intake.Uploads.Count;
+
+        var answer = await RefusalOf(() => world.AcceptAsync(World.Robin));
+
+        answer.StatusCode.Should().Be(409);
+        answer.Code.Should().Be(SubmitAsRequestAccept.AlreadySubmittedCode);
+        var decision = world.Decisions.Should().ContainSingle().Subject;
+        decision.Id.Should().Be(SubmitAsRequestAccept.AuditRowIdFor(World.Email));
+        World.ActionOf(decision).Should().Be(Applied);
+        decision.GetAttributeValue<string>("sprk_actor").Should().Be(World.Alex.SystemUserId.ToString());
+        decision.GetAttributeValue<string>("sprk_targetrecordid").Should().Be(World.RequestId.ToString());
+        world.Intake.Uploads.Should().HaveCount(uploads);
+        world.Intake.RunJobsSent.Should().Be(1);
+
+        // Recorded now: nobody is offered it again, and nothing more is written.
+        await ShouldChangeNothingAsync(world, () => world.DismissAsync(World.Robin));
+        var asked = world.Intake.OwnerQuestions.Count;
+        await ShouldChangeNothingAsync(world, () => world.AcceptAsync(World.Robin));
+        world.Intake.OwnerQuestions.Should().HaveCount(asked, "the record is there: nothing more is asked for it");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecondPersonsAttempt_WhoseRecordCannotBeWritten_IsStillToldItIsSubmitted_AndTheFailureIsLogged(bool ownerRefused)
+    {
+        var world = await AStartedRunWithoutItsRecordAsync();
+        if (ownerRefused)
+            world.DecisionOwner = RecordOwnerResolution.Refused("owner-refused-for-the-test", "no owner");
+        else
+            world.DecisionFault = new TimeoutException("down");
+
+        var answer = await RefusalOf(() => world.AcceptAsync(World.Robin));
+
+        answer.StatusCode.Should().Be(409);
+        answer.Code.Should().Be(SubmitAsRequestAccept.AlreadySubmittedCode);
+        world.Decisions.Should().BeEmpty();
+        world.Intake.Bed.Logs.AllText().Should().Contain($"the decision for request {World.RequestId} was not recorded");
+    }
+
+    public enum Initiator
+    {
+        NotStored,
+        NoUserRow,
+        AnApplicationUser,
+    }
+
+    [Theory]
+    [InlineData(Initiator.NotStored)]
+    [InlineData(Initiator.NoUserRow)]
+    [InlineData(Initiator.AnApplicationUser)]
+    public async Task ASecondPersonsAttempt_RecordsNothing_WhenTheRunNamesNoPerson(Initiator initiator)
+    {
+        var world = await AStartedRunWithoutItsRecordAsync();
+        if (initiator == Initiator.AnApplicationUser)
+            world.Set("systemuser", World.Alex.SystemUserId, "applicationid", Guid.NewGuid());
+        else
+            world.Set(IntakeRunStore.RunEntity, World.RunId, IntakeRunStore.RunInitiatedBy,
+                initiator == Initiator.NoUserRow ? new EntityReference("systemuser", Guid.NewGuid()) : null);
+
+        await ShouldChangeNothingAsync(world, () => world.AcceptAsync(World.Robin));
+
+        world.Decisions.Should().BeEmpty();
+    }
+
+    /// <summary>The first person's retry lands while the second person's attempt is about to write the same record.</summary>
+    [Fact]
+    public async Task BothPeopleRecordingAtOnce_LeaveOneRecord_AndNeitherGetsAFault()
+    {
+        var world = await AStartedRunWithoutItsRecordAsync();
+        world.BeforeTheDecisionIsWritten = () => world.AcceptAsync(World.Alex);
+        var loggedBefore = world.Intake.Bed.Logs.AllText().Length;
+
+        (await RefusalOf(() => world.AcceptAsync(World.Robin))).Code.Should().Be(SubmitAsRequestAccept.AlreadySubmittedCode);
+
+        world.Decisions.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_actor").Should().Be(World.Alex.SystemUserId.ToString());
+        world.Intake.Bed.Logs.AllText()[loggedBefore..].Should().NotContain("was not written").And.NotContain("was not recorded");
     }
 
     [Fact]

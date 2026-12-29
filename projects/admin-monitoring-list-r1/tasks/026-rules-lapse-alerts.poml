@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="026" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Rules: Tasks nobody could be given, run stopped at its limit</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>blocked: lapse of rights in spaarke-rules-engine-r1; uac-r2 reviews the producer</gate>
+    <status>blocked</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Counts business records: totals only</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Depends on work in another project</parallel-reason>
+    <deps>017</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Raise one row with the number of Tasks that nobody could be given, and one when a run stopped at its limit.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Both problems show in the list and close themselves.</goal>
+  <context>
+    <background>Both come from the lapse of rights, which the rules engine has planned but not built. Requirements: FR-24.</background>
+    <relevant-files>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/RulesLapseAlertTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/tasks/TASK-INDEX.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">Step 1 review and merge</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-24">rules:tasks-unassigned is one row with a total, resolved at 0. rules:run-limit is raised by the run that stopped and resolved by a later complete run.</constraint>
+    <constraint source="NFR-01">The total is never split by matter, client or person.</constraint>
+    <constraint source="project">spaarke-rules-engine-r1 owns the run: agree on both calls before starting.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="TASK-INDEX.md" location="projects/spaarke-rules-engine-r1/tasks/TASK-INDEX.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the run as built and agree on the two calls.</step>
+    <step order="2">Add the codes and the calls.</step>
+    <step order="3">Ask uac-r2 to review the producer.</step>
+    <step order="4">Write the tests; measure the publish size.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertService.cs</existing>
+    <extension>Yes for the code: two calls are added. Only the test file is new.</extension>
+    <cost-of-doing-nothing>Tasks without a person, and a run that stopped, are seen only in the log.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/RulesLapseAlertTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests for raise and resolve of both codes.</criterion>
+    <criterion testable="true">Negative: a run that stops does not close its own row.</criterion>
+    <criterion testable="true">uac-r2 agreed to the producer at the merged commit.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

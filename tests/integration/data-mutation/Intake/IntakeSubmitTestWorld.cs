@@ -109,11 +109,17 @@ internal sealed class IntakeSubmitTestWorld
                     throw createFault;
                 }
 
-                Bed.Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, request.Id!.Value)
+                var row = new Entity(IntakeRunStore.DocumentEntity, request.Id!.Value)
                 {
                     ["statecode"] = new OptionSetValue(0),
                     [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, request.RelatedServiceRequestId!.Value),
-                });
+                };
+                if (request.AccessPermission is { } level)
+                {
+                    row["sprk_accesspermission"] = new OptionSetValue(level);
+                }
+
+                Bed.Dataverse.Seed(row);
                 return DocumentCreateFault is { } twinFault ? throw twinFault : request.Id!.Value.ToString();
             });
         Documents.Setup(d => d.UpdateDocumentAsync(It.IsAny<string>(), It.IsAny<UpdateDocumentRequest>(), It.IsAny<CancellationToken>()))

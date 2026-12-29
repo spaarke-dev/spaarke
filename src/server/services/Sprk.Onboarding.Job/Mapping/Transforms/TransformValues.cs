@@ -7,6 +7,8 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 /// <summary>What the transform functions share: how a staged value reads as text, and the words of the argument checks.</summary>
 internal static class TransformValues
 {
+    private const string StagedDateFormat = "yyyy-MM-ddTHH:mm:sszzz"; // what parse_date gives
+
     /// <summary>
     /// A staged value as text, the same on every machine: a text as it is, a number in digits with a point and no trailing zeros, a
     /// two-option value as <c>true</c> or <c>false</c>. Null for null.
@@ -23,6 +25,12 @@ internal static class TransformValues
 
     /// <summary>The value's text without the space around it, or null when there is none: null, empty and blank are the same absence.</summary>
     public static string? Trimmed(object? value) => Text(value)?.Trim() is { Length: > 0 } text ? text : null;
+
+    /// <summary>The day, time and offset that a staged date states, or null when the value states none.</summary>
+    public static DateTimeOffset? Moment(object? value) =>
+        value is string text && DateTimeOffset.TryParseExact(text, StagedDateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment)
+            ? moment
+            : null;
 
     /// <summary>The constant text of argument <paramref name="index"/>, or null when it is a column, another kind of value or empty.</summary>
     public static string? ConstantText(IReadOnlyList<TransformArgument> arguments, int index) =>
