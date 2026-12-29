@@ -127,6 +127,7 @@ public class IpClassificationRulesTests
         IpErrorCodes.IpTypeMismatch.Should().Be("ip_filingtype_iptype_mismatch");
         IpErrorCodes.ParentMissing.Should().Be("ip_parent_missing");
         IpErrorCodes.ParentNotAllowed.Should().Be("ip_parent_not_allowed");
+        IpErrorCodes.ParentNotPossible.Should().Be("ip_parent_not_possible");
         IpErrorCodes.RequiredLinkMissing.Should().Be("ip_required_link_missing");
         IpErrorCodes.RequiredFactMissing.Should().Be("ip_required_fact_missing");
     }

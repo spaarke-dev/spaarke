@@ -297,6 +297,19 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# What is printed or thrown of a failed call: the step, its table and column, and the HTTP status code; nothing else of the error, which
+# can hold an id, an account or an address. A text that this script throws itself is kept whole.
+function Get-DvFailure($Failure, [string]$Step) {
+    if ($Failure.Exception.WasThrownFromThrowStatement) { return $Failure.Exception.Message }
+    $code = $Failure.Exception.Response.StatusCode
+    "$(if ($Step) { "$Step failed: " })$(if ($code) { "HTTP $([int]$code)" } else { 'no HTTP status' })"
+}
+# Every failure that no `catch` below takes. $Step names where the run is.
+$Step = 'getting a Dataverse token'
+trap {
+    if ($_.Exception.WasThrownFromThrowStatement) { break }
+    throw (Get-DvFailure $_ $Step)
+}
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; run -Apply first, then -Verify.' }
 if ($Revert -and $Verify) { throw '-Revert and -Verify are separate modes.' }
@@ -539,7 +552,7 @@ function Set-ColumnSecured([string]$Column, [bool]$Value) {
         # ONCE with the Boolean cast and the OptionSet expanded; any other type, or a second refusal, throws. Either way the
         # failed PUT left IsSecured unchanged, so nothing is masked.
         if ($typed.'@odata.type' -ne '#Microsoft.Dynamics.CRM.BooleanAttributeMetadata') { throw }
-        Write-Host "    PUT of $Table.$Column refused without its OptionSet ($($_.ErrorDetails.Message)); retrying once with the Boolean cast and `$expand=OptionSet..."
+        Write-Host "    PUT of $Table.$Column refused without its OptionSet ($(Get-DvFailure $_)); retrying once with the Boolean cast and `$expand=OptionSet..."
         $typed = Invoke-DvGet "$attrPath/Microsoft.Dynamics.CRM.BooleanAttributeMetadata?`$expand=OptionSet"
         $typed.IsSecured = $Value
         Invoke-DvWrite PUT $attrPath $typed @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null
@@ -554,6 +567,7 @@ function Report([string]$State, [string]$What) {
     if ($State -in 'MISSING', 'FAIL') { $gaps.Add($What) }
 }
 
+$Step = 'reading the environment'
 $org = (Invoke-DvGet 'organizations?$select=name').value[0].name
 Write-Host "Environment : $EnvironmentUrl (org '$org')"
 Write-Host "Target      : $Target ($(($Pairs | ForEach-Object { "$($_.Table).$($_.Column)" }) -join ', '))"
@@ -573,7 +587,7 @@ if ($Revert) {
                 if ((Read-ColumnSecurity $Table $p.Column).IsSecured) { Report 'FAIL' "$Table.$($p.Column) still reads as field-secured"; continue }
                 Report 'DONE' "$Table.$($p.Column) is not field-secured"
             }
-        } catch { Report 'FAIL' "$Table.$($p.Column) could not be reverted: $($_.Exception.Message)"; continue }
+        } catch { Report 'FAIL' "$Table.$($p.Column) could not be reverted: $(Get-DvFailure $_)"; continue }
 
         # The Ontology writer's own profile holds no row of a reverted column. Only once the column reads as not secured: a row taken from
         # a secured column would stop its writer. A row that Dataverse removed with the security is no longer found.
@@ -584,16 +598,16 @@ if ($Revert) {
             if ($rows.Count -eq 0) { continue }
             if ($IsDryRun) { Report 'WOULD' "remove '$OntologyProfileName''s permission on $Table.$($p.Column), if it is still there then"; continue }
             $cause = ''
-            foreach ($row in $rows) { try { Invoke-DvWrite DELETE "fieldpermissions($($row.fieldpermissionid))" $null | Out-Null } catch { $cause = $_.Exception.Message } }
+            foreach ($row in $rows) { try { Invoke-DvWrite DELETE "fieldpermissions($($row.fieldpermissionid))" $null | Out-Null } catch { $cause = Get-DvFailure $_ } }
             if (@((Invoke-DvGet $rowsPath).value | Where-Object { $_ }).Count -gt 0) { throw "the permission is still there. $cause" }
             Report 'DONE' "'$OntologyProfileName' holds no permission on $Table.$($p.Column)"
-        } catch { Report 'FAIL' "$Table.$($p.Column) is not field-secured, but '$OntologyProfileName''s permission on it could not be removed: $($_.Exception.Message)" }
+        } catch { Report 'FAIL' "$Table.$($p.Column) is not field-secured, but '$OntologyProfileName''s permission on it could not be removed: $(Get-DvFailure $_)" }
     }
     if (-not $IsDryRun) {
         # Every table of the target, also when this run changed nothing: it completes a run that stopped before the publish.
         $entities = ($TargetTables | ForEach-Object { "<entity>$_</entity>" }) -join ''
         try { Invoke-DvWrite POST 'PublishXml' @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null }
-        catch { Report 'FAIL' "the publish of $($TargetTables -join ', ') failed: $($_.Exception.Message)" }
+        catch { Report 'FAIL' "the publish of $($TargetTables -join ', ') failed: $(Get-DvFailure $_)" }
     }
     if ($gaps.Count -gt 0) {
         Write-Host "`nREVERT INCOMPLETE ($($gaps.Count)): fix the cause, then re-run it; it does only what is left, and publishes. Do not deploy an older BFF before it ends without a FAIL." -ForegroundColor Red
@@ -606,6 +620,7 @@ if ($Revert) {
 
 # ── PRECONDITIONS ───────────────────────────────────────────────────────────────────────────────────────────
 Write-Host "`nPreconditions"
+$Step = 'reading the preconditions'
 function Get-OtherWriter([string]$TableName, [string]$ColumnName) {
     # Every permission row, of a profile other than the writer and System Administrator, that grants create or update.
     @((Invoke-DvGet "fieldpermissions?`$select=canupdate,cancreate&`$expand=fieldsecurityprofileid(`$select=name)&`$filter=entityname eq '$TableName' and attributelogicalname eq '$ColumnName' and (canupdate eq 4 or cancreate eq 4)").value |
@@ -920,11 +935,15 @@ foreach ($p in $Pairs) {
     try { Invoke-DvGet "EntityDefinitions(LogicalName='$($p.Table)')/Attributes(LogicalName='$($p.Column)')?`$select=LogicalName" | Out-Null }
     catch {
         $missingColumns++
-        $hint = if ($p.Column -in $RelocationRecordColumns) { ' — run scripts/Set-DocumentRelocationSchema.ps1 -Apply first' } else { '' }
-        Report 'FAIL' "(p7) $($p.Table).$($p.Column) does not exist in this environment$hint"
+        # Only an HTTP 404 says that the column is not there; any other failure says that it was not read.
+        $why = Get-DvFailure $_
+        if ($why -eq 'HTTP 404') {
+            $hint = if ($p.Column -in $RelocationRecordColumns) { ' — run scripts/Set-DocumentRelocationSchema.ps1 -Apply first' } else { '' }
+            Report 'FAIL' "(p7) $($p.Table).$($p.Column) does not exist in this environment$hint"
+        } else { Report 'FAIL' "(p7) $($p.Table).$($p.Column) could not be read ($($why -replace '^no HTTP status$', 'no answer'))" }
         continue
     }
-    if ($IsIpTarget) { try { Read-ColumnSecurity $p.Table $p.Column | Out-Null } catch { Report 'FAIL' "(p7) $($_.Exception.Message)" } }
+    if ($IsIpTarget) { try { Read-ColumnSecurity $p.Table $p.Column | Out-Null } catch { Report 'FAIL' "(p7) $(Get-DvFailure $_ "reading $($p.Table).$($p.Column)")" } }
 }
 if ($missingColumns -eq 0) { Report 'OK' "(p7) every column to lock exists ($(($Pairs | ForEach-Object { "$($_.Table).$($_.Column)" }) -join ', '))" }
 
@@ -1126,6 +1145,7 @@ elseif ($IsIpTarget) {
     # (p11) as AccessMarkerColumns: no other profile grants create or update, checked before anything is secured. (c) reports it in the other modes.
     if ($Apply) {
         foreach ($p in $Pairs) {
+            $Step = "reading who else writes $($p.Table).$($p.Column)"
             foreach ($g in @(Get-OtherWriter $p.Table $p.Column)) { Report 'FAIL' "(p11) profile '$($g.fieldsecurityprofileid.name)' already grants create or update on $($p.Table).$($p.Column); only '$WriterProfileName'$(if (Test-OntologyWriterPair $p.Table $p.Column) { " and '$OntologyProfileName'" }) may" }
         }
     }
@@ -1169,6 +1189,7 @@ if ($Apply -and $gaps.Count -gt 0) {
 # leave internal users unable to edit a marker until the add. Adds only; a wrong member was a FAIL above (refused).
 if ($Apply -and $IsMarkerTarget) {
     Write-Host "`n(a0) $WriterProfileName"
+    $Step = "step (a0), the profile '$WriterProfileName' and its members"
     if (-not $writer) {
         Invoke-DvWrite POST 'fieldsecurityprofiles' @{ fieldsecurityprofileid = $TargetSpec.WriterProfileId; name = $WriterProfileName; description = $TargetSpec.WriterDescription } @{ 'MSCRM.SolutionUniqueName' = $SolutionUniqueName } | Out-Null
         Report 'DONE' "created profile '$WriterProfileName' ($($TargetSpec.WriterProfileId)) in $SolutionUniqueName"
@@ -1250,9 +1271,10 @@ foreach ($pairToLock in $Pairs) {
     # Get-Permission, Grant-Permission, Set-ColumnSecured and Write-MaskedRecovery read $Table from this scope.
     $Table = $pairToLock.Table
     $column = $pairToLock.Column
+    $Step = "field security of $Table.$column"
     # Dataverse cannot field-secure a column in an alternate key (0x80060896); sprk_graphitemid_uk is load-bearing (dedup, Compose upsert). Owner decision 2026-10-06.
     if ($Table -eq 'sprk_document' -and $column -eq 'sprk_graphitemid') { Report 'INFO' 'sprk_graphitemid not field-secured: part of alternate key sprk_graphitemid_uk (Dataverse 0x80060896); re-pointing is bounded by the locked drive id + the unique key + the BFF strict pointer check'; continue }
-    $attr = try { Read-ColumnSecurity $Table $column } catch { if ($IsIpTarget) { Report 'FAIL' "$Table.$column was left as it is: $($_.Exception.Message)" }; $null }
+    $attr = try { Read-ColumnSecurity $Table $column } catch { if ($IsIpTarget) { Report 'FAIL' "$Table.$column was left as it is: $(Get-DvFailure $_)" }; $null }
     if (-not $attr) { continue }   # (p7) reported it; -Apply was refused above
     $specs = @(@{ P = $reader; Name = $ReaderProfileName; Create = 0; Update = 0 }, @{ P = $writer; Name = $WriterProfileName; Create = 4; Update = 4 })
     $hasOntologyWriter = Test-OntologyWriterPair $Table $column
@@ -1262,7 +1284,10 @@ foreach ($pairToLock in $Pairs) {
         Report 'OK' "$Table.$column is field-secured"
         if ($Apply) {
             try { foreach ($s in $specs) { if (-not (Get-Permission $s.P.fieldsecurityprofileid $column)) { Grant-Permission $s.P.fieldsecurityprofileid $column $s.Create $s.Update } } }
-            catch { Write-MaskedRecovery $column "granting a missing profile permission on the already-secured column failed: $($_.Exception.Message)"; throw }
+            catch {
+                Write-MaskedRecovery $column "granting a missing profile permission on the already-secured column failed: $(Get-DvFailure $_)"
+                throw (Get-DvFailure $_ "granting the profiles of $Table.$column")
+            }
             if ($TargetSpec.ReadBeforeApply) {
                 # Asked of an already secured column too. This run did not secure it, so it is never reverted here: the run stops.
                 # The error text of a question that failed is not printed: it can hold an id.
@@ -1296,7 +1321,7 @@ foreach ($pairToLock in $Pairs) {
             }
         } catch {
             $grantError = $_
-            Write-Host "  FAIL     securing $Table.$column or granting its profiles failed: $($grantError.Exception.Message)" -ForegroundColor Red
+            Write-Host "  FAIL     securing $Table.$column or granting its profiles failed: $(Get-DvFailure $grantError)" -ForegroundColor Red
             Write-Host "           reverting $Table.$column to NOT field-secured, so no reader is left masked..." -ForegroundColor Yellow
             try {
                 Set-ColumnSecured $column $false
@@ -1305,10 +1330,10 @@ foreach ($pairToLock in $Pairs) {
                 if ($back) { throw "the revert was accepted but $Table.$column still reads IsSecured=true" }
                 Write-Host "  REVERTED $Table.$column is NOT field-secured again. Fix the cause, then re-run -Apply." -ForegroundColor Yellow
             } catch {
-                Write-MaskedRecovery $column "securing or granting failed ($($grantError.Exception.Message)) AND the revert failed ($($_.Exception.Message))"
+                Write-MaskedRecovery $column "securing or granting failed ($(Get-DvFailure $grantError)) AND the revert failed ($(Get-DvFailure $_))"
             }
             if ($IsIpTarget) { Write-Host "  STOPPED. The columns that this run reported as DONE stay secured with their grants, not published yet: re-run -Apply (it finishes the rest and publishes), or run -Revert -Apply." -ForegroundColor Yellow }
-            throw $grantError
+            throw (Get-DvFailure $grantError "securing or granting $Table.$column")
         }
         $clock.Stop()
         Report 'DONE' ("secured $Table.$column and granted $(if ($hasOntologyWriter) { 'the three' } else { 'both' }) profiles — masked window {0:N1}s (secure → reader grant)" -f $clock.Elapsed.TotalSeconds)
@@ -1340,6 +1365,7 @@ foreach ($pairToLock in $Pairs) {
 if ($IsIpTarget -and $Verify) {
     # The platform's own answer per person (rights through teams included), as counts. An unsecured column was reported above.
     Write-Host "`nReaders (RetrievePrincipalAttributePrivileges)"
+    $Step = 'reading who reads the columns'
     # A role that is not there, or a read that fails, is a FAIL, never "no holder". Its error text is not printed: it can hold an id.
     $admins = $null; $holdersOf = @{}; $teamsOf = @{}
     foreach ($roleName in 'System Administrator', 'Spaarke IP User', 'Spaarke IP Administrator') {
@@ -1358,7 +1384,7 @@ if ($IsIpTarget -and $Verify) {
     }
     $securedIds = @{}
     foreach ($p in $Pairs) {
-        $a = try { Read-ColumnSecurity $p.Table $p.Column 'MetadataId,IsSecured' } catch { Report 'FAIL' "Read is not proved for one column: $($_.Exception.Message)"; $null }
+        $a = try { Read-ColumnSecurity $p.Table $p.Column 'MetadataId,IsSecured' } catch { Report 'FAIL' "Read is not proved for one column: $(Get-DvFailure $_ "reading $($p.Table).$($p.Column)")"; $null }
         if ($a.IsSecured) { $securedIds["$($p.Table).$($p.Column)"] = "$($a.MetadataId)" }
     }
     # Without the System Administrators nobody can be told apart from them: that FAIL is reported above, and nobody is asked. An IP role
@@ -1494,6 +1520,7 @@ if ($Verify -or $IsDryRun) {
 }
 
 Write-Host "`nInformational: System Administrator role holders (full field access by platform rule)"
+$Step = 'reading the System Administrator role holders'
 # #2799 review 2 (R2-3): counts by default — a run's output is pasted into notes and tickets, and names would put people
 # there. -ListSystemAdministrators prints the names for an operator who needs them.
 $sysAdminUsers = [System.Collections.Generic.List[object]]::new()
@@ -1516,7 +1543,7 @@ if ($Apply) {
     try { Invoke-DvWrite POST 'PublishXml' @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null }
     catch {
         if ($IsIpTarget) { Write-Host "`nNOT PUBLISHED: the steps above are written, but the publish of $($TargetTables -join ', ') failed. Fix the cause and re-run -Apply: it does only what is left, and publishes; then -Verify." -ForegroundColor Red }
-        throw
+        throw (Get-DvFailure $_ "the publish of $($TargetTables -join ', ')")
     }
     Write-Host "`nPublished $($TargetTables -join ', ')." -ForegroundColor Green
 }

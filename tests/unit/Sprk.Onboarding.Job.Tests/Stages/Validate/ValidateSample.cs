@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Staging;
 using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
@@ -25,7 +26,8 @@ internal sealed class ValidateSample : IDisposable
     public const string Clients = "sprk_organization";
     public static readonly Guid Team = Guid.Parse("03400000-0000-4000-8000-0000000000a1");
 
-    /// <summary>The sections with a stand-in: the check of the record rules has tests of its own, and the other is not built.</summary>
+    /// <summary>The sections with a stand-in: the check of the record rules, whose tables are closed to loads, and the one that reports what it
+    /// found. Both have tests of their own.</summary>
     public static readonly string[] NotBuilt = ["invariants", "fieldMapping"];
 
     /// <summary>Matters may lose a row; people may not.</summary>
@@ -99,12 +101,16 @@ internal sealed class ValidateSample : IDisposable
 
     /// <summary>The checks beside the job's own; a test takes one away or puts another in its place.</summary>
     public Dictionary<string, IValidationCheck> StandIns { get; } =
-        NotBuilt.ToDictionary(name => name, name => (IValidationCheck)new StandInCheck(name));
+        NotBuilt.ToDictionary(name => name, name => (IValidationCheck)new StandInCheck(name)
+        {
+            // What the job's own check says of a batch without a table that is mapped from a filing parent.
+            Content = name == "fieldMapping" ? () => FieldMappingCheck.ResultOf(new JudgedFieldMapping([])).Content : null,
+        });
 
     /// <summary>Whether the job's own check of duplicates and records is registered.</summary>
     public bool HasDedupeCheck { get; set; } = true;
 
-    /// <summary>Whether the job's own check of the record rules is registered; without a stand-in in its place nothing gives the section.</summary>
+    /// <summary>Whether the job's own checks of the record rules and of the field mapping are registered; without a stand-in in its place nothing gives the section.</summary>
     public bool HasInvariantCheck { get; set; }
 
     /// <summary>The records Dataverse has.</summary>
@@ -195,6 +201,7 @@ internal sealed class ValidateSample : IDisposable
             if (!HasInvariantCheck)
             {
                 services.Remove(services.Single(service => service.ImplementationType == typeof(InvariantCheck)));
+                services.Remove(services.Single(service => service.ImplementationType == typeof(FieldMappingCheck)));
             }
 
             foreach (var check in StandIns.Values.Concat(more))
@@ -260,6 +267,9 @@ internal sealed class StandInCheck(string name, bool blocks = false, params RowF
     /// <summary>Runs before the check hands anything over.</summary>
     public Action? OnCheck { get; init; }
 
+    /// <summary>The section it gives instead of the ordinary one.</summary>
+    public Func<JsonObject>? Content { get; init; }
+
     public async Task<ValidationCheckResult> CheckAsync(ValidationContext context, Func<RowFinding, ValueTask> report, CancellationToken ct)
     {
         OnCheck?.Invoke();
@@ -268,6 +278,6 @@ internal sealed class StandInCheck(string name, bool blocks = false, params RowF
             await report(finding);
         }
 
-        return new ValidationCheckResult(new JsonObject { ["standIn"] = true }, blocks);
+        return new ValidationCheckResult(Content?.Invoke() ?? new JsonObject { ["standIn"] = true }, blocks);
     }
 }

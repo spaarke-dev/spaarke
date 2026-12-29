@@ -9,8 +9,8 @@ namespace Spaarke.Rules.Evaluation;
 /// <remarks>
 /// <para><b>Exact, not approximate.</b> <see cref="Evaluator.Evaluate"/> gives the byte-identical plan for <see cref="For"/>'s rules and for
 /// the whole list. The evaluator reads its rule list in two places only: <see cref="RuleMatcher"/> decides each rule key that has a version
-/// triggered by the Action, over ALL versions of that key; and each open block is read with the rule version that created it. Those are the
-/// rules returned. Checked over every golden case and every fact fixture by <c>rules-cli golden</c>.</para>
+/// triggered by the Action, over ALL versions of that key; and each open block, and each block with a left-out member, is read with the rule
+/// version that created it. Those are the rules returned. Checked over every golden case and every fact fixture by <c>rules-cli golden</c>.</para>
 /// <para><b>Not narrowed by office or IP type.</b> A rule whose governing date fact is missing is reported before its scope is looked at, and
 /// versions of one key may differ in scope, so leaving out-of-scope rules out would change plans.</para>
 /// </remarks>
@@ -52,21 +52,22 @@ public sealed class ActionRuleLookup
     /// <summary>
     /// The rules an evaluation of an Action of type <paramref name="actionTypeCode"/> with <paramref name="openBlocks"/> reads, in the order
     /// of the list the lookup was built over. Pass the open blocks the <see cref="EvaluationContext"/> gets: a block whose rule is left out
-    /// would be reported as content the release does not have.
+    /// would be reported as content the release does not have. Pass <see cref="EvaluationContext.LeftOut"/> as <paramref name="leftOut"/> too: without its rule
+    /// a block that is not open is not reported at all.
     /// </summary>
-    public IReadOnlyList<CompiledRule> For(string actionTypeCode, IReadOnlyList<OpenBlock> openBlocks)
+    public IReadOnlyList<CompiledRule> For(string actionTypeCode, IReadOnlyList<OpenBlock> openBlocks, IReadOnlyList<LeftOutBlock>? leftOut = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(actionTypeCode);
         ArgumentNullException.ThrowIfNull(openBlocks);
-        if (openBlocks.Count == 0)
+        if (openBlocks.Count == 0 && leftOut is not { Count: > 0 })
         {
             return _rulesByTrigger.TryGetValue(actionTypeCode, out var triggered) ? triggered : [];
         }
 
         var indexes = new SortedSet<int>(_byTrigger.TryGetValue(actionTypeCode, out var own) ? own : []);
-        foreach (var block in openBlocks)
+        foreach (var ruleKey in openBlocks.Select(block => block.RuleKey).Concat((leftOut ?? []).Select(block => block.RuleKey)))
         {
-            if (_byKey.TryGetValue(block.RuleKey, out var versions))
+            if (_byKey.TryGetValue(ruleKey, out var versions))
             {
                 indexes.UnionWith(versions);
             }

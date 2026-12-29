@@ -18,13 +18,14 @@
  *  - safety_annotation → 'safety' channel routing
  *  - Streaming state transitions (isStreaming flag, token batching)
  *  - useAiSession throws outside AiSessionProvider
- *  - localStorage persistence for chatSessionId and playbookId (R4 task 031 / FR-05)
- *  - One-shot sessionStorage → localStorage migration on first localStorage-aware load
+ *  - localStorage persistence for chatSessionId and playbookId, per signed-in person
  */
 
 import '@testing-library/jest-dom';
 import React, { act } from 'react';
 import { render, renderHook } from '@testing-library/react';
+
+import { personalKey } from '@spaarke/ui-components';
 
 import { PaneEventBus } from '../../events/PaneEventBus';
 import { PaneEventBusProvider } from '../../events/PaneEventBusContext';
@@ -68,6 +69,20 @@ jest.mock('@spaarke/auth', () => {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+let personId: string | undefined;
+beforeEach(() => {
+  personId = '{PERSON-1}';
+  (window as unknown as { Xrm?: unknown }).Xrm = {
+    Utility: { getGlobalContext: () => ({ userSettings: { userId: personId } }) },
+  };
+});
+afterEach(() => {
+  delete (window as unknown as { Xrm?: unknown }).Xrm;
+});
+
+/** The key under which person 1 has `key`. */
+const mine = (key: string): string => personalKey(key, 'person-1');
 
 /**
  * Standard test wrapper:
@@ -356,9 +371,8 @@ describe('AiSessionProvider — session state', () => {
     });
 
     expect(result.current.chatSessionId).toBe('session-abc-123');
-    // R4 task 031: writes go to localStorage so the session survives browser
-    // close/reopen — sessionStorage was window-scoped and lost the key on close.
-    expect(localStorage.getItem('sprk_ai2_chatSessionId')).toBe('session-abc-123');
+    // localStorage, so that the session survives browser close/reopen.
+    expect(localStorage.getItem(mine('sprk_ai2_chatSessionId'))).toBe('session-abc-123');
     expect(sessionStorage.getItem('sprk_ai2_chatSessionId')).toBeNull();
   });
 
@@ -371,90 +385,19 @@ describe('AiSessionProvider — session state', () => {
     });
 
     expect(result.current.playbookId).toBe('playbook-matter-analysis');
-    expect(localStorage.getItem('sprk_ai2_playbookId')).toBe('playbook-matter-analysis');
+    expect(localStorage.getItem(mine('sprk_ai2_playbookId'))).toBe('playbook-matter-analysis');
     expect(sessionStorage.getItem('sprk_ai2_playbookId')).toBeNull();
   });
 
   it('chatSessionId and playbookId are restored from localStorage on mount (R4 task 031)', () => {
-    localStorage.setItem('sprk_ai2_chatSessionId', 'restored-session');
-    localStorage.setItem('sprk_ai2_playbookId', 'restored-playbook');
+    localStorage.setItem(mine('sprk_ai2_chatSessionId'), 'restored-session');
+    localStorage.setItem(mine('sprk_ai2_playbookId'), 'restored-playbook');
 
     const bus = new PaneEventBus();
     const { result } = renderSession(bus);
 
     expect(result.current.chatSessionId).toBe('restored-session');
     expect(result.current.playbookId).toBe('restored-playbook');
-  });
-
-  // -------------------------------------------------------------------------
-  // R4 task 031 (A-5b / FR-05) — one-shot sessionStorage → localStorage
-  // migration. Tests cover the upgrade path for users who had an active
-  // session in sessionStorage at the time the localStorage-aware build deploys.
-  // -------------------------------------------------------------------------
-
-  it('R4 task 031: migrates legacy sessionStorage chatSessionId to localStorage on first read', () => {
-    // Simulate a user mid-session at the time of deploy: sessionStorage has
-    // the legacy entry, localStorage is empty.
-    sessionStorage.setItem('sprk_ai2_chatSessionId', 'legacy-session-from-pre-r4');
-    expect(localStorage.getItem('sprk_ai2_chatSessionId')).toBeNull();
-
-    const bus = new PaneEventBus();
-    const { result } = renderSession(bus);
-
-    // Provider's initial-state read returns the sessionStorage value...
-    expect(result.current.chatSessionId).toBe('legacy-session-from-pre-r4');
-    // ...AND the migration copied it to localStorage so subsequent reopens
-    // (when sessionStorage is gone) will still find it.
-    expect(localStorage.getItem('sprk_ai2_chatSessionId')).toBe('legacy-session-from-pre-r4');
-    // sessionStorage is left in place (don't clear; let it expire naturally
-    // with the window per task 031 spec).
-    expect(sessionStorage.getItem('sprk_ai2_chatSessionId')).toBe('legacy-session-from-pre-r4');
-  });
-
-  it('R4 task 031: migrates legacy sessionStorage playbookId to localStorage on first read', () => {
-    sessionStorage.setItem('sprk_ai2_playbookId', 'legacy-playbook-from-pre-r4');
-    expect(localStorage.getItem('sprk_ai2_playbookId')).toBeNull();
-
-    const bus = new PaneEventBus();
-    const { result } = renderSession(bus);
-
-    expect(result.current.playbookId).toBe('legacy-playbook-from-pre-r4');
-    expect(localStorage.getItem('sprk_ai2_playbookId')).toBe('legacy-playbook-from-pre-r4');
-    expect(sessionStorage.getItem('sprk_ai2_playbookId')).toBe('legacy-playbook-from-pre-r4');
-  });
-
-  it('R4 task 031: localStorage value wins over sessionStorage when both are present', () => {
-    // Edge case: localStorage already migrated; sessionStorage still has a
-    // (stale) value because the window has been open across the deploy +
-    // a new session was created. localStorage MUST be the source of truth.
-    localStorage.setItem('sprk_ai2_chatSessionId', 'current-localStorage-session');
-    sessionStorage.setItem('sprk_ai2_chatSessionId', 'stale-sessionStorage-session');
-
-    const bus = new PaneEventBus();
-    const { result } = renderSession(bus);
-
-    expect(result.current.chatSessionId).toBe('current-localStorage-session');
-    // sessionStorage left untouched (the migration only fires when localStorage
-    // is empty — confirms readSession's short-circuit).
-    expect(sessionStorage.getItem('sprk_ai2_chatSessionId')).toBe('stale-sessionStorage-session');
-  });
-
-  it('R4 task 031: subsequent reads after migration use localStorage only (sessionStorage independence)', () => {
-    // First mount: migration copies sessionStorage → localStorage.
-    sessionStorage.setItem('sprk_ai2_chatSessionId', 'migrated-session');
-
-    const bus1 = new PaneEventBus();
-    const { result: result1 } = renderSession(bus1);
-    expect(result1.current.chatSessionId).toBe('migrated-session');
-    expect(localStorage.getItem('sprk_ai2_chatSessionId')).toBe('migrated-session');
-
-    // Simulate browser close/reopen: sessionStorage gone, localStorage survives.
-    sessionStorage.clear();
-
-    // Second mount (new window/process): localStorage carries the session.
-    const bus2 = new PaneEventBus();
-    const { result: result2 } = renderSession(bus2);
-    expect(result2.current.chatSessionId).toBe('migrated-session');
   });
 
   it('turnCount starts at 0 and increments by 1 on each onStreamEnd call', () => {
@@ -693,14 +636,14 @@ describe('AiSessionProvider — DEF-19 context-scoped session key', () => {
     });
 
     // The document's session persists under its namespaced key...
-    expect(localStorage.getItem(DOC_KEY)).toBe('doc-session-1');
+    expect(localStorage.getItem(mine(DOC_KEY))).toBe('doc-session-1');
     // ...and the unbound-home/global key is NOT written (no cross-context bleed).
-    expect(localStorage.getItem('sprk_ai2_chatSessionId')).toBeNull();
+    expect(localStorage.getItem(mine('sprk_ai2_chatSessionId'))).toBeNull();
   });
 
   it('the unbound home does NOT restore a Document launch session (the reported bleed is fixed)', () => {
     // Seed a document session under its namespaced key.
-    localStorage.setItem(DOC_KEY, 'doc-session-1');
+    localStorage.setItem(mine(DOC_KEY), 'doc-session-1');
 
     // The unbound home mounts fresh — it must see NULL, not the document's session.
     const bus = new PaneEventBus();
@@ -713,8 +656,8 @@ describe('AiSessionProvider — DEF-19 context-scoped session key', () => {
 
   it('re-mounting a context restores ITS session, not the last global one', () => {
     // Two contexts each persisted their own session under their own keys.
-    localStorage.setItem(DOC_KEY, 'doc-1-session');
-    localStorage.setItem('sprk_ai2_chatSessionId', 'home-session'); // unbound home
+    localStorage.setItem(mine(DOC_KEY), 'doc-1-session');
+    localStorage.setItem(mine('sprk_ai2_chatSessionId'), 'home-session'); // unbound home
 
     // Re-mount the document context → restores the document's session.
     const busDoc = new PaneEventBus();
@@ -733,8 +676,8 @@ describe('AiSessionProvider — DEF-19 context-scoped session key', () => {
 
   it('switching host context in place loads the target context session (no bleed across the switch)', () => {
     // Home session pre-exists; the document context has its own session.
-    localStorage.setItem('sprk_ai2_chatSessionId', 'home-session');
-    localStorage.setItem(DOC_KEY, 'doc-1-session');
+    localStorage.setItem(mine('sprk_ai2_chatSessionId'), 'home-session');
+    localStorage.setItem(mine(DOC_KEY), 'doc-1-session');
 
     const bus = new PaneEventBus();
     const seen: Array<string | null> = [];
@@ -761,5 +704,73 @@ describe('AiSessionProvider — DEF-19 context-scoped session key', () => {
       rerender(tree(null));
     });
     expect(seen[seen.length - 1]).toBe('home-session');
+  });
+});
+
+describe('AiSessionProvider — each signed-in person has their own current chat', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  const RECORD = { entityType: 'sprk_document' as const, entityId: 'DOC-GUID-1' };
+  const open = (entityContext: typeof RECORD | null) =>
+    renderHook(() => useAiSession(), { wrapper: makeWrapper(new PaneEventBus(), { entityContext }) });
+
+  it.each([
+    ['the home surface', null],
+    ['a record', RECORD],
+  ])('returns each person to their own chat and playbook on %s', (_, entityContext) => {
+    const first = open(entityContext);
+    act(() => {
+      first.result.current.setChatSessionId('chat-1');
+      first.result.current.setPlaybookId('playbook-1');
+    });
+    first.unmount();
+
+    personId = 'person-2';
+    const second = open(entityContext);
+    expect(second.result.current.chatSessionId).toBeNull();
+    expect(second.result.current.playbookId).toBeUndefined();
+    act(() => second.result.current.setChatSessionId('chat-2'));
+    act(() => second.result.current.clearPlaybookId());
+    second.unmount();
+
+    personId = 'person-1';
+    const again = open(entityContext);
+    expect(again.result.current.chatSessionId).toBe('chat-1');
+    expect(again.result.current.playbookId).toBe('playbook-1');
+    act(() => again.result.current.clearChatSession());
+    again.unmount();
+
+    personId = 'person-2';
+    expect(open(entityContext).result.current.chatSessionId).toBe('chat-2');
+  });
+
+  it.each([
+    ['localStorage', localStorage],
+    ['sessionStorage', sessionStorage],
+  ])('drops the ids that %s has without a person, and nothing else', (_, storage) => {
+    const recordKey = chatSessionKeyForContext(RECORD);
+    for (const key of ['sprk_ai2_chatSessionId', recordKey, 'sprk_ai2_playbookId', 'sprk_ai2_workspaceTabs__x']) {
+      storage.setItem(key, 'stored');
+    }
+    storage.setItem(personalKey(recordKey, 'person-2'), 'chat-2');
+
+    const { result } = open(null);
+
+    expect(result.current.chatSessionId).toBeNull();
+    expect(result.current.playbookId).toBeUndefined();
+    expect(Object.keys(storage).sort()).toEqual(
+      [personalKey(recordKey, 'person-2'), 'sprk_ai2_workspaceTabs__x'].sort()
+    );
+  });
+
+  it('keeps the chat until the page closes while the person is not known, and stores nothing', () => {
+    personId = undefined;
+    const { result } = open(null);
+    act(() => result.current.setChatSessionId('chat-1'));
+    expect(result.current.chatSessionId).toBe('chat-1');
+    expect(localStorage).toHaveLength(0);
   });
 });

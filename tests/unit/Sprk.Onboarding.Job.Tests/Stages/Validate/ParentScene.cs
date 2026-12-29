@@ -83,7 +83,8 @@ internal sealed class ParentScene
     /// <summary>The answer routes of the BFF. When set, the checks of the owners and the people run too, after the others.</summary>
     public AnswersRoutes? Routes { get; set; }
 
-    /// <summary>What the record rules read of Dataverse. When set, with <see cref="Routes"/>, the check of the record rules runs too, last.</summary>
+    /// <summary>What the record rules read of Dataverse. When set, with <see cref="Routes"/>, the checks of the record rules and of the
+    /// field mapping run too, last.</summary>
     public RuleWorld? Rules { get; set; }
 
     /// <summary>Whether every table with rules is open to loads, as none is yet. Only a test can say so.</summary>
@@ -222,18 +223,20 @@ internal sealed class ParentScene
             if (Rules is not null)
             {
                 Rules.Describe(Tables);
+                var mapping = new FieldMappingOfRun();
                 var units = Microsoft.Extensions.Options.Options.Create(Rules.Units);
                 checks.Add(new InvariantCheck(
                     indexes, decisions, records, reader, Tables, Rules.Dataverse, owners,
                     IsOpen ? new OpenRegistries(Rules.Dataverse, units, new LoggerFactory([_logs])) { UnderBatchParent = UnderBatchParent, Admission = Admission } : new RecordRuleRegistries(Rules.Dataverse, units, new LoggerFactory([_logs])),
-                    limits, _logs.For<InvariantCheck>()));
+                    mapping, limits, _logs.For<InvariantCheck>()));
+                checks.Add(new FieldMappingCheck(mapping, _logs.For<FieldMappingCheck>()));
             }
         }
 
         foreach (var check in checks)
         {
             var result = await check.CheckAsync(context, finding => Findings.AddAsync(check.SectionName, finding, default), default);
-            if (check is not (OwnerPreviewCheck or PeopleCheck or InvariantCheck))
+            if (check is not (OwnerPreviewCheck or PeopleCheck or InvariantCheck or FieldMappingCheck))
             {
                 result.Blocks.Should().Be(check is DedupeCheck && result.Content["codes"]!.AsArray().Count > 0, "whether a rejected row blocks is a matter of its table");
             }

@@ -193,7 +193,7 @@ Cross-tab/iframe sharing is handled by MSAL's `localStorage` cache (same-origin 
 
 **Required MSAL config (binding, 2026-05-12)**:
 - `cacheLocation: 'localStorage'` — must survive tab close so neighbor tabs don't re-prompt
-- `storeAuthStateInCookie: true` — required for `ssoSilent` under 3rd-party cookie blocking
+- `storeAuthStateInCookie: true` on msal-browser 3.x/4.x — required for `ssoSilent` under 3rd-party cookie blocking; the option does not exist in 5.x
 - `authority: https://login.microsoftonline.com/{tenantId}` resolved at bootstrap from `Xrm.Utility.getGlobalContext().organizationSettings.tenantId` via frame-walk. **NEVER `/organizations` or `/common`** — AAD can't disambiguate which tenant's session cookie to use inside an iframe, so `ssoSilent` fails.
 
 `@spaarke/auth/src/config.ts` exposes `resolveTenantFromXrm()` and `getDefaultAuthority()` so consumers that omit the `authority` field get the correct value automatically. **Prefer omitting `authority`** over passing it explicitly.
@@ -350,7 +350,7 @@ Authenticated browser calls from `*.crm.dynamics.com` to the BFF (`api://{BFF-Ap
 - **MUST NOT** inject `GraphServiceClient` directly into endpoints — use `SpeFileStore` facade (ADR-007)
 - **MUST NOT** use `RetrievePrincipalAccess` with OBO tokens — use direct query pattern
 - **MUST** use tenant-specific authority `https://login.microsoftonline.com/{tenantId}` for internal Spaarke surfaces, resolved at runtime via `resolveTenantFromXrm()` (binding 2026-05-12). NEVER `/organizations` or `/common` — `ssoSilent` can't disambiguate which tenant's session to use inside an iframe and falls back to popup.
-- **MUST** use `cacheLocation: 'localStorage'` + `storeAuthStateInCookie: true` for internal MSAL config — `sessionStorage` wipes on tab close (forces popup per tab) and `false` cookie state breaks `ssoSilent` under 3rd-party cookie blocking.
+- **MUST** use `cacheLocation: 'localStorage'` + (msal-browser 3.x/4.x only; 5.x has no such option) `storeAuthStateInCookie: true` for internal MSAL config — `sessionStorage` wipes on tab close (forces popup per tab) and `false` cookie state breaks `ssoSilent` under 3rd-party cookie blocking.
 - **MUST NOT** use `fetch.bind(window)` for authenticated BFF calls in wizard code pages — use `authenticatedFetch` from `@spaarke/auth`
 - **MUST** rebuild AND redeploy every consumer of `@spaarke/auth` when the library changes — bundles are NOT auto-updated. ~30 consumers (PCFs + Code Pages). See [`spaarke-sso-binding.md`](../../.claude/patterns/auth/spaarke-sso-binding.md#bundling-reality-critical).
 

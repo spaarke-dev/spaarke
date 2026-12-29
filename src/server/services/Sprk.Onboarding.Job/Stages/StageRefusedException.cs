@@ -217,6 +217,19 @@ public static class StageCodes
     /// <summary>In the report: a row stands under a record of Dataverse that is itself filed, and what is above it is not known here.</summary>
     public const string ParentNeedsWalk = "ONBOARDING_PARENT_NEEDS_WALK";
 
+    /// <summary>In the report: the lookups of the batch file a row under itself, directly or through other rows.</summary>
+    public const string FilingCircle = "ONBOARDING_FILING_CIRCLE";
+
+    /// <summary>In the report: more than one active field-mapping profile maps between two tables.</summary>
+    public const string FieldMappingProfilesNotUnique = "ONBOARDING_FIELD_MAPPING_PROFILES_NOT_UNIQUE";
+
+    /// <summary>In the report: a field-mapping rule is on the Access Permission of a document or a communication and does not copy the filing
+    /// parent's own.</summary>
+    public const string FieldMappingSetsAccess = "ONBOARDING_FIELD_MAPPING_SETS_ACCESS";
+
+    /// <summary>In the report: the field-mapping rules between two tables could not be read, or not whole.</summary>
+    public const string FieldMappingUndecided = "ONBOARDING_FIELD_MAPPING_UNDECIDED";
+
     /// <summary>The validation report is larger than the limit; it was not stored.</summary>
     public const string ReportTooLarge = "ONBOARDING_REPORT_TOO_LARGE";
 }

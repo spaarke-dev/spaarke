@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Spaarke.Dataverse.Invariants;
 
@@ -204,6 +206,8 @@ public sealed record CheckResult
 /// <summary>A derivation's result (contract §2.3): <c>Proposed(column → value)[] | Reject(code, column, reason)</c>.</summary>
 public sealed record DerivationResult
 {
+    private readonly NotCompared<FilingParentFill> _fill;
+
     private static readonly IReadOnlyDictionary<string, object?> NoValues = new Dictionary<string, object?>(StringComparer.Ordinal);
 
     private DerivationResult(
@@ -239,6 +243,16 @@ public sealed record DerivationResult
     /// changes. False unless the rejection says so.</summary>
     public bool IsLasting { get; }
 
+    /// <summary>What the field mapping came to, for the counts of a report (<see cref="FilingParentFillSummary"/>); null from every other
+    /// derivation. It decides nothing, and nothing is filled from it: only <see cref="Proposed"/> is. It holds values of the row, so it is
+    /// in no text and no JSON of this result, and it takes no part in equality.</summary>
+    [JsonIgnore]
+    public FilingParentFill? Fill
+    {
+        get => _fill.Value;
+        internal init => _fill = new(value);
+    }
+
     /// <summary>
     /// Proposes <paramref name="values"/>. They are copied, so a later change to the caller's dictionary changes nothing. Each
     /// column name must be non-blank.
@@ -271,4 +285,35 @@ public sealed record DerivationResult
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         return new(true, NoValues, code, column, reason, isLasting);
     }
+
+    /// <summary>The members of the text form: all but <see cref="Fill"/>.</summary>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"{nameof(IsRejected)} = {IsRejected}, {nameof(Proposed)} = {Proposed}, {nameof(Code)} = {Code}, {nameof(Column)} = {Column}, "
+            + $"{nameof(Reason)} = {Reason}, {nameof(IsLasting)} = {IsLasting}");
+        return true;
+    }
+}
+
+/// <summary>A member of a record that takes no part in the record's equality: any two are equal. It has no text of its own.</summary>
+/// <remarks><b>Component justification (CLAUDE.md §11).</b> Existing: a record's own <c>Equals</c>, which compares every field. Extension: written
+/// by hand it has to name each member, and the next one is forgotten. Cost of doing nothing: two equal decisions differ by the counts they
+/// carry for a report.</remarks>
+internal readonly struct NotCompared<T>(T? value) : IEquatable<NotCompared<T>>
+    where T : class
+{
+    /// <summary>The value, or null.</summary>
+    public T? Value => value;
+
+    /// <inheritdoc />
+    public bool Equals(NotCompared<T> other) => true;
+
+    /// <inheritdoc />
+    public override bool Equals(object? obj) => obj is NotCompared<T>;
+
+    /// <inheritdoc />
+    public override int GetHashCode() => 0;
+
+    /// <summary>Nothing.</summary>
+    public override string ToString() => string.Empty;
 }

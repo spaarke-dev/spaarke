@@ -26,17 +26,22 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// <para><b>Secure.</b> A row is rejected when it is Secure, when a row of the batch above it is, or when a record that it names is or stands
 /// under a Secure one. Lookups of the second pass count as the others do. Rows of the batch are followed after the last table, over links
 /// held in memory, so it does not matter which table is judged first.</para>
+/// <para><b>On a circle</b> (<see cref="FilingCircles"/>) no order can load the rows, so each of them is rejected; it keeps its Secure line,
+/// because its source has to put both right. Rows under a circle follow through <see cref="ParentCascade"/>. People and firms file nothing, so
+/// a lookup to one is no part of a circle.</para>
+/// <para><b>Field mapping.</b> What it came to is counted for each judged row and handed to <see cref="FieldMappingCheck"/>.</para>
 /// <para><b>Not judged</b> are a dropped or skipped row, a row that the schema check rejected, a row that updates a record, and the rows of a
 /// table without rules. The last two block.</para>
 /// <para><b>Passes and memory.</b> One pass for the owner questions, so that they go out in full calls, one to judge, and one more over the
-/// tables in which a row follows a Secure one. Held are the questions with their answers, 12 bytes for each lookup of a row to another row,
-/// a byte and two bits for each row, and the rows of the chunks at hand.</para>
+/// tables in which a row follows a Secure one or stands on a circle. Held are the questions with their answers, 12 bytes for each lookup of
+/// a row to another row, a byte and two bits for each row, and the rows of the chunks at hand. The search for circles takes some 25 bytes for
+/// each row while it lasts.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="RecordInvariantRegistry"/>, which judges a chunk. Extension: it
 /// reads no staged row and knows no parent without a record. Cost of doing nothing: a person approves rows that the load refuses.</para>
 /// </remarks>
 internal sealed class InvariantCheck(
     KeyIndexes indexes, DedupeDecisions decisions, ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors,
-    IGenericEntityService dataverse, OwnerAnswers owners, RecordRuleRegistries registries, IOptions<ValidationOptions> options,
+    IGenericEntityService dataverse, OwnerAnswers owners, RecordRuleRegistries registries, FieldMappingOfRun mapping, IOptions<ValidationOptions> options,
     ILogger<InvariantCheck> logger) : IValidationCheck
 {
     /// <summary>The rules of the record that only a look at the loaded records can check (<c>notes/invariant-registry-contract.md</c>
@@ -67,17 +72,20 @@ internal sealed class InvariantCheck(
     /// allowed, the rules accepted a row without an owner, or the mapped rows are not those of the summary.</exception>
     public async Task<ValidationCheckResult> CheckAsync(ValidationContext context, Func<RowFinding, ValueTask> report, CancellationToken ct)
     {
+        mapping.Forget();
         var index = await indexes.OfAsync(context, ct).ConfigureAwait(false);
         var rules = await FactsAsync(context, () => registries.OfRunAsync(
             (questions, token) => owners.AskAsync(context, SectionName, questions, token),
             table => context.ConferringColumns.GetValueOrDefault(table)?.ToHashSet(StringComparer.OrdinalIgnoreCase),
             ct), ct).ConfigureAwait(false);
+        var rule = new InvariantWriteContext(new InvariantPrincipal.SystemPrincipal("OnboardingValidation"), context.BatchId.ToString("D"))
+        {
+            LoadingIdentityId = rules.LoadingIdentity,
+        };
+        var fields = await FactsAsync(context, () => FieldMappingRules.ReadAsync(context.Tables, rules.Loaders, rule, ct), ct).ConfigureAwait(false);
         var run = new Run(
-            context, index, await decisions.OfAsync(context, ct).ConfigureAwait(false), new ParentKeys(context, descriptors), rules, report,
-            new InvariantWriteContext(new InvariantPrincipal.SystemPrincipal("OnboardingValidation"), context.BatchId.ToString("D"))
-            {
-                LoadingIdentityId = rules.LoadingIdentity,
-            });
+            context, index, await decisions.OfAsync(context, ct).ConfigureAwait(false), new ParentKeys(context, descriptors), rules, report, rule,
+            new JudgedFieldMapping(fields));
         foreach (var table in context.Tables)
         {
             var admission = rules.Whole.GetTableAdmission(table);
@@ -94,7 +102,8 @@ internal sealed class InvariantCheck(
             await JudgeAsync(run, table, ct).ConfigureAwait(false);
         }
 
-        await FollowSecureAsync(run, ct).ConfigureAwait(false);
+        await FollowLinksAsync(run, ct).ConfigureAwait(false);
+        mapping.Keep(context, run.Mapping);
         return Result(run);
     }
 
@@ -170,6 +179,7 @@ internal sealed class InvariantCheck(
         for (var at = 0; at < chunk.Length; at++)
         {
             chunk[at].Decision = found[at];
+            chunk[at].Fill = found[at].Fill;
         }
 
         // The rules ask for a taken number only where the table has no key on it; the load would stop at that key.
@@ -222,6 +232,7 @@ internal sealed class InvariantCheck(
 
         table.Judged++;
         run.Hold(row);
+        run.Mapping.Add(table.Name, waits: row.IsUnderBatchParent, row.Fill);
         var decision = row.Decision!;
         run.IsFaulted |= decision.Code == RecordInvariantRegistry.FaultCode; // it blocks, whatever the row is rejected for
         if (row.IsUnderBatchParent && decision.IsAccepted)
@@ -284,30 +295,40 @@ internal sealed class InvariantCheck(
         }
     }
 
-    /// <summary>Rejects the rows that a Secure row of the batch stands above, also through lookups of the second pass, and theirs in turn.</summary>
-    private async Task FollowSecureAsync(Run run, CancellationToken ct)
+    /// <summary>Rejects the rows that a Secure row of the batch stands above, and theirs in turn, and the rows that stand on a circle; both also
+    /// through lookups of the second pass.</summary>
+    private async Task FollowLinksAsync(Run run, CancellationToken ct)
     {
         var lines = run.Spread();
+        var circles = run.Circles();
         foreach (var table in run.Tables.Values)
         {
-            var first = run.Index.FirstOf(table.Name);
-            if (!lines.Keys.Any(row => row >= first && row < first + run.Index.RowsOf(table.Name)))
+            var (first, count) = (run.Index.FirstOf(table.Name), run.Index.RowsOf(table.Name));
+            if (!lines.Keys.Any(row => row >= first && row < first + count) && circles?.AsSpan(first, count).ContainsAnyExcept(0) is not true)
             {
                 continue;
             }
 
             await foreach (var row in ReadAsync(run, table, ct).ConfigureAwait(false))
             {
+                table.Counts.NextRow();
                 if (lines.TryGetValue(row.Number, out var line))
                 {
-                    table.Counts.NextRow();
                     run.Secure[line]++;
-                    var column = row.Bound!.BatchParents.Concat(row.Bound.Deferred)
-                        .First(parent => table.Filing.Contains(parent.Column) && parent.Parent.Row is { } above && run.SecureBy[above.Row] != SecureCause.None).Column;
-                    await run.RejectAsync(table, row, column, SecureSinglePathCheck.SecureCode).ConfigureAwait(false);
+                    await run.RejectAsync(table, row, ColumnTo(table, row, above => run.SecureBy[above] != SecureCause.None), SecureSinglePathCheck.SecureCode)
+                        .ConfigureAwait(false);
+                }
+
+                if (circles?[row.Number] is > 0 and var circle)
+                {
+                    await run.RejectAsync(table, row, ColumnTo(table, row, above => circles[above] == circle), StageCodes.FilingCircle).ConfigureAwait(false);
                 }
             }
         }
+
+        // The first lookup that files the row under such a row of the batch.
+        static string ColumnTo(TableRun table, ReadRow row, Func<int, bool> isSuch) => row.Bound!.BatchParents.Concat(row.Bound.Deferred)
+            .First(parent => table.Filing.Contains(parent.Column) && parent.Parent.Row is { } above && isSuch(above.Row)).Column;
     }
 
     private ValidationCheckResult Result(Run run)
@@ -480,6 +501,7 @@ internal sealed class InvariantCheck(
         RecordNumberCheck.NumberRequiredCode => "a new record needs its number.",
         RecordNumberCheck.PlatformNumberShapeCode => "the number has the form that Spaarke gives its own.",
         StageCodes.ParentMissing => "the column does not name exactly one parent.",
+        StageCodes.FilingCircle => "the lookups of the batch file this row under itself.",
         StageCodes.ParentNeedsWalk => "the parent is a record that is itself filed, and what is above it is not read yet.",
         StageCodes.RowNotBound => "the column does not take the value.",
         StageCodes.OwnerRefused or OwnerCheck.RefusedCode => $"Spaarke gives this row no owner ({detail}).",
@@ -534,6 +556,10 @@ internal sealed class InvariantCheck(
         public string? NeedsWalk { get; set; }
 
         public InvariantRowDecision? Decision { get; set; }
+
+        /// <summary>What the field mapping came to, whatever was decided about the row afterwards. It holds values: only its counts leave this
+        /// check.</summary>
+        public FilingParentFill? Fill { get; set; }
     }
 
     private sealed class TableRun(
@@ -574,7 +600,7 @@ internal sealed class InvariantCheck(
 
     private sealed class Run(
         ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, RecordRules rules, Func<RowFinding, ValueTask> report,
-        InvariantWriteContext rule)
+        InvariantWriteContext rule, JudgedFieldMapping mapping)
     {
         private readonly List<(int Parent, int Row, bool IsLater)> _links = [];
 
@@ -589,6 +615,8 @@ internal sealed class InvariantCheck(
         public RecordRules Rules => rules;
 
         public InvariantWriteContext Rule => rule;
+
+        public JudgedFieldMapping Mapping => mapping;
 
         public Dictionary<string, TableRun> Tables { get; } = new(StringComparer.Ordinal);
 
@@ -663,6 +691,9 @@ internal sealed class InvariantCheck(
                 }
             }
         }
+
+        /// <summary>The number of the circle each row stands on, 0 for none; null when there is no circle.</summary>
+        public int[]? Circles() => FilingCircles.Of(index.Rows, _links);
 
         public ValueTask RejectAsync(TableRun table, ReadRow row, string column, string code, string? detail = null)
         {
