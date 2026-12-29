@@ -15,7 +15,7 @@
     ships its rows for the targets in the package): Read and Update, no Create, on the columns of the list's OntologyWriterProfile block.
     IpRightStatus and IpRightLastChangedBy grant it their columns as they secure them. -Apply refuses, and -Verify fails, unless it exists
     under its id, has the Ontology writer's application user as its one member, and holds nothing else; and while the Ontology writer holds
-    the BFF's writer profile. Its member comes first; this script changes no membership. The other three targets grant the Ontology writer
+    the BFF's writer profile. Its member comes first; this script changes no membership. The other targets grant the Ontology writer
     nothing; -Verify of IpRightBaseDates needs its application id (below).
 
     THE COLUMNS: scripts/common/IpRenewalExpectedSecuredColumns.psd1, one block per target, pinned both ways to the BFF's
@@ -66,7 +66,7 @@
 
     WHERE -APPLY IS FOR: the development environment, and repair. An environment that gets SpaarkeMaster by managed import receives the
     column security and the profile rows from the package (DEF-51), with -Verify afterwards. A managed import removes profile rows that a
-    script added. THE PACKAGE HOLDS IpRightStatus; the other four targets are not in it yet. Where the import has done the work, the dry run
+    script added. THE PACKAGE HOLDS IpRightStatus; the other targets are not in it yet. Where the import has done the work, the dry run
     and -Verify report every column and row OK, and -Apply writes no column and no row: it only publishes the table.
 
     AFTER EVERY SPAARKEMASTER IMPORT: run -Verify again for each target that the environment holds. It names two cases, each with the
