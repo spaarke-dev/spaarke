@@ -53,7 +53,7 @@ public class SourceKeyCheckTests
     }
 
     [Fact]
-    public async Task ACleanBatch_IsReadOnceForItsKeys_AndOnceMoreOnlyWhereARowNamesAParent()
+    public async Task ACleanBatch_IsReadForItsKeysAndItsRecords_AndOnceMoreOnlyWhereARowNamesAParent()
     {
         var scene = await new ParentScene()
             .With(People, Row("people", "1"), Row("people", "2"), Row("people", "3"))
@@ -61,7 +61,7 @@ public class SourceKeyCheckTests
             .CheckAsync();
 
         scene.Lines.Should().BeEmpty();
-        (scene.PassesOver(People), scene.PassesOver(Matters)).Should().Be((1, 2));
+        (scene.PassesOver(People), scene.PassesOver(Matters)).Should().Be((2, 3));
     }
 
     // ---- two keys with one hash ----

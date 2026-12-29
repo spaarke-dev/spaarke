@@ -6,6 +6,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 namespace Sprk.Onboarding.Job.Stages.Validate;
 
@@ -18,7 +19,8 @@ internal readonly record struct FoundParents(int Count, int Row, int[]? Deciding
 /// source id, in any state, and two records with one key are no answer. A column that a relationship matches on is looked for in Dataverse
 /// also when the batch has the value, because a second record would make the parent ambiguous. A record that the batch has a row for keeps
 /// its value only when that row states none there, as a write leaves a column whose value is blank; it then counts as that row. A row that
-/// states a value is counted by that value alone, and when the value is another one, its number is kept with the answer.
+/// states a value is counted by that value alone, and when the value is another one, its number is kept with the answer. The values of a row that is
+/// dropped or skipped are not written: they do not count, and its record keeps its own.
 /// </summary>
 /// <remarks>
 /// <para>Each key is asked once in a run, in chunks per table and column. The keys asked are held; those of parents in the batch are not
@@ -29,8 +31,6 @@ internal readonly record struct FoundParents(int Count, int Row, int[]? Deciding
 /// </remarks>
 public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<ValidationOptions> options, ILogger<ParentRecords> logger)
 {
-    private const int PageSize = 5000;
-
     private readonly Dictionary<KeyColumn, Dictionary<string, FoundParents?>> _answers = [];
     private readonly Dictionary<KeyColumn, List<string>> _wanted = [];
 
@@ -39,6 +39,12 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
 
     /// <summary>What <paramref name="key"/> names, or null when it was not asked.</summary>
     internal FoundParents? Find(KeyColumn column, string key) => _answers.GetValueOrDefault(column)?.GetValueOrDefault(key);
+
+    /// <summary>The row of the batch that is the parent, or -1. By source id it is the row that stands for the named one.</summary>
+    internal int RowOf(KeyIndex index, DedupeResult found, NamedParent parent) =>
+        !parent.Column.IsSourceId ? Find(parent.Column, parent.Key)?.Row ?? -1
+        : index.Find(parent.Column, parent.Key).Row is >= 0 and var row ? found.StandingFor(row)
+        : -1;
 
     /// <summary>Notes a key for the next <see cref="AskAsync"/>, unless it was noted before.</summary>
     internal void Want(KeyColumn column, string key)
@@ -66,7 +72,7 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
 
     /// <summary>Asks for every key that was noted.</summary>
     /// <exception cref="StageRefusedException">An answer is missing or not whole.</exception>
-    internal async Task AskAsync(ValidationContext context, KeyIndex index, CancellationToken ct)
+    internal async Task AskAsync(ValidationContext context, KeyIndex index, DedupeResult found, CancellationToken ct)
     {
         List<(KeyColumn Column, string[] Keys)> chunks =
             [.. _wanted.SelectMany(wanted => wanted.Value.Chunk(options.Value.DataverseChunkSize).Select(keys => (wanted.Key, keys)))];
@@ -80,10 +86,10 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
             new ParallelOptions { MaxDegreeOfParallelism = options.Value.DataverseParallelism, CancellationToken = ct },
             async (chunk, token) =>
             {
-                var found = await FindAsync(context, index, chunk.Column, chunk.Keys, token).ConfigureAwait(false);
+                var answers = await FindAsync(context, index, found, chunk.Column, chunk.Keys, token).ConfigureAwait(false);
                 lock (_answers)
                 {
-                    foreach (var (key, parents) in found)
+                    foreach (var (key, parents) in answers)
                     {
                         _answers[chunk.Column][key] = parents;
                         HasDefects |= parents.Count != 1;
@@ -98,14 +104,14 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
     }
 
     private async Task<List<(string Key, FoundParents Parents)>> FindAsync(
-        ValidationContext context, KeyIndex index, KeyColumn column, string[] keys, CancellationToken ct)
+        ValidationContext context, KeyIndex index, DedupeResult decided, KeyColumn column, string[] keys, CancellationToken ct)
     {
         var system = context.Definition.Source.System;
         try
         {
             var parents = keys.ToDictionary(key => key, _ => new HashSet<(int Row, Guid Record)>(), column.Comparer);
             var stating = new Dictionary<string, HashSet<int>>(column.Comparer);
-            foreach (var record in await ReadAsync(column, system, keys, ct).ConfigureAwait(false))
+            await foreach (var record in WholeAnswer.ReadAsync(dataverse, QueryOf(column, system, keys), ct).ConfigureAwait(false))
             {
                 var key = TransformValues.Trimmed(record.GetAttributeValue<object>(column.Column)) ?? throw new InvalidDataException("A record came without its key.");
                 if (!parents.TryGetValue(key, out var found))
@@ -118,7 +124,7 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
                 {
                     found.Add((-1, record.Id));
                 }
-                else if (!index.States(column, row)) // a row that states a value is counted by the index, or gives the record another
+                else if (decided.Gone[row] || !index.States(column, row)) // a row that states a value is counted by the index, or gives the record another
                 {
                     found.Add((row, Guid.Empty));
                 }
@@ -133,7 +139,7 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
                 }
             }
 
-            return [.. parents.Select(parent => (parent.Key, Together(index.Find(column, parent.Key), parent.Value, stating.GetValueOrDefault(parent.Key))))];
+            return [.. parents.Select(parent => (parent.Key, Together(index.Find(column, parent.Key, decided.Gone), parent.Value, stating.GetValueOrDefault(parent.Key))))];
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
@@ -144,7 +150,9 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
 
         // The row of the batch that a record is loaded from, or -1.
         int RowOf(Entity record) =>
-            !column.IsSourceId && record.GetAttributeValue<string>(LandingColumns.SourceSystem) == system
+            column.IsSourceId ? -1
+            : decided.RowsByKey.TryGetValue(record.Id, out var tied) ? tied
+            : record.GetAttributeValue<string>(LandingColumns.SourceSystem) == system
             && record.GetAttributeValue<string>(LandingColumns.SourceId) is { } id
                 ? index.Find(KeyColumn.SourceIdOf(column.Table), id).Row
                 : -1;
@@ -170,12 +178,11 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
         return new FoundParents(count, parent, stating is { Count: > 0 } ? [.. stating.Order()] : null);
     }
 
-    private async Task<List<Entity>> ReadAsync(KeyColumn column, string system, string[] keys, CancellationToken ct)
+    private static QueryExpression QueryOf(KeyColumn column, string system, string[] keys)
     {
         var query = new QueryExpression(column.Table)
         {
             ColumnSet = column.IsSourceId ? new ColumnSet(column.Column) : new ColumnSet(column.Column, LandingColumns.SourceSystem, LandingColumns.SourceId),
-            PageInfo = new PagingInfo { PageNumber = 1, Count = PageSize },
         };
         if (column.IsSourceId)
         {
@@ -184,23 +191,6 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
 
         query.Criteria.AddCondition(column.Column, ConditionOperator.In, [.. keys]);
 
-        var records = new List<Entity>();
-        while (true)
-        {
-            var page = await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-            if (page is null || (page.MoreRecords && page.Entities.Count == 0))
-            {
-                throw new InvalidDataException("The answer is not whole.");
-            }
-
-            records.AddRange(page.Entities);
-            if (!page.MoreRecords)
-            {
-                return records;
-            }
-
-            query.PageInfo.PageNumber++;
-            query.PageInfo.PagingCookie = page.PagingCookie;
-        }
+        return query;
     }
 }

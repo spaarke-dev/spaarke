@@ -15,6 +15,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Onboarding;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Tests.Api.Platform;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
@@ -233,7 +234,11 @@ internal sealed class PersonAnswersWorld
     // ---- The route --------------------------------------------------------------------------------------------------------------------
 
     /// <summary>The real route over this world, beside the owner-answers route, in a host of its own.</summary>
-    public async Task<PersonAnswersHost> StartAsync()
+    /// <summary>A route under the same rate policy that is no answer route; only with the module's policies.</summary>
+    public const string OtherRoute = "/other";
+
+    /// <summary>The two routes over this world, with no rate limit or with the module's own policies.</summary>
+    public async Task<PersonAnswersHost> StartAsync(bool withRatePolicies = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -243,8 +248,11 @@ internal sealed class PersonAnswersWorld
         builder.Services.AddAuthentication(KeylessProofFakeAuthHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, KeylessProofFakeAuthHandler>(KeylessProofFakeAuthHandler.SchemeName, _ => { });
         builder.Services.AddAuthorization();
-        builder.Services.AddRateLimiter(o => o.AddPolicy("job-submission",
-            _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("test")));
+        if (withRatePolicies)
+            builder.Services.AddRateLimitingModule();
+        else
+            builder.Services.AddRateLimiter(o => o.AddPolicy("job-submission",
+                _ => System.Threading.RateLimiting.RateLimitPartition.GetNoLimiter("test")));
         builder.Services.AddSingleton(Entities());
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddTransient<ImportBatchStore>();
@@ -256,6 +264,8 @@ internal sealed class PersonAnswersWorld
         app.UseRateLimiter();
         app.MapPersonAnswersEndpoints();
         app.MapOwnerAnswersEndpoints();
+        if (withRatePolicies)
+            app.MapGet(OtherRoute, () => "ok").RequireAuthorization().RequireRateLimiting("job-submission");
         await app.StartAsync();
         return new PersonAnswersHost(app);
     }

@@ -5,7 +5,7 @@ using Microsoft.Xrm.Sdk.Query;
 namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
 
 /// <summary>
-/// The records of Dataverse that a row can name as its parent, found as Dataverse finds them: text without regard to case, a long answer in
+/// The records of Dataverse that a row can name as its parent or have for itself, found as Dataverse finds them: text without regard to case, a long answer in
 /// pages that follow the paging cookie. It answers several queries at one time.
 /// </summary>
 internal sealed class StoredParents
@@ -13,7 +13,7 @@ internal sealed class StoredParents
     private readonly List<Entity> _records = [];
     private int _running;
 
-    /// <summary>The queries: the table, each condition as "column operator", and the keys asked for.</summary>
+    /// <summary>The queries: the table, each condition as "column operator", and the keys asked for, one entry for each page.</summary>
     public List<(string Table, string Conditions, string[] Keys)> Queries { get; } = [];
 
     public int RowsPerPage { get; set; } = 5000;
@@ -32,7 +32,7 @@ internal sealed class StoredParents
 
     public Entity Add(string table, string? sourceId, string system = "legacy-ipms", params (string Column, object Value)[] columns)
     {
-        var record = new Entity(table, Guid.NewGuid()) { ["sprk_sourcesystem"] = system, ["sprk_sourceid"] = sourceId };
+        var record = new Entity(table, Guid.NewGuid()) { ["sprk_sourcesystem"] = system, ["sprk_sourceid"] = sourceId, ["versionnumber"] = 1000L + _records.Count };
         foreach (var (column, value) in columns)
         {
             record[column] = value;
@@ -44,16 +44,16 @@ internal sealed class StoredParents
 
     public EntityCollection Answer(QueryExpression query)
     {
-        var keys = query.Criteria.Conditions.Single(condition => condition.Operator == ConditionOperator.In);
+        string[] keys = [.. query.Criteria.Conditions.SingleOrDefault(condition => condition.Operator == ConditionOperator.In)?.Values.Cast<string>() ?? []];
         lock (_records)
         {
             Queries.Add((query.EntityName, string.Join(", ", query.Criteria.Conditions.Select(condition => $"{condition.AttributeName} {condition.Operator}")),
-                [.. keys.Values.Cast<string>()]));
+                keys));
             MostAtOnce = Math.Max(MostAtOnce, ++_running);
         }
 
         Meeting?.SignalAndWait(TimeSpan.FromSeconds(30));
-        Holding?.Invoke([.. keys.Values.Cast<string>()]);
+        Holding?.Invoke(keys);
         lock (_records)
         {
             _running--;
@@ -69,8 +69,9 @@ internal sealed class StoredParents
             throw new NotSupportedException("Only conditions on the query itself.");
         }
 
-        var found = _records.Where(record => record.LogicalName == query.EntityName && query.Criteria.Conditions.All(condition =>
-            condition.Values.Cast<string>().Contains(record.GetAttributeValue<string>(condition.AttributeName), StringComparer.OrdinalIgnoreCase))).ToList();
+        var found = _records.Where(record => record.LogicalName == query.EntityName && query.Criteria.Conditions.All(condition => condition.Operator is ConditionOperator.NotNull
+            ? record.GetAttributeValue<object>(condition.AttributeName) is not null
+            : condition.Values.Cast<string>().Contains(record.GetAttributeValue<string>(condition.AttributeName), StringComparer.OrdinalIgnoreCase))).ToList();
         var page = query.PageInfo.PagingCookie is { } cookie ? int.Parse(cookie.Split(' ')[^1], CultureInfo.InvariantCulture) + 1 : 1;
         if (page != query.PageInfo.PageNumber)
         {

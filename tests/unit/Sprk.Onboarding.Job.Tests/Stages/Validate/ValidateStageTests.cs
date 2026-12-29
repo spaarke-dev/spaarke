@@ -361,7 +361,7 @@ public class ValidateStageTests
     public async Task Validate_WithoutTheCheckOfExistingRecords_CreatesAndUpdatesAreNotKnown()
     {
         using var sample = await MappedAsync();
-        sample.StandIns.Remove("dedupe");
+        sample.HasDedupeCheck = false;
 
         var matters = (await BlocksAsync(sample))["tables"]![Matters]!.AsObject();
 
@@ -594,7 +594,7 @@ public class ValidateStageTests
     public async Task Validate_WhenDataverseDoesNotAnswerAboutTheParents_EndsWithoutAReport()
     {
         using var sample = await MappedWithChildrenAsync();
-        sample.Schema.Reads = _ => throw new TimeoutException("Zebra-Title");
+        sample.Schema.Reads = query => query.ColumnSet.Columns.Contains("versionnumber") ? sample.Stored.Answer(query) : throw new TimeoutException("Zebra-Title");
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_PARENTS_UNDECIDED");
 
@@ -710,7 +710,7 @@ public class ValidateStageTests
 
         report["sections"]!["unresolvedUsers"]!["read-failed"]!["entries"]!.ToJsonString().Should().Be("""[{"user":"Yak-User"}]""");
         var notRun = report["notRun"]!.AsObject();
-        notRun.Select(section => section.Key).Should().BeEquivalentTo(["schema", "unmappedCodeValues", "volume", "referential", "sourceKeys", "plausibility", .. NotBuilt.Except(["fieldMapping"])]);
+        notRun.Select(section => section.Key).Should().BeEquivalentTo(["schema", "unmappedCodeValues", "volume", "referential", "sourceKeys", "dedupe", "plausibility", .. NotBuilt.Except(["fieldMapping"])]);
         notRun.Should().OnlyContain(section => section.Value!.GetValue<string>() == "ONBOARDING_USERS_UNDECIDED");
         Names(report["notBuilt"]).Should().Contain("fieldMapping");
         report["tables"]!.AsObject().Should().BeEmpty();

@@ -9,13 +9,14 @@ using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Stages.Map;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Tests.Staging;
 
 namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
 
 /// <summary>
-/// The mapped rows of several tables, the records Dataverse has, and the two checks of keys and parents run over them as the stage runs them,
+/// The mapped rows of several tables, the records Dataverse has, and the checks of keys, parents and duplicates run over them as the stage runs them,
 /// with the rejection of children after them. All data is synthetic.
 /// </summary>
 internal sealed class ParentScene
@@ -50,7 +51,45 @@ internal sealed class ParentScene
     private readonly List<(string Table, Dictionary<string, object?>[] Rows)> _tables = [];
     private readonly TestLogs _logs = new();
 
-    public StoredParents Records { get; } = new();
+    /// <summary>The records that are asked for parents.</summary>
+    public StoredParents Records { get; private init; } = new();
+
+    /// <summary>The records that are asked for the rows' own keys. Another store, so that a test of the parents sees its own queries only.</summary>
+    public StoredParents Existing { get; private init; } = new();
+
+    /// <summary>Tells the columns of a table; a test of a dedupe rule adds those of its keys.</summary>
+    public ReadOnlyDataverse Schema { get; } = new();
+
+    /// <summary>The dedupe rules by mapping entity.</summary>
+    public Dictionary<string, DedupeKey[]> Dedupe { get; } = [];
+
+    /// <summary>Per table the columns that give somebody access.</summary>
+    public Dictionary<string, IReadOnlyCollection<string>> Conferring { get; } = [];
+
+    /// <summary>Adds a dedupe rule over text columns.</summary>
+    public ParentScene Rule(string entity, string name, SourceDuplicate within, ExistingDuplicate against, params string[] columns)
+    {
+        Dedupe[entity] = [.. Dedupe.GetValueOrDefault(entity) ?? [], new DedupeKey(name, columns, within, against)];
+        foreach (var column in columns)
+        {
+            Schema.Column(Mapping.Entities.Single(known => known.Name == entity).Table, column);
+        }
+
+        return this;
+    }
+
+    /// <summary>What was decided about the rows.</summary>
+    public DedupeResult Decided { get; private set; } = null!;
+
+    /// <summary>The lookups that got another parent key, as "table:column:from:to".</summary>
+    public string[] Repointed { get; private set; } = [];
+
+    /// <summary>A scene in which one store answers every question.</summary>
+    public static ParentScene WithOneStore()
+    {
+        var records = new StoredParents();
+        return new ParentScene { Records = records, Existing = records };
+    }
 
     public HookedStagingStore Staging { get; } = new();
 
@@ -101,7 +140,8 @@ internal sealed class ParentScene
         }
 
         var context = new ValidationContext(
-            MappedRowsFixture.Batch, Mapping,
+            MappedRowsFixture.Batch,
+            Mapping with { QualityRules = Dedupe.ToDictionary(rules => rules.Key, rules => new EntityQuality(false, [], rules.Value)) },
             new MappingSummary
             {
                 MapRunId = MappedRowsFixture.MapRun,
@@ -110,18 +150,26 @@ internal sealed class ParentScene
                 MappingHash = MappedRowsFixture.Hash,
                 Tables = counts,
             },
-            new ExtractSummary { RunId = MappedRowsFixture.ExtractRun, MappingVersion = 3, Sets = [] }, new JsonObject());
+            new ExtractSummary { RunId = MappedRowsFixture.ExtractRun, MappingVersion = 3, Sets = [] }, new JsonObject())
+        { ConferringColumns = Conferring };
         var reader = new MappedRowReader(Staging);
         var indexes = HashOf is null ? new KeyIndexes(reader) : new KeyIndexes(reader) { HashOf = HashOf };
         var records = Answers = new ParentRecords(
             new ReadOnlyDataverse { Reads = Records.Answer }, Microsoft.Extensions.Options.Options.Create(Options), _logs.For<ParentRecords>());
+        Schema.Reads = Existing.Answer;
+        var decisions = new DedupeDecisions(
+            Schema, indexes, reader, Microsoft.Extensions.Options.Options.Create(Options), _logs.For<DedupeDecisions>());
         await using var csv = new RowsCsv(Staging, MappedRowsFixture.Batch);
         Findings = new ValidationFindings(csv, context.Tables, AllOrNothing);
-        IValidationCheck[] checks = [new ReferentialCheck(indexes, records, reader, Descriptors), new SourceKeyCheck(indexes, reader)];
+        IValidationCheck[] checks =
+        [
+            new ReferentialCheck(indexes, decisions, records, reader, Descriptors), new SourceKeyCheck(indexes, reader),
+            new DedupeCheck(indexes, decisions, records, reader, Descriptors),
+        ];
         foreach (var check in checks)
         {
             var result = await check.CheckAsync(context, finding => Findings.AddAsync(check.SectionName, finding, default), default);
-            result.Blocks.Should().BeFalse("whether a rejected row blocks is a matter of its table");
+            result.Blocks.Should().Be(check is DedupeCheck && result.Content["codes"]!.AsArray().Count > 0, "whether a rejected row blocks is a matter of its table");
             Findings.Sections[check.SectionName] = result.Content;
         }
 
@@ -130,8 +178,10 @@ internal sealed class ParentScene
             await Findings.AddAsync("later", finding, default);
         }
 
-        await new ParentCascade(indexes, records, reader, Descriptors, _logs.For<ParentCascade>())
+        Decided = await decisions.OfAsync(context, default);
+        var repointed = await new ParentCascade(indexes, decisions, records, reader, Descriptors, _logs.For<ParentCascade>())
             .RejectChildrenAsync(Guid.Empty, context, Findings, default);
+        Repointed = [.. repointed.SelectMany(table => table.Value.Select(line => $"{table.Key}:{line.Column}:{line.From}:{line.To}")).Order(StringComparer.Ordinal)];
         var stored = Staging.Inner.Stored($"{MappedRowsFixture.Batch:D}/reports/{(await csv.WriteAsync(default)).File.Name}")!;
         Lines = [.. Encoding.UTF8.GetString(stored).Split('\n', StringSplitOptions.RemoveEmptyEntries)[1..].Select(line => line.Replace("\",\"", " ").Trim('"'))];
         return this;
