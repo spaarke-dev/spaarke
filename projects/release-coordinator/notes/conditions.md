@@ -105,10 +105,11 @@ uac-r2's condition before `Rules:DocketCandidates:Enabled` goes on anywhere. Wit
 
 First server build containing `58a80c01f2`, every environment:
 
-1. Server and Console from the same master commit, in one window. If not exactly together: the Console first.
+1. Server and Console from the same master commit, in one window. ORDER OPEN: ai-consolidation says the Console first is the safe order; uac-r2 says the Console directly after the server. Asked both 2026-12-29; no deploy before they agree.
 2. Old and new server instances never serve at the same time; one instance, no scale-out during the swap. More than one instance needs a change in the session store first (PR text).
 3. Before: people save their open Compose drafts. After: they reload the Console.
 4. No new setting, column, package or role.
 5. On dev that Console also carries Docketing as a workspace: the owner's answer on the layout row comes first.
 6. Rollback of the server or the Console after it: not stated in the PR; asked ai-consolidation 2026-12-29. No deploy before the answer.
 7. After it: tell ai-consolidation the build number and time; it runs the access checks in a browser and reports to uac-r2.
+8. uac-r2: not a condition for ACME; its AGREE is still needed on the exact SHA of the build.
