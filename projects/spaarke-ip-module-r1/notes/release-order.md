@@ -19,7 +19,7 @@ Agreed with uac-r2, provisioning-r1 and rules-engine-r1, 2026-12-25. This text g
 ## Releases
 - The release with the IP features is planned as **SpaarkeMaster 1.6.0.0**.
 - **The IP columns and their column security come in the same release.** `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid` of `sprk_ipright` are field-secured in the SpaarkeMaster source, with their rows in three profiles (DEF-40, #4405). They land with the IP branch.
-- The other targets of `scripts/Set-IpFieldSecurity.ps1` (the renewal row, the renewal instruction, the person who last changed a right, the two base dates of a right) are not in the source yet. DEF-51 requires them there before a customer environment uses the IP module.
+- The other targets of `scripts/Set-IpFieldSecurity.ps1` (the renewal row, the renewal instruction, the person who last changed a right, the two base dates of a right, its filing type and its parent) are not in the source yet. DEF-51 requires them there before a customer environment uses the IP module.
 
 ### Required before the import of that release, where the IP module is in use
 1. **Build:** the running BFF contains 7be44e7caf (stage, lifecycle and closed reason are written as the application). The first build with the IP module does; the preparatory build above does not.
@@ -89,6 +89,12 @@ Notes:
   - **A new business unit:** its default team goes on the reader profile (`Set-RecordCreatorPersonSchema.ps1`) before its people work with rights; then `-Verify`.
   - **Import window:** none is open when `-Verify` runs, and an import window ends with a `-Verify` that passes.
   - **Rollback** to a build that writes a date as the person: the lock is taken back first (`-Revert`).
+- **The lock of the filing type and the parent of a right (`sprk_filingtypeid`, `sprk_parentrightid`), target `IpRightTypeAndParent` of `Set-IpFieldSecurity.ps1`.** It comes after every build that runs in the environment writes both as the application.
+  - **Set together with the base dates:** in each environment this target is set in the same step as `IpRightBaseDates`. On DEV it may follow later.
+  - **DEV:** dry run, then `-Apply -BffWritesTypeAndParentAsApp`, then `-Verify`, each with `-OntologyWriterApplicationId`, as a live step on the owner's go. `-Apply` needs System Administrator on every BFF application user, or a stopped BFF (`-BffStoppedDuringApply`) whose application users are members of the writer profile. Every other environment gets the lock from the SpaarkeMaster release, as above.
+  - **`-Verify` of both targets ends with exit 0 before anybody edits rights in the environment.** A new business unit, an import and an import window are treated as for the base dates.
+  - **The count in its output** (rights that hold another filing date than the PCT application or European patent above them) is written in the run's record. More than 0: those rights are looked at first; the script changes none.
+  - **Rollback** to a build without this change: `-Revert` of both targets comes first.
 - **Every filing type has a filing route (`sprk_ipfilingtype_ref.sprk_route`).** The seed gives all 50 one. A filing type added or changed by an administrator needs one of the known routes: a right is not saved with a type without one, and while a right below a PCT application or a European patent has such a type, the filing date of that parent can't be corrected. Check read only before the build goes to an environment, and set the missing route on the filing type.
 - **Contract 1.12.0 (the filing date of a validation and of a unitary patent).** Before the release that carries it, count in each environment, read only, the rights with the filing type `XX-PAT-VAL` or `EP-PAT-UP` whose filing date differs from their parent's. The count is 0, or what happens to those rights is agreed first; nothing corrects them by itself.
 - **A load of rights** (the bulk writer) opens for `sprk_ipright` once its write keeps the limit the create keeps: a right on a national or regional phase route, a validation or a unitary patent, with a parent, is sent within 5 minutes after its parent was read (`IpInternationalFilingDateRule.MaxParentAge`), one send with its repeats takes at most 2 minutes (`WriteTimeLimit.MaxCommitTime`), and a row past the limit is read and judged again.
