@@ -83,9 +83,27 @@ export function McpHostProvider({ name, children }: { name: string; children: Re
     }
   }, []);
 
+  const updateModelContext = useCallback(async (text: string) => {
+    try {
+      await appRef.current?.updateModelContext({ content: [{ type: 'text', text }] });
+    } catch {
+      // A host without support, or one that refuses: the widget already shows the outcome, so nothing changes for the user.
+    }
+  }, []);
+
   const value = useMemo<McpHostConnection>(
-    () => ({ isConnected, error, hostContext, toolResult, toolInput, callTool, openLink, requestDisplayMode }),
-    [isConnected, error, hostContext, toolResult, toolInput, callTool, openLink, requestDisplayMode]
+    () => ({
+      isConnected,
+      error,
+      hostContext,
+      toolResult,
+      toolInput,
+      callTool,
+      openLink,
+      requestDisplayMode,
+      updateModelContext,
+    }),
+    [isConnected, error, hostContext, toolResult, toolInput, callTool, openLink, requestDisplayMode, updateModelContext]
   );
 
   return createElement(McpHostContext.Provider, { value }, children);
