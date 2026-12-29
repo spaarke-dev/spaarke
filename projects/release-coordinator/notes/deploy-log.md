@@ -8,7 +8,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Why:** #4855 (focus after Next, second Enter), #4840 (intake card), #4853 (review card text). The upload and reconciliation pages were from 12-10 and 12-07 and also take everything merged since.
 - **NOT published:** `sprk_createiprightwizard` (needs IP's agreement), FormWizardHost PCF (next normal build).
 - **Way back:** `C:\code_files\spaarke-restore-points\dev\webresources`, the files with the live times before this publish (Console `20261228T204732Z`, four wizards `20261228T204746Z`, the others of 12-07 and 12-10).
-- **Open:** mcp-r3's focus check; uac-r2's look (Console opens, email card shows no error); intake; one upload with the document upload page.
+- **Passed (mcp-r3, by keyboard):** focus after Next in Create Matter, Create Project, Summarize Files and Create Invoice (in the Console); Enter twice on the last Next of Create Project created nothing. Not checked: last step of Create Matter and Create Invoice, the other wizards.
+- **Open:** uac-r2's look (Console opens, email card shows no error); intake; one upload with the document upload page.
 
 ## 2026-12-29 — Dev BFF build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`: LIVE, watch PASSED
 
