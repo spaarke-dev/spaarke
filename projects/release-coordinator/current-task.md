@@ -9,7 +9,7 @@
 |---|---|
 | **Active** | Nothing is deploying. Build 108 final; Console and wizard pages of `f74ba49091` live since 20:47Z; uac-r2's #4482 columns and locks on dev (DONE 20:46Z) |
 | **Next action** | Wait for: intake's word that the NDA test has ended (then the engine image, 3); ebilling's publish test and the merge SHA of #4841 (then build 109, time agreed with ebilling); the owner's sign-in in the browser pane (then look at the PCF forms and the Docketing tab) |
-| **Not to do** | Nothing at ACME. No export of `sprk_event` from dev (hold on the cut itself lifted, `notes/conditions.md`). No ACME cut commit before #4482's fix is merged and checked on dev; no build with it before uac-r2's column step. No antivirus change |
+| **Not to do** | Nothing at ACME. No ACME cut commit before #4482's fix is merged and checked on dev; no build with it to an environment without the nine columns (dev has them). No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
@@ -67,7 +67,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, build 109 with it and the ACME release wait for it.
 3. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: confirm the renewal dates A to E (table of 19:58Z in that session: UK, European divisional, Europe and Germany from PCT); holds the release of those rules only.
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
-6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: one description text on the event table on dev, then publish the table (recommend yes, not urgent). "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
+6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: description text on the event table DONE. "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: a plan for Azure alert emails for customer environments (recommend yes, a plan only); the production window test (recommend yes, when convenient). I tell it when #4827's checks are green.
 8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: three of five sign-in checks passed; two left, both by the owner (incognito with third-party cookies blocked; a second user). The first MSAL 5 release waits for them.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)

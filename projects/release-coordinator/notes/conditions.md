@@ -79,3 +79,4 @@ At every BFF gate, any environment: if `Rules:Interpreter:HighThresholds` has a 
 
 - **Known in every dev watch (uac-r2, 2026-12-28):** HTTP 400 on a read of `sprk_externalrecordaccesses`, 14 to 32 a day: a lookup column is not on dev yet (issue #4183; its script needs the owner's go, uac-r2 asks). Handled by the code; not a fault of a build.
 - **Onboarding job, every environment (data-onboarding, 2026-12-28):** before the job is deployed anywhere, a server build containing #4852 (`0a8d645cbe`) must be live there: the server reads the validation report under a new blob name. The job is off everywhere today; `deployOnboardingJob` stays false.
+- **`sprk_event` export from dev is free again** (2026-12-29 ~00:30Z): uac-r2 corrected the description of `sprk_candidatepayload` on dev on the owner's yes and published the table; I compared it with master's `Entity.xml`: equal. This replaces the "no export" wording above.
