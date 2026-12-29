@@ -1,14 +1,14 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-28 (late evening). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-29 (evening). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4858, then #4868. Owner's go 2026-12-29: "Fix both" |
-| **Step** | Designs sent to uac-r2 (2026-12-29), no code yet. Worktree C:\wt4858, branch work/word-add-in-4858-own-job-key. #4848 is done and live on dev since build 110 (2026-12-29 12:13Z); a normal Outlook save not yet tried there |
-| **Next Action** | After uac-r2 agrees, build #4858: OfficeJobQueue builds the message key from the job id for all three callers; AddJobMessageKey and the branch in IsFinalizationPendingAsync go; sprk_idempotencykey unchanged. Then #4868 in its own PR: OfficeJobMessage.DeliveryCount (JsonIgnore), isRetry also when redelivered, the container question on a first try too. Full SHA of each to uac-r2. #4916 filed (ask the owner) |
+| **Task** | #4858, then #4868. Owner's go 2026-12-29: "Fix both". Both go into the SAME dev build |
+| **Step** | #4858: PR #4924 open at 709e127126 (C:\wt4858, branch work/word-add-in-4858-own-job-key); one Opus review, the full local run (scratchpad bff58.out, arch58.out) and CI running. #4868: code written, NOT built or tested, WIP commit in C:\wt4868 (branch work/word-add-in-4868-redelivery, on top of #4858's branch) |
+| **Next Action** | 1) #4858: read review, local run, CI; post results on the PR; full SHA to uac-r2; merge with --merge after its yes. 2) #4868: build, fix worker tests whose world lacks the picked record, add the tests of uac-r2's conditions (private file word-add-in-4858-4868-conditions.md in the shared notes folder), widen the MayStillStoreBesideEmlAsync summary to first saves, operator text (docs/architecture/background-workers-architecture.md: a dead-lettered save is sent again with Attempt 2 or higher, or the person saves again), PR, one Opus pass, SHA to uac-r2, merge. 3) Tell the Release coordinator both belong in one build. After the build: two test users save one marked email (ask the owner first) |
 
 ### Decided for #4848
 - No add-in change, no package: the pane already names missing attachments after a save and when the email is reopened (issue and notes corrected).
@@ -44,3 +44,7 @@ Local tests on this PC: only one session runs `Spaarke.ArchTests` at a time (aft
 - Owner's later picks: D4 (delete `DataverseUpdateHandler`), tasks 125, 126, 128, 135, 090, #3879 follow-up, 162/162b live checks in Word, 164's owner Outlook check, two Email-tab checks (.md attachment; remove a file during upload, then Send), DEV `permanentDelete` check, pending deploys (CommunicationConnections 1.8.0, RegardingResolver 1.6.12, code pages, dev backfill, ACME 1.3.8.0).
 - Test leftovers on dev on MAT-000122: communications 78611ab1-e8fe-f111-a2cf-002248359bb2 and 24f3ec6b-41ff-f111-a2cf-002248359bb2, document 2ff3ec6b-41ff-f111-a2cf-002248359bb2, one review event.
 - Owner decisions 2026-12-22 to 2026-12-25 (merge rule, 170, "Leave them"): project `CLAUDE.md` and git log of this file.
+
+## Open question to the owner
+
+- #4916 (when queuing the profile and index jobs fails, the retry skips them): fix after these two (recommended), or not now?
