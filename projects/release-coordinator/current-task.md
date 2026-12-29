@@ -1,14 +1,14 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~17:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~17:55Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Preparing server build 111 at `a8c6a2a492`. Build 110 `314d0cb403` LIVE; Console `ae92ff8e48` with the Docketing row LIVE since 16:58Z; ten pages from `edbca08cb3` |
-| **Next action** | Build 111 with the Console of the same commit (#4884 conditions): gates, AGREEs, a time told to the owner first. The look at Docketing after the owner's sign-in in this pane. RQST-0031 (then the engine image swap) |
+| **Active** | The look in this session's browser pane (owner signed in 17:49Z, tab `seed`): Docketing items 1 to 6 (conditions.md), then a Document, Message and Matter form (`recs.py` in scratch). Look only. Build 110 `314d0cb403` LIVE; Console `ae92ff8e48` LIVE; engine image and contract reviews LIVE |
+| **Next action** | Results of the look to rre-601 (`local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`), log. Then build 111 (staged, tests green, all agree): needs (a) specialist-legal-agents' word that its review tests ended, (b) the OWNER's yes on the time and saved Compose drafts, asked several times, NOT answered yet; then Console from `C:/wtbffe-a8c6a2a492` first, server directly after, read-back, 30-minute watch, LIVE notices |
 | **Not to do** | Nothing at ACME. No ACME cut commit before #4482's fix is merged and checked on dev; no build with it to an environment without the nine columns (dev has them). No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
