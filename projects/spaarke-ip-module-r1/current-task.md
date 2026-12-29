@@ -8,7 +8,7 @@
 | Field | Value |
 |-------|-------|
 | **Task** | This branch to master |
-| **Step** | PR #4888 (its head on GitHub is the version to check). uac-r2 agreed at a3cd7f1458; after it came one line in `ci-standalone-checks.yml` (the check of the script tests also fetches `Models`) and this note, so uac-r2 looks at the new head. Merge only when every check on that head is green, Router with a real unit-test verdict and the control-plane tests included. Push nothing more before the merge |
+| **Step** | PR #4888, head a662c959f02122879b07623bbfc9ebbcb7d7cbc2. The owner: "merge when completed and then continue with next work items". uac-r2 is asked to agree to exactly this head. Merge (merge commit, pinned to the head) when it agreed and every check on that head is green, Router with a real unit-test verdict and the control-plane tests included. This note is a LOCAL commit: do not push it before the merge |
 | **Next Action** | All checks green and unit logs read for "Failed!": full SHA and control-plane result to uac-r2, merge pinned to that head, landed SHA to uac-r2, rules-engine-r1, provisioning-r1 and the Release coordinator, then tell the owner. Coordinator: before the first DEV build with this code the read-only count of creating Actions at an old id (ours; above 0 stops the deploy, result to uac-r2 too); switches stay off; -Revert of both lock targets before a rollback; 50 of 50 filing type codes are on DEV (checked 2026-12-29). Then `DecidedOn` (1a) from the merged master |
 | **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
 | **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
@@ -50,3 +50,9 @@ No question open. Later: should a correction of the closed reason be refused whe
 - A complete run names every project: ArchTests, `Sprk.Bff.Api.Tests`, the five `tests/unit/Spaarke.*`, `Spe.Integration.Tests`, `Sprk.Bff.Api.IntegrationTests`, the Rules, Onboarding and ControlPlane test projects, size; UI tests when client code changes. `*LiveTests`, LoadTests and NightlyTests are left out; say so. A time-out whose class passes alone is accepted (#4512), nothing else.
 - ArchTests: one run at a time on this PC, `bash /tmp/archgate.sh && dotnet test ...` in one background command. At most 4 agents at once.
 - A new head goes to uac-r2 after its AGREE (except notes; a clean merge of master keeps the AGREE after a file comparison).
+
+## Built, waiting for the merge
+
+- `C:\wt\iptype`, branch `ip-r1/decided-on`, 9575e15fdf: `DecidedOn` with a standing do-not-renew. BFF filter 17,317 passed, ArchTests filter 1,197 passed; code read. After the merge: take in master, SHA to rules-engine-r1 (its constructor parameter is optional; a standing abandonment without a moment throws), and to uac-r2 for information.
+- `C:\wt\iptypes`, branch `ip-r1/script-reports`, 418b6baca9: the two script reports for uac-r2. Pester 604 passed; the ArchTests that read the scripts still to be read. SHA to uac-r2, with the places found that also print raw error text (OntologyWriterUnit.ps1, Set-IpPartySchema.ps1, Set-SecureFlag-, Set-ThreadFlag- and Set-RegardingPairFieldSecurity.ps1).
+- Next: short shapes for the change of a right's family and for the loop of parents, to uac-r2 before code (private note in the shared folder).
