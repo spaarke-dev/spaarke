@@ -1,6 +1,9 @@
 using Azure.Security.KeyVault.Secrets;
+using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 
 namespace Sprk.Bff.Api.Services.Rules.Connectors;
@@ -48,6 +51,7 @@ internal sealed class ConnectorPollService
     private readonly OfficeReleaseLoad _load;
     private readonly WatchedRightReader _rights;
     private readonly ConnectorPoller _poller;
+    private readonly CoreAncestorRestamper _filing;
     private readonly SecretClient _secrets;
     private readonly ILogger<ConnectorPollService> _logger;
 
@@ -57,6 +61,7 @@ internal sealed class ConnectorPollService
         OfficeReleaseLoad load,
         WatchedRightReader rights,
         ConnectorPoller poller,
+        CoreAncestorRestamper filing,
         SecretClient secrets,
         ILogger<ConnectorPollService> logger)
     {
@@ -65,6 +70,7 @@ internal sealed class ConnectorPollService
         _load = load ?? throw new ArgumentNullException(nameof(load));
         _rights = rights ?? throw new ArgumentNullException(nameof(rights));
         _poller = poller ?? throw new ArgumentNullException(nameof(poller));
+        _filing = filing ?? throw new ArgumentNullException(nameof(filing));
         _secrets = secrets ?? throw new ArgumentNullException(nameof(secrets));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -89,22 +95,19 @@ internal sealed class ConnectorPollService
 
             var summary = await _poller.RunAsync(
                 feed.ConnectorId,
-                watched.Assets,
+                watched,
                 async token =>
                 {
                     // Present: an enabled connector with no secret name does not get past the startup check.
                     (key, var problem) = await ReadKeyAsync(feed, options.ApiKeySecretName!.Trim(), token).ConfigureAwait(false);
                     return problem;
                 },
-                (next, token) => _rights.ReadAsync(feed.Office, feed.IpTypes, [.. next.Select(a => a.RightId)], token),
                 (asset, token) => request(asset.Number, key, interval, token),
+                (asset, token) => PermissionCanBeToldAsync(asset.RightId, token),
                 (asset, officeEvent, source) => ConnectorSignal.Of(resolver, feed, asset, officeEvent, source),
                 options.Limits,
                 ct).ConfigureAwait(false);
 
-            summary.LeftOut += watched.LeftOut;
-            if (watched.CheckFailed)
-                summary.RecordCheckFailed();
             return new ConnectorPollReport(null, summary, summary.Success);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -113,6 +116,20 @@ internal sealed class ConnectorPollService
             _logger.LogWarning("[RULES-{Feed}] the run faulted ({ExceptionType}).", feed.Name, ex.GetType().Name);
             return ConnectorPollReport.Blocked(feed.Code + ".fault");
         }
+    }
+
+    /// <summary>
+    /// Whether the Access Permission of a new candidate of the right can be told: the question the candidate's create asks of its parents
+    /// (<c>RecordCreationService</c>, step 10), asked before anything of an office's answer is kept.
+    /// </summary>
+    private async Task<bool> PermissionCanBeToldAsync(Guid rightId, CancellationToken ct)
+    {
+        var filed = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+        {
+            [EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, rightId),
+        };
+        var answer = await _filing.ResolveInheritedAccessPermissionAsync(EngineEventColumns.Table, filed, ct).ConfigureAwait(false);
+        return answer is { Status: ParentTopsStatus.Found, Unknown: false };
     }
 
     private async Task<(string Key, string? Problem)> ReadKeyAsync(ConnectorFeed feed, string secretName, CancellationToken ct)

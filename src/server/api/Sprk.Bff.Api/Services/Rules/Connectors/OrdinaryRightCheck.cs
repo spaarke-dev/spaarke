@@ -8,10 +8,17 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 namespace Sprk.Bff.Api.Services.Rules.Connectors;
 
 /// <summary>
-/// spaarke-rules-engine-r1 tasks 502 and 511: which rights are ordinary in their whole chain of parents. The rule is the one
-/// <see cref="WatchedRightReader"/> describes; the office connectors and the docketing intake harness ask it here, so there is one.
+/// spaarke-rules-engine-r1 tasks 502 and 511: which rights are ordinary in their whole chain of parents. The docketing intake harness asks it. It is not the
+/// office connectors' check: they may ask about every active right (<see cref="WatchedRightReader"/>).
 /// </summary>
-/// <remarks>Nothing is kept: every call reads again.</remarks>
+/// <remarks>
+/// <para><b>The rule.</b> The chain is the right, every parent right up to the top and every family one of them is filed under. Each of
+/// them has an <c>sprk_issecure</c> of "No" (an empty one is not "No"), is not owned by the Secure Record owner team and does not rank as
+/// Restricted (<c>UpdateFieldHandler.RestrictedReasonAsync</c>), and <see cref="SecureChildShareSynchronizer"/> finds no secure root above the
+/// right. The flag and the Restricted rule hold in an environment with no Secure Record business unit too. A right whose answer cannot be told is not
+/// ordinary: a parent that does not come back, a loop, more than <see cref="IpRightParents.MaxParentRights"/> parent rights, a fault.</para>
+/// <para>Nothing is kept: every call reads again, and no setting turns it off.</para>
+/// </remarks>
 internal sealed class OrdinaryRightCheck
 {
     private const string RightTable = IpRightParents.RightTable;
@@ -57,7 +64,7 @@ internal sealed class OrdinaryRightCheck
     }
 
     /// <summary>
-    /// The ids of one page's rows that may be named to an office (see the class remarks), and whether the check could not be made: then none
+    /// The ids of one page's rows that are ordinary (see the class remarks), and whether the check could not be made: then none
     /// that needed it is named. Parents are read in batches and the walk is asked once for the page.
     /// </summary>
     internal async Task<(HashSet<Guid> Cleared, bool Failed)> ClearedAsync(IReadOnlyList<Entity> rows, CancellationToken ct)

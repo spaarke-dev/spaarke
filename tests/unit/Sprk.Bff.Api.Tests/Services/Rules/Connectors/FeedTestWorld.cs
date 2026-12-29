@@ -80,19 +80,11 @@ internal abstract class FeedWorld : IDisposable
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright"), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken _) =>
             {
-                // The watched-rights query joins the office; without a join it is the secure walk reading a parent right.
+                // The watched-rights query joins the office; without a join rights are read by id.
                 if (q.LinkEntities.Count == 0)
                     return Task.FromResult(ParentRows(q));
-                // The same query for named rights is the one asked shortly before a request.
-                if (q.Criteria.Conditions.SingleOrDefault(c => c.AttributeName == "sprk_iprightid") is not { } named)
-                {
-                    RightQueries.Enqueue(q);
-                    return Task.FromResult(new EntityCollection(Rights.Select(r => Asked(r, q)).ToList()));
-                }
-
-                RecheckQueries.Enqueue(q);
-                BeforeRecheck?.Invoke();
-                return Task.FromResult(new EntityCollection(Rights.Where(r => named.Values.Contains(r.Id)).Select(r => Asked(r, q)).ToList()));
+                RightQueries.Enqueue(q);
+                return Task.FromResult(new EntityCollection(Rights.Select(r => Asked(r, q)).ToList()));
             });
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken _) => Task.FromResult(ParentRows(q)));
@@ -110,11 +102,7 @@ internal abstract class FeedWorld : IDisposable
         Rights.Add(RightRow(Right, WatchedNumber, feed.IpType));
 
         Secrets.Setup(s => s.GetSecretAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() =>
-            {
-                AfterFirstRead?.Invoke();
-                return Response.FromValue(new KeyVaultSecret(SecretName, KeyValue), Mock.Of<Response>());
-            });
+            .ReturnsAsync(() => Response.FromValue(new KeyVaultSecret(SecretName, KeyValue), Mock.Of<Response>()));
 
         var values = new Dictionary<string, string?>
         {
@@ -138,10 +126,11 @@ internal abstract class FeedWorld : IDisposable
         services.AddSingleton(Mock.Of<ISystemUserIdentityResolver>(MockBehavior.Strict));
         services.AddSingleton((OutboxService)RuntimeHelpers.GetUninitializedObject(typeof(OutboxService)));
         services.AddSingleton((SignalRDeliveryService)RuntimeHelpers.GetUninitializedObject(typeof(SignalRDeliveryService)));
-        // ExternalAccessModule's registration in the host; the secure check reads through it and writes no share.
-        services.AddScoped(sp => new SecureChildShareSynchronizer(
-            sp.GetRequiredService<IGenericEntityService>(), Mock.Of<IDataverseRecordShareService>(MockBehavior.Strict), null!,
-            sp.GetRequiredService<IConfiguration>(), NullLogger<SecureChildShareSynchronizer>.Instance));
+        // MetadataServiceExtensions' registrations in the host, with the columns the filing of a candidate reads.
+        services.AddSingleton(sp => new CoreAncestorResolver(
+            sp.GetRequiredService<IGenericEntityService>(), (table, _) => Task.FromResult<IReadOnlySet<string>>(FilingColumns.GetValueOrDefault(table, [])),
+            sp.GetRequiredService<ILogger<CoreAncestorResolver>>()));
+        services.AddSingleton<CoreAncestorRestamper>();
         services.AddScoped<OfficeReleaseLoad>(_ => _ =>
         {
             ReleaseLoads++;
@@ -167,16 +156,14 @@ internal abstract class FeedWorld : IDisposable
 
     internal ConcurrentQueue<QueryExpression> RightQueries { get; } = new();
 
-    /// <summary>The queries for the next rights, asked shortly before a request names them.</summary>
-    internal ConcurrentQueue<QueryExpression> RecheckQueries { get; } = new();
+    private static readonly Dictionary<string, HashSet<string>> FilingColumns = new()
+    {
+        ["sprk_event"] = [InheritedAccessPermission.Column, "sprk_engineright"],
+        ["sprk_ipright"] = [InheritedAccessPermission.Column, "sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"],
+        ["sprk_ipfamily"] = [InheritedAccessPermission.Column],
+    };
 
-    /// <summary>Runs as each of <see cref="RecheckQueries"/> is answered; a throw is a read that faults.</summary>
-    internal Action? BeforeRecheck { get; set; }
-
-    /// <summary>Runs when the key is read, which is after the watched rights are read and before the first request.</summary>
-    internal Action? AfterFirstRead { get; set; }
-
-    /// <summary>The families and parent rights the secure walk can read.</summary>
+    /// <summary>The families and parent rights that can be read, beside <see cref="Rights"/>.</summary>
     internal List<Entity> Parents { get; } = [];
 
     internal List<Entity> SecureUnits { get; } = [];
@@ -189,7 +176,7 @@ internal abstract class FeedWorld : IDisposable
     private EntityCollection ParentRows(QueryExpression query)
     {
         var ids = query.Criteria.Conditions.SelectMany(c => c.Values).OfType<Guid>().ToHashSet();
-        return new EntityCollection(Parents.Where(p => p.LogicalName == query.EntityName && ids.Contains(p.Id))
+        return new EntityCollection(Rights.Concat(Parents).DistinctBy(p => (p.LogicalName, p.Id)).Where(p => p.LogicalName == query.EntityName && ids.Contains(p.Id))
             .Select(p => Asked(p, query)).ToList());
     }
 

@@ -9,11 +9,11 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 
 /// <summary>
 /// The records above IP rights: every parent right up to the top and every family one of them is filed under, read level by level as the application, and the one
-/// bounded walk over them. Used by the office connectors (<see cref="WatchedRightReader"/>) and the reviewer check of a candidate.
+/// bounded walk over them. Used by <see cref="OrdinaryRightCheck"/> and the reviewer check of a candidate.
 /// </summary>
 /// <remarks>
-/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: this was <see cref="WatchedRightReader"/>'s own read and walk. (2) Extension: it is that
-/// code, moved; that class decides what may be sent to an office, which the reviewer check does not ask. (3) Cost of doing nothing: a second copy of the walk, with
+/// <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: this was the office connectors' own read and walk. (2) Extension: it is that
+/// code, moved; <see cref="OrdinaryRightCheck"/> decides which rights are ordinary, which the reviewer check does not ask. (3) Cost of doing nothing: a second copy of the walk, with
 /// its own bound.
 /// </remarks>
 internal sealed class IpRightParents

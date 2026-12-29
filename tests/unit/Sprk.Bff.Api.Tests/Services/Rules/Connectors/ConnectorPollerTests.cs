@@ -481,192 +481,135 @@ public class ConnectorPollerTests
         world.Log.Entries.Count(e => e.Contains("unmapped list is full", StringComparison.Ordinal)).Should().Be(1);
     }
 
-    // ── Asked again before a request ─────────────────────────────────────────────────────────────────────────────
+    // ── An answer is written only when the row's Access Permission can be told ─────────────────────────────────────
 
     [Fact]
-    public async Task An_answer_counts_for_two_minutes_the_wait_before_sending_included()
+    public async Task While_the_access_permission_cannot_be_told_nothing_of_the_answer_is_kept_or_logged_and_a_later_run_takes_it()
     {
-        var world = new PollerWorld(rights: 4);
-        world.OnFetch = right =>
-        {
-            // 119 s + the 1 s interval still counts for right 2; right 3 comes a second later.
-            world.Time.Advance(right == R(1) ? TimeSpan.FromSeconds(119) : TimeSpan.FromSeconds(1));
-            return null;
-        };
-
-        await world.RunAsync();
-
-        world.Fetched.Should().Equal(R(1), R(2), R(3), R(4));
-        world.Rechecks.Select(g => g[0]).Should().Equal(R(1), R(3));
-    }
-
-    [Theory]
-    [InlineData(1, 100, 30, 50)] // the largest group
-    [InlineData(1, 7, 30, 7)] // the requests left in the run
-    [InlineData(10, 100, 30, 11)] // what is reached in two minutes
-    [InlineData(60, 100, 30, 1)] // the longest interval
-    [InlineData(1, 100, 1, 50)]
-    [InlineData(10, 100, 1, 5)] // the time left in the run
-    public async Task A_group_holds_only_rights_the_run_can_reach_while_the_answer_counts(int interval, int requests, int runMinutes, int size)
-    {
-        var world = new PollerWorld(rights: 120)
-        {
-            MinRequestInterval = TimeSpan.FromSeconds(interval),
-            MaxRequestsPerRun = requests,
-            MaxRunTime = TimeSpan.FromMinutes(runMinutes),
-        };
-
-        await world.RunAsync();
-
-        world.Rechecks[0].Should().HaveCount(size);
-    }
-
-    [Theory]
-    [InlineData(1)]
-    [InlineData(60)]
-    public async Task No_request_starts_more_than_two_minutes_after_the_check_whatever_the_interval(int interval)
-    {
-        var world = new PollerWorld(rights: 20) { MinRequestInterval = TimeSpan.FromSeconds(interval), MaxRunTime = TimeSpan.FromHours(1) };
-        var checkedAt = world.Time.GetUtcNow();
-        var oldest = TimeSpan.Zero;
-        world.OnRecheck = next =>
-        {
-            checkedAt = world.Time.GetUtcNow();
-            return new WatchedRights(next, 0, false);
-        };
-        world.OnFetch = _ =>
-        {
-            world.Time.Advance(TimeSpan.FromSeconds(interval)); // the client's wait before it sends
-            var age = world.Time.GetUtcNow() - checkedAt;
-            oldest = age > oldest ? age : oldest;
-            world.Time.Advance(TimeSpan.FromSeconds(7));
-            return null;
-        };
-
-        await world.RunAsync();
-
-        world.Fetched.Should().HaveCount(20);
-        oldest.Should().BeLessThanOrEqualTo(TimeSpan.FromMinutes(2));
-    }
-
-    [Theory]
-    [InlineData(true)] // still counts after the wait
-    [InlineData(false)]
-    public async Task The_retry_after_a_429_is_covered_too(bool shortWait)
-    {
-        var world = new PollerWorld(rights: 2) { MinRequestInterval = TimeSpan.FromSeconds(shortWait ? 1 : 65) };
-        world.OnFetch = right => right == R(1) && world.Fetched.Count == 1
-            ? ConnectorFetch.Of(ConnectorFetchState.RateLimited, retryAfter: TimeSpan.FromSeconds(60))
+        var world = new PollerWorld(rights: 3) { ActionCode = id => id == R(2) ? null : PollerWorld.Action, CanBeTold = id => id != R(2) };
+        world.OnFetch = id => id == R(2)
+            ? new ConnectorFetch(ConnectorFetchState.Ok, [Event("XYZ", 30), Event("XYZ", 29)], Malformed: 1)
             : null;
-        world.OnRecheck = next => new WatchedRights([.. next.Where(a => a.RightId != R(1) || world.Fetched.Count == 0)], 0, false);
 
-        var summary = await world.RunAsync();
+        var first = await world.RunAsync();
 
-        world.Fetched.Should().Equal(shortWait ? [R(1), R(1), R(2)] : [R(1), R(2)]);
-        summary.LeftOut.Should().Be(shortWait ? 0 : 1);
-        (await world.CursorOf(1) is null).Should().Be(!shortWait);
-        summary.Success.Should().BeTrue();
-    }
-
-    [Theory]
-    [InlineData("number")]
-    [InlineData("type")]
-    [InlineData("gone")]
-    public async Task A_right_that_does_not_come_back_as_it_was_is_not_asked_about(string change)
-    {
-        var world = new PollerWorld(rights: 3);
-        world.OnRecheck = next => new WatchedRights(
-            [.. next.Where(a => change != "gone" || a.RightId != R(2)).Select(a => a.RightId != R(2) ? a : change switch
-            {
-                "number" => a with { Number = Number(9) },
-                "type" => a with { IpType = ContentIpType.Design },
-                _ => a,
-            })],
-            0,
-            false);
-
-        var summary = await world.RunAsync();
-
-        world.Fetched.Should().Equal(R(1), R(3));
-        summary.Watched.Should().Be(2);
-        summary.LeftOut.Should().Be(1);
-        summary.Success.Should().BeTrue();
-        (await world.CursorOf(2)).Should().BeNull();
-        world.Log.Entries.Should().NotContain(e => e.Contains(Number(2)) || e.Contains(Number(9)));
-    }
-
-    [Theory]
-    [InlineData("faults")]
-    [InlineData("timeout")]
-    [InlineData("not made")]
-    [InlineData("too slow")]
-    public async Task A_check_that_cannot_be_made_asks_nothing_and_moves_no_cursor_and_the_next_run_takes_the_rights(string problem)
-    {
-        var world = new PollerWorld(rights: 3);
-        world.OnRecheck = next =>
-        {
-            if (problem == "too slow")
-                world.Time.Advance(TimeSpan.FromMinutes(3));
-            return problem switch
-            {
-                "faults" => throw new InvalidOperationException($"right {next[0].Number} could not be read"),
-                "timeout" => throw new TaskCanceledException(),
-                _ => new WatchedRights(next, 0, problem == "not made"),
-            };
-        };
-
-        var failed = await world.RunAsync();
-
-        world.Fetched.Should().BeEmpty();
-        world.Rechecks.Should().ContainSingle("a right whose check failed is not taken up again in the run");
-        failed.Requests.Should().Be(0);
-        failed.LeftOut.Should().Be(3);
-        failed.StopCode.Should().Be(ConnectorPoller.SecureCheckFailedCode);
-        failed.Success.Should().BeFalse();
-        (await world.RunState()).ResumeAfter.Should().BeNull();
-        foreach (var right in new[] { 1, 2, 3 })
-            (await world.CursorOf(right)).Should().BeNull();
-        world.Log.Entries.Should().NotContain(e => e.Contains(Number(1)));
-
-        world.OnRecheck = next => new WatchedRights(next, 0, false);
-        (await world.RunAsync()).Success.Should().BeTrue();
+        (first.Waiting, first.Created, first.Polled, first.Failed, first.Success).Should().Be((1, 2, 2, 0, true));
+        (first.Events, first.Unmapped, first.Malformed, first.UnmappedCodes.Count).Should().Be((2, 0, 0, 0), "nothing of the answer that waits is counted");
         world.Fetched.Should().Equal(R(1), R(2), R(3));
+        (await world.CursorOf(2)).Should().BeNull();
+        (await world.Counted(2)).Should().BeEmpty();
+        (await world.Unmapped()).Should().BeEmpty();
+        world.Store.All.Should().NotContain(c => c.RightId == R(2));
+        world.Log.Entries.Should().NotContain(e => e.Contains("XYZ") || e.Contains("20260930") || e.Contains(R(2).ToString()) || e.Contains(Number(2)));
+
+        world.CanBeTold = _ => true;
+        world.ActionCode = _ => PollerWorld.Action;
+        var second = await world.RunAsync();
+
+        (second.Waiting, second.Created, second.Malformed).Should().Be((0, 2, 1));
+        (await world.CursorOf(2))!.Seen.Should().HaveCount(2);
     }
 
     [Fact]
-    public async Task After_a_check_that_failed_the_run_goes_on_with_the_next_group()
+    public async Task A_right_with_a_cursor_keeps_it_while_a_new_event_waits()
     {
-        var world = new PollerWorld(rights: 110) { MaxRequestsPerRun = 60 };
-        world.OnRecheck = next => world.Rechecks.Count == 1 ? new WatchedRights([], next.Count, true) : new WatchedRights(next, 0, false);
+        var world = new PollerWorld(rights: 1);
+        await world.RunAsync();
+        var before = await world.CursorOf(1);
+        world.Events[R(1)] = [Event("ABC", 30), Event("ABC", 29)];
+        world.CanBeTold = _ => false;
 
-        var summary = await world.RunAsync();
+        (await world.RunAsync()).Waiting.Should().Be(1);
 
-        world.Fetched.Should().Equal(Enumerable.Range(51, 60).Select(R));
-        summary.LeftOut.Should().Be(50);
-        summary.StopCode.Should().Be(ConnectorPoller.SecureCheckFailedCode);
+        (await world.CursorOf(1)).Should().BeEquivalentTo(before);
+        world.CanBeTold = _ => true;
+        (await world.RunAsync()).Created.Should().Be(1);
     }
 
-    [Fact]
-    public async Task A_check_that_failed_does_not_move_the_resume_point_so_the_next_run_begins_there()
+    [Theory]
+    [InlineData("nothing", false)]
+    [InlineData("a known event", false)]
+    [InlineData("an event before the window", false)]
+    [InlineData("a new event", true)]
+    [InlineData("an item that cannot be read", true)]
+    public async Task The_question_is_asked_only_when_the_answer_brings_something(string brings, bool isAsked)
     {
-        var world = new PollerWorld(rights: 60);
-        world.OnRecheck = next =>
+        var world = new PollerWorld(rights: 1);
+        await world.RunAsync();
+        world.Questions.Should().Equal([R(1)], "a right with no cursor gets its first window");
+        world.Questions.Clear();
+        world.OnFetch = _ => brings switch
         {
-            if (world.Rechecks.Count == 1)
-                return new WatchedRights(next, 0, false);
-            world.Time.Advance(TimeSpan.FromMinutes(31));
-            throw new TimeoutException();
+            "nothing" => new ConnectorFetch(ConnectorFetchState.Ok, []),
+            "a known event" => new ConnectorFetch(ConnectorFetchState.Ok, [Event("ABC", 30)]),
+            "an event before the window" => new ConnectorFetch(ConnectorFetchState.Ok, [new OfficeEvent("ABC", new DateOnly(2020, 1, 1))]),
+            "a new event" => new ConnectorFetch(ConnectorFetchState.Ok, [Event("ABC", 29)]),
+            _ => new ConnectorFetch(ConnectorFetchState.Ok, [], Malformed: 1),
         };
 
+        await world.RunAsync();
+
+        world.Questions.Should().HaveCount(isAsked ? 1 : 0);
+    }
+
+    [Fact]
+    public async Task Rights_that_wait_neither_end_the_run_nor_keep_a_quiet_right_from_its_turn()
+    {
+        var world = new PollerWorld(rights: 6) { CanBeTold = id => id == R(6), MaxRequestsPerRun = 5 };
+
+        var first = await world.RunAsync();
+
+        (first.Waiting, first.Failed, first.NotStored, first.StopCode, first.Success).Should().Be((5, 0, 0, "connector.request_limit", true));
+        (await world.RunState()).ResumeAfter.Should().Be(R(5), "the resume point goes on");
+
+        (await world.RunAsync()).Created.Should().Be(1);
+        world.Fetched[5].Should().Be(R(6));
+    }
+
+    [Fact]
+    public async Task A_right_that_waits_is_no_failure_between_two_that_fail()
+    {
+        var world = new PollerWorld(rights: 4) { CanBeTold = _ => false };
+        world.OnFetch = id => id == R(3) ? null : ConnectorFetch.Of(ConnectorFetchState.Failed, "test.failed");
+
         var summary = await world.RunAsync();
 
-        summary.StopCode.Should().Be(ConnectorPoller.SecureCheckFailedCode);
-        (await world.RunState()).ResumeAfter.Should().Be(R(50));
+        (summary.Requests, summary.Failed, summary.Waiting, summary.StopCode).Should().Be((4, 3, 1, null));
+    }
 
-        world.Fetched.Clear();
-        world.OnRecheck = next => new WatchedRights(next, 0, false);
+    [Fact]
+    public async Task A_question_that_faults_counts_as_a_right_that_could_not_be_read()
+    {
+        var world = new PollerWorld(rights: 5) { CanBeTold = _ => throw new InvalidOperationException($"no answer for {Number(1)}") };
+
+        var summary = await world.RunAsync();
+
+        (summary.StopCode, summary.Failed, summary.Waiting, summary.Success).Should().Be(("connector.too_many_failures", 3, 0, false));
+        world.Store.All.Should().BeEmpty();
+        (await world.CursorOf(1)).Should().BeNull();
+        world.Log.Entries.Should().NotContain(e => e.Contains(Number(1)) || e.Contains("ABC"));
+    }
+
+    [Fact]
+    public async Task An_answer_the_store_cannot_take_leaves_nothing_of_itself_either()
+    {
+        var world = new PollerWorld(rights: 1);
+        world.Events[R(1)] = [Event("XYZ", 1), Event("ABC", 30)];
+        world.CodeOf = e => e.Code == "XYZ" ? null : PollerWorld.Action;
+        world.Store.Refuses = _ => true;
+
+        var refused = await world.RunAsync();
+
+        (refused.NotStored, refused.Events, refused.Unmapped, refused.UnmappedCodes.Count).Should().Be((1, 0, 0, 0));
+        (await world.Unmapped()).Should().BeEmpty();
+        (await world.Counted(1)).Should().BeEmpty();
+        world.Log.Entries.Should().NotContain(e => e.Contains("XYZ"));
+
+        world.Store.Refuses = _ => false;
         await world.RunAsync();
-        world.Fetched[0].Should().Be(R(51));
+
+        (await world.Unmapped()).Should().ContainSingle().Which.Code.Should().Be("XYZ");
+        (await world.Counted(1)).Should().ContainSingle();
     }
 
     // ── Support ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -715,16 +658,17 @@ public class ConnectorPollerTests
 
         internal Func<Guid, ConnectorFetch?> OnFetch { get; set; } = _ => null;
 
-        /// <summary>The groups asked about again, in order.</summary>
-        internal List<Guid[]> Rechecks { get; } = [];
+        /// <summary>The rights whose Access Permission was asked for, in order.</summary>
+        internal List<Guid> Questions { get; } = [];
 
-        internal Func<IReadOnlyList<WatchedAsset>, WatchedRights> OnRecheck { get; set; } = next => new WatchedRights(next, 0, false);
-
-        internal TimeSpan MinRequestInterval { get; init; } = TimeSpan.FromSeconds(1);
+        internal Func<Guid, bool> CanBeTold { get; set; } = _ => true;
 
         internal Action<Guid> OnMap { get; set; } = _ => { };
 
         internal Func<Guid, string?> ActionCode { get; set; } = _ => Action;
+
+        /// <summary>The Action type by event; when set, instead of <see cref="ActionCode"/>.</summary>
+        internal Func<OfficeEvent, string?>? CodeOf { get; set; }
 
         internal int MaxRequestsPerRun { get; init; } = 100;
 
@@ -741,21 +685,21 @@ public class ConnectorPollerTests
                 Connector,
                 assets,
                 _ => Task.FromResult<string?>(null),
-                (next, _) =>
-                {
-                    Rechecks.Add([.. next.Select(a => a.RightId)]);
-                    return Task.FromResult(OnRecheck(next));
-                },
                 (asset, _) =>
                 {
                     Fetched.Add(asset.RightId);
                     var events = Events.TryGetValue(asset.RightId, out var own) ? own : [Event("ABC", 30)];
                     return Task.FromResult(OnFetch(asset.RightId) ?? new ConnectorFetch(ConnectorFetchState.Ok, events));
                 },
+                (asset, _) =>
+                {
+                    Questions.Add(asset.RightId);
+                    return Task.FromResult(CanBeTold(asset.RightId));
+                },
                 (asset, officeEvent, source) =>
                 {
                     OnMap(asset.RightId);
-                    return ActionCode(asset.RightId) is not { } code
+                    return (CodeOf is null ? ActionCode(asset.RightId) : CodeOf(officeEvent)) is not { } code
                         ? null
                         : new CandidateSignal
                         {
@@ -765,7 +709,7 @@ public class ConnectorPollerTests
                             OfficeDate = officeEvent.Date,
                         };
                 },
-                new ConnectorLimits(MaxRequestsPerRun, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60), 183, 3, MaxRunTime, MinRequestInterval),
+                new ConnectorLimits(MaxRequestsPerRun, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60), 183, 3, MaxRunTime),
                 ct);
         }
 
@@ -775,6 +719,8 @@ public class ConnectorPollerTests
             R(right), Numbers.GetValueOrDefault(R(right), Number(right)), Designs.Contains(R(right)) ? ContentIpType.Design : ContentIpType.Patent, "UTIL", false);
 
         internal Task<ConnectorCursor?> CursorOf(int right) => Cursors.ReadAsync(Connector, Asset(right), CancellationToken.None);
+
+        internal Task<IReadOnlyList<string>> Counted(int right) => Cursors.ReadCountedAsync(Connector, Asset(right), CancellationToken.None);
 
         internal Task<ConnectorRunState> RunState() => Cursors.ReadRunStateAsync(Connector, CancellationToken.None);
 
