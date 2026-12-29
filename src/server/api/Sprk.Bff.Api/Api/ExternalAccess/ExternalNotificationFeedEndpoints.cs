@@ -112,6 +112,7 @@ public static class ExternalNotificationFeedEndpoints
         externalGroup.MapPost("/notifications/seen", MarkSeenAsync)
             .WithName("MarkExternalNotificationsSeen")
             .ExemptFromWorkforceCeiling("Writes only the caller's own last-seen marker in Redis; no Dataverse record.")
+            .ReadsNoRootTypes() // #4817: keyed by the caller's own identity; the only declared write
             .WithSummary("Set the caller's notification last-seen marker to now")
             .WithDescription(
                 "Stores the caller's last-seen marker (server time). Feed items at or before it are read; unreadCount " +

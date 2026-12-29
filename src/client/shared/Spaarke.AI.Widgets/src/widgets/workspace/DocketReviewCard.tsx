@@ -11,7 +11,8 @@
  * - A decision is sent once per click and never repeated by itself. "Record another one" sends exactly the ids shown.
  * - A withheld value, or a withheld plan, turns confirm and correct off, with the reason beside them. An open correction turns
  *   confirm off. While a decision is being saved, the correction fields are read-only.
- * - Dismissing cannot be undone and is asked first. So is dropping a typed correction: it stays on screen until the person says so.
+ * - Dismissing cannot be undone and is asked first. So is dropping a typed correction: it stays on screen until the person says so,
+ *   and is there again when the card has been off the page meanwhile (`DocketReviewQueueWidgetDrafts`).
  * - While a recording still runs, nothing is offered; once it has stopped, the reason is said.
  * - A waiting suggestion that has a stop reason says it above its decisions.
  * - Keyboard focus is never left on a control that has gone away.
@@ -69,6 +70,14 @@ import {
   type ReviewDisposition,
   type ReviewFailure,
 } from './DocketReviewQueueWidgetModel';
+import {
+  draftSaveEnded,
+  draftSaveStarted,
+  forgetDraft,
+  keepDraft,
+  keptDraft,
+  useDraftSaving,
+} from './DocketReviewQueueWidgetDrafts';
 import type { ReviewQueueService } from './DocketReviewQueueWidgetService';
 import { useName, type ReviewNames } from './DocketReviewQueueWidgetNames';
 import { CardFacts, CardPlan, CardSource } from './DocketReviewCardParts';
@@ -251,7 +260,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const [stale, setStale] = React.useState(false);
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const [pending, setPending] = React.useState<Pending | null>(null);
-  const [draft, setDraft] = React.useState<CorrectionDraft | null>(null);
+  const [draft, setDraft] = React.useState<CorrectionDraft | null>(() => keptDraft(candidateId));
   const [asking, setAsking] = React.useState<Question | null>(null);
   /** The question last asked: the dialog keeps its words while it closes, and is mounted from the first question on. */
   const asked = React.useRef<Question | null>(null);
@@ -267,6 +276,8 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   /** Numbers the reads of the card: only the answer to the latest one is taken. */
   const reads = React.useRef(0);
   const mounted = React.useRef(true);
+  /** True once the card has been on screen. */
+  const shown = React.useRef(false);
   const noticeRef = React.useRef<HTMLDivElement>(null);
   const correctRef = React.useRef<HTMLButtonElement>(null);
   const callbacks = React.useRef({ onCardLoaded, onDecided, onGone, onSendingChange, onTypedChange, onNotSaved });
@@ -277,13 +288,18 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
     const result = await service.card(candidateId);
     if (!mounted.current || read !== reads.current) return;
     if (result.ok) {
+      shown.current = true;
       setCard(result.value);
       setStale(false);
       setLoadFailure(null);
       callbacks.current.onCardLoaded?.(result.value);
     } else {
       setLoadFailure(result);
-      if (result.status === 404) callbacks.current.onGone?.(candidateId);
+      if (result.status === 404) {
+        // Nothing shows a correction that was kept for it.
+        if (!shown.current) setDraft(null);
+        callbacks.current.onGone?.(candidateId);
+      }
     }
   }, [service, candidateId]);
 
@@ -313,10 +329,33 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
     if (closed > 0) (correctRef.current ?? noticeRef.current)?.focus();
   }, [closed]);
 
-  const typed = draft !== null && isTyped(draft);
+  /** A save of this correction is running, sent from here or from a card that has left the page. */
+  const draftSaving = useDraftSaving(candidateId);
+  const saveSeen = React.useRef(draftSaving);
+  const ownSave = React.useRef(false);
   React.useEffect(() => {
+    const ended = saveSeen.current && !draftSaving;
+    saveSeen.current = draftSaving;
+    if (!ended) return;
+    if (ownSave.current) {
+      ownSave.current = false;
+      return;
+    }
+    // Another card's save was answered: what is on screen is from before it.
+    setDraft(keptDraft(candidateId));
+    setStale(true);
+    void load().then(() => setEnded(count => count + 1));
+  }, [draftSaving, candidateId, load]);
+
+  const typed = draft !== null && isTyped(draft) && !draftSaving;
+  // Before the person can act on what is shown: Back asks only while there is something to lose.
+  React.useLayoutEffect(() => {
     callbacks.current.onTypedChange?.(typed);
   }, [typed]);
+  React.useEffect(() => {
+    if (draft && isTyped(draft)) keepDraft(candidateId, draft);
+    else forgetDraft(candidateId);
+  }, [candidateId, draft]);
 
   const rightId = card?.candidate.rightId ?? null;
   const typeCode = card?.candidate.actionTypeCode ?? null;
@@ -332,15 +371,20 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
     send: () => Promise<ReviewCall<ReviewDisposition>>,
     correction: CorrectionRequest | null = null
   ) => {
-    if (sending.current || stale) return;
+    if (sending.current || stale || draftSaving) return;
     sending.current = true;
     setBusy(true);
     setNotice(null);
     callbacks.current.onSendingChange?.(true);
+    if (decision === 'correct') {
+      ownSave.current = true;
+      draftSaveStarted(candidateId);
+    }
     const result = await send();
     callbacks.current.onSendingChange?.(false);
     // The list learns of a decision, taken or not, also when this card is no longer open.
     if (result.ok) callbacks.current.onDecided?.(result.value);
+    if (decision === 'correct') draftSaveEnded(candidateId, result.ok);
     if (!mounted.current) {
       if (!result.ok && card) {
         callbacks.current.onNotSaved?.({
@@ -482,7 +526,8 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
   const decidable = open || confirmAgain;
   const formOpen = draft !== null;
   const withheld = hasWithheld(card);
-  const blocked = busy || stale;
+  const saving = busy || draftSaving;
+  const blocked = saving || stale;
   const confirmReasons = [withheld ? reasonId : null, formOpen ? formReasonId : null].filter(Boolean).join(' ');
   const confirmOff = blocked || withheld || formOpen;
   /** "Record another one" repeats a call: a confirm like any confirm, a correction only while its values still fit the card. */
@@ -575,7 +620,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
           draft={draft}
           editable={open && !withheld && version !== null && draftStillFits(draft, card)}
           busy={blocked}
-          saving={busy}
+          saving={saving}
           focusKey={formFocus}
           onChange={next => {
             setDraft(next);
@@ -706,7 +751,7 @@ export const DocketReviewCard: React.FC<DocketReviewCardProps> = ({
             </Button>
           </div>
         ) : null}
-        {busy ? <Spinner size="tiny" label="Saving..." /> : null}
+        {saving ? <Spinner size="tiny" label="Saving..." /> : null}
       </div>
 
       {question ? (

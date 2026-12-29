@@ -16,6 +16,10 @@ export const AnalysisHubWidget: React.FC<any> = () => null;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const DataverseEntityViewWidget: React.FC<any> = () => null;
 
+// `docketing.registration.ts` (rules-engine task 609), by its deep path.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const DocketingWidget: React.FC<any> = () => null;
+
 // `worklist.registration.ts` (ontology task 156; 158 adds the side-pane lookup and record modal) imports these. The real ones are exercised via the spies in
 // `worklistSectionRegistration.test.tsx`; here they are inert.
 export interface WorklistLookupDataSource {

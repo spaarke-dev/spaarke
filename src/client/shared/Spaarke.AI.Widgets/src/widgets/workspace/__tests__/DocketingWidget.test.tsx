@@ -37,8 +37,8 @@ jest.mock('../../../providers/useAiSession', () => ({
 import { DocketingWidget } from '../DocketingWidget';
 import { NOTICES_STEP } from '../DocketingNotices';
 import { docketingNotices } from '../DocketingNoticesModel';
+import { forgetAllDrafts } from '../DocketReviewQueueWidgetDrafts';
 import { candidateNotices } from '../DocketReviewQueueWidgetModel';
-import { useWaitingNoticeCount } from '../docketingEntry';
 import { ARRIVALS_WINDOW_MS, announceNoticesArrived, announceNoticesChanged } from '../noticesChanged';
 
 const MATTER = '60000000-0000-4000-8000-000000000001';
@@ -67,6 +67,7 @@ let seen: IntersectionObserverCallback[] = [];
 
 beforeAll(stubResizeObserver);
 beforeEach(() => {
+  forgetAllDrafts();
   seen = [];
   (global as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
     constructor(callback: IntersectionObserverCallback) {
@@ -98,21 +99,11 @@ const done: Reply = { status: 204 };
 const taskNotice = (id: string, kind: string, overrides: Record<string, unknown> = {}) =>
   notice(id, kind, { regardingRecordType: 'sprk_event', regardingRecordId: EVENT_A, ...overrides });
 
-const Waiting: React.FC = () => (
-  <output data-testid="waiting">
-    {String(
-      useWaitingNoticeCount({ isAuthenticated: true, authenticatedFetch: mockFetch, bffBaseUrl: 'https://bff.example' })
-    )}
-  </output>
-);
-
-/** The tab, and beside it what the header button counts. */
 function open(routes: Record<string, Reply | Reply[]>) {
   const bff = fakeBff({ 'GET ': { body: page([item()]) }, [`GET /${CANDIDATE}`]: { body: card() }, ...routes });
   mockFetch = bff.fetch;
   const view = render(
     <FluentProvider theme={webLightTheme}>
-      <Waiting />
       <DocketingWidget data={null} widgetType="docketing" />
     </FluentProvider>
   );
@@ -273,7 +264,6 @@ describe('the two views', () => {
   it('hold each rules notice exactly once', async () => {
     open({ [NOTICES]: pending(...mixed()) });
     await loaded(2);
-    expect(screen.getByTestId('waiting')).toHaveTextContent('6');
     expect(tab(/^Notices.*2 notices/)).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByTestId('docket-review-queue-widget')).not.toBeInTheDocument();
 
@@ -285,7 +275,6 @@ describe('the two views', () => {
   it('show a notice that was delivered twice once', async () => {
     open({ [NOTICES]: pending(taskNotice('n-1', 'reminder'), taskNotice('n-1', 'reminder')) });
     await loaded(1);
-    expect(screen.getByTestId('waiting')).toHaveTextContent('1');
     expect(tab(/^Notices.*1 notice$/)).toBeInTheDocument();
   });
 
@@ -297,21 +286,20 @@ describe('the two views', () => {
   });
 
   it('count again when the person refreshes the review queue', async () => {
-    open({ [NOTICES]: [...Array(4).fill(pending(notice('c-1', KINDS[0]))), pending()] });
+    open({ [NOTICES]: [...Array(2).fill(pending(notice('c-1', KINDS[0]))), pending()] });
     await click(await screen.findByRole('tab', { name: /^Suggested Actions.*1 notice$/ }));
     await screen.findByTestId('docket-review-notice');
 
     await click(screen.getByRole('button', { name: 'Refresh' }));
 
-    await waitFor(() => expect(screen.getByTestId('waiting')).toHaveTextContent('0'));
+    await waitFor(() => expect(tab(/^Suggested Actions$/)).toBeInTheDocument());
     expect(screen.queryByTestId('docket-review-notice')).not.toBeInTheDocument();
-    expect(tab(/^Suggested Actions$/)).toBeInTheDocument();
   });
 
   it('count again after a dismissal in the review queue', async () => {
     const all = [taskNotice('n-1', 'reminder'), notice('c-1', KINDS[0])];
     open({
-      [NOTICES]: [...Array(4).fill(pending(...all)), pending(all[0])],
+      [NOTICES]: [...Array(2).fill(pending(...all)), pending(all[0])],
       [dismissRoute('c-1')]: done,
     });
     await loaded(1);
@@ -320,8 +308,8 @@ describe('the two views', () => {
 
     await click(within(row).getByRole('button', { name: 'Dismiss notice' }));
 
-    await waitFor(() => expect(screen.getByTestId('waiting')).toHaveTextContent('1'));
-    expect(tab(/^Suggested Actions$/)).toBeInTheDocument();
+    await waitFor(() => expect(tab(/^Suggested Actions$/)).toBeInTheDocument());
+    expect(tab(/^Notices.*1 notice$/)).toBeInTheDocument();
   });
 
   it('keep a typed correction while the person looks at the notices', async () => {
@@ -338,35 +326,63 @@ describe('the two views', () => {
 
     expect(screen.getByLabelText('Office date')).toHaveValue('2026-12-03');
   });
+
+  it('open on a typed correction again after the workspace was off the page', async () => {
+    const routes = { [NOTICES]: pending(taskNotice('n-1', 'reminder')) };
+    const first = open(routes);
+    await loaded(1);
+    await click(tab(/^Suggested Actions/));
+    await click(within(await screen.findByTestId('docket-review-row')).getByRole('button'));
+    await click(await screen.findByRole('button', { name: 'Correct' }));
+    fireEvent.change(screen.getByLabelText('Office date'), { target: { value: '2026-12-03' } });
+    first.unmount();
+
+    open(routes);
+
+    expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
+    expect(tab(/^Suggested Actions/)).toHaveAttribute('aria-selected', 'true');
+  });
 });
 
 describe('reading and dismissing', () => {
   it('says when there are none', async () => {
     open({});
     expect(await screen.findByText('You have no notices.')).toBeInTheDocument();
-    expect(screen.getByTestId('waiting')).toHaveTextContent('0');
+    expect(tab(/^Notices$/)).toBeInTheDocument();
   });
 
   it.each([
     ['a 503', problem(503, 'x')],
     ['no answer', { network: true } as Reply],
-  ])('says after %s that they could not be read; that is no empty list and no zero', async (_name, failed) => {
-    open({ [NOTICES]: [failed, failed, failed, pending(taskNotice('n-1', 'reminder'))] });
+  ])('says after %s that they could not be read; that is no empty list', async (_name, failed) => {
+    open({ [NOTICES]: [failed, pending(taskNotice('n-1', 'reminder'))] });
 
     expect(await screen.findByText('Your notices could not be read.')).toBeInTheDocument();
     expect(screen.queryByText('You have no notices.')).not.toBeInTheDocument();
-    expect(screen.getByTestId('waiting')).toHaveTextContent('null');
 
     await click(screen.getByRole('button', { name: 'Refresh' }));
     await loaded(1);
     expect(screen.queryByText('Your notices could not be read.')).not.toBeInTheDocument();
-    expect(screen.getByTestId('waiting')).toHaveTextContent('1');
+  });
+
+  it('takes the numbers away when the notices can no longer be read', async () => {
+    const both = pending(taskNotice('n-1', 'reminder'), notice('c-1', KINDS[0]));
+    open({ [NOTICES]: [both, problem(503, 'x')] });
+    await loaded(1);
+    expect(tab(/^Notices.*1 notice$/)).toBeInTheDocument();
+    expect(tab(/^Suggested Actions.*1 notice$/)).toBeInTheDocument();
+
+    await act(async () => announceNoticesChanged());
+
+    expect(await screen.findByText('Your notices could not be read.')).toBeInTheDocument();
+    expect(tab(/^Notices$/)).toBeInTheDocument();
+    expect(tab(/^Suggested Actions$/)).toBeInTheDocument();
   });
 
   it('takes a dismissed notice out of the list and the count, and a late read does not bring it back', async () => {
     const both = pending(taskNotice('n-1', 'reminder'), taskNotice('n-2', 'task-missed'));
     open({
-      [NOTICES]: [both, both, both, pending(taskNotice('n-2', 'task-missed')), both],
+      [NOTICES]: [both, pending(taskNotice('n-2', 'task-missed')), both],
       [dismissRoute('n-1')]: done,
     });
     await loaded(2);
@@ -374,12 +390,12 @@ describe('reading and dismissing', () => {
     await userEvent.click(dismiss());
     await loaded(1);
     expect(dismiss()).toHaveFocus();
-    await waitFor(() => expect(screen.getByTestId('waiting')).toHaveTextContent('1'));
+    expect(tab(/^Notices.*1 notice$/)).toBeInTheDocument();
 
-    // The next answer still holds it.
+    // A next answer still holds it.
+    await act(async () => announceNoticesChanged());
     await act(async () => announceNoticesChanged());
     expect(notices()).toHaveLength(1);
-    expect(screen.getByTestId('waiting')).toHaveTextContent('1');
   });
 
   it('keeps a notice whose dismissal did not work, and says so', async () => {
@@ -388,7 +404,7 @@ describe('reading and dismissing', () => {
     await click(dismiss());
 
     expect(within(notices()[0]).getByRole('alert')).toHaveTextContent('The notice could not be dismissed. Try again.');
-    expect(screen.getByTestId('waiting')).toHaveTextContent('1');
+    expect(tab(/^Notices.*1 notice$/)).toBeInTheDocument();
   });
 
   it('reads a record once, and again only when the person refreshes', async () => {
@@ -414,7 +430,7 @@ describe('reading and dismissing', () => {
   });
 
   it('reads once for notices that arrive together', async () => {
-    const { bff } = open({ [NOTICES]: [pending(), pending(), pending(), pending(taskNotice('n-1', 'reminder'))] });
+    const { bff } = open({ [NOTICES]: [pending(), pending(taskNotice('n-1', 'reminder'))] });
     await screen.findByText('You have no notices.');
     const before = bff.calls('GET', '/api/notifications/pending').length;
     jest.useFakeTimers();
@@ -425,8 +441,7 @@ describe('reading and dismissing', () => {
     jest.useRealTimers();
 
     await loaded(1);
-    // One read each for the count and the tab.
-    expect(bff.calls('GET', '/api/notifications/pending')).toHaveLength(before + 2);
+    expect(bff.calls('GET', '/api/notifications/pending')).toHaveLength(before + 1);
   });
 
   it('shows a long list in parts, and reads only the records it shows', async () => {
@@ -442,76 +457,4 @@ describe('reading and dismissing', () => {
     expect(notices()).toHaveLength(NOTICES_STEP + 3);
     expect(screen.queryByTestId('docketing-notices-more')).not.toBeInTheDocument();
   });
-});
-
-it('counts again when the tab opens after a count that did not work', async () => {
-  mockFetch = fakeBff({ [NOTICES]: [problem(503, 'x'), pending(taskNotice('n-1', 'reminder'))] }).fetch;
-  const Host: React.FC<{ opened: boolean }> = ({ opened }) => (
-    <FluentProvider theme={webLightTheme}>
-      <Waiting />
-      {opened ? <DocketingWidget data={null} widgetType="docketing" /> : null}
-    </FluentProvider>
-  );
-  const { rerender } = render(<Host opened={false} />);
-  await act(async () => {});
-  expect(screen.getByTestId('waiting')).toHaveTextContent('null');
-
-  rerender(<Host opened />);
-  await waitFor(() => expect(screen.getByTestId('waiting')).toHaveTextContent('1'));
-});
-
-it('goes on counting while the session renews its token', async () => {
-  const bff = fakeBff({ [NOTICES]: [pending(taskNotice('n-1', 'reminder')), pending()] });
-  const Renewing: React.FC<{ isAuthenticated: boolean }> = ({ isAuthenticated }) => (
-    <>
-      {String(
-        useWaitingNoticeCount({ isAuthenticated, authenticatedFetch: bff.fetch, bffBaseUrl: 'https://bff.example' })
-      )}
-    </>
-  );
-  const { container, rerender } = render(<Renewing isAuthenticated />);
-  await waitFor(() => expect(container).toHaveTextContent('1'));
-
-  rerender(<Renewing isAuthenticated={false} />);
-  await act(async () => announceNoticesChanged());
-  expect(container).toHaveTextContent('0');
-});
-
-it('reads nothing before the person is signed in', async () => {
-  const bff = fakeBff({});
-  const Early: React.FC = () => (
-    <>
-      {String(
-        useWaitingNoticeCount({
-          isAuthenticated: false,
-          authenticatedFetch: bff.fetch as never,
-          bffBaseUrl: 'https://bff.example',
-        })
-      )}
-    </>
-  );
-  const { container } = render(<Early />);
-  await act(async () => {});
-  expect(container).toHaveTextContent('null');
-  expect(bff.sent).toHaveLength(0);
-});
-
-it('does not read again because the session hands out a new fetch', async () => {
-  const bff = fakeBff({ [NOTICES]: pending(taskNotice('n-1', 'reminder')) });
-  const Changing: React.FC = () => (
-    <>
-      {String(
-        useWaitingNoticeCount({
-          isAuthenticated: true,
-          authenticatedFetch: ((url: string, init?: RequestInit) => bff.fetch(url, init)) as never,
-          bffBaseUrl: 'https://bff.example',
-        })
-      )}
-    </>
-  );
-  const { container, rerender } = render(<Changing />);
-  await waitFor(() => expect(container).toHaveTextContent('1'));
-  rerender(<Changing />);
-  await act(async () => {});
-  expect(bff.sent).toHaveLength(1);
 });

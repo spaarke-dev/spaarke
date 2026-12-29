@@ -361,7 +361,7 @@ public class ValidateStageTests
     public async Task Validate_WithoutTheCheckOfExistingRecords_CreatesAndUpdatesAreNotKnown()
     {
         using var sample = await MappedAsync();
-        sample.StandIns.Remove("dedupe");
+        sample.HasDedupeCheck = false;
 
         var matters = (await BlocksAsync(sample))["tables"]![Matters]!.AsObject();
 
@@ -382,7 +382,7 @@ public class ValidateStageTests
     }
 
     [Theory]
-    [InlineData("owners", false)]
+    [InlineData("invariants", false)]
     [InlineData("environment.role", true)]
     public async Task Validate_ACheckThatBlocks_HoldsTheBatch_ExceptOneTheLoadAsksItself(string name, bool isValidated)
     {
@@ -406,7 +406,7 @@ public class ValidateStageTests
     public async Task Validate_ARejectedRowWhereRowsMayBeLeftOut_IsLeftOutAndListed_AndAWarnedOneIsKept()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["people"] = new StandInCheck("people", false,
+        sample.StandIns["invariants"] = new StandInCheck("invariants", false,
             Finding(Matters, 2, RowFindingSeverity.Rejected), Finding(Matters, 2, RowFindingSeverity.Rejected, "another-code"),
             Finding(Matters, 3, RowFindingSeverity.Warned), Finding(Matters, 2, RowFindingSeverity.Warned));
 
@@ -415,10 +415,10 @@ public class ValidateStageTests
         var matters = sample.Report()!.Value.Json["tables"]![Matters]!;
         new[] { "mapped", "rejected", "warned", "accepted", "creates" }.Select(count => matters[count]!.GetValue<int>()).Should().Equal(3, 1, 2, 2, 2);
         sample.Rows().Should().Equal(
-            "\"sprk_matter\",\"0\",\"2\",\"2\",\"people\",\"rejected\",\"another-code\",\"Sample reason.\"",
-            "\"sprk_matter\",\"0\",\"2\",\"2\",\"people\",\"warned\",\"sample-code\",\"Sample reason.\"",
-            "\"sprk_matter\",\"0\",\"2\",\"2\",\"people\",\"rejected\",\"sample-code\",\"Sample reason.\"",
-            "\"sprk_matter\",\"0\",\"3\",\"3\",\"people\",\"warned\",\"sample-code\",\"Sample reason.\"");
+            "\"sprk_matter\",\"0\",\"2\",\"2\",\"invariants\",\"rejected\",\"another-code\",\"Sample reason.\"",
+            "\"sprk_matter\",\"0\",\"2\",\"2\",\"invariants\",\"warned\",\"sample-code\",\"Sample reason.\"",
+            "\"sprk_matter\",\"0\",\"2\",\"2\",\"invariants\",\"rejected\",\"sample-code\",\"Sample reason.\"",
+            "\"sprk_matter\",\"0\",\"3\",\"3\",\"invariants\",\"warned\",\"sample-code\",\"Sample reason.\"");
 
         var staging = sample.Job.Staging.Inner;
         var reader = new Sprk.Onboarding.Job.Stages.Validate.MappedRowReader(staging);
@@ -431,22 +431,22 @@ public class ValidateStageTests
     public async Task Validate_ARejectedRowOfAnAllOrNothingTable_BlocksUnderItsCheck_AndAWarnedOneDoesNot()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["owners"] = new StandInCheck("owners", false, Finding(People, 1, RowFindingSeverity.Warned));
+        sample.StandIns["invariants"] = new StandInCheck("invariants", false, Finding(People, 1, RowFindingSeverity.Warned));
         (await sample.ValidateAsync()).Should().BeNull();
 
         sample.Job.SetStatus(ImportBatchStatus.Staged);
         sample.Job.Tables.Change(OnboardingTables.Batches, StageFixture.BatchId, ("sprk_triggerpolicy", null));
-        sample.StandIns["people"] = new StandInCheck("people", false, Finding(People, 1, RowFindingSeverity.Rejected));
+        sample.StandIns["invariants"] = new StandInCheck("invariants", false, Finding(People, 1, RowFindingSeverity.Rejected));
         (await sample.ValidateAsync()).Should().Be(Blocked);
 
-        Names(sample.Report()!.Value.Json["blockingChecks"]).Should().Equal("people");
+        Names(sample.Report()!.Value.Json["blockingChecks"]).Should().Equal("invariants");
     }
 
     [Fact]
     public async Task Validate_ADecisionAboutARowThatIsNotThere_EndsWithoutAReport()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["people"] = new StandInCheck("people", false, Finding(Matters, 9, RowFindingSeverity.Rejected));
+        sample.StandIns["invariants"] = new StandInCheck("invariants", false, Finding(Matters, 9, RowFindingSeverity.Rejected));
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_DECISIONS_INVALID");
 
@@ -457,7 +457,7 @@ public class ValidateStageTests
     public async Task Validate_AFindingForATableTheMappingSummaryDoesNotHave_EndsWithoutAReport()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["people"] = new StandInCheck("people", false, Finding("sprk_document", 1, RowFindingSeverity.Rejected));
+        sample.StandIns["invariants"] = new StandInCheck("invariants", false, Finding("sprk_document", 1, RowFindingSeverity.Rejected));
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_STAGE_FAILED");
 
@@ -594,7 +594,7 @@ public class ValidateStageTests
     public async Task Validate_WhenDataverseDoesNotAnswerAboutTheParents_EndsWithoutAReport()
     {
         using var sample = await MappedWithChildrenAsync();
-        sample.Schema.Reads = _ => throw new TimeoutException("Zebra-Title");
+        sample.Schema.Reads = query => query.ColumnSet.Columns.Contains("versionnumber") ? sample.Stored.Answer(query) : throw new TimeoutException("Zebra-Title");
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_PARENTS_UNDECIDED");
 
@@ -618,13 +618,13 @@ public class ValidateStageTests
         var stored = new StoredParents();
         stored.Add(Matters, "7");
         sample.Schema.Reads = stored.Answer;
-        sample.StandIns["people"] = new StandInCheck("people", false, Finding("sprk_event", 7, RowFindingSeverity.Warned));
+        sample.StandIns["invariants"] = new StandInCheck("invariants", false, Finding("sprk_event", 7, RowFindingSeverity.Warned));
 
         (await sample.ValidateAsync()).Should().BeNull();
 
         var report = sample.Report()!.Value;
         sample.Rows().Should().Contain([
-            "\"sprk_event\",\"0\",\"7\",\"7\",\"people\",\"warned\",\"sample-code\",\"Sample reason.\"",
+            "\"sprk_event\",\"0\",\"7\",\"7\",\"invariants\",\"warned\",\"sample-code\",\"Sample reason.\"",
             "\"sprk_matter\",\"0\",\"1\",\"1\",\"plausibility\",\"warned\",\"oneOf\",\"Rule added: sprk_mattername is none of the listed values.\""]);
         string.Join('\n', sample.Rows()).Should().NotContainAny(Planted);
         int[] Counts(string table) => [.. new[] { "mapped", "rejected", "warned", "accepted" }.Select(count => report.Json["tables"]![table]![count]!.GetValue<int>())];
@@ -710,7 +710,7 @@ public class ValidateStageTests
 
         report["sections"]!["unresolvedUsers"]!["read-failed"]!["entries"]!.ToJsonString().Should().Be("""[{"user":"Yak-User"}]""");
         var notRun = report["notRun"]!.AsObject();
-        notRun.Select(section => section.Key).Should().BeEquivalentTo(["schema", "unmappedCodeValues", "volume", "referential", "sourceKeys", "plausibility", .. NotBuilt.Except(["fieldMapping"])]);
+        notRun.Select(section => section.Key).Should().BeEquivalentTo(["schema", "unmappedCodeValues", "volume", "referential", "sourceKeys", "dedupe", "plausibility", "owners", "people", .. NotBuilt.Except(["fieldMapping"])]);
         notRun.Should().OnlyContain(section => section.Value!.GetValue<string>() == "ONBOARDING_USERS_UNDECIDED");
         Names(report["notBuilt"]).Should().Contain("fieldMapping");
         report["tables"]!.AsObject().Should().BeEmpty();
@@ -770,13 +770,13 @@ public class ValidateStageTests
     // ---- the owner route ----
 
     [Fact]
-    public async Task Validate_AsksTheOwnerRouteOnce_OneQuestionPerTableItKnows()
+    public async Task Validate_AsksTheOwnerRouteFirst_OneQuestionPerTableItKnows()
     {
         using var sample = await MappedAsync();
 
         await sample.ValidateAsync();
 
-        var questions = sample.Routes.OwnerCalls.Should().ContainSingle().Which.Questions;
+        var questions = sample.Routes.OwnerCalls[0].Questions;
         questions.Select(question => question.Table).Should().Equal(People, Matters);
         questions.Should().OnlyContain(question => question.Parents.Count == 0 && question.ActingUserId == null && question.PairTypeId == null);
         sample.Report()!.Value.Json["sections"]!["ownerAnswers"]!["conferringColumns"]!["sprk_matter"]!["entries"]!.ToJsonString()
@@ -829,7 +829,8 @@ public class ValidateStageTests
             _ => response,
         };
 
-        var report = await BlocksAsync(sample, "ownerAnswers");
+        // A question without an answer blocks the section of the rows' owners too.
+        var report = await BlocksAsync(sample, how is "no response" or "undecided" ? ["ownerAnswers", "owners"] : ["ownerAnswers"]);
 
         var section = report["sections"]!["ownerAnswers"]!;
         section["reason"]!.GetValue<string>().Should().Be("The chosen team is not allowed, has nobody in it, or could not be checked.");
@@ -853,7 +854,7 @@ public class ValidateStageTests
             _ => null,
         };
 
-        var section = (await BlocksAsync(sample, "ownerAnswers"))["sections"]!["ownerAnswers"]!;
+        var section = (await BlocksAsync(sample, how is "loading" ? ["ownerAnswers"] : ["ownerAnswers", "owners"]))["sections"]!["ownerAnswers"]!;
 
         section["reason"]!.GetValue<string>().Should().Be("Whether the batch has a fallback team could not be checked.");
         Names(section["codes"]!["entries"]).Should().Contain("ONBOARDING_FALLBACK_TEAM_UNCHECKED");
@@ -917,7 +918,7 @@ public class ValidateStageTests
         switch (where)
         {
             case "check":
-                sample.StandIns["owners"] = new StandInCheck("owners") { OnCheck = () => throw fault };
+                sample.StandIns["invariants"] = new StandInCheck("invariants") { OnCheck = () => throw fault };
                 break;
             case "report":
                 sample.Job.Staging.AfterReport = () => throw fault;

@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Xunit;
 using static Sprk.Onboarding.Job.Tests.Stages.Validate.ParentScene;
@@ -53,7 +54,7 @@ public class SourceKeyCheckTests
     }
 
     [Fact]
-    public async Task ACleanBatch_IsReadOnceForItsKeys_AndOnceMoreOnlyWhereARowNamesAParent()
+    public async Task ACleanBatch_IsReadForItsKeysAndItsRecords_AndOnceMoreOnlyWhereARowNamesAParent()
     {
         var scene = await new ParentScene()
             .With(People, Row("people", "1"), Row("people", "2"), Row("people", "3"))
@@ -61,7 +62,26 @@ public class SourceKeyCheckTests
             .CheckAsync();
 
         scene.Lines.Should().BeEmpty();
-        (scene.PassesOver(People), scene.PassesOver(Matters)).Should().Be((1, 2));
+        (scene.PassesOver(People), scene.PassesOver(Matters)).Should().Be((2, 3));
+    }
+
+    [Theory]
+    [InlineData(SourceDuplicate.KeepFirst)]
+    [InlineData(SourceDuplicate.KeepLast)]
+    public async Task ARowThatIsDroppedAsADuplicate_DoesNotCountForTheNumber_ButTheOthersDo(SourceDuplicate within)
+    {
+        ParentScene Scene(params Dictionary<string, object?>[] more) => new ParentScene { RowsPerPart = 9 }
+            .Rule("events", "by_name", within, ExistingDuplicate.Flag, "sprk_eventname")
+            .With(Events, [Named("e1", "Lynx"), Named("e2", "Lynx"), .. more]);
+
+        var two = await Scene().CheckAsync();
+        var three = await Scene(Named("e3", "Vole")).CheckAsync();
+
+        two.Rejected.Should().BeEmpty();
+        three.Lines.Where(line => line.Contains(DuplicateNumber, StringComparison.Ordinal)).Select(line => line.Split(' ')[3])
+            .Should().Equal(within is SourceDuplicate.KeepFirst ? "e1" : "e2", "e3");
+
+        static Dictionary<string, object?> Named(string id, string name) => Row("events", id, ("sprk_eventnumber", "EV-7"), ("sprk_eventname", name));
     }
 
     // ---- two keys with one hash ----

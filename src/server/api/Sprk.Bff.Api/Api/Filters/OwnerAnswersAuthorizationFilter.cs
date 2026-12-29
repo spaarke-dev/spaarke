@@ -17,6 +17,7 @@ public static class OwnerAnswersAuthorizationFilterExtensions
     public static TBuilder AddOwnerAnswersAuthorizationFilter<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder
     {
+        builder.WithMetadata(new OwnerAnswersAuthorizationFilter.AnswerRoute());
         return builder.AddEndpointFilter(async (context, next) =>
         {
             var services = context.HttpContext.RequestServices;
@@ -67,6 +68,28 @@ public sealed class OwnerAnswersAuthorizationFilter : IEndpointFilter
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>Marks a route this filter is attached to.</summary>
+    internal sealed class AnswerRoute;
+
+    /// <summary>
+    /// The application id of the token when the request calls an answer route with a token this filter's role test admits; else null.
+    /// For the "job-submission" rate policy, which runs before the filter. It admits nobody.
+    /// </summary>
+    internal static string? ImportApplicationOf(HttpContext http)
+    {
+        if (http.GetEndpoint()?.Metadata.GetMetadata<AnswerRoute>() is null || http.User.Identity?.IsAuthenticated != true)
+        {
+            return null;
+        }
+
+        var configuration = http.RequestServices.GetRequiredService<IConfiguration>();
+        var applicationId = http.User.FindFirst("appid")?.Value ?? http.User.FindFirst("azp")?.Value;
+        return !string.IsNullOrWhiteSpace(applicationId)
+               && AppOnlyRoleToken.IsAdmitted(http.User, configuration["AzureAd:TenantId"], configuration["AzureAd:ClientId"], AppRoleValue)
+            ? applicationId.Trim().ToLowerInvariant()
+            : null;
     }
 
     /// <summary>The caller's <c>systemuserid</c>, set only when the filter admitted the request.</summary>

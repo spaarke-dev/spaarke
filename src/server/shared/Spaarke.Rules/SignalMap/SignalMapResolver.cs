@@ -99,6 +99,9 @@ public sealed class SignalMapResolver
         BuildDiagnostics = _buildDiagnostics;
     }
 
+    /// <summary>The diagnostic of a pattern that did not finish: the signal was not read, which is not the same as "no entry matches".</summary>
+    public const string PatternTimeoutId = "PATTERN-TIMEOUT";
+
     /// <summary>Entries and pattern rules left out of the resolver, and why (<c>ENTRY-INVALID</c>, <c>PATTERN-INVALID</c>). Empty when every one was taken.</summary>
     public IReadOnlyList<SignalDiagnostic> BuildDiagnostics { get; }
 
@@ -158,7 +161,7 @@ public sealed class SignalMapResolver
             catch (RegexMatchTimeoutException)
             {
                 return Unresolved(new SignalDiagnostic(
-                    "PATTERN-TIMEOUT",
+                    PatternTimeoutId,
                     "The pattern of entry " + item.Entry.Id + " did not finish within " + ((int)item.Pattern!.MatchTimeout.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + " ms, so the signal is left unresolved.",
                     item.Entry.Id));
             }

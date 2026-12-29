@@ -5,6 +5,7 @@ using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Registry.QualityRules;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 namespace Sprk.Onboarding.Job.Stages.Map;
 
@@ -32,13 +33,17 @@ public static class ValidationServiceCollectionExtensions
         services.AddSingleton<PolicyStep>();
         services.AddSingleton<OwnerStep>();
         services.AddSingleton<KeyIndexes>();
+        services.AddSingleton<DedupeDecisions>();
         services.AddSingleton<ParentRecords>();
         services.AddSingleton<ParentCascade>();
         services.AddSingleton<IValidationCheck, SchemaCheck>();
         services.AddSingleton<IValidationCheck, VolumeCheck>();
         services.AddSingleton<IValidationCheck, ReferentialCheck>();
         services.AddSingleton<IValidationCheck, SourceKeyCheck>();
+        services.AddSingleton<IValidationCheck, DedupeCheck>();
         services.AddSingleton<IValidationCheck, PlausibilityCheck>();
+        services.AddSingleton<IValidationCheck, OwnerPreviewCheck>();
+        services.AddSingleton<IValidationCheck, PeopleCheck>();
         services.AddSingleton<IQualityRule, RequiredRule>();
         services.AddSingleton<IQualityRule, RangeRule>();
         services.AddSingleton<IQualityRule, OneOfRule>();
