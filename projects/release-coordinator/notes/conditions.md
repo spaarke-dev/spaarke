@@ -107,9 +107,9 @@ First server build containing `58a80c01f2`, every environment:
 
 1. Server and Console from the same master commit, in one window. Order, agreed by ai-consolidation and uac-r2 2026-12-29: the CONSOLE FIRST, then the server directly after it (today's Console with the new server brings closed draft tabs back until a reload; no access problem).
 2. Old and new server instances never serve at the same time; one instance, no scale-out during the swap. More than one instance needs a change in the session store first (PR text).
-3. Before: people save their open Compose drafts. After: they reload the Console.
+3. Before, a MUST: people save open Compose drafts AS DOCUMENTS (old autosaves are not shown after the reload; treat them as lost), and nobody works in Compose between the two steps (minutes). After: they reload the Console. Say this in the announcement. The owner knows the time beforehand.
 4. No new setting, column, package or role.
-5. On dev that Console also carries Docketing as a workspace: the owner's answer on the layout row comes first.
-6. Way back: the server first, then the Console (uac-r2). Whether build 110 can read what the new server stored: asked ai-consolidation 2026-12-29; uac-r2 needs that answer too for its AGREE. No deploy before it.
+5. The Docketing Console goes out on its own first, from `ae92ff8e48` (before #4884, so no draft is affected), when the owner says yes. Then this window.
+6. Way back: prefer a fix forward. Server only, new Console stays; uac-r2's agreement first unless dev is down; people save Compose text as documents first. Avoid putting the Console back; if it must: server first, then the Console. Read the full answer before any rollback: `release-coordinator-4884-rollback.md` in the shared notes folder outside the repo.
 7. After it: tell ai-consolidation the build number and time; it runs the access checks in a browser and reports to uac-r2.
 8. uac-r2: not a condition for ACME; its AGREE is still needed on the exact SHA of the build.
