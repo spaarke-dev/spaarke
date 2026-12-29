@@ -12,7 +12,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Rollback:** fix forward first. Server only, to 110: snapshot `C:\wtbffe-a8c6a2a492\deploy\rollback\wwwroot-20261229T172136Z`, Console stays, with uac-r2's agreement unless dev is down; conditions in `conditions.md`, "Reopened chat sessions". Previous Console: `sprk_spaarkeai-20261229T165836Z.html` (kept as a file; the Console is not put back).
 - **Watch 22:54Z to 23:25Z: PASS, no rollback.** 135 requests, 0 5xx, 0 job failures, 0 engine or save errors, no "a pattern timed out". Alert sweep runs with enabled=False, 0 alert rows (admin monitoring). Census lines, `sprk_triggerphrases` (#3005) as every day.
 - **Finding:** the app restarted at 23:23Z and 23:33Z, about half a minute each, by itself. Cause found in code that is the same in 110, so not from this build; with ai-consolidation for a fix in the next server build.
-- **Open:** ai-consolidation's access checks (#4884), mcp-r3's routing prompts.
+- **ai-consolidation's checks (#4884): FAIL so far**, for the finding above and because text typed in a blank page on a record page is not shown again when its chat was deleted while the page was closed (the text is still in the browser). It fixes both; 111 is not promoted beyond dev. Open too: mcp-r3's routing prompts.
 
 ## 2026-12-29 — Dev engine job `spaarke-intake-job-dev`: new image, LIVE, intake's check PASSED; contract reviews ON
 
