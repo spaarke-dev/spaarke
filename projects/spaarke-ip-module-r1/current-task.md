@@ -7,9 +7,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Lock target `IpRightTypeAndParent` |
-| **Step** | All fixes in; joined with master (holds 9bc45a2114) as 9487612313 in `C:\wt\iptype` (`ip-r1/type-and-parent-lock`, LOCAL ONLY). Pester 482, UI 2,235, size 46.343 MB (master 45.975): clean. The .NET run is under way |
-| **Next Action** | .NET run clean: full SHA to uac-r2 (points: private note, sections 13 to 15). On its AGREE: tell rules-engine-r1, land on this branch, push, then the PR of this branch to master (owner, 2026-12-29). Nothing on DEV |
+| **Task** | This branch to master |
+| **Step** | `IpRightTypeAndParent` landed (5319538949, agreed by uac-r2, complete run clean). Master ba511eff6d is merged in; the PR to master is open |
+| **Next Action** | PR checks green and unit logs read: full head SHA to uac-r2. On its AGREE: merge pinned to that head, then tell the owner, rules-engine-r1, provisioning-r1 and the Release coordinator (new creating Action id; -Revert of both lock targets before a rollback). Then `DecidedOn` (1a) |
 | **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
 | **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
@@ -17,7 +17,7 @@
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). This branch goes to master right after `IpRightTypeAndParent` (2026-12-29). Deploys and live steps each need a go |
 
 ## Order of the next items
-1. The second lock target `IpRightTypeAndParent` with the rests of sections r and t (section p; settle slice 4f with data-onboarding-r1).
+1. Follow-up to the lock targets, before either script is used outside DEV, SHA to uac-r2: `Set-DocumentPointerFieldSecurity.ps1` prints step, table, column and status code only when a step fails; `Set-IpPartySchema.ps1` reports the same three deviations for business-unit copies as for the root role.
 1a. Right after it: `DecidedOn` on the renewal writers' standing answer, which rules-engine-r1 waits for (private note `064c4-smaller-first-version`, last section). Own branch, SHA to that session.
 1b. A right can't become its own parent, directly or in a circle: own small slice (private note, section 13), before the first IP role outside DEV.
 1c. The next merge of master into this branch must hold 9bc45a2114 (PR 4881): condition of uac-r2 for the PR of this branch to master.
