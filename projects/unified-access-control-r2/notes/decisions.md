@@ -3803,3 +3803,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 Onboarding 034 slice 5 (PR 4876) read at 3e652a9b06: one change, then AGREE at the new full SHA. A dedupe key alone never decides access.
 - 2026-12-29 PR 4879 (#4817): AGREE moved to 60dba63814c4a5fa01a51781e69d0d915ca8e82f (replaces c3cabb187e; one file, same calls). Merge only with green CI incl. AssignedAccessTablesGuardTests.
 - 2026-12-29 #4636: AGREE at 50b32176d56bfcf0f4f3b376465413e22d559df3; the owner decides about the PR in that session; a conflict comes back.
+- 2026-12-29 PR 4879 (#4817) landed as c11428616221aff542a8d2643ac01cea9fc57d6c, same content as the agreed head; results after the dev deploy to come.
