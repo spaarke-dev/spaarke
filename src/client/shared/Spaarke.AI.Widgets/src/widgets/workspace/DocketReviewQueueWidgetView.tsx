@@ -239,6 +239,7 @@ const CaseRow: React.FC<{ item: AttentionCase; host: ReviewHost; onOpen: (id: st
   const styles = useStyles();
   const rightName = useName(item.rightId, () => host.names.right(item.rightId));
   const reason = caseReason(item);
+  const candidateId = caseHasCard(item.kind) ? item.candidateId : null;
   return (
     <li className={styles.caseItem} data-testid="docket-attention-case">
       <Text weight="semibold">{rightName ?? 'IP right'}</Text>
@@ -250,8 +251,8 @@ const CaseRow: React.FC<{ item: AttentionCase; host: ReviewHost; onOpen: (id: st
             {OPEN_RIGHT_LABEL}
           </Button>
         ) : null}
-        {caseHasCard(item.kind) ? (
-          <Button size="small" data-candidate={item.candidateId} onClick={() => onOpen(item.candidateId)}>
+        {candidateId !== null ? (
+          <Button size="small" data-candidate={candidateId} onClick={() => onOpen(candidateId)}>
             {OPEN_SUGGESTION_LABEL}
           </Button>
         ) : null}
@@ -693,7 +694,7 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
               <ul className={styles.list} aria-label="Cases that need attention">
                 {attention.items.map(item => (
                   <CaseRow
-                    key={`${item.kind}:${item.candidateId}`}
+                    key={`${item.kind}:${item.candidateId ?? item.rightId}`}
                     item={item}
                     host={cardHost}
                     onOpen={openSuggestion}
