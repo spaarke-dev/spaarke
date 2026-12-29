@@ -36,7 +36,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Rollback:** 109, snapshot `C:\wtbffe-314d0cb403\deploy\rollback\wwwroot-20261229T115534Z`; safe for all seven owners; let the Office upload queue run empty first if possible. Not once onboarding's three batch columns are on dev without asking it. Further back: the conditions of 109 below, and ask uac-r2.
 - **Watch 12:13Z to 12:44Z: PASS.** 203 requests, 0 5xx, 0 job failures, no OFFICE_012, no upload finalization error, no EXT_SCOPE_NOT_COMPOSED (NO external portal request came in: spa-r4's walk is the real check), no 429 on the onboarding routes (none called). Census lines as every day; one 499 is mcp-r3's planned slow create.
 - **Passed:** intake's status tool with Read (two requests, two not-found answers); mcp-r3's wording check and the 30 MB create (host gave up at 29.6 s, all 5 files saved, one project). Seen once, cause unknown: Copilot opened the decisions list twice after that create, #4883.
-- **Open:** the status tool for a person WITHOUT Read (needs a test user's sign-in); spa-r4's second walk; one Outlook save with an attachment.
+- **Passed (spa-r4, 17:06Z to 17:09Z):** the second portal walk, every request 200, EXT_SCOPE_NOT_COMPOSED 0; results on #4817.
+- **Open:** the status tool for a person WITHOUT Read (needs a test user's sign-in); one Outlook save with an attachment.
 - **Scheduled jobs, first night on 109 (02:19Z to 11:50Z):** all ran (telemetry; run history is in memory only, the run table stays empty by design). Failing on every run, as before: assigned-access-reconciliation (#3391, #4183), secure-record-isolation-census.
 
 ## 2026-12-29 — Dev BFF build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`: LIVE, watch PASSED

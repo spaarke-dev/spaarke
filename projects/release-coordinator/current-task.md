@@ -15,7 +15,7 @@
 
 ## Queue, in this order
 
-1. After build 110: the status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in); spa-r4's second walk (owner's yes and portal sign-in).
+1. After build 110: the status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in). spa-r4's second walk passed.
 2. **Docketing as a workspace**: LIVE 16:58Z (Console `ae92ff8e48` and the row). Open: the look, items 1 to 6 in `notes/conditions.md`; it needs the owner's sign-in in this session's browser pane, as does the look at the PCF forms.
 3. **Engine image**: swapped 17:08Z (deploy log). Waits for intake's synthetic NDA check. Pass: set `ContractAgents__EngineOperations__Enabled` = true on dev (owner's go 17:00Z), health check, LIVE to specialist-legal-agents. Fail: roll the image back, switch stays off.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
@@ -82,7 +82,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "Build it" (04:44Z), being built. Here: sign in to the browser pane for the look at the PCFs. One ordinary email with an attachment to the dev mailbox.
-28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: script run on the owner's yes (12:18Z), the "before" numbers match. Open: the owner signs in to the dev portal in ITS browser pane, then it repeats the walk on build 110.
+28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: DONE, the owner signed in, the second walk on build 110 passed (17:09Z).
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: a session that cuts the memory use of the architecture tests ("Start it"), and telling admin monitoring about its test alert #4046 ("Tell them"); both waiting there (recommend yes to both).
 The rest of task 511 waits for RQST-0031 too.
 
