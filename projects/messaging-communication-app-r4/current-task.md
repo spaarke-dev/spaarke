@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-29 (#4824, #4825, #4834 being fixed)
+> **Last Updated**: 2026-12-29 (PR #4887 merged; dev deploy requested)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | Owner 2026-12-29 "Yes fix it": #4824, #4825, #4834 (D31-D33) are fixed in PR #4887 (Auto-fix on); reviewed once, findings fixed. One entry added to a guard list of uac-r2 (`GenericWritersThatUpdateNoDocument`), so uac-r2 is asked to agree at the exact head |
-| **Next action** | When uac-r2 agrees at the head, and every check of PR #4887 and the local ArchTests run on the final code are green: merge pinned to the head, tell the owner and the admin-monitoring session (local_734d80f5-4971-40eb-881a-328cd02b2d29), then ask the release coordinator for a dev deploy |
+| **Current step** | #4824, #4825, #4834 (D31-D33) are fixed and on master: PR #4887, merge a8c6a2a492. uac-r2 agreed at the head. The dev deploy is requested from the release coordinator |
+| **Next action** | When the coordinator reports the build: note it here, open the small follow-up PR (order of one guard entry, these notes), tell the owner |
 
 ## Open
 - Told provisioning-r1 what ACME needs (2026-12-27); it reports back when ACME has the new BFF.
