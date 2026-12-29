@@ -70,6 +70,11 @@ export type ComposeActiveDocumentRegistration = (info: {
    */
   documentSessionId?: string;
   /**
+   * The stored document (`speDriveItemId`) these bytes were loaded from. The host sends it with the upload, so the
+   * chat session keeps one entry for the document. Omitted for bytes with no stored document (Browse, upload).
+   */
+  sourceDocumentId?: string;
+  /**
    * spaarkeai-compose-r2 R3 ("Visible to assistant" toggle) — whether this document should be
    * PRESENT in the Assistant's chat context. Omitted / `true` = register it as visible (the default
    * for every auto-register path: Browse, stored-doc DEF-10, upload). `false` = WITHDRAW it (the

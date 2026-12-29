@@ -171,6 +171,34 @@ public sealed class ComposeActiveDocumentContractTests : IClassFixture<ComposeAc
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PostActiveDocument_SaysWhenTheSessionDoesNotListTheSessionFile(bool visible)
+    {
+        var sessionId = await SeedOwnedSessionAsync();
+        var session = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        await _fixture.Sessions.UpdateSessionCacheAsync(session! with
+        {
+            UploadedFiles = [new ChatSessionFile("listed-file", "browse.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 64, "listed-file_s_0", DateTimeOffset.UtcNow)],
+        });
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        async Task<JsonElement> PostAsync(string sessionFileId)
+        {
+            using var response = await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, sessionFileId, visible });
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            return await response.Content.ReadFromJsonAsync<JsonElement>();
+        }
+
+        (await PostAsync("listed-file")).TryGetProperty("fileNotInSession", out _).Should().BeFalse();
+        (await PostAsync("another-file")).GetProperty("fileNotInSession").GetBoolean().Should().BeTrue();
+
+        var after = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        after!.ActiveDocument?.SessionFileId.Should().Be(visible ? "another-file" : null, "the pointer is recorded as before");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task PostActiveDocument_IsAddedToTheSessionAsItIsStoredWhenTheDocumentIsRead(bool deletedMeanwhile)

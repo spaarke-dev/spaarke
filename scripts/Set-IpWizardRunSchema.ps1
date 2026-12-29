@@ -62,6 +62,7 @@ $ErrorActionPreference = 'Stop'
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; pass at most one.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $Run = 'sprk_ipwizardrun'
 $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
@@ -224,11 +225,7 @@ function Read-Checks {
     if ($extra.Count -gt 0) { Report 'FAIL' "$Run has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" } else { Report 'OK' "$Run`: no custom column outside the specification" }
     $h = Get-DvOrNull "EntityDefinitions(LogicalName='$Run')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName"
     if (@($h.value).Count -ne 0) { Report 'FAIL' "$Run has a hierarchical relationship; expected none" } else { Report 'OK' "$Run has no hierarchical relationship" }
-    try {
-        $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$Run'" -Retries 1
-        $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-        if ($custom.Count -gt 0) { Report 'FAIL' "$Run has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$Run`: no plugin step registered" }
-    } catch { Report 'INFO' "$Run`: plugin-step query not available ($($_.Exception.Message))" }
+    Test-IpPluginSteps $Run
 
     Write-Host '  -- solution membership' -ForegroundColor White
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
