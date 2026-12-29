@@ -231,6 +231,18 @@ public sealed class RenewalGuardTests
         RenewalPlanComparison Ask(RenewalInputsRead read) => RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, read);
     }
 
+    [Fact(DisplayName = "405am: a plan of planner 6 is another planner's to this one, whether or not its inputs are as they were")]
+    public void APlanOfPlanner6_IsAnotherPlanners()
+    {
+        var now = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        var stored = RenewalInputsDouble.InputsOf(_world.Make().Plan, RenewalWorld.RightId)! with { PlannerNumber = 6 };
+
+        Ask(now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Earlier));
+        Ask(now with { ReleaseContentHash = "sha256:" + new string('8', 64) }).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Earlier));
+
+        RenewalPlanComparison Ask(RenewalInputsRead read) => RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, read);
+    }
+
     [Fact(DisplayName = "405ad: a not payable period beside the planned one counts for a plan of this planner; a plan of planner 3, which was made without it, is not told as a right that changed but as an earlier planner's")]
     public void ANotPayableNeighbour_IsComparedAsThePlannerCountedIt()
     {

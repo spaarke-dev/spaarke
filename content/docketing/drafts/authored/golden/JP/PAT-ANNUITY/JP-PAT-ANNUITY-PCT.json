@@ -18,7 +18,8 @@
         "asset.status.stageCode": "GRANTED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": "2020-03-15",
-        "asset.dates.filing": "2022-09-10",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2022-09-10",
         "asset.dates.registration": "2023-06-10",
         "asset.renewal": null
       },
@@ -60,7 +61,8 @@
         "asset.status.stageCode": "GRANTED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": "2006-06-09",
-        "asset.dates.filing": "2022-09-10",
+        "asset.dates.filing": "2006-06-09",
+        "asset.dates.nationalPhaseEntry": "2022-09-10",
         "asset.dates.registration": "2023-06-10",
         "asset.renewal": null
       },
@@ -79,7 +81,8 @@
         "asset.status.stageCode": "GRANTED",
         "asset.parent.filingTypeCode": null,
         "asset.parent.dates.filing": null,
-        "asset.dates.filing": "2022-09-10",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2022-09-10",
         "asset.dates.registration": "2023-06-10",
         "asset.renewal": null
       },
@@ -98,7 +101,8 @@
         "asset.status.stageCode": "GRANTED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": null,
-        "asset.dates.filing": "2022-09-10",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2022-09-10",
         "asset.dates.registration": "2023-06-10",
         "asset.renewal": null
       },

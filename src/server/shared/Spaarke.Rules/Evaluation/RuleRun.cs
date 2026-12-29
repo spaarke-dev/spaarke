@@ -136,6 +136,7 @@ internal sealed class PlanBuilder
     private readonly List<PlanIntent> _intents = [];
     private readonly List<PlanDiagnostic> _diagnostics = [];
     private readonly List<RenewalPeriodPassedOver> _passedOver = [];
+    private readonly List<RenewalPeriodPassedOver> _series = [];
     private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
 
     internal IReadOnlyList<PlanIntent> Intents => _intents;
@@ -145,6 +146,10 @@ internal sealed class PlanBuilder
     internal IReadOnlyList<RenewalPeriodPassedOver> PassedOver => _passedOver;
 
     internal void AddAll(IEnumerable<RenewalPeriodPassedOver> periods) => _passedOver.AddRange(periods);
+
+    internal IReadOnlyList<RenewalPeriodPassedOver> Series => _series;
+
+    internal void AddSeries(IEnumerable<RenewalPeriodPassedOver> periods) => _series.AddRange(periods);
 
     internal void Add(PlanIntent intent) => _intents.Add(intent);
 

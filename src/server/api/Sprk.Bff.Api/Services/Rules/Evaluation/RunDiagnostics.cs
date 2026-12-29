@@ -48,7 +48,9 @@ internal static class RunDiagnostics
     /// same. The intents carry the code (<c>rules.exec.period_row_untrusted</c>, <c>rules.exec.period_outcome_unknown</c>,
     /// <c>rules.exec.period_task_unproven</c>, <c>rules.exec.period_task_other_type</c>, <c>rules.exec.renewal_inputs_not_comparable</c>). For a fact the fingerprint does not count
     /// (<c>rules.exec.renewal_fact_not_counted</c>) and for another period's outcome this build does not know (<c>rules.exec.neighbour_outcome_unknown</c>)
-    /// there is one per period, with the code and the rule and fact, or the ids of the rows. Since task 405ag also one, for any intent, with the code and the id of a
+    /// there is one per period, with the code and the rule and fact, or the ids of the rows. Since task 405ap also one per open row, or closed held item, of a period that stands abandoned
+    /// and gets no do-not-pay record because of it (<c>rules.exec.period_open_side_kept</c>, <c>rules.exec.held_item_keeps_key</c>, or one of the Task codes above), with its id, and one per
+    /// rule and period, without a row, for a record that the gate of the rule's Tasks holds (<c>rules.exec.closed_record_held</c>). Since task 405ag also one, for any intent, with the code and the id of a
     /// row whose key is held for another right (<c>rules.exec.claim_of_another_right</c>), or of the run's own Action when it is not about the run's right just before a
     /// write (<c>rules.evaluate.right_mismatch</c>, <c>rules.evaluate.right_absent</c>, or the code of an Action that is not verified).
     /// </summary>
@@ -194,7 +196,7 @@ internal static class RunDiagnostics
 
     /// <summary>
     /// <paramref name="diagnostics"/> with what the execution adds (task 405n): the periods it shows (<paramref name="reviews"/>), one <see cref="RenewalSupersededKind"/> when a renewal part was not applied
-    /// because its inputs changed, one <see cref="RenewalPeriodReviewKind"/> when a person must look at a period, and one
+    /// because its inputs changed, one <see cref="RenewalPeriodReviewKind"/> without a row when a person must look at a period (not for a Task the execution shows by its id), and one
     /// <see cref="PlannedByEarlierVersionKind"/> or <see cref="PlannedByLaterVersionKind"/> when another planner made the renewal plan. Asked again for every
     /// delivery, so an earlier delivery's never stays.
     /// </summary>
@@ -212,9 +214,12 @@ internal static class RunDiagnostics
         var added = new List<RunDiagnostic>(reviews ?? []);
         if (intents?.Any(i => i.Code == Execution.Core.ExecutorCodes.RenewalSuperseded) == true)
             added.Add(new RunDiagnostic(RenewalSupersededKind, RunDiagnosticSeverity.Review));
+        // Task 405ap: a Task that is shown with its id is listed once.
+        bool ShownById(IntentOutcome intent) => intent.LookalikeEventId is { } row
+            && reviews?.Any(r => r.Kind == RenewalPeriodReviewKind && r.Code == intent.Code && r.RowIds?.Contains(row) == true) == true;
         if (intents?.Any(i => i.Code is Execution.Core.ExecutorCodes.PeriodRowUntrusted or Execution.Core.ExecutorCodes.PeriodOutcomeUnknown
-                or Execution.Core.ExecutorCodes.PeriodTaskUnproven or Execution.Core.ExecutorCodes.PeriodTaskOtherType
-                or Execution.Core.ExecutorCodes.RenewalInputsNotComparable) == true)
+                or Execution.Core.ExecutorCodes.RenewalInputsNotComparable
+                || (i.Code is Execution.Core.ExecutorCodes.PeriodTaskUnproven or Execution.Core.ExecutorCodes.PeriodTaskOtherType && !ShownById(i))) == true)
             added.Add(new RunDiagnostic(RenewalPeriodReviewKind, RunDiagnosticSeverity.Review));
         if (RenewalInputsReader.PlannerOf(renewalInputs) is not RenewalPlannerAnswer.Same and var planner)
             added.Add(new RunDiagnostic(

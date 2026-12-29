@@ -270,7 +270,7 @@ public static class RenewalInputsFingerprint
     /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
     /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
     /// </remarks>
-    public const int PlannerNumber = 6;
+    public const int PlannerNumber = 7;
 
     /// <summary>The first planner that plans after a not payable period, and the first whose fingerprints have a line for it (task 405ad).</summary>
     internal const int NotPayablePlanner = 4;

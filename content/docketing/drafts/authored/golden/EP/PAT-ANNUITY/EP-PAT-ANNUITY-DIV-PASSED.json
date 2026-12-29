@@ -1,0 +1,206 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EP-PAT-ANNUITY-DIV-PASSED",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "divisional",
+      "title": "Divisional filed 2023-02-01: without the additional fee to 2023-06-01, with it to 2023-08-01",
+      "source": "Rule 51(3) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-06-01",
+            "due": "2023-06-01",
+            "finalDue": "2023-08-01"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-08-01",
+            "due": "2023-08-01"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "divisional-from-the-pct",
+      "title": "Divisional filed 2022-03-10, first application from the PCT: without the additional fee to 2022-07-10, with it to 2022-09-10",
+      "source": "Rule 51(3) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2022-03-10" },
+      "asOf": "2022-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-EPCT",
+        "asset.parent.dates.filing": "2018-09-20",
+        "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
+        "asset.parentChain.firstApplication.filingDate": "2018-09-20",
+        "asset.dates.filing": "2022-03-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2022-07-10",
+            "due": "2022-07-10",
+            "finalDue": "2022-09-10"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2022-09-10",
+            "due": "2022-09-10"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "divisional-of-a-divisional",
+      "title": "A divisional of a divisional: the same days, counted from its own filing",
+      "source": "Rule 51(3) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-DIV",
+        "asset.parent.dates.filing": "2022-05-10",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-06-01",
+            "due": "2023-06-01",
+            "finalDue": "2023-08-01"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-08-01",
+            "due": "2023-08-01"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "divisional-provider-decides",
+      "title": "Renewal scope monitor only: the same two days",
+      "source": "Rule 51(3) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null,
+        "asset.renewalScope.code": "MONITOR_ONLY"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-06-01",
+            "due": "2023-06-01",
+            "finalDue": "2023-08-01"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-08-01",
+            "due": "2023-08-01"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "divisional-with-no-scope-value",
+      "title": "Renewal scope with no value: read as engine managed, the same two days",
+      "source": "Rule 51(3) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-02-01" },
+      "asOf": "2023-02-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "FILED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal": null,
+        "asset.renewalScope.code": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-06-01",
+            "due": "2023-06-01",
+            "finalDue": "2023-08-01"
+          },
+          {
+            "member": "late",
+            "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+            "class": "Mandatory",
+            "computed": "2023-08-01",
+            "due": "2023-08-01"
+          }
+        ],
+        "renewals": []
+      }
+    }
+  ]
+}

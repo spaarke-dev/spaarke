@@ -243,6 +243,12 @@ public static class DiagnosticCodes
     /// </summary>
     public const string CycleBoundIsDerived = "RV081";
 
+    /// <summary>
+    /// A cycle's <c>accumulatedAtGrant</c> has <c>through</c> or <c>endOfMonth</c> with a mode other than <c>toGrantDate</c> (task 405am). Both say something about the
+    /// one payment of the terms up to the grant or its due day; the other modes have no such payment.
+    /// </summary>
+    public const string CycleAccumulatedMemberWithoutGrantDate = "RV083";
+
     // ── RV09x: rules for a closed right (task 405ah) ─────────────────────────────────────────────────────────────────────
 
     /// <summary>A rule marked <c>closedRight</c> is not a DeadlineFamily: it may only plan Tasks.</summary>
@@ -338,6 +344,7 @@ public static class DiagnosticCodes
         Info(NoticeRecipientRoleInvalid, nameof(NoticeRecipientRoleInvalid), ContentSeverity.Error, "A Notify or Email recipientRole is not a task assignee role code (or, for Notify, a notice team role code)."),
         Info(CycleFirstTermWithParentPaid, nameof(CycleFirstTermWithParentPaid), ContentSeverity.Error, "A cycle decides its first term by a date and also counts the parent's paid terms, or gathers the terms before the grant."),
         Info(CycleBoundIsDerived, nameof(CycleBoundIsDerived), ContentSeverity.Error, "A cycle's first term or its stop is bounded by a date a field derivation writes."),
+        Info(CycleAccumulatedMemberWithoutGrantDate, nameof(CycleAccumulatedMemberWithoutGrantDate), ContentSeverity.Error, "A member of the payment after the grant stands with a mode that is not toGrantDate."),
         Info(ClosedRightRuleType, nameof(ClosedRightRuleType), ContentSeverity.Error, "A rule for a closed right is a DeadlineFamily."),
         Info(ClosedRightOutcome, nameof(ClosedRightOutcome), ContentSeverity.Error, "A rule for a closed right declares no outcome; it plans Tasks only."),
         Info(ClosedRightBlockClosing, nameof(ClosedRightBlockClosing), ContentSeverity.Error, "A rule for a closed right has no block-closing Action."),

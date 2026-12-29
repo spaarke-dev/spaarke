@@ -1162,7 +1162,15 @@
               "description": "The four Helios modes."
             },
             "dueOffset": { "$ref": "#/$defs/period" },
-            "termCount": { "type": "integer", "minimum": 1, "maximum": 50 }
+            "termCount": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "through": {
+              "enum": ["grant", "dueDay"],
+              "description": "Which terms the payment takes. grant (the meaning when absent): the terms due on or before the grant. dueDay: the terms whose anniversary (the base plus the offset, before the month-end move) is on or before the grant plus dueOffset, before any month-end move. With mode toGrantDate only (RV083)."
+            },
+            "endOfMonth": {
+              "const": true,
+              "description": "Move the payment's due day to the last day of its month. The grace end does not move with it: grant plus dueOffset plus grace in one step (graceAndWindowFrom anchor), then the month end where the cycle has endOfMonth. With mode toGrantDate only (RV083)."
+            }
           },
           "if": { "properties": { "mode": { "const": "byTerms" } }, "required": ["mode"] },
           "then": { "required": ["termCount"] },

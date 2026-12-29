@@ -84,6 +84,9 @@ internal sealed class RenewalRightGuard
     /// <summary>What the run's Action says of the run's right now (task 405ag), for a write that has no pass of its own: no lease, no proof. A read that faults is thrown.</summary>
     public Task<RunActionNow> ReadRunActionAsync(PlanExecutionRequest request, CancellationToken ct) => _inputs.ReadRunActionAsync(request, ct);
 
+    /// <summary>The slot of each rule of the release in force (<see cref="RenewalInputsReader.ReadRuleSlotsAsync"/>; task 405ap). A read that faults is thrown.</summary>
+    public Task<ILookup<string, string>> ReadRuleSlotsAsync(CancellationToken ct) => _inputs.ReadRuleSlotsAsync(ct);
+
     /// <summary>
     /// The guard for the dates a recalculation writes to existing Tasks of one right (task 405n, slice 2b): the same passes, with
     /// <see cref="RenewalInputsReader.DecidesRecalculation"/> as the switch's one place. <paramref name="request"/> carries the inputs the change set recorded

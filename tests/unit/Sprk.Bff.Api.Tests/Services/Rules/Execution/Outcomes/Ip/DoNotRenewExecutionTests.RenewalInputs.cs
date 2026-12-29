@@ -579,6 +579,16 @@ public sealed partial class DoNotRenewExecutionTests
         return ABegunRun_IsFinishedOnItsOwnPlan(Offset, stoppedAt);
     }
 
+    [Theory(DisplayName = "405am: a begun run whose plan and claims were stored under planner 6 is another planner's: it is finished on its own plan, with the note of an earlier planner")]
+    [InlineData(DueMember)]
+    [InlineData(OtherMember)]
+    public Task ABegunRunOfPlanner6_IsAnEarlierPlanners(string stoppedAt)
+    {
+        const int Offset = 6 - RenewalInputsFingerprint.PlannerNumber;
+        PlannedBy(Offset).Should().Equal(RunDiagnostics.PlannedByEarlierVersionKind);
+        return ABegunRun_IsFinishedOnItsOwnPlan(Offset, stoppedAt);
+    }
+
     [Fact(DisplayName = "405n: what the execution adds to a run that already holds as many review items as it keeps comes first, and the run says that something was left out")]
     public async Task AFullRun_SaysWhatWasLeftOut()
     {

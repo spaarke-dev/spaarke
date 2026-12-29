@@ -58,6 +58,7 @@ internal static class CycleScheduleEvaluator
         var result = CyclePlanner.Plan(run.Context, cycle, facts);
         var passedOver = PassedOver(rule, result);
         plan.AddAll(passedOver);
+        plan.AddSeries(Series(rule, result));
         foreach (var diagnostic in PassedOverDiagnostics(rule, passedOver, run.Context.AsOf))
         {
             plan.Add(diagnostic);
@@ -194,7 +195,12 @@ internal static class CycleScheduleEvaluator
     };
 
     /// <summary>The periods the cycle's plan passes over, as the evaluation answers them.</summary>
-    internal static IReadOnlyList<RenewalPeriodPassedOver> PassedOver(RuleDocument rule, CyclePlan plan) => plan.PassedOver.Select(passed => new RenewalPeriodPassedOver
+    internal static IReadOnlyList<RenewalPeriodPassedOver> PassedOver(RuleDocument rule, CyclePlan plan) => Answered(rule, plan.PassedOver);
+
+    /// <summary>The periods of the cycle's series (<see cref="CyclePlan.Series"/>), as the evaluation answers them.</summary>
+    internal static IReadOnlyList<RenewalPeriodPassedOver> Series(RuleDocument rule, CyclePlan plan) => Answered(rule, plan.Series);
+
+    private static List<RenewalPeriodPassedOver> Answered(RuleDocument rule, IReadOnlyList<PassedOver> periods) => periods.Select(passed => new RenewalPeriodPassedOver
     {
         RuleKey = rule.RuleKey,
         Period = passed.Period.FirstTerm,

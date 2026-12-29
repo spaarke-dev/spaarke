@@ -18,7 +18,8 @@
         "asset.status.stageCode": "FILED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": "2020-03-15",
-        "asset.dates.filing": "2021-10-12",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
         "asset.dates.earliestPriority": "2019-03-20",
         "asset.renewal": null
       },
@@ -60,7 +61,8 @@
         "asset.status.stageCode": "FILED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": "2020-03-15",
-        "asset.dates.filing": "2022-05-10",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2022-05-10",
         "asset.dates.earliestPriority": "2019-10-15",
         "asset.renewal": null
       },
@@ -102,7 +104,8 @@
         "asset.status.stageCode": "FILED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": "2020-03-15",
-        "asset.dates.filing": "2022-10-12",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2022-10-12",
         "asset.dates.earliestPriority": null,
         "asset.renewal": null
       },
@@ -120,7 +123,8 @@
         "asset.filingType.code": "EP-PAT-EPCT",
         "asset.status.stageCode": "FILED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
-        "asset.dates.filing": "2021-10-12",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
         "asset.dates.earliestPriority": "2019-03-20",
         "asset.renewal": null
       },
