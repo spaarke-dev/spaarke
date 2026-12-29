@@ -18,7 +18,7 @@
  *     A commit that gets NO answer (the host did not answer or timed out: `widget.host_unavailable` / `widget.host_timeout`, no
  *     `structuredContent`) is an UNKNOWN outcome: the record may exist. A create with large files can outlast the host's limit (30 MB took
  *     33 s against about 30 s), so the same commit is asked again for up to `RECHECK.forMs`; the server runs it once per draft and answers
- *     `mcp.idempotency_in_progress` until it is done. With still no answer the wizard gets a 500 ProblemDetails whose `detail` says so
+ *     `mcp.idempotency_in_progress` until it is done. With still no final answer the wizard gets a 500 ProblemDetails whose `detail` says so
  *     (`commitUnknownDetail`); pressing Finish again replays the same commit, which is once per draft on the server (no second record).
  *
  * `createNavPropFetch` answers the Finish's navigation-property discovery (UIC `discoverNavProps`, its `EntityDefinitions(...)` read,
@@ -37,6 +37,8 @@ export const COMMIT_TOOL = 'spaarke_commit_record_create';
 
 /** The server's answer while the first call of the same commit is still running. */
 export const IN_PROGRESS_REASON = 'mcp.idempotency_in_progress';
+/** The server could not check the draft just now (a cache fault): it says nothing about an earlier call of the same commit. */
+export const UNAVAILABLE_REASON = 'mcp.idempotency_unavailable';
 
 /** How a commit with no final answer is asked again: the pause before each ask, and how long after the first answer a new ask may start. */
 export const RECHECK = { everyMs: 3_000, forMs: 60_000 } as const;
@@ -92,21 +94,14 @@ export function commitUnknownDetail(recordType: RecordType): string {
   return `Spaarke did not confirm the create, so the ${noun} may have been created. Press Finish again to finish it without making a second one, or check in Spaarke.`;
 }
 
-/** A transport "no answer": an error with no tool body and a host-unavailable or timeout reason. */
+/** No tool answer: an error without a tool body (Spaarke's own refusals always have one), whether the bridge rejected or the host sent text. */
 function isNoAnswer(result: WidgetToolResult): boolean {
-  return (
-    result.isError === true &&
-    result.structuredContent === undefined &&
-    (result.reasonCode === TransportReason.HostUnavailable || result.reasonCode === TransportReason.Timeout)
-  );
+  return result.isError === true && result.structuredContent === undefined;
 }
 
-/** The server is still running this commit. */
-function isInProgress(result: WidgetToolResult): boolean {
+function hasReason(result: WidgetToolResult, reasonCode: string): boolean {
   return (
-    result.isError === true &&
-    isRecord(result.structuredContent) &&
-    result.structuredContent.reasonCode === IN_PROGRESS_REASON
+    result.isError === true && isRecord(result.structuredContent) && result.structuredContent.reasonCode === reasonCode
   );
 }
 
@@ -118,7 +113,16 @@ function abortError(): Error {
 
 /** The wizards' `authenticatedFetch` (see the file header). */
 export function createRecordCreateFetch(options: RecordCreateFetchOptions): ResponseFetchFn {
-  const { callTool, draftId, recordType, prefill, recheck = RECHECK, onCommitStart, onCommitted, onCommitEnd } = options;
+  const {
+    callTool,
+    draftId,
+    recordType,
+    prefill,
+    recheck = RECHECK,
+    onCommitStart,
+    onCommitted,
+    onCommitEnd,
+  } = options;
   const table = TABLE_OF[recordType];
   const commitRoute: McpRoute = {
     method: 'POST',
@@ -138,20 +142,22 @@ export function createRecordCreateFetch(options: RecordCreateFetchOptions): Resp
   // A commit with no answer is an unknown outcome, not a failure: say so (the shim would show "The host did not answer.").
   const commitCallTool: CallServerTool = async (name, args) => {
     // The caller is the widget transport (`WidgetToolResult`, which carries the transport's `reasonCode`); `McpToolResult` is its base shape.
-    let result = await callTool(name, args);
-    if (name === COMMIT_TOOL) {
-      const until = Date.now() + recheck.forMs;
-      const unfinished = () => isNoAnswer(result as WidgetToolResult) || isInProgress(result as WidgetToolResult);
-      while (unfinished() && Date.now() < until) {
-        await new Promise(resolve => setTimeout(resolve, recheck.everyMs));
-        result = await callTool(name, args);
-      }
+    let result = (await callTool(name, args)) as WidgetToolResult;
+    if (name !== COMMIT_TOOL) return result;
+    const unfinished = () => isNoAnswer(result) || hasReason(result, IN_PROGRESS_REASON);
+    // Once a call ended without a final answer, a cache fault on a later one settles nothing either.
+    const stillUnknown = () => unfinished() || hasReason(result, UNAVAILABLE_REASON);
+    if (!unfinished()) return result;
+    const until = Date.now() + recheck.forMs;
+    while (stillUnknown() && Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, recheck.everyMs));
+      result = (await callTool(name, args)) as WidgetToolResult;
     }
-    if (name === COMMIT_TOOL && isNoAnswer(result as WidgetToolResult)) {
+    if (stillUnknown()) {
       return {
         isError: true,
         structuredContent: {
-          reasonCode: (result as WidgetToolResult).reasonCode,
+          reasonCode: result.reasonCode ?? TransportReason.HostUnavailable,
           message: commitUnknownDetail(recordType),
           status: 500,
         },
