@@ -1,6 +1,8 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.SystemAlerts;
 using Xunit;
 
@@ -75,6 +77,27 @@ public sealed class SystemAlertCodesTests
     [InlineData(null)]
     public void Reason_CodeNotOnTheList_GivesNoSubject(string? code) =>
         AlertSubject.Reason(code).Should().BeNull();
+
+    // Only the listed codes of a rules run are shown under their own name; every other code shares rules:run-stopped-other (FR-24). A code that
+    // fails here stays off the list. An exception needs the agreement of the owners of the rules engine and of access.
+
+    [Fact]
+    public void Reasons_ShownCodes_HoldNoneThatBelongsToTheGeneralCode() =>
+        SystemAlertReason.All.Select(reason => reason.Code).Where(BelongsToTheGeneralCode).Should().BeEmpty();
+
+    [Theory]
+    [InlineData(RunRecorder.TamperedCode, true)]
+    [InlineData(ExecutorCodes.SealRefused, true)]
+    [InlineData(EvaluateActionJobHandler.EngineActionUntrustedCode, true)]
+    [InlineData(EvaluateActionJobHandler.RightMismatchCode, true)]
+    [InlineData(EngineOpenBlockCodes.IdentityMismatch, true)]
+    [InlineData("rules.release.none", false)]
+    public void BelongsToTheGeneralCode_Control_TellsTheTwoApart(string code, bool expected) =>
+        BelongsToTheGeneralCode(code).Should().Be(expected);
+
+    private static bool BelongsToTheGeneralCode(string code) =>
+        code == ExecutorCodes.SealRefused
+        || new[] { "tampered", "untrusted", "seal", "identity", "mismatch" }.Any(word => code.Contains(word, StringComparison.OrdinalIgnoreCase));
 
     [Fact]
     public void QueueAndReason_ValueOnTheList_GiveTheListedValue()

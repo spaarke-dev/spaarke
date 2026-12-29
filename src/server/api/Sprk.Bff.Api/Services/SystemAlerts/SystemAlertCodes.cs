@@ -78,6 +78,29 @@ public sealed class SystemAlertCode
             + "the application log. Correct the cause and send each message again there, or file the e-mail by hand; then remove the original "
             + "message. The alert closes by itself when none is left. The number affected is counted up to 100, so 100 means 100 or more.");
 
+    /// <summary>
+    /// <c>rules:run-failed</c>: a rules run ended without success and is not tried again (FR-24). One row per reason code on the list
+    /// (<see cref="SystemAlertReason"/>). A person closes it. No link, because no view shows failed rules runs only.
+    /// </summary>
+    public static readonly SystemAlertCode RulesRunFailed = Define(
+        SystemAlertArea.Rules,
+        kind: "run-failed",
+        SystemAlertSeverity.Warning,
+        AlertSubjectKind.Reason,
+        title: "Rules runs failed",
+        whatToDo: "Search the server log for the reason code of this alert, at the times shown, to find the runs and the cause. "
+            + "Correct the cause and close the alert; it does not close by itself.");
+
+    /// <summary><c>rules:run-stopped-other</c>: as <see cref="RulesRunFailed"/>, one row for every reason code that is not on the list.</summary>
+    public static readonly SystemAlertCode RulesRunStoppedOther = Define(
+        SystemAlertArea.Rules,
+        kind: "run-stopped-other",
+        SystemAlertSeverity.Warning,
+        AlertSubjectKind.None,
+        title: "Rules runs stopped",
+        whatToDo: "Rules runs stopped and need a look. The server log has the reason, at the times shown. "
+            + "Close the alert when this is done; it does not close by itself.");
+
     // The codes of fired Azure alerts (FR-26): no subject and no link. AzureAlertReader says which alert rule has which code.
 
     public static readonly SystemAlertCode AzureAiFailureRate = Azure(
@@ -198,6 +221,54 @@ public sealed class SystemAlertReason
 
     /// <summary>A run ended without success.</summary>
     public static readonly SystemAlertReason RunFailed = Define("run-failed");
+
+    // The reason codes of a failed rules run (FR-24) that are shown under their own name. Only listed codes are; every other code shares
+    // rules:run-stopped-other. Agree a new line with the owner of the rules engine first. These are the codes the engine itself uses.
+
+    static SystemAlertReason()
+    {
+        string[] rulesRunCodes =
+        [
+            // The release and the settings a run needs
+            "rules.release.none",
+            "rules.release.pending",
+            "rules.release.unavailable",
+            "rules.release.unknown_marker",
+            "rules.settings.unavailable",
+
+            // What a run reads
+            "rules.action.incomplete",
+            "rules.facts.contract_version",
+            "rules.facts.family_unreadable",
+            "rules.facts.fault",
+            "rules.facts.not_configured",
+            "rules.open_blocks.too_large",
+            "rules.open_blocks.unavailable",
+            "rules.subject.unavailable",
+
+            // The run itself
+            "rules.engine.fault",
+            "rules.run.fault",
+            "rules.run.plan_too_large",
+
+            // Carrying out the plan
+            "rules.exec.alternative_missing",
+            "rules.exec.claim_fault",
+            "rules.exec.compensation_fault",
+            "rules.exec.failed",
+            "rules.exec.fault",
+            "rules.exec.handler_fault",
+            "rules.exec.period_tasks_unread",
+            "rules.exec.renewal_inputs_unavailable",
+            "rules.exec.renewal_lease_unavailable",
+            "rules.exec.unknown_kind",
+        ];
+
+        foreach (var code in rulesRunCodes)
+        {
+            Define(code);
+        }
+    }
 
     private SystemAlertReason(string code) => Code = code;
 

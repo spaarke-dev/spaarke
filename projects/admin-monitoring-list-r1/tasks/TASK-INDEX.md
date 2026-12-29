@@ -28,7 +28,7 @@
 | 023b | Held e-mail: list, send again, remove | 3 | 🔲 [open] | 023 | — | opus | FULL | FR-22 | after 023; uac-r2 reviews the route |
 | 023c | Held e-mail: clickable list in the app | 3 | 🔲 [open] | 023, 023b | — | opus | FULL | FR-27 | uac-r2 agrees to the shape; owner yes before the script runs |
 | 023d | Held e-mail: remove the bells the row replaces | 3 | 🔲 [open] | 023, 023b, 023c, 028 | — | opus | FULL | FR-23 | shown to work on dev |
-| 024 | Rules: runs that failed for good | 3 | 🔲 [open] | 017, 020 | G | sonnet | FULL | FR-24 | after 020 (same code list); agree with spaarke-rules-engine-r1 before starting |
+| 024 | Rules: runs that failed for good | 3 | ✅ [done] | 017, 020 | G | sonnet | FULL | FR-24 | after 020 (same code list); agree with spaarke-rules-engine-r1 before starting |
 | 025 | Rules: daily check not finished, rights without a paralegal | 3 | 🔲 [open] | 020 | — | opus | FULL | FR-24 | blocked: rules-engine tasks 405l, 405m and 405o; uac-r2 reviews the producer |
 | 026 | Rules: Tasks nobody could be given, run stopped at its limit | 3 | 🔲 [open] | 017 | — | opus | FULL | FR-24 | blocked: lapse of rights in spaarke-rules-engine-r1; uac-r2 reviews the producer |
 | 027 | Rules: job outside the BFF | 3 | 🔲 [open] | 020 | — | sonnet | FULL | FR-24 | blocked: the completion message of the rules job in spaarke-rules-engine-r1 |
