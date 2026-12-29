@@ -755,6 +755,7 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
             New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventor'\)\?" @{ EntitySetName = 'sprk_ipinventors' }
             New-Answer '\$count=true' @{ '@odata.count' = 0 }
             New-Answer '^GET teams\?' @{ value = @(@{ teamid = 'team-1' }) }
+            New-Answer '^GET WhoAmI as non$' @{ UserId = 'non' }
             New-Answer '^GET WhoAmI' @{ UserId = 'me' }
             New-Answer '^GET systemusers\(me\)/systemuserroles_association' @{ value = @() }
             New-Answer '^GET teams\(team-1\)/teammembership_association' @{ value = @(@{ systemuserid = 'me' }) }
@@ -773,6 +774,21 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
             New-Answer '^GET roles\(' $null
             New-Answer '^GET (teams|roles|rows|businessunits)\?' @{ value = @() }
         )
+        # -Verify to its summary: one root business unit for the role checks, and no solution.
+        $script:VerifyToEndAnswers = @(
+            New-Answer '^GET businessunits\?\$select=businessunitid&\$filter=_parentbusinessunitid_value eq null' @{ value = @(@{ businessunitid = 'root-1' }) }
+            New-Answer '^GET privileges\?' @{ value = @() }
+            # A read that does not go through the module has no method in the call text.
+            New-Answer '^(GET)? solutions\?' @{ value = @() }
+        ) + $script:VerifyAnswers
+        $script:PartyTables = 'sprk_ipinventor', 'sprk_ipinventorlink', 'sprk_ipownership'
+        # The row read as the non-member, and no other call.
+        $script:RowReadAsNon = '^GET sprk_ipinventors\(row-1\).* as non$'
+        # -Probe: each duplicate write fails with -Duplicate; with -NoInventor, the link without an inventor (the third write of a link) fails with it.
+        function New-ProbeFail([int]$Duplicate = 412, [string]$Text = '', $NoInventor = $null) {
+            if ($null -ne $NoInventor) { New-Fail '^POST sprk_ipinventorlinks' $NoInventor 2 '0x80040200' }
+            foreach ($set in 'sprk_ipinventors', 'sprk_ipinventorlinks', 'sprk_ipownerships') { New-Fail "^POST $set" $Duplicate 1 $Text }
+        }
     }
 
     It 'the first read of a dry run: <Says>' -ForEach @(
@@ -831,8 +847,52 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
 
     It '-Verify: the plugin step query and the role check' {
         $r = Invoke-PartyScript @{ Verify = $true } $script:VerifyAnswers @((New-Fail '^GET sdkmessageprocessingsteps' 403), (New-Fail '^GET businessunits' 409))
-        $r.Output | Should -Match 'INFO\s+sprk_ipinventor: plugin-step query not available \(HTTP 403\)'
+        $r.Output | Should -Match 'FAIL\s+checking the plugin steps of sprk_ipinventor failed: HTTP 403'
         $r.Output | Should -Match "ERROR: checking the role 'Spaarke IP User' failed: HTTP 409"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Verify: a plugin-step read that fails with <Says> is a FAIL of each table' -ForEach @(
+        @{ Status = 403; Says = 'HTTP 403'; Reads = 6 }
+        @{ Status = 404; Says = 'HTTP 404'; Reads = 6 }
+        @{ Status = 503; Says = 'HTTP 503'; Reads = 18 }
+        @{ Status = 0; Says = 'no HTTP status'; Reads = 6 }
+    ) {
+        $fail = New-Fail '^GET sdkmessageprocessingsteps' $Status
+        $r = Invoke-PartyScript @{ Verify = $true } $script:VerifyToEndAnswers @($fail)
+        foreach ($t in $script:PartyTables) {
+            $r.Output | Should -Match "FAIL\s+checking the plugin steps of $t failed: $Says"
+            $r.Output | Should -Match "  - checking the plugin steps of $t failed: $Says" -Because 'it counts toward the exit code'
+        }
+        $r.Output | Should -Not -Match 'no plugin step registered'
+        $fail.Seen | Should -Be $Reads -Because 'each table is read twice (a 503 three times each)'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Verify: a plugin-step answer that is <Case> is a FAIL' -ForEach @(
+        @{ Case = 'empty (404)'; Body = $null; Says = 'checking the plugin steps of sprk_ipinventor failed: HTTP 404' }
+        @{ Case = 'without a list'; Body = @{}; Says = 'sprk_ipinventor: the plugin-step query returned no list' }
+    ) {
+        $r = Invoke-PartyScript @{ Verify = $true } (@(New-Answer '^GET sdkmessageprocessingsteps' $Body) + $script:VerifyToEndAnswers)
+        $r.Output | Should -Match "  - $Says"
+        $r.Output | Should -Not -Match 'no plugin step registered'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Verify: a returned list of <Case> says OK' -ForEach @(
+        @{ Case = 'no step'; Steps = @() }
+        @{ Case = 'platform steps only'; Steps = @(@{ name = 's'; plugintypeid = @{ assemblyname = 'Microsoft.Crm.ObjectModel' } }) }
+    ) {
+        $r = Invoke-PartyScript @{ Verify = $true } (@(New-Answer '^GET sdkmessageprocessingsteps' @{ value = $Steps }) + $script:VerifyToEndAnswers)
+        foreach ($t in $script:PartyTables) { $r.Output | Should -Match "OK\s+${t}: no plugin step registered" }
+        $r.Output | Should -Not -Match 'plugin steps of|plugin-step query|non-platform'
+        $r.Output | Should -Match 'FAIL \(\d+\):' -Because 'the run reaches its summary'
+    }
+
+    It '-Verify: a returned list with a step of another assembly is a FAIL' {
+        $steps = @{ value = @(@{ name = 's'; plugintypeid = @{ assemblyname = 'Contoso.Steps' } }) }
+        $r = Invoke-PartyScript @{ Verify = $true } (@(New-Answer '^GET sdkmessageprocessingsteps' $steps) + $script:VerifyToEndAnswers)
+        foreach ($t in $script:PartyTables) { $r.Output | Should -Match "  - $t has 1 non-platform plugin step\(s\) registered" }
         $r.ExitCode | Should -Be 1
     }
 
@@ -868,16 +928,112 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
         foreach ($what in 'inventor with', 'inventor link with', 'ownership row with') { $r.Output | Should -Match "PASS  a second $what the same source system and id was refused" }
     }
 
+    It '-Probe passes on refusals that are shown' {
+        $r = Invoke-PartyScript @{ Probe = $true } $script:ProbeAnswers @(New-ProbeFail -NoInventor 400)
+        $r.Output | Should -Match 'PASS  an inventor link without an inventor was refused \(SystemRequired\)'
+        $r.Output | Should -Match 'PROBE PASS'
+        $r.Output | Should -Not -Match 'FAIL'
+        $r.ExitCode | Should -Be 0
+    }
+
+    It '-Probe: a link without an inventor that fails with <Says> is not refused' -ForEach @(
+        @{ Status = 403; Says = 'HTTP 403' }
+        @{ Status = 412; Says = 'HTTP 412' }
+        @{ Status = 503; Says = 'HTTP 503' }
+        @{ Status = 0; Says = 'no HTTP status' }
+    ) {
+        $r = Invoke-PartyScript @{ Probe = $true } $script:ProbeAnswers @(New-ProbeFail -NoInventor $Status)
+        $r.Output | Should -Match "FAIL  an inventor link without an inventor was not shown to be refused \(message: $Says\)"
+        $r.Output | Should -Not -Match 'without an inventor was refused'
+        $r.Output | Should -Match 'PROBE FAIL'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Probe: a duplicate write that fails with HTTP <Status> (<Text>) is not a key refusal' -ForEach @(
+        @{ Status = 403; Text = ''; Says = 'HTTP 403' }
+        @{ Status = 503; Text = ''; Says = 'HTTP 503' }
+        @{ Status = 0; Text = ''; Says = 'no HTTP status' }
+        @{ Status = 403; Text = 'row 9c0d1a2b-4120-4b7c-9e11-000000000412'; Says = 'HTTP 403' }
+        @{ Status = 400; Text = 'row 9c0d1a2b-4120-4b7c-9e11-000000000412'; Says = 'HTTP 400' }
+        @{ Status = 403; Text = 'duplicate'; Says = 'HTTP 403' }
+    ) {
+        $r = Invoke-PartyScript @{ Probe = $true } $script:ProbeAnswers @(New-ProbeFail -Duplicate $Status -Text $Text)
+        foreach ($what in 'inventor', 'link', 'ownership') { $r.Output | Should -Match "FAIL  a duplicate $what source key was not refused \(message: $Says\)" }
+        $r.Output | Should -Not -Match 'the same source system and id was refused'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck passes when the other user is shown to act and <Case>' -ForEach @(
+        @{ Case = 'the row is refused'; Refuse = $true; Says = 'cannot read the row at all: HTTP 403' }
+        @{ Case = 'the columns are empty'; Refuse = $false; Says = 'reads the four secured columns as empty' }
+    ) {
+        $emptyColumns = @{ sprk_ipinventorid = 'row-1'; sprk_nationality = $null; sprk_residence = $null; sprk_mailingaddress = $null; sprk_employeeid = $null }
+        $answers = @(New-Answer $script:RowReadAsNon $emptyColumns) + $script:MaskAnswers
+        $fail = if ($Refuse) { @(New-Fail $script:RowReadAsNon 403) } else { @() }
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $answers $fail
+        $r.Output | Should -Match "PASS  non-member Non Member.* $Says"
+        $r.Output | Should -Match 'MASK CHECK PASS'
+        $r.ExitCode | Should -Be 0
+    }
+
+    It '-MaskCheck: a control read as the other user that fails with <Says> is a FAIL, and the row is not judged' -ForEach @(
+        @{ Status = 403; Says = 'HTTP 403' }
+        @{ Status = 503; Says = 'HTTP 503' }
+        @{ Status = 0; Says = 'no HTTP status' }
+    ) {
+        $row = New-Fail $script:RowReadAsNon 403
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @((New-Fail '^GET WhoAmI as non$' $Status), $row)
+        $r.Output | Should -Match "FAIL  mask check stopped: -MaskCheck: the control read \(WhoAmI\) as the non-member failed: $Says"
+        $r.Output | Should -Not -Match 'non-member Non Member'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+        $row.Seen | Should -Be 0 -Because 'the row is not read as the non-member'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: a control read that returns <Case> is a FAIL, and the row is not judged' -ForEach @(
+        @{ Case = 'another id'; Body = @{ UserId = 'me' } }
+        @{ Case = 'no id'; Body = @{} }
+    ) {
+        $row = New-Fail $script:RowReadAsNon 403
+        $r = Invoke-PartyScript @{ MaskCheck = $true } (@(New-Answer '^GET WhoAmI as non$' $Body) + $script:MaskAnswers) @($row)
+        $r.Output | Should -Match "FAIL  mask check stopped: The control read \(WhoAmI\) as the non-member did not return the non-member's id; the read of the test row is not judged\."
+        $r.Output | Should -Not -Match 'non-member Non Member'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+        $row.Seen | Should -Be 0 -Because 'the row is not read as the non-member'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: a read of the other user that returns <Case> is a FAIL' -ForEach @(
+        @{ Case = 'no row'; Body = @{} }
+        @{ Case = 'another row'; Body = @{ sprk_ipinventorid = 'row-2' } }
+    ) {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } (@(New-Answer $script:RowReadAsNon $Body) + $script:MaskAnswers)
+        $r.Output | Should -Match 'FAIL  the read of the test row as non-member Non Member did not return that row'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: without an enabled other user the check is a FAIL' {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } (@(New-Answer '^GET systemusers\?' @{ value = @() }) + $script:MaskAnswers)
+        $r.Output | Should -Match 'FAIL  no enabled user .*the non-member read was not run'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+        $r.ExitCode | Should -Be 1
+    }
+
     It '-MaskCheck: a refused read of the other user, and a test row that cannot be deleted' {
-        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @((New-Fail ' as non$' 403), (New-Fail '^DELETE ' 409))
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @((New-Fail $script:RowReadAsNon 403), (New-Fail '^DELETE ' 409))
         $r.Output | Should -Match 'PASS  non-member Non Member \(roles: ; no IP role, not in the team\) cannot read the row at all: HTTP 403'
         $r.Output | Should -Match 'FAIL  could not delete the test row of sprk_ipinventor: HTTP 409'
         $r.ExitCode | Should -Be 1
     }
 
-    It '-MaskCheck: a read of the other user that fails with HTTP <Status> is no refusal' -ForEach @(@{ Status = 404 }, @{ Status = 503 }) {
-        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @(New-Fail ' as non$' $Status)
-        $r.Output | Should -Match "FAIL  mask check stopped: -MaskCheck: reading the test row of sprk_ipinventor as the non-member failed: HTTP $Status"
+    It '-MaskCheck: a read of the other user that fails with <Says> is no refusal' -ForEach @(
+        @{ Status = 404; Says = 'HTTP 404' }
+        @{ Status = 503; Says = 'HTTP 503' }
+        @{ Status = 0; Says = 'no HTTP status' }
+    ) {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @(New-Fail $script:RowReadAsNon $Status)
+        $r.Output | Should -Match "FAIL  mask check stopped: -MaskCheck: reading the test row of sprk_ipinventor as the non-member failed: $Says"
         $r.Output | Should -Not -Match 'cannot read the row at all'
         $r.Output | Should -Match 'MASK CHECK FAIL'
     }
