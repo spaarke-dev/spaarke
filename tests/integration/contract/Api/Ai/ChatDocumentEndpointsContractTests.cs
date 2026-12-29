@@ -130,6 +130,63 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
     // Test 2 — Successful upload invokes UpdateSessionCacheAsync with updated manifest
     // ─────────────────────────────────────────────────────────────────────────
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Upload_IntoASessionThatIsDeletedMeanwhile_Is404_AndNothingOfTheFileIsKept(bool durableStoreFails)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        _fx.Sessions.DeletedMeanwhile = true;
+        _fx.DurableBlobs.FailNextList = durableStoreFails;
+        using var form = BuildMultipartForm(filename: "contract.pdf", content: "Contract body text for indexing.");
+
+        var response = await _fx.CreateAuthenticatedClient().PostAsync($"/api/ai/chat/sessions/{TestSessionId}/documents", form);
+
+        await ShouldHaveKeptNothingAsync(response, durableCopies: durableStoreFails ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData("indexing")]
+    [InlineData("indexing is off")]
+    [InlineData("durable store")]
+    [InlineData("session write")]
+    public async Task Upload_ThatFails_AfterItsSessionWasDeleted_Is404_AndNothingOfTheFileIsKept(string failure)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        _fx.DurableBlobs.FailNextWrite = failure == "durable store";
+        _fx.Sessions.WriteFault = failure == "session write" ? new TimeoutException() : null;
+        if (failure.StartsWith("indexing", StringComparison.Ordinal))
+        {
+            _fx.ChunkingServiceMock
+                .Setup(c => c.ChunkTextAsync(It.IsAny<string>(), It.IsAny<ChunkingOptions>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(failure == "indexing" ? new TimeoutException() : new FeatureDisabledException("ai.rag.disabled", "off"));
+        }
+
+        using var form = BuildMultipartForm(filename: "contract.pdf", content: "Contract body text for indexing.");
+
+        await using var deleted = await _fx.MarkDeletedAsync(TestTenantId, TestSessionId);
+        var response = await _fx.CreateAuthenticatedClient().PostAsync($"/api/ai/chat/sessions/{TestSessionId}/documents", form);
+
+        await ShouldHaveKeptNothingAsync(response);
+    }
+
+    /// <summary>The answer of a write to a deleted session, after which nothing the request stored is left.</summary>
+    private async Task ShouldHaveKeptNothingAsync(HttpResponseMessage response, int durableCopies = 0)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.deleted");
+        _fx.DurableBlobs.Count.Should().Be(durableCopies);
+        _fx.CacheWrites.Should().Contain(write => write.Resource == "doc-upload-binary");
+        foreach (var (resource, id) in _fx.CacheWrites.Where(write => write.Resource != DeletedSessionMarker.CacheResource))
+        {
+            (await _fx.Cache.GetAsync<JsonElement?>(TestTenantId, resource, id, 1)).Should().BeNull($"{resource} is removed");
+        }
+
+        _fx.CleanupSignal.Verify(s => s.SignalSessionEnded(TestTenantId, TestSessionId), Times.Once());
+    }
+
     [Fact]
     public async Task Upload_Success_PersistsUpdatedSession_WithNewUploadedFileEntry()
     {
@@ -543,11 +600,20 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
         response.StatusCode.Should().Be((HttpStatusCode)422);
     }
 
-    [Fact]
-    public async Task IngestFromDocument_WhenCommunicationId_ResolvesArchiveAndReturns200()
+    [Theory]
+    [InlineData(false, null, HttpStatusCode.OK)]
+    [InlineData(true, null, HttpStatusCode.NotFound)]
+    [InlineData(true, "session write", HttpStatusCode.NotFound)]
+    [InlineData(true, "durable store", HttpStatusCode.NotFound)]
+    public async Task IngestFromDocument_WhenCommunicationId_ResolvesArchive_AndIsKeptUnlessTheSessionIsDeletedMeanwhile(
+        bool deletedMeanwhile, string? failure, HttpStatusCode expected)
     {
         _fx.Reset();
         _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        _fx.Sessions.DeletedMeanwhile = deletedMeanwhile && failure is null;
+        _fx.Sessions.WriteFault = failure == "session write" ? new TimeoutException() : null;
+        _fx.DurableBlobs.FailNextWrite = failure == "durable store";
+        await using var deleted = failure is null ? null : await _fx.MarkDeletedAsync(TestTenantId, TestSessionId);
         var commId = Guid.NewGuid();
         var emlBytes = Encoding.UTF8.GetBytes("From: a@x.com\r\nSubject: Re Acme\r\n\r\nbody");
         _fx.DataverseMock
@@ -571,7 +637,13 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
             $"/api/ai/chat/sessions/{TestSessionId}/documents/from-document",
             new { communicationId = commId.ToString() });
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(expected);
+        if (deletedMeanwhile)
+        {
+            await ShouldHaveKeptNothingAsync(response);
+            return;
+        }
+
         var body = await response.Content.ReadFromJsonAsync<IngestArchiveResponse>();
         body!.FileName.Should().Be("Re Acme.eml");
         _fx.Sessions.PersistedSession!.UploadedFiles.Should().ContainSingle();
@@ -759,7 +831,13 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
 /// </summary>
 public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposable
 {
-    public TestableChatSessionManagerForUpload Sessions { get; } = new();
+    public TestableChatSessionManagerForUpload Sessions { get; }
+
+    /// <summary>The signal that has the search chunks of a session removed.</summary>
+    public Mock<ISessionFilesCleanupSignal> CleanupSignal { get; } = new();
+
+    /// <summary>The resource and id of every cache entry written.</summary>
+    public IReadOnlyList<(string Resource, string Id)> CacheWrites => _recordingCache.Written;
     public Mock<ITextExtractor> TextExtractorMock { get; } = new();
     public Mock<IAiAuthorizationService> AuthMock { get; } = new();
     public Mock<SearchIndexClient> SearchIndexClientMock { get; } = new();
@@ -829,6 +907,8 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
     {
         DurableFileStore = new SessionFileBlobStore(
             DurableBlobs, Microsoft.Extensions.Logging.Abstractions.NullLogger<SessionFileBlobStore>.Instance);
+        _recordingCache = new RecordingTenantCache(CacheCalls);
+        Sessions = new TestableChatSessionManagerForUpload(_recordingCache, CleanupSignal.Object, DurableFileStore);
     }
 
     /// <summary>
@@ -847,7 +927,7 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
     }
 
     private WebApplication? _app;
-    private RecordingTenantCache _recordingCache = null!;
+    private readonly RecordingTenantCache _recordingCache;
 
     public async Task InitializeAsync()
     {
@@ -890,7 +970,6 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         // Wave 6 task 013 migrated ChatDocumentEndpoints from IDistributedCache to ITenantCache;
         // the fixture now records resource names via RecordingTenantCache for back-compat
         // assertions (see Upload_Success_StillWritesLegacyRedisKeys_ForBackCompat).
-        _recordingCache = new RecordingTenantCache(CacheCalls);
         builder.Services.AddSingleton<ITenantCache>(_recordingCache);
         builder.Services.AddSingleton<ChatSessionManager>(Sessions);
         builder.Services.AddSingleton<ITextExtractor>(TextExtractorMock.Object);
@@ -992,6 +1071,8 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
     {
         Sessions.Session = null;
         Sessions.PersistedSession = null;
+        Sessions.DeletedMeanwhile = false;
+        Sessions.WriteFault = null;
         TextExtractorMock.Reset();
         AuthMock.Reset();
         SessionFilesSearchClientMock.Reset();
@@ -1004,6 +1085,8 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         CallerMode = Sprk.Bff.Api.Tests.AccessControl.NarrowingCallerMode.Internal;
         World = new Sprk.Bff.Api.Tests.Services.Ai.Handlers.AppOnlyDocumentWorld();
         CacheCalls.Clear();
+        _recordingCache.Written.Clear();
+        CleanupSignal.Reset();
         DurableBlobs.Clear();
         PointerWorld.Items.Clear();
         Auth.IncludeTid = true;
@@ -1074,6 +1157,19 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
             .ReturnsAsync(Response.FromValue(indexResults, null!));
     }
 
+    /// <summary>Marks the session as deleted until the returned value is disposed.</summary>
+    public async Task<IAsyncDisposable> MarkDeletedAsync(string tenantId, string sessionId)
+    {
+        await DeletedSessionMarker.SetAsync(Cache, tenantId, sessionId, DeletedSessionMarker.RunningDeleteTtl);
+        return new Marked(() => DeletedSessionMarker.WithdrawAsync(
+            Cache, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, tenantId, sessionId));
+    }
+
+    private sealed class Marked(Func<Task> withdraw) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() => await withdraw();
+    }
+
     public HttpClient CreateAuthenticatedClient()
     {
         var client = _app!.GetTestClient();
@@ -1091,17 +1187,25 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
 /// </summary>
 public sealed class TestableChatSessionManagerForUpload : ChatSessionManager
 {
-    public TestableChatSessionManagerForUpload() : base(
-        cache: Mock.Of<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(),
+    public TestableChatSessionManagerForUpload(
+        ITenantCache cache, ISessionFilesCleanupSignal cleanupSignal, SessionFileBlobStore durableFileStore) : base(
+        cache: cache,
         dataverseRepository: Mock.Of<IChatDataverseRepository>(),
         logger: Mock.Of<ILogger<ChatSessionManager>>(),
         persistence: null,
-        cleanupSignal: null)
+        cleanupSignal: cleanupSignal,
+        durableFileStore: durableFileStore)
     {
     }
 
     public ChatSession? Session { get; set; }
     public ChatSession? PersistedSession { get; set; }
+
+    /// <summary>The session is deleted between the read and the write.</summary>
+    public bool DeletedMeanwhile { get; set; }
+
+    /// <summary>What the session write fails with.</summary>
+    public Exception? WriteFault { get; set; }
 
     public override Task<ChatSession?> GetSessionAsync(
         string tenantId, string sessionId, CancellationToken ct = default)
@@ -1110,6 +1214,16 @@ public sealed class TestableChatSessionManagerForUpload : ChatSessionManager
     internal override Task UpdateSessionCacheAsync(
         ChatSession session, CancellationToken ct = default, bool awaitCosmosWrite = false)
     {
+        if (DeletedMeanwhile)
+        {
+            return Task.FromException(DeletedSessionMarker.SessionDeleted());
+        }
+
+        if (WriteFault is not null)
+        {
+            return Task.FromException(WriteFault);
+        }
+
         PersistedSession = session;
         return Task.CompletedTask;
     }
@@ -1129,6 +1243,8 @@ public sealed class RecordingTenantCache : ITenantCache
 
     public RecordingTenantCache(List<string> calls) => _calls = calls;
 
+    public List<(string Resource, string Id)> Written { get; } = [];
+
     public Task<T?> GetAsync<T>(
         string tenantId, string resource, string id, int version,
         string cacheInstance = "default", CancellationToken ct = default)
@@ -1140,6 +1256,7 @@ public sealed class RecordingTenantCache : ITenantCache
         string cacheInstance = "default", CancellationToken ct = default)
     {
         _calls.Add(resource);
+        Written.Add((resource, id));
         return _inner.SetAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
     }
 
@@ -1165,6 +1282,7 @@ public sealed class RecordingTenantCache : ITenantCache
         string cacheInstance = "default", CancellationToken ct = default)
     {
         _calls.Add(resource);
+        Written.Add((resource, id));
         return _inner.SetStringAsync(tenantId, resource, id, version, value, ttl, slidingExpiration, cacheInstance, ct);
     }
 
@@ -1179,6 +1297,7 @@ public sealed class RecordingTenantCache : ITenantCache
         string cacheInstance = "default", CancellationToken ct = default)
     {
         _calls.Add(resource);
+        Written.Add((resource, id));
         return _inner.SetSlidingAsync(tenantId, resource, id, version, value, slidingExpiration, cacheInstance, ct);
     }
 }

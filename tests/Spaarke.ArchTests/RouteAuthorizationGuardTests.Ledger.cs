@@ -2029,6 +2029,9 @@ public partial class RouteAuthorizationGuardTests
         new NotAuthorizationForm("WithMetadata(new McpAreaMetadata)",
             "spaarkeai-mcp-bff-api-r1 task 020: endpoint METADATA naming the product area the route serves (/mcp/{area}); McpModule reads it to "
             + "choose the route's tool set. Not a filter; decides nothing."),
+        new NotAuthorizationForm("WithMetadata(new ReportsSessionStoreFaults)",
+            "Endpoint METADATA on chat session routes (the tabs, the compose outputs, the delete). SessionOwnershipFilter, which decides, reads it to answer "
+            + "503 session.store-unavailable when the session store cannot be read; the request is refused either way. Decides nothing."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateCreateEventRequestAsync)",
             "Task 159: POST /api/v1/events request SHAPE only (EventEndpoints.cs:201-214, no I/O), run BEFORE the route's "
             + "RecordRouteAccessAuthorizationFilter so a 400 never becomes a 403; it decides nothing about any record."),
@@ -3375,8 +3378,8 @@ public partial class RouteAuthorizationGuardTests
             + "IImpersonatedCommunicationQuery, :164): a record the caller cannot read is never listed."),
         new HandlerDecision("POST /api/compose/active-document", "RegisterActiveDocument", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (was UNOWNED-NEW): the body session must be the caller's (ResolveOwnedSessionAsync, "
-            + "ComposeActiveDocumentEndpoints.cs:402), and a STORED document is recorded only when the caller can read its row "
-            + "through IDataverseUserClient (:268-272) — the pointer recorded is that row's, never the body's."),
+            + "ComposeActiveDocumentEndpoints.cs:424), and a STORED document is recorded only when the caller can read its row "
+            + "through IDataverseUserClient (:279-285) — the pointer recorded is that row's, never the body's."),
         new HandlerDecision("GET /api/reporting/embed-token", "GetEmbedToken", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (sweep S-71): the sprk_report row is read AS THE CALLER (ReadCatalogRowAsync over IDataverseUserClient, "
             + "ReportingEndpoints.cs:234); an unreadable row is the uniform 404 before Power BI is asked, the workspace comes "
@@ -4129,7 +4132,7 @@ public partial class RouteAuthorizationGuardTests
         // the caller's own session (SessionOwnershipFilterExtensions.FindOwnedSessionAsync; SessionOwnershipGuardTests Rule 4).
         Pending("DELETE /api/ai/chat/context-mappings/cache", "164", Gap.NoDecision,
             "[low] Any signed-in user evicts EVERY cached context mapping, not tenant-scoped "
-            + "(EvictAllCachedMappingsAsync, ChatEndpoints.cs:1946). An operator action with no admin policy."),
+            + "(EvictAllCachedMappingsAsync, ChatEndpoints.cs:2058). An operator action with no admin policy."),
         Pending("POST /api/ai/chat/export/word", "164", Gap.NoDecision,
             "[low] Loads the body SessionId in the tenant with no owner check (ChatWordExportEndpoints.cs:117): "
             + "a session-existence oracle. The container comes from configuration (:249-267) and the upload is "
@@ -4193,7 +4196,7 @@ public partial class RouteAuthorizationGuardTests
             + "`surface` query value filters the catalog and selects no record."),
         Permanent("GET /api/ai/chat/context-mappings", PermanentBasis.ReferenceData, "167",
             "Chat context-mapping configuration for an entity TYPE (ChatContextMappingService.ResolveAsync, "
-            + "ChatEndpoints.cs:1914). `entityType` is a table name, not a record id."),
+            + "ChatEndpoints.cs:2026). `entityType` is a table name, not a record id."),
         Permanent("GET /api/ai/tools/handlers", PermanentBasis.ReferenceData, "167",
             "In-process catalog of registered IAiToolHandler classes (HandlerEndpoints.cs:82-87): class, tool "
             + "name and description. No Dataverse, no id."),
@@ -4282,13 +4285,13 @@ public partial class RouteAuthorizationGuardTests
         // ---------- P:CallerScopedOnly ----------
         Permanent("GET /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Reads the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1557-1565). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1667-1676). Takes no id."),
         Permanent("PUT /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Writes the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1581-1589). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1691-1700). Takes no id."),
         Permanent("GET /api/ai/chat/sessions", PermanentBasis.CallerScopedOnly, "167",
             "Lists only sessions whose owner is the caller: ListRecentSessionsAsync(tenantId, ownerOid) with "
-            + "ownerOid from the token (ChatEndpoints.cs:2122-2135, issue #863). Takes no id."),
+            + "ownerOid from the token (ChatEndpoints.cs:2234-2247, issue #863). Takes no id."),
         Permanent("POST /api/ai/daily-briefing/render", PermanentBasis.CallerScopedOnly, "167",
             "The caller's own briefing: the systemuserid is server-derived (DailyBriefingEndpoints.cs:115, "
             + ":131) and the collector reads every row AS the caller via IImpersonatedCommunicationQuery "
@@ -4433,7 +4436,7 @@ public partial class RouteAuthorizationGuardTests
             + "ever reads rows, re-classify."),
         Permanent("GET /api/ai/chat/playbooks", PermanentBasis.CallerScopedOnly, "167",
             "The picker list: the caller's own playbooks (ListUserPlaybooksAsync with the server-derived caller "
-            + "id, ChatEndpoints.cs:1815-1824) plus public ones. Takes no id. Owner round 12 item 6; the filter fix "
+            + "id, ChatEndpoints.cs:1925-1931) plus public ones. Takes no id. Owner round 12 item 6; the filter fix "
             + "is task 164's."),
 
         // ---------- P:OwnerComparison (owner round 12 item 4) ----------

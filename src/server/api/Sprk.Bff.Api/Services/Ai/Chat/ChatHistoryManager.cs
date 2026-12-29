@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 using Sprk.Bff.Api.Infrastructure.Text;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
@@ -32,7 +31,7 @@ namespace Sprk.Bff.Api.Services.Ai.Chat;
 ///   - The compacted digest covers session-ledger <see cref="SessionOutput"/> entries in
 ///     addition to conversational history. Each output contributes one digest line carrying
 ///     its addressable <c>{bindingId}@t{n}</c> key (see <see cref="SessionLedger.BuildOutputKey"/>),
-///     disposition, uc id, and a size-capped content snippet — so post-compaction sessions
+///     disposition and uc id, and nothing of its payload — so post-compaction sessions
 ///     can still resolve ledger references ("email that summary to John" at G-P2).
 ///   - Both compaction events (summarise@15 and archive@50) emit the output section.
 ///   - Governance (ADR-015 / NFR-07): the digest is Tier 3 session data persisted to
@@ -59,19 +58,11 @@ public sealed class ChatHistoryManager
     /// </summary>
     public const int DefaultMaxMessages = 50;
 
-    /// <summary>
-    /// Maximum length of the per-output content snippet embedded in the compacted
-    /// digest (ADR-040: digests summarize outputs compactly; full payloads stay in
-    /// the ledger, addressable by key).
-    /// </summary>
-    public const int MaxOutputSnippetLength = 120;
-
     // Task 053 (FR-B-04): the live-turn ledger-outputs context (BuildLedgerOutputsContext +
     // BuildPayloadContextText) and its MaxContextOutputs / MaxContextPayloadChars caps moved to
     // ContextSliceProducers.ConversationContextProducer — the single production home for the
     // Memory.Conversation primitive shared by the interactive chat endpoint and the Context Binder.
-    // The compaction-digest path (BuildOutputDigestSection / MaxOutputSnippetLength) stays here; both
-    // paths reuse the shared surrogate-safe truncation below.
+    // The compaction-digest path (BuildOutputDigestSection) stays here.
 
     /// <summary>
     /// FR-D4 (task 032) — maximum output tokens for the cheap session-title completion.
@@ -458,8 +449,8 @@ public sealed class ChatHistoryManager
     ///
     /// One line per <see cref="SessionOutput"/>, carrying the addressable
     /// <c>{bindingId}@t{n}</c> key VERBATIM (ADR-040: references must remain
-    /// resolvable post-compaction), the disposition, the uc id, and a content
-    /// snippet capped at <see cref="MaxOutputSnippetLength"/> characters.
+    /// resolvable post-compaction), the disposition and the uc id. It carries nothing
+    /// of the payload: the ledger entry stays the only place that holds the content.
     ///
     /// Returns <see cref="string.Empty"/> when the session has no ledger outputs,
     /// leaving the pre-ledger digest shape byte-for-byte unchanged (additive
@@ -481,60 +472,8 @@ public sealed class ChatHistoryManager
               .Append("- ").Append(output.Key)
               .Append(" [").Append(output.Disposition).Append(']')
               .Append(' ').Append(output.UcId);
-
-            var snippet = BuildPayloadSnippet(output.Payload);
-            if (snippet.Length > 0)
-            {
-                sb.Append(": ").Append(snippet);
-            }
         }
 
         return sb.ToString();
-    }
-
-    /// <summary>
-    /// Extracts a compact, single-line snippet from an output payload for the digest.
-    /// Prefers a summary-like string property on object payloads; falls back to the
-    /// raw JSON. Always capped at <see cref="MaxOutputSnippetLength"/> characters —
-    /// the digest summarizes, the ledger entry remains the full payload.
-    /// </summary>
-    private static string BuildPayloadSnippet(JsonElement payload)
-    {
-        var text = payload.ValueKind switch
-        {
-            JsonValueKind.Undefined => string.Empty,
-            JsonValueKind.Null => string.Empty,
-            JsonValueKind.String => payload.GetString() ?? string.Empty,
-            JsonValueKind.Object => FindSummaryLikeProperty(payload) ?? payload.GetRawText(),
-            _ => payload.GetRawText()
-        };
-
-        text = text.ReplaceLineEndings(" ").Trim();
-        return TextTruncation.TruncateSurrogateSafe(text, MaxOutputSnippetLength);
-    }
-
-
-    /// <summary>
-    /// Returns the first summary-like string property on an object payload
-    /// (<c>summary</c>, <c>title</c>, <c>text</c>, <c>content</c>, <c>name</c> —
-    /// case-insensitive), or null when none is present.
-    /// </summary>
-    private static string? FindSummaryLikeProperty(JsonElement payload)
-    {
-        string[] preferredNames = ["summary", "title", "text", "content", "name"];
-
-        foreach (var name in preferredNames)
-        {
-            foreach (var property in payload.EnumerateObject())
-            {
-                if (property.Value.ValueKind == JsonValueKind.String
-                    && string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    return property.Value.GetString();
-                }
-            }
-        }
-
-        return null;
     }
 }

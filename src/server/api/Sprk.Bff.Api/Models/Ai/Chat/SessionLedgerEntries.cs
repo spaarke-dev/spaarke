@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Sprk.Bff.Api.Api.Filters;
 
 namespace Sprk.Bff.Api.Models.Ai.Chat;
 
@@ -37,6 +38,179 @@ public static class SessionLedger
     /// use the reserved binding id <c>"loop"</c>).
     /// </summary>
     public static string BuildOutputKey(string bindingId, int turn) => $"{bindingId}@t{turn}";
+
+    /// <summary><see cref="SessionOutput.DocumentRef"/> of an output that belongs to nothing: the session's owner check stands alone.</summary>
+    public const string NoDocument = "none";
+
+    /// <summary>
+    /// <see cref="SessionOutput.DocumentRef"/> of an output that belongs to more than <see cref="MaxDocumentRefLength"/> holds. It
+    /// names nothing that can be checked, so the output is held back.
+    /// </summary>
+    internal const string TooManySources = "too-many-sources";
+
+    /// <summary>The longest <see cref="SessionOutput.DocumentRef"/> that is stored: about 55 document records.</summary>
+    internal const int MaxDocumentRefLength = 2048;
+
+    private const char SourceSeparator = ';';
+    private const string StoredFilePrefix = "spe:";
+    private const char StoredFileSeparator = '|';
+    private const string AnalysisPrefix = "analysis:";
+    private const string RecordPrefix = "record:";
+    private const char RecordSeparator = '|';
+
+    /// <summary>The source of a host whose type can be checked and whose id names no record: it cannot be decided, so the output is held back.</summary>
+    internal const string UnreadableHost = "unreadable-host";
+
+    /// <summary>
+    /// What <paramref name="session"/> is about now, as the value a new output carries in <see cref="SessionOutput.DocumentRef"/>:
+    /// everything a request on the session is checked against (<see cref="AiAuthorizationFilter.AddStoredContext"/>, except the
+    /// playbook, which is no content), and the active document. <see cref="NoDocument"/> when that is nothing.
+    /// </summary>
+    /// <remarks>
+    /// A source is a document record id, <c>spe:{drive}|{item}</c> for a stored file without a record, <c>analysis:{id}</c>, or
+    /// <c>record:{table}|{id}</c> for a matter, project, work assignment or invoice. Several are joined with <c>;</c>
+    /// (<see cref="Join"/>) and all of them are required. A source that cannot be read (<see cref="SourcesOf"/>) holds the output
+    /// back. A host of any other type is not used by a request, and is no source.
+    /// </remarks>
+    public static string DocumentRefOf(ChatSession session)
+    {
+        var sources = new List<string>(4);
+        AddDocument(session.DocumentId, session.DocumentDriveId);
+        foreach (var additional in session.AdditionalDocumentIds ?? [])
+        {
+            AddDocument(additional, driveId: null);
+        }
+
+        if (DocumentRecordOf(session.ActiveDocument?.SprkDocumentId)?.ToString("D") is { } active)
+        {
+            sources.Add(active);
+        }
+
+        var (kind, entitySet, hostId) = AiAuthorizationFilter.Classify(session.HostContext);
+        switch (kind)
+        {
+            case AiAuthorizationFilter.HostKind.Record:
+                sources.Add(RecordSource(entitySet!, hostId));
+                break;
+            case AiAuthorizationFilter.HostKind.Document:
+                sources.Add(hostId.ToString("D"));
+                break;
+            case AiAuthorizationFilter.HostKind.Analysis:
+                sources.Add(AnalysisSource(hostId));
+                break;
+            case AiAuthorizationFilter.HostKind.Invalid:
+                sources.Add(UnreadableHost);
+                break;
+        }
+
+        return Join(sources);
+
+        void AddDocument(string? documentId, string? driveId)
+        {
+            if (DocumentRecordOf(documentId) is { } id)
+            {
+                sources.Add(id.ToString("D"));
+            }
+            else if (!string.IsNullOrWhiteSpace(documentId) && !Guid.TryParse(documentId.Trim(), out _))
+            {
+                // An all-zero id names no document, so it adds nothing.
+                sources.Add(StoredFileSource(driveId, documentId));
+            }
+        }
+    }
+
+    /// <summary>
+    /// One <see cref="SessionOutput.DocumentRef"/> that requires every source of <paramref name="documentRefs"/>, each once and in
+    /// ordinal order. <see cref="NoDocument"/> adds nothing; a source that cannot be read stays and holds the output back. A
+    /// value over <see cref="MaxDocumentRefLength"/> becomes <see cref="TooManySources"/>.
+    /// </summary>
+    internal static string Join(IEnumerable<string> documentRefs)
+    {
+        var sources = documentRefs.SelectMany(SourcesOf).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (sources.Count == 0)
+        {
+            return NoDocument;
+        }
+
+        var joined = string.Join(SourceSeparator, sources);
+        return joined.Length > MaxDocumentRefLength ? TooManySources : joined;
+    }
+
+    /// <summary>
+    /// <paramref name="session"/> with <see cref="DocumentRefOf"/> in every output that carries no value. It is applied to a
+    /// session when it is loaded, so a write that changes what the session is about stores, in the same write, what its earlier
+    /// outputs belong to.
+    /// </summary>
+    internal static ChatSession WithDocumentRefs(ChatSession session)
+    {
+        if (session.Outputs is not { } outputs || outputs.All(output => output.DocumentRef is not null))
+        {
+            return session;
+        }
+
+        var documentRef = DocumentRefOf(session);
+        return session with
+        {
+            Outputs = outputs.Select(output => output.DocumentRef is null ? output with { DocumentRef = documentRef } : output).ToList(),
+        };
+    }
+
+    /// <summary>
+    /// <paramref name="outputs"/> where an output that names the stored file <paramref name="itemId"/> without its drive names
+    /// <paramref name="driveId"/> too: the file was opened from that drive.
+    /// </summary>
+    internal static IReadOnlyList<SessionOutput>? WithDriveOf(IReadOnlyList<SessionOutput>? outputs, string? itemId, string? driveId)
+    {
+        if (outputs is null || string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(driveId))
+        {
+            return outputs;
+        }
+
+        var (withoutDrive, withDrive) = (StoredFileSource(null, itemId), StoredFileSource(driveId, itemId));
+        return outputs.Select(output => output.DocumentRef is { } documentRef && SourcesOf(documentRef).Contains(withoutDrive)
+            ? output with { DocumentRef = Join(SourcesOf(documentRef).Select(s => s == withoutDrive ? withDrive : s)) }
+            : output).ToList();
+    }
+
+    /// <summary>The sources a <see cref="SessionOutput.DocumentRef"/> names; none for <see cref="NoDocument"/>. All are required.</summary>
+    internal static IReadOnlyList<string> SourcesOf(string documentRef) =>
+        documentRef == NoDocument ? [] : documentRef.Split(SourceSeparator);
+
+    /// <summary>The Analysis a source names, or null when it names none or is not readable.</summary>
+    internal static Guid? AnalysisOf(string source) =>
+        source.StartsWith(AnalysisPrefix, StringComparison.Ordinal) ? DocumentRecordOf(source[AnalysisPrefix.Length..]) : null;
+
+    /// <summary>The stored file a source names, or null when it names none, or not both of its ids.</summary>
+    internal static (string DriveId, string ItemId)? StoredFileOf(string source) =>
+        source.StartsWith(StoredFilePrefix, StringComparison.Ordinal)
+        && source[StoredFilePrefix.Length..].Split(StoredFileSeparator) is [{ Length: > 0 } driveId, { Length: > 0 } itemId]
+            ? (driveId, itemId)
+            : null;
+
+    /// <summary>
+    /// The entity set and id of the record a source names, or null when it names none, a table whose access is not checked for a
+    /// host, or no record id.
+    /// </summary>
+    internal static (string EntitySet, Guid RecordId)? RecordOf(string source) =>
+        source.StartsWith(RecordPrefix, StringComparison.Ordinal)
+        && source[RecordPrefix.Length..].Split(RecordSeparator) is [var table, var id]
+        && SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet(table, out var entitySet)
+        && DocumentRecordOf(id) is { } recordId
+            ? (entitySet, recordId)
+            : null;
+
+    internal static string StoredFileSource(string? driveId, string itemId) =>
+        $"{StoredFilePrefix}{driveId?.Trim()}{StoredFileSeparator}{itemId.Trim()}";
+
+    internal static string AnalysisSource(Guid analysisId) => $"{AnalysisPrefix}{analysisId:D}";
+
+    /// <summary>The source of a record, by the logical name of its table whichever name the host was opened with.</summary>
+    internal static string RecordSource(string entitySet, Guid recordId) =>
+        $"{RecordPrefix}{SemanticSearchAuthorizationFilter.LogicalNameOf(entitySet)}{RecordSeparator}{recordId:D}";
+
+    /// <summary><paramref name="documentId"/> as a document record id, or null when it is not one.</summary>
+    internal static Guid? DocumentRecordOf(string? documentId) =>
+        Guid.TryParse(documentId?.Trim(), out var id) && id != Guid.Empty ? id : null;
 
     /// <summary>
     /// ADR-040 inline payload cap (UTF-8 bytes of the payload's raw JSON text). Payloads
@@ -165,6 +339,14 @@ public sealed record SessionOutput
     /// <summary>Citations / document ids / ledger keys this output was grounded on.</summary>
     public IReadOnlyList<string>? SourceRefs { get; init; }
 
+    /// <summary>
+    /// What this output belongs to, set by the server when it is written: what the session is about
+    /// (<see cref="SessionLedger.DocumentRefOf"/>) and what the request that wrote it used of other outputs and documents. No later
+    /// change of the session changes it. Null on an output stored without the value: the session's load sets it
+    /// (<see cref="SessionLedger.WithDocumentRefs"/>).
+    /// </summary>
+    public string? DocumentRef { get; init; }
+
     /// <summary>UTC timestamp the output was written to the ledger.</summary>
     public DateTimeOffset CreatedAt { get; init; }
 }
@@ -183,12 +365,23 @@ public sealed record SessionOutput
 /// camelCase policy applies only to this record's OUTER property names, not the nested element.
 /// </para>
 /// </summary>
+/// <param name="Key">The addressable ledger key.</param>
+/// <param name="BindingId">The Binding that produced the output.</param>
+/// <param name="Turn">The session turn.</param>
+/// <param name="Disposition">Always <c>compose</c>.</param>
+/// <param name="Payload">The draft; JSON <c>null</c> when <paramref name="State"/> is set.</param>
+/// <param name="State">
+/// Absent when the draft is returned. <c>unavailable</c>: the caller may not read what the draft belongs to, or it is gone;
+/// <c>try-again</c>: that could not be checked now. The ledger entry stays in both cases.
+/// </param>
 public sealed record ComposeLedgerOutputDto(
     string Key,
     string BindingId,
     int Turn,
     string Disposition,
-    JsonElement Payload);
+    JsonElement Payload,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? State = null);
 
 /// <summary>
 /// Request body for the FR-17 undo/replace supersession seam

@@ -35,13 +35,19 @@ internal static class RequiredChecks
     /// <summary>The section of the people that rows name in the columns that give somebody access.</summary>
     public const string People = "people";
 
+    /// <summary>The section of the staged values that do not fit their columns. The record rules do not judge the rows it rejects.</summary>
+    public const string Schema = "schema";
+
+    /// <summary>The section of the record rules.</summary>
+    public const string Invariants = "invariants";
+
     /// <summary>What the report says of a section of <see cref="NotBlocking"/> that no check gives.</summary>
     public const string NotChecked = "not checked: the load refuses until this is asked again";
 
     /// <summary>The sections, in the order of the design (<c>notes/034-validation-design.md</c> section 3.4).</summary>
     public static readonly IReadOnlyList<string> Names =
     [
-        "schema",
+        Schema,
         UnmappedCodeValues,
         UnresolvedUsers,
         "volume",
@@ -52,7 +58,7 @@ internal static class RequiredChecks
         Plausibility,
         Owners,
         People,
-        "invariants",
+        Invariants,
         "fieldMapping",
         "environment.role",
         "environment.automations",

@@ -138,7 +138,7 @@ public sealed class ContextSliceProducersTests
     }
 
     [Fact]
-    public void BuildLedgerOutputsContext_OversizedPayload_IsCappedButLargerThanDigestSnippet()
+    public void BuildLedgerOutputsContext_OversizedPayload_IsCapped()
     {
         var longText = new string('z', ConversationContextProducer.MaxContextPayloadChars + 500);
         var outputs = new[]
@@ -149,9 +149,8 @@ public sealed class ContextSliceProducersTests
         var context = ConversationContextProducer.BuildLedgerOutputsContext(outputs)!;
 
         context.Should().NotContain(longText, "per-output text is capped (ADR-016 turn budget)");
-        context.Should().Contain(new string('z', ChatHistoryManager.MaxOutputSnippetLength + 1),
-            "the live-context cap is deliberately larger than the 120-char compaction snippet — " +
-            "transforms need real text");
+        context.Should().Contain(new string('z', ConversationContextProducer.MaxContextPayloadChars),
+            "transforms need real text, up to the cap");
     }
 
     // =========================================================================

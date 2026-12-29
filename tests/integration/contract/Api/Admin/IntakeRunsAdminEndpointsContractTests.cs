@@ -1096,14 +1096,14 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         using var scope = _fixture.Services.CreateScope();
         var service = scope.ServiceProvider.GetRequiredService<DeadLetterQueueService>();
 
-        var act = async () => await service.GetSummaryAsync(CancellationToken.None, "sdap-communication");
+        var act = async () => await service.GetSummaryAsync(CancellationToken.None, "office-jobs");
         var redrive = async () => await service.RedriveMessagesAsync(new Sprk.Bff.Api.Models.Jobs.RedriveRequest { SequenceNumbers = [1] }, CancellationToken.None, "some-other-queue");
 
         await act.Should().ThrowAsync<ArgumentException>();
         await redrive.Should().ThrowAsync<ArgumentException>();
         Bus.ReceiverQueues.Should().BeEmpty();
         service.AllowedQueueNames.Should().BeEquivalentTo(
-            IntakeAdminHostFixture.JobsQueue, IntakeAdminHostFixture.RequestQueue, IntakeAdminHostFixture.CompletionQueue);
+            IntakeAdminHostFixture.JobsQueue, IntakeAdminHostFixture.RequestQueue, IntakeAdminHostFixture.CompletionQueue, "sdap-communication");
     }
 
     [Fact]

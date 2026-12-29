@@ -319,6 +319,11 @@ public sealed class SemanticSearchAuthorizationFilter : IEndpointFilter
             ["sprk_invoice"] = "sprk_invoices",
         };
 
+    /// <summary>The logical name in <see cref="AuthorizableEntitySets"/> of the table whose entity set is <paramref name="entitySetName"/>.</summary>
+    internal static string LogicalNameOf(string entitySetName) =>
+        AuthorizableEntitySets.Single(table =>
+            table.Value == entitySetName && table.Key.StartsWith("sprk_", StringComparison.Ordinal)).Key;
+
     /// <summary>
     /// Upper bound on <c>scope=documentIds</c> list length. Deliberately the SAME 100 the
     /// <c>[MaxLength]</c> on <see cref="SemanticSearchRequest.DocumentIds"/> declares (this filter is what enforces

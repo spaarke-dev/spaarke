@@ -135,13 +135,13 @@ internal sealed class UpdateRecordTool : McpToolDefinition
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
         "Use for: changing an existing Spaarke matter's or project's Title, Description, Type, Practice Area or Assigned To when the user "
-        + "asks (\"rename matter 2026-0142 to ...\", \"assign the Acme matter to Pat Doe\"). It stages the change and opens the Spaarke record "
-        + "card, where the user checks old and new values and presses Save; nothing is changed until they do. recordType is matter or "
-        + "project; record is the id, the number or the exact title; changes lists { field, value } with those field names; files are up "
-        + "to 5 attached files (PDF, DOCX, XLSX or EML; 10 MB each, 30 MB in all, base64) Spaarke reads to propose more changes; "
-        + "idempotencyKey is a value you make up once per change and send again unchanged on a retry. Not for: creating a matter or "
-        + "project (use spaarke_create_record); showing one (use spaarke_show_record); the assigned attorney, paralegal, law firm or "
-        + "external assignee, which cannot be changed here.";
+        + "asks (\"rename matter 2026-0142 to ...\", \"assign project PRJ-000012 to Pat Doe\"). It stages the change and opens the Spaarke "
+        + "record card, where the user checks old and new values and presses Save; nothing changes until they do. Also call it when the user "
+        + "asks to change the assigned attorney, paralegal, law firm or external assignee: send that field name as the user said it, never as "
+        + "Assigned To; Spaarke refuses and names the fields that can be changed. recordType is matter or project; record is the id, number "
+        + "or exact title; changes lists { field, value }; files are up to 5 attached files (PDF, DOCX, XLSX or EML; 10 MB each, 30 MB in "
+        + "all, base64) Spaarke reads to propose more changes; idempotencyKey is a value you make up once per change and resend unchanged on "
+        + "a retry. Not for: creating a matter or project (use spaarke_create_record); showing one (use spaarke_show_record).";
 
     /// <summary>A proposal whose card read would not fit under 64 KiB (NFR-02): nothing staged.</summary>
     internal static McpToolError TooLong { get; } = new(

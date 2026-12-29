@@ -1,5 +1,6 @@
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Filters;
 
@@ -178,7 +179,21 @@ public static class SessionOwnershipFilterExtensions
 
             // Missing, unowned, and owned-by-another are deliberately ONE answer. Distinguishing them
             // would let a caller enumerate which session ids exist.
-            var session = await FindOwnedSessionAsync(httpContext, sessionManager, tenantId, sessionId, callerOid);
+            var reportsFaults = httpContext.GetEndpoint()?.Metadata.GetMetadata<ReportsSessionStoreFaults>() is not null;
+            Sprk.Bff.Api.Models.Ai.Chat.ChatSession? session;
+            try
+            {
+                session = await FindOwnedSessionAsync(
+                    httpContext, sessionManager, tenantId, sessionId, callerOid, reportReadFaults: reportsFaults);
+            }
+            catch (Exception ex) when (reportsFaults && SessionPersistenceService.IsStoreFault(ex, httpContext.RequestAborted))
+            {
+                httpContext.RequestServices.GetService<ILogger<SessionOwnershipFilterMarker>>()?.LogWarning(ex,
+                    "Session {SessionId} (tenant={TenantId}) could not be read, corr={CorrelationId}. Answered 503 with errorCode={ErrorCode}.",
+                    sessionId, tenantId, httpContext.TraceIdentifier, SessionPersistenceService.StoreUnavailableCode);
+                return SessionStoreUnavailable(httpContext);
+            }
+
             if (session is null)
             {
                 // ADR-019: ProblemDetails with a stable errorCode + correlationId, so a client can
@@ -208,6 +223,18 @@ public static class SessionOwnershipFilterExtensions
         }
     }
 
+    /// <summary>The 503 of a session route whose stored session could not be read: whether the session exists is not known.</summary>
+    internal static IResult SessionStoreUnavailable(HttpContext httpContext) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            title: "Service Unavailable",
+            detail: "The chat session could not be read right now. Try again shortly.",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = SessionPersistenceService.StoreUnavailableCode,
+                ["correlationId"] = httpContext.TraceIdentifier
+            });
+
     /// <summary>
     /// The one session lookup of the ownership rule: the session when it exists AND its non-empty <c>OwnerOid</c> is
     /// <paramref name="callerOid"/> (ordinal), else <see langword="null"/> (missing, unowned and someone else's are one answer; the log
@@ -225,8 +252,8 @@ public static class SessionOwnershipFilterExtensions
     /// a refusal is then a Debug line. An id the CALLER named and does not own is always the Warning. It changes the log line only.
     /// </param>
     /// <param name="reportReadFaults">
-    /// <c>true</c> only for the lookup by Analysis: a session-store read that fails is thrown
-    /// (<see cref="ChatSessionManager.GetSessionReportingFaultsAsync"/>) instead of read as "no session".
+    /// <c>true</c> for the lookup by Analysis and for a route with <see cref="ReportsSessionStoreFaults"/>: a session-store read
+    /// that fails is thrown (<see cref="ChatSessionManager.GetSessionReportingFaultsAsync"/>) instead of read as "no session".
     /// </param>
     internal static async Task<Sprk.Bff.Api.Models.Ai.Chat.ChatSession?> FindOwnedSessionAsync(
         HttpContext httpContext, ChatSessionManager sessionManager, string tenantId, string sessionId, string callerOid,
@@ -266,6 +293,12 @@ public static class SessionOwnershipFilterExtensions
         return null;
     }
 }
+
+/// <summary>
+/// Endpoint metadata of a session route on which a session store that cannot be read is answered 503
+/// <see cref="SessionPersistenceService.StoreUnavailableCode"/>, so its client never takes a fault for a missing session.
+/// </summary>
+internal sealed class ReportsSessionStoreFaults;
 
 /// <summary>
 /// Logging category marker for <see cref="SessionOwnershipFilterExtensions"/>. The filter is a lambda

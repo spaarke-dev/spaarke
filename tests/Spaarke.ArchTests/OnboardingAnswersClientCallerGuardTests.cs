@@ -29,7 +29,7 @@ public class OnboardingAnswersClientCallerGuardTests
         [Users + "UsersServiceCollectionExtensions.cs"] = "OwnerAnswersClient PersonAnswersClient",
         // Who asks.
         [Validate + "OwnerStep.cs"] = "OwnerAnswersClient",
-        [Validate + "Checks/OwnerPreviewCheck.cs"] = "OwnerAnswersClient", // the owners of the loaded rows
+        [Validate + "OwnerAnswers.cs"] = "OwnerAnswersClient", // the owners of the loaded rows, once for all checks of a run
         [Validate + "Checks/PeopleCheck.cs"] = "PersonAnswersClient", // the people the loaded rows name
         [Users + "UnresolvedUsersCheck.cs"] = "PersonAnswersClient",
         [Users + "UsersMapResolver.cs"] = "PersonAnswersClient",

@@ -1,15 +1,11 @@
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Mapping.Transforms;
-using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
-using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
@@ -30,7 +26,7 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// </remarks>
 internal sealed class OwnerPreviewCheck(
     KeyIndexes indexes, DedupeDecisions decisions, ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors,
-    OwnerAnswersClient owners, IOptions<ValidationOptions> options, ILogger<OwnerPreviewCheck> logger) : IValidationCheck
+    OwnerAnswers owners) : IValidationCheck
 {
     /// <summary>The creator code of a row whose entity maps no creator column.</summary>
     internal const string CreatorNotMapped = "creator-not-mapped";
@@ -55,7 +51,7 @@ internal sealed class OwnerPreviewCheck(
         var keys = new ParentKeys(context, descriptors);
         var links = new int[index.Rows];
         Array.Fill(links, DecidedAtLoad); // what a row of a table that is not asked about gives the rows under it
-        var most = options.Value.MaxAnswerCalls * OwnerAnswersContract.MaxQuestions;
+        var most = owners.Left(context);
         var parents = new List<(int Row, int Parent)>(); // in row order
         var questions = new Dictionary<OwnerQuestion, int>();
         foreach (var table in context.Tables.Where(OwnershipLookups.ByTable.ContainsKey))
@@ -76,7 +72,7 @@ internal sealed class OwnerPreviewCheck(
                     {
                         if (questions.Count == most)
                         {
-                            throw TooMany(context, most);
+                            throw owners.TooMany(context, SectionName);
                         }
 
                         questions[question] = asked = questions.Count;
@@ -99,7 +95,13 @@ internal sealed class OwnerPreviewCheck(
             }
         }
 
-        var answers = await AskAsync(context, questions, ct).ConfigureAwait(false);
+        var given = await owners.AskAsync(context, SectionName, questions.Keys, ct).ConfigureAwait(false);
+        var answers = new OwnerAnswer[questions.Count];
+        foreach (var (question, number) in questions)
+        {
+            answers[number] = given[question];
+        }
+
         var tables = new JsonObject();
         long undecided = 0;
         foreach (var table in context.Tables)
@@ -298,51 +300,6 @@ internal sealed class OwnerPreviewCheck(
             NoActingUser: needsCreator && actingUser is null
                 ? row.GetValueOrDefault(MappedRowMembers.CreatorCode) as string ?? CreatorNotMapped
                 : null);
-    }
-
-    /// <summary>The answer to each question, at the number the question has.</summary>
-    private async Task<OwnerAnswer[]> AskAsync(ValidationContext context, Dictionary<OwnerQuestion, int> questions, CancellationToken ct)
-    {
-        var answers = new OwnerAnswer[questions.Count];
-        foreach (var chunk in questions.Keys.Chunk(OwnerAnswersContract.MaxQuestions)) // one call each, so each response is compared
-        {
-            var result = await owners.AskWithBatchAsync(context.BatchId, chunk, OwnerAnswerUse.Preview, ct).ConfigureAwait(false);
-            HoldToFirst(context.FirstOwnerAnswers, result);
-            foreach (var question in chunk)
-            {
-                answers[questions[question]] = result.Answers[question];
-            }
-        }
-
-        return answers;
-    }
-
-    /// <summary>Said as soon as there are more than <paramref name="most"/> distinct questions: no call is made.</summary>
-    private StageRefusedException TooMany(ValidationContext context, int most)
-    {
-        logger.LogError("Too many questions. BatchId={BatchId} Section={Section} Questions={Questions} Calls={Calls} Limit={Limit}",
-            context.BatchId, SectionName, $"more than {most}", $"more than {options.Value.MaxAnswerCalls}", options.Value.MaxAnswerCalls);
-        return new StageRefusedException(StageCodes.TooManyQuestions);
-    }
-
-    /// <summary>A call without a response is compared with nothing: its questions are undecided, and that blocks.</summary>
-    private static void HoldToFirst(OwnerAnswersResult? first, OwnerAnswersResult now)
-    {
-        if (first?.BatchStatus is null || now.BatchStatus is null)
-        {
-            return;
-        }
-
-        var isSame = now.BatchStatus == first.BatchStatus
-            && now.FallbackTeam?.Id == first.FallbackTeam?.Id
-            && now.FallbackTeam?.EnabledPeople == first.FallbackTeam?.EnabledPeople
-            && now.ConferringColumns.All(table => first.ConferringColumns.GetValueOrDefault(table.Key) is { } before
-                ? table.Value?.SetEquals(before) == true
-                : table.Value is null);
-        if (!isSame)
-        {
-            throw new StageRefusedException(ImportBatchStore.ChangedCode);
-        }
     }
 
     private static bool IsChild(int link) => link is >= 0 or ManyParents;

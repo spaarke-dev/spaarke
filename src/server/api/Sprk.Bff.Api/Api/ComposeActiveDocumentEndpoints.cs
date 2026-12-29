@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using static Sprk.Bff.Api.Api.ComposeEndpoints;
 
 namespace Sprk.Bff.Api.Api;
@@ -235,7 +236,7 @@ internal static class ComposeActiveDocumentEndpoints
             // NOT AI dispatch (ADR-039) and NOT SPE/Graph (ADR-007). Session-creation stays OUT of the
             // dispatch seam; this is the single natural creation hook.
             await EnsureDocumentSessionResolvableAsync(
-                sessionManager, tenantId, identity.DocumentSessionId, session, ct).ConfigureAwait(false);
+                sessionManager, tenantId, identity, session, ct).ConfigureAwait(false);
 
             logger.LogInformation(
                 "Compose active-document registered: tenant={TenantId} session={SessionKey} source={Source} kind={Kind} docSession={DocumentSessionId} TraceId={TraceId}",
@@ -249,6 +250,13 @@ internal static class ComposeActiveDocumentEndpoints
                 FileName: identity.FileName,
                 CorrelationId: httpContext.TraceIdentifier,
                 DocumentSessionId: identity.DocumentSessionId));
+        }
+        catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+        {
+            logger.LogInformation(
+                "Compose active-document not recorded: session={SessionId}, code={Code} TraceId={TraceId}",
+                body.SessionId, DeletedSessionMarker.SessionDeletedCode, httpContext.TraceIdentifier);
+            return DeletedSessionMarker.SessionDeletedProblem(httpContext);
         }
         catch (Exception ex)
         {
@@ -311,7 +319,7 @@ internal static class ComposeActiveDocumentEndpoints
     ///
     /// <para><b>Idempotency (critical)</b>: if a session already resolves for
     /// <paramref name="documentSessionId"/>, this method is a no-op — it does NOT clobber the existing
-    /// session. That preserves any <see cref="ChatSession.Outputs"/> (the compose-disposition ledger
+    /// session (only the document it is for is updated). That preserves any <see cref="ChatSession.Outputs"/> (the compose-disposition ledger
     /// the editor materializes) written by prior dispatches; re-registration across the multiple mount
     /// doors (Browse, upload, stored-doc, DEF-08 draft) MUST NOT wipe pending redlines.</para>
     ///
@@ -325,20 +333,33 @@ internal static class ComposeActiveDocumentEndpoints
     private static async Task EnsureDocumentSessionResolvableAsync(
         ChatSessionManager sessionManager,
         string tenantId,
-        string? documentSessionId,
+        ActiveDocumentIdentity identity,
         ChatSession chatSession,
         CancellationToken ct)
     {
+        var documentSessionId = identity.DocumentSessionId;
         if (string.IsNullOrWhiteSpace(documentSessionId))
         {
             return;
         }
 
-        // Preserve an existing doc session wholesale (Outputs / ledger) — never clobber.
+        // The document session holds the stored document it is for (just read as the caller), so the drafts written to its
+        // ledger carry that document (SessionLedger.DocumentRefOf). An uploaded session file has no document record.
+        var storedDocument = identity.SprkDocumentId is null ? null : identity;
+
+        // Preserve an existing doc session wholesale (Outputs / ledger) — never clobber. Only the document it is for
+        // changes, and only when it is a different one.
         var (existing, _) = await ResolveSessionAsync(sessionManager, tenantId, documentSessionId, ct)
             .ConfigureAwait(false);
         if (existing is not null)
         {
+            // The owner check that guards every {sessionId} route, for the session this body names.
+            if (string.Equals(existing.OwnerOid, chatSession.OwnerOid, StringComparison.Ordinal)
+                && !string.Equals(existing.ActiveDocument?.SprkDocumentId, storedDocument?.SprkDocumentId, StringComparison.OrdinalIgnoreCase))
+            {
+                await sessionManager.UpdateSessionCacheAsync(existing with { ActiveDocument = storedDocument }, ct).ConfigureAwait(false);
+            }
+
             return;
         }
 
@@ -362,6 +383,7 @@ internal static class ComposeActiveDocumentEndpoints
             // registered it. Caught by ComposeDocSessionDispatchSeamTests (the DEF-11 regression
             // guard), which is exactly the class of defect that guard exists to hold.
             OwnerOid = chatSession.OwnerOid,
+            ActiveDocument = storedDocument,
         };
 
         await sessionManager.UpdateSessionCacheAsync(documentSession, ct).ConfigureAwait(false);

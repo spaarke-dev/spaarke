@@ -173,6 +173,33 @@ public sealed class ContextBinderActionRunnerSeamTests
         session!.Outputs.Should().Contain(o => o.BindingId == BindingId.ToString() && o.Turn == 2);
     }
 
+    [Fact]
+    public async Task DispatchAsync_LedgerResolutionOfADocumentsOutput_WithoutARequestToDecideItFor_IsRefused()
+    {
+        var h = new Harness();
+        var draft = new SessionOutput
+        {
+            Key = SessionLedger.BuildOutputKey("priorbinding", 1),
+            BindingId = "priorbinding",
+            UcId = "UC-PRIOR",
+            Turn = 1,
+            Disposition = "compose",
+            Payload = JsonSerializer.SerializeToElement(new { html = "<p>Dear Acme</p>" }),
+            DocumentRef = Guid.NewGuid().ToString("D"),
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+        await h.SeedSessionAsync(BuildSession() with { Outputs = new[] { draft } });
+        h.GivenBinding(inputSchema: ComposeInputSchema);
+        h.GivenFlatTextAction("ROLE: Shorten the referenced draft.");
+        h.OpenAi.RawJsonToReturn = """{"explanation":"ok"}""";
+
+        var chunks = await h.DispatchAsync(new { ledger_resolution = new { key = draft.Key } });
+
+        chunks.Should().ContainSingle().Which.Type.Should().Be("error");
+        h.OpenAi.LastPrompt.Should().BeNull();
+        (await h.GetStoredOutputAsync()).Should().BeNull();
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // (iv) Golden `## Input`-format assertion — the frozen single-source contract.
     //      Any drift (indentation, key order, header, trailing newline) fails the build,

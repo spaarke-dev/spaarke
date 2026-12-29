@@ -19,7 +19,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.Sessions;
 /// <see cref="RecentSessionInfo"/> for the three new fields the History dropdown
 /// (<c>HistoryOverlay.tsx</c>, task 037) reads: <c>Preview</c> (conversationSummary ??
 /// firstMessage, single-line, bounded), <c>MessageCount</c> (pass-through of
-/// <c>ARRAY_LENGTH(c.messages)</c>), and <c>TabSummary</c> (joined tab display names, empty →
+/// <c>ARRAY_LENGTH(c.messages)</c>), and <c>TabSummary</c> (joined general tab titles, empty →
 /// null). Existing title/entity mapping behaviour is covered by
 /// <see cref="SessionPersistenceServiceTests"/> and is not re-asserted here.
 ///
@@ -152,16 +152,17 @@ public class SessionPersistenceServiceHistoryProjectionTests
     }
 
     // =========================================================================
-    // TabSummary — joined display names, empty/null tabs → null
+    // TabSummary — joined general titles, empty/null tabs → null
     // =========================================================================
 
     [Fact]
-    public async Task ListRecentSessionsAsync_JoinsTabDisplayNames_WithMiddleDotSeparator()
+    public async Task ListRecentSessionsAsync_JoinsGeneralTabTitles_WithMiddleDotSeparator()
     {
         ArrangeProjection(BuildProjection(tabs:
         [
-            new StoredWorkspaceTab("tab-1", "email", null, "Email"),
-            new StoredWorkspaceTab("tab-2", "compose", null, "Compose")
+            new StoredWorkspaceTab("tab-1", "email", null, "Fwd: Acme lease"),
+            new StoredWorkspaceTab("tab-2", "compose", null, "Acme lease.docx"),
+            new StoredWorkspaceTab("tab-3", "not-a-widget", null, "Acme")
         ]));
 
         var results = await _sut.ListRecentSessionsAsync(TenantId, TestSessionOwner.Oid, limit: 10);

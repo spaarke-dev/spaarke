@@ -714,6 +714,10 @@ public partial class RecordOwnerAssignmentCensusTests
         /// <summary>An owner set only on a row filed under NOTHING — asserted: the member checks the filing first.</summary>
         UnfiledOnly,
 
+        /// <summary>An owner on a row that rules judge and that is never sent — asserted: the file is in
+        /// <see cref="JudgedAndNeverSent"/>, so it calls nothing that writes.</summary>
+        JudgedOnly,
+
         /// <summary>
         /// Task 148 r1: puts a row back on the owner it had when the SAME pass began (read by that pass before its own
         /// write), as a compensation for a later step of the pass that failed — never an owner decided another way. Asserted:
@@ -800,6 +804,9 @@ public partial class RecordOwnerAssignmentCensusTests
 
     private static readonly IReadOnlyList<OwnerWriteEntry> OwnerWrites = new[]
     {
+        new OwnerWriteEntry("InvariantCheck.cs", "BindOwnerToJudge", 1, OwnerWriteKind.JudgedOnly,
+            "The validation of an onboarding batch gives the row that the record rules judge the owner that the load would give it "
+            + "(data-onboarding task 034 slice 8b). The row is not sent; the load asks for the owner anew."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "ApplyTo", 1, OwnerWriteKind.Resolver,
             "Writes the resolved team onto a row about to be created; refuses to apply a refusal."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "SettleOwnerAsync", 2, OwnerWriteKind.Resolver,
@@ -2374,6 +2381,9 @@ public partial class RecordOwnerAssignmentCensusTests
             if (body is null || !UnfiledOnlyGateComesFirst(body, globalKeys))
                 problems.Add($"{entry.FileName}.{entry.Member}: UnfiledOnly, but it does not call {UnfiledGate} before its owner write");
         }
+
+        problems.AddRange(OwnerWrites.Where(e => e.Kind == OwnerWriteKind.JudgedOnly && !JudgedAndNeverSent.ContainsKey(e.FileName))
+            .Select(e => $"{e.FileName}.{e.Member}: JudgedOnly, but the file is not in {nameof(JudgedAndNeverSent)}"));
 
         Assert.True(problems.Count == 0, "Owner writes that no longer keep their kind:\n" + string.Join("\n", problems));
     }
@@ -4406,13 +4416,49 @@ public partial class RecordOwnerAssignmentCensusTests
             + "Tracked by #3934 (ebilling-r1 names the create via an OwnerSeam, then deletes this entry).",
     };
 
+    /// <summary>
+    /// Files that build a row of a computed table which is judged and never sent. Such a file calls nothing that writes to Dataverse
+    /// (<see cref="WriteCall"/>), so its row is no create; one that starts to write fails here. That the row does not leave the file is
+    /// pinned by <see cref="OnboardingRecordRulesGuardTests"/>.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> JudgedAndNeverSent = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["InvariantCheck.cs"] =
+            "The validation of an onboarding batch hands each staged row to the record rules (data-onboarding task 034 slice 8b). The load "
+            + "makes the row again with BulkRecordWriter, which is a named writer.",
+    };
+
+    private static readonly Regex WriteCall = new(
+        @"(?<!\bKeyValuePair)\.\s*(?:Create|Upsert|Update|BulkUpdate|Delete|Associate|Execute|Assign|Send|Post|Patch|Put)\w*(?:\s*\(|Async\b)|\b(?:Create|Upsert|Update|Assign)\w*Request\b|\bBulkRecordWriter\b",
+        RegexOptions.CultureInvariant);
+
+    [Fact(DisplayName = "A row that is judged and never sent is built only in a listed file that writes nothing")]
+    public void AJudgedRow_IsBuiltOnlyInAFileThatWritesNothing()
+    {
+        var files = ServerFiles();
+        foreach (var (file, reason) in JudgedAndNeverSent)
+        {
+            Assert.True(reason.Trim().Length >= 60, $"{file} carries its reason");
+            Assert.True(ComputedTableProblems(files, new HashSet<string>()).Any(p => p.StartsWith(file + " line ", StringComparison.Ordinal)),
+                $"{file} builds no row of a computed table any more: remove its entry");
+            Assert.False(WriteCall.IsMatch(files[file]), $"{file} calls '{WriteCall.Match(files[file]).Value}': it is a writer, and belongs in Seams or UnscannedWriters");
+        }
+
+        // Controls: what a write looks like, and what the listed file does say.
+        Assert.All(
+            new[] { "await _s.CreateAsync(row, ct);", "x.UpsertMultipleAsync(rows)", "new CreateRequest { Target = row }", "service.Execute(request)", "new BulkRecordWriter(a)", "Run(dataverse.CreateAsync)" },
+            code => Assert.Matches(WriteCall, code));
+        Assert.DoesNotMatch(WriteCall, "new InvariantRow(entity, InvariantOperation.Create) { MappedCreatorId = id }");
+        Assert.DoesNotMatch(WriteCall, "KeyValuePair.Create(line.Key, line.Value)");
+    }
+
     [Fact(DisplayName = "Task 014: every create of a computed table is in a file named in Seams or UnscannedWriters")]
     public void EveryComputedTableCreateIsInANamedFile()
     {
         var files = ServerFiles();
         var named = Seams.Select(s => s.FileName).Concat(UnscannedWriters.Select(w => w.FileName)).ToHashSet(StringComparer.Ordinal);
         var problems = ComputedTableProblems(files, named)
-            .Where(p => !ComputedTableBaseline.ContainsKey(p[..p.IndexOf(" line ", StringComparison.Ordinal)]))
+            .Where(p => p[..p.IndexOf(" line ", StringComparison.Ordinal)] is var file && !ComputedTableBaseline.ContainsKey(file) && !JudgedAndNeverSent.ContainsKey(file))
             .ToList();
         var stale = ComputedTableBaseline.Keys
             .Where(f => !ComputedTableProblems(files, named).Any(p => p.StartsWith(f + " line ", StringComparison.Ordinal)))
