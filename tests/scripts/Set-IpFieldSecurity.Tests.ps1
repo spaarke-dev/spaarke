@@ -941,6 +941,29 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             foreach ($p in $script:TypePairs) { $w.Secured[$p] | Should -BeFalse }
             @($w.Writes | Where-Object { $_ -like "Put *sprk_parentrightid*" }).Count | Should -Be 0
         }
+        It 'the platform''s answer is asked of already secured columns too, and a yes changes nothing (must not fire)' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.BffAdmin = ''; $w.AllowWrites = $true
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Apply = $true; BffWritesTypeAndParentAsApp = $true; BffStoppedDuringApply = $true }
+            $r.ExitCode | Should -Be 0
+            $w.Asked.Contains($w.Bff) | Should -BeTrue
+            $r.Output | Should -Not -Match 'FAIL'
+        }
+        It 'an already secured column without that proof stops the run before the next column and stays secured: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the platform says no'; Change = { param($w) $w.Masked = @{ $w.Bff = 'sprk_ipright.sprk_filingtypeid' } }; Why = 'the platform says that a BFF application user does not read it' }
+            @{ Case = 'the question fails'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Bff)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipalAttributePrivileges" }; Why = 'the platform could not be asked whether the BFF application users read it' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.BffAdmin = ''; $w.AllowWrites = $true
+            $w.Secured['sprk_ipright.sprk_filingtypeid'] = $true; & $Change $w
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Apply = $true; BffWritesTypeAndParentAsApp = $true; BffStoppedDuringApply = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "FAIL\s+sprk_ipright\.sprk_filingtypeid is field-secured and granted, but $Why\. This run did not secure it and leaves it secured"
+            $r.Output | Should -Match 'STOPPED\.'
+            $r.Output | Should -Not -Match ([regex]::Escape($w.Bff))
+            $w.Secured['sprk_ipright.sprk_filingtypeid'] | Should -BeTrue
+            $w.Secured['sprk_ipright.sprk_parentrightid'] | Should -BeFalse
+            @($w.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be 0
+            @($w.Perms.Keys | Where-Object { $_ -like '*sprk_parentrightid' }).Count | Should -Be 0
+        }
         It 'each column is granted to both profiles before the next one is secured' {
             $w = Reset-World 'IpRightTypeAndParent' 'Before'
             (Invoke-Apply 'IpRightTypeAndParent').ExitCode | Should -Be 0

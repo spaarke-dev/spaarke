@@ -43,7 +43,8 @@
     IpRightTypeAndParent, BEFORE THE FIRST WRITE: -Apply proves for each column that every BFF application user reads it once it is secured, and
     writes nothing without that proof. A System Administrator reads it throughout. Any other one reads it through the writer profile, whose row
     can only be made on a secured column: that needs the BFF stopped for the run (-BffStoppedDuringApply), and the platform's answer that it reads
-    the column is asked before the next column is secured.
+    the column is asked before the next column is secured. It is asked of an already secured column too: a column that the run did not secure is
+    never reverted by it; the run reports FAIL and stops there.
 
     IpRightTypeAndParent, COUNTED BY THE DRY RUN AND -VERIFY, read only: the rights that hold another filing date than the PCT
     application or European patent above them. A number and nothing else; a count that could not be read says so, and is a FAIL of -Verify.
