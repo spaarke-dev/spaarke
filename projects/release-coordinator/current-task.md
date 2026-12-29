@@ -69,7 +69,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: description text on the event table DONE. "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW (17:51Z): who gets the ACME alert e-mails (recommend a shared mailbox that two people read), and the go to write the alert code and open its PR (recommend yes; creates nothing in Azure; provisioning must agree). Production window test: when convenient.
-8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: off the list. Answered 19:49Z with CLAUDE.md §6: #4897 may merge without asking once uac-r2 agrees at `82575eb985`. If it stops for the same reason again: back on the list.
+8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4897 MERGED (`bca7946f89`). Its Console and `bff_auth.js` go out after build 111: conditions.md, last section.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
 11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: signed in 17:11Z, checks done. NEW: fix Copilot's wrong text about playbook run results (#4894, one sentence and its test; recommend yes; goes with a later server build).

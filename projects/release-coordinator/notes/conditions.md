@@ -130,3 +130,10 @@ Applies to every later master SHA too, whatever project asks for the build. The 
 - **The five invoice and billing rows: restored** 19:31Z by ebilling on the owner's go ("Yes, restore them", 19:22Z, read in its transcript), from `46a393baa1`; a real run is not tested. The six agreement rows are still damaged.
 - Cause: `scripts/Deploy-ActionMirrors.ps1`. Fixed on master from `46a393baa1` (#4899); never run an older copy.
 - Restoring rows is the owning project's step on the owner's go: intake asks for the two edit rows. A build does not repair them. Results of NDA, contract and invoice AI runs on dev say nothing about quality until then.
+
+## Sign-in library 2.2.0 (#4897, code-reuse, 2026-12-29)
+
+- Request: publish the Console and `bff_auth.js` (both copies: `sprk_/scripts/bff_auth.js` and `sprk_bff_auth.js`) from `bca7946f89702ab2f4f52d91113d1f10695773c7` or later, same window, dev only. Save the live files first. No server, schema, setting or app registration change. Send code-reuse the SHA and time; it starts its sign-in checks.
+- **After build 111, never before it:** a Console from that SHA also carries #4884 (with its server, the 111 window) and IP's Console code. Check first that nothing in it needs a newer server than the one on dev.
+- **Hold the pages locked on MSAL 5** until code-reuse says otherwise: AgentProfile, ApExport, CommunicationReconciliation, DailyBriefing, EmailPage, InvoiceFiles, InvoiceReview, IpAdministration, ProceduresPage, RecordProcedures, RuleReview, RulesBrowser, SmartTodo, `sprk_communicationconversationpage`. A sign-in window abandoned on one of them can block the Sign in button of an older page in the same tab for up to 5 minutes. If one has to ship, tell code-reuse which. An ACME cut includes pages: ask code-reuse before naming it.
+- Form controls, MSAL 3 and 4 pages and the add-ins take it at their next normal rebuild.
