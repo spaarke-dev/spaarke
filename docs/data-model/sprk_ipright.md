@@ -85,7 +85,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 
 | Display name | Logical name | Notes |
 |---|---|---|
-| Filing Date | `sprk_filingdate` | On the two PCT phase routes: the filing date of the PCT application (the parent right). On the validation and the unitary route (`XX-PAT-VAL`, `EP-PAT-UP`): the filing date of the European patent (the parent right). Set and checked by the server (`IpInternationalFilingDate`) |
+| Filing Date | `sprk_filingdate` | On the two PCT phase routes: the filing date of the PCT application (the parent right). On the validation and the unitary route (`XX-PAT-VAL`, `EP-PAT-UP`): the filing date of the European patent (the parent right). Set and checked by the server (`IpInternationalFilingDate`). Written by the application only, after create through the typed changes; a field mapping never fills it |
 | Earliest Priority Date | `sprk_earliestprioritydate` | |
 | Publication Date | `sprk_publicationdate` | |
 | Grant Date | `sprk_grantdate` | Patents |
@@ -94,7 +94,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 | Next Renewal Date | `sprk_nextrenewaldate` | **Engine output only**, written by the BFF from `CycleSchedule` |
 | Designation Date | `sprk_designationdate` | Madrid or Hague designation; a subsequent designation carries its later date |
 | Allowance Date | `sprk_allowancedate` | Date the office allowed the application (US notice of allowance or equivalent); later deadlines count from it. Optional. Added by task 050 (fact contract 1.4.0, design 11): the rules engine reads it and no other column holds it |
-| National Phase Entry Date | `sprk_nationalphaseentrydate` | Date a PCT application entered the national or regional phase at this office; set on the national-phase right. Optional. Added by task 050 (fact contract 1.4.0, design 11) |
+| National Phase Entry Date | `sprk_nationalphaseentrydate` | Date a PCT application entered the national or regional phase at this office; set on the national-phase right. Optional. Written by the application only, after create through the typed base-date change; a field mapping never fills it. Added by task 050 (fact contract 1.4.0, design 11) |
 
 ### Status (design 5.5.5)
 
