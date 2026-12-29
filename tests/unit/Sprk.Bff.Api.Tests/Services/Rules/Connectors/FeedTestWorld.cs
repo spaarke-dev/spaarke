@@ -87,7 +87,7 @@ internal abstract class FeedWorld : IDisposable
                 return Task.FromResult(new EntityCollection(Rights.Select(r => Asked(r, q)).ToList()));
             });
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()))
-            .Returns((QueryExpression q, CancellationToken _) => Task.FromResult(ParentRows(q)));
+            .Returns((QueryExpression q, CancellationToken _) => FamilyFault is { } fault ? Task.FromException<EntityCollection>(fault) : Task.FromResult(ParentRows(q)));
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection(SecureUnits.ToList()));
         rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "team"), It.IsAny<CancellationToken>()))
@@ -156,7 +156,11 @@ internal abstract class FeedWorld : IDisposable
 
     internal ConcurrentQueue<QueryExpression> RightQueries { get; } = new();
 
-    private static readonly Dictionary<string, HashSet<string>> FilingColumns = new()
+    /// <summary>What a read of a family throws, when it is set.</summary>
+    internal Exception? FamilyFault { get; set; }
+
+    /// <summary>The columns each table has.</summary>
+    internal Dictionary<string, HashSet<string>> FilingColumns { get; } = new()
     {
         ["sprk_event"] = [InheritedAccessPermission.Column, "sprk_regardingipright"],
         ["sprk_ipright"] = [InheritedAccessPermission.Column, "sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"],

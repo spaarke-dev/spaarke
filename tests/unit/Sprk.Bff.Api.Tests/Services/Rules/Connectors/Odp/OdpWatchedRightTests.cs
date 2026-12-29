@@ -4,6 +4,8 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Connectors;
+using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Xunit;
@@ -70,6 +72,45 @@ public sealed class OdpWatchedRightTests
 
         (Count(taken, "waiting"), Count(taken, "created")).Should().Be((0, 1));
         world.Store.All.Select(c => c.RightId).Should().BeEquivalentTo([Right, SecondRight]);
+    }
+
+    /// <summary>The question of the right's filing cannot be asked, which is not "cannot be told": the run does not succeed.</summary>
+    [Theory]
+    [InlineData("the family's read faults", false)]
+    [InlineData("the family's read faults", true)]
+    [InlineData("the event table lacks the column", false)]
+    [InlineData("the event table lacks the column", true)]
+    public async Task A_filing_that_could_not_be_asked_about_is_a_failed_right_and_writes_nothing(string why, bool hasACursor)
+    {
+        const string text = "a-text-from-dataverse";
+        using var world = new OdpWorld();
+        world.Rights[0]["sprk_familyid"] = new EntityReference("sprk_ipfamily", Family);
+        world.Parents.Add(new Entity("sprk_ipfamily", Family));
+        world.Office.Answer = _ => FakeOffice.Json(Transactions(WatchedNumber, (EventCode, "2026-09-29")));
+        var number = new WatchedAsset(Right, WatchedNumber, null, null, false);
+        var lists = new ConnectorCursorStore(world.Cache);
+        if (hasACursor)
+            await world.RunAsync();
+        var (stored, cursor) = (world.Store.All.Count, await lists.ReadAsync(OdpPollerJob.Feed.ConnectorId, number, default));
+        (stored, cursor is null).Should().Be(hasACursor ? (1, false) : (0, true));
+        world.Office.Answer = _ => FakeOffice.Json(Transactions(WatchedNumber, (EventCode, "2026-09-29"), (EventCode, "2026-09-30")));
+        world.Log.Entries.Clear();
+
+        if (why == "the family's read faults")
+            world.FamilyFault = new TimeoutException(text);
+        else
+            world.FilingColumns["sprk_event"].Remove(InheritedAccessPermission.Column);
+        var failed = await world.RunAsync();
+
+        (Count(failed, "failed"), Count(failed, "waiting"), Count(failed, "events"), failed.Success).Should().Be((1, 0, 0, false));
+        world.Store.All.Should().HaveCount(stored);
+        (await lists.ReadAsync(OdpPollerJob.Feed.ConnectorId, number, default)).Should().BeEquivalentTo(cursor);
+        (await lists.ReadUnwrittenAsync(OdpPollerJob.Feed.ConnectorId, default)).Should().BeEmpty();
+        world.Log.Entries.Should().NotContain(e => e.Contains(text) || e.Contains(WatchedNumber) || e.Contains("20260930"));
+
+        world.FamilyFault = null;
+        world.FilingColumns["sprk_event"].Add(InheritedAccessPermission.Column);
+        (Count(await world.RunAsync(), "created")).Should().Be(hasACursor ? 1 : 2);
     }
 
     [Fact]

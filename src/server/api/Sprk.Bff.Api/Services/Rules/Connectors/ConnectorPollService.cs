@@ -120,15 +120,19 @@ internal sealed class ConnectorPollService
 
     /// <summary>
     /// Whether the Access Permission of a new candidate of the right can be told: the question the candidate's create asks of its parents
-    /// (<c>RecordCreationService</c>, step 10), asked before anything of an office's answer is kept.
+    /// (<c>RecordCreationService</c>, step 10), asked before anything of an office's answer is kept. False: the right's filing was read and gives no level.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The question could not be asked. The poller counts the right as one that could not be read, so an outage
+    /// is not a successful run.</exception>
     private async Task<bool> PermissionCanBeToldAsync(Guid rightId, CancellationToken ct)
     {
         var filed = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
         {
             [EngineEventRegardingLock.RightColumn] = new EntityReference(IpRightParents.RightTable, rightId),
         };
-        var answer = await _filing.ResolveInheritedAccessPermissionAsync(EngineEventColumns.Table, filed, ct).ConfigureAwait(false);
+        var answer = await _filing.ResolveInheritedAccessPermissionAsync(EngineEventColumns.Table, filed, ct, onlyAsking: true).ConfigureAwait(false);
+        if (answer.Faulted)
+            throw new InvalidOperationException("What a right's filing gives a new row could not be asked.");
         return answer is { Status: ParentTopsStatus.Found, Unknown: false };
     }
 
