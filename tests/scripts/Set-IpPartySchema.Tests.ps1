@@ -673,3 +673,247 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
         }
     }
 }
+
+# The whole script, run in a runspace of its own with the Azure CLI, the Web API and the waits replaced (no environment, no network).
+Describe 'Set-IpPartySchema: a failed call is reported by its step, table or column and HTTP status, and by nothing else of its error' {
+    BeforeAll {
+        # Made-up values that the message and the body of a failed call hold.
+        $script:Secrets = @('5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f', 'some.person@contoso.example', 'other.person@contoso.example', '203.0.113.77')
+
+        $script:Harness = {
+            param([string]$Path, [hashtable]$Arguments, $World)
+            Import-Module Microsoft.PowerShell.Utility
+            $global:PartyWorld = $World
+            function global:Start-Sleep { }
+            function global:az { $global:LASTEXITCODE = $global:PartyWorld.AzExit; $global:PartyWorld.AzText }
+            function global:Invoke-RestMethod {
+                param($Uri, $Headers, $Method, $Body, $ContentType)
+                $w = $global:PartyWorld
+                $call = "$("$Method".ToUpper()) $([uri]::UnescapeDataString([string]$Uri) -replace '^https://[^/]+/api/data/v9\.2/', '')"
+                if ($Headers.MSCRMCallerID) { $call = "$call as $($Headers.MSCRMCallerID)" }
+                $status = $null; $text = ''
+                foreach ($f in $w.Fail) {
+                    if ($call -notmatch $f.Match) { continue }
+                    $f.Seen = 1 + $f.Seen
+                    if ($f.Seen -le $f.Skip) { continue }
+                    $status = [int]$f.Status; $text = "$($f.Text)"; break
+                }
+                if ($null -eq $status) {
+                    foreach ($a in $w.Answers) {
+                        if ($call -notmatch $a.Match) { continue }
+                        if ($null -eq $a.Body) { $status = 404; break }
+                        return ($a.Body | ConvertTo-Json -Depth 10 | ConvertFrom-Json)
+                    }
+                    if ($null -eq $status) { throw "Test: unexpected call $call" }
+                }
+                $message = "id 5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f, account some.person@contoso.example $text"
+                $exception = if ($status) { [Microsoft.PowerShell.Commands.HttpResponseException]::new($message, [System.Net.Http.HttpResponseMessage]::new($status)) }
+                else { [System.Net.Http.HttpRequestException]::new($message) }
+                $record = [System.Management.Automation.ErrorRecord]::new($exception, 'CallFailed', 'InvalidOperation', $null)
+                if ($status) { $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new("{`"error`":{`"code`":`"0x80040220`",`"message`":`"account other.person@contoso.example, address 203.0.113.77 $text`"}}") }
+                throw $record
+            }
+            try {
+                & $Path @Arguments *>&1 | ForEach-Object { $World.Lines.Add(($_ | Out-String -Width 4000)) }
+                $World.ExitCode = $LASTEXITCODE
+            } catch { $World.Lines.Add("UNCAUGHT $($_.Exception.Message)"); $World.ExitCode = -1 }
+        }
+
+        function New-Answer([string]$Match, $Body) { @{ Match = $Match; Body = $Body } }
+        function New-Fail([string]$Match, [int]$Status, [int]$Skip = 0, [string]$Text = '') { @{ Match = $Match; Status = $Status; Skip = $Skip; Text = $Text; Seen = 0 } }
+        function Invoke-PartyScript([hashtable]$Arguments = @{}, [object[]]$Answers = @(), [object[]]$Fail = @(), [int]$AzExit = 0, [string]$AzText = 'test-token') {
+            $world = @{ Answers = $Answers; Fail = $Fail; AzExit = $AzExit; AzText = $AzText; Lines = [System.Collections.Generic.List[string]]::new(); ExitCode = $null }
+            $Arguments.EnvironmentUrl = 'https://example.crm.dynamics.com'
+            $shell = [powershell]::Create()
+            try {
+                $null = $shell.AddScript($script:Harness.ToString()).AddArgument($script:ScriptPath).AddArgument($Arguments).AddArgument($world).Invoke()
+                $result = [pscustomobject]@{ ExitCode = $world.ExitCode; Output = ($world.Lines -join '') }
+            } finally { $shell.Dispose() }
+            foreach ($s in $script:Secrets) { $result.Output | Should -Not -Match ([regex]::Escape($s)) }
+            $result
+        }
+
+        # -Apply up to the first column: every table is there, its primary name is as wanted, audit is off and no other column exists.
+        $script:ApplyAnswers = @(
+            New-Answer "^GET EntityDefinitions\(LogicalName='\w+'\)\?\`$select=LogicalName,OwnershipType,PrimaryNameAttribute$" @{ LogicalName = 't'; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name' }
+            New-Answer "^GET .*Attributes\(LogicalName='sprk_name'\)" @{ MaxLength = 400; RequiredLevel = @{ Value = 'SystemRequired' } }
+            New-Answer "^GET EntityDefinitions\(LogicalName='\w+'\)$" @{ IsAuditEnabled = @{ Value = $false } }
+            New-Answer "^GET .*Attributes\(LogicalName=" $null
+        )
+        $script:ProbeAnswers = @(
+            New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipfamily'\)\?" @{ EntitySetName = 'sprk_ipfamilys' }
+            New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventor'\)\?" @{ EntitySetName = 'sprk_ipinventors' }
+            New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventorlink'\)\?" @{ EntitySetName = 'sprk_ipinventorlinks' }
+            New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipownership'\)\?" @{ EntitySetName = 'sprk_ipownerships' }
+            New-Answer '\$count=true' @{ '@odata.count' = 0 }
+            New-Answer '^GET GlobalOptionSetDefinitions' @{ Options = @(@{ Value = 1; Label = @{ UserLocalizedLabel = @{ Label = 'Patent' } } }) }
+            New-Answer '^POST ' @{ sprk_ipfamilyid = 'row-1'; sprk_ipinventorid = 'row-2'; sprk_ipinventorlinkid = 'row-3'; sprk_ipownershipid = 'row-4' }
+            New-Answer '^GET sprk_ipinventors\(' @{ sprk_nationality = 'ZZ'; sprk_employeeid = 'PROBE-1' }
+            New-Answer '^DELETE ' @{}
+        )
+        $script:MaskAnswers = @(
+            New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventor'\)\?" @{ EntitySetName = 'sprk_ipinventors' }
+            New-Answer '\$count=true' @{ '@odata.count' = 0 }
+            New-Answer '^GET teams\?' @{ value = @(@{ teamid = 'team-1' }) }
+            New-Answer '^GET WhoAmI' @{ UserId = 'me' }
+            New-Answer '^GET systemusers\(me\)/systemuserroles_association' @{ value = @() }
+            New-Answer '^GET teams\(team-1\)/teammembership_association' @{ value = @(@{ systemuserid = 'me' }) }
+            New-Answer '^GET systemusers\?' @{ value = @(@{ systemuserid = 'non'; fullname = 'Non Member' }) }
+            New-Answer '^GET systemusers\(non\)/systemuserroles_association' @{ value = @() }
+            New-Answer '^POST sprk_ipinventors' @{ sprk_ipinventorid = 'row-1' }
+            New-Answer '^GET sprk_ipinventors\(row-1\)' @{ sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'x'; sprk_employeeid = 'MASK-1' }
+            New-Answer '^DELETE ' @{}
+        )
+        $script:VerifyAnswers = @(
+            New-Answer "^GET EntityDefinitions\(LogicalName='sprk_importbatch'\)" $null
+            New-Answer '/ManyToOneRelationships|/Keys\?' @{ value = @() }
+            New-Answer '/Attributes\(LogicalName=' $null
+            New-Answer "^GET EntityDefinitions\(LogicalName='\w+'\)\?" @{ EntitySetName = 'rows'; PrimaryIdAttribute = 'rowid'; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name' }
+            New-Answer '^GET fieldsecurityprofiles\(' $null
+            New-Answer '^GET roles\(' $null
+            New-Answer '^GET (teams|roles|rows|businessunits)\?' @{ value = @() }
+        )
+    }
+
+    It 'the first read of a dry run: <Says>' -ForEach @(
+        @{ Status = 403; Says = 'HTTP 403' }
+        @{ Status = 0; Says = 'no HTTP status' }
+    ) {
+        $r = Invoke-PartyScript -Fail (New-Fail '^GET ' $Status)
+        $r.Output | Should -Match "ERROR: table sprk_ipinventor failed: $Says"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-ApplyRoles names the role' {
+        $r = Invoke-PartyScript @{ ApplyRoles = $true } -Fail (New-Fail '^GET businessunits' 401)
+        $r.Output | Should -Match "ERROR: the role 'Spaarke IP User' failed: HTTP 401"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Apply: audit that cannot be enabled, then a column that cannot be created' {
+        $r = Invoke-PartyScript @{ Apply = $true } $script:ApplyAnswers @((New-Fail '^PUT EntityDefinitions' 403), (New-Fail '^POST .*/Attributes$' 400))
+        $r.Output | Should -Match 'WARNING: could not enable audit on sprk_ipinventor \(HTTP 403\); reported as deferred'
+        $r.Output | Should -Match 'ERROR: column sprk_ipinventor\.sprk_nameinoriginalscript failed: HTTP 400'
+        $r.Output | Should -Match 'Items already created stay'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Apply still reads the error text to tell a key failure (exit 2)' {
+        $r = Invoke-PartyScript @{ Apply = $true } -Fail (New-Fail '^GET ' 400 0 'EntityKey')
+        $r.Output | Should -Match 'ERROR: table sprk_ipinventor failed: HTTP 400'
+        $r.Output | Should -Match 'ESCALATION: Dataverse refused or failed a key'
+        $r.ExitCode | Should -Be 2
+    }
+
+    It 'a text of the shared module that quotes a refused create loses the quotation' {
+        $r = Invoke-PartyScript @{ Apply = $true } $script:ApplyAnswers @(New-Fail '^POST .*/Attributes$' 412 0 'already exists')
+        $r.Output | Should -Match 'ERROR: sprk_ipinventor\.sprk_nameinoriginalscript create was refused as a duplicate but the column is not readable after 60 s\.'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It 'a token that cannot be had is reported without the text of the Azure CLI' {
+        $r = Invoke-PartyScript -AzExit 1 -AzText 'AADSTS account some.person@contoso.example from 203.0.113.77'
+        $r.Output | Should -Match "ERROR: Could not get a Dataverse token from Azure CLI\. Run 'az login'\."
+        $r.ExitCode | Should -Be 1
+    }
+
+    It 'an escalation that the module writes is kept whole (must not fire)' {
+        $r = Invoke-PartyScript -Answers (New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventor'\)\?" @{ PrimaryNameAttribute = 'sprk_other' })
+        $r.Output | Should -Match "ESCALATION - STOPPED, nothing further was changed: sprk_ipinventor already exists with primary name 'sprk_other', this task needs 'sprk_name'\. Owner decision needed\."
+        $r.ExitCode | Should -Be 2
+    }
+
+    It 'a text that the script throws is kept whole (must not fire)' {
+        $r = Invoke-PartyScript @{ Probe = $true } -Answers (New-Answer "^GET EntityDefinitions" $null)
+        $r.Output | Should -Match 'ERROR: sprk_ipfamily does not exist yet; run -Apply first\.'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Verify: the plugin step query and the role check' {
+        $r = Invoke-PartyScript @{ Verify = $true } $script:VerifyAnswers @((New-Fail '^GET sdkmessageprocessingsteps' 403), (New-Fail '^GET businessunits' 409))
+        $r.Output | Should -Match 'INFO\s+sprk_ipinventor: plugin-step query not available \(HTTP 403\)'
+        $r.Output | Should -Match "ERROR: checking the role 'Spaarke IP User' failed: HTTP 409"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Verify: a call that does not go through the module' {
+        $answers = @(New-Answer '^GET teams\?' @{ value = @(@{ teamid = 'team-1'; teamtype = 0; isdefault = $false; _businessunitid_value = 'unit-1' }) }
+            New-Answer '^GET businessunits\?' @{ value = @(@{ businessunitid = 'root-1'; name = 'Root' }) }) + $script:VerifyAnswers
+        # The read of a reserved unit by name, which the shared helper makes with Invoke-RestMethod itself.
+        $r = Invoke-PartyScript @{ Verify = $true } $answers @(New-Fail '^GET businessunits\?\$select=businessunitid,name&' 403)
+        $r.Output | Should -Match "ERROR: checking the team 'Spaarke IP Users' and the profile members failed: HTTP 403"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Probe: a first write that fails' {
+        $r = Invoke-PartyScript @{ Probe = $true } $script:ProbeAnswers @(New-Fail '^POST sprk_ipfamilys' 403)
+        $r.Output | Should -Match 'FAIL  probe stopped: -Probe: writing a test row in sprk_ipfamily failed: HTTP 403'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Probe: refusals of another kind, and test rows that cannot be deleted' {
+        $fail = @((New-Fail '^POST sprk_ipinventors' 403 1), (New-Fail '^POST sprk_ipinventorlinks' 403 1), (New-Fail '^POST sprk_ipownerships' 403 1), (New-Fail '^DELETE ' 409))
+        $r = Invoke-PartyScript @{ Probe = $true } $script:ProbeAnswers $fail
+        foreach ($what in 'inventor', 'link', 'ownership') { $r.Output | Should -Match "FAIL  a duplicate $what source key was not refused \(message: HTTP 403\)" }
+        $r.Output | Should -Match 'FAIL  could not delete test row sprk_ipfamily\|sprk_ipfamilys\(row-1\) : HTTP 409'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Probe still reads the error text to tell a duplicate refusal: <Case>' -ForEach @(
+        @{ Case = 'status 412'; Status = 412; Text = '' }
+        @{ Case = 'the duplicate key code'; Status = 400; Text = '0x80060892' }
+    ) {
+        $fail = @((New-Fail '^POST sprk_ipinventors' $Status 1 $Text), (New-Fail '^POST sprk_ipinventorlinks' $Status 1 $Text), (New-Fail '^POST sprk_ipownerships' $Status 1 $Text))
+        $r = Invoke-PartyScript @{ Probe = $true } $script:ProbeAnswers $fail
+        foreach ($what in 'inventor with', 'inventor link with', 'ownership row with') { $r.Output | Should -Match "PASS  a second $what the same source system and id was refused" }
+    }
+
+    It '-MaskCheck: a refused read of the other user, and a test row that cannot be deleted' {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @((New-Fail ' as non$' 403), (New-Fail '^DELETE ' 409))
+        $r.Output | Should -Match 'PASS  non-member Non Member \(roles: ; no IP role, not in the team\) cannot read the row at all: HTTP 403'
+        $r.Output | Should -Match 'FAIL  could not delete the test row of sprk_ipinventor: HTTP 409'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: a read of the other user that fails with HTTP <Status> is no refusal' -ForEach @(@{ Status = 404 }, @{ Status = 503 }) {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @(New-Fail ' as non$' $Status)
+        $r.Output | Should -Match "FAIL  mask check stopped: -MaskCheck: reading the test row of sprk_ipinventor as the non-member failed: HTTP $Status"
+        $r.Output | Should -Not -Match 'cannot read the row at all'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+    }
+
+    It '-MaskCheck: a test row that cannot be written' {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @(New-Fail '^POST sprk_ipinventors' 403)
+        $r.Output | Should -Match 'FAIL  mask check stopped: -MaskCheck: writing the test row in sprk_ipinventor failed: HTTP 403'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: a text that the script throws is kept whole (must not fire)' {
+        $answers = @(New-Answer '^GET systemusers\(non\)/systemuserroles_association' @{ value = @(@{ name = 'System Administrator' }) }) + $script:MaskAnswers
+        $r = Invoke-PartyScript @{ MaskCheck = $true; NonMemberUserEmail = 'no.one@contoso.example' } $answers
+        $r.Output | Should -Match 'FAIL  mask check stopped: no\.one@contoso\.example is a team member or a System Administrator; pick another non-member with -NonMemberUserEmail\.'
+        $r.ExitCode | Should -Be 1
+    }
+}
+
+Describe 'Set-IpPartySchema: the deferred entry of audit that cannot be enabled' {
+    BeforeAll {
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$tokens, [ref]$errors)
+        $text = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in 'Get-DvFailure', 'Set-TableAudit' } | ForEach-Object { $_.Extent.Text })
+        . ([scriptblock]::Create($text -join "`n"))
+        function Get-DvOrNull([string]$Path, [int]$Retries) { [pscustomobject]@{ IsAuditEnabled = [pscustomobject]@{ Value = $false } } }
+        function Invoke-WhilePropagating([scriptblock]$Action) { & $Action }
+        function Invoke-Dv {
+            $failure = [System.Exception]::new('API error (PUT x) HTTP 403: account some.person@contoso.example')
+            $failure.Data['Status'] = 403
+            throw $failure
+        }
+    }
+    It 'holds the table and the HTTP status only' {
+        $DryRun = $false
+        $State = [pscustomobject]@{ Skipped = [System.Collections.Generic.List[string]]::new(); Changed = [System.Collections.Generic.List[string]]::new(); Deferred = [System.Collections.Generic.List[string]]::new() }
+        Set-TableAudit 'sprk_ipinventor' 6>$null
+        $State.Deferred | Should -Be @('sprk_ipinventor audit (could not enable: HTTP 403)')
+    }
+}
