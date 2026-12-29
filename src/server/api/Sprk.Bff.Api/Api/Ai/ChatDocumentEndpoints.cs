@@ -143,48 +143,28 @@ public static class ChatDocumentEndpoints
     private static string ContentHashOf(string extractedText)
         => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(extractedText)));
 
-    /// <summary>
-    /// The entry that already holds this text, of this stored document or of no stored document: the one with
-    /// <paramref name="preferredFileId"/> first, then one of this document.
-    /// </summary>
+    /// <summary>The entry of this stored document that holds this text.</summary>
     private static ChatSessionFile? FindSameContent(
-        IEnumerable<ChatSessionFile>? files, string sourceDocumentId, string contentHash, string? preferredFileId = null)
-        => files?
-            .Where(f => f.ContentHash == contentHash
-                && (f.SourceDocumentId is null || f.SourceDocumentId == sourceDocumentId))
-            .OrderByDescending(f => f.FileId == preferredFileId)
-            .ThenByDescending(f => f.SourceDocumentId == sourceDocumentId)
-            .FirstOrDefault();
+        IEnumerable<ChatSessionFile>? files, string sourceDocumentId, string contentHash)
+        => files?.FirstOrDefault(f => f.SourceDocumentId == sourceDocumentId && f.ContentHash == contentHash);
 
     /// <summary>
-    /// Removes what is stored for a file the session does not list: its durable copy, search chunks and upload caches.
-    /// Best effort and not tied to the request: a removal that fails is logged, and the upload stands.
+    /// Removes the search chunks of a file the session does not list, so a search in the conversation does not find them.
+    /// Its durable copy and upload caches stay until they expire or the conversation is erased. Best effort and not tied
+    /// to the request: a removal that fails is logged, and the upload stands.
     /// </summary>
-    private static async Task RemoveUnlistedFileAsync(
-        string tenantId,
-        string sessionId,
-        string fileId,
-        SessionFileBlobStore durableFileStore,
-        RagIndexingPipeline ragIndexingPipeline,
-        ITenantCache cache,
-        ILogger logger)
+    private static async Task RemoveUnlistedSearchChunksAsync(
+        string tenantId, string sessionId, string fileId, RagIndexingPipeline ragIndexingPipeline, ILogger logger)
     {
-        await RemoveAsync("durable-copy", () => durableFileStore.DeleteAsync(tenantId, sessionId, fileId, CancellationToken.None));
-        await RemoveAsync("search-chunks", () => ragIndexingPipeline.DeleteSessionFileChunksAsync(fileId, tenantId, sessionId, CancellationToken.None));
-        await RemoveAsync("upload-cache", () => SessionFileEraser.EvictUploadCachesAsync(cache, tenantId, sessionId, [fileId], logger, CancellationToken.None));
-
-        async Task RemoveAsync(string copy, Func<Task> remove)
+        try
         {
-            try
-            {
-                await remove();
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(
-                    "Unlisted session file not removed: SessionId={SessionId}, FileId={FileId}, Copy={Copy}, Fault={Fault}",
-                    sessionId, fileId, copy, ex.GetType().Name);
-            }
+            await ragIndexingPipeline.DeleteSessionFileChunksAsync(fileId, tenantId, sessionId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                "Search chunks of an unlisted session file not removed: SessionId={SessionId}, FileId={FileId}, Fault={Fault}",
+                sessionId, fileId, ex.GetType().Name);
         }
     }
 
@@ -563,8 +543,8 @@ public static class ChatDocumentEndpoints
 
         // An upload of a stored document may keep the id of an entry with the same text, which is known only once the
         // text is extracted: only then is the start reported after extraction, with the id the upload goes on with.
-        var mayKeepAnId = sourceDocumentId is not null && session.UploadedFiles?.Any(f => f.ContentHash is not null
-            && (f.SourceDocumentId is null || f.SourceDocumentId == sourceDocumentId)) == true;
+        var mayKeepAnId = sourceDocumentId is not null
+            && session.UploadedFiles?.Any(f => f.SourceDocumentId == sourceDocumentId && f.ContentHash is not null) == true;
         if (!mayKeepAnId)
         {
             ReportStarted();
@@ -793,9 +773,11 @@ public static class ChatDocumentEndpoints
         // the Redis writes to succeed and the file to be discoverable via the legacy path.
         var ragIndexingPipeline = httpContext.RequestServices.GetService<RagIndexingPipeline>();
         var sessionHoldsFile = false;
-        // The id the answer names and whether the session already held the document: settled again at the save.
+        // The id the answer names, whether the session already held the document and whether that entry is classified:
+        // settled again at the save.
         var heldFileId = documentId;
         var alreadyInSession = repeated is not null;
+        var classified = repeated?.ClassifiedDocType is not null;
         if (ragIndexingPipeline is null)
         {
             // AI off (or RagIndexingPipeline missing) — log and continue. The endpoint
@@ -887,21 +869,24 @@ public static class ChatDocumentEndpoints
                 var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
                 var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>()).ToList();
 
-                // A stored document is matched again on the session as it is stored now, so another send of it that ended
-                // first leaves one entry: the same text is that entry, other text of the same document gives way to this file.
-                var sameContent = sourceDocumentId is null
-                    ? null
-                    : FindSameContent(updatedFiles, sourceDocumentId, contentHash, preferredFileId: documentId);
-                var olderCopy = sourceDocumentId is null
-                    ? null
-                    : updatedFiles.FirstOrDefault(f => f.SourceDocumentId == sourceDocumentId && f.ContentHash != contentHash);
-                // The files whose stored copies nothing lists once the session is saved.
-                var unlistedFileIds = new List<string>();
+                // A stored document is matched again on the session as it is stored now. The entry that stands for this
+                // upload is the one with its id, else one with the same text (another send ended first). An upload that
+                // kept an id, and finds the document listed under another one, was overtaken by a newer file, which stands.
+                var ofSource = sourceDocumentId is null
+                    ? []
+                    : updatedFiles.Where(f => f.SourceDocumentId == sourceDocumentId).ToList();
+                var standing = ofSource.FirstOrDefault(f => f.FileId == documentId)
+                    ?? ofSource.FirstOrDefault(f => f.ContentHash == contentHash)
+                    ?? (repeated is null ? null : ofSource.FirstOrDefault());
+                // Else an entry of the document holds other text, and this file takes its place.
+                var older = standing is null ? ofSource.FirstOrDefault() : null;
+                // The file whose search chunks no entry names once the session is saved.
+                string? unlistedFileId = null;
 
-                if (sameContent is not null && sameContent.FileId == documentId)
+                if (standing?.FileId == documentId)
                 {
                     // Written again under its own id: the entry keeps its source and what was learned about it.
-                    updatedFiles[updatedFiles.IndexOf(sameContent)] = sameContent with
+                    updatedFiles[updatedFiles.IndexOf(standing)] = standing with
                     {
                         FileName = newFile.FileName,
                         ContentType = newFile.ContentType,
@@ -911,15 +896,15 @@ public static class ChatDocumentEndpoints
                         ExtractedText = newFile.ExtractedText,
                     };
                 }
-                else if (sameContent is not null)
+                else if (standing is not null)
                 {
-                    // Another send added it under another id while this one ran: that entry stands, this copy is not listed.
-                    unlistedFileIds.Add(documentId);
+                    // Listed under another id: that entry stands, this copy is not listed.
+                    unlistedFileId = documentId;
                 }
-                else if (olderCopy is not null)
+                else if (older is not null)
                 {
-                    updatedFiles[updatedFiles.IndexOf(olderCopy)] = newFile;
-                    unlistedFileIds.Add(olderCopy.FileId);
+                    updatedFiles[updatedFiles.IndexOf(older)] = newFile;
+                    unlistedFileId = older.FileId;
                 }
                 else if (updatedFiles.Count >= ChatSession.MaxUploadedFiles)
                 {
@@ -933,14 +918,7 @@ public static class ChatDocumentEndpoints
                     updatedFiles.Add(newFile);
                 }
 
-                if (sameContent is not null && olderCopy is not null)
-                {
-                    // The document's text is that of a file already listed: its own entry with other text goes.
-                    updatedFiles.Remove(olderCopy);
-                    unlistedFileIds.Add(olderCopy.FileId);
-                }
-
-                var listedFileId = sameContent?.FileId ?? documentId;
+                var listedFileId = standing?.FileId ?? documentId;
 
                 // Wave 2 (UAT-R3 Test #2 fix): a chat upload also becomes the session's ACTIVE
                 // document — most-recent-upload-wins. This is the "which document is the user acting
@@ -960,7 +938,7 @@ public static class ChatDocumentEndpoints
                 {
                     UploadedFiles = updatedFiles,
                     ActiveDocument = storedSession.ActiveDocument is { } current && current.RegisteredAt > startedAt
-                        && (current.SessionFileId is null || !unlistedFileIds.Contains(current.SessionFileId))
+                        && (unlistedFileId is null || current.SessionFileId != unlistedFileId)
                             ? current
                             : activeDocument,
                 };
@@ -970,13 +948,13 @@ public static class ChatDocumentEndpoints
                 await sessionManager.UpdateSessionCacheAsync(updatedSession, httpContext.RequestAborted);
                 sessionHoldsFile = true;
                 heldFileId = listedFileId;
-                alreadyInSession = sameContent is not null;
+                alreadyInSession = standing is not null;
+                classified = standing?.ClassifiedDocType is not null;
 
-                // Only after the save: a save that fails leaves the older copy as it was.
-                foreach (var unlistedFileId in unlistedFileIds)
+                // Only after the save: a save that fails leaves the older file as it was.
+                if (unlistedFileId is not null)
                 {
-                    await RemoveUnlistedFileAsync(
-                        tenantId, sessionId, unlistedFileId, durableFileStore, ragIndexingPipeline, cache, logger);
+                    await RemoveUnlistedSearchChunksAsync(tenantId, sessionId, unlistedFileId, ragIndexingPipeline, logger);
                 }
 
                 logger.LogInformation(
@@ -1044,6 +1022,7 @@ public static class ChatDocumentEndpoints
             WasTruncated: wasTruncated)
         {
             AlreadyInSession = alreadyInSession,
+            Classified = alreadyInSession && classified,
         };
 
         logger.LogInformation(

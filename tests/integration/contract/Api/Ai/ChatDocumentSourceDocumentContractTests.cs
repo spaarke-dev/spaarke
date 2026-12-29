@@ -35,6 +35,9 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     /// <summary>The chunk ids the session-files index holds.</summary>
     private readonly HashSet<string> _chunks = new(StringComparer.Ordinal);
 
+    private bool _failChunkWrite;
+    private bool _failChunkDelete;
+
     public ChatDocumentSourceDocumentContractTests(ChatDocumentEndpointsTestFixture fx)
     {
         _fx = fx;
@@ -80,23 +83,73 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     }
 
     [Fact]
-    public async Task ADocumentSentAgainWithOtherText_TakesThePlaceOfTheOlderFile_WhichIsRemovedAfterTheSave()
+    public async Task ADocumentSentAgainWithOtherText_TakesThePlaceOfTheOlderFile_WhoseChunksGoAfterTheSave()
     {
         var older = (await SendAsync(Lease, Item)).DocumentId;
         await SendAsync("A side letter.", source: null);
-        var olderKeptAtTheSave = false;
-        _fx.Sessions.OnWrite = _ => olderKeptAtTheSave = _chunks.Contains($"{older}_s_0") && _fx.DurableBlobs.Count == 3;
+        var olderChunksKeptAtTheSave = false;
+        _fx.Sessions.OnWrite = _ => olderChunksKeptAtTheSave = _chunks.Contains($"{older}_s_0");
 
         var sent = await SendAsync(AmendedLease, Item);
 
-        olderKeptAtTheSave.Should().BeTrue();
+        olderChunksKeptAtTheSave.Should().BeTrue();
         sent.DocumentId.Should().NotBe(older);
         sent.AlreadyInSession.Should().BeFalse();
         Files().Select(f => f.FileId).Should().HaveCount(2).And.StartWith(sent.DocumentId).And.NotContain(older);
-        (await DurableTextAsync(older)).Should().BeNull();
         _chunks.Should().NotContain($"{older}_s_0").And.Contain($"{sent.DocumentId}_s_0");
-        (await CachedAsync(older)).Should().BeFalse();
+        (await DurableTextAsync(older)).Should().Be(Lease);
+        (await CachedAsync(older)).Should().BeTrue();
         (await CachedAsync(sent.DocumentId)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ARefreshThatOverlapsAReplacement_LeavesTheNewerFileListedWithAllItsCopies()
+    {
+        var older = (await SendAsync(Lease, Item)).DocumentId;
+        var beforeTheReplacement = _fx.Sessions.Session!;
+        var newer = (await SendAsync(AmendedLease, Item)).DocumentId;
+        var afterTheReplacement = _fx.Sessions.Session!;
+        _fx.Sessions.Session = beforeTheReplacement;
+
+        // The refresh reads the session before the replacement is saved, and saves after it.
+        var refreshed = await SendAsync(Lease, Item, whileItIsRead: () => _fx.Sessions.Session = afterTheReplacement);
+
+        refreshed.DocumentId.Should().Be(newer);
+        refreshed.AlreadyInSession.Should().BeTrue();
+        Files().Should().ContainSingle().Which.FileId.Should().Be(newer);
+        _fx.Sessions.Session!.ActiveDocument!.SessionFileId.Should().Be(newer);
+        (await DurableTextAsync(newer)).Should().Be(AmendedLease);
+        (await CachedAsync(newer)).Should().BeTrue();
+        _chunks.Should().Equal($"{newer}_s_0").And.NotContain($"{older}_s_0");
+    }
+
+    [Fact]
+    public async Task TheAnswerSaysClassified_OnlyForAHeldDocumentWhoseEntryHasAType()
+    {
+        (await SendAsync(Lease, Item)).Body.TryGetProperty("classified", out _).Should().BeFalse();
+        var unclassified = await SendAsync(Lease, Item);
+        unclassified.AlreadyInSession.Should().BeTrue();
+        unclassified.Body.TryGetProperty("classified", out _).Should().BeFalse();
+        Change(entry => entry with { ClassifiedDocType = "lease" });
+
+        var classified = await SendAsync(Lease, Item);
+        var amended = await SendAsync(AmendedLease, Item);
+
+        classified.Body.GetProperty("classified").GetBoolean().Should().BeTrue();
+        amended.Body.TryGetProperty("classified", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ARefreshWhoseChunkWriteFails_LeavesTheEarlierChunks()
+    {
+        var fileId = (await SendAsync(Lease, Item)).DocumentId;
+        _failChunkWrite = true;
+
+        var again = await SendAsync(Lease, Item);
+
+        again.DocumentId.Should().Be(fileId);
+        Files().Should().ContainSingle().Which.FileId.Should().Be(fileId);
+        _chunks.Should().Equal($"{fileId}_s_0");
     }
 
     [Fact]
@@ -117,13 +170,12 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     public async Task ARemovalThatFails_DoesNotFailTheUpload()
     {
         var older = (await SendAsync(Lease, Item)).DocumentId;
-        _fx.DurableBlobs.FailNextDelete = true;
+        _failChunkDelete = true;
 
         var sent = await SendAsync(AmendedLease, Item);
 
         Files().Should().ContainSingle().Which.FileId.Should().Be(sent.DocumentId);
-        _chunks.Should().NotContain($"{older}_s_0");
-        (await CachedAsync(older)).Should().BeFalse();
+        _chunks.Should().Contain([$"{older}_s_0", $"{sent.DocumentId}_s_0"]);
     }
 
     [Fact]
@@ -184,30 +236,23 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     }
 
     [Fact]
-    public async Task AFileThePersonAttached_IsKeptWhenTheStoredDocumentHasOtherText_AndReusedWhenItHasTheSame()
+    public async Task AFileThePersonAttached_IsUnchangedWhenTheStoredDocumentWithTheSameTextIsSent()
     {
-        var attached = (await SendAsync(Lease, source: null)).DocumentId;
+        const string attachedBytes = "%PDF the attached bytes";
+        var attached = (await SendAsync(Lease, source: null, attachedBytes, name: "from-my-desktop.pdf")).DocumentId;
+        var before = Files().Single();
 
-        (await SendAsync(Lease, Item)).DocumentId.Should().Be(attached);
-        Files().Should().ContainSingle().Which.SourceDocumentId.Should().BeNull();
+        var sent = await SendAsync(Lease, Item, "%PDF the stored document, in other and longer bytes");
 
-        var amended = await SendAsync(AmendedLease, Item);
-        Files().Select(f => f.FileId).Should().Equal(attached, amended.DocumentId);
-        (await DurableTextAsync(attached)).Should().NotBeNull();
+        sent.DocumentId.Should().NotBe(attached);
+        sent.AlreadyInSession.Should().BeFalse();
+        Files().Should().HaveCount(2);
+        var kept = Files().Single(f => f.FileId == attached);
+        kept.Should().BeEquivalentTo(before);
+        kept.FileName.Should().Be("from-my-desktop.pdf");
+        kept.SizeBytes.Should().Be(Encoding.UTF8.GetByteCount(attachedBytes));
+        (await DurableTextAsync(attached)).Should().Be(attachedBytes);
         _chunks.Should().Contain($"{attached}_s_0");
-    }
-
-    [Fact]
-    public async Task ADocumentWhoseTextIsNowThatOfAnAttachedFile_LeavesOnlyTheAttachedFile()
-    {
-        var older = (await SendAsync(Lease, Item)).DocumentId;
-        var attached = (await SendAsync(AmendedLease, source: null)).DocumentId;
-
-        (await SendAsync(AmendedLease, Item)).DocumentId.Should().Be(attached);
-
-        Files().Should().ContainSingle().Which.FileId.Should().Be(attached);
-        (await DurableTextAsync(older)).Should().BeNull();
-        _chunks.Should().Equal($"{attached}_s_0");
     }
 
     [Theory]
@@ -252,7 +297,6 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
         second.AlreadyInSession.Should().BeTrue();
         Files().Should().ContainSingle().Which.FileId.Should().Be(first);
         _fx.Sessions.Session!.ActiveDocument!.SessionFileId.Should().Be(first);
-        _fx.DurableBlobs.Count.Should().Be(1);
         _chunks.Should().Equal($"{first}_s_0");
     }
 
@@ -289,9 +333,10 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     private sealed record Sent(string DocumentId, bool AlreadyInSession, JsonElement Body);
 
     /// <summary>Sends a file whose extracted text is <paramref name="text"/>; the next request reads the saved session.</summary>
-    private async Task<Sent> SendAsync(string text, string? source, string? bytes = null, Action? whileItIsRead = null)
+    private async Task<Sent> SendAsync(
+        string text, string? source, string? bytes = null, Action? whileItIsRead = null, string name = "lease.pdf")
     {
-        using var response = await PostAsync(text, source, bytes, whileItIsRead);
+        using var response = await PostAsync(text, source, bytes, whileItIsRead, name);
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         _fx.Sessions.Session = _fx.Sessions.PersistedSession ?? _fx.Sessions.Session;
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -301,7 +346,8 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
             body);
     }
 
-    private async Task<HttpResponseMessage> PostAsync(string text, string? source, string? bytes = null, Action? whileItIsRead = null)
+    private async Task<HttpResponseMessage> PostAsync(
+        string text, string? source, string? bytes = null, Action? whileItIsRead = null, string name = "lease.pdf")
     {
         _fx.TextExtractorMock
             .Setup(t => t.ExtractAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -311,7 +357,7 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
         using var form = new MultipartFormDataContent();
         var file = new ByteArrayContent(Encoding.UTF8.GetBytes(bytes ?? text));
         file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
-        form.Add(file, "file", "lease.pdf");
+        form.Add(file, "file", name);
         if (source is not null)
         {
             form.Add(new StringContent(source), "sourceDocumentId");
@@ -342,7 +388,9 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
             .Setup(c => c.MergeOrUploadDocumentsAsync(
                 It.IsAny<IEnumerable<KnowledgeDocument>>(), It.IsAny<IndexDocumentsOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IEnumerable<KnowledgeDocument> docs, IndexDocumentsOptions _, CancellationToken _) =>
-                Indexed(docs.Select(d => d.Id).Where(id => _chunks.Add(id) || _chunks.Contains(id)).ToList()));
+                _failChunkWrite
+                    ? throw new RequestFailedException(503, "unavailable")
+                    : Indexed(docs.Select(d => d.Id).Where(id => _chunks.Add(id) || _chunks.Contains(id)).ToList()));
 
         _fx.SessionFilesSearchClientMock
             .Setup(c => c.SearchAsync<KnowledgeDocument>(It.IsAny<string>(), It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
@@ -361,7 +409,9 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
             .Setup(c => c.DeleteDocumentsAsync(
                 "id", It.IsAny<IEnumerable<string>>(), It.IsAny<IndexDocumentsOptions>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, IEnumerable<string> ids, IndexDocumentsOptions _, CancellationToken _) =>
-                Indexed(ids.Where(_chunks.Remove).ToList()));
+                _failChunkDelete
+                    ? throw new RequestFailedException(503, "unavailable")
+                    : Indexed(ids.Where(_chunks.Remove).ToList()));
     }
 
     private static Response<IndexDocumentsResult> Indexed(IReadOnlyList<string> ids)

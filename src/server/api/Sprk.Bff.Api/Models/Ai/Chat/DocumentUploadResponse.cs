@@ -29,4 +29,11 @@ public record DocumentUploadResponse(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AlreadyInSession { get; init; }
+
+    /// <summary>
+    /// True when <see cref="AlreadyInSession"/> is true and that entry has a classified document type. Left out of the
+    /// body otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Classified { get; init; }
 }
