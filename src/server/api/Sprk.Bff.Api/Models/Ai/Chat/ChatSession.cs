@@ -612,6 +612,19 @@ public record ChatSessionFile(
     public string? ExtractedText { get; init; }
 
     /// <summary>
+    /// The stored document (SharePoint Embedded drive-item id) an upload says it is a copy of, as sent by the client.
+    /// It only chooses among the entries of the caller's own session: it grants no access and is never a source of a
+    /// ledger row. Null for a file with no stored document.
+    /// </summary>
+    public string? SourceDocumentId { get; init; }
+
+    /// <summary>
+    /// SHA-256 (hex) of the text extracted from the file, as the upload stores it. Null for an entry without one, which
+    /// no later upload repeats.
+    /// </summary>
+    public string? ContentHash { get; init; }
+
+    /// <summary>
     /// Precomputed 1-paragraph summary produced by <c>FileSummarizationService</c>
     /// (gpt-4o-mini, chat-routing-redesign-r1 task 068). Marked "NOT authoritative"
     /// by <c>TrustFrameInstructionInjector</c> in the static-prefix trust frame —

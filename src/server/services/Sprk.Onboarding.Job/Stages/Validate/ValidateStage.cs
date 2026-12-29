@@ -77,10 +77,10 @@ public sealed class ValidateStage(
         Take(findings, RequiredChecks.TriggerPolicy, policy.Content, blocks: policy.Policy is null);
         Take(findings, OwnerStep.SectionName, owner.Content, owner.Blocks);
         await CheckAsync(runId, context, findings, ct).ConfigureAwait(false);
-        IReadOnlyDictionary<string, List<RowDecision>> repointed = new Dictionary<string, List<RowDecision>>();
+        IReadOnlyDictionary<string, List<RowDecision>> lookups = new Dictionary<string, List<RowDecision>>();
         if (context.Mapping.Stop is null)
         {
-            repointed = await parents.RejectChildrenAsync(runId, context, findings, ct).ConfigureAwait(false); // after every check: each may reject a parent
+            lookups = await parents.RejectChildrenAsync(runId, context, findings, ct).ConfigureAwait(false); // after every check: each may reject a parent
         }
 
         // Which rows take an existing record is that check's to say; without it nobody knows.
@@ -88,7 +88,7 @@ public sealed class ValidateStage(
         var tables = new Dictionary<string, ValidationReportTable>(StringComparer.Ordinal);
         foreach (var table in context.Mapping.Tables ?? [])
         {
-            var counts = await AcceptAsync(context, table, findings, repointed[table.Table], policy.Policy, recordsKnown, ct).ConfigureAwait(false);
+            var counts = await AcceptAsync(context, table, findings, lookups[table.Table], policy.Policy, recordsKnown, ct).ConfigureAwait(false);
             tables[table.Table] = counts;
             logger.LogInformation(
                 "Table validated. BatchId={BatchId} RunId={RunId} Table={Table} Mapped={Mapped} Rejected={Rejected} Dropped={Dropped} Skipped={Skipped} Warned={Warned} Accepted={Accepted}",
@@ -327,7 +327,7 @@ public sealed class ValidateStage(
 
     /// <summary>Writes the table's decision list, and hashes and counts the rows it leaves, in one pass.</summary>
     private async Task<ValidationReportTable> AcceptAsync(
-        ValidationContext context, MappedTableCounts table, ValidationFindings findings, List<RowDecision> repointed, ImportTriggerPolicy? policy,
+        ValidationContext context, MappedTableCounts table, ValidationFindings findings, List<RowDecision> lookups, ImportTriggerPolicy? policy,
         bool recordsKnown, CancellationToken ct)
     {
         var rejected = findings.Rejected(table.Table);
@@ -354,7 +354,7 @@ public sealed class ValidateStage(
             {
                 ["dropped"] = dropped,
                 ["skipped"] = ties[(int)RecordTie.Skip],
-                ["repointed"] = repointed.Count,
+                ["repointed"] = lookups.Count(line => line.Action is RowAction.Repoint),
                 ["updatesBySourceKey"] = ties[(int)RecordTie.SourceKey],
                 ["updatesByKey"] = ties[(int)RecordTie.Update],
                 ["updatesOfAnotherBatch"] = ties[(int)RecordTie.AnotherBatch],
@@ -409,7 +409,7 @@ public sealed class ValidateStage(
                 }
             }
 
-            foreach (var decision in repointed)
+            foreach (var decision in lookups)
             {
                 yield return decision;
             }

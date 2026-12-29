@@ -98,13 +98,20 @@ public sealed class AcceptedRows(MappedRowReader rows, DecisionLists decisions)
         {
             case RowAction.Match:
                 return row with { RecordId = decision.RecordId, RowVersion = decision.RowVersion, Tie = decision.Tie, Rule = decision.Rule };
-            case RowAction.Repoint:
+            case RowAction.Repoint or RowAction.Without:
                 if (TransformValues.Text(row.Values.GetValueOrDefault(decision.Column!)) != decision.From)
                 {
                     throw RowDecision.Invalid();
                 }
 
-                var values = new Dictionary<string, object?>(row.Values, StringComparer.Ordinal) { [decision.Column!] = decision.To };
+                var values = new Dictionary<string, object?>(row.Values, StringComparer.Ordinal);
+                if (decision.Action is RowAction.Without)
+                {
+                    values.Remove(decision.Column!);
+                    return row with { Values = values };
+                }
+
+                values[decision.Column!] = decision.To;
                 if (decision.By is not null)
                 {
                     values[MappedRowMembers.ParentBy(decision.Column!)] = decision.By;
