@@ -1624,7 +1624,7 @@ internal static partial class IpKeyFieldChange
             if (!string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase) || recordId != parentId)
                 return await read(table, recordId, columns, token).ConfigureAwait(false);
 
-            var entity = new Microsoft.Xrm.Sdk.Entity(table, recordId);
+            var entity = new Microsoft.Xrm.Sdk.Entity(IpFamilyInvariant.RightTable, recordId);
             entity[IpFilingTypeReader.LookupSelect(IpIdentity.FilingTypeColumn)] = parent.Lookup(IpIdentity.FilingTypeColumn);
             entity[IpFilingTypeReader.LookupSelect(IpIdentity.OfficeColumn)] = parent.Lookup(IpIdentity.OfficeColumn);
             return entity;
