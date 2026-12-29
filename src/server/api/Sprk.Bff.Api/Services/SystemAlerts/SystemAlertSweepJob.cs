@@ -7,7 +7,8 @@ namespace Sprk.Bff.Api.Services.SystemAlerts;
 /// <summary>
 /// Every 15 minutes, looks for problems that no run or request reports by itself (admin-monitoring-list-r1 FR-21): for each queue on
 /// <see cref="DeadLetterQueueService.AllowedQueueNames"/>, raises <c>queues:failed</c> with the number of failed messages, or resolves it
-/// when there are none.
+/// when there are none. The communication queue has <c>communications:held</c> instead, with the number of held e-mails (FR-22).
+/// Where <c>SystemAlerts:AzureResourceGroupId</c> is set, it also shows the fired Azure alerts of that resource group (FR-26).
 /// </summary>
 /// <remarks>
 /// <para><b>Checks.</b> A run is a list of checks, one per source (<see cref="Checks"/>). Each reads its source and raises or resolves its
@@ -52,20 +53,23 @@ public sealed class SystemAlertSweepJob : IScheduledJob
 
     public string DisplayName => "System Alert Sweep";
 
-    public string Description => "Raises a system alert for each queue with failed messages, and closes it when there are none.";
+    public string Description =>
+        "Raises a system alert for each queue with failed messages or held e-mails, and for fired Azure alerts where set, and closes it "
+        + "when the cause is gone.";
 
     public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         var started = _time.GetTimestamp();
-        var enabled = _options.CurrentValue.Enabled;
+        var options = _options.CurrentValue;
+        var enabled = options.Enabled;
         var (read, unread) = (0, 0);
         try
         {
             if (enabled)
             {
                 using var scope = _scopeFactory.CreateScope();
-                foreach (var (source, check) in Checks(scope.ServiceProvider))
+                foreach (var (source, check) in Checks(scope.ServiceProvider, options.AzureResourceGroupId))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     try
@@ -97,11 +101,58 @@ public sealed class SystemAlertSweepJob : IScheduledJob
     }
 
     /// <summary>The checks of one run: the source's name for the log, and the check. A new source is one more entry.</summary>
-    private IEnumerable<(string Source, Func<CancellationToken, Task> Check)> Checks(IServiceProvider services)
+    private IEnumerable<(string Source, Func<CancellationToken, Task> Check)> Checks(IServiceProvider services, string? azureResourceGroupId)
     {
         var queues = services.GetRequiredService<DeadLetterQueueService>();
-        return queues.AllowedQueueNames.Select(
-            queue => (queue, (Func<CancellationToken, Task>)(ct => CheckQueueAsync(queues, queue, ct))));
+        var checks = queues.AllowedQueueNames.Select(
+            queue => (queue, (Func<CancellationToken, Task>)(ct => queue == queues.CommunicationQueueName
+                ? CheckHeldEmailsAsync(queues, ct)
+                : CheckQueueAsync(queues, queue, ct))));
+
+        return string.IsNullOrWhiteSpace(azureResourceGroupId)
+            ? checks
+            : checks.Append(("azure-alerts", ct => CheckAzureAlertsAsync(
+                services.GetRequiredService<AzureAlertReader>(), azureResourceGroupId, ct)));
+    }
+
+    /// <summary>
+    /// One row per alert code, however many alerts or resources. A code with a fired alert is raised with the number fired, a code whose
+    /// alerts are all resolved is closed, and a code Azure returns no alert of is left as it is.
+    /// </summary>
+    private async Task CheckAzureAlertsAsync(AzureAlertReader azure, string resourceGroupId, CancellationToken ct)
+    {
+        var alerts = await azure.ReadAsync(resourceGroupId, ct).ConfigureAwait(false); // throws unless the whole answer was read
+
+        foreach (var kind in alerts.GroupBy(alert => alert.Code))
+        {
+            var fired = kind.Where(alert => alert.Fired).ToList();
+            if (fired.Count == 0)
+            {
+                await _alerts.ResolveAsync(kind.Key, ct: ct).ConfigureAwait(false);
+                continue;
+            }
+
+            // The row says only that Azure reported an alert; which rule it was is in the log.
+            if (kind.Key == SystemAlertCode.AzureOther)
+            {
+                foreach (var rule in fired.Select(alert => alert.RuleName).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    _logger.LogInformation("System alert sweep: fired Azure alert of a rule without an alert code: {RuleName}", rule);
+                }
+            }
+
+            await _alerts.RaiseAsync(
+                kind.Key, affected: fired.Count, correlationId: fired.MaxBy(alert => alert.StartedAt)!.AlertId, ct: ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task CheckHeldEmailsAsync(DeadLetterQueueService queues, CancellationToken ct)
+    {
+        var held = await queues.CountHeldEmailsAsync(ct).ConfigureAwait(false); // throws when "none" is not certain
+
+        await (held == 0
+            ? _alerts.ResolveAsync(SystemAlertCode.CommunicationsHeld, ct: ct)
+            : _alerts.RaiseAsync(SystemAlertCode.CommunicationsHeld, affected: held, ct: ct)).ConfigureAwait(false);
     }
 
     private async Task CheckQueueAsync(DeadLetterQueueService queues, string queue, CancellationToken ct)

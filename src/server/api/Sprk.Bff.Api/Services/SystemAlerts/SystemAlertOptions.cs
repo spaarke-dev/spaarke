@@ -17,4 +17,11 @@ public sealed class SystemAlertOptions
     /// team only names people and grants nothing; its rules are those of a notice group (<c>scripts/Test-NoticeGroups.ps1</c>). Without it the rows are written and nobody is told.
     /// </summary>
     public Guid? AdministratorTeamId { get; set; }
+
+    /// <summary>
+    /// The resource group whose fired Azure alerts are shown in the list (FR-26), as
+    /// <c>/subscriptions/{id}/resourceGroups/{name}</c>. Empty: nothing is read from Azure. A value in another form does not stop the
+    /// start: the read is then refused on each run of <c>system-alert-sweep</c>, and the run is not successful.
+    /// </summary>
+    public string? AzureResourceGroupId { get; set; }
 }

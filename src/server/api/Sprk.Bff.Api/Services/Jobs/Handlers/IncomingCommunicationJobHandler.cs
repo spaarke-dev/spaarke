@@ -212,7 +212,9 @@ public class IncomingCommunicationJobHandler : IJobHandler
             }
         }
 
-        return JobOutcome.Poisoned(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
+        var outcome = JobOutcome.Poisoned(job.JobId, JobType, unfinished.Message, job.Attempt, elapsed);
+        outcome.DeadLetterReason = goneAtFirstSight ? DeadLetterQueueService.LeftMailboxReason : null;
+        return outcome;
     }
 
     /// <summary>
