@@ -182,6 +182,16 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - **8b. Record rules.** The registry with its loaders, `InvariantCheck`, the U1 tests, `checkedAtVerify`. uac-r2's one read.
 - **8c. Field-mapping report, rule warnings, circles.**
 
+8a and 8b are on master (PR #4886, merge commit ba511eff6d).
+
+**Rules of the field-mapping report and the circles (8c):**
+- *Counts.* `FilingParentFill` comes from the judgement the check already makes: a nullable `Fill` on `DerivationResult` and `InvariantRowDecision`, additive. No decision, code or derived value changes. It is left out of `ToString`, never logged or serialized; the report takes it only through `FilingParentFillSummary`. The writer keeps filling from `DerivedValues` alone (test: a `Fill` without `DerivedValues` writes nothing). A rejected row may carry one, for the counts of refused rows.
+- *Section `fieldMapping`:* rows by state and reason; targets by outcome; copies from a field-secured column by rule, source and target column; people and firms by column and table; refused rows by source column; `waitsForParent` (rows under a batch parent, in no other count); the engine's warnings per rule. Per table. Columns, rule ids, codes and counts, never a value.
+- *Rules that will not do what they say,* by rule id, read once per source and target pair that a load can use: a Concat or Template rule that also reads an access column; two rules on one column with one execution order; a Copy rule without a source column, or with one the table does not have; a rule on a column that a load never fills.
+- *Blocks:* more than one active profile for a pair; a rule on Access Permission of a document or communication that does not copy the filing parent's own; rules that could not be read. A profile that is not there is an answer.
+- *Rules hash:* over every such pair, in a fixed order: the profile id or "no profile", and of each active rule its id, source and target field, both field types, mapping type, default value, expression and execution order. Secured flags are not in it. The report holds it. One function in `Stages/Rows/`, made from the same read whose rules are used, because 037 and 061 compare it.
+- *Circles.* After the last table: rows of the batch that stand on a circle of filing lookups, deferred ones included, people and firms not. Every row on it is rejected with `ONBOARDING_FILING_CIRCLE` and listed; rows below follow through `ParentCascade`. Memory stays linear in the links.
+
 **Rules of the binder (8a):**
 - Input: the table, the staged values, the column metadata, the descriptor's lookups, and a function that finds a parent. Output: the bound columns, the batch parents apart, the deferred lookups apart, and refusals (column and code). It reads nothing, logs nothing, and never makes a reference by alternate key.
 - Blank values are left out. `$` members and landing columns are not bound.
