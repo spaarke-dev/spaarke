@@ -63,6 +63,16 @@ internal sealed class InboundRun
     /// <summary>The email's row, once it is known. From then on a failure of the run is an unfinished email, not a failed capture.</summary>
     public Guid? CommunicationId { get; set; }
 
+    /// <summary>The job of this delivery was made longer ago than a marker lives, so what its earlier deliveries wrote may have expired.</summary>
+    public bool IsOlderThanItsMarkers { get; init; }
+
+    /// <summary>The row exists and an earlier job of it was sent again after its markers expired (#4825): the run must not end as done.</summary>
+    public bool MayBeUnfinished { get; set; }
+
+    /// <summary>The email door is done with an email whose run is not repeated. <see cref="Finished"/> is said only of an email that is not
+    /// itself in doubt (<see cref="MayBeUnfinished"/>): the next resend would take it for complete.</summary>
+    public Task MarkDoorDoneAsync() => MayBeUnfinished ? Task.CompletedTask : MarkAsync(Finished);
+
     /// <summary>The lock's key, and the prefix of every marker.</summary>
     internal static string KeyFor(string graphMessageId) => $"comm-inbound:{graphMessageId}";
 
