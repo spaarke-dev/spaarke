@@ -13,6 +13,7 @@ using Moq;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
@@ -125,6 +126,63 @@ public sealed class IntakeMailboxStepTests
                 return base.RunAsync(mail, ct);
             }
         }
+    }
+
+    // ── #4825: a job sent again after the markers of its run expired ───────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AnUnfinishedEmail_SentAgainAfterItsMarkersExpired_IsNeverDone_WhateverTheDoorDidMeanwhile(bool intake, bool duplicateBefore)
+    {
+        var (world, madeAt) = await UnfinishedAndExpiredAsync(intake);
+        var stepRuns = world.StepRuns;
+        if (duplicateBefore)
+        {
+            // The mailbox lists the email once more: a new job, so an ordinary duplicate. It says nothing about the first run.
+            (await world.Mail.DeliverAsync(jobId: Guid.NewGuid())).Status.Should().Be(JobStatus.Completed);
+            world.Mail.Restart();
+        }
+
+        (await world.Mail.DeliverAsync(createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.Mail.Has(InboundRun.Finished).Should().BeFalse();
+        (world.StepRuns - stepRuns).Should().Be(intake ? 1 : 0, "the door is asked once for an email whose run is not repeated");
+    }
+
+    [Fact]
+    public async Task AResendThatTheMailboxDidNotAnswer_StillTellsThatTheNextOneIsTooLate()
+    {
+        var (world, madeAt) = await UnfinishedAndExpiredAsync(intake: true);
+        world.Mail.MailboxNotFound = "MailboxNotEnabledForRESTAPI";
+        (await world.Mail.DeliverAsync(JobContract.MaxDeliveryCount, createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+        world.Mail.MailboxNotFound = null;
+        world.Mail.Restart();
+
+        (await world.Mail.DeliverAsync(createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.Mail.Notices(InboundMailWorld.Reader).Should().Contain(n => n.GetAttributeValue<string>("body").Contains("too late"));
+    }
+
+    /// <summary>An email filed without one of its files, dead-lettered; storage works again and its markers have expired.</summary>
+    private static async Task<(DoorWorld World, DateTimeOffset MadeAt)> UnfinishedAndExpiredAsync(bool intake)
+    {
+        var world = new DoorWorld();
+        world.SetMailbox(InboundMailWorld.MailboxId, intake);
+        world.Mail.Fault = operation => operation.StartsWith("upload", StringComparison.Ordinal) && operation.EndsWith("brief.docx", StringComparison.Ordinal)
+            ? new TimeoutException("storage unavailable")
+            : null;
+        var madeAt = world.Mail.Clock.Now;
+        for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount; delivery++)
+            await world.Mail.DeliverAsync(delivery, createdAt: madeAt);
+        world.Mail.Has(InboundRun.Started).Should().BeTrue();
+        world.Mail.Fault = null;
+        world.Mail.Restart(InboundRun.MarkerRetention + TimeSpan.FromDays(1));
+        return (world, madeAt);
     }
 
     [Fact]
