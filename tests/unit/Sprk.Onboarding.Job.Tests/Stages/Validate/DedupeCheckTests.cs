@@ -6,6 +6,7 @@ using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
+using Sprk.Onboarding.Job.Stages.Map;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
@@ -377,8 +378,11 @@ public class DedupeCheckTests
         scene.Repointed.Should().BeEmpty();
         scene.Lines.Where(line => line.Contains("ITSELF", StringComparison.Ordinal)).Should().Equal(
             "sprk_event 0 1 h1 referential rejected ONBOARDING_PARENT_IS_ITSELF sprk_regardingevent: the parent is a duplicate, and this row stands for it.");
-        scene.Lines.Where(line => line.Contains("UNCONFIRMED", StringComparison.Ordinal)).Should().ContainSingle(
+        var unconfirmed = scene.Lines.Where(line => line.Contains("UNCONFIRMED", StringComparison.Ordinal)).ToList();
+        unconfirmed.Where(line => line.Contains("only a dedupe key", StringComparison.Ordinal)).Should().ContainSingle(
             "a lookup that is rejected anyway needs no confirmation").Which.Should().Contain(" h4 ");
+        Differing(scene).Should().Equal(
+            [.. Enumerable.Range(2, isChain ? 2 : 1).Select(row => $"{Events} {row} sprk_regardingevent")], "a dropped row names no parent, and the other does");
     }
 
     [Fact]
@@ -432,7 +436,254 @@ public class DedupeCheckTests
             + "sprk_regardingevent: the parent is a duplicate, and this row stands for it.");
         scene.Findings.Sections["referential"]["rejectedParents"]!["tables"]![Events]!["findings"]!.AsArray()
             .Select(finding => $"{finding!["code"]} {finding["count"]}").Should().Contain("ONBOARDING_PARENT_IS_ITSELF 1");
-        Kinds(scene).Should().Be("""{"differs":0,"moved":1,"record":0}""", "a lookup that is rejected anyway needs no confirmation");
+        Kinds(scene).Should().Be("""{"differs":1,"moved":1,"record":0}""",
+            "a lookup that is rejected anyway needs no confirmation; the two rows of the pair name each other, and only the drop makes that one parent");
+    }
+
+    // ---- the guarded lookups of a dropped row and of the one that stands for it ----
+
+    /// <summary>The columns in which a pair differs, as "table source row column".</summary>
+    private static string[] Differing(ParentScene scene) => [.. List(scene, "unconfirmed")["entries"]!.AsArray()
+        .Where(entry => (string)entry!["kind"]! == "differs").Select(entry => $"{entry!["table"]} {entry["row"]} {entry["column"]}")];
+
+    private static ParentScene MattersByName(ParentScene scene, SourceDuplicate within = SourceDuplicate.KeepFirst) =>
+        scene.Rule("matters", "by_name", within, ExistingDuplicate.Flag, "sprk_mattername")
+            .Rule("patents", "by_name", within, ExistingDuplicate.Flag, "sprk_mattername");
+
+    [Theory]
+    [InlineData("m1", "m2", true)]
+    [InlineData("m1", null, true)]
+    [InlineData(null, "m1", true)]
+    [InlineData("m9", "m8", true)]
+    [InlineData("m9", "m1", true)]
+    [InlineData("m1", "M1", false)]
+    [InlineData("m9", "M9", false)]
+    [InlineData(null, null, false)]
+    public async Task APairThatDiffersInALookupThatFilesTheRow_IsConfirmed(string? standing, string? dropped, bool isDifferent)
+    {
+        var scene = await new ParentScene { RowsPerPart = 9 }.Rule("documents", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_documentname")
+            .With(Matters, Matter("m1", "Lynx"), Matter("m2", "Vole"))
+            .With(Documents, Row("documents", "d1", ("sprk_documentname", "Gnu"), ("sprk_matter", standing)),
+                Row("documents", "d2", ("sprk_documentname", "Gnu"), ("sprk_matter", dropped)))
+            .CheckAsync();
+
+        Differing(scene).Should().Equal(isDifferent ? [$"{Documents} 2 sprk_matter"] : []);
+        Codes(scene).Should().Equal(isDifferent ? ["ONBOARDING_MATCH_UNCONFIRMED"] : []);
+        List(scene, "toConfirm")["entries"]!.AsArray().Select(pair => $"{pair!["row"]}>{pair["standingRow"]} {pair["differsIn"]!.ToJsonString()}")
+            .Should().Equal(isDifferent ? ["""2>1 ["sprk_matter"]"""] : []);
+        scene.Lines.Where(line => line.Contains("UNCONFIRMED", StringComparison.Ordinal)).Should().Equal(isDifferent
+            ? [$"{Documents} 0 2 d2 dedupe warned ONBOARDING_MATCH_UNCONFIRMED sprk_matter: this row and the one that stands for it differ."]
+            : []);
+    }
+
+    /// <summary>Matter 3 names another firm and another person than matters 1 and 2.</summary>
+    [Theory]
+    [InlineData(SourceDuplicate.KeepFirst, "3")]
+    [InlineData(SourceDuplicate.KeepLast, "1 2")]
+    public async Task EachDroppedRow_IsComparedInTheAssignedPersonAndFirm_WithTheRowThatStandsForIt(SourceDuplicate within, string differing)
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 1 }, within)
+            .With(Clients, Client("c1", "Lynx"), Client("c2", "Vole"))
+            .With(People, Person("p1", null), Person("p2", null))
+            .With(Matters, Matter("m1", "Gnu", (Firm, "c1"), (Attorney, "p1")), Matter("m2", "Gnu", (Firm, "c1"), (Attorney, "p1")),
+                Matter("m3", "Gnu", (Firm, "c2"), (Attorney, "p2")));
+        scene.Conferring[Matters] = [Firm.ToUpperInvariant(), Attorney];
+        await scene.CheckAsync();
+
+        List(scene, "toConfirm")["entries"]!.AsArray().Select(pair => $"{pair!["part"]} {pair["differsIn"]!.ToJsonString()}")
+            .Should().Equal(differing.Split(' ').Select(row => $"""{int.Parse(row) - 1} ["{Attorney}","{Firm}"]"""));
+        Kinds(scene).Should().Be($$"""{"differs":{{2 * differing.Split(' ').Length}},"moved":0,"record":0}""");
+    }
+
+    [Fact]
+    public async Task AtTheEndOfAChainOfDrops_ARowIsComparedWithTheOneThatFinallyStands()
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 9 })
+            .Rule("matters", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_matternumber")
+            .With(Clients, Client("c1", "Lynx"), Client("c2", "Vole"))
+            .With(Matters, Matter("m1", "Gnu", ("sprk_matternumber", "1"), (Firm, "c1")), Matter("m2", "Gnu", ("sprk_matternumber", "2"), (Firm, "c2")),
+                Matter("m3", "Ibis", ("sprk_matternumber", "2"), (Firm, "c2")));
+        scene.Conferring[Matters] = [Firm];
+        await scene.CheckAsync();
+
+        Dropped(scene).Should().Equal("3:2", "4:2");
+        Differing(scene).Should().Equal($"{Matters} 2 {Firm}", $"{Matters} 3 {Firm}");
+    }
+
+    [Theory]
+    [InlineData(SourceDuplicate.KeepFirst)]
+    [InlineData(SourceDuplicate.KeepLast)]
+    public async Task ALookupThatOneSidesEntityDoesNotFill_IsBlankThere(SourceDuplicate within)
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 9 }, within)
+            .With(People, Person("p1", null))
+            .With(Matters, Matter("m1", "Gnu", (Attorney, "p1")), Row("patents", "m2", ("sprk_mattername", "Gnu")));
+        scene.Conferring[Matters] = [Attorney];
+        await scene.CheckAsync();
+
+        Differing(scene).Should().Equal($"{Matters} {(within is SourceDuplicate.KeepFirst ? 2 : 1)} {Attorney}");
+    }
+
+    /// <summary>One matter names the firm by its source id, the other by its name. No dedupe key is needed for either.</summary>
+    [Theory]
+    [InlineData("row")]
+    [InlineData("record")]
+    [InlineData("record of the row")]
+    [InlineData("row with a record tied by a key")]
+    public async Task TheSameParentUnderTwoKeys_IsNoDifference(string where)
+    {
+        var scene = MattersByName(ParentScene.WithOneStore());
+        scene.RowsPerPart = 9;
+        if (where == "record")
+        {
+            scene.Records.Add(Clients, "c1", columns: [(FirmName, "Lynx")]);
+        }
+        else
+        {
+            scene.With(Clients, Row("clients", "c1", (FirmName, where == "record of the row" ? null : "Lynx"), ("sprk_organization_number", "7")));
+        }
+
+        if (where == "record of the row")
+        {
+            scene.Records.Add(Clients, "c1", columns: [ThisBatch, (FirmName, "Lynx")]);
+        }
+        else if (where == "row with a record tied by a key")
+        {
+            scene.Rule("clients", "by_number", SourceDuplicate.Flag, ExistingDuplicate.Update, "sprk_organization_number");
+            scene.Records.Add(Clients, null, columns: [("sprk_organization_number", "7")]);
+        }
+
+        scene.With(Matters, Matter("m1", "Gnu", (Firm, "c1")), Row("patents", "m2", ("sprk_mattername", "Gnu"), (Firm, "Lynx")));
+        scene.Conferring[Matters] = [Firm];
+        await scene.CheckAsync();
+
+        (Differing(scene).Length, scene.Rejected.Count()).Should().Be((0, 0));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APairThatEndsOnOneRow_OnlyBecauseADedupeKeyMovesOneSide_IsConfirmed(bool isMoved)
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 9 })
+            .Rule("clients", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_organization_number")
+            .With(Clients, Row("clients", "c1", ("sprk_organization_number", "7")), Row("clients", "c2", ("sprk_organization_number", "7")))
+            .With(Matters, Matter("m1", "Gnu", (Firm, "c1")), Matter("m2", "Gnu", (Firm, isMoved ? "c2" : "c1")));
+        scene.Conferring[Matters] = [Firm];
+        await scene.CheckAsync();
+
+        Differing(scene).Should().Equal(isMoved ? [$"{Matters} 2 {Firm}"] : []);
+        Codes(scene).Should().Equal(isMoved ? ["ONBOARDING_MATCH_UNCONFIRMED"] : []);
+    }
+
+    /// <summary>The firm's row finds its record by its number. One matter names the firm by its source id, the other by the record's name.</summary>
+    [Theory]
+    [InlineData(ExistingDuplicate.Skip, false, true)]
+    [InlineData(ExistingDuplicate.Skip, true, true)]
+    [InlineData(ExistingDuplicate.Update, false, true)]
+    [InlineData(ExistingDuplicate.Update, true, false)]
+    public async Task APairThatEndsOnOneRow_OnlyBecauseADedupeKeyTiesItToTheRecordOfTheName_IsConfirmed(
+        ExistingDuplicate against, bool hasName, bool isDifferent)
+    {
+        var scene = MattersByName(ParentScene.WithOneStore())
+            .Rule("clients", "by_number", SourceDuplicate.Flag, against, "sprk_organization_number")
+            .With(Clients, Row("clients", "c1", (FirmName, hasName ? "Lynx" : null), ("sprk_organization_number", "7")))
+            .With(Matters, Matter("m1", "Gnu", (Firm, "c1")), Row("patents", "m2", ("sprk_mattername", "Gnu"), (Firm, "Lynx")));
+        scene.Records.Add(Clients, null, columns: [("sprk_organization_number", "7"), (FirmName, "Lynx")]);
+        scene.Conferring[Matters] = [Firm];
+        await scene.CheckAsync();
+
+        Differing(scene).Should().Equal(isDifferent ? [$"{Matters} 2 {Firm}"] : []);
+        scene.Rejected.Should().BeEmpty();
+    }
+
+    /// <summary>The firm's row finds by its number a record with another source id. Each matter names the firm by one of the two source ids.</summary>
+    [Theory]
+    [InlineData(ExistingDuplicate.Skip, true)]
+    [InlineData(ExistingDuplicate.Skip, false)]
+    [InlineData(ExistingDuplicate.Update, true)]
+    [InlineData(ExistingDuplicate.Update, false)]
+    public async Task APairThatNamesTwoSourceIds_WhichOnlyADedupeKeyTies_IsConfirmed(ExistingDuplicate against, bool isRowFirst)
+    {
+        var scene = MattersByName(ParentScene.WithOneStore())
+            .Rule("clients", "by_number", SourceDuplicate.Flag, against, "sprk_organization_number")
+            .With(Clients, Row("clients", "c1", ("sprk_organization_number", "7")))
+            .With(Matters, Matter("m1", "Gnu", (Firm, isRowFirst ? "c1" : "c0")), Matter("m2", "Gnu", (Firm, isRowFirst ? "c0" : "c1")));
+        scene.Records.Add(Clients, "c0", columns: [("sprk_organization_number", "7")]);
+        scene.Conferring[Matters] = [Firm];
+        await scene.CheckAsync();
+
+        Differing(scene).Should().Equal($"{Matters} 2 {Firm}");
+    }
+
+    /// <summary>One matter states the person as a contact's id, the other as the person's row, which has a record.</summary>
+    [Theory]
+    [InlineData("key", true, true)]
+    [InlineData("key", false, true)]
+    [InlineData("source id", true, false)]
+    [InlineData("source id", false, false)]
+    [InlineData("another contact", true, true)]
+    public async Task APersonAsAContactsIdAndAsARow_IsTheSameOnlyWithoutADedupeKey(string tiedBy, bool isIdFirst, bool isDifferent)
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 9 })
+            .Rule("people", "by_mail", SourceDuplicate.Flag, ExistingDuplicate.Skip, Mail)
+            .With(People, Person("p1", "a@example.test"));
+        var record = tiedBy == "key"
+            ? scene.Existing.Add(People, null, columns: [(Mail, "a@example.test")])
+            : scene.Existing.Add(People, "p1", columns: [ThisBatch]);
+        var id = (tiedBy == "another contact" ? Guid.NewGuid() : record.Id).ToString("D");
+        (string, object?)[] byId = [(Attorney, id), (MappedRowMembers.UserKind(Attorney), MappedRowMembers.ContactKind)];
+        (string, object?)[] byRow = [(Attorney, "p1")];
+        scene.With(Matters, Matter("m1", "Gnu", isIdFirst ? byId : byRow), Matter("m2", "Gnu", isIdFirst ? byRow : byId));
+        scene.Conferring[Matters] = [Attorney];
+        await scene.CheckAsync();
+
+        Differing(scene).Should().Equal(isDifferent ? [$"{Matters} 2 {Attorney}"] : []);
+    }
+
+    [Theory]
+    [InlineData("Lynx", "Vole", true)]
+    [InlineData("Lynx", null, true)]
+    [InlineData(null, "Vole", true)]
+    [InlineData("Lynx", "Lynx ", false)]
+    [InlineData(null, " ", false)]
+    public async Task AGuardedColumnThatNamesNoParent_IsComparedByItsValue(string? standing, string? dropped, bool isDifferent)
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 9 })
+            .With(Matters, Matter("m1", "Gnu", ("sprk_sampleperson", standing)), Matter("m2", "Gnu", ("sprk_sampleperson", dropped)));
+        scene.Conferring[Matters] = ["sprk_sampleperson"];
+        await scene.CheckAsync();
+
+        Differing(scene).Should().Equal(isDifferent ? [$"{Matters} 2 sprk_sampleperson"] : []);
+        scene.Findings.Sections["dedupe"].ToJsonString().Should().NotContain("Lynx").And.NotContain("Vole");
+    }
+
+    [Fact]
+    public async Task APairThatDiffersOnlyInALookupThatIsNotGuarded_IsNotConfirmed()
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 9 })
+            .With(Clients, Client("c1", "Lynx"), Client("c2", "Vole"))
+            .With(People, Person("p1", null), Person("p2", null))
+            .With(Matters, Matter("m1", "Gnu", (Firm, "c1"), (Attorney, "p1")), Matter("m2", "Gnu", (Firm, "c2")));
+        scene.Conferring[Matters] = ["sprk_sampleperson"];
+        await scene.CheckAsync();
+
+        Dropped(scene).Should().Equal("5:4");
+        (Codes(scene).Length, List(scene, "toConfirm")["total"]!.GetValue<long>()).Should().Be((0, 0));
+    }
+
+    [Fact]
+    public async Task ADroppedRowWhoseSurvivorIsRefused_IsNotCompared()
+    {
+        var scene = MattersByName(new ParentScene { RowsPerPart = 9 })
+            .With(Clients, Client("c1", "Lynx"), Client("c2", "Vole"))
+            .With(Matters, Matter("m1", "Gnu", (Firm, "c1")), Matter("m2", "Gnu", (Firm, "c2")));
+        scene.Existing.Add(Matters, "m1");
+        scene.Existing.Add(Matters, "M1");
+        scene.Conferring[Matters] = [Firm];
+        await scene.CheckAsync();
+
+        (Dropped(scene).Single(), Differing(scene).Length).Should().Be(("3:2", 0));
     }
 
     // ---- records of Dataverse ----

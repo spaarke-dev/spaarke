@@ -12,8 +12,9 @@ namespace Sprk.Onboarding.Job.Stages.Validate;
 
 /// <summary>What a key names: how many parents, and the row of the batch when it is one that the batch holds, or -1. With one parent,
 /// <paramref name="Deciding"/> holds the rows that take this value away from a record: a child stands only while they are loaded. When only
-/// dropped rows have the key, <paramref name="Dropped"/> is the first of them, and the parent is the row that stands for them.</summary>
-internal readonly record struct FoundParents(int Count, int Row, int[]? Deciding = null, int? Dropped = null);
+/// dropped rows have the key, <paramref name="Dropped"/> is the first of them, and the parent is the row that stands for them.
+/// <paramref name="Record"/> is the one parent's record when it is no row of the batch.</summary>
+internal readonly record struct FoundParents(int Count, int Row, int[]? Deciding = null, int? Dropped = null, Guid Record = default);
 
 /// <summary>
 /// The parents that Dataverse has. A source id is looked for as <see cref="BulkRecordWriter"/> looks for a row's record: by source system and
@@ -194,9 +195,9 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
         }
 
         // The row of the batch that has this key is the parent itself; every other row that stated a value takes this one away.
-        var parent = records.Single().Row;
+        var (parent, record) = records.Single();
         stating?.Remove(parent);
-        return new FoundParents(count, decided.StandingFor(parent), stating is { Count: > 0 } ? [.. stating.Order()] : null, dropped);
+        return new FoundParents(count, decided.StandingFor(parent), stating is { Count: > 0 } ? [.. stating.Order()] : null, dropped, record);
     }
 
     private static QueryExpression QueryOf(KeyColumn column, string system, string[] keys)

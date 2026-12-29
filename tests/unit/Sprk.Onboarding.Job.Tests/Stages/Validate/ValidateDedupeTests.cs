@@ -29,7 +29,8 @@ public class ValidateDedupeTests
 
     /// <summary>With <paramref name="more"/>, the people have a mail address, "id@example.test", and what it holds stands after the first dedupe rule.</summary>
     private static async Task<ValidateSample> MappedAsync(
-        string withinSource = "keepFirst", string againstDataverse = "skip", string cases = Cases, string persons = Persons, string? more = null)
+        string withinSource = "keepFirst", string againstDataverse = "skip", string cases = Cases, string persons = Persons, string? more = null,
+        bool mattersByTitle = false)
     {
         if (more is not null)
         {
@@ -41,6 +42,14 @@ public class ValidateDedupeTests
                 "sprk_assignedlawfirm1: { parent: clients, fn: parent_key, args: [CLIENT] }\n      sprk_assignedattorney1: { parent: people, fn: parent_key, args: [PERSON] }\n",
                 StringComparison.Ordinal)
             .TrimEnd('\n') + $"\n      dedupe:\n        by_name: {{ key: [lastname], withinSource: {withinSource}, againstDataverse: {againstDataverse} }}{more}\n";
+        if (mattersByTitle)
+        {
+            const string Rules = "name_required: { rule: required, args: [sprk_mattername] }\n";
+            definition = definition.Replace(
+                Rules, Rules + "      dedupe:\n        by_title: { key: [sprk_mattername], withinSource: keepFirst, againstDataverse: skip }\n",
+                StringComparison.Ordinal);
+        }
+
         if (more is not null)
         {
             definition = definition.Replace("lastname: { fn: trim, args: [LAST_NAME] }\n",
@@ -251,6 +260,31 @@ public class ValidateDedupeTests
         section["toConfirm"]!["entries"]!.AsArray().Select(pair => $"{pair!["table"]} {pair["row"]}>{pair["standingRow"]}")
             .Should().Equal(isGuarded ? [$"{Clients} 2>1"] : []);
         (await LinesAsync(sample, Matters)).Should().NotContain(line => line.Contains("Repoint", StringComparison.Ordinal));
+    }
+
+    /// <summary>Case 2 is case 1 once more, with another assigned person or none.</summary>
+    [Theory]
+    [InlineData("22", "24")]
+    [InlineData("22", "")]
+    [InlineData("", "24")]
+    public async Task Validate_ADroppedRowWithAnotherAssignedPerson_BlocksUnderDedupe_AndNamesPairAndColumn(string standing, string dropped)
+    {
+        using var sample = await MappedAsync(
+            cases: "CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,PERSON\n"
+                + $"1,PAT,Zebra-Title,2026-02-01,10,OPEN,{standing}\n2,PAT,Zebra-Title,2026-02-01,10,OPEN,{dropped}\n",
+            mattersByTitle: true);
+
+        (await sample.ValidateAsync()).Should().Be("ONBOARDING_VALIDATION_BLOCKED");
+
+        Blocking(sample).Should().Equal("dedupe");
+        SectionCodes(sample).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
+        var section = sample.Report()!.Value.Json["sections"]!["dedupe"]!;
+        section["unconfirmed"]!["entries"]!.ToJsonString().Should().Be(
+            """[{"column":"sprk_assignedattorney1","kind":"differs","part":0,"row":2,"table":"sprk_matter"}]""");
+        section["toConfirm"]!["entries"]!.ToJsonString().Should().Be(
+            """[{"action":"drop","differsIn":{"entries":["sprk_assignedattorney1"],"total":1},"part":0,"row":2,"rule":"by_title","standingPart":0,"standingRow":1,"table":"sprk_matter"}]""");
+        sample.Rows().Should().ContainSingle(row => row.Contains("ONBOARDING_MATCH_UNCONFIRMED", StringComparison.Ordinal))
+            .Which.Should().Contain("sprk_assignedattorney1: this row and the one that stands for it differ.");
     }
 
     [Theory]

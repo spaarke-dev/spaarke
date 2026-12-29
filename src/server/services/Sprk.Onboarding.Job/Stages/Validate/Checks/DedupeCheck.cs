@@ -19,8 +19,11 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// <para><b>A dedupe key alone never decides access.</b> A person confirms the pair when a key ties the parent of a guarded lookup
 /// (<see cref="GuardedLookups"/>) to a record, or moves the lookup to another row, when a dropped row has the value by which a guarded lookup
 /// names its parent in another column than the source id, whatever else has it, and when a dropped row and the one that stands for it differ in
-/// a column of <see cref="DedupeDecisions.AccessColumns"/>. <see cref="ReasonsToConfirm"/> holds the rule for a lookup.</para>
-/// <para>One pass over a table with something to say. The reasons and lists hold rules, columns, positions and record ids, never a value.</para>
+/// a column of <see cref="DedupeDecisions.AccessColumns"/> or in a guarded lookup. <see cref="ReasonsToConfirm"/> holds the rule for the
+/// lookup of a loaded row, <see cref="IsSame"/> the one for the two rows of a pair.</para>
+/// <para>One pass over a table with something to say, and one before it over a table with a dropped row and a guarded lookup: what the dropped
+/// rows and those that stand for them state in the guarded lookups is held until the pairs are compared. The reasons and lists hold rules,
+/// columns, positions and record ids, never a value.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="DedupeDecisions"/>. Extension: it is asked before any check
 /// reports and by classes that report nothing of it. Cost of doing nothing: nobody sees which rows are left out or take a record.</para>
 /// </remarks>
@@ -34,8 +37,8 @@ internal sealed class DedupeCheck(
     {
         var index = await indexes.OfAsync(context, ct).ConfigureAwait(false);
         var decided = await decisions.OfAsync(context, ct).ConfigureAwait(false);
-        var section = new Section(index, decided);
         var keys = new ParentKeys(context, descriptors);
+        var section = new Section(index, decided, await DiffersAsync(context, index, decided, keys, ct).ConfigureAwait(false));
         HashSet<string> naming = decided.RowsByKey.Count + decided.Survivors.Count > 0 ? [.. keys.TablesOf(context.Tables)] : [];
         var told = new BitArray(index.Rows);
         foreach (var row in decided.Refused.Keys.Concat(decided.Survivors.Keys)
@@ -79,6 +82,125 @@ internal sealed class DedupeCheck(
         }
     }
 
+    /// <summary>What a row states in a guarded lookup: the parent it names, or else the value itself. Blank is neither.</summary>
+    private readonly record struct Stated(NamedParent? Parent, string? Value);
+
+    /// <summary>For each dropped row the columns in which it and the row that stands for it differ: those of
+    /// <see cref="Survivor.DiffersIn"/>, then the guarded lookups. A row of a table without a guarded lookup has no entry.</summary>
+    private async Task<Dictionary<int, IReadOnlyList<string>>> DiffersAsync(
+        ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, CancellationToken ct)
+    {
+        var differs = new Dictionary<int, IReadOnlyList<string>>();
+        HashSet<int> compared = [.. decided.Survivors.Keys, .. decided.Survivors.Values.Select(survivor => survivor.Row)];
+        foreach (var table in context.Tables)
+        {
+            var (first, end) = (index.FirstOf(table), index.FirstOf(table) + index.RowsOf(table));
+            var guarded = GuardedLookups(context, table);
+            if (guarded.Count == 0 || !compared.Any(row => row >= first && row < end))
+            {
+                continue;
+            }
+
+            var held = new Dictionary<int, Dictionary<string, Stated>>();
+            var row = first;
+            await foreach (var staged in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
+            {
+                if (compared.Contains(row))
+                {
+                    var named = keys.Of(table, staged.Values).ToDictionary(parent => parent.Lookup.Column, StringComparer.Ordinal);
+                    held[row] = staged.Values.Keys.Where(guarded.Contains).ToDictionary(
+                        column => column,
+                        column => named.TryGetValue(column, out var parent)
+                            ? new Stated(parent, null)
+                            : new Stated(null, TransformValues.Trimmed(staged.Values[column])),
+                        StringComparer.Ordinal);
+                }
+
+                row++;
+            }
+
+            foreach (var (dropped, survivor) in decided.Survivors.Where(drop => held.ContainsKey(drop.Key)))
+            {
+                var (one, other) = (held[dropped], held[survivor.Row]);
+                var lookups = one.Keys.Union(other.Keys)
+                    .Where(column => !IsSame(index, decided, one.GetValueOrDefault(column), other.GetValueOrDefault(column)))
+                    .Order(StringComparer.Ordinal);
+                differs[dropped] = [.. survivor.DiffersIn.Union(lookups, StringComparer.OrdinalIgnoreCase)];
+            }
+        }
+
+        return differs;
+    }
+
+    /// <summary>Whether two rows state the same in a guarded lookup. The same column and key do, and so does the same value or blank on both
+    /// sides. Otherwise both have to end on one row of the batch or one record, and not only because a dedupe key moves or ties one of them.</summary>
+    private bool IsSame(KeyIndex index, DedupeResult decided, Stated one, Stated other)
+    {
+        if (one.Parent is { } a && other.Parent is { } b && a.Column == b.Column && a.Column.Comparer.Equals(a.Key, b.Key))
+        {
+            return true;
+        }
+
+        if (one.Parent is null && other.Parent is null)
+        {
+            return one.Value == other.Value;
+        }
+
+        if (EndOf(index, decided, one) is not { } left || EndOf(index, decided, other) is not { } right)
+        {
+            return false;
+        }
+
+        var row = Math.Max(left.Row, right.Row);
+        var isOneParent = left.Row >= 0 && right.Row >= 0 ? left.Row == right.Row : left.Record != Guid.Empty && left.Record == right.Record;
+        return isOneParent && !NeedsKey(index, decided, one, row) && !NeedsKey(index, decided, other, row);
+    }
+
+    /// <summary>The row of the batch (or -1) and the record (or the empty id) that the lookup ends on; null when it is not exactly one.</summary>
+    private (int Row, Guid Record)? EndOf(KeyIndex index, DedupeResult decided, Stated stated)
+    {
+        if (stated.Parent is not { } parent)
+        {
+            return Guid.TryParse(stated.Value, out var id) ? (-1, id) : null; // a person who is a contact's id
+        }
+
+        var (row, count) = parent.Column.IsSourceId ? index.Find(parent.Column, parent.Key) : (-1, 0);
+        var record = Guid.Empty;
+        if (count > 1)
+        {
+            return null;
+        }
+
+        if (count == 1)
+        {
+            row = decided.StandingFor(row);
+        }
+        else if (records.Find(parent.Column, parent.Key) is { Count: 1 } found)
+        {
+            (row, record) = (found.Row, found.Record);
+        }
+        else
+        {
+            return null;
+        }
+
+        return (row, decided.Records.TryGetValue(row, out var held) ? held.Id : record);
+    }
+
+    /// <summary>Whether a dropped row has the named key, or the lookup reaches <paramref name="row"/> only through a record that a dedupe key
+    /// ties to it.</summary>
+    private static bool NeedsKey(KeyIndex index, DedupeResult decided, Stated stated, int row)
+    {
+        var isTied = decided.Records.TryGetValue(row, out var record) && record.IsByKey;
+        if (stated.Parent is not { } parent)
+        {
+            return isTied;
+        }
+
+        return ParentRecords.DroppedWith(index, decided, parent).Any()
+            || (isTied && (decided.Gone[row] || !index.RowsWith(parent.Column, parent.Key).Contains(row)));
+    }
+
     private async Task ReportAsync(
         ValidationContext context, string table, Section section, ParentKeys keys, HashSet<string> guarded, Func<RowFinding, ValueTask> report,
         CancellationToken ct)
@@ -113,7 +235,7 @@ internal sealed class DedupeCheck(
                     }
                 }
 
-                foreach (var column in decided.Refused.ContainsKey(survivor.Row) ? [] : survivor.DiffersIn)
+                foreach (var column in decided.Refused.ContainsKey(survivor.Row) ? [] : section.DiffersIn(row))
                 {
                     section.TakeUnconfirmed(table, staged.Position, column, Section.Differs);
                     section.TakePair(row);
@@ -188,7 +310,7 @@ internal sealed class DedupeCheck(
     private static string StateOf(bool isInactive) => isInactive ? "inactive" : "active";
 
     /// <summary>The content of the section while it is made.</summary>
-    private sealed class Section(KeyIndex index, DedupeResult decided)
+    private sealed class Section(KeyIndex index, DedupeResult decided, Dictionary<int, IReadOnlyList<string>> differs)
     {
         /// <summary>A key ties the row that a lookup names to a record.</summary>
         public const string Record = "record";
@@ -196,7 +318,7 @@ internal sealed class DedupeCheck(
         /// <summary>A drop moves a lookup to another row.</summary>
         public const string Moved = "moved";
 
-        /// <summary>A dropped row and the one that stands for it differ in a column about access.</summary>
+        /// <summary>A dropped row and the one that stands for it differ in a column about access or a guarded lookup.</summary>
         public const string Differs = "differs";
 
         private readonly ReportList _matched = new();
@@ -210,6 +332,9 @@ internal sealed class DedupeCheck(
         public KeyIndex Index => index;
 
         public DedupeResult Decided => decided;
+
+        /// <summary>The columns in which a dropped row and the one that stands for it differ.</summary>
+        public IReadOnlyList<string> DiffersIn(int row) => differs.GetValueOrDefault(row) ?? decided.Survivors[row].DiffersIn;
 
         public JsonObject Tables { get; } = [];
 
@@ -293,7 +418,7 @@ internal sealed class DedupeCheck(
                 ["standingRow"] = standing.RowNumber,
                 ["rule"] = survivor.Rule,
                 ["action"] = "drop",
-                ["differsIn"] = new JsonArray([.. survivor.DiffersIn.Select(column => (JsonNode)column)]),
+                ["differsIn"] = new JsonArray([.. DiffersIn(row).Select(column => (JsonNode)column)]),
             });
         }
 
