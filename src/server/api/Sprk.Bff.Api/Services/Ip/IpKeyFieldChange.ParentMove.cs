@@ -129,12 +129,17 @@ internal static partial class IpKeyFieldChange
     }
 
     /// <summary>The ONE after-re-file step every re-file writer runs (#2091), as a family move does. Never throws. No re-stamp: the family stays.</summary>
-    private static Task AfterParentMoveAsync(ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, RecordOwnerResolution? resolution) =>
-        move.Children.AfterRefileAsync(
+    private static async Task AfterParentMoveAsync(ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, RecordOwnerResolution? resolution)
+    {
+        await move.Children.AfterRefileAsync(
             IpFamilyInvariant.RightTable, change.RightId,
             async () => change.OwningTeamBefore is { } team
                         && await move.Children.IsSecureOwnerTeamAsync(team, CancellationToken.None).ConfigureAwait(false),
-            Access.RefileThreadStep.Reconcile, secureExitCaller, resolution, CancellationToken.None);
+            Access.RefileThreadStep.Reconcile, secureExitCaller, resolution, CancellationToken.None).ConfigureAwait(false);
+
+        // The right's own inherited Access Permission, where its table takes one (none today: a no-op until then), as after a family move.
+        await move.Restamper.RefreshInheritedAccessPermissionAsync(IpFamilyInvariant.RightTable, change.RightId, CancellationToken.None).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// The transaction was written and the owner was not settled: the reparent has put the right's columns back, or has left them. Two steps go by the right as it
