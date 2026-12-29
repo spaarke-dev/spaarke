@@ -1,32 +1,34 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="023" project="admin-monitoring-list-r1">
   <metadata>
-    <title>Held e-mail producer, then removal of the bell</title>
+    <title>Held e-mail: the row in the list</title>
     <phase>3 More producers and e-mail</phase>
     <gate>022 settled</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api</rigor-reason>
     <model-tier>opus</model-tier>
-    <model-tier-reason>Removes an existing alert: a mistake is silent</model-tier-reason>
+    <model-tier-reason>The count decides whether a row closes</model-tier-reason>
     <effort>high</effort>
     <parallel-group>none</parallel-group>
     <parallel-safe>false</parallel-safe>
-    <parallel-reason>Changes the sweep and the mail handler</parallel-reason>
+    <parallel-reason>Changes the same files as its neighbours</parallel-reason>
     <deps>020, 022</deps>
     <tags>bff-api, job</tags>
-    <estimated-effort>2-4 hours</estimated-effort>
+    <estimated-effort>3-4 hours</estimated-effort>
   </metadata>
-  <prompt>Show held inbound e-mail as one row with the number held, and remove today's separate bell only when every held e-mail can be found from the row.</prompt>
+  <prompt>Show held inbound e-mail as one row with the number held. Today's bells stay.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
   <goal>One row that is open exactly while an e-mail is held.</goal>
   <context>
-    <background>design.md §6 sets two conditions for removing today's bell. Task 022 says how they are met. Requirements: FR-22, FR-23.</background>
+    <background>Note 022, sections 2 and 3, defines "held" and the rules for the count. Requirements: FR-22.</background>
     <relevant-files>
       <file role="new">tests/integration/data-mutation/SystemAlerts/HeldEmailAlertTests.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</file>
-      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingCommunicationJobHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationJobProcessor.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/JobOutcome.cs</file>
       <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/022-held-email.md</file>
     </relevant-files>
     <dependencies>
@@ -35,8 +37,10 @@
     </dependencies>
   </context>
   <constraints>
-    <constraint source="FR-22">The row is resolved only when the count is known to be 0. An unreadable count changes nothing. If a person closes the row while an e-mail is held, the next sweep opens it again.</constraint>
-    <constraint source="FR-23">AlertAdministratorsAsync and its tests stay untouched until the acceptance of FR-22 passes on dev. The removal is a separate commit at the end, with a replacement test for the same case.</constraint>
+    <constraint source="FR-22">New code communications:held (Critical) for the communication queue; that queue gets no queues:failed row.</constraint>
+    <constraint source="FR-22">The number counts different mailbox message ids. The row is resolved only when the queue was read to its end and none is held; a failed read, or the read limit reached with none found, changes nothing.</constraint>
+    <constraint source="FR-22">A message that left the mailbox before its first delivery is not counted; the queue job gives it its own dead-letter reason.</constraint>
+    <constraint source="FR-23">No bell and no setting is changed or removed in this task.</constraint>
     <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
     <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
     <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
@@ -63,15 +67,14 @@
   </knowledge>
   <steps mode="directional">
     <step order="1">Read note 022.</step>
-    <step order="2">Add the code and the check in the sweep.</step>
-    <step order="3">Write the tests.</step>
-    <step order="4">Prove on dev that every held e-mail can be found from the row.</step>
-    <step order="5">Remove the old bell and its setting; measure the publish size.</step>
-    <step order="6">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
-    <step order="7">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+    <step order="2">Add the queue to the allowed list and check what else reads that list (note 022, section 4).</step>
+    <step order="3">Add the reason codes, the alert code and the check in the sweep.</step>
+    <step order="4">Write the tests; measure the publish size.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
   </steps>
   <escalation>
-    <trigger>Ask for the owner's approval before removing the old bell if any held e-mail cannot be found from the row, because administrators would no longer hear of it (FR-23). Ship the producer without the removal meanwhile.</trigger>
+    <trigger>Ask for the owner's approval before changing any existing bell, because that is task 023d. Finish the row meanwhile.</trigger>
   </escalation>
   <justification>
     <existing>src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs (task 020)</existing>
@@ -83,12 +86,14 @@
     <output type="test">tests/integration/data-mutation/SystemAlerts/HeldEmailAlertTests.cs</output>
   </outputs>
   <acceptance-criteria>
-    <criterion testable="true">Tests: some held raises with the number; none held resolves; closed by a person while held opens again.</criterion>
-    <criterion testable="true">Negative: an unreadable count neither raises nor resolves.</criterion>
-    <criterion testable="true">Until the last commit the existing bell tests are unchanged; after it, a test covers the same case through the row.</criterion>
+    <criterion testable="true">Tests: some held raises with the number; none held resolves; closed by a person while held opens again; the same e-mail twice counts once; that queue has one row only.</criterion>
+    <criterion testable="true">Negative: an unreadable queue, or the read limit reached with none found, neither raises nor resolves.</criterion>
+    <criterion testable="true">The existing bell tests are unchanged and pass.</criterion>
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
+  <notes>Choices, deviations and known limits in notes/023-held-email-row.md. Publish size and package check are measured once for the pull request of 023, 031 and 024.
+rework: none task 023</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

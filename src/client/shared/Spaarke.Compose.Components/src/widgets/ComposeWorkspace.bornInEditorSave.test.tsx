@@ -98,6 +98,8 @@ jest.mock('@spaarke/auth', () => ({
 }));
 
 jest.mock('@spaarke/ui-components', () => ({
+  // No signed-in person: the editor keeps no copy in the browser.
+  personalStorage: () => null,
   useDocumentActions: () => ({ openInWeb: jest.fn(), openInDesktop: jest.fn(), isActing: false }),
   // r8 task 052 (FR-C05) — ComposeWorkspace also mounts <ConfirmModal/> unconditionally for the
   // stale-target "apply anyway?" question (controlled via its own `open` prop, same pattern as
@@ -209,7 +211,7 @@ jest.mock('./ComposeEditor', () => {
 import { ComposeWorkspace } from './ComposeWorkspace';
 import { httpError } from '../__tests__/helpers/httpError';
 
-function renderWorkspace() {
+function renderWorkspace(props: Partial<React.ComponentProps<typeof ComposeWorkspace>> = {}) {
   return render(
     <FluentProvider theme={webLightTheme}>
       <ComposeWorkspace
@@ -219,6 +221,7 @@ function renderWorkspace() {
         driveId=""
         tenantId="tenant-1"
         containerId="bu-container-1"
+        {...props}
       />
     </FluentProvider>
   );
@@ -284,5 +287,25 @@ describe('ComposeWorkspace — born-in-editor 2nd save re-authors via contentMod
     expect(saveRequests[1].body.contentModel).toEqual(CONTENT_MODEL);
     expect(saveRequests[1].body.operationLog).toBeUndefined();
     expect(saveRequests[1].body.baselineVersionId).toBeUndefined();
+  });
+
+  it('tells the host once which document the draft was saved as', async () => {
+    const onDraftSaved = jest.fn();
+    renderWorkspace({ onDraftSaved });
+    await waitFor(() => expect(editorProps.current.canSave).toBe(true));
+    await clickSave();
+    await confirmSaveName();
+    await waitFor(() => expect(onDraftSaved).toHaveBeenCalledTimes(1));
+    expect(onDraftSaved).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sprkDocumentId: 'sprk-doc-born-1',
+        speDriveItemId: CREATED_SPE_ID,
+        speDriveId: CREATED_DRIVE_ID,
+      })
+    );
+
+    await clickSave();
+    await waitFor(() => expect(saveRequests).toHaveLength(2));
+    expect(onDraftSaved).toHaveBeenCalledTimes(1);
   });
 });

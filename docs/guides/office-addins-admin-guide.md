@@ -1,7 +1,7 @@
 # Spaarke Office Add-ins Administrator Guide
 
 > **Version**: 1.4
-> **Last Updated**: 2026-10-14 — §7.5 corrected: the add-ins need a base role (Spaarke Basic User or Core User), not "Spaarke Office Add In User". 2026-09-10 — corrected: `manifest-working.xml` does not exist (upload the manifest served by the deployed SWA instead); `npm run build` IS the production build, there is no `build:prod` script
+> **Last Updated**: 2026-12-28 — API, cache and queue names are per customer: replace `{customerId}` and use the customer's own subscription. 2026-10-14 — §7.5 corrected: the add-ins need a base role (Spaarke Basic User or Core User), not "Spaarke Office Add In User". 2026-09-10 — corrected: `manifest-working.xml` does not exist (upload the manifest served by the deployed SWA instead); `npm run build` IS the production build, there is no `build:prod` script
 > **Audience**: IT Administrators, System Administrators, DevOps Engineers
 
 ---
@@ -104,11 +104,11 @@ Users (Outlook/Word)
 
 | Resource | Purpose | Resource Group |
 |----------|---------|----------------|
-| `spe-api-prod-*` | BFF API hosting | `rg-spaarke-prod-westus2` |
+| `sprk-{customerId}-prod-api` | BFF API hosting (one per customer) | `rg-spaarke-{customerId}-prod` |
 | `swa-spaarke-office-addins-prod` — custom domain `https://addins.spaarke.com` (corrected 2026-10-07; the `spe-office-addins-prod` named here before never existed) | Static asset hosting (production, all Model 1 customers) | `rg-spaarke-shared-prod`, subscription "Spaarke Shared Production" |
-| `spaarke-redis-prod` | Caching, rate limiting | `rg-spaarke-prod-westus2` |
-| `spaarke-servicebus-prod` | Job queue processing | `rg-spaarke-prod-westus2` |
-| `spe-insights-prod-*` | Application monitoring | `rg-spaarke-prod-westus2` |
+| `sprk-{customerId}-prod-redis` | Caching, rate limiting | `rg-spaarke-{customerId}-prod` |
+| `spaarke-{customerId}-prod-sbus` | Job queue processing | `rg-spaarke-{customerId}-prod` |
+| `sprk-{customerId}-prod-insights` | Application monitoring | `rg-spaarke-{customerId}-prod` |
 
 ---
 
@@ -718,16 +718,16 @@ rm -rf ~/Library/Containers/com.microsoft.Word/Data/Library/Caches/Microsoft/Off
 
 ```powershell
 # Check API health
-curl https://spe-api-prod-*.azurewebsites.net/healthz
+curl https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
 
 # Check Office endpoints (requires token)
-curl -H "Authorization: Bearer {token}" https://spe-api-prod-*.azurewebsites.net/office/search/matter-types
+curl -H "Authorization: Bearer {token}" https://sprk-{customerId}-prod-api.azurewebsites.net/office/search/matter-types
 
 # Check static assets
 curl -I https://addins.spaarke.com/outlook/taskpane.html   # production (after the first production deploy)
 
 # Stream App Service logs
-az webapp log tail --name spe-api-prod-* --resource-group rg-spaarke-prod-westus2
+az webapp log tail --name sprk-{customerId}-prod-api --resource-group rg-spaarke-{customerId}-prod
 ```
 
 ### 9.4 Error Code Reference
@@ -845,16 +845,19 @@ curl https://spaarke-bff-dev.azurewebsites.net/healthz
 
 **Use when**: API deployment caused issues.
 
+First follow step 3 of the [BFF emergency procedure](../procedures/bff-deploy-emergency.md#procedure): it needs the owner's approval, and some
+builds must not be followed by an older one.
+
 ```powershell
 # Swap production back to staging (previous version)
 az webapp deployment slot swap `
-  --resource-group rg-spaarke-prod-westus2 `
-  --name spe-api-prod-* `
+  --resource-group rg-spaarke-{customerId}-prod `
+  --name sprk-{customerId}-prod-api `
   --slot staging `
   --target-slot production
 
 # Verify
-curl https://spe-api-prod-*.azurewebsites.net/healthz
+curl https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
 ```
 
 ### 11.4 Rollback Decision Tree
@@ -922,20 +925,20 @@ Is add-in causing Office crashes?
 |----------|-----|
 | M365 Admin Center | https://admin.microsoft.com |
 | Azure Portal | https://portal.azure.com |
-| BFF API Health | https://spe-api-prod-*.azurewebsites.net/healthz |
+| BFF API Health | https://sprk-{customerId}-prod-api.azurewebsites.net/healthz |
 | Static Assets | https://addins.spaarke.com (production) |
 
 ### Key Commands
 
 ```powershell
 # Check API health
-curl https://spe-api-prod-*.azurewebsites.net/healthz
+curl https://sprk-{customerId}-prod-api.azurewebsites.net/healthz
 
 # Stream logs
-az webapp log tail --name spe-api-prod-* --resource-group rg-spaarke-prod-westus2
+az webapp log tail --name sprk-{customerId}-prod-api --resource-group rg-spaarke-{customerId}-prod
 
 # Restart API
-az webapp restart --name spe-api-prod-* --resource-group rg-spaarke-prod-westus2
+az webapp restart --name sprk-{customerId}-prod-api --resource-group rg-spaarke-{customerId}-prod
 ```
 
 ### Key Contacts

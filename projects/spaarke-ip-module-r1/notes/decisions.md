@@ -89,3 +89,30 @@
 
 - **Decided ("Yes protected can be copied"):** the owner's rule of 2026-11-26/27 for field mapping holds for IP rights and families as it does for matters: a record filed under one gets the values the mapping rules name, protected fields included.
 - **Never copied from a right, as told to the owner with the question:** `sprk_accesspermission` and `sprk_issecure`. `sprk_familyvalues` stays refused as a source. The list is on the IP branch before that branch goes to master.
+
+## 2026-12-26: the day a right ended, when a person closes it (owner)
+
+- **Decided ("Yes follow recommendation"):** the form that closes a right asks on which day the right ended. The field is optional. The day is stored with the closing; left empty, the closing says "not known" and the earlier reinstatement deadline is used.
+
+## 2026-12-26: the history on a right that names the person (owner)
+
+- **Decided ("Before customers, follow recommendation"):** the history on the IP Right form (DEF-61, #4728) is built before customers use the IP module. The renewal work goes first, and the first DEV build does not wait for it.
+
+## 2026-12-27: the filing date of European national parts and the unitary patent (owner)
+
+- **Decided ("Yes"):** the national parts of a European patent (`XX-PAT-VAL`) and the unitary patent (`EP-PAT-UP`) take their filing date from the European patent. For a European patent that came through the PCT that is the international filing date.
+
+## 2026-12-27: the follow-up job for changed rights and the shared job table (owner)
+
+- **Decided ("Yes allow it"):** the follow-up job for changed rights (`IpFactsChangedJob`, job type 10) may update its own rows in `sprk_processingjob`: its place and its status, on the row version read. It is the named entry for `IpProcessingJobStore` in `RunnerCoreConsumerCensusTests.ClaimWriters`.
+
+## 2026-12-27: an Action that a person deleted can be recorded again (owner, given to uac-r2)
+
+- **Decided:** "If an action is deleted versus closed/inactivated , it should not be blocked from being recreated; e.g., of an action is entered with the wrong date and deleted, and then user re-enters with the correct date". It holds for a right's creating Action too. Design first, agreed with unified-access-control-r2 and the rules engine; nothing is built yet.
+
+## 2026-12-29: when the IP branch goes to master (owner)
+
+- **Decided ("After filing type and patent protection"):** `work/spaarke-ip-module-r1` goes to master once, after the lock target `IpRightTypeAndParent` is on it. It covers master only: a dev deploy and every live step need a go of their own.
+
+Later the same day, on pull request #4888: "merge when completed and then continue with next work items". It is merged when every check on its head is green and uac-r2 agrees to that head; after that the next IP work items go on. This covers master only: a dev deploy and every live step need their own go.
+

@@ -276,7 +276,7 @@ public class AiAuthorizationFilter : IEndpointFilter
     // =====================================================================================================
 
     /// <summary>How a host context is authorized (owner round 16 item 2).</summary>
-    private enum HostKind
+    internal enum HostKind
     {
         /// <summary>No host context.</summary>
         None,
@@ -298,7 +298,7 @@ public class AiAuthorizationFilter : IEndpointFilter
     }
 
     /// <summary>The checks one chat request needs, collected before any of them runs.</summary>
-    private sealed class ChatContextChecks
+    internal sealed class ChatContextChecks
     {
         public HashSet<Guid> Documents { get; } = [];
 
@@ -325,7 +325,7 @@ public class AiAuthorizationFilter : IEndpointFilter
     /// <see cref="SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet"/> (no new map); the document and
     /// analysis kinds are the two named types above plus the analysis sentinel.
     /// </summary>
-    private static (HostKind Kind, string? EntitySet, Guid RecordId) Classify(ChatHostContext? host)
+    internal static (HostKind Kind, string? EntitySet, Guid RecordId) Classify(ChatHostContext? host)
     {
         if (host is null)
         {
@@ -458,7 +458,7 @@ public class AiAuthorizationFilter : IEndpointFilter
             return rejection;
         }
 
-        if (!await AreChatContextChecksAllowedAsync(httpContext, checks, userId))
+        if (await AreChatContextChecksAllowedAsync(httpContext, checks, userId) != FinanceCheckVerdict.Allowed)
         {
             return ChatContextDenied(httpContext);
         }
@@ -581,9 +581,10 @@ public class AiAuthorizationFilter : IEndpointFilter
     /// <summary>
     /// The STORED session context a turn will use: the document (a GUID → document Read; an SPE drive-item id → the
     /// caller's SPE read, which needs the recorded drive), every additional document, the host (an unsupported type is
-    /// dropped and the drop persisted; a malformed one cannot be decided) and the playbook.
+    /// dropped and the drop persisted; a malformed one cannot be decided) and the playbook. What is added here, the playbook
+    /// apart, is stored with every ledger row of the session (<see cref="SessionLedger.DocumentRefOf"/>).
     /// </summary>
-    private static void AddStoredContext(ChatSession session, ChatContextChecks checks, bool includeDocument, bool includePlaybook)
+    internal static void AddStoredContext(ChatSession session, ChatContextChecks checks, bool includeDocument, bool includePlaybook)
     {
         if (includeDocument)
         {
@@ -674,10 +675,11 @@ public class AiAuthorizationFilter : IEndpointFilter
     /// <see cref="IAiAuthorizationService"/>, records via <see cref="AuthorizationService.GetCallerRecordAccessAsync"/>
     /// (Read), analysis hosts via the analysis-read rule (<see cref="IsAnalysisReadableAsync"/>), SPE items via the
     /// caller's own OBO read (<see cref="ISpeFileOperations.GetFileMetadataAsUserAsync"/>), playbooks via the playbook-use
-    /// decision. Any denial, an undecidable id, a missing service or token, or a fault
-    /// answers false.
+    /// decision. A denial or an undecidable id answers <see cref="FinanceCheckVerdict.Denied"/>; a missing service or a fault
+    /// answers <see cref="FinanceCheckVerdict.Faulted"/>, except for an analysis host or a playbook: their rules answer a fault
+    /// with a refusal. Only <see cref="FinanceCheckVerdict.Allowed"/> lets a chat request through.
     /// </summary>
-    private async Task<bool> AreChatContextChecksAllowedAsync(HttpContext httpContext, ChatContextChecks checks, string userId)
+    private async Task<FinanceCheckVerdict> AreChatContextChecksAllowedAsync(HttpContext httpContext, ChatContextChecks checks, string userId)
     {
         var ct = httpContext.RequestAborted;
         try
@@ -685,7 +687,7 @@ public class AiAuthorizationFilter : IEndpointFilter
             if (checks.Undecidable)
             {
                 _logger?.LogWarning("[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: a stored id cannot be decided", userId);
-                return false;
+                return FinanceCheckVerdict.Denied;
             }
 
             if (checks.Documents.Count > 0)
@@ -697,7 +699,7 @@ public class AiAuthorizationFilter : IEndpointFilter
                     _logger?.LogWarning(
                         "[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: {Count} document(s) not readable",
                         userId, checks.Documents.Count);
-                    return false;
+                    return documents.AnswerIncomplete ? FinanceCheckVerdict.Faulted : FinanceCheckVerdict.Denied;
                 }
             }
 
@@ -707,7 +709,7 @@ public class AiAuthorizationFilter : IEndpointFilter
                 if (authorizationService is null)
                 {
                     _logger?.LogWarning("[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: no record-rights service", userId);
-                    return false;
+                    return FinanceCheckVerdict.Faulted;
                 }
 
                 var token = TokenHelper.ExtractBearerTokenOrNull(httpContext);
@@ -719,7 +721,7 @@ public class AiAuthorizationFilter : IEndpointFilter
                         _logger?.LogWarning(
                             "[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: no Read on {EntitySet}({RecordId}) [{Source}]",
                             userId, entitySet, recordId, source);
-                        return false;
+                        return snapshot.Faulted ? FinanceCheckVerdict.Faulted : FinanceCheckVerdict.Denied;
                     }
                 }
 
@@ -729,7 +731,7 @@ public class AiAuthorizationFilter : IEndpointFilter
                     {
                         _logger?.LogWarning(
                             "[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: analysis host {AnalysisId} not readable", userId, analysisId);
-                        return false;
+                        return FinanceCheckVerdict.Denied;
                     }
                 }
             }
@@ -740,28 +742,38 @@ public class AiAuthorizationFilter : IEndpointFilter
                 if (files is null)
                 {
                     _logger?.LogWarning("[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: no SPE file service", userId);
-                    return false;
+                    return FinanceCheckVerdict.Faulted;
                 }
 
                 foreach (var (driveId, itemId) in checks.SpeItems)
                 {
-                    // The caller's OWN read of the item (OBO): a null (not found / no access) or a fault denies.
-                    var item = await files.GetFileMetadataAsUserAsync(httpContext, driveId, itemId, ct);
+                    // The caller's OWN read of the item (OBO): a null (not found) or an access refusal denies; a fault is no answer.
+                    Sprk.Bff.Api.Models.FileHandleDto? item;
+                    try
+                    {
+                        item = await files.GetFileMetadataAsUserAsync(httpContext, driveId, itemId, ct);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        item = null;
+                    }
+
                     if (item is null)
                     {
                         _logger?.LogWarning(
                             "[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: SPE item not readable as the caller", userId);
-                        return false;
+                        return FinanceCheckVerdict.Denied;
                     }
 
                     // Task 188 round 4b (R4a-1) / 4c: when the item is a document's file, the document decision. Keyed on
                     // the CANONICAL item id SPE returned, not the stored string.
-                    if (!await IsSpeItemShownToCallerAsync(httpContext, item.Id, ct))
+                    var shown = await IsSpeItemShownToCallerAsync(httpContext, item.Id, ct);
+                    if (shown != FinanceCheckVerdict.Allowed)
                     {
                         _logger?.LogWarning(
-                            "[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: the SPE item's document is hidden from the caller",
-                            userId);
-                        return false;
+                            "[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: the SPE item's document is not shown to the caller ({Verdict})",
+                            userId, shown);
+                        return shown;
                     }
                 }
             }
@@ -772,11 +784,11 @@ public class AiAuthorizationFilter : IEndpointFilter
                 {
                     _logger?.LogWarning(
                         "[AI-AUTH-FILTER] Chat-context DENIED for caller {UserId}: playbook {PlaybookId} not usable", userId, playbookId);
-                    return false;
+                    return FinanceCheckVerdict.Denied;
                 }
             }
 
-            return true;
+            return FinanceCheckVerdict.Allowed;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -785,8 +797,30 @@ public class AiAuthorizationFilter : IEndpointFilter
         catch (Exception ex)
         {
             _logger?.LogError(ex, "[AI-AUTH-FILTER] Chat-context decision faulted for caller {UserId}; denying (fail closed)", userId);
-            return false;
+            return FinanceCheckVerdict.Faulted;
         }
+    }
+
+    /// <summary>
+    /// Whether the caller may read the document a stored session names by its SPE item id: the check every turn of that
+    /// session makes, for a route that returns the session's drafts. A fault answers <see cref="FinanceCheckVerdict.Faulted"/>.
+    /// </summary>
+    internal Task<FinanceCheckVerdict> DecideStoredSpeDocumentReadAsync(HttpContext httpContext, string documentId, string? driveId)
+    {
+        var checks = new ChatContextChecks();
+        AddStoredDocument(documentId, driveId, checks);
+        return AreChatContextChecksAllowedAsync(httpContext, checks, CallerResolution.ResolveObjectId(httpContext.User) ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Whether the caller may read the record a stored ledger row belongs to: the check a turn makes for a record host. A fault
+    /// answers <see cref="FinanceCheckVerdict.Faulted"/>.
+    /// </summary>
+    internal Task<FinanceCheckVerdict> DecideStoredRecordReadAsync(HttpContext httpContext, string entitySet, Guid recordId)
+    {
+        var checks = new ChatContextChecks();
+        checks.Records.Add((entitySet, recordId, "session.ledger"));
+        return AreChatContextChecksAllowedAsync(httpContext, checks, CallerResolution.ResolveObjectId(httpContext.User) ?? string.Empty);
     }
 
     /// <summary>The narrowing's log label for a chat SPE item (no ids).</summary>
@@ -809,11 +843,11 @@ public class AiAuthorizationFilter : IEndpointFilter
     /// </list>
     /// An internal systemuser: nothing is read and nothing changes. Logs counts only.
     /// </summary>
-    private async Task<bool> IsSpeItemShownToCallerAsync(HttpContext httpContext, string itemId, CancellationToken ct)
+    private async Task<FinanceCheckVerdict> IsSpeItemShownToCallerAsync(HttpContext httpContext, string itemId, CancellationToken ct)
     {
         if (!await InternalPlaneDocumentNarrowing.IsExternalOrUnknownCallerAsync(httpContext, SpeItemNarrowingSurface, _logger, ct))
         {
-            return true;
+            return FinanceCheckVerdict.Allowed;
         }
 
         var entities = httpContext.RequestServices.GetService<Spaarke.Dataverse.IGenericEntityService>();
@@ -821,7 +855,7 @@ public class AiAuthorizationFilter : IEndpointFilter
         if (entities is null || user is null)
         {
             _logger?.LogWarning("[AI-AUTH-FILTER] {Surface}: no Dataverse client; denying (fail closed)", SpeItemNarrowingSurface);
-            return false;
+            return FinanceCheckVerdict.Faulted;
         }
 
         // (1) App-only, as the Compose gate finds the row of a drive item (a throw is caught by the caller: deny).
@@ -840,12 +874,12 @@ public class AiAuthorizationFilter : IEndpointFilter
             || rows.ValueKind != System.Text.Json.JsonValueKind.Array)
         {
             _logger?.LogWarning("[AI-AUTH-FILTER] {Surface}: the item's document read failed; denying (fail closed)", SpeItemNarrowingSurface);
-            return false;
+            return response.StatusCode == StatusCodes.Status403Forbidden ? FinanceCheckVerdict.Denied : FinanceCheckVerdict.Faulted;
         }
 
         if (appOnlyRow is null && rows.GetArrayLength() == 0)
         {
-            return true;
+            return FinanceCheckVerdict.Allowed;
         }
 
         var documentIds = new HashSet<Guid>();
@@ -869,11 +903,13 @@ public class AiAuthorizationFilter : IEndpointFilter
         if (documentIds.Count == 0)
         {
             _logger?.LogWarning("[AI-AUTH-FILTER] {Surface}: the item's document rows carry no usable id; denying", SpeItemNarrowingSurface);
-            return false;
+            return FinanceCheckVerdict.Denied;
         }
 
         var decision = await _authorizationService.AuthorizeAsync(httpContext.User, documentIds.ToList(), httpContext, ct);
-        return decision.AuthorizedDocumentIds.Count > 0;
+        return decision.AuthorizedDocumentIds.Count > 0 ? FinanceCheckVerdict.Allowed
+            : decision.AnswerIncomplete ? FinanceCheckVerdict.Faulted
+            : FinanceCheckVerdict.Denied;
     }
 
     /// <summary>

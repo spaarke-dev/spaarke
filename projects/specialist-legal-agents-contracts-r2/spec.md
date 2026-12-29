@@ -246,7 +246,7 @@ No other ADR tensions surfaced at design time.
 | Reuse: redline reader | Markup reader via engine job, or Compose's `DocxAnnotationReader`? | Principle: one component unless a second is technically or product-superior; "What is the answer here?" Answered: the markup reader is superior for this use (reuse-scan §2) | FR-18, FR-23; Compose keeps its reader for its own purpose |
 | Phase 0 | Close now without 025? | "Close Phase 0 now" | 025 carries to r3; Phase 1 is not blocked on the patent upload |
 | D-A13 | Legal for Cowork? | Off for Spaarke users; the Word plugin stays (2026-12-05) | FR-22, FR-25, FR-27 |
-| D-A12 | Front door? | One agent per area plus starters; layers; nothing switches off automatically (2026-12-05) | FR-13, FR-14, FR-24 |
+| D-A12 | Front door? | One agent per area plus starters; layers; nothing switches off automatically (2026-12-05). Replaced in part 2026-12-23: one Spaarke agent, contracts is a function of it (`docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §6.1) | FR-13, FR-14, FR-24 |
 
 ## Assumptions
 

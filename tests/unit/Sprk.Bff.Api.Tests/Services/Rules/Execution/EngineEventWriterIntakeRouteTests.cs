@@ -28,6 +28,8 @@ public sealed class EngineEventWriterIntakeRouteTests
             ["MarkMissedAsync/3"] = (EngineEventWriter.MissRouteCode, (w, id) => w.MarkMissedAsync(Intake, new EngineEventMiss(id, Stamp, Day, Day), CancellationToken.None)),
             ["CloseByActionAsync/3"] = (EngineEventWriter.ActionCloseRouteCode,
                 (w, id) => w.CloseByActionAsync(Intake, new EngineEventActionClose(id, Stamp, MissWorld.SourceAction, ContentCompletionOutcome.Completed, Day, 1), CancellationToken.None)),
+            ["EndNoticeAsync/4"] = (EngineEventWriter.NoticeEndRouteCode, (w, id) => w.EndNoticeAsync(Intake,
+                new EngineEventNoticeEnd(id, RightNoticeSamples.Never, MissWorld.Right, ContentCompletionOutcome.Completed, "sample.corrected", Day, 1), RightNoticeSamples.Kinds, CancellationToken.None)),
             ["ReplaceHeldChangesAsync/3"] = (EngineEventWriter.ReplaceRouteCode,
                 (w, id) => w.ReplaceHeldChangesAsync(Intake, new EngineEventHeldReplacement(Stamp, MissWorld.SourceAction, id, EngineEventColumns.BaseDate), CancellationToken.None)),
             ["PlanHeldItemAgainAsync/3"] = (EngineEventWriter.HeldPlanRouteCode,

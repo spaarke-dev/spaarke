@@ -305,7 +305,10 @@ public static class ChildRecordEndpoints
                 "record is created owned by the Secure Record Owners team and shared to the caller before anything else. " +
                 "An IP right (sprk_ipright) created in an active stage (neither Planned nor Closed) needs the base date its filing " +
                 "type's creating-action code names (400 ip_base_date_required), and a filing type (400 ip_filing_type_required); a code " +
-                "that cannot be read, is empty or names no known date is 500 ip_check_failed. Nothing is created.")
+                "that cannot be read, is empty or names no known date is 500 ip_check_failed. Nothing is created. An IP right on a phase route " +
+                "gets the filing date recorded on its PCT application when it gives none (400 ip_filing_date_not_pct for another one); with none " +
+                "recorded its filing date is before the national-phase entry date (400 ip_filing_date_is_entry_date, ip_filing_date_after_entry). A validation " +
+                "or a unitary patent gets the one recorded on its European patent the same way (400 ip_filing_date_not_european for another one).")
             .Produces(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

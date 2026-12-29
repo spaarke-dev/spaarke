@@ -260,6 +260,11 @@ internal sealed class FakeActionRecorder : ICandidateActionRecorder
     /// <summary>When set, every call answers this instead of recording.</summary>
     public CandidateRecordResult? Force { get; set; }
 
+    /// <summary>What the look at the right answers; null: it takes an Action.</summary>
+    public string? RightRefusal { get; set; }
+
+    public Task<string?> RightRefusalAsync(DocketCandidate candidate, CancellationToken ct) => Task.FromResult(RightRefusal);
+
     public async Task<CandidateRecordResult> RecordAsync(DocketCandidate candidate, string correlationId, CancellationToken ct)
     {
         await Task.Yield(); // let a concurrent confirm interleave

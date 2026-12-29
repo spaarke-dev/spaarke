@@ -310,6 +310,10 @@ describe('the answer to a reinstatement', () => {
       'the server says that it could not confirm it',
       async () => failed(500, { title: 'Record not saved', errorCode: 'ip_reinstatement.not_confirmed' }),
     ],
+    [
+      'the server says that it could not confirm the save',
+      async () => failed(500, { title: 'Record not saved', errorCode: 'ip_save_not_confirmed' }),
+    ],
   ])('unknown: %s', async (_name, reply) => {
     expect((await send(reply).answer).outcome).toBe('unknown');
   });

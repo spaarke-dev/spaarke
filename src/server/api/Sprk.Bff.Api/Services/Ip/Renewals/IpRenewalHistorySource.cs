@@ -99,6 +99,17 @@ internal static class IpRenewalHistorySource
         return answer.MoreRecords ? throw new InvalidOperationException("The renewal rows did not fit in one page.") : answer.Entities;
     }
 
+    /// <summary>The right that the row at <paramref name="rowId"/> names, and nothing else of the row: what an access check needs before a caller may hear anything of
+    /// it. Null when there is no such row. No answer throws.</summary>
+    internal static async Task<Guid?> ReadRightOfAsync(IGenericEntityService entities, Guid rowId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet(IpRenewalPeriodWriter.RightColumn), TopCount = 1 };
+        query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, rowId);
+        var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("The renewal row was not answered.");
+        return answer.Entities.FirstOrDefault()?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id;
+    }
+
     /// <summary>
     /// The kind of every creator of <paramref name="rows"/> that is not <paramref name="me"/>, and of every on-behalf-of user of a person's row:
     /// each user read once, none when every row is this application's. A completed read that finds no such user is an answer

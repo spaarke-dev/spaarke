@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Spaarke.Rules.SignalMap;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
@@ -155,6 +156,24 @@ public sealed class OfficeNoticeTimeoutTests
         detector.Detect(Notice(Place.Numbers, FromOffice)).Should().NotBeNull();
         detector.Detect(lunch).Should().BeNull();
         log.Lines.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "FR-31: a signal-map pattern that does not finish is a time-out, never a weaker placing")]
+    [InlineData("aaaa", false)]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!", true)]
+    public void ASignalMapPatternThatDoesNotFinish_IsATimeOut(string firstLine, bool timesOut)
+    {
+        var maps = Loaded().Index!.Content.SignalMaps;
+        var title = maps.SelectMany(m => m.Entries).First(e => e.Value == "Non-Final Office Action");
+        var other = new SignalPatternRule(title with { Id = "US-PAT-9999", Scope = title.Scope with { Offices = ["JP"] } }, "^(a+)+$");
+        var resolver = new SignalMapResolver(maps, [other], TimeSpan.FromMilliseconds(50));
+        var message = Notice(Place.Date, FromOffice) with { Subject = null, BodyText = firstLine + "\nNon-Final Office Action" };
+
+        var recognition = Detector(new OfficeSignalMapSource(), patterns: Patterns).Recognise(message, resolver);
+
+        (recognition.Code == OfficeNoticeDetector.TimedOutCode).Should().Be(timesOut);
+        recognition.Resolution?.ActionTypeCode.Should().Be("US.PAT.OA.NONFINAL.MAILED");
+        (recognition.Resolution is null).Should().Be(timesOut);
     }
 
     [Fact(DisplayName = "FR-31: every pattern in use keeps its time limit")]

@@ -106,6 +106,36 @@ public class RunDiagnosticsTests
         WithExecution(diagnostics, [new("i", "CreateTask", "Auto", "Applied", null)], null).Should().BeEmpty("a later delivery that applied it says so");
     }
 
+    [Fact(DisplayName = "405ap: a period that is not raised because an earlier planner made its plan is listed once, as the execution shows it, whatever the number of its intents; the run is completed with diagnostics")]
+    public void A_period_of_an_earlier_planner_is_listed_once()
+    {
+        const string code = "rules.exec.renewal_planner_too_old";
+        var shown = new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, "US-PAT-MAINT-FEE", "period:1", Code: code);
+
+        var kept = RunDiagnostics.WithExecution([], [new("i", "RaiseRenewal", "Auto", "NotChosen", code), new("j", "CreateTask", "Auto", "NotChosen", code)], null, [shown], out _);
+
+        kept.Should().Equal(shown);
+        RunDiagnostics.StatusOf(kept).Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+    }
+
+    [Theory(DisplayName = "405ap: a Task that is not proven, or has another Task type, is listed once in a run: with its id when the execution shows the row; without one when no row, or only another one, is shown")]
+    [InlineData("rules.exec.period_task_unproven")]
+    [InlineData("rules.exec.period_task_other_type")]
+    public void A_row_shown_with_its_id_is_listed_once(string code)
+    {
+        var (row, another) = (Guid.NewGuid(), Guid.NewGuid());
+        var shown = new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, "US-PAT-MAINT-FEE", "period:1", Code: code, RowIds: [row]);
+        var bare = new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review);
+        IReadOnlyList<RunDiagnostic> With(params Guid?[] rows) =>
+            RunDiagnostics.WithExecution([], rows.Select(r => new IntentOutcome("i", "CreateTask", "Auto", "NotChosen", code, LookalikeEventId: r)).ToList(), null, [shown], out _);
+
+        With(row, row).Should().Equal(shown);
+        With(row, another).Should().Equal(shown, bare);
+        With(row, null).Should().Equal(shown, bare);
+        RunDiagnostics.WithExecution([], [new("i", "CreateTask", "Auto", "NotChosen", code, LookalikeEventId: row)], null, [shown with { Code = "rules.exec.period_open_side_kept" }], out _)
+            .Should().HaveCount(2, "the row is shown for something else");
+    }
+
     [Fact(DisplayName = "405n: the renewal periods a delivery shows come first and replace an earlier delivery's; when the cap leaves something out, the caller is told")]
     public void What_the_execution_shows_comes_first_and_the_cap_is_told()
     {

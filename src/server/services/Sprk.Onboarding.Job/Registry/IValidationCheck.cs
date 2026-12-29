@@ -1,4 +1,8 @@
 using System.Text.Json.Nodes;
+using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Mapping.Users;
+using Sprk.Onboarding.Job.Stages.Extract;
+using Sprk.Onboarding.Job.Stages.Map;
 
 namespace Sprk.Onboarding.Job.Registry;
 
@@ -12,12 +16,41 @@ public interface IValidationCheck
     /// <summary>The name of the check's section in the report.</summary>
     string SectionName { get; }
 
-    /// <summary>Checks the mapped rows of the batch <paramref name="batchId"/>.</summary>
-    /// <param name="batchId">The batch.</param>
+    /// <summary>Checks the mapped rows that <paramref name="context"/> names.</summary>
+    /// <param name="context">The batch, the runs whose rows are checked, and the tables to check.</param>
     /// <param name="report">Takes one row the check rejects or warns about. The check hands over each finding as it finds it, awaits the
     /// call and keeps none, so a finding on every row costs no memory.</param>
     /// <param name="ct">Cancels the check.</param>
-    Task<ValidationCheckResult> CheckAsync(Guid batchId, Func<RowFinding, ValueTask> report, CancellationToken ct);
+    Task<ValidationCheckResult> CheckAsync(ValidationContext context, Func<RowFinding, ValueTask> report, CancellationToken ct);
+}
+
+/// <summary>What a check is given. A check takes staged rows and counts under these run ids only.</summary>
+/// <param name="BatchId">The batch.</param>
+/// <param name="Definition">The mapping version the map run applied.</param>
+/// <param name="Mapping">The summary of the map run whose rows and counts are checked. When the run stopped it names no table.</param>
+/// <param name="Extract">The summary of the extract that map run read.</param>
+/// <param name="Profile">The sections of that extract's profile, by name.</param>
+public sealed record ValidationContext(
+    Guid BatchId, MappingDefinition Definition, MappingSummary Mapping, ExtractSummary Extract, JsonObject Profile)
+{
+    /// <summary>The map run whose rows and counts are checked.</summary>
+    public Guid MapRunId => Mapping.MapRunId;
+
+    /// <summary>The extract run that map run read.</summary>
+    public Guid ExtractRunId => Mapping.ExtractRunId;
+
+    /// <summary>Per table the columns that give somebody access, as the owner-answers route names them, in any case. A table without an entry is not known,
+    /// and the section of that route blocks.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyCollection<string>> ConferringColumns { get; init; } = new Dictionary<string, IReadOnlyCollection<string>>();
+
+    /// <summary>What the first call of the owner-answers route in this run said, or null when none was made.</summary>
+    public OwnerAnswersResult? FirstOwnerAnswers { get; init; }
+
+    /// <summary>Per table the rows that the schema check rejected; empty before that check has run.</summary>
+    public IReadOnlyDictionary<string, IReadOnlySet<StagedRowPosition>> RejectedBySchema { get; init; } = new Dictionary<string, IReadOnlySet<StagedRowPosition>>();
+
+    /// <summary>The load plan's tables, each once, in load order. A check reads these, never the store's list of tables.</summary>
+    public IReadOnlyList<string> Tables { get; } = [.. (Mapping.Tables ?? []).Select(table => table.Table)];
 }
 
 /// <summary>What one check found, next to the rows it handed over.</summary>

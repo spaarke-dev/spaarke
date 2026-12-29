@@ -68,7 +68,7 @@ The export of a platform table holds only the columns we added, so `firstname`, 
 ## The plug-in seams
 
 - **Arguments are checked when the definition loads.** `ITransformFunction.CheckArguments` gets each argument as a source column or a constant and returns the reasons, after the loader has checked the number. `IQualityRule.CheckArguments` also gets the table's descriptor, because only the rule knows which of its arguments are columns.
-- **`TransformResult.RuleDetail`** is what the provenance names as the rule when the function's name does not say enough (055: `docket_crosswalk:{entry key hash}`).
+- **`TransformResult.RuleDetail`** is what the provenance names as the rule when the function's name does not say enough (055: `docket_crosswalk:{entry key hash}`). (Since task 034 slice 2: only when it depends on the row; the map stage stages it as `$rule.{column}`.)
 - **`code_list` and `user_ref` read the batch's loaded definition**, prepared before the rows are mapped. `Apply` is synchronous and reads nothing.
 - **Findings are handed over one by one.** A check calls `report` for each row it rejects or warns about and returns the section and whether it blocks. The section's counts are only known after the last row, so a stream returned with them would need a second pass; the call does it in one. A quality rule judges one row and returns its answer, so it has nothing to stream: the check that runs the rules hands the findings over.
 - **A finding names the staged row** by part and 1-based row number (`StagedRowPosition`), the key `IStagingStore` keeps rows under (019 notes). The source id may be null.

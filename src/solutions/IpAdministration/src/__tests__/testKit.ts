@@ -3,7 +3,7 @@
  */
 
 import { ApiError, AuthError } from '@spaarke/auth';
-import type { FilingTypeChange, IpAdminApi, NumberingSetting, RenumberResult } from '../services/ipAdminApi';
+import type { FilingTypeChange, IpAdminApi, NumberingSetting, RenumberResult, UnfinishedList } from '../services/ipAdminApi';
 import type { FilingTypeRow, IpAdminReads, RecordHit } from '../services/ipAdminReads';
 import type { ApiFailure, ApiResult } from '../../../_ebilling-shared/apiFailure';
 
@@ -33,6 +33,8 @@ export const rightHit: RecordHit = { id: RIGHT_ID, kind: 'right', referenceNumbe
 
 export const numbering: NumberingSetting = { pattern: '{type}{yyyy}-{seq:4}', scope: 'firm', problem: null };
 
+export const nothingUnfinished: UnfinishedList = { entries: [], othersExist: false, notRead: [], notComplete: false };
+
 export const ok = <T,>(value: T): ApiResult<T> => ({ ok: true, value });
 export const bad = (f: Partial<ApiFailure> = {}): ApiResult<never> => ({ ok: false, failure: failure(f) });
 
@@ -43,6 +45,7 @@ export function fakeApi(over: Partial<IpAdminApi> = {}): IpAdminApi & { [K in ke
     setNumbering: jest.fn(async (pattern: string, scope) => ok({ pattern, scope, problem: null } as NumberingSetting)),
     changeFilingType: jest.fn(async (_id: string, _change: FilingTypeChange) => ok(null)),
     renumber: jest.fn(async (_kind, _id: string, number: string) => ok({ referenceNumber: number, alias: 'OLD-1, FAM-0001-US01C' } as RenumberResult)),
+    getUnfinished: jest.fn(async () => ok(nothingUnfinished)),
     ...over,
   } as never;
 }

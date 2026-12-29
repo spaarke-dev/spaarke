@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>The create</b> (<see cref="CheckCreateAsync"/>): a right created with no stage, in Planned or Closed is unchanged. A right created in
 /// an active stage (its lifecycle derived exactly as the status rule derives and writes it, <see cref="IpStatusRules.ResolveAsync"/>) with no
 /// filing type is 400 <see cref="IpErrorCodes.FilingTypeRequired"/>; with the matching date missing 400 <see cref="IpErrorCodes.BaseDateRequired"/>
-/// naming the date; a filing type whose code cannot be read, is null or empty, or names no known date is 500 <see cref="IpErrorCodes.CheckFailed"/>
+/// naming the date, unless the right takes its filing date from its parent (<see cref="IpInternationalFilingDateRule"/>); a filing type whose code cannot be read, is null or empty, or names no known date is 500 <see cref="IpErrorCodes.CheckFailed"/>
 /// (the last two with the raiser's Warning codes as <see cref="PreWriteRefusal.LogCode"/>). It is a pre-write rule: it answers before the
 /// right's one write, so nothing of the right is written.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>IpStageChange.BaseDateRefusalAsync</c> (the rule on the stage route)
@@ -212,6 +212,16 @@ internal static class IpBaseDateRule
             return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, CreateCheckFailedDetail));
 
         var verdict = Decide(value as string, column => HasValue(row, column));
+
+        // Each create rule sees the row as it was sent, so the filing date a right takes from its parent (IpInternationalFilingDateRule, which ran before
+        // this one) is asked again here. Its answer is this rule's: the date, how long it may be used, or a check that was not completed.
+        if (verdict is { Kind: VerdictKind.BaseDateRequired, DateColumn: IpBaseDateMap.FilingDateColumn })
+        {
+            var taken = await IpInternationalFilingDateRule.CheckCreateAsync(row, read, ct).ConfigureAwait(false);
+            if (taken.Refusal is not null || taken.AdditionalColumns.Count > 0)
+                return taken;
+        }
+
         return verdict.Kind switch
         {
             VerdictKind.Allowed => PreWriteResult.Admit,

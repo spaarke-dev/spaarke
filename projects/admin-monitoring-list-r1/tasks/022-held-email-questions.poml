@@ -4,7 +4,7 @@
     <title>Held e-mail: settle the two open questions</title>
     <phase>3 More producers and e-mail</phase>
     <gate>after 017</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; design work</rigor-reason>
     <model-tier>opus</model-tier>
@@ -75,6 +75,8 @@
     <criterion testable="true">Both questions are answered, or one owner question with a recommendation is asked.</criterion>
     <criterion testable="true">spec.md no longer lists an answered question as open.</criterion>
   </acceptance-criteria>
+  <notes>Result in notes/022-held-email.md. The owner chose the commands and a clickable list on 2026-12-28; task 023 is split into 023, 023b, 023c and 023d. Two defects found while reading are filed: spaarke-dev/spaarke#4824 and #4825.
+rework: none task 022</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

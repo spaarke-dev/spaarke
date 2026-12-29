@@ -43,12 +43,14 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
 
     private readonly Harness _access = new();
 
-    private RecordUpdateService Service(IDataverseUserClient? user = null, IServiceScopeFactory? scopes = null) =>
+    private RecordUpdateService Service(
+        IDataverseUserClient? user = null, IServiceScopeFactory? scopes = null, IHttpContextAccessor? requests = null) =>
         new(user ?? _user, _world.AfterWriteRestamp, NullLogger<RecordUpdateService>.Instance,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
             scopes,
-            appOnlyEntities: Sprk.Bff.Api.Tests.DataMutation.Communication.PrivateMessageGuardFixtures.NoPrivateMessage());
+            appOnlyEntities: Sprk.Bff.Api.Tests.DataMutation.Communication.PrivateMessageGuardFixtures.NoPrivateMessage(),
+            requests: requests);
 
     /// <summary>The scopes the "Assigned *" after-write step opens, over the PRODUCTION materializer and its test doubles.</summary>
     private IServiceScopeFactory AccessScopes()
@@ -79,6 +81,47 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
     {
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();
+    }
+
+    // ── #4817: an update of a standing-grant table forgets the request's access reads ─────────────
+
+    [Theory]
+    [InlineData("sprk_organization", false, false, true)]
+    [InlineData("sprk_organization", true, false, true)]
+    [InlineData("sprk_organization", false, true, true)]
+    [InlineData("sprk_organization", true, true, true)]
+    [InlineData("contact", false, false, true)]
+    [InlineData("sprk_matter", false, false, false)]
+    public async Task ApplyAsync_OnAContactOrAnOrganization_MakesTheRequestForgetItsAccessReads_AlsoWhenTheWriteThrows(
+        string table, bool versioned, bool writeThrows, bool forgets)
+    {
+        ScriptMetadata($"EntityDefinitions(LogicalName='{table}')", $"{table}s", $"{table}id");
+        _user.PatchFault = writeThrows ? new HttpRequestException("the write timed out") : null;
+        var request = new DefaultHttpContext();
+        var memo = RequestAccessMemo.For(request)!;
+        await memo.GetOrReadAsync(
+            RequestAccessMemo.StandingGrantKey(table, Guid.Parse(Matter)), _ => Task.FromResult(StandingGrantState.NotHeld),
+            standing => standing.IsProven, CancellationToken.None);
+        memo.Count.Should().Be(1);
+
+        var apply = () => Service(requests: new HttpContextAccessorOf(request)).ApplyAsync(
+            Request(table, Matter, """{"sprk_name":"Renamed"}"""),
+            versioned ? RecordUpdateConcurrency.CopilotVersioned(42) : RecordUpdateConcurrency.ChatUnconditional, CancellationToken.None);
+        if (writeThrows)
+        {
+            await apply.Should().ThrowAsync<HttpRequestException>();
+        }
+        else
+        {
+            (await apply()).Kind.Should().Be(RecordUpdateOutcomeKind.Written);
+        }
+
+        memo.Count.Should().Be(forgets ? 0 : 1);
+    }
+
+    private sealed class HttpContextAccessorOf(HttpContext context) : IHttpContextAccessor
+    {
+        public HttpContext? HttpContext { get; set; } = context;
     }
 
     // ── concurrency: versioned (Copilot) and unconditional (chat) ─────────────

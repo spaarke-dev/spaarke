@@ -61,6 +61,15 @@ public class CommunicationServiceCallerCancelsAfterSendTests
                 _updates.Add((entity, fields));
             })
             .Returns(Task.CompletedTask);
+        _entities
+            .Setup(s => s.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), "77", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string, Dictionary<string, object>, CancellationToken>((entity, _, _, fields, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                _updates.Add((entity, fields));
+            })
+            .Returns(Task.CompletedTask);
 
         // The shared mailbox's send account: one send-enabled row, so the send-count increment runs (shared-mailbox path).
         var account = new Entity("sprk_communicationaccount", AccountId);
@@ -78,7 +87,7 @@ public class CommunicationServiceCallerCancelsAfterSendTests
             .Returns<string, Guid, string[], CancellationToken>((name, id, _, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
-                var row = new Entity(name, id);
+                var row = new Entity(name, id) { RowVersion = "77" };
                 row["sprk_sendstoday"] = 4;
                 return Task.FromResult(row);
             });

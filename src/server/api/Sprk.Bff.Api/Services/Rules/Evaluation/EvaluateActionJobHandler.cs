@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using NodaTime.Text;
 using Spaarke.Dataverse;
@@ -238,6 +239,18 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>The right-source codes (task 411c R3), for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
     internal static readonly IReadOnlyList<string> RightCodes = [EngineActionUntrustedCode, EngineRightMissingCode, RightAbsentCode, RightMismatchCode];
 
+    /// <summary>
+    /// The four reasons why it cannot be told which right an engine Action is about, each with what a person reads before the number of such Actions
+    /// (task 405ad). The one list: recalculation keeps them as final and counts each apart.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> RightNotToldReasons = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [EngineActionUntrustedCode] = "not recorded by the rules engine's own account",
+        [ExecutorCodes.SealRefused] = "changed after the rules engine recorded it, or its source Action cannot be confirmed",
+        [EngineRightMissingCode] = "no right recorded",
+        [ActionEvaluationCodes.RightLinkMismatch] = "different rights recorded",
+    };
+
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>The Action's own type code.</summary>
@@ -292,8 +305,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         };
     }
 
-    /// <inheritdoc />
-    public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
+    /// <summary>One delivery. The end of the run is reported by its caller, <see cref="ProcessAsync"/> (EvaluateActionJobHandler.RunEnded.cs).</summary>
+    private async Task<JobOutcome> ProcessDeliveryAsync(JobContract job, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         var stopwatch = Stopwatch.StartNew();
@@ -425,7 +438,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var action = await ReadActionAsync(entities, payload.ActionEventId, ct).ConfigureAwait(false);
         if (action is null)
         {
-            return await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
+            return await EndDeletedByPersonAsync(job, recorder, entities, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false)
+                   ?? await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
         }
 
         // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before this delivery creates or
@@ -956,6 +970,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return await FailAsync(job, recorder, state, SettingsUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
 
+        var earlier = state.Execution?.Intents; // Task 405ap: read before the next line replaces it.
         state.Execution = new RunExecution(ExecutionStarted);
 
         // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed. Task 405h: with what is written.
@@ -987,7 +1002,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 // Task 411c R3 (uac-r2 ruling C): the job-verified right (the Action's own), which the executor stamps on every row it creates.
                 runId, payload.ActionEventId, rightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
                 FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones, RenewalInputs: state.RenewalInputs,
-                Caller: FactCaller.ForBackgroundRun()), ct).ConfigureAwait(false);
+                Caller: FactCaller.ForBackgroundRun(), EarlierIntents: earlier), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
@@ -1054,12 +1069,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
         }
 
-        if (terminal)
+        if (!terminal)
         {
-            _logger.LogError(RulesEvaluationEvents.RunFailed, "[RULES-EVAL] run {RunId} failed ({Code}); no retry will be made.", state.RunId, code);
-        }
-        else
-        {
+            // A run that ended is logged by ProcessAsync.
             _logger.LogWarning(RulesEvaluationEvents.RunRetry, "[RULES-EVAL] run {RunId} did not finish ({Code}); the delivery will be retried.", state.RunId, code);
         }
 
@@ -1083,7 +1095,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     private async Task<JobOutcome> ActionGoneAsync(
         JobContract job, RunRecorder recorder, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, Stopwatch stopwatch, CancellationToken ct)
     {
-        const string Code = "rules.action.not_found";
+        const string Code = ActionNotFoundCode;
         if (await FailOpenRunAsync(job, recorder, payload, passKey, asOfDate, runId, Code, stopwatch, ct).ConfigureAwait(false) is { } done)
             return done;
 
@@ -1254,6 +1266,40 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 Execution.Core.ExecutorCodes.SealRefused => Execution.Core.ExecutorCodes.SealRefused,
                 _ => EngineActionUntrustedCode,
             }, read.SealReason);
+    }
+
+    /// <summary>The most rows one read of <see cref="VerifiedRightsAsync"/> names.</summary>
+    internal const int RowsPerRightRead = 200;
+
+    /// <summary>
+    /// Task 405ad: which of <paramref name="eventIds"/> are verified engine rows, each with its sealed right (null: a verified row with none). Read as the
+    /// application, because only the application can read the seal; so the caller passes only ids that a read as the signed-in person returned, and gets
+    /// back nothing but the ids and the rights. A row that is not verified, or not there, is not in the answer. Throws when a read faults or is not whole.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<Guid, Guid?>> VerifiedRightsAsync(IGenericEntityService entities, IReadOnlyCollection<Guid> eventIds, CancellationToken ct)
+    {
+        var rights = new Dictionary<Guid, Guid?>();
+        if (eventIds.Count == 0)
+            return rights;
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        foreach (var ids in eventIds.Distinct().Chunk(RowsPerRightRead))
+        {
+            var query = new QueryExpression(RunRecorder.ActionEntity) { ColumnSet = new ColumnSet(ActionColumns) };
+            query.Criteria.AddCondition("sprk_eventid", ConditionOperator.In, ids.Cast<object>().ToArray());
+            var result = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            if (result is null || result.MoreRecords)
+                throw new InvalidOperationException("The engine rows could not be read whole.");
+
+            foreach (var row in result.Entities.Where(r => ids.Contains(r.Id)))
+            {
+                var read = Execution.EngineEventColumns.ReadEngineRight(row, app);
+                if (read.RightId is not null || read.ReasonCode == Execution.EngineEventColumns.EngineRightMissingCode)
+                    rights[row.Id] = read.RightId;
+            }
+        }
+
+        return rights;
     }
 
     /// <summary>

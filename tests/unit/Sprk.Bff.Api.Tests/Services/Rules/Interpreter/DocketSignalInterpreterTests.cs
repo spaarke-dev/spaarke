@@ -34,10 +34,10 @@ public class DocketSignalInterpreterTests
         return new(_resolver.Object, _runner.Object, Microsoft.Extensions.Options.Options.Create(options ?? Options()), factory.CreateLogger<DocketSignalInterpreter>());
     }
 
-    private void ModelReturns(JsonElement output, AiModelTier tier = AiModelTier.Fast, double? probability = null, string? model = Model)
+    private void ModelReturns(JsonElement output, AiModelTier tier = AiModelTier.Fast, double? probability = null, string? model = Model, AnalysisAction? action = null)
     {
         _resolver.Setup(r => r.ResolveAsync(DocketSignalInterpreter.ConsumerType, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new AnalysisAction { Name = "Docket Interpret", SystemPrompt = "{}", OutputSchemaJson = "{}", ModelTier = tier });
+            .ReturnsAsync((action ?? InterpreterTestSupport.Action) with { ModelTier = tier });
         _runner.Setup(r => r.RunScoredAsync(It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), "actionTypeCode", It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
             .Callback<AnalysisAction, BoundInputs, string, LinearRunContext, CancellationToken>((_, inputs, _, _, _) => _sent = inputs)
             .ReturnsAsync(new ScoredActionOutput(output, probability, model));
@@ -104,6 +104,110 @@ public class DocketSignalInterpreterTests
         await Sut(Options(threshold)).InterpretAsync(Item());
 
         _sink.Lines.Should().ContainSingle().Which.Should().Contain($"model={answeredBy ?? "none"}").And.Contain($"otherModelThanCalibrated={warned}");
+    }
+
+    public static TheoryData<string, bool> Rows => new()
+    {
+        { "as measured", true },
+        { "formatted differently", true },
+        { "prompt edited", false },
+        { "prompt reordered", false },
+        { "schema edited", false },
+        { "schema missing", false },
+        { "temperature", false },
+        { "reference knowledge", false },
+        { "schema name", false },
+    };
+
+    /// <summary>Thresholds measured with one Action row, then the row as it is when the interpreter runs.</summary>
+    [Theory]
+    [MemberData(nameof(Rows))]
+    public async Task AThreshold_CountsOnlyForTheActionItWasMeasuredWith(string change, bool yellow)
+    {
+        var measured = InterpreterTestSupport.Action with { SystemPrompt = """{"task":"Read the office's notice.","n":1}""", OutputSchemaJson = """{"a":["x"]}""" };
+        var row = change switch
+        {
+            "as measured" => measured,
+            "formatted differently" => measured with { SystemPrompt = "{\r\n  \"task\": \"Read the office\\u0027s notice.\",\r\n  \"n\": 1\r\n}", OutputSchemaJson = """{ "a": [ "x" ] }""", Temperature = 0.00m },
+            "prompt edited" => measured with { SystemPrompt = """{"task":"Read the office's notices.","n":1}""" },
+            "prompt reordered" => measured with { SystemPrompt = """{"n":1,"task":"Read the office's notice."}""" },
+            "schema edited" => measured with { OutputSchemaJson = """{"a":["y"]}""" },
+            "schema missing" => measured with { OutputSchemaJson = null },
+            "temperature" => measured with { Temperature = 0.2m },
+            "reference knowledge" => measured with { AllowsKnowledge = true },
+            "schema name" => measured with { Name = "Docket Interpret 2" },
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        ModelReturns(Answer(), probability: 1.0, action: row);
+        var options = Options();
+        options.CalibratedActionVersion = DocketActionVersion.Of(measured);
+
+        var result = await Sut(options).InterpretAsync(Item());
+
+        result.Band.Should().Be(yellow ? ConfidenceBand.Yellow : ConfidenceBand.Red);
+        result.FailedChecks.Should().BeEmpty();
+        var line = _sink.Lines.Should().ContainSingle().Which;
+        line.Should().Contain($"actionVersion={result.ActionVersion}").And.Contain($"otherActionThanCalibrated={!yellow}").And.Contain("otherModelThanCalibrated=False");
+        line.Should().NotContain("office's notice", "the log names the version, not the prompt");
+    }
+
+    /// <summary>
+    /// Its request also holds a list that is read from Dataverse on the day. Whatever is not certainly free of such a reference counts as holding one;
+    /// a prompt that only mentions it in its text does not.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"output":{"fields":[{"name":"actionTypeCode","$choices":"lookup:sprk_mattertype_ref.sprk_mattertypename"}]}}""", false)]
+    [InlineData("""{"output":{"fields":[{"name":"actionTypeCode","\u0024choices":"optionset:sprk_matter.sprk_matterstatus"}]}}""", false)]
+    [InlineData("""{"output":{"fields":[{"name":"actionTypeCode","$Choices":"downstream:update.sprk_type"}]}}""", false)]
+    [InlineData("""{"sections":[[{"$choices":null}]]}""", false)]
+    [InlineData("""{"output":{"fields":[{"$choices":"lookup:sprk_mattertype_ref.sprk_mattertypename"}]""", false)] // Not readable as JSON.
+    [InlineData("""{"task":"Never use $choices here.","enum":["$choices"]}""", true)]
+    public async Task AnActionWithLiveChoices_IsRed_EvenWhenNothingElseChanged(string prompt, bool yellow)
+    {
+        var measured = InterpreterTestSupport.Action with { SystemPrompt = prompt };
+        ModelReturns(Answer(), probability: 1.0, action: measured);
+        var options = Options();
+        options.CalibratedActionVersion = DocketActionVersion.Of(measured);
+
+        (await Sut(options).InterpretAsync(Item())).Band.Should().Be(yellow ? ConfidenceBand.Yellow : ConfidenceBand.Red);
+        _sink.Lines.Should().ContainSingle().Which.Contains("actionVersion=none").Should().Be(!yellow);
+    }
+
+    /// <summary>Its request also holds reference text that is found on the day, so no measurement holds for the next request.</summary>
+    [Fact]
+    public async Task AnActionWithReferenceKnowledge_IsRed_EvenWhenNothingElseChanged()
+    {
+        var measured = InterpreterTestSupport.Action with { AllowsKnowledge = true };
+        ModelReturns(Answer(), probability: 1.0, action: measured);
+        var options = Options();
+        options.CalibratedActionVersion = DocketActionVersion.Of(measured);
+
+        (await Sut(options).InterpretAsync(Item())).Band.Should().Be(ConfidenceBand.Red);
+        _sink.Lines.Should().ContainSingle().Which.Should().Contain("actionVersion=none").And.Contain("otherActionThanCalibrated=True");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0000000000000000")]
+    public async Task AnUnknownCalibratedVersion_IsRed(string? calibrated)
+    {
+        ModelReturns(Answer(), probability: 1.0);
+        var options = Options();
+        options.CalibratedActionVersion = calibrated;
+
+        (await Sut(options).InterpretAsync(Item())).Band.Should().Be(ConfidenceBand.Red);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void AnUnknownVersionOfTheActionThatRan_IsRed_EvenWhenNoneIsCalibrated(string? ran)
+    {
+        var options = Options();
+        options.CalibratedActionVersion = ran;
+
+        DocketSignalInterpreter.Decide(Item(), DocketSignalInterpreter.ParseProposal(Answer())!, 1.0, Model, ran, options).Band.Should().Be(ConfidenceBand.Red);
     }
 
     [Fact]
@@ -214,7 +318,7 @@ public class DocketSignalInterpreterTests
         ModelReturns(ParseJson(json));
 
         (await Sut().InterpretAsync(Item())).Should().BeEquivalentTo(
-            DocketInterpretationResult.Unresolved(DocketSignalInterpreter.FailureCodes.MalformedOutput) with { AnsweringModel = Model });
+            DocketInterpretationResult.Unresolved(DocketSignalInterpreter.FailureCodes.MalformedOutput) with { AnsweringModel = Model, ActionVersion = ActionVersion });
     }
 
     [Fact]
@@ -301,7 +405,7 @@ public class DocketSignalInterpreterTests
     [Fact]
     public async Task FlagOn_ResolvesTheInterpreter_WithTheConfiguredThresholds()
     {
-        await using var provider = Build(new() { ["Rules:Interpreter:Enabled"] = "true", [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999", ["Rules:Interpreter:CalibratedModel"] = Model }, () => { });
+        await using var provider = Build(new() { ["Rules:Interpreter:Enabled"] = "true", [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999", ["Rules:Interpreter:CalibratedModel"] = Model, ["Rules:Interpreter:CalibratedActionVersion"] = ActionVersion }, () => { });
         await using var scope = provider.CreateAsyncScope();
 
         scope.ServiceProvider.GetRequiredService<IDocketSignalInterpreter>().Should().BeOfType<DocketSignalInterpreter>();
@@ -316,11 +420,26 @@ public class DocketSignalInterpreterTests
     [InlineData("gpt-4.1-mini-2025-04-14\n")]
     public async Task ThresholdsWithoutTheirModelAndVersion_FailValidation(string? model)
     {
-        await using var provider = Build(new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999", ["Rules:Interpreter:CalibratedModel"] = model }, () => { });
+        await using var provider = Build(new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999", ["Rules:Interpreter:CalibratedModel"] = model, ["Rules:Interpreter:CalibratedActionVersion"] = ActionVersion }, () => { });
 
         var act = () => provider.GetRequiredService<IOptions<DocketInterpreterOptions>>().Value;
 
         act.Should().Throw<OptionsValidationException>().WithMessage("*the model and version they were measured with*");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    [InlineData("0123456789ABCDEF")]
+    [InlineData("0123456789abcdef\n")]
+    public async Task ThresholdsWithoutTheirActionVersion_FailValidation(string? version)
+    {
+        await using var provider = Build(
+            new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = "0.999", ["Rules:Interpreter:CalibratedModel"] = Model, ["Rules:Interpreter:CalibratedActionVersion"] = version }, () => { });
+
+        var act = () => provider.GetRequiredService<IOptions<DocketInterpreterOptions>>().Value;
+
+        act.Should().Throw<OptionsValidationException>().WithMessage("*the version of the Action they were measured with*");
     }
 
     [Theory]
@@ -329,7 +448,7 @@ public class DocketSignalInterpreterTests
     [InlineData("NaN")]
     public async Task AThresholdOutsideItsRange_FailsValidation(string threshold)
     {
-        await using var provider = Build(new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = threshold, ["Rules:Interpreter:CalibratedModel"] = Model }, () => { });
+        await using var provider = Build(new() { [$"Rules:Interpreter:HighThresholds:{Code}"] = threshold, ["Rules:Interpreter:CalibratedModel"] = Model, ["Rules:Interpreter:CalibratedActionVersion"] = ActionVersion }, () => { });
 
         var act = () => provider.GetRequiredService<IOptions<DocketInterpreterOptions>>().Value;
 

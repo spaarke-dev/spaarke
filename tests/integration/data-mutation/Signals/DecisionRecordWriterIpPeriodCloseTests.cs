@@ -130,7 +130,7 @@ public sealed class DecisionRecordWriterIpPeriodCloseTests
         answer.GetAttributeValue<string>("sprk_actioncode").Should().Be("ip-renewal-true-outcome");
         (await TrustOf(answer)).Should().Be(new IpPeriodRecordTrust.Trusted(TrueOutcome(toWrite: NowStored), Person));
         answer.Attributes.Where(a => a.Value is string text && text.Contains(Reference, StringComparison.Ordinal)).Select(a => a.Key).Should().Equal("sprk_steps");
-        JsonDocument.Parse(answer.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.GetProperty("facts").GetProperty("paidOn").GetString().Should().Be("2026-05-20");
+        JsonDocument.Parse(answer.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.GetProperty("facts").GetProperty("paidOn").GetString().Should().Be("2026-05-01");
     }
 
     [Fact]

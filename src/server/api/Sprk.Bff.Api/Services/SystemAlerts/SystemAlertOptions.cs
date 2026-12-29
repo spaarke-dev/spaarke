@@ -13,8 +13,15 @@ public sealed class SystemAlertOptions
     public bool Enabled { get; set; }
 
     /// <summary>
-    /// The id of the Dataverse team whose members get the bell (FR-13). The team only names people and grants nothing; its rules are those of
-    /// a notice group (<c>scripts/Test-NoticeGroups.ps1</c>). Without it the rows are written and nobody gets a bell.
+    /// The id of the Dataverse team whose members get the bell, and the e-mail of a Critical alert (FR-13, FR-25). The
+    /// team only names people and grants nothing; its rules are those of a notice group (<c>scripts/Test-NoticeGroups.ps1</c>). Without it the rows are written and nobody is told.
     /// </summary>
     public Guid? AdministratorTeamId { get; set; }
+
+    /// <summary>
+    /// The resource group whose fired Azure alerts are shown in the list (FR-26), as
+    /// <c>/subscriptions/{id}/resourceGroups/{name}</c>. Empty: nothing is read from Azure. A value in another form does not stop the
+    /// start: the read is then refused on each run of <c>system-alert-sweep</c>, and the run is not successful.
+    /// </summary>
+    public string? AzureResourceGroupId { get; set; }
 }

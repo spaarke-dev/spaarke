@@ -5,7 +5,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
@@ -21,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 /// - Archive triggers when message count &gt;= 50 (<see cref="ChatHistoryManager.ArchiveThreshold"/>).
 /// - <see cref="ChatHistoryManager.GetHistoryAsync"/> returns from the Redis hot path.
 /// - Ledger-output digest coverage (ADR-040 / FR-P0-02): compaction digests include
-///   per-output summaries with preserved <c>{bindingId}@t{n}</c> keys, on both the
+///   one line per output (key, disposition, use-case id; nothing of the payload) with preserved <c>{bindingId}@t{n}</c> keys, on both the
 ///   summarisation and archive paths; sessions without outputs keep the pre-ledger
 ///   digest shape unchanged.
 /// - Confirmed-vs-fire-and-forget Cosmos write selection (FR-D2, task 030): messages[0]
@@ -42,7 +44,7 @@ public class ChatHistoryManagerTests
 
     /// <summary>
     /// Test double for ChatSessionManager — avoids sealing issues with Moq.
-    /// Stores a pre-configured session returned by GetSessionAsync, and records
+    /// Stores a pre-configured session returned by the session reads, and records
     /// calls to UpdateSessionCacheAsync.
     /// </summary>
     private sealed class FakeChatSessionManager : ChatSessionManager
@@ -69,6 +71,10 @@ public class ChatHistoryManagerTests
         public void SetSession(ChatSession session) => _storedSession = session;
 
         public override Task<ChatSession?> GetSessionAsync(
+            string tenantId, string sessionId, CancellationToken ct = default)
+            => Task.FromResult(_storedSession);
+
+        internal override Task<ChatSession?> GetSessionReportingFaultsAsync(
             string tenantId, string sessionId, CancellationToken ct = default)
             => Task.FromResult(_storedSession);
 
@@ -192,6 +198,7 @@ public class ChatHistoryManagerTests
         // Arrange
         var oldActivity = DateTimeOffset.UtcNow.AddMinutes(-30);
         var session = CreateTestSession(messageCount: 0) with { LastActivity = oldActivity };
+        _fakeSessionManager.SetSession(session);
         var message = CreateTestMessage(session.SessionId, 0);
         SetupRepoDefaults();
 
@@ -254,6 +261,130 @@ public class ChatHistoryManagerTests
         // Assert — turns after messages[0] must NOT request the confirmed write (NFR-03 — no
         // latency regression on turns 2+; keeps the original D-06 fire-and-forget contract).
         _fakeSessionManager.LastAwaitCosmosWrite.Should().BeFalse();
+    }
+
+    // =========================================================================
+    // A session that changes while a message is recorded
+    // =========================================================================
+
+    [Theory]
+    [InlineData("message", "upload")]
+    [InlineData("message", "action result")]
+    [InlineData("message", "context change")]
+    [InlineData("title", "upload")]
+    [InlineData("title", "action result")]
+    [InlineData("title", "context change")]
+    public async Task AddMessageAsync_WhatIsSavedToTheSessionMeanwhile_StaysTogetherWithTheMessage(string during, string change)
+    {
+        var (sut, sessions, _) = await RealSessionAsync(during, async sessions =>
+        {
+            var current = (await sessions.GetSessionAsync(TenantId, SessionId))!;
+            await sessions.UpdateSessionCacheAsync(change switch
+            {
+                "upload" => current with { UploadedFiles = [new ChatSessionFile("file-1", "Acme.docx", "text/plain", 1, "", DateTimeOffset.UnixEpoch)] },
+                "action result" => current with { Outputs = [CreateTestOutput("sum", turn: 1, "informational", "{}")] },
+                _ => current with { DocumentId = "doc-later", HostContext = new ChatHostContext("sprk_matter", "matter-1") },
+            });
+        });
+        var session = (await sessions.GetSessionAsync(TenantId, SessionId))!;
+
+        var updated = await sut.AddMessageAsync(session, CreateTestMessage(SessionId, 1));
+
+        var stored = (await sessions.GetSessionAsync(TenantId, SessionId))!;
+        stored.Should().BeEquivalentTo(updated, options => options.Excluding(s => s.Outputs));
+        stored.Messages.Should().ContainSingle().Which.SequenceNumber.Should().Be(1);
+        stored.Title.Should().Be("Lease renewal");
+        (stored.UploadedFiles?.Count ?? 0).Should().Be(change == "upload" ? 1 : 0);
+        (stored.Outputs?.Count ?? 0).Should().Be(change == "action result" ? 1 : 0);
+        stored.DocumentId.Should().Be(change == "context change" ? "doc-later" : DocumentId);
+        stored.HostContext?.EntityId.Should().Be(change == "context change" ? "matter-1" : null);
+    }
+
+    [Fact]
+    public async Task AddMessageAsync_ATitleGivenWhileOneIsMade_Stays()
+    {
+        var (sut, sessions, _) = await RealSessionAsync("title", async sessions => await sessions.UpdateSessionCacheAsync(
+            (await sessions.GetSessionAsync(TenantId, SessionId))! with { Title = "Acme lease" }));
+
+        var updated = await sut.AddMessageAsync((await sessions.GetSessionAsync(TenantId, SessionId))!, CreateTestMessage(SessionId, 1));
+
+        updated.Title.Should().Be("Acme lease");
+        updated.Messages.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AddMessageAsync_MessagesSavedMeanwhile_ComeFirst_AndCountForTheCompaction()
+    {
+        var (sut, sessions, _) = await RealSessionAsync("message", async sessions => await sessions.UpdateSessionCacheAsync(
+            (await sessions.GetSessionAsync(TenantId, SessionId))! with
+            {
+                Messages = [.. Enumerable.Range(1, ChatHistoryManager.SummarisationThreshold - 1).Select(n => CreateTestMessage(SessionId, n))],
+            }));
+        var message = CreateTestMessage(SessionId, 1) with { MessageId = "added" };
+
+        var updated = await sut.AddMessageAsync((await sessions.GetSessionAsync(TenantId, SessionId))!, message);
+
+        updated.Messages.Should().HaveCount(ChatHistoryManager.SummarisationThreshold).And.Subject.Last().Should().Be(message);
+        _repoMock.Verify(r => r.UpdateSessionActivityAsync(
+            TenantId, SessionId, ChatHistoryManager.SummarisationThreshold, It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Once());
+        _repoMock.Verify(r => r.UpdateSessionSummaryAsync(TenantId, SessionId, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once());
+    }
+
+    [Theory]
+    [InlineData("message", "deleted", "session.deleted")]
+    [InlineData("title", "deleted", "session.deleted")]
+    [InlineData("message", "unreadable", "session.store-unavailable")]
+    [InlineData("title", "unreadable", "session.store-unavailable")]
+    [InlineData("message", "missing", "session.store-unavailable")]
+    public async Task AddMessageAsync_ASessionThatCannotBeReadAfterwards_IsNotSaved(string during, string store, string code)
+    {
+        TrackingTenantCache? cache = null;
+        var (sut, sessions, tenantCache) = await RealSessionAsync(during, async sessions =>
+        {
+            if (store == "deleted")
+            {
+                await sessions.DeleteSessionAsync(TenantId, SessionId);
+                return;
+            }
+
+            await cache!.RemoveAsync(TenantId, ChatSessionManager.CacheResource, SessionId, ChatSessionManager.CacheVersion);
+            cache.GetThrows = store == "unreadable" ? new TimeoutException() : null;
+        });
+        cache = tenantCache;
+        var session = (await sessions.GetSessionAsync(TenantId, SessionId))!;
+
+        var add = () => sut.AddMessageAsync(session, CreateTestMessage(SessionId, 1));
+
+        (await add.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(code);
+        cache.GetThrows = null;
+        (await sessions.GetSessionAsync(TenantId, SessionId)).Should().BeNull();
+        _repoMock.Verify(r => r.UpdateSessionActivityAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    /// <summary>
+    /// The real session manager, holding a session without messages. <paramref name="change"/> happens while the message is written to
+    /// Dataverse (<paramref name="during"/> "message") or while the model makes the title ("title").
+    /// </summary>
+    private async Task<(ChatHistoryManager Sut, ChatSessionManager Sessions, TrackingTenantCache Cache)> RealSessionAsync(
+        string during, Func<ChatSessionManager, Task> change)
+    {
+        var cache = new TrackingTenantCache();
+        var sessions = new ChatSessionManager(cache, Mock.Of<IChatDataverseRepository>(), NullLogger<ChatSessionManager>.Instance);
+        await sessions.UpdateSessionCacheAsync(CreateTestSession(messageCount: 0));
+        SetupRepoDefaults();
+        _repoMock
+            .Setup(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()))
+            .Returns(() => during == "message" ? change(sessions) : Task.CompletedTask);
+        var model = new Mock<IOpenAiClient>();
+        model
+            .Setup(m => m.GetCompletionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await (during == "title" ? change(sessions) : Task.CompletedTask);
+                return "Lease renewal";
+            });
+        return (new ChatHistoryManager(sessions, _repoMock.Object, NullLogger<ChatHistoryManager>.Instance, model.Object), sessions, cache);
     }
 
     // =========================================================================
@@ -382,7 +513,7 @@ public class ChatHistoryManagerTests
     // =========================================================================
 
     [Fact]
-    public async Task TriggerSummarisationAsync_WithLedgerOutputs_DigestIncludesOutputKeysDispositionsAndSnippets()
+    public async Task TriggerSummarisationAsync_WithLedgerOutputs_DigestHasKeyDispositionAndUseCaseOfEachOutput_AndNothingOfItsPayload()
     {
         // Arrange — session at summarisation size with two ledger outputs
         var session = CreateTestSession(messageCount: 15) with
@@ -401,15 +532,15 @@ public class ChatHistoryManagerTests
         await _sut.TriggerSummarisationAsync(session);
 
         // Assert — each output line preserves the addressable {bindingId}@t{n} key
-        // and carries disposition + uc id + content snippet
+        // and carries disposition + uc id, and nothing of the payload
         capturedSummary().Should().NotBeNull();
         var digest = capturedSummary()!;
         digest.Should().Contain("summarize-binding@t1");
         digest.Should().Contain("[work_product]");
-        digest.Should().Contain("Key obligations: renewal auto-extends unless cancelled.");
+        digest.Should().NotContain("Key obligations");
         digest.Should().Contain("loop@t3");
         digest.Should().Contain("[informational]");
-        digest.Should().Contain("The venue clause favors the counterparty.");
+        digest.Should().NotContain("venue clause");
         digest.Should().Contain("uc.test.capability");
     }
 
@@ -432,7 +563,7 @@ public class ChatHistoryManagerTests
     }
 
     [Fact]
-    public async Task AddMessageAsync_AtSummarisationThreshold_PersistedDigestIncludesOutputSummaries()
+    public async Task AddMessageAsync_AtSummarisationThreshold_PersistedDigestNamesTheOutputs()
     {
         // Arrange — full public path: 14 messages + one ledger output; the 15th
         // message triggers compaction, and the persisted digest must keep the
@@ -445,6 +576,7 @@ public class ChatHistoryManagerTests
                     payloadJson: """{"title":"Draft to opposing counsel"}""")
             }
         };
+        _fakeSessionManager.SetSession(session);
         var fifteenth = CreateTestMessage(session.SessionId, 14);
         var capturedSummary = SetupRepoDefaultsCapturingSummary();
 
@@ -456,7 +588,7 @@ public class ChatHistoryManagerTests
         digest.Should().NotBeNull();
         digest.Should().Contain("draft-binding@t2");
         digest.Should().Contain("[email]");
-        digest.Should().Contain("Draft to opposing counsel");
+        digest.Should().NotContain("opposing counsel");
     }
 
     [Fact]
@@ -481,34 +613,7 @@ public class ChatHistoryManagerTests
         digest.Should().NotBeNull();
         digest.Should().StartWith("[ARCHIVED");
         digest.Should().Contain("summarize-binding@t7");
-        digest.Should().Contain("Archived-session summary output.");
-    }
-
-    [Fact]
-    public async Task TriggerSummarisationAsync_WithOversizedOutputPayload_SnippetIsCappedNotFullPayload()
-    {
-        // Arrange — the digest summarizes; the ledger entry remains the full payload.
-        // A payload far beyond the snippet cap must not be embedded verbatim.
-        var longText = new string('x', 5000);
-        var session = CreateTestSession(messageCount: 15) with
-        {
-            Outputs = new[]
-            {
-                CreateTestOutput("summarize-binding", turn: 1, disposition: "work_product",
-                    payloadJson: JsonSerializer.Serialize(new { summary = longText }))
-            }
-        };
-        var capturedSummary = SetupRepoDefaultsCapturingSummary();
-
-        // Act
-        await _sut.TriggerSummarisationAsync(session);
-
-        // Assert — key preserved, payload capped
-        var digest = capturedSummary();
-        digest.Should().NotBeNull();
-        digest.Should().Contain("summarize-binding@t1");
-        digest.Should().NotContain(longText);
-        digest!.Length.Should().BeLessThan(1000);
+        digest.Should().NotContain("Archived-session");
     }
 
     // Task 053 (FR-B-04): the live-turn ledger-outputs context tests moved to
@@ -519,14 +624,15 @@ public class ChatHistoryManagerTests
     // Private helpers
     // =========================================================================
 
-    private static ChatSession CreateTestSession(int messageCount)
+    /// <summary>A session that the session manager holds.</summary>
+    private ChatSession CreateTestSession(int messageCount)
     {
         var messages = Enumerable.Range(0, messageCount)
             .Select(i => CreateTestMessage(SessionId, i))
             .ToList()
             .AsReadOnly();
 
-        return new ChatSession(
+        var session = new ChatSession(
             SessionId: SessionId,
             TenantId: TenantId,
             DocumentId: DocumentId,
@@ -535,6 +641,8 @@ public class ChatHistoryManagerTests
             LastActivity: DateTimeOffset.UtcNow,
             Messages: messages)
         { OwnerOid = TestSessionOwner.Oid };
+        _fakeSessionManager.SetSession(session);
+        return session;
     }
 
     private static ChatMessage CreateTestMessage(string sessionId, int sequenceNumber)

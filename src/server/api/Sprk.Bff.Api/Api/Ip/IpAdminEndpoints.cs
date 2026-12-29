@@ -17,7 +17,11 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <remarks>
 /// <para><b>Routes.</b> <c>PATCH /api/ip/admin/filing-types/{id}</c> (a firm's name, hidden flag and suffix only; nothing else, no create);
 /// <c>GET</c> and <c>PUT /api/ip/admin/numbering</c> (the family pattern and scope); <c>POST /api/ip/admin/families/{id}/renumber</c> and
-/// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias).</para>
+/// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias);
+/// <c>POST /api/ip/admin/renewals/{id}/true-outcome</c> (the true outcome of a period whose statement "closed by mistake" has a record that is not trusted;
+/// <see cref="IpRenewalByHand"/>). That one also asks the administrator's own Read and Write on the renewal's right;
+/// <c>GET /api/ip/admin/unfinished</c> (what stays unfinished on IP rights, <see cref="IpUnfinishedList"/>: rights by name only when the administrator can read
+/// them, one general mark for all others).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (the IP group; its routes are typed record changes by
 /// ordinary IP users) and <c>PersonAccessAdministrationEndpoints</c> (the role-gated admin route-group shape). Extension: a separate file
 /// so the administrator gate sits on one group and no ordinary route can inherit it by accident, and so parallel IP tasks do not edit
@@ -40,14 +44,15 @@ public static class IpAdminEndpoints
             .WithName("ChangeIpFilingTypeFirmColumns")
             .WithSummary("Rename, hide or re-suffix a filing type")
             .WithDescription("Changes the firm's name (sprk_firmnameoverride), hidden flag (sprk_ishidden) and number suffix " +
-                "(sprk_firmsuffixoverride) of a filing type, as the caller; a blank name or suffix clears the override. Any other column is " +
+                "(sprk_firmsuffixoverride) of a filing type the caller can read; a blank name or suffix clears the override. Any other column is " +
                 "Spaarke reference data and is refused 400 ip_reference_row_protected before anything is read. No route creates a filing type.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
 
         admin.MapGet("/numbering", GetNumberingAsync)
             .WithName("GetIpFamilyNumbering")
@@ -92,6 +97,35 @@ public static class IpAdminEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        // Close a renewal period by hand, slice S6: the one way to settle a period whose statement has a record that cannot be used.
+        admin.MapPost("/renewals/{id:guid}/true-outcome", RecordTrueOutcomeAsync)
+            .WithName("RecordIpRenewalTrueOutcomeAsAdministrator")
+            .WithSummary("Record the true outcome when the record of the mistake cannot be used")
+            .WithDescription("For a period stated as closed by mistake whose Decision Record is not trusted (ip_renewal_mistake_not_trusted on the ordinary route), and for no " +
+                "other (409 ip_renewal_mistake_trusted). The IP Administrator role, and the administrator's own Read and Write on the renewal's right (404 " +
+                "ip_record_not_found otherwise). The body, the checks and the other answers are those of POST /api/ip/renewals/{id}/true-outcome. The new Decision Record " +
+                "says that the statement was not trusted, and why; the statement's own record stays as it is.")
+            .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        admin.MapGet("/unfinished", GetUnfinishedAsync)
+            .WithName("GetIpUnfinishedFollowUps")
+            .WithSummary("List what stays unfinished on IP rights")
+            .WithDescription("Read fresh; nothing is stored or changed. 'entries': kind (CHANGE_OPEN, CHANGE_NOT_USABLE, OTHER_FILING_DATE, ENGINE_REFUSED, MISTAKE_NOT_TRUSTED, " +
+                "SETTLEMENT_NOT_TRUSTED, ANSWERS_DIFFER, FILING_TYPE_ACTION), the right by id and name when the caller can read it (null for CHANGE_NOT_USABLE), a code, and since " +
+                "when, where known. 'othersExist': there are also entries about rights the caller can't read; no number and no kind. 'notRead': the kinds that could not be read, " +
+                "or not all of them; never an empty list instead. 'notComplete': there are more entries than the list goes through.")
+            .Produces<IpUnfinishedList.Answer>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
     }
 
     private static string RenumberDescription(string noun) =>
@@ -103,10 +137,14 @@ public static class IpAdminEndpoints
         Guid id,
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
+        [FromServices] IGenericEntityService entities,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpAdminService.ChangeFilingTypeAsync(id, body, user, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+        // The application writes the row, so it needs the administrator the filter decided on this request.
+        IpAdministratorAuthorizationFilter.DecisionOf(httpContext) is { IsAdministrator: true, SystemUserId: { } administrator }
+            ? IpAdminService.ChangeFilingTypeAsync(id, body, user, entities, administrator, logger, httpContext.TraceIdentifier, ct)
+            : Task.FromResult(IpAdministratorAuthorizationFilter.Refusal(httpContext));
 
     internal static Task<IResult> GetNumberingAsync(
         [FromServices] IGenericEntityService entities,
@@ -142,6 +180,24 @@ public static class IpAdminEndpoints
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpAdminService.RenumberAsync(IpFamilyInvariant.RightTable, id, body, user, entities, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> RecordTrueOutcomeAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.RecordTrueOutcomeOfUntrustedStatementAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> GetUnfinishedAsync(
+        [FromServices] IGenericEntityService entities,
+        [FromServices] IpClosedByMistakeReader mistakes,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] TimeProvider clock,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpUnfinishedList.ReadAsync(entities, mistakes, user, clock, logger, httpContext.TraceIdentifier, ct);
 
     /// <summary>The acting administrator's systemuserid, as the authorization filter established it (for the audit line).</summary>
     private static Guid? Actor(HttpContext httpContext) => IpAdministratorAuthorizationFilter.DecisionOf(httpContext)?.SystemUserId;

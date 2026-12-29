@@ -458,7 +458,8 @@ public class IpWritePathFoundationTests
     {
         RecordTableRules.Get("sprk_ipright").PreWriteRules.Should().Equal(
             IpFamilyInvariant.Rule, IpLinkRules.ParentRule, IpIdentity.Rule, IpClassificationRules.Rule, IpStatusRules.Rule,
-            IpBaseDateRule.CreateRule, IpCreateApprovalRule.Rule, IpReferenceNumberAllocator.Rule);
+            IpInternationalFilingDateRule.CreateRule, IpBaseDateRule.CreateRule, IpCreateApprovalRule.Rule, IpReferenceNumberAllocator.Rule);
+        // The filing date rule is not in the list both share: the key-field change asks it only for another parent or filing type.
         // Dateless active create (owner 2026-12-17): the base-date rule is the create's only; the key-field change never moves a stage.
         // The key-field change runs the same checks' cores, in the same order (one list, IpRightChecks).
         IpRightChecks.All.Select(c => c.Core).Should().Equal(

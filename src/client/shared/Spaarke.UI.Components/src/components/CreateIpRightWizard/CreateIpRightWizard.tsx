@@ -194,7 +194,13 @@ const CreateIpRightWizard: React.FC<ICreateIpRightWizardProps> = ({
           throw new Error(current?.problem ?? 'The form is not complete.');
         }
         // A refusal rejects with the BFF's message; the shell shows it and stays open (nothing was created).
-        const input = toCreateInput(current.form, current.offices, current.filingTypes, current.baseDateNeed);
+        const input = toCreateInput(
+          current.form,
+          current.offices,
+          current.filingTypes,
+          current.baseDateNeed,
+          current.internationalDateNeed
+        );
         const result = await createIpRight(authenticatedFetch, bffBaseUrl, input);
         const rightId = result.rightId;
         onCreatedRef.current?.(rightId);

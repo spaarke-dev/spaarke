@@ -26,7 +26,9 @@ import { parseDueDate } from '../../utils/dateLocal';
 import { isDateOnly } from '../CreateIpRightWizard/ipRightRules';
 import { EARLIEST_DATAVERSE_DATE, IP_LIFECYCLE, isActiveIpLifecycle } from '../CreateIpRightWizard/ipRightService';
 import {
+  IP_SAVE_NOT_CONFIRMED,
   IpRightActionError,
+  isUncodedServerFailure,
   problemOfThrown,
   rightPathId,
   sendIpRequest,
@@ -300,14 +302,19 @@ export type IpReinstateAnswer =
   | { outcome: 'refused'; problem: IIpActionProblem }
   | { outcome: 'unknown'; problem: IIpActionProblem };
 
-/** Whether a failure leaves open if the request landed: no answer, a time-out, a server error without a code of ours, or the server
- * itself saying that it could not confirm the reinstatement. */
+/** Whether the server itself says that it could not confirm the reinstatement. */
+export function isNotConfirmed(problem: IIpActionProblem): boolean {
+  return problem.code === IP_REINSTATEMENT_CODES.notConfirmed || problem.code === IP_SAVE_NOT_CONFIRMED;
+}
+
+/** Whether a failure leaves open if the request landed: no answer, a time-out, a server error without a code of ours, or
+ * {@link isNotConfirmed}. */
 function isLostAnswer(err: unknown, problem: IIpActionProblem): boolean {
-  if (problem.code === IP_REINSTATEMENT_CODES.notConfirmed) return true;
+  if (isNotConfirmed(problem)) return true;
   if (problem.code !== undefined) return false;
   // A request without a sign-in was never carried out.
   if (err instanceof IpRightActionError && isAuthFailure(err.thrown)) return false;
-  return problem.status === 0 || problem.status === 408 || problem.status >= 500;
+  return problem.status === 0 || isUncodedServerFailure(problem);
 }
 
 /** `POST /api/ip/rights/{id}/reinstate`. Never rejects for a failed request. */

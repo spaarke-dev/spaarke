@@ -10,6 +10,13 @@ public class JobOutcome
     public JobStatus Status { get; set; }
     public TimeSpan Duration { get; set; }
     public string? ErrorMessage { get; set; }
+
+    /// <summary>
+    /// The dead-letter reason a handler asks for with a poisoned outcome, or null for the usual <c>Poisoned</c>. A fixed code.
+    /// Only <c>CommunicationJobProcessor</c> reads it.
+    /// </summary>
+    public string? DeadLetterReason { get; set; }
+
     public int Attempt { get; set; }
     public DateTimeOffset CompletedAt { get; set; } = DateTimeOffset.UtcNow;
 

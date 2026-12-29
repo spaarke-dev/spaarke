@@ -700,10 +700,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// (contract §2.7 landing-key ownership).
     /// </summary>
     private static bool IsThisBatchRow(RunContext run, PreparedRow row, Entity stored) =>
-        stored.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch) is { } batch
-        && batch.Id == run.Request.BatchId
-        && string.Equals(stored.GetAttributeValue<string>(LandingColumns.SourceSystem), run.Request.SourceSystem, StringComparison.Ordinal)
-        && SourceKey.Comparer.Equals(stored.GetAttributeValue<string>(LandingColumns.SourceId) ?? string.Empty, row.SourceId);
+        LandedRecord.IsOfBatch(stored, run.Request.BatchId, run.Request.SourceSystem, row.SourceId);
 
     /// <summary>
     /// Classifies <paramref name="row"/> from the keyed read: Create (no stored row), Update(storedRow) (one stored row of this
@@ -739,11 +736,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return;
         }
 
-        var rowVersion = existing.RowVersion
-            ?? (existing.Attributes.TryGetValue("versionnumber", out var version) && version is not null
-                ? Convert.ToString(version, CultureInfo.InvariantCulture)
-                : null);
-        if (existing.Id == Guid.Empty || string.IsNullOrWhiteSpace(rowVersion))
+        if (existing.Id == Guid.Empty || LandedRecord.RowVersionOf(existing) is not { } rowVersion)
         {
             run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId);
             return;

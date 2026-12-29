@@ -78,8 +78,9 @@ public sealed class IpLandingColumnGuardTests
             Namers(typeof(Program).Assembly.GetTypes()));
         Assert.Equal(
             // The load itself (spaarke-data-onboarding-r1): its column names, the writer that sets them, and the guard that reads a row's batch.
+            // LandedRecord holds the writer's rule for a batch's own record, which the validation of a batch asks as well.
             // RecordInvariants reads the list of tables only, to close them to a load.
-            new[] { typeof(BulkRecordWriter), typeof(IpLanding), typeof(IpStatusDerivation), typeof(LandingColumns), typeof(MigrationGuard), typeof(RecordInvariants) }.OrderBy(t => t.FullName, StringComparer.Ordinal),
+            new[] { typeof(BulkRecordWriter), typeof(IpLanding), typeof(IpStatusDerivation), typeof(LandedRecord), typeof(LandingColumns), typeof(MigrationGuard), typeof(RecordInvariants) }.OrderBy(t => t.FullName, StringComparer.Ordinal),
             Namers(typeof(IpLanding).Assembly.GetTypes()));
     }
 

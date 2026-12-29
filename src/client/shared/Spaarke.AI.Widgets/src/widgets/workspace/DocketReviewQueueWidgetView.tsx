@@ -11,7 +11,8 @@
  * does not wait for them and does not depend on them.
  *
  * While a decision is being sent there is no way out of the card from here (Back, Escape); should the view go anyway, a decision that
- * was not taken is said above the list. A typed correction is not dropped without asking.
+ * was not taken is said above the list and above an open card. A typed correction is not dropped without asking, and its card
+ * is open again when the view comes back.
  *
  * A row whose reviewer no longer matches the reviewer filter is not listed. Where the open card cannot tell whether "Me" still matches, the
  * queue is read again on the way back.
@@ -69,8 +70,10 @@ import {
 import { useName, type ReviewNames } from './DocketReviewQueueWidgetNames';
 import { usePagedList, type PagedList } from './DocketReviewQueueWidgetPaging';
 import { DocketReviewCard, OPEN_RIGHT_LABEL, type NotSavedDecision, type ReviewHost } from './DocketReviewCard';
+import { forgetDraft, suggestionToResume } from './DocketReviewQueueWidgetDrafts';
 import { forgetNotSaved, keepNotSaved, useNotSaved } from './DocketReviewQueueWidgetNotSaved';
 import { NoticeList, useReviewNotices } from './DocketReviewQueueWidgetNotices';
+import { announceNoticesChanged } from './noticesChanged';
 
 export const QUEUE_TAB_LABEL = 'Queue';
 export const ATTENTION_TAB_LABEL = 'Needs attention';
@@ -301,7 +304,8 @@ const ReadFailed: React.FC<{ failure: ReviewFailure; retry: () => void }> = ({ f
 const NotSavedMessage: React.FC<{
   notSaved: NotSavedDecision;
   names: ReviewNames;
-  onOpen: (id: string) => void;
+  /** None while a card is open: the way to another suggestion is the list. */
+  onOpen?: (id: string) => void;
 }> = ({ notSaved, names, onOpen }) => {
   const styles = useStyles();
   const typeName = useName(notSaved.actionTypeCode, () => names.type(notSaved.actionTypeCode));
@@ -313,9 +317,11 @@ const NotSavedMessage: React.FC<{
       </Text>
       <Text>{notSaved.text}</Text>
       <div className={styles.line}>
-        <Button size="small" onClick={() => onOpen(notSaved.candidateId)}>
-          {OPEN_SUGGESTION_LABEL}
-        </Button>
+        {onOpen ? (
+          <Button size="small" onClick={() => onOpen(notSaved.candidateId)}>
+            {OPEN_SUGGESTION_LABEL}
+          </Button>
+        ) : null}
         <Button size="small" onClick={() => forgetNotSaved(notSaved.candidateId)}>
           {CLOSE_MESSAGE_LABEL}
         </Button>
@@ -388,7 +394,7 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
   const { service, names, currentUserId } = host;
   const [filters, setFilters] = React.useState<ReviewFilters>(NO_FILTERS);
   const [tab, setTab] = React.useState<'queue' | 'attention'>('queue');
-  const [selected, setSelected] = React.useState<string | null>(null);
+  const [selected, setSelected] = React.useState<string | null>(suggestionToResume);
   const [attentionAllowed, setAttentionAllowed] = React.useState(false);
   /** True while the open card's decision is being sent. */
   const [sending, setSending] = React.useState(false);
@@ -452,7 +458,10 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
     };
   }, [host]);
 
+  /** The card that is open again by itself: it takes no focus from where the person is. */
+  const resumed = React.useRef(selected);
   const openSuggestion = (candidateId: string) => {
+    resumed.current = null;
     forgetNotSaved(candidateId);
     setSending(false);
     setTyped(false);
@@ -462,6 +471,8 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
   /** True when the open card could not tell whether its row still matches the reviewer filter. */
   const recheck = React.useRef(false);
   const closeSuggestion = () => {
+    if (selected) forgetDraft(selected);
+    resumed.current = null;
     if (recheck.current) list.reload();
     recheck.current = false;
     setAskLeave(false);
@@ -483,7 +494,7 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
   React.useEffect(() => {
     if (!selected) return;
     opened.current = selected;
-    back.current?.focus();
+    if (selected !== resumed.current) back.current?.focus();
   }, [selected]);
   React.useEffect(() => {
     if (selected || !opened.current || reading) return;
@@ -525,6 +536,8 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
   // A decision the server has answered, taken or not, may change what needs attention.
   const onSendingChange = (now: boolean) => {
     setSending(now);
+    // A new decision on the open suggestion takes the place of what was said about an earlier one.
+    if (now && selected) forgetNotSaved(selected);
     if (!now && attentionAllowed) attention.reload();
   };
 
@@ -534,7 +547,8 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
       return;
     }
     list.refresh();
-    notices.refresh();
+    // Read again here and wherever else notices are counted.
+    announceNoticesChanged();
     if (attention.failure && attention.failure.status !== 403) attention.refresh();
   };
 
@@ -601,11 +615,14 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
       ) : null}
 
       <div className={styles.body}>
-        {selected
-          ? null
-          : notSaved.map(one => (
-              <NotSavedMessage key={one.candidateId} notSaved={one} names={names} onOpen={openSuggestion} />
-            ))}
+        {notSaved.map(one => (
+          <NotSavedMessage
+            key={one.candidateId}
+            notSaved={one}
+            names={names}
+            onOpen={selected ? undefined : openSuggestion}
+          />
+        ))}
         {selected ? (
           <div className={styles.keep}>
             <DocketReviewCard

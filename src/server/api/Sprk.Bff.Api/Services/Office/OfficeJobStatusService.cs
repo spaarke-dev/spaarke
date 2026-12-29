@@ -230,9 +230,9 @@ public class OfficeJobStatusService
         try
         {
             var row = await _jobService.GetCallersProcessingJobByIdempotencyKeyAsync(idempotencyKey, callerObjectId, ct);
-            if (row is null || IsIntakeRun(row))
+            if (row is null || IsIntakeRun(row) || IsIpFactsChange(row))
             {
-                // An intake run is no Office save, so it is never an Office save's duplicate (FR-06b).
+                // Neither an intake run (FR-06b) nor an IP change request is an Office save, so neither is an Office save's duplicate.
                 return null;
             }
 
@@ -284,6 +284,13 @@ public class OfficeJobStatusService
             return null;
         }
 
+        // An IP change request is not an Office job either: not found, whoever asks.
+        if (IsIpFactsChange(row))
+        {
+            _logger.LogDebug("Job {JobId} is an IP change request, not an Office job; treating as not found", jobId);
+            return null;
+        }
+
         var job = ToEffectiveView(row, _time.GetUtcNow());
 
         if (userId is not null && !string.Equals(job.CreatedBy, userId, StringComparison.OrdinalIgnoreCase))
@@ -303,6 +310,10 @@ public class OfficeJobStatusService
     /// </summary>
     internal static bool IsIntakeRun(ProcessingJobRecord row) =>
         row.JobType == (int)Sprk.Bff.Api.Models.ProcessingJobType.IntakeRun;
+
+    /// <summary>Whether a <c>sprk_processingjob</c> row is an IP change request (<c>sprk_jobtype</c> = IP facts changed). The Office reads exclude it.</summary>
+    internal static bool IsIpFactsChange(ProcessingJobRecord row) =>
+        row.JobType == (int)Sprk.Bff.Api.Models.ProcessingJobType.IpFactsChanged;
 
     /// <summary>
     /// The job's effective state, from its row. ONE rule for both readers (notes §3).

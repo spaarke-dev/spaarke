@@ -1,54 +1,52 @@
-# Current Task State
+# Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-25 (hand close S1 to S4 and DEF-40 source change landed; S5/S6 and the mapping source being built)
+> **Last Updated**: 2026-12-29, evening (renewal step landed; `IpRightTypeAndParent` built and in review).
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Work branch** | `work/spaarke-ip-module-r1`: 65d83d5f5b plus notes. rules-engine lands here too: **never rebase or force-push**; fetch, then `git merge --ff-only origin/work/spaarke-ip-module-r1`. The renewal switch is off by default. |
-| **Merge of master** | DONE: 3be5bbe089 (merge commit e9516a70d6 of 239054be98 and 2700b36dac, nine commits on top). Master is 7 merges ahead (0a6d9c3009); a trial merge conflicts in `FieldMappingEndpoints.cs` and `FieldMappingPushFamily.cs` only (rule order, #4657); what to keep, #4672 included: shared notes `ip-next-master-merge.md`; **owner 2026-12-25: "Yes, update from master"**: once, right after the never-copied columns land (rules-engine 405ag first if it is ready). Bringing the IP branch TO master still needs its own go. |
-| **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
-| **Owner's go** | 2026-12-25 "Yes update from master": master into THIS branch, once, after 405d slices 1 and 2. Bringing the IP branch to master, deploys and live steps each still need a go. |
+| **Task** | This branch to master |
+| **Step** | PR #4888 (its head on GitHub is the version to check). uac-r2 agreed at a3cd7f1458; after it came one line in `ci-standalone-checks.yml` (the check of the script tests also fetches `Models`) and this note, so uac-r2 looks at the new head. Merge only when every check on that head is green, Router with a real unit-test verdict and the control-plane tests included. Push nothing more before the merge |
+| **Next Action** | All checks green and unit logs read for "Failed!": full SHA and control-plane result to uac-r2, merge pinned to that head, landed SHA to uac-r2, rules-engine-r1, provisioning-r1 and the Release coordinator, then tell the owner. Coordinator: before the first DEV build with this code the read-only count of creating Actions at an old id (ours; above 0 stops the deploy, result to uac-r2 too); switches stay off; -Revert of both lock targets before a rollback; 50 of 50 filing type codes are on DEV (checked 2026-12-29). Then `DecidedOn` (1a) from the merged master |
+| **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
+| **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
+| **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
+| **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
+| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). This branch goes to master right after `IpRightTypeAndParent` (2026-12-29). Deploys and live steps each need a go |
 
-## In progress
+## Order of the next items
+1. Follow-up to the lock targets, before either script is used outside DEV, SHA to uac-r2: `Set-DocumentPointerFieldSecurity.ps1` prints step, table, column and status code only when a step fails; `Set-IpPartySchema.ps1` reports the same three deviations for business-unit copies as for the root role.
+1a. Right after it: `DecidedOn` on the renewal writers' standing answer, which rules-engine-r1 waits for (private note `064c4-smaller-first-version`, last section). Own branch, SHA to that session.
+1b. A right can't become its own parent, directly or in a circle: own small slice (private note, section 13), before the first IP role outside DEV.
+2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
+3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Design to rules-engine-r1 and uac-r2 together, before uac-r2's delete route.
+4. Registration, publication and design numbers together with the grant and registration dates and the priority statement (`asset.priorityClaim.code`): `ip-registration-number-task-2026-12-28.md` (PRIVATE until rre-408b says 511 is through; then file it). Tell rre-408b and data-onboarding-r1 when it has landed.
+5. Slice A of the lapse design (with DEF-64, #4860), contract text first (it holds `ClosingsAsync`, which rules-engine-r1 waits for): list at the end of `lapse-ip-answer-two-writes-2026-12-25.md`; binding notes `405ah-*` (PRIVATE). Then routine close and reopen, chain, leases, delete entry, raise, dialog (optional day the right ended), answer route.
+6. How a right's family is changed is decided before the renewal switch goes on: a short shape to uac-r2 before code (private note, section 12).
+7. IpRenewalRow lock with the role lines for sprk_iprenewal and the two-way guard (DEF-51); 064c-2 with the shared check of renewal values (`ip-onboarding-renewal-values-2026-12-28.md`; tell data-onboarding-r1 its name before its slice 4f); 064c-3; 064c-5.
+8. Administrators' list step 2: own design, to uac-r2 and rules-engine-r1 first.
+9. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + 56; DEF-46 A to D; 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; DEF-63; page 043; task 031 (ask uac-r2 for the reasons of its two conditions first); #4023 before customers. On hold: 064f, 064g-2.
+10. Shared library `Spaarke.Rules.Data`: rre-t414 sends its list after S8 and slice A.
+11. Remove finished worktrees with the safe script: iptypes and iptype after the lock. `C:\wt\ipzone` is an unusable partial checkout git no longer knows; `C:\wt\ipsrc` (12b654822c) is not on master: check whether its work arrived another way first.
 
-1. **Hand close of a renewal period** (DEF-47, #4475): S5 and S6 built on `ip-r1/close-period-routes` (dbaf664aa8, targeted tests only). S7 is being built there (`C:\wt\iplint`), S9 on `ip-r1/close-period-screens` (`C:\wt\ipmerge`). Briefs `ip-close-period-brief-s7.md`, `-s9.md`; plan `ip-close-period-build-plan.md` sections 8 to 16 (later wins). Then join both, complete run, one Opus review, uac-r2 pass 2a.
-2. **Merge of master with the never-copied columns**: LANDED on this branch 2026-12-25; ArchTests 4,603 and FieldMapping 1,467 clean on the head. NEXT: ask the owner about the IP branch to master. Head c427b5023da9f631ed706f1d2be2712f6fae7ff6 (`C:\wt\ipfieldsec`, `ip-r1/master-merge-2`; 609611633d plus two comments). uac-r2 and field-mapping-r1 AGREE. Complete run on 609611633d: 0 failures (ArchTests 4,603; Bff.Api.Tests 81,943; Core 64, Rules 3,180, Cli 215, Migration 275, Scheduling 90; Spe 431; IntegrationTests 424; ControlPlane 5,642; Job 34). Size 45.130 MB, master 44.181. Running: whole ArchTests and FieldMapping tests on c427b5023d (task bkoq8fpir). Clean: fetch, merge into this branch, push, verify with ls-remote; send the SHA to uac-r2, field-mapping-r1, rules-engine-r1 and the 408b session; then ask the owner about the IP branch to master.
-2a. **Hand close, S1 to S9 joined**: `C:\wt\ipmerge`, branch `ip-r1/close-period-2a`, 44d4207700 (base c427b5023d). Independent review done; fixes in shared notes `ip-close-period-review-fixes.md`, being built. Then complete run, uac-r2 pass 2a, land, send rules-engine-r1 the head. release-order needs: `Set-IpFieldSecurity.ps1 -Verify` before the routes open.
-2b. **Lapse design agreed** (draft 3 plus shared notes `lapse-design-draft-3-uac-r2-answer-2026-12-25.md` and `lapse-ip-answer-two-writes-2026-12-25.md`): slice A is ours after 2a: outcome "Not paid", closed reason, lapse record kind, readers, `LastPayableDateAsync` with its default; contract text to uac-r2 and rules-engine-r1 before code.
+## DEV and releases
+- All release conditions: `notes/release-order.md`. DEV runs build 106.
+- Job type 10 is on DEV and verified by uac-r2. Every other environment needs `Set-IpFactsChangedJobType.ps1 -Verify` before the first build with this code. The option is in the SpaarkeMaster source of this branch.
+- The PCT setting and its job go on together, only with an engine that takes changed rights, with this build live and the base date lock set.
+- Before the first build with the new creating Action id goes to DEV: count the creating Actions there, read-only. More than 0: stop, ask the owner. Tell the Release coordinator when that change reaches master.
+- The buttons of the seven tables are imported but not shown in the app yet; the owner runs "Regenerate ribbon metadata" (the Release coordinator tells the owner).
+- First person with an IP role on DEV: only after the renewal grant and both targets of the base date lock; uac-r2 asks for each live step.
+- Bundles to rebuild later: `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_spaarkeai`, IP Administration page, PCF FormWizardHost, `sprk_ipright_form.js`.
 
-**Landed 1454e86235:** the right as a mapping source (52c47aee9a; both AGREE; complete run clean).
-
-**Landed 2026-12-25, 65d83d5f5b:** hand close S1 to S4 (no route calls it, capabilities false), DEF-59 (#4663), DEF-60 (#4666), DEF-40's source change (stage, lifecycle, closed reason secured in SpaarkeMaster; #4405). uac-r2 AGREE for all, provisioning-r1 for DEF-40. Complete run on 0a7190eb8c clean; 45.118 MB.
-
-## Exact next action
-
-1. Read each agent's report and diff. S5 to S7 and S9 stay on their own branch until uac-r2's pass 2a (S1 to S7 and S9, without 405ad; plan section 15), then land. Pass 2b is on the head joined with 405ad and S8. They do not hold up the IP branch. Mapping source: field-mapping-r1, complete run, land.
-2. S7 (consumers, the `Settled` list), S9 (screens); S8 (contract 1.10.0) in the same build as the rules engine's 405ad.
-3. Before the PR to master: ask the owner for a new master merge and for the PR (it can publish the Console to DEV); tell provisioning-r1 first; PR text = `notes/release-order.md`; field-mapping-r1 gets the head and its difference from 3be5bbe089; build the six shared UI files again.
-
-## After that
-
-- Right as a mapping source: there `RepairMappingAsync` hands back the source it used.
-- IP branch to master: `notes/release-order.md` is the PR text; tell provisioning-r1 first; say to the owner that it can publish the Console to DEV. The column security of stage, lifecycle and closed reason is on the branch.
-- Check what points at a `sprk_iprenewal` row and what a delete does to it (owed to rules-engine-r1 before draft 3 of lapse and reinstatement; 064f, 064g-2 and 405ah are on hold).
-- DEF-55 + DEF-56 in one task; DEF-46 A to D with the statement on an abandoned period; grant dates; links; filing types; #4260; 064c-2 to 064c-5, 064b, 064d, 064e; DEF-57 (#4658).
-- Reinstatement form: one run against a real BFF on dev; nobody uses it before 405d is in the same build.
-- Live steps on DEV: each on the owner's go in uac-r2's session; list in defer-issues.md.
+## When this branch goes to master
+Ask the owner. Tell rules-engine-r1, provisioning-r1 and the Release coordinator. Release note: with every switch off, accepting a held renewal date can answer "waiting"; recalculation, apply, rollback, acceptance and the timeline read the statements about renewal periods closed by mistake, and a read that fails stops or defers them. Hand close: never run in a browser or against a real BFF yet; reinstatement form: one run against a real BFF on DEV first.
 
 ## Open owner questions
-
-None now. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
+No question open. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
 
 ## Working rules
-
-- A complete run names every project: ArchTests, `Sprk.Bff.Api.Tests`, the five `tests/unit/Spaarke.*`, `Spe.Integration.Tests`, `Sprk.Bff.Api.IntegrationTests`. `*LiveTests` are left out; say so. A time-out whose class passes alone is accepted (#4512), nothing else.
+- A complete run names every project: ArchTests, `Sprk.Bff.Api.Tests`, the five `tests/unit/Spaarke.*`, `Spe.Integration.Tests`, `Sprk.Bff.Api.IntegrationTests`, the Rules, Onboarding and ControlPlane test projects, size; UI tests when client code changes. `*LiveTests`, LoadTests and NightlyTests are left out; say so. A time-out whose class passes alone is accepted (#4512), nothing else.
 - ArchTests: one run at a time on this PC, `bash /tmp/archgate.sh && dotnet test ...` in one background command. At most 4 agents at once.
-- Before a commit: `export PATH="/c/nvm/v22.18.0:/c/code_files/spaarke/node_modules/.bin:$PATH"`. Never `git stash`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`; finished ones and `C:\wt\ipzone` (unusable partial checkout) still to remove.
-- **Never merge** `work/spaarke-rules-engine-r1-t405h` or `-script-member-ids` here.
-
-## Peers
-
-uac-r2 local_94feedd9-4df1-43b0-b64b-8f530ca3626a; rules-engine-r1 local_4d54f7e0-1205-4439-b10a-98168ef2752f; field-mapping-r1 local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b; data-onboarding-r1 local_88c89de6-2882-460f-aa55-f624cc20a6fd; provisioning-r1 local_c07833dc-a83d-4b31-af51-ec9ad3fd594f; Release coordinator local_3e41986c-c4c9-45e5-8384-395a824ad1c3.
+- A new head goes to uac-r2 after its AGREE (except notes; a clean merge of master keeps the AGREE after a file comparison).

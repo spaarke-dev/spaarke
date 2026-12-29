@@ -18,7 +18,7 @@
 
   <prompt>Add a docketing harness to the intake pipeline (spaarke-intake-pipeline-r1). Foreign-associate reports and client instructions become intake runs that produce candidates (500), using extraction (506) where it is available.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core and the Spaarke intake harness framework.</role>
-  <goal>A docketing harness under Services/Intake/Harnesses/Docketing/ is registered with one line in IntakeHarnessRegistry and wired in RulesModule.IntakeHarness.cs; a fixture associate report produces an intake run and a yellow candidate; a client instruction routes to the harness; the NDA harness tests still pass.</goal>
+  <goal>A docketing harness under Services/Intake/Harnesses/Docketing/ is registered with one line in IntakeHarnessRegistry and wired in RulesModule.IntakeHarness.cs; a fixture associate report produces an intake run and a red candidate that names the matched right; a person compares the right with the document and then confirms; a client instruction routes to the harness; the NDA harness tests still pass.</goal>
 
   <context>
     <background>FR-35. Associate reports are not captured without it. Services/Intake/** belongs to intake-pipeline-r1: run /conflict-check and confine the edit to the harness folder plus the single registry line.</background>
@@ -39,6 +39,8 @@
   <constraints>
     <constraint source="project">Scope: Services/Intake/** belongs to spaarke-intake-pipeline-r1. Edit only the new Docketing harness folder and add exactly one line to IntakeHarnessRegistry; run /conflict-check first. Scope: all edits under Services/Intake/.</constraint>
     <constraint source="project">Extraction (506) is used only when available; when the extraction flag is off the harness still produces a candidate from the unextracted report (no extracted fields). Scope: the harness mapping.</constraint>
+    <constraint source="project">Order: the match step is built and registers nothing. Three changes are on master, in this order: 063c and 063d (consolidation-r1), then the prerequisite change of spaarke-intake-pipeline-r1 on top of them (a persist step may return nothing, and IntakeHarnessPersistResult has an optional list of unplaced items). The third one is on master before the persist step merges, and before anything registers a docketing step.</constraint>
+    <constraint source="owner">The owner has answered whether associates' reports and client instructions share one "Docketing" request type before the harness is registered. "Not answered" is not a yes: no request type, registry line or DI registration goes in with a default.</constraint>
   </constraints>
 
   <knowledge>
@@ -49,15 +51,16 @@
 
   <steps mode="directional">
     <step order="1">Run /conflict-check against Services/Intake/** and record the result. Read NdaIntakeHarness.cs, IntakeHarnessRegistry and IntakeRunStore.</step>
-    <step order="2">Create the Docketing harness folder: harness class, mapping from intake run output to a 500 candidate (yellow band), and the routing rule for associate reports and client instructions.</step>
+    <step order="2">Create the Docketing harness folder: harness class, mapping from intake run output to a 500 candidate (red band), and the routing rule for associate reports and client instructions.</step>
     <step order="3">Add the one registration line to IntakeHarnessRegistry and register services in RulesModule.IntakeHarness.cs.</step>
-    <step order="4">Write unit tests: fixture associate report produces a run and a yellow candidate; client instruction routes to the harness; run the existing NDA harness tests unchanged.</step>
+    <step order="4">Write unit tests: fixture associate report produces a run and a red candidate that names the matched right; client instruction routes to the harness; run the existing NDA harness tests unchanged.</step>
     <step order="5">Run dotnet build and the Rules and Intake tests; measure publish size; run the CVE scan; record in the task notes.</step>
     <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
     <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
   </steps>
 
   <escalation>
+    <trigger>If the intake prerequisite is not on master, or the owner has not answered on the request type, STOP before the part that needs it.</trigger>
     <trigger>If the registry needs a change beyond one line, STOP and escalate per CLAUDE.md section 6 to the intake-pipeline-r1 owner.</trigger>
   </escalation>
 
@@ -76,13 +79,16 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">A fixture associate report produces an intake run and a yellow candidate.</criterion>
+    <criterion testable="true">A fixture associate report produces an intake run and a red candidate that names the matched right; a person compares the right with the document and then confirms.</criterion>
+    <criterion testable="true">Negative: no match from text alone is ever yellow or created without a person.</criterion>
     <criterion testable="true">A client instruction routes to the Docketing harness.</criterion>
     <criterion testable="true">The NDA harness tests still pass unchanged.</criterion>
     <criterion testable="true">Negative: git diff shows no change under Services/Intake/ other than the new Docketing folder and one line in IntakeHarnessRegistry.</criterion>
   </acceptance-criteria>
 
-  <notes>Brief section 511. Cross-project dependency: intake-pipeline-r1.</notes>
+  <notes>Brief section 511. Cross-project dependency: intake-pipeline-r1.
+Scope 2026-12-28 (agreed with rules-engine-r1 and unified-access-control-r2): this task ships matching only. Asking the docketing interpreter about an open item is task 511b; until then such an item goes to a person. No acceptance criterion moves to 511b.
+A match from a document's text always gives a red candidate, because numbers in real letters are rarely unambiguous (changed from yellow on 2026-12-28 with rules-engine-r1).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

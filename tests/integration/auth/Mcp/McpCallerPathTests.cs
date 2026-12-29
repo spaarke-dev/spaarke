@@ -326,6 +326,7 @@ public sealed class McpCallerPathTests
             ["spaarke_list_playbooks"] = ["nameFilter", "page"], // r2 task 024 (static schema: the two optional list arguments)
             ["spaarke_list_tasks"] = ["dueDateFrom", "dueDateTo", "pageNumber", "pageSize", "priority", "regardingRecordId", "regardingRecordType", "status"], // r2 task 025 (static schema: the optional list filters)
             ["spaarke_get_task"] = ["taskId"], // r2 task 025
+            ["spaarke_get_request_status"] = ["request"], // intake-pipeline-r1 task 044
             ["spaarke_create_task"] = ["description", "dueDate", "idempotencyKey", "priority", "regardingRecordId", "regardingRecordType", "subject"], // r2 task 036
             ["spaarke_complete_task"] = ["idempotencyKey", "taskId"], // r2 task 036
             ["spaarke_search_documents"] = ["entityId", "entityType", "limit", "offset", "query"], // r2 task 022

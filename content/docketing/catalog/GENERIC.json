@@ -46,6 +46,12 @@
       "label": "Docket candidate",
       "category": "review",
       "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    },
+    {
+      "code": "SYS.RIGHT_NOTICE",
+      "label": "Notice on a right",
+      "category": "review",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
     }
   ]
 }

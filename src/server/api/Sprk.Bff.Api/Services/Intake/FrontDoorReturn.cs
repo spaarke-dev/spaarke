@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// (<see cref="IntakeSubjectKeys.Scope"/>) and id (<see cref="NdaIntakeHarness.OutputDocumentIdFor"/> with the subject), in the one
 /// release below and under the one message; one subject that fails a check holds them all.</item>
 /// <item><b>The release</b> is uac-r2's shape (notes/021b-release-shape-uac-r2.md): the decision is
-/// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, to the parents' floor), and the
+/// <see cref="CoreAncestorResolver.PlanReturnReleaseAsync"/> (only the until-return hold is lifted, never below the run's subject documents), and the
 /// write is <see cref="CoreAncestorResolver.ExecuteReturnReleaseAsync"/> (one transaction, If-Match on each row). A held plan or a
 /// failed write holds the run and releases nothing. A re-run counts rows already released as done. No grant, share or SPE
 /// permission is written: the requester sees an output only through their existing access to the request.</item>
@@ -59,6 +59,9 @@ public class FrontDoorReturn : IntakeDoorReturnBase
 
     /// <summary>The message's fixed text (ADR-015: no content). The request number follows it.</summary>
     internal const string MessageText = "Your request has been reviewed; the documents are on the request.";
+
+    /// <summary>The message's fixed text when not every output was returned.</summary>
+    internal const string SomeReturnedText = "Your request has been reviewed; the result is on the request.";
 
     private const string RequestNumberColumn = "sprk_servicerequestnumber";
 
@@ -104,16 +107,26 @@ public class FrontDoorReturn : IntakeDoorReturnBase
         }
 
         // Task 022: the release (all or nothing) is shared with the Console door (IntakeDoorReturnBase).
-        if (await ReleaseOutputsAsync(context, cancellationToken).ConfigureAwait(false) is { } held)
+        var (held, documents) = await ReleaseOutputsAsync(context, cancellationToken).ConfigureAwait(false);
+        if (held is not null)
         {
             return held;
         }
 
-        return await PostMessageOnceAsync(context, cancellationToken).ConfigureAwait(false);
+        var text = documents switch
+        {
+            Returned.None => WithoutDocumentsText,
+            Returned.Some => SomeReturnedText,
+            _ => MessageText,
+        };
+        return await PostMessageOnceAsync(context, text, released: documents != Returned.None, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IntakeDoorReturnOutcome> PostMessageOnceAsync(IntakeReturnContext context, CancellationToken ct)
+    private async Task<IntakeDoorReturnOutcome> PostMessageOnceAsync(IntakeReturnContext context, string text, bool released, CancellationToken ct)
     {
+        IntakeDoorReturnOutcome HoldMessage(string detail) =>
+            IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnMessageFailed, detail, released ? (ReleasedMarker, "1") : null);
+
         Guid? author;
         string? number;
         try
@@ -126,16 +139,16 @@ public class FrontDoorReturn : IntakeDoorReturnBase
         {
             _logger.LogWarning("Front Door return of run {RunId}: the message author or request could not be read ({ExceptionType})",
                 context.RunId, ex.GetType().Name);
-            return IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnMessageFailed, "message_input_unreadable");
+            return HoldMessage("message_input_unreadable");
         }
 
         if (author is not { } systemUserId || systemUserId == Guid.Empty)
         {
             _logger.LogWarning("Front Door return of run {RunId}: no single approving attorney resolves as the message author", context.RunId);
-            return IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnMessageFailed, "author_unavailable");
+            return HoldMessage("author_unavailable");
         }
 
-        var body = string.IsNullOrWhiteSpace(number) ? MessageText : $"{MessageText} Request {number.Trim()}.";
+        var body = string.IsNullOrWhiteSpace(number) ? text : $"{text} Request {number.Trim()}.";
         var principal = new CallerPrincipal
         {
             Plane = CallerPrincipalPlane.Workforce,
@@ -164,17 +177,17 @@ public class FrontDoorReturn : IntakeDoorReturnBase
             {
                 _logger.LogWarning("Front Door return of run {RunId}: the message marker could not be taken back ({ExceptionType})",
                     context.RunId, ex.GetType().Name);
-                return IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnMessageFailed, "marker_not_released");
+                return HoldMessage("marker_not_released");
             }
 
-            return IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnMessageFailed, "message_not_posted");
+            return HoldMessage("message_not_posted");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // The post may have landed: the marker stays (at most one message), and the run is held for an administrator.
             _logger.LogWarning("Front Door return of run {RunId}: the message post faulted ({ExceptionType}); its outcome is unknown",
                 context.RunId, ex.GetType().Name);
-            return IntakeDoorReturnOutcome.Held(IntakeRunCodes.ReturnMessageFailed, "message_outcome_unknown");
+            return HoldMessage("message_outcome_unknown");
         }
 
         _logger.LogInformation("Front Door return of run {RunId}: the return message was posted on request {RequestId}",

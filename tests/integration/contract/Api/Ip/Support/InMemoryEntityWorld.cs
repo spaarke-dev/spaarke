@@ -9,7 +9,9 @@ namespace Sprk.Bff.Api.Tests.Shared.Ip;
 /// spaarke-ip-module-r1 task 061: the application's Dataverse client (<see cref="IGenericEntityService"/>, the module boundary ADR-038 allows
 /// to mock) over in-memory tables, for the IP fact read. It answers <see cref="QueryExpression"/> reads the way Dataverse does for the shapes the
 /// fact source sends: <c>Equal</c>, <c>In</c> and <c>Null</c> conditions, nested <c>And</c>/<c>Or</c> filters, <c>TopCount</c>, and ONLY the columns the
-/// query's column set names (so a column the code reads but never selected comes back null in the test, as it does in Dataverse).
+/// query's column set names (so a column the code reads but never selected comes back null in the test, as it does in Dataverse). For the administrators'
+/// list also <c>NotEqual</c>, <c>NotIn</c> (neither meets a row without a value, as in Dataverse), <c>NotNull</c>, <c>Like</c>, one inner link with its aliased
+/// columns, orders and pages.
 /// </summary>
 public sealed class InMemoryEntityWorld
 {
@@ -91,15 +93,53 @@ public sealed class InMemoryEntityWorld
     private EntityCollection Run(QueryExpression query)
     {
         Queried.Add(query.EntityName);
-        var matches = _rows.Where(r => r.LogicalName == query.EntityName && Matches(r, query.Criteria)).ToList();
+        QueryFault?.Invoke(query);
+        var matches = _rows.Where(r => r.LogicalName == query.EntityName && Matches(r, query.Criteria) && query.LinkEntities.All(l => Linked(r, l) is not null)).ToList();
+        foreach (var order in query.Orders.Reverse())
+        {
+            object? Key(Entity r) => order.AttributeName == r.LogicalName + "id" ? r.Id.ToString("D") : Comparable(r.Contains(order.AttributeName) ? r[order.AttributeName] : null);
+            matches = [.. order.OrderType == OrderType.Ascending ? matches.OrderBy(Key) : matches.OrderByDescending(Key)];
+        }
+
+        var result = new EntityCollection();
+        if (query.PageInfo is { Count: > 0 } page)
+        {
+            var size = Math.Min(PageSize, page.Count);
+            result.MoreRecords = matches.Count > page.PageNumber * size;
+            matches = matches.Skip((page.PageNumber - 1) * size).Take(size).ToList();
+        }
+
         if (query.TopCount is { } top)
             matches = matches.Take(top).ToList();
 
-        var result = new EntityCollection();
         foreach (var row in matches)
-            result.Entities.Add(Select(row, c => query.ColumnSet.AllColumns || query.ColumnSet.Columns.Contains(c)));
+        {
+            var copy = Select(row, c => query.ColumnSet.AllColumns || query.ColumnSet.Columns.Contains(c));
+            foreach (var link in query.LinkEntities)
+            {
+                foreach (var column in link.Columns.Columns.Where(c => Linked(row, link)!.Contains(c)))
+                    copy[$"{link.EntityAlias}.{column}"] = new AliasedValue(link.LinkToEntityName, column, Linked(row, link)![column]);
+            }
+
+            result.Entities.Add(copy);
+        }
 
         return result;
+    }
+
+    /// <summary>The most rows of a page, for a query that asks for pages.</summary>
+    public int PageSize { get; set; } = 5000;
+
+    /// <summary>Runs before each query is answered: a test throws here what a read of that table would.</summary>
+    public Action<QueryExpression>? QueryFault { get; set; }
+
+    /// <summary>The row an inner link of <paramref name="row"/> leads to; <c>null</c>: none, so the row is not in the answer.</summary>
+    private Entity? Linked(Entity row, LinkEntity link)
+    {
+        if (link.JoinOperator != JoinOperator.Inner || link.LinkToAttributeName != link.LinkToEntityName + "id" || link.LinkEntities.Count > 0)
+            throw new NotSupportedException("The in-memory world answers one inner link to a table's own id.");
+        return row.GetAttributeValue<EntityReference>(link.LinkFromAttributeName) is { } to
+            ? _rows.SingleOrDefault(r => r.LogicalName == link.LinkToEntityName && r.Id == to.Id && Matches(r, link.LinkCriteria)) : null;
     }
 
     private static Entity Select(Entity row, Func<string, bool> selected)
@@ -129,6 +169,11 @@ public sealed class InMemoryEntityWorld
             ConditionOperator.Equal => stored is not null && Equals(stored, Comparable(condition.Values[0])),
             ConditionOperator.In => stored is not null && condition.Values.Select(Comparable).Any(v => Equals(stored, v)),
             ConditionOperator.Null => stored is null,
+            ConditionOperator.NotNull => stored is not null,
+            ConditionOperator.NotEqual => stored is not null && !Equals(stored, Comparable(condition.Values[0])),
+            ConditionOperator.NotIn => stored is not null && !condition.Values.Select(Comparable).Any(v => Equals(stored, v)),
+            ConditionOperator.Like when condition.Values[0] is string pattern && pattern.Length > 2 && pattern[0] == '%' && pattern[^1] == '%' =>
+                stored is string text && text.Contains(pattern[1..^1], StringComparison.OrdinalIgnoreCase),
             _ => throw new NotSupportedException($"The in-memory world does not answer {condition.Operator}."),
         };
     }

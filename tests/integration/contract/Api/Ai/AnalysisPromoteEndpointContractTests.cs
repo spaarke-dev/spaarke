@@ -275,6 +275,31 @@ public class AnalysisPromoteEndpointContractTests : IClassFixture<AnalysisPromot
             "a mid-sequence bind failure MUST roll back the just-created Analysis (no orphan)");
     }
 
+    [Theory]
+    [InlineData(true, HttpStatusCode.NotFound, "session.deleted")]
+    [InlineData(false, HttpStatusCode.ServiceUnavailable, "session.store-unavailable")]
+    public async Task Promote_SessionGoneDuringTheBind_RollsBackAnalysisAndNamesTheReason(
+        bool markedDeleted, HttpStatusCode expectedStatus, string expectedCode)
+    {
+        _fx.Reset();
+        var loose = await _fx.Sessions.CreateSessionAsync(
+            AnalysisPromoteEndpointTestFixture.TenantId, TestSessionOwner.Oid, Guid.NewGuid().ToString(), playbookId: null, hostContext: null);
+        _fx.ChatRepo.DuringBind = async sessionId =>
+        {
+            await _fx.Cache.RemoveAsync(AnalysisPromoteEndpointTestFixture.TenantId, "session", sessionId, 1);
+            await _fx.Cache.SetAsync(
+                AnalysisPromoteEndpointTestFixture.TenantId, "deleted-session", sessionId, 1, markedDeleted, TimeSpan.FromMinutes(5));
+        };
+
+        var response = await _fx.CreateAuthenticatedClient().PostAsJsonAsync(
+            "/api/ai/analysis/promote", new { sessionId = loose.SessionId, name = "Gone Meanwhile" });
+
+        response.StatusCode.Should().Be(expectedStatus);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be(expectedCode);
+        _fx.EntityServiceMock.Verify(
+            e => e.DeleteAsync("sprk_analysis", AnalysisPromoteEndpointTestFixture.AnalysisId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // NEGATIVE ACCEPTANCE CRITERION — a loose session, used normally, NEVER creates an Analysis
     // ─────────────────────────────────────────────────────────────────────────
@@ -411,6 +436,7 @@ public sealed class AnalysisPromoteEndpointTestFixture : IAsyncLifetime, IDispos
     public ChatSessionManager Sessions { get; private set; } = null!;
 
     private readonly InMemoryTenantCache _cache = new();
+    public ITenantCache Cache => _cache;
     private WebApplication? _app;
 
     public async Task InitializeAsync()
@@ -510,6 +536,7 @@ public sealed class AnalysisPromoteEndpointTestFixture : IAsyncLifetime, IDispos
         ChatRepo.Bound.Clear();
         ChatRepo.FailOnCreate = false;
         ChatRepo.FailOnBind = false;
+        ChatRepo.DuringBind = null;
         ConfigureDefaults();
     }
 
