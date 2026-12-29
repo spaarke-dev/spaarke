@@ -1,19 +1,17 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~01:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~02:55Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Build 109 `edbca08cb3` LIVE on dev since 02:19Z; watch to 02:50Z runs in the background (`gate109.txt`, `extra109.sh` in scratch) |
-| **Next action** | Watch result to uac-r2, ontology, rules-engine, intake, word-add-in (OFFICE_012). Then pages from the same commit, built in `C:/wtcon-4b9813e656`: Console, wizard pages (list in the answers below), `sprk_communicationreconciliation`, LegalWorkspace; LIVE to mcp-r3, intake, uac-r2 (Console opens, email card shows no error) |
+| **Active** | Nothing is being deployed. Build 109 `edbca08cb3` LIVE, watch passed; Console and ten pages from the same commit LIVE 02:54Z |
+| **Next action** | Wait for the page checks (mcp-r3, intake, uac-r2) and RQST-0031 (then the engine image swap). Morning: nightly signal jobs recorded their runs on 109 (tell ontology). Break: remove old checkouts with the safe script |
 | **Not to do** | Nothing at ACME. No ACME cut commit before #4482's fix is merged and checked on dev; no build with it to an environment without the nine columns (dev has them). No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
-
-**Build 109 answers (02:00Z):** AGREE and back to 108 safe: word-add-in (while `FiledEmailContainerSince` is unset; every OFFICE_012 to it with job id and time, many at once are a reason to go back; #4859 into 110), data-onboarding (while the three batch columns and any batch are missing on dev), rules-engine with rre-414 and rre-408b (no `HighThresholds` name may exist on dev, or the app does not start), ai-consolidation (watch 503 on `sessions/by-analysis`, 404 on one's own running playbook; tell it LIVE, it does two browser checks), mcp-r3, admin monitoring (new job `system-alert-sweep` every 15 minutes, idle). uac-r2 AGREE (send start time and watch result; back to 108 with `CommunicationPostSend` empty first; watch: `system-alert-sweep` two successful runs with enabled=False; "were not saved" and Office dead letters, one message failing again and again is a fault; next [SECURE-CHILD-RECONCILE] and [CHILD-ACCESS-PERMISSION] failed=0 and no refile that moves files; intake runs not newly held; 403/404 on one's OWN run or session is a fault; after the Console: it opens, the email card shows no error). intake AGREE (back to 108 ONLY when no intake run is held at Return with "ad" or "wd" in `sprk_processingjob.sprk_stagestatus` and RQST-0031 is not between approval and Returned; tell it LIVE), ontology AGREE (tell it when the watch has passed; `system-alert-sweep` rows show that recording works; still check the nightly signal jobs tomorrow). ALL NINE AGREE. Snapshot of 108: `C:/wtbffe-edbca08cb3/deploy/rollback/wwwroot-20261229T015313Z`. mcp-r3's pages: Console, matter, project, summarize files needed; also cheap: work assignment, invoice, IP right (only with IP's agreement), report card, event, todo, document upload; later: FormWizardHost PCF.
 
 ## Queue, in this order
 
@@ -50,7 +48,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | BFF | Build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`, since 2026-12-29 02:19Z, 245 settings | Build 108, `C:/wtbffe-edbca08cb3/deploy/rollback/wwwroot-20261229T015313Z`; conditions in the deploy log |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-bd39b306fe`, 2026-12-28 10:37:05Z | Tag `external-spa-dev-rollback-604e525e59` |
-| Console `sprk_spaarkeai` | `4b9813e656`, 2026-12-28 10:51:07Z, sha `b501ae33…` | `sprk_spaarkeai-20261226T033643Z.html` |
+| Console and ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
 | Control plane (API and Worker) | `2b99622153`, 2026-12-26 16:54Z | Only while no run has started with it (H7b version 19): swap the API slots back (staging holds `8e32dd6d35`), redeploy the Worker at `8e32dd6d35`. After a run, fix forward |

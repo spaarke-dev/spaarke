@@ -2,7 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-29 — Dev BFF build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`: LIVE, watch running
+## 2026-12-29 — Dev pages from `edbca08cb350c2261a9d7a1342e52104f6896fd5`: Console and ten pages, LIVE
+
+- **Published 02:53:15Z to 02:54:06Z**, live hash = build for all eleven: Console `83ff68bea675` (artifact of run 52420067138), matter `c59400de8f1d`, project `722d1e7ffc1d`, summarize files `07d8e093adcc`, work assignment `c0977ecc2cf9`, invoice `95f02d8da1e7`, report card `b7d365595a78`, event `adc611d99925`, to do `bd52c76e806f`, document upload `17ba774748d0`, communication reconciliation `755b0f3746f8`. LegalWorkspace is part of the Console, not a page.
+- **Why:** #4855 (focus after Next, second Enter), #4840 (intake card), #4853 (review card text). The upload and reconciliation pages were from 12-10 and 12-07 and also take everything merged since.
+- **NOT published:** `sprk_createiprightwizard` (needs IP's agreement), FormWizardHost PCF (next normal build).
+- **Way back:** `C:\code_files\spaarke-restore-points\dev\webresources`, the files with the live times before this publish (Console `20261228T204732Z`, four wizards `20261228T204746Z`, the others of 12-07 and 12-10).
+- **Open:** mcp-r3's focus check; uac-r2's look (Console opens, email card shows no error); intake; one upload with the document upload page.
+
+## 2026-12-29 — Dev BFF build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`: LIVE, watch PASSED
 
 - **Content since 108:** docket interpreter #4818, #4823, #4832, #4843, #4845 (off), #4826, #4828, #4829, #4838 (system alerts part 2, off), #4839 and #4852 (onboarding), #4840 and #4844 (intake), #4847 (Outlook save jobs: Failed OFFICE_012 instead of Completed without attachments), #4853 (docketing step, not registered), #4855 (Copilot widgets). NOT #4841, #4859. No setting, package, schema or role step.
 - **Checks:** full unit tests recorded as passed for this commit (status `master-full-unit-tests`); 245 settings, same names, must-be-off names absent; IP's stop condition not triggered; no import batch on dev; no engine execution running.
@@ -10,7 +18,9 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Deploy:** `-SkipBuild` from `C:\wtbffe-edbca08cb3`, 02:17:16Z to 02:19:07Z. Read-back 02:19:14Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401; 245 settings; RQST-0031 unchanged.
 - **Rollback:** 108, snapshot `C:\wtbffe-edbca08cb3\deploy\rollback\wwwroot-20261229T015313Z`, only for a real fault, `CommunicationPostSend` empty first, and ONLY when no intake run is held at Return with "ad" or "wd" in `sprk_processingjob.sprk_stagestatus`, RQST-0031 is not between approval and Returned, onboarding's three batch columns are not on dev and `FiledEmailContainerSince` is unset.
 - **Passed:** intake's read-only look (02:20Z); ai-consolidation's Analysis check (earlier conversation returns; playbook run status NOT checked live, no screen calls it).
-- **Open:** the watch to 02:50Z; mcp-r3 (Copilot); a return on this build (RQST-0031); one Outlook save with an attachment ending Completed; tomorrow: nightly signal jobs recorded (ontology).
+- **Watch 02:19Z to 02:50Z: PASS.** 213 requests, 0 5xx, 0 job failures; `system-alert-sweep` ran at 02:30Z and 02:45Z, success, 0 items; reconcile runs failed=0, moved=0; no OFFICE_012. Secure-census messages as on every day before. One known old error: `sprk_triggerphrases` missing (#3005, in the log since 12-15 at least).
+- **mcp-r3 in Copilot (server part): passed** (save, cancel, create, focus after Next); wording fix #4863 for the next build.
+- **Open:** a return on this build (RQST-0031); one Outlook save with an attachment ending Completed; tomorrow: nightly signal jobs recorded (ontology).
 
 ## 2026-12-28 — Console and four wizard pages from `f74ba49091ef93b806aa8fa190e9bbd376b710a5`: LIVE on dev
 
