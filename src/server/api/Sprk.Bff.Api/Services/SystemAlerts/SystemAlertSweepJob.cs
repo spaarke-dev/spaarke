@@ -7,7 +7,7 @@ namespace Sprk.Bff.Api.Services.SystemAlerts;
 /// <summary>
 /// Every 15 minutes, looks for problems that no run or request reports by itself (admin-monitoring-list-r1 FR-21): for each queue on
 /// <see cref="DeadLetterQueueService.AllowedQueueNames"/>, raises <c>queues:failed</c> with the number of failed messages, or resolves it
-/// when there are none.
+/// when there are none. The communication queue has <c>communications:held</c> instead, with the number of held e-mails (FR-22).
 /// </summary>
 /// <remarks>
 /// <para><b>Checks.</b> A run is a list of checks, one per source (<see cref="Checks"/>). Each reads its source and raises or resolves its
@@ -52,7 +52,7 @@ public sealed class SystemAlertSweepJob : IScheduledJob
 
     public string DisplayName => "System Alert Sweep";
 
-    public string Description => "Raises a system alert for each queue with failed messages, and closes it when there are none.";
+    public string Description => "Raises a system alert for each queue with failed messages or held e-mails, and closes it when there are none.";
 
     public async Task<JobRunResult> ExecuteAsync(JobRunContext context, CancellationToken cancellationToken)
     {
@@ -101,7 +101,18 @@ public sealed class SystemAlertSweepJob : IScheduledJob
     {
         var queues = services.GetRequiredService<DeadLetterQueueService>();
         return queues.AllowedQueueNames.Select(
-            queue => (queue, (Func<CancellationToken, Task>)(ct => CheckQueueAsync(queues, queue, ct))));
+            queue => (queue, (Func<CancellationToken, Task>)(ct => queue == queues.CommunicationQueueName
+                ? CheckHeldEmailsAsync(queues, ct)
+                : CheckQueueAsync(queues, queue, ct))));
+    }
+
+    private async Task CheckHeldEmailsAsync(DeadLetterQueueService queues, CancellationToken ct)
+    {
+        var held = await queues.CountHeldEmailsAsync(ct).ConfigureAwait(false); // throws when "none" is not certain
+
+        await (held == 0
+            ? _alerts.ResolveAsync(SystemAlertCode.CommunicationsHeld, ct: ct)
+            : _alerts.RaiseAsync(SystemAlertCode.CommunicationsHeld, affected: held, ct: ct)).ConfigureAwait(false);
     }
 
     private async Task CheckQueueAsync(DeadLetterQueueService queues, string queue, CancellationToken ct)

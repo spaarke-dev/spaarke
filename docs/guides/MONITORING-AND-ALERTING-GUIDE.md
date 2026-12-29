@@ -317,7 +317,8 @@ Alerts in the code today:
 | Code | Severity | Opens or counts one more when | Closes when |
 |---|---|---|---|
 | `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
-| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in the main jobs queue or in one of the two intake engine queues. Other queues, such as those for communications and Office uploads, are not checked. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
+| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in the main jobs queue or in one of the two intake engine queues. The communication queue has its own code, below; the queues for Office uploads are not checked. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
+| `communications:held` | Critical | The same job finds inbound e-mails held in the dead-letter queue of the communication queue (`ServiceBus:CommunicationQueueName`). "Affected" is the number of different e-mails, counted up to 100. An e-mail that had left the mailbox before its first delivery (reason `LeftMailbox`) does not count | The same job reads that queue to its end and finds none. When it cannot, because a read fails or because the first 1,000 messages are all of the kind that does not count, the row stays as it is and the run of the job fails |
 
 This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
@@ -333,7 +334,7 @@ A closed problem that comes back opens the same row again: the counter restarts 
 
 ### Who Gets the Bell and the E-mail
 
-A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. No alert code is Critical today.
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. Today that is `communications:held`.
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.

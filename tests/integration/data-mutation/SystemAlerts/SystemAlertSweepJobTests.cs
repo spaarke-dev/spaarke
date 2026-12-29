@@ -111,7 +111,7 @@ public sealed class SystemAlertSweepJobTests : IClassFixture<SystemAlertSweepJob
         var result = await RunAsync();
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Be("1 of 2 sources could not be read.");
+        result.ErrorMessage.Should().Be("1 of 3 sources could not be read.");
         Row(JobsQueue).Attributes.Should().BeEquivalentTo(before.Attributes, "its row is neither raised nor resolved");
         StatusOf(Row(OtherQueue)).Should().Be(Open);
         Heartbeats().Should().Be(2, "one for each attempt");

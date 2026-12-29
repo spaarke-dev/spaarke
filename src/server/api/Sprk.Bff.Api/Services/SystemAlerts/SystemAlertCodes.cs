@@ -64,6 +64,20 @@ public sealed class SystemAlertCode
         whatToDo: "Correct the cause and send the failed messages of this queue again; the alert closes by itself when none is left. "
             + "The number affected is counted up to 100, so 100 means 100 or more.");
 
+    /// <summary>
+    /// <c>communications:held</c>: inbound e-mails are held in the dead-letter queue of the communication queue. No subject, because there
+    /// is one such queue, and no link, because queues have no screen.
+    /// </summary>
+    public static readonly SystemAlertCode CommunicationsHeld = Define(
+        SystemAlertArea.Communications,
+        kind: "held",
+        SystemAlertSeverity.Critical,
+        AlertSubjectKind.None,
+        title: "Inbound e-mail is held",
+        whatToDo: "Find the messages in the dead-letter queue of the communication queue (Azure portal, Service Bus Explorer) and the cause in "
+            + "the application log. Correct the cause and send each message again there, or file the e-mail by hand; then remove the original "
+            + "message. The alert closes by itself when none is left. The number affected is counted up to 100, so 100 means 100 or more.");
+
     private SystemAlertCode(
         SystemAlertArea area, string kind, SystemAlertSeverity severity, AlertSubjectKind subjectKind, string title, string whatToDo, string? link)
     {
