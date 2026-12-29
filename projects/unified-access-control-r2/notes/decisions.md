@@ -3873,3 +3873,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4897 landed bca7946f89702ab2f4f52d91113d1f10695773c7, verified (exactly the agreed head).
 - 2026-12-29 PR 4901 landed 8ff543c4aaa416f009b3a70551a065b8fc9575e0, verified; not in build 111, dev looks with a later build.
 - 2026-12-29 PR 4907 (IP): AGREE at 8cd8e6a49750ac45176e4b04b5a6e367ab7b49c7 by reading: the step after a re-file also runs after a family move whose owner was not settled. Merge on green checks; landed SHA to come. The parent move takes the same rule with slice B or A1.
+- 2026-12-29 PR 4906 (IP) landed f4b96514129db15b5b9fd945901c78f339131a33, verified. The two remaining report texts follow as one small PR of IP.
