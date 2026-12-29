@@ -138,7 +138,8 @@ public sealed partial class IpRenewalPeriodWriterTests
         var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(5), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, IdOf(5), IpRenewalPeriodRules.AlreadyWrittenCode,
-            byInstruction ? IpRenewalPeriodStanding.StandingAbandoned : IpRenewalPeriodStanding.Open));
+            byInstruction ? IpRenewalPeriodStanding.StandingAbandoned : IpRenewalPeriodStanding.Open,
+            byInstruction ? IpRenewalDecisionWriterTests.DecidedOnOfTheRecordIn(_records) : null));
         _transactions.Should().BeEmpty();
         _renewals[IdOf(5)].Attributes.Should().BeEquivalentTo(before.Attributes);
     }
