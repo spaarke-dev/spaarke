@@ -57,8 +57,9 @@ public sealed partial class IpRenewalDecisionWriterTests
             return;
         }
 
+        var abandoned = p.Expected.Standing == "DO_NOT_RENEW";
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, renewal, IpRenewalDecisionRules.WrittenCode,
-            p.Expected.Standing == "DO_NOT_RENEW" ? IpRenewalPeriodStanding.StandingAbandoned : IpRenewalPeriodStanding.Open));
+            abandoned ? IpRenewalPeriodStanding.StandingAbandoned : IpRenewalPeriodStanding.Open, abandoned ? DecidedOnOfTheRecordIn(_records) : null));
         var request = _standingRecords.Requests.Should().ContainSingle().Subject;
         (request.StandingDecision, request.InstructionSource).Should().Be((p.Expected.Standing, p.Expected.Source));
         Option(row, "sprk_decision").Should()

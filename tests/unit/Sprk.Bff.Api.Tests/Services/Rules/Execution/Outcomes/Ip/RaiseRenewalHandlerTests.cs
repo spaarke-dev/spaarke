@@ -216,7 +216,8 @@ public sealed class RaiseRenewalHandlerTests
     {
         foreach (var standing in Enum.GetValues<IpRenewalPeriodStanding>())
         {
-            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Guid.NewGuid(), "ip_renewal.x", standing), finalDelivery: false)
+            DateTime? decidedOn = standing == IpRenewalPeriodStanding.StandingAbandoned ? new DateTime(2026, 5, 3, 8, 0, 0, DateTimeKind.Utc) : null;
+            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Guid.NewGuid(), "ip_renewal.x", standing, decidedOn), finalDelivery: false)
                 .PeriodStanding.Should().Be(standing);
         }
     }

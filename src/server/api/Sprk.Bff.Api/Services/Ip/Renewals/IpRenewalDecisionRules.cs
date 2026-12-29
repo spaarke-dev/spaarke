@@ -455,6 +455,21 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
+    /// <paramref name="decidedOn"/>, when it is what goes with <paramref name="standing"/>: for <see cref="IpRenewalPeriodStanding.StandingAbandoned"/> the moment
+    /// of the decision, in UTC at the stored second (<see cref="IpRenewalDecisionKey.ToStoredSecond"/>); for every other standing none.
+    /// </summary>
+    /// <exception cref="ArgumentException">Anything else.</exception>
+    internal static DateTime? StandingDecidedOn(IpRenewalPeriodStanding standing, DateTime? decidedOn)
+    {
+        var fits = standing == IpRenewalPeriodStanding.StandingAbandoned
+            ? decidedOn is { Kind: DateTimeKind.Utc } on && on == IpRenewalDecisionKey.ToStoredSecond(on)
+            : decidedOn is null;
+        return fits
+            ? decidedOn
+            : throw new ArgumentException("A standing abandoned period, and no other, has the moment of its decision, in UTC at the stored second.", nameof(decidedOn));
+    }
+
+    /// <summary>
     /// Whether <paramref name="record"/> is an intact standing DO_NOT_RENEW record of <paramref name="row"/>'s current decision, for a re-send,
     /// where the id cannot be recomputed from the row (the sweep design's pairing rule): the same decided-on; the record's id is the one its own
     /// transition facts rebuild for THIS renewal; and it passes the same checks as any standing record (<see cref="StandingRecordProblem"/>).
