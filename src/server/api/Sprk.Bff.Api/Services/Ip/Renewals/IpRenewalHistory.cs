@@ -84,7 +84,7 @@ internal readonly record struct IpRenewalPersonRow(Guid RowId, IpRenewalCreatorK
 
 /// <summary>
 /// The answer about one right's renewal history: <see cref="Readable"/> (these rows) or <see cref="Unreadable"/> (because of these rows). Made
-/// only by <see cref="IpRenewalHistory.Judge{T}"/>. The history questions take <see cref="Readable"/> alone, so a caller has to say what it does
+/// only by <see cref="IpRenewalHistory"/> (<see cref="IpRenewalHistory.Judge{T}"/>, <see cref="IpRenewalHistory.Withheld{T}"/>). The history questions take <see cref="Readable"/> alone, so a caller has to say what it does
 /// with the other answer.
 /// </summary>
 internal abstract class IpRenewalJudgedHistory<T>

@@ -43,7 +43,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// inherited share removed per child, so reading the subject and its family says nothing about a sibling). What the caller cannot read is
 /// ABSENT, exactly as if the row did not exist (uac-r2 §3c, ruling 2a): the chain ends before it, a child or link is not listed, and every
 /// derived value (<c>dates.earliestPriority</c>, <c>parentChain</c>, <c>renewalInstruction.source</c>) is computed from what is left. Nothing
-/// in the document, a flag, count, note or list, appears only because something was hidden.</para>
+/// in the document, a flag, count, note or list, says that such a right exists. The renewal facts have a rule of their own (below).</para>
 /// <para><b>Parents read only for a filing date (contract 1.12.0).</b> A filing date that comes from the parent is judged by the parent, which the document may not show
 /// (<see cref="FilingDateParentsAsync"/>). A person is asked about each first, and one they cannot read is not read: their answer is the one for a right without
 /// a parent. These parents, and the filing types only they name, are in no list, link or release of the document. A fault of the read fails the whole read.</para>
@@ -60,9 +60,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// their creators do: it is thrown, so the engine's job retries, and it is never an answer about the right. A batch
 /// looks each identity the check needs up once.</para>
 /// <para><b>Renewal facts follow the caller's rights on the renewal rows.</b> The renewal facts of the right, and those of its parent, are given to a person
-/// only with Read on all they are judged from: the table (asked first, whether or not there are rows), every row, every reinstatement record and every
-/// field-secured column. One "no" and the history is one that cannot be read (<see cref="IpRenewalHistory.Withheld{T}"/>), whole; no answer is handled as for
-/// any other question. A background run is not asked.</para>
+/// only with Read on all they are judged from: the table (asked first, whether or not there are rows), every row, every field-secured column that is used and
+/// every reinstatement record (asked before the record is checked). One "no" and the history is one that cannot be read
+/// (<see cref="IpRenewalHistory.Withheld{T}"/>), whole; no answer is handled as for any other question, and it wins over a "no". The table and the columns are
+/// asked once for a read or a batch (<see cref="PersonRights"/>), the records of one read at most
+/// <see cref="CallerRecordAccessProbe.MaxConcurrentRecordLookups"/> at once. A background run is not asked.</para>
 /// <para><b>Logs</b> carry ids, counts and codes only (NFR-04, ADR-015); never a number, a title or a name.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.UnavailableIpFactSource"/> is the engine's placeholder for
 /// this very port (replaced by DI order, not edited); <see cref="CallerRecordAccessProbe"/> (the access question), <see cref="IpWizardRunWriter"/>
@@ -120,7 +122,7 @@ internal sealed class IpFactSource : IIpFactSource
 
         // Only the background run reads walled rights; every other kind (a future one included) takes the user path, fail closed.
         if (caller.Kind == FactCallerKind.BackgroundSystem)
-            return await ReadCoreAsync(rightId, asOf, userSystemUserId: null, _reinstatements.NewIdentities(), cancellationToken).ConfigureAwait(false);
+            return await ReadCoreAsync(rightId, asOf, reader: null, _reinstatements.NewIdentities(), cancellationToken).ConfigureAwait(false);
 
         // A user is checked BEFORE anything of the right is read. No person, or no answer, is no access.
         try
@@ -131,7 +133,7 @@ internal sealed class IpFactSource : IIpFactSource
                 return IpFactReadResult.Forbidden;
             }
 
-            return await ReadCoreAsync(rightId, asOf, person, _reinstatements.NewIdentities(), cancellationToken).ConfigureAwait(false);
+            return await ReadCoreAsync(rightId, asOf, RightsOf(person), _reinstatements.NewIdentities(), cancellationToken).ConfigureAwait(false);
         }
         catch (IpFactAccessUnansweredException)
         {
@@ -160,12 +162,13 @@ internal sealed class IpFactSource : IIpFactSource
         }
 
         var identities = _reinstatements.NewIdentities();
+        var reader = person is { } known ? RightsOf(known) : null;
         var documents = new List<IpFactBatchItem>();
         foreach (var id in rightIds.Where(i => i != Guid.Empty).Distinct())
         {
             if (person is { } p && !await MayReadAsync(p, RightEntitySet, id, cancellationToken).ConfigureAwait(false))
                 continue;
-            var result = await ReadCoreAsync(id, asOf, person, identities, cancellationToken).ConfigureAwait(false);
+            var result = await ReadCoreAsync(id, asOf, reader, identities, cancellationToken).ConfigureAwait(false);
             if (result.Status == IpFactReadStatus.Found)
                 documents.Add(new IpFactBatchItem(id, result.Document!.Value));
         }
@@ -196,7 +199,7 @@ internal sealed class IpFactSource : IIpFactSource
         {
             if (await ResolveSystemUserAsync(httpContext.User, ct).ConfigureAwait(false) is not { } person)
                 return IpFactReadResult.Forbidden;
-            return await ReadCoreAsync(rightId, asOf, person, _reinstatements.NewIdentities(), ct).ConfigureAwait(false);
+            return await ReadCoreAsync(rightId, asOf, RightsOf(person), _reinstatements.NewIdentities(), ct).ConfigureAwait(false);
         }
         catch (IpFactAccessUnansweredException)
         {
@@ -240,30 +243,73 @@ internal sealed class IpFactSource : IIpFactSource
     private Task<AccessRights?> AnswerAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
         _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(systemUserId, entitySet, recordId, ct);
 
-    /// <summary>Whether the named person holds Read on the renewal table; no answer throws, as in <see cref="MayReadAsync"/>.</summary>
-    private async Task<bool> MayReadRenewalTableAsync(Guid systemUserId, CancellationToken ct) =>
-        await _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(systemUserId, IpRenewalHistorySource.ReadPrivilege, ct).ConfigureAwait(false)
-        ?? throw new IpFactAccessUnansweredException(IpRenewalHistorySource.EntitySet, Guid.Empty);
+    /// <summary>A person, and the questions about them that are the same for every right of one read or batch.</summary>
+    /// <param name="Id">The person's <c>systemuserid</c>.</param>
+    /// <param name="RenewalTable">Whether they hold Read on the renewal table.</param>
+    /// <param name="RenewalColumns">Whether they may read every renewal column the history is judged from.</param>
+    private sealed record PersonRights(Guid Id, OneAnswer RenewalTable, OneAnswer RenewalColumns);
 
-    /// <summary>Whether the named person may read every renewal column the history is judged from; no answer throws, as in <see cref="MayReadAsync"/>.</summary>
-    private async Task<bool> MayReadRenewalColumnsAsync(Guid systemUserId, Guid rightId, CancellationToken ct)
+    /// <summary>A question that is asked when it is needed, and once: its answer is kept, "no answer" included, which throws every time as in
+    /// <see cref="MayReadAsync"/>. What the question itself throws (the caller's cancellation) is not kept. For one read or batch, never at the same time.</summary>
+    /// <param name="entitySet">What the question is about, for the exception.</param>
+    /// <param name="ask">Null is no answer.</param>
+    internal sealed class OneAnswer(string entitySet, Func<CancellationToken, Task<bool?>> ask)
     {
-        try
+        private bool _asked;
+        private bool? _answer;
+
+        internal async Task<bool> GetAsync(CancellationToken ct)
         {
-            return await IpRenewalHistorySource.MayReadColumnsAsync(_entities, systemUserId, RenewalColumns, ct).ConfigureAwait(false);
+            if (!_asked)
+            {
+                _answer = await ask(ct).ConfigureAwait(false);
+                _asked = true;
+            }
+
+            return _answer ?? throw new IpFactAccessUnansweredException(entitySet, Guid.Empty);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+    }
+
+    private PersonRights RightsOf(Guid person) => new(person,
+        new OneAnswer(IpRenewalHistorySource.EntitySet, ct => _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(person, IpRenewalHistorySource.ReadPrivilege, ct)),
+        new OneAnswer(IpRenewalHistorySource.EntitySet, async ct =>
         {
-            _logger.LogWarning("IP facts: no answer about the renewal columns | RightId: {RightId} | ExceptionType: {ExceptionType}", rightId, ex.GetType().Name);
-            throw new IpFactAccessUnansweredException(IpRenewalHistorySource.EntitySet, Guid.Empty);
-        }
+            try
+            {
+                return await IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RenewalColumns, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("IP facts: no answer about the renewal columns | ExceptionType: {ExceptionType}", ex.GetType().Name);
+                return null;
+            }
+        }));
+
+    /// <summary>
+    /// The keys of <paramref name="recordsOf"/> whose every record the person may read, in their order. Each record is asked once, a few at a time, and all are
+    /// answered before anything is decided, so the order of the answers changes nothing. No answer about any of them throws, as in <see cref="MayReadAsync"/>.
+    /// </summary>
+    private async Task<List<Guid>> WithReadOnAllAsync(
+        Guid person, string entitySet, IReadOnlyList<Guid> owners, IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> recordsOf, CancellationToken ct)
+    {
+        var records = owners.SelectMany(o => recordsOf[o]).Distinct().ToList();
+        var answers = new AccessRights?[records.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, records.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = CallerRecordAccessProbe.MaxConcurrentRecordLookups, CancellationToken = ct },
+            async (i, token) => answers[i] = await AnswerAsync(person, entitySet, records[i], token).ConfigureAwait(false)).ConfigureAwait(false);
+        if (Array.IndexOf(answers, null) is var unanswered and >= 0)
+            throw new IpFactAccessUnansweredException(entitySet, records[unanswered]);
+
+        var readable = records.Where((_, i) => answers[i]!.Value.HasFlag(AccessRights.Read)).ToHashSet();
+        return owners.Where(o => recordsOf[o].All(readable.Contains)).ToList();
     }
 
     // ── The read ────────────────────────────────────────────────────────────────────────────────
 
     private async Task<IpFactReadResult> ReadCoreAsync(
-        Guid rightId, Instant asOf, Guid? userSystemUserId, ApplicationRecordIdentities identities, CancellationToken ct)
+        Guid rightId, Instant asOf, PersonRights? reader, ApplicationRecordIdentities identities, CancellationToken ct)
     {
+        var userSystemUserId = reader?.Id;
         var subjectRow = (await ByIdsAsync(RightTable, RightIdColumn, RightColumns, [rightId], ct).ConfigureAwait(false)).FirstOrDefault();
         if (subjectRow is null)
             return IpFactReadResult.NotFound;
@@ -303,8 +349,8 @@ internal sealed class IpFactSource : IIpFactSource
         }
 
         // A user must also be able to read the family (uac-r2 §1: every right and family the operation reads). One answer, fail closed.
-        if (userSystemUserId is { } reader && subject.FamilyId is { } familyOfSubject
-            && !await MayReadAsync(reader, FamilyEntitySet, familyOfSubject, ct).ConfigureAwait(false))
+        if (reader is not null && subject.FamilyId is { } familyOfSubject
+            && !await MayReadAsync(reader.Id, FamilyEntitySet, familyOfSubject, ct).ConfigureAwait(false))
         {
             return IpFactReadResult.Forbidden;
         }
@@ -406,25 +452,7 @@ internal sealed class IpFactSource : IIpFactSource
             renewalOwners.Add(parent.Id);
 
         // The rights of these whose history is judged. For a person: those with Read on all of it (class remarks), the table asked before a row is read.
-        var judged = userSystemUserId is { } tableReader && !await MayReadRenewalTableAsync(tableReader, ct).ConfigureAwait(false) ? [] : renewalOwners;
-        async Task<List<Guid>> WithReadOnAllAsync(Guid person, string entitySet, Func<Guid, IEnumerable<Guid>> recordsOf)
-        {
-            var readable = new List<Guid>();
-            foreach (var owner in judged)
-            {
-                var all = true;
-                foreach (var record in recordsOf(owner))
-                {
-                    if (!(all = await MayReadAsync(person, entitySet, record, ct).ConfigureAwait(false)))
-                        break;
-                }
-
-                if (all)
-                    readable.Add(owner);
-            }
-
-            return readable;
-        }
+        var judged = reader is not null && !await reader.RenewalTable.GetAsync(ct).ConfigureAwait(false) ? [] : renewalOwners;
 
         // The judgement W3 enforces (IpRenewalHistory), over the same rows and columns. An unknown application identity or creator fails the
         // read: it is no answer about the history.
@@ -439,30 +467,33 @@ internal sealed class IpFactSource : IIpFactSource
                 CreatedOnBehalfBy = Ref(e, "createdonbehalfby"),
             })
             .ToList();
-        if (userSystemUserId is { } rowReader)
+        if (reader is not null)
         {
             // Then every row and every column. The rows of a history that is not judged go no further: nothing of them can fail or change the document.
-            judged = await WithReadOnAllAsync(rowReader, IpRenewalHistorySource.EntitySet, r => IpRenewalHistory.RowsOf(renewals, r).Select(row => row.Id)).ConfigureAwait(false);
-            if (judged.Count > 0 && !await MayReadRenewalColumnsAsync(rowReader, rightId, ct).ConfigureAwait(false))
+            var rowsOf = judged.ToDictionary(r => r, r => (IReadOnlyList<Guid>)IpRenewalHistory.RowsOf(renewals, r).Select(row => row.Id).ToList());
+            judged = await WithReadOnAllAsync(reader.Id, IpRenewalHistorySource.EntitySet, judged, rowsOf, ct).ConfigureAwait(false);
+            if (judged.Count > 0 && !await reader.RenewalColumns.GetAsync(ct).ConfigureAwait(false))
                 judged = [];
-            var kept = judged.SelectMany(r => IpRenewalHistory.RowsOf(renewals, r)).Select(row => row.Id).ToHashSet();
+            var kept = judged.SelectMany(r => rowsOf[r]).ToHashSet();
             renewals = renewals.Where(row => kept.Contains(row.Id)).ToList();
         }
 
         var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, renewals, applicationIdentity, _logger, ct).ConfigureAwait(false);
         // The lasting reinstatement decides which rows no longer count as open. Not read now fails the read, as above; the cause says that it is this
-        // read that failed, because the engine then tries again whichever way its renewal switch stands.
+        // read that failed, because the engine then tries again whichever way its renewal switch stands. For a person, Read on each record is asked before it
+        // is checked, and the records of a right with one they may not read are not checked.
         var reinstatements = judged.Count == 0
             ? new Dictionary<Guid, IpLastingReinstatement>()
-            : await _reinstatements.ReadAsync(judged, identities, ct).ConfigureAwait(false);
+            : await _reinstatements.ReadAsync(judged, identities, ct, reader is null
+                ? null
+                : async recordsOf => await WithReadOnAllAsync(reader.Id, SignalReadService.DecisionRecordEntitySet, judged, recordsOf, ct).ConfigureAwait(false)).ConfigureAwait(false);
         foreach (var (owner, reinstatement) in reinstatements)
             IpReinstatementReader.LogNotUsed(_logger, owner, reinstatement);
         if (reinstatements.Values.Any(r => r is IpLastingReinstatement.Unavailable))
             throw new InvalidOperationException("A right's reinstatement could not be read; the renewal history cannot be judged.", new IpReinstatementUnreadException());
-        if (userSystemUserId is { } person)
-            judged = await WithReadOnAllAsync(person, SignalReadService.DecisionRecordEntitySet, r => reinstatements[r].Records.Select(record => record.RecordId)).ConfigureAwait(false);
 
-        var histories = renewalOwners.ToDictionary(r => r, r => judged.Contains(r)
+        // A right without an answer here has a history the person may not read in full.
+        var histories = renewalOwners.ToDictionary(r => r, r => reinstatements.ContainsKey(r)
             ? IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators, reinstatements[r].SkippedThroughPeriod)
             : IpRenewalHistory.Withheld<IpFactRenewal>());
         foreach (var (owner, history) in histories)
@@ -510,7 +541,7 @@ internal sealed class IpFactSource : IIpFactSource
             Classes = classes,
             DesignItems = designItems,
             RenewalHistories = histories,
-            Reinstatements = renewalOwners.ToDictionary(r => r, r => judged.Contains(r) ? reinstatements[r] : new IpLastingReinstatement.None()),
+            Reinstatements = renewalOwners.ToDictionary(r => r, r => reinstatements.GetValueOrDefault(r) ?? new IpLastingReinstatement.None()),
             FamilyOwnership = familyOwners,
             RightOwnership = rightOwners,
             LinksPending = linksPending,

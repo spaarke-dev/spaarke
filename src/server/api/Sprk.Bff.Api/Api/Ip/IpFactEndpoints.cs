@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// without it, or when a related read is refused (no person, the family unreadable, a question unanswered), it answers the same uniform 404,
 /// byte for byte. For an internal user, a right the caller cannot read is therefore never a 403. Every related right the document would show (an ancestor, a child or
 /// designation, the other end of a link) is held to its own Read check, in the same family or another; what the caller cannot read is absent, as
-/// if it did not exist, and nothing in the document appears only because something was hidden.</para>
+/// if it did not exist. The renewal facts follow the caller's rights on the renewal rows (<see cref="IpFactSource"/>).</para>
 /// <para><b>Always the current moment.</b> The route reads <c>as of now</c>; a point-in-time read is the engine's port, which takes
 /// <c>asOf</c>. The answer is <c>Cache-Control: no-store</c>: a document carries a right's identifiers and dates for one caller.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (typed writes, a different group and verb) and

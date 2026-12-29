@@ -10,6 +10,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 using Sprk.Bff.Api.Tests.Shared.Ip;
@@ -307,6 +308,113 @@ public class IpFactSourceRenewalRightsTests
         Unavailable(document).Should().Equal(ofTheParent ? OfTheParent : OfTheRight);
         document.TryGetProperty("renewal", out _).Should().Be(ofTheParent);
         document.GetRawText().Should().NotContain("einstatement").And.NotContain(record.ToString("D"));
+    }
+
+    [Theory(DisplayName = "Renewal rights: a reinstatement's Decision Record is checked only for a right whose records the person may read")]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ARecordThePersonMayNotRead_IsNotChecked(bool lookupFault, bool ofTheParent)
+    {
+        var scenario = WithRows();
+        var record = IpReinstatementSamples.StoreUndecidable(scenario.World, IpReinstatementSamples.Facts(ofTheParent ? Parent : Right, 3), lookupFault).Id;
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        IpFactSource Source(CallerRecordAccessProbeDouble probe) =>
+            SourceFor(scenario, _ => probe, log, IpReinstatementSamples.BffIds(lookupFault)).Source;
+        var without = scenario.Insider().AnswerAppOnly(Caller, RecordSet, record, AccessRights.None);
+
+        AssertLeftOut((await Source(without).ReadAsync(Right, Now, UserCaller())).Document!.Value, ofTheParent ? OfTheParent : OfTheRight);
+        AssertLeftOut((await Source(without).ReadAfterAccessCheckAsync(Right, Now, RouteContext(Right), CancellationToken.None)).Document!.Value, ofTheParent ? OfTheParent : OfTheRight);
+        log.Messages.Should().NotContain(m => m.Contains("[IP-REINSTATE]", StringComparison.Ordinal));
+
+        foreach (var caller in new[] { UserCaller(), FactCaller.ForBackgroundRun() })
+        {
+            var read = () => Source(scenario.Insider()).ReadAsync(Right, Now, caller);
+            (await read.Should().ThrowAsync<InvalidOperationException>()).WithInnerException<IpReinstatementUnreadException>();
+        }
+    }
+
+    // ── How often, and how many at once ──
+
+    [Fact(DisplayName = "Renewal rights: a batch asks about the table and the columns once, whatever its rights and their parents are")]
+    public async Task ABatch_AsksAboutTheTableAndTheColumnsOnce()
+    {
+        var other = IpFactsScenario.ReadableTarget;
+        var scenario = WithRows();
+        scenario.World.Row("sprk_ipright", other)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Parent);
+        Store(scenario, IpRenewalHistoryCases.Row(other, 1, IpFactCodes.OutcomePaid));
+        scenario.World.SecuredRenewalColumns.Add("sprk_outcome");
+        scenario.World.ColumnGrants.Add((Caller, "sprk_iprenewal", "sprk_outcome", false));
+        var probe = scenario.Insider();
+
+        var batch = await SourceFor(scenario, _ => probe).Source.ReadManyAsync([Right, other, Parent], Now, UserCaller());
+
+        batch.Should().HaveCount(3);
+        batch.Should().OnlyContain(b => !Unavailable(b.Document).Any() && b.Document.GetProperty("renewal").GetProperty("lastPaidPeriod").ValueKind == JsonValueKind.Number);
+        probe.AppOnlyPrivilegeCalls.Should().Equal((Caller, IpFactsScenario.ReadRenewals));
+        scenario.World.Entities.Verify(e => e.GetColumnMetadataAsync("sprk_iprenewal", It.IsAny<CancellationToken>()), Times.Once);
+        scenario.World.Queried.Count(t => t == "fieldpermission").Should().Be(1);
+    }
+
+    [Fact(DisplayName = "Renewal rights: a question of a batch keeps its answer, no answer included; a cancelled question is asked again")]
+    public async Task AQuestionOfABatch_KeepsItsAnswer()
+    {
+        foreach (var answer in new bool?[] { true, false, null })
+        {
+            var asked = 0;
+            var question = new IpFactSource.OneAnswer(RowSet, _ => Task.FromResult(++asked == 1 ? answer : true));
+            for (var i = 0; i < 3; i++)
+            {
+                var get = () => question.GetAsync(CancellationToken.None);
+                if (answer is { } known)
+                    (await get()).Should().Be(known);
+                else
+                    await get.Should().ThrowAsync<IpFactAccessUnansweredException>();
+            }
+
+            asked.Should().Be(1);
+        }
+
+        var times = 0;
+        var cancelled = new IpFactSource.OneAnswer(RowSet, _ => ++times == 1 ? throw new OperationCanceledException() : Task.FromResult<bool?>(true));
+        var first = () => cancelled.GetAsync(CancellationToken.None);
+        await first.Should().ThrowAsync<OperationCanceledException>();
+        (await cancelled.GetAsync(CancellationToken.None)).Should().BeTrue();
+        times.Should().Be(2);
+    }
+
+    [Fact(DisplayName = "Renewal rights: each row is asked about once in a read, a few at a time")]
+    public async Task EachRow_IsAskedOnce_AFewAtATime()
+    {
+        var scenario = WithRows();
+        for (var period = 10; period < 20; period++)
+            Store(scenario, IpRenewalHistoryCases.Row(Right, period, IpFactCodes.OutcomePaid));
+        // At the id of a row of the right, and naming its parent: a row of both histories.
+        Store(scenario, IpRenewalHistoryCases.With(IpRenewalHistoryCases.Row(Right, 9, creator: IpRenewalHistoryCases.Person), "sprk_rightid", IpRenewalHistoryCases.Right(Parent)));
+        var probe = scenario.Insider();
+        probe.AppOnlyAnswerDelay = TimeSpan.FromMilliseconds(40);
+
+        await DocumentAsync(scenario, probe);
+
+        probe.AppOnlyCalls.Where(c => c.EntitySet == RowSet).Select(c => c.RecordId).Should().BeEquivalentTo(scenario.World.IdsOf("sprk_iprenewal"));
+        probe.MaxAppOnlyInFlight.Should().BeInRange(2, 4);
+    }
+
+    [Theory(DisplayName = "Renewal rights: no answer about one row refuses the read whatever the answer about another is, in any order")]
+    [InlineData(2, 3)]
+    [InlineData(3, 2)]
+    public async Task NoAnswer_WinsOverNo(int unanswered, int refused)
+    {
+        var scenario = WithRows();
+        var probe = scenario.Insider()
+            .AnswerAppOnly(Caller, RowSet, IpRenewalHistoryCases.Row(Right, unanswered).Id, null)
+            .AnswerAppOnly(Caller, RowSet, IpRenewalHistoryCases.Row(Right, refused).Id, AccessRights.None);
+        var source = SourceFor(scenario, _ => probe).Source;
+
+        (await source.ReadAsync(Right, Now, UserCaller())).Should().BeSameAs(IpFactReadResult.Forbidden);
+        var batch = () => source.ReadManyAsync([Right], Now, UserCaller());
+        await batch.Should().ThrowAsync<IpFactAccessUnansweredException>();
     }
 
     // ── A question without an answer ──

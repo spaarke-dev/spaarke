@@ -117,8 +117,8 @@ internal static class IpRenewalHistorySource
     }
 
     /// <summary>
-    /// Whether <paramref name="person"/> may read every one of <paramref name="columns"/>: each that the table's metadata does not say is open has to be granted
-    /// by a field security profile, the person's own or a team's, or the person is a System Administrator. No answer throws: it is not "no".
+    /// Whether <paramref name="person"/> may read every one of <paramref name="columns"/>: each that the table's metadata does not say is open has to be proven
+    /// (<see cref="ColumnReadProof"/>). No answer throws: it is not "no".
     /// </summary>
     internal static async Task<bool> MayReadColumnsAsync(
         IGenericEntityService entities, Guid person, IReadOnlyCollection<string> columns, CancellationToken ct)
@@ -128,15 +128,10 @@ internal static class IpRenewalHistorySource
         var metadata = await entities.GetColumnMetadataAsync(IpRenewalPeriodWriter.Table, ct).ConfigureAwait(false);
         if (metadata is not { Count: > 0 })
             throw new InvalidOperationException("The columns of the renewal rows were not answered.");
-        var secured = columns.Where(c => metadata.GetValueOrDefault(c)?.IsSecured != false).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var permissions = new SdkColumnReadPermissionSource(entities);
-        foreach (var throughTeam in new[] { false, true })
-        {
-            if (secured.Count > 0)
-                secured.ExceptWith(await permissions.ColumnsGrantingReadAsync(person, IpRenewalPeriodWriter.Table, [.. secured], throughTeam, ct).ConfigureAwait(false));
-        }
-
-        return secured.Count == 0 || await permissions.HoldsSystemAdministratorAsync(person, ct).ConfigureAwait(false);
+        var secured = columns.Where(c => metadata.GetValueOrDefault(c)?.IsSecured != false).ToList();
+        var proven = await ColumnReadProof.ProvenAsync(
+            new SdkColumnReadPermissionSource(entities), person, IpRenewalPeriodWriter.Table, secured, orAdministrator: true, ct).ConfigureAwait(false);
+        return secured.All(proven.Contains);
     }
 
     /// <summary>
