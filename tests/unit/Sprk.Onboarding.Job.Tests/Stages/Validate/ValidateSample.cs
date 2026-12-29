@@ -137,7 +137,7 @@ internal sealed class ValidateSample : IDisposable
 
         schema.Column(People, Text("lastname", 50));
         schema.Column(Matters, Text("sprk_mattername", 20));
-        schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true));
+        schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "DateOnly"));
         schema.Column(Matters, new ColumnMetadata("statuscode", "Status", true, false, null, OptionValues: [1, 2], IsValidForCreate: true));
         schema.Column(Matters, new ColumnMetadata("sprk_assignedlawfirm1", "Lookup", true, false, null, Targets: [Clients], IsValidForCreate: true));
         sample.Job.Settings["Onboarding:Bff:BaseUrl"] = "https://bff.example.test";

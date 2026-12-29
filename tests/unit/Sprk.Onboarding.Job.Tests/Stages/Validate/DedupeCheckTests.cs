@@ -106,7 +106,9 @@ public class DedupeCheckTests
                 Row("matters", "3", ("sprk_mattername", "Lynx"), ("sprk_matternumber", "7")), Row("patents", "4", ("sprk_mattername", "Lynx"), ("sprk_matternumber", "7")))
             .CheckAsync();
 
-        scene.Lines.Should().BeEmpty();
+        // Dedupe says nothing about them. Rows 3 and 4 share a matter number, which no two rows may.
+        scene.Lines.Should().HaveCount(2)
+            .And.OnlyContain(line => line.Contains("sourceKeys rejected invariant.I-11.number_duplicate_in_batch", StringComparison.Ordinal));
         scene.Existing.Queries.Select(query => query.Conditions).Should().Contain("sprk_mattername NotNull, sprk_matternumber NotNull");
     }
 

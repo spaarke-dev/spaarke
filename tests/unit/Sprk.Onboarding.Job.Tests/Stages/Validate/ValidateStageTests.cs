@@ -64,6 +64,30 @@ public class ValidateStageTests
     }
 
     [Fact]
+    public async Task Validate_MattersThatShareANumber_AreRejected_ByTheJobsOwnChecks()
+    {
+        var definition = Definition.Replace(
+            "sprk_mattername: { fn: trim, args: [TITLE] }",
+            "sprk_mattername: { fn: trim, args: [TITLE] }\n        sprk_matternumber: { fn: trim, args: [NUMBER] }", StringComparison.Ordinal);
+        const string cases = """
+            CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,NUMBER
+            1,PAT,Zebra-Title,2026-02-01,10,OPEN,99123-A
+            2,PAT,Walrus-Title,2019-01-02,10,OPEN,99123-a
+            3,PAT,Lynx-Title,2026-03-01,11,SHUT,99124
+            """;
+        using var sample = await MappedAsync(cases, definition: definition);
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_matternumber", "String", true, false, 100, IsValidForCreate: true));
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "DateOnly"));
+
+        (await sample.ValidateAsync()).Should().BeNull("matters may lose a row");
+
+        var table = sample.Report()!.Value.Json["tables"]![Matters]!;
+        (table["rejected"]!.GetValue<int>(), table["accepted"]!.GetValue<int>()).Should().Be((2, 1));
+        sample.Rows().Should().HaveCount(2).And.OnlyContain(line => line.Contains("invariant.I-11.number_duplicate_in_batch", StringComparison.Ordinal))
+            .And.NotContain(line => line.Contains("99123", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Validate_TheReport_IsTheOneTheApprovalIsTestedWith()
     {
         using var sample = await MappedAsync();
@@ -142,7 +166,7 @@ public class ValidateStageTests
             2,PAT,Walrus-Title,2026-02-01,10,OPEN,2026-02-01
             """;
         using var sample = await MappedAsync(cases, definition: definition);
-        sample.Schema.Column(Matters, new ColumnMetadata("sprk_closeddate", "DateTime", true, false, null, IsValidForCreate: true));
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_closeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "DateOnly"));
 
         (await sample.ValidateAsync()).Should().BeNull();
 

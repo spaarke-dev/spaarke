@@ -34,7 +34,7 @@ public class SchemaCheckTests
     {
         Column("sprk_sourceid", "String", maxLength: 100);
         Column("sprk_mattername", "String", maxLength: 5);
-        Column("sprk_openeddate", "DateTime");
+        _dataverse.Column(Table, new ColumnMetadata("sprk_openeddate", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: "DateOnly"));
         Column("sprk_highpriority", "Boolean");
         Column("sprk_count", "Integer", min: 0, max: 10);
         Column("sprk_amount", "Decimal", min: -1, max: 1);
@@ -62,10 +62,10 @@ public class SchemaCheckTests
         // A date-only column takes the day shown.
         { "sprk_openeddate", "9999-12-30T00:00:00-05:00", null },
         { "sprk_openeddate", "9999-12-31T00:00:00+14:00", OutOfRange },
-        // A date-time column takes the moment.
+        // The day as written counts, not the moment.
         { "sprk_openeddate", "9999-12-30T23:59:59+02:00", null },
-        { "sprk_openeddate", "9999-12-30T20:00:00-05:00", OutOfRange },
-        { "sprk_openeddate", "1753-01-01T00:00:00+02:00", OutOfRange },
+        { "sprk_openeddate", "9999-12-30T20:00:00-05:00", null },
+        { "sprk_openeddate", "1753-01-01T00:00:00+02:00", null },
         { "sprk_openeddate", "1753-01-01T02:00:00+02:00", null },
         { "sprk_openeddate", "1752-12-31T20:00:00-05:00", OutOfRange },
         { "sprk_highpriority", true, null },
@@ -107,6 +107,22 @@ public class SchemaCheckTests
         var finding = _findings.Should().ContainSingle().Subject;
         (finding.Table, finding.Position, finding.SourceId, finding.Severity, finding.Code).Should().Be((Table, At(0, 1), "7", RowFindingSeverity.Rejected, code));
         finding.Reason.Should().StartWith($"{column}: ").And.EndWith(".").And.NotContain($" {value} ");
+    }
+
+    [Theory]
+    [InlineData("DateOnly", "9999-12-30T20:00:00-05:00", null)]
+    [InlineData("DateOnly", "9999-12-31T00:00:00+14:00", OutOfRange)]
+    [InlineData("UserLocal", "9999-12-31T00:00:00+14:00", null)]
+    [InlineData("UserLocal", "9999-12-30T20:00:00-05:00", OutOfRange)]
+    [InlineData("TimeZoneIndependent", "1753-01-01T00:00:00+02:00", null)]
+    [InlineData(null, "2024-05-06T00:00:00+00:00", "record_repair.mapped_column_not_updatable")]
+    public async Task ADate_IsJudgedOnTheValueTheColumnGets_AndNotTakenWithoutABehaviour(string? behaviour, string value, string? code)
+    {
+        _dataverse.Column(Table, new ColumnMetadata("sprk_stated", "DateTime", true, false, null, IsValidForCreate: true, DateTimeBehavior: behaviour));
+
+        await CheckAsync(Row("7", ("sprk_stated", value)));
+
+        _findings.Select(finding => finding.Code).Should().Equal(code is null ? [] : [code]);
     }
 
     [Theory]
