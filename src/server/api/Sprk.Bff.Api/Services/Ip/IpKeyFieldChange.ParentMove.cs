@@ -11,7 +11,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <summary>
 /// A key-field change that sets, replaces or clears the right's parent: the application's transaction runs inside the ONE reparent
 /// (<see cref="IRecordOwnershipResolver.ReparentAsync"/>, as a family move does), which decides the owner before it, assigns it after it, and asks the person's
-/// permission to leave a secure record. Every other change is sent directly (<see cref="SendAsync"/>).
+/// permission to leave a secure record. Every other change is sent directly (<see cref="ApplyAsync"/>).
 /// </summary>
 internal static partial class IpKeyFieldChange
 {
@@ -38,19 +38,10 @@ internal static partial class IpKeyFieldChange
     /// <param name="Before">The filing date the right held; read only when <paramref name="DateChanges"/>.</param>
     /// <param name="After">The filing date the change gives the right; read only when <paramref name="DateChanges"/>.</param>
     /// <param name="ActionMoves">Whether the transaction moves the right's creating Action.</param>
+    /// <param name="SecondChangeId">The id of the second change request, should one be needed.</param>
     private sealed record ParentMove(
         Guid RightId, List<OrganizationRequest> Requests, Guid? Parent, IReadOnlyList<IpFactsChangeKind> Facts, bool DateChanges, DateOnly? Before, DateOnly? After,
-        bool ActionMoves, Guid? OwningTeamBefore, Guid Person);
-
-    /// <summary>Sends the application's transaction, within <paramref name="limit"/> where the change was decided on a parent's date. <paramref name="sending"/>
-    /// is told right before the send, and not at all when it is too late for one.</summary>
-    private static async Task SendAsync(
-        IGenericEntityService entities, List<OrganizationRequest> requests, WriteTimeLimit? limit, CancellationToken token, Action? sending = null)
-    {
-        using var send = limit?.StartSend(token);
-        sending?.Invoke();
-        await entities.ExecuteTransactionAsync(requests, send?.Token ?? token).ConfigureAwait(false);
-    }
+        bool ActionMoves, Guid? OwningTeamBefore, Guid Person, Guid SecondChangeId);
 
     /// <summary>
     /// The columns the reparent puts back beside the parent when the owner can't be assigned: every other column <paramref name="right"/>, the row of the
@@ -98,7 +89,9 @@ internal static partial class IpKeyFieldChange
                 },
                 async token =>
                 {
-                    await SendAsync(entities, change.Requests, limit, token, () => sent = true).ConfigureAwait(false);
+                    using var send = limit?.StartSend(token);
+                    sent = true;
+                    await entities.ExecuteTransactionAsync(change.Requests, send?.Token ?? token).ConfigureAwait(false);
                     written = true;
                 },
                 CancellationToken.None).ConfigureAwait(false);
@@ -227,7 +220,7 @@ internal static partial class IpKeyFieldChange
     private static async Task<bool> RecordSecondChangeAsync(
         ParentMove change, IGenericEntityService entities, IConfiguration configuration, TimeProvider clock, ILogger logger, string traceId)
     {
-        var changeId = Guid.NewGuid();
+        var changeId = change.SecondChangeId;
         string? why;
         try
         {

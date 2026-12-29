@@ -500,6 +500,7 @@ internal static partial class IpKeyFieldChange
         // ── A change that gives the right another parent, filing type or filing date is written as the application, in one transaction with its change request
         // and, where one moves with it, the creating Action. What the caller needs for it is asked as the caller first (CallerMayMakeChangeAsync) ───
         var changeId = Guid.NewGuid(); // once per request, before anything is written
+        var secondChangeId = Guid.NewGuid(); // the same, for a parent change whose owner is not settled
         IReadOnlyList<IpFactsChangeKind> facts = entity == IpFamilyInvariant.RightTable ? ChangedFacts(change, stored.Values, filingDate) : [];
         List<OrganizationRequest>? asApplication = null;
         if (facts.Count > 0)
@@ -657,11 +658,12 @@ internal static partial class IpKeyFieldChange
                 {
                     if (!anotherParent)
                     {
-                        await SendAsync(entities, asApplication, limit, token).ConfigureAwait(false);
+                        using var send = limit?.StartSend(token);
+                        await entities.ExecuteTransactionAsync(asApplication, send?.Token ?? token).ConfigureAwait(false);
                     }
                     else if (await MoveParentAsync(
                                  new(id, asApplication, change[IpClassificationRules.ParentColumn] as Guid?, facts, filingDate.Changes, filingDate.Changes ? phase!.StoredFilingDate : null,
-                                     filingDate.Date, action.Move is not null, OwningTeamOf(storedRow), person),
+                                     filingDate.Date, action.Move is not null, OwningTeamOf(storedRow), person, secondChangeId),
                                  move!, limit, user, entities, configuration, clock ?? TimeProvider.System, logger, traceId).ConfigureAwait(false) is { } notMoved)
                     {
                         return notMoved;

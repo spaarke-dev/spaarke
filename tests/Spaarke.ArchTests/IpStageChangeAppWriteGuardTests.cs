@@ -417,7 +417,7 @@ public class IpStageChangeAppWriteGuardTests
     /// <summary>The two changes as shipped. A write anywhere else in the type is refused, so a second route in it must go through <c>ApplyAsync</c>.</summary>
     internal static readonly IReadOnlyList<Change> Changes =
     [
-        new(KeyFieldChange, ["ApplyAsync", "MoveFamilyAsync"]),
+        new(KeyFieldChange, ["ApplyAsync", "MoveFamilyAsync", "MoveParentAsync"]),
         new(BaseDateChange, ["ApplyAsync", "RightUpdate"]),
     ];
 

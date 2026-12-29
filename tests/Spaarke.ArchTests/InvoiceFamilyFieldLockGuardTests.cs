@@ -413,9 +413,6 @@ public class InvoiceFamilyFieldLockGuardTests
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
             "Task 030: the same change's family move of a sprk_ipright, PATCHed as the caller inside the ONE reparent: no "
             + "invoice-family table, so no locked column."),
-        (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "ChangeFilingTypeAsync",
-            "spaarke-ip-module-r1 task 027: updates, as the application for an IP administrator, a sprk_ipfilingtype_ref row's three firm columns only: no invoice-family "
-            + "table, so no locked column."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "RenumberAsync",
             "spaarke-ip-module-r1 task 027: PATCHes, as the caller, a sprk_ipfamily or sprk_ipright's reference number, key copy and alias only: "
             + "no invoice-family table, so no locked column."),

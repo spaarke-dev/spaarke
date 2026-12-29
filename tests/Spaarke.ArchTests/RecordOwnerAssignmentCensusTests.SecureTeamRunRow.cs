@@ -69,7 +69,7 @@ public partial class RecordOwnerAssignmentCensusTests
             "a row of the application's own store, the second change request of a parent change whose owner was not settled"),
         new RunRowLine("IpProcessingJobStore.cs", "RowForTransaction", RunRowRoute.InTheTransactionOfTheChange, [ProcessingJobType.IpFactsChanged],
             [new RunRowCaller("IpBaseDateChange.cs", "ChangeRowAsync")],
-            "in the transaction of the date change it is about"),
+            "in the transaction of the change it is about"),
     };
 
     private const string RunRowTable = "sprk_processingjob";

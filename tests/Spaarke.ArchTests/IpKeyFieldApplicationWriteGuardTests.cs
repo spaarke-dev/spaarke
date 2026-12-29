@@ -77,7 +77,7 @@ public class IpKeyFieldApplicationWriteGuardTests
             problems.Add("AttachColumns is not AttachColumnsOf(right), once");
         if (Regex.Matches(code, @"\bright\s*=(?!=)").Count != 1 || !code.Contains("var right = ((UpdateRequest)change.Requests[0]).Target;", StringComparison.Ordinal))
             problems.Add("right is not the row of the transaction's first request");
-        if (!code.Contains("SendAsync(entities, change.Requests,", StringComparison.Ordinal))
+        if (Regex.Matches(code, @"\bExecuteTransactionAsync\(").Count != 1 || !code.Contains("ExecuteTransactionAsync(change.Requests,", StringComparison.Ordinal))
             problems.Add("what is sent is not change.Requests");
         return problems;
     }
@@ -102,7 +102,7 @@ public class IpKeyFieldApplicationWriteGuardTests
         Assert.Empty(ListProblems(code));
         Assert.Single(ListProblems(code.Replace("AttachColumnsOf(right)", "[\"sprk_filingdate\"]", StringComparison.Ordinal)));
         Assert.Single(ListProblems(code.Replace("change.Requests[0]", "change.Requests[1]", StringComparison.Ordinal)));
-        Assert.Single(ListProblems(code.Replace("SendAsync(entities, change.Requests,", "SendAsync(entities, others,", StringComparison.Ordinal)));
+        Assert.Single(ListProblems(code.Replace("ExecuteTransactionAsync(change.Requests,", "ExecuteTransactionAsync(others,", StringComparison.Ordinal)));
     }
 
     [Fact(DisplayName = "IP key-field change controls: an added, a missing and a secured column fire; a secured one it decides does not")]
