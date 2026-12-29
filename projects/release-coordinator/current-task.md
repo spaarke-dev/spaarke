@@ -13,6 +13,8 @@
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
+**Build 109 answers:** word-add-in AGREE (back to 108 safe while `FiledEmailContainerSince` is unset; send it every OFFICE_012 with job id and time; one is no reason to go back, many at once are; #4859 goes into 110).
+
 ## Queue, in this order
 
 1. **Tomorrow, after the first night on 108:** check that the scheduled jobs still record their runs, tell ontology. uac-r2 has my finding on the refused access table read (looks or files, tells me).
