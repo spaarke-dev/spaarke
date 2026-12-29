@@ -367,7 +367,7 @@ public class EmailReturn : IntakeDoorReturnBase
 
         var reference = IntakeRequesterThread.Reference(
             request.GetAttributeValue<string>(IntakeRequesterThread.RequestNumberColumn), requestId);
-        return (new Addressing(requesterContactId, requester, attorneyAddress, attorneyName, mailbox, parent, reference), string.Empty);
+        return (new Addressing(requesterContactId, requester, attorneyAddress, attorneyName, mailbox, parent.MessageId, reference), string.Empty);
     }
 
     private static bool IsInactive(Entity contact) => contact.GetAttributeValue<OptionSetValue>(StateColumn) is { Value: not 0 };
