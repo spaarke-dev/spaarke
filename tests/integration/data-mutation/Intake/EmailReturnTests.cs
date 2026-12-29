@@ -848,13 +848,47 @@ public class EmailReturnTests
     [MemberData(nameof(NotReturnedFilings))]
     public async Task AFilingThatIsNotOrdinaryOrCannotBeTold_Holds_AndReleasesAndSendsNothing(Asked asked, string shape, string detail)
     {
+        _world.Set(Document, Source, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
         Refile(asked, shape);
 
         var outcome = await Door().ReturnAsync(Context(), default);
 
+        // The request and its first email are above the subject document too, so what cannot be told there stops the release before the email.
+        var stopsTheRelease = asked != Asked.TheRunsEmail && shape.StartsWith("under a matter that", StringComparison.Ordinal);
+        outcome.HoldCode.Should().Be(stopsTheRelease ? IntakeRunCodes.ReturnReleaseFailed : IntakeRunCodes.ReturnMessageFailed);
+        outcome.Detail.Should().Be(stopsTheRelease ? CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown : detail);
+        NothingReleasedOrSent();
+    }
+
+    [Theory]
+    [InlineData(Asked.TheRequest, null, EmailReturn.Holds.FilingUnknown)]
+    [InlineData(Asked.TheRunsEmail, null, EmailReturn.Holds.FilingUnknown)]
+    [InlineData(Asked.TheFirstEmail, null, EmailReturn.Holds.FilingUnknown)]
+    [InlineData(Asked.TheRunsEmail, Asked.TheFirstEmail, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheFirstEmail, Asked.TheRunsEmail, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheRunsEmail, Asked.TheRequest, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheRequest, Asked.TheRunsEmail, EmailReturn.Holds.FilingNotOrdinary)]
+    [InlineData(Asked.TheFirstEmail, Asked.TheRequest, EmailReturn.Holds.FilingNotOrdinary)]
+    public async Task ARegardingTypeWithoutARecord_Holds_AndARestrictedRecordComesFirst(Asked broken, Asked? restricted, string detail)
+    {
+        // The emails do not name the request, so each record is reached only by being asked itself.
+        File(Asked.TheRunsEmail, "sprk_regardingservicerequest", IntakeRunStore.RequestEntity, null);
+        File(Asked.TheFirstEmail, "sprk_regardingservicerequest", IntakeRunStore.RequestEntity, null);
+        _world.Set(RowOf(broken).Table, RowOf(broken).Id, "sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", Guid.NewGuid()));
+        if (restricted is { } asked)
+            Refile(asked, "restricted itself");
+
+        // The outputs are filed on the request, so with them the release can stop first. Without them only the filing is asked.
+        (await Door().ReturnAsync(Context(), default)).HoldCode.Should().NotBeNull();
+        var outcome = await Door().ReturnAsync(Context() with { WithoutDocuments = true }, default);
+
         outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
         outcome.Detail.Should().Be(detail);
         NothingReleasedOrSent();
+
+        _world.Set(RowOf(broken).Table, RowOf(broken).Id, "sprk_regardingrecordtype", null);
+        if (restricted is null)
+            (await Door().ReturnAsync(Context() with { WithoutDocuments = true }, default)).Should().Be(IntakeDoorReturnOutcome.Returned, "the pair was cleared");
     }
 
     [Theory]
@@ -988,6 +1022,31 @@ public class EmailReturnTests
         NarrowSource(InheritedAccessPermission.Standard);
         (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
         _sent.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Limited, false)]
+    [InlineData(InheritedAccessPermission.Restricted, true)]
+    public async Task ASubjectLinkedToAStricterMatterThanTheRequest_Holds_AndEndsEitherWay(int level, bool withoutDocuments)
+    {
+        var matter = Guid.NewGuid();
+        _world.OrdinaryRoot(Matter, matter);
+        _world.Set(Matter, matter, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, Source, "sprk_matter", new EntityReference(Matter, matter));
+        var door = Door();
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled);
+        NothingReleasedOrSent();
+
+        if (!withoutDocuments)
+            _world.Set(Matter, matter, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Standard));
+        (await DeliverAsync(door, Context() with { WithoutDocuments = withoutDocuments })).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        (_sent.Should().ContainSingle().Subject.AttachmentDocumentIds is null).Should().Be(withoutDocuments);
+        StoredLevel(External).Should().Be(withoutDocuments ? InheritedAccessPermission.Restricted : InheritedAccessPermission.Standard);
     }
 
     [Theory]
@@ -1480,6 +1539,7 @@ public class EmailReturnTests
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted, true)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown, true)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled, true)]
     [InlineData(EmailReturn.Holds.OutputKeptRestricted, true)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject, false)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned, false)]

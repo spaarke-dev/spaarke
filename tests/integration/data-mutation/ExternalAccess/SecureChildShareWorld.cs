@@ -832,7 +832,14 @@ internal sealed class SecureChildShareWorld
             columns.UnionWith(lineage.Lookups.Keys);
         if (Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.IntermediateRootColumns.TryGetValue(table, out var roots))
             columns.UnionWith(roots.Select(r => r.Column));
+        // The links and the regarding pair the container rules read, and the lookups to a service request, which the lineage leaves out.
+        columns.UnionWith(Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ChildAncestorLinks.For(table)?.AllColumns ?? []);
+        columns.UnionWith(Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.All
+            .Where(e => e.ParentTable == "sprk_servicerequest" && string.Equals(e.ChildTable, table, StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.LookupColumn));
         columns.UnionWith(Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute));
+        if (string.Equals(table, "sprk_communicationthread", StringComparison.OrdinalIgnoreCase))
+            columns.UnionWith(["sprk_regardingrecordid", "sprk_regardingrecordtype_ref"]); // its own pair; no container rule reads it
         if (!tablesWithoutAccessPermission.Contains(table, StringComparer.OrdinalIgnoreCase))
             columns.Add("sprk_accesspermission");
         if (string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase)
