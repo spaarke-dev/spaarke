@@ -3893,3 +3893,9 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4910 (onboarding 034, D-ON-30): AGREE b40deea1c0fb95b79368c5171c1c2843039ad8ce, by reading. Only the two main contacts of an organization are optional. Before a table with record rules gets an optional lookup: refuse at start or judge the row again; a new optional lookup comes to uac-r2 first. Landed SHA to come.
 - 2026-12-29 PR 4910 landed as 8516679a718e026fccc53072134f2a72aa96051f, verified (tree equals the clean merge of the agreed head). The start check for optional lookups comes with slice 9.
 - 2026-12-29 word-add-in #4858 and #4868: both designs agreed, conditions by message; both go into the same dev build; one Opus pass and full SHA for each PR. The owner said there: "Fix both" (relayed).
+- 2026-12-29 PR 4915 landed 9ff04f33b5fb3c1d8bed77a6c5d89ede91c6dcd7: verified, equal to the agreed head on master.
+- 2026-12-29 PR 4918 (IP setup scripts share their checks): AGREE 200cfa5658d0b60ecc962bc4dfdc396d5a70744b; a check passes only on a positive answer; one more small PR for the remaining checks.
+- 2026-12-29 IP stamp on the row version (D1): three points after the first pass agreed, conditions by message; full SHA to come.
+- 2026-12-29 onboarding 034 slice 9: design agreed, conditions by message; one Opus pass and full SHA. The role change is a live step on the owner's yes.
+- 2026-12-29 spa-r4: the portal may reuse its own /me answer for up to 60 s, for buttons only.
+- 2026-12-29 build 111 (a8c6a2a492): the Release coordinator announced it on the owner's yes given there; LIVE time to come.
