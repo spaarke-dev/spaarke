@@ -395,6 +395,23 @@ public sealed partial class IpBaseDateChangeTests
     }
 
     [Fact]
+    public async Task PctCorrection_MoreRightsTheCallerCannotReadThanOneRequestTakes_AreNotInTheAnswer_AndTakeNoPlaceOfOneTheyCan()
+    {
+        PctWorld();
+        for (var n = 1; n <= IpPctFilingDateCorrection.MaxRightsPerRequest + 2; n++)
+        {
+            Below(Phase(n));
+            _caller.Denied.Add($"sprk_iprights({Phase(n):D})");
+        }
+
+        var readable = Phase(IpPctFilingDateCorrection.MaxRightsPerRequest + 3);
+        Below(readable);
+
+        Saved(await Correct()).Rights.Should().Equal(Row(readable, "FOLLOWED"));
+        _phaseWrites.Select(w => w.Id).Should().Equal(readable);
+    }
+
+    [Fact]
     public async Task PctCorrection_TheAnswerIsByteEqual_WithAndWithoutPhaseRightsTheCallerCannotRead()
     {
         PctWorld();
