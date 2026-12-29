@@ -8,13 +8,13 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Lock target `IpRightTypeAndParent` |
-| **Step** | Built; both Opus passes on 5d6486530e are done, nothing serious. `C:\wt\iptype` (`ip-r1/type-and-parent-lock`, LOCAL ONLY). field-mapping-r1 agreed; uac-r2 answered the four questions (private note, section 13) |
-| **Next Action** | Merge this branch into `ip-r1/type-and-parent-lock`; fix list F1 to F11 (private note, section 14); re-check of the fix diff; one complete run with size, Pester and UI tests; full SHA to uac-r2; tell rules-engine-r1 before it lands. Nothing on DEV |
+| **Step** | All fixes in; joined with master (holds 9bc45a2114) as 9487612313 in `C:\wt\iptype` (`ip-r1/type-and-parent-lock`, LOCAL ONLY). Pester 482, UI 2,235, size 46.343 MB (master 45.975): clean. The .NET run is under way |
+| **Next Action** | .NET run clean: full SHA to uac-r2 (points: private note, sections 13 to 15). On its AGREE: tell rules-engine-r1, land on this branch, push, then the PR of this branch to master (owner, 2026-12-29). Nothing on DEV |
 | **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
 | **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
-| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The move of this branch to master, deploys and live steps each need a go |
+| **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). This branch goes to master right after `IpRightTypeAndParent` (2026-12-29). Deploys and live steps each need a go |
 
 ## Order of the next items
 1. The second lock target `IpRightTypeAndParent` with the rests of sections r and t (section p; settle slice 4f with data-onboarding-r1).
@@ -45,7 +45,7 @@
 Ask the owner. Tell rules-engine-r1, provisioning-r1 and the Release coordinator. Release note: with every switch off, accepting a held renewal date can answer "waiting"; recalculation, apply, rollback, acceptance and the timeline read the statements about renewal periods closed by mistake, and a read that fails stops or defers them. Hand close: never run in a browser or against a real BFF yet; reinstatement form: one run against a real BFF on DEV first.
 
 ## Open owner questions
-OPEN (asked 2026-12-29, asked anew after the renewal step landed): this branch to master 1. now (recommended), 2. after `IpRightTypeAndParent`. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
+No question open. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
 
 ## Working rules
 - A complete run names every project: ArchTests, `Sprk.Bff.Api.Tests`, the five `tests/unit/Spaarke.*`, `Spe.Integration.Tests`, `Sprk.Bff.Api.IntegrationTests`, the Rules, Onboarding and ControlPlane test projects, size; UI tests when client code changes. `*LiveTests`, LoadTests and NightlyTests are left out; say so. A time-out whose class passes alone is accepted (#4512), nothing else.

@@ -109,3 +109,7 @@
 ## 2026-12-27: an Action that a person deleted can be recorded again (owner, given to uac-r2)
 
 - **Decided:** "If an action is deleted versus closed/inactivated , it should not be blocked from being recreated; e.g., of an action is entered with the wrong date and deleted, and then user re-enters with the correct date". It holds for a right's creating Action too. Design first, agreed with unified-access-control-r2 and the rules engine; nothing is built yet.
+
+## 2026-12-29: when the IP branch goes to master (owner)
+
+- **Decided ("After filing type and patent protection"):** `work/spaarke-ip-module-r1` goes to master once, after the lock target `IpRightTypeAndParent` is on it. It covers master only: a dev deploy and every live step need a go of their own.
