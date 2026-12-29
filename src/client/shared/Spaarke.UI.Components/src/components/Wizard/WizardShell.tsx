@@ -531,7 +531,7 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
         ref={contentRef}
         tabIndex={isFocusTarget ? -1 : undefined}
         role={stepMoved ? 'group' : undefined}
-        aria-label={stepMoved ? (shownSuccess ? (ariaLabel ?? title) : currentStepDef?.label) : undefined}
+        aria-label={stepMoved ? (shownSuccess ? (ariaLabel ?? title) : currentConfig?.label) : undefined}
       >
         {/* Keyed by `resetKey` (task 165): a reset remounts the content, never the dialog. No key: a plain fragment. */}
         <React.Fragment key={resetKey}>
