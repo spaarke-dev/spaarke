@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~17:05Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~17:50Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -58,37 +58,37 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 15:47Z)
+## Open for the owner (survey of the sessions, 2026-12-29 17:47Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0031 DONE (approved 16:48Z; its status email failed, intake builds the fix). Still a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, the next build with it and the ACME release wait for it.
 3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: answered "Yes accept it" (13:39Z, the 30-second create); #4885 merged; nothing open for the owner there.
-4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: import a company although its main contact is refused, with a warning (recommend yes, as it does).
+4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: ANSWERED "Yes, with a warning" (17:10Z). #4896 in tests.
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: description text on the event table DONE. "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: moved again at 13:41Z, still marked as waiting for the owner (a permission prompt or question there). Window test: when convenient.
-8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: three of five sign-in checks passed; two left, both by the owner (incognito with third-party cookies blocked; a second user). The first MSAL 5 release waits for them.
+8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: sign-in checks done with the owner (17:37Z). NEW: auto-merge for #4897 (`@spaarke/auth` on MSAL 3, 4 and 5; recommend yes, after uac-r2 has reviewed that head: no sign of a review seen). Build 111's Console is pinned and does not contain it.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
-11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: go given 00:17Z; now a sign-in to the dev Console in ITS browser pane.
+11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: signed in 17:11Z, checks done. NEW: fix Copilot's wrong text about playbook run results (#4894, one sentence and its test; recommend yes; goes with a later server build).
 12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707). Also: a second paid measurement (#4774), and updating the interpreter's Action row on dev.
-14. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`, new since "leave it": "Docketing" request type ANSWERED (04:40Z, one type). Open: leaving Secure and Restricted application numbers out of USPTO lookups (recommend yes, as built). Its 408b-2 and 006: do not raise again.
+14. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: NEW: must a person give a reason when leaving out a Task with a legal deadline (recommend yes, as it does; needed before its steps 2 and 3)? Its 408b-2 and 006: do not raise again.
 16. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: gitleaks (00:24Z a yes there, install not seen). Answered 00:24Z to 00:36Z: messaging (#4678, being built), intake (the person who accepted replies), ai-consolidation (goes on).
 18. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` #4482: answered, "Fix it first". ai-consolidation: "Open both" (13:48Z), working (#4815, #4816). word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: a signed-in, read-only count on dev of stored attachment copies more open than their source (recommend yes). Also there: may it delete its leftover folder `C:\wt172d` (recommend yes if it holds nothing unsaved).
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "Build it" (04:44Z), being built. Here: sign in to the browser pane for the look at the PCFs. One ordinary email with an attachment to the dev mailbox.
-28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: DONE, the owner signed in, the second walk on build 110 passed (17:09Z).
+28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: walk passed. NEW: (a) message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now, a server change and uac-r2's agreement would be needed); (b) reuse the profile answer between record windows (recommend yes).
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: a session that cuts the memory use of the architecture tests ("Start it"), and telling admin monitoring about its test alert #4046 ("Tell them"); both waiting there (recommend yes to both).
 The rest of task 511 waits for RQST-0031 too.
 
-24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: #4872 merged on the owner's yes (13:41Z). New: start building the admin commands for held emails (list, send again, remove)? (recommend yes; building only). messaging fixes its three email bugs ("Yes fix it", 13:41Z).
+24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: the held-email commands are BUILT (#4889, tests running; it asks the owner about the merge itself).
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: ANSWERED "Yes, add it" (16:55Z), done.
-26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: ANSWERED 13:39Z: its branch goes to master after the filing type and parent protection; then the notes in conditions.md on the timeline widget and the creating-Action count apply.
+26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: the owner 16:56Z "merge when completed and then continue": #4888 merges when its checks are green; then conditions.md, last section, applies to every later master SHA.
 27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: done: #4884 merged 14:56Z (`58a80c01f2`), waits for build 111.
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
