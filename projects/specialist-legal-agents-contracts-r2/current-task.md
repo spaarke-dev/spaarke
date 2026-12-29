@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-29 (first live contract reviews on dev; two defects being fixed)
+> **Last Updated**: 2026-12-29 (fixes merged; our four prompts restored on dev; waiting for the dev build)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -14,16 +14,16 @@
 | **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (`tasks/043-*.poml`). STANDARD; Step 9.5 gates mandatory (testing tags). |
 | **Step** | Engine image and `ContractAgents__EngineOperations__Enabled=true` are LIVE on dev since 2026-12-29 (owner go; release coordinator). Profile B (Reasoning): nda, msa, svc, dpa completed with every topic answered; lic failed. Profile A (Standard, the firm default): nda failed. Results: `notes/golden-dev-043-profile-b.json`. |
 | **Status** | 001, 002, 003, 010–014, 020, 021, 030, 032, 033, 040–042 ✅; 022, 023, 025 🔄 (portable parts built; rest waits for the shared runner); 031 🔄 (built, page on dev; full end-to-end checks not done); 043 🔄; 024, 044, 090 🔲 |
-| **Next Action** | (1) Finish the fix (below): build, tests, review, PR, merge. (2) Send the release coordinator the merge commit for a dev build. (3) Rerun all ten reviews plus probes with `scripts/specialist-legal-agents/Invoke-ContractsGoldenDev.ps1 -Apply` (the owner's 2026-12-29 go covers these test runs). (4) The "which document" check (mcp-r2 N2). (5) `notes/verification.md`, then Step 9.5. |
+| **Next Action** | (1) Wait for the release coordinator to report a dev build that contains `46a393baa1` (PR #4899). (2) Rerun all ten reviews plus probes with `scripts/specialist-legal-agents/Invoke-ContractsGoldenDev.ps1 -Apply` (the owner's 2026-12-29 go covers these test runs). (3) The "which document" check (mcp-r2 N2). (4) `notes/verification.md`, then Step 9.5. |
 
 ### Master merge waits
 Merging master puts three files in our diff that the restricted scan flags and the owner's exception does not cover (`Spaarke.Rules/Evaluation/Cycles/CycleSeries.cs`, `Spaarke.Rules.Tests/Model/ParametersCycleScheduleTests.cs`, `spaarke-ip-module-r1/notes/ip-fact-contract-v1.md`). Do not merge master before the owner decides. The PR does not need it.
 
 ### Findings of the first live runs (2026-12-29)
-- **Cut plan (being fixed).** `ActionRunner` caps a non-reasoning answer at 4,000 tokens; a whole position plan does not fit, so the JSON is broken (`contract.review_plan_failed`). Fix: `LinearRunContext.MaxOutputTokens`, set to 16,000 by the position plan only. consolidation-r1 owns `ActionRunner`: they agreed 2026-12-29.
-- **Stray topic (being fixed).** lic: `$.outcomes[5].topic` refused the whole review. Fix: the answer schema's topics are limited to the run's positions; the same outcome said twice counts once. No retry: one plan took over 4 minutes and the job lock is renewed for 10.
-- **Rules missing on dev (the likely cause of the next point).** `Deploy-ActionMirrors.ps1` stored every string in a list as `{"Length":N}` (#3763), so our four Actions (position-plan, key-terms, obligations, redline-summary) run without constraints. Script fixed. Restoring the rows is a DEV write and needs the owner's go (asked 2026-12-29): `Deploy-ActionMirrors.ps1 -Filter <code>` from this branch; the dry run changes only `sprk_systemprompt`. Intake (2 rows) and ebilling (5 rows) were told.
-- **Over-editing (open).** Of the topics expected unchanged, the reasoning model edited 19 across four agreements; one expected edit (svc.transition) was refused by the anchor check. Decide whether the prompt, the positions or the expected rows are wrong.
+- **Cut plan (merged in PR #4899, not on dev yet).** The position plan may now use 16,000 output tokens (`LinearRunContext.MaxOutputTokens`); every other Action keeps 4,000.
+- **Stray topic (merged in PR #4899, not on dev yet).** The answer schema's topics are limited to the run's positions; the same outcome said twice counts once; a conflicting repeat still refuses. No retry: one plan took over 4 minutes and the job lock is renewed for 10.
+- **Rules missing on dev (restored 2026-12-29, owner go "Yes, restore them").** `Deploy-ActionMirrors.ps1` had stored every string in a list as `{"Length":N}` (#3763). position-plan, key-terms, obligations and redline-summary were patched one by one with the fixed script; each readback equals its file, and only `sprk_systemprompt` changed. All reviews recorded so far ran without these rules. Intake (2 rows) and ebilling (5 rows) restore their own.
+- **Over-editing (open).** Of the topics expected unchanged, the reasoning model edited 19 across four agreements; one expected edit (svc.transition) was refused by the anchor check. The missing rules are the likely cause, not proven: judge again after the rerun, without loosening the pass rule.
 - **Runner:** documents made through the API need `sprk_filename`; the runner now sets it.
 - **Rollback:** remove the switch setting; old image `sha256:81b77e8ec6943f2dd352b1ce590fe67890d8d13d893d451d840df2db248822f5`. Live image `sha256:f2e7beffb2eca63a7689f370429652891b2f840d94de336fee2a3f009688219f`. The release coordinator does both.
 - **Owner question to ask with the results:** should the firm profile default to the Reasoning model (3 to 5 minutes a review) or stay on Standard?
@@ -55,7 +55,7 @@ Merging master puts three files in our diff that the restricted scan flags and t
 
 ## Open owner questions
 
-- None now.
+- May the three "Helios" files on master be treated as false positives in the restricted scan? (asked 2026-12-29; see "Master merge waits")
 
 ---
 
