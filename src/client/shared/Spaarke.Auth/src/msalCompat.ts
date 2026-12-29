@@ -37,7 +37,8 @@ export function beforeMsal5<T extends object>(version: unknown, options: T): T |
  * MSAL 5 starts this clock when the popup opens, however far the user has got, and its default of 60 s is too short for
  * MFA, a password reset or an account picker. The cost of a longer wait: MSAL 5 does not notice a popup the user closed
  * (Entra may sever the window link, so `closed` says nothing), so a closed popup is reported only when this runs out, and
- * MSAL refuses every other popup in the tab until then. What that means for a waiting page (`BrowserMsalStrategy`):
+ * MSAL refuses every other popup in the page until then (other pages in the tab: `limitMsal5PopupLock`). What that means for
+ * a waiting page (`BrowserMsalStrategy`):
  *   - a popup from a click is waited for the whole time; another click replaces it at once;
  *   - `acquire()`'s own popup and the sign-out popup keep this limit too, but the page waits for them only for
  *     `POPUP_CALLER_WAIT_MS`.
@@ -60,3 +61,44 @@ export const POPUP_CALLER_WAIT_MS = 60 * 1000;
 export function popupTimeoutOptions(version: unknown): { popupBridgeTimeout?: number } {
   return isMsal5OrLater(version) ? { popupBridgeTimeout: POPUP_BRIDGE_TIMEOUT_MS } : {};
 }
+
+/** msal-browser's "a sign-in is in progress" lock: one per browser tab, shared by every page, client id and major. */
+const INTERACTION_LOCK_KEY = 'msal.interaction.status';
+
+/**
+ * msal-browser 5 only: call right before opening a popup, and the returned function once that popup has ended. It limits
+ * how long the popup keeps every OTHER page in the tab from opening one.
+ *
+ * MSAL 5 holds its lock until the popup reports back or `POPUP_BRIDGE_TIMEOUT_MS` runs out, even when the user closed the
+ * popup, and for good when the page itself is closed first (a dialog, a side pane). Pages on msal-browser 2 to 4 have no
+ * way past that lock. So it is dropped after `POPUP_CALLER_WAIT_MS` (MSAL's own default limit), and when the page goes.
+ *
+ * The popup does not need the lock: MSAL 5 listens for it on a channel of its own, so a slow sign-in still completes. This
+ * page opens no second popup by itself meanwhile (`BrowserMsalStrategy._openPopups`).
+ *
+ * `takesOver`: this popup replaces an earlier one's lock (`overrideInteractionInProgress`), which ends the earlier limits.
+ * MSAL can leave a replaced popup pending; its limit would later drop a lock that by then belongs to another page.
+ */
+export function limitMsal5PopupLock(takesOver: boolean): () => void {
+  if (takesOver) lockLimits.forEach(stopOlder => stopOlder());
+  const stop = (): void => {
+    clearTimeout(timer);
+    window.removeEventListener('pagehide', release);
+    lockLimits.delete(stop);
+  };
+  const release = (): void => {
+    stop();
+    try {
+      sessionStorage.removeItem(INTERACTION_LOCK_KEY);
+    } catch {
+      // Storage is blocked: then MSAL has no lock there either.
+    }
+  };
+  const timer = setTimeout(release, POPUP_CALLER_WAIT_MS);
+  window.addEventListener('pagehide', release);
+  lockLimits.add(stop);
+  return stop;
+}
+
+/** The limits still running on this page. */
+const lockLimits = new Set<() => void>();

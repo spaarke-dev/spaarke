@@ -233,6 +233,137 @@ describe('post-Compose-register: requiresAttachments follow-on cards are enabled
   });
 });
 
+describe('a stored document that is registered (sourceDocumentId)', () => {
+  const register = async (sourceDocumentId?: string, byteLength = 4, visible?: boolean) => {
+    await act(async () => {
+      await bridgeRef.current!.registerActiveDocument({
+        docxBytes: new Uint8Array(byteLength).buffer,
+        fileName: 'browse-brief.docx',
+        documentSessionId: DOC_SESSION,
+        sourceDocumentId,
+        visible,
+      });
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    await act(async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+  };
+  const sentForm = () => (uploadCalls()[0] as unknown as [string, { body: FormData }])[1].body;
+
+  const standard = authenticatedFetchMock.getMockImplementation()!;
+  afterEach(() => {
+    authenticatedFetchMock.mockImplementation(standard);
+  });
+
+  /**
+   * Uploads are answered in order. The pointer answer says the file is not listed where `notListed` says so.
+   * Returns the session file ids the pointer was set to, in order.
+   */
+  const serve = (uploads: object[], notListed: (sessionFileId: string) => boolean = () => false) => {
+    const pointers: string[] = [];
+    let sent = 0;
+    authenticatedFetchMock.mockImplementation((async (url: string, init?: { body?: unknown }) => {
+      if (url.includes('/documents')) {
+        const answer = uploads[sent++];
+        return { ok: true, status: 200, json: async () => answer } as unknown as Response;
+      }
+      const { sessionFileId } = JSON.parse(String(init?.body)) as { sessionFileId: string };
+      pointers.push(sessionFileId);
+      const answer = notListed(sessionFileId) ? { fileNotInSession: true } : {};
+      return { ok: true, status: 200, json: async () => answer } as unknown as Response;
+    }) as typeof standard);
+    return pointers;
+  };
+
+  it('is named in the upload', async () => {
+    renderPane();
+    await register('drive-item-1');
+    expect(sentForm().get('sourceDocumentId')).toBe('drive-item-1');
+  });
+
+  it('sends no sourceDocumentId field for a file mounted through Browse', async () => {
+    renderPane();
+    await register(undefined);
+    expect(sentForm().has('sourceDocumentId')).toBe(false);
+  });
+
+  it('leaves no cached key holding the id of a replaced file', async () => {
+    const pointers = serve([
+      { documentId: 'file-1' },
+      { documentId: 'file-1', alreadyInSession: true },
+      { documentId: 'file-2' },
+      { documentId: 'file-2', alreadyInSession: true },
+      { documentId: 'file-2', alreadyInSession: true },
+    ]);
+    renderPane();
+
+    await register('drive-item-1', 4);
+    await register('drive-item-1', 5);
+    await register('drive-item-1', 6);
+    await register('drive-item-1', 4);
+    await register('drive-item-1', 5);
+
+    expect(uploadCalls()).toHaveLength(5);
+    expect(pointers).toEqual(['file-1', 'file-1', 'file-2', 'file-2', 'file-2']);
+  });
+
+  it('is sent once more, and pointed at once, when the session does not list the cached id', async () => {
+    let replaced = false;
+    const pointers = serve([{ documentId: 'file-1' }, { documentId: 'file-2' }], id => replaced && id === 'file-1');
+    renderPane();
+    await register('drive-item-1');
+
+    replaced = true;
+    await register('drive-item-1');
+
+    expect(uploadCalls()).toHaveLength(2);
+    expect(pointers).toEqual(['file-1', 'file-1', 'file-2']);
+  });
+
+  it('is not sent a third time when the answer says so again', async () => {
+    let replaced = false;
+    const pointers = serve([{ documentId: 'file-1' }, { documentId: 'file-2' }], () => replaced);
+    renderPane();
+    await register('drive-item-1');
+
+    replaced = true;
+    await register('drive-item-1');
+
+    expect(uploadCalls()).toHaveLength(2);
+    expect(pointers).toEqual(['file-1', 'file-1', 'file-2']);
+  });
+
+  it.each([
+    ['a withdrawal', 'drive-item-1', false],
+    ['a file with no stored document', undefined, undefined],
+  ])('sends nothing again for %s, whatever the answer says', async (_case, source, visible) => {
+    const pointers = serve([{ documentId: 'file-1' }], () => true);
+    renderPane();
+    await register(source);
+
+    await register(source, 4, visible);
+
+    expect(uploadCalls()).toHaveLength(1);
+    expect(pointers).toEqual(['file-1', 'file-1']);
+  });
+
+  it.each([
+    ['holds it classified', { alreadyInSession: true, classified: true }, false],
+    ['holds it unclassified', { alreadyInSession: true }, true],
+  ])('is announced and classified according to the answer when the session %s', async (_case, held, announced) => {
+    const pointers = serve([{ documentId: SESSION_FILE_ID, ...held }]);
+    renderPane();
+
+    await register('drive-item-1');
+
+    expect(contents().includes(PROSE_FOR_BRIEF)).toBe(announced);
+    expect(contents().includes('I have your file: browse-brief.docx')).toBe(announced);
+    expect(runEventSpy).toHaveBeenCalledTimes(announced ? 1 : 0);
+    expect(pointers).toEqual([SESSION_FILE_ID]);
+  });
+});
+
 describe('manual Browse ingest ceremony — first register brings the file to Assistant parity', () => {
   it('emits "I have your file" AND fires the classify Event path for the promoted file', async () => {
     renderPane();
