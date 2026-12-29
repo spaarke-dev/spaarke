@@ -115,7 +115,7 @@ internal static partial class IpKeyFieldChange
         if (resolution.IsRefused)
             return await OwnerUnsettledAsync(change, move, secureExitCaller, resolution.RefusalCode, user, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
 
-        await AfterParentMoveAsync(change, move, secureExitCaller, resolution).ConfigureAwait(false);
+        await AfterMoveAsync(id, change.OwningTeamBefore, move, secureExitCaller, resolution).ConfigureAwait(false);
         return null;
 
         IResult NotMoved(string? why, bool denied)
@@ -128,17 +128,21 @@ internal static partial class IpKeyFieldChange
         }
     }
 
-    /// <summary>The ONE after-re-file step every re-file writer runs (#2091), as a family move does. Never throws. No re-stamp: the family stays.</summary>
-    private static async Task AfterParentMoveAsync(ParentMove change, FamilyMove move, Access.SecureRemovalCaller secureExitCaller, RecordOwnerResolution? resolution)
+    /// <summary>
+    /// The ONE after-re-file step every re-file writer runs (#2091), after a move under another parent or to another family: the right's own mirror and the
+    /// descendants' pass when it moved into, out of or between secure records. Never throws; the move stands either way. The rows' stamps are not its part.
+    /// </summary>
+    private static async Task AfterMoveAsync(
+        Guid rightId, Guid? owningTeamBefore, FamilyMove move, Access.SecureRemovalCaller? secureExitCaller, RecordOwnerResolution? resolution)
     {
         await move.Children.AfterRefileAsync(
-            IpFamilyInvariant.RightTable, change.RightId,
-            async () => change.OwningTeamBefore is { } team
+            IpFamilyInvariant.RightTable, rightId,
+            async () => owningTeamBefore is { } team
                         && await move.Children.IsSecureOwnerTeamAsync(team, CancellationToken.None).ConfigureAwait(false),
             Access.RefileThreadStep.Reconcile, secureExitCaller, resolution, CancellationToken.None).ConfigureAwait(false);
 
-        // The right's own inherited Access Permission, where its table takes one (none today: a no-op until then), as after a family move.
-        await move.Restamper.RefreshInheritedAccessPermissionAsync(IpFamilyInvariant.RightTable, change.RightId, CancellationToken.None).ConfigureAwait(false);
+        // The right's own inherited Access Permission, where its table takes one (none today: a no-op until then).
+        await move.Restamper.RefreshInheritedAccessPermissionAsync(IpFamilyInvariant.RightTable, rightId, CancellationToken.None).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -159,7 +163,7 @@ internal static partial class IpKeyFieldChange
         var actionLeft = await ActionAfterUnsettledAsync(change, now, user, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
         var recorded = await RecordSecondChangeAsync(change, entities, configuration, clock, logger, traceId).ConfigureAwait(false);
         if (now is null || now.Parent == change.Parent)
-            await AfterParentMoveAsync(change, move, secureExitCaller, null).ConfigureAwait(false);
+            await AfterMoveAsync(id, change.OwningTeamBefore, move, secureExitCaller, null).ConfigureAwait(false);
 
         return Infrastructure.Errors.ProblemDetailsHelper.RecordOwnerUnsettled("IP right", traceId, detail: string.Join(' ', (string[])
         [
@@ -171,7 +175,7 @@ internal static partial class IpKeyFieldChange
     }
 
     /// <summary>The right after an unsettled owner, read as the application.</summary>
-    private sealed record RightNow(Guid? Parent, Guid? FilingType, DateOnly? FilingDate);
+    private sealed record RightNow(Guid? Parent, Guid? Family, Guid? FilingType, DateOnly? FilingDate);
 
     /// <summary><c>null</c>: it could not be read. Never throws.</summary>
     private static async Task<RightNow?> RightNowAsync(Guid id, IGenericEntityService entities, TimeProvider clock, ILogger logger, string traceId)
@@ -180,9 +184,11 @@ internal static partial class IpKeyFieldChange
         {
             using var time = new CancellationTokenSource(WriteTimeLimit.MaxCommitTime, clock);
             var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id,
-                [IpClassificationRules.ParentColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, VersionColumn], time.Token).ConfigureAwait(false);
+                [IpClassificationRules.ParentColumn, IpFamilyInvariant.FamilyColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, VersionColumn], time.Token).ConfigureAwait(false);
             if (row is not null && Spaarke.Dataverse.Ip.IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue(IpBaseDateMap.FilingDateColumn, out var held) ? held : null, out var date))
-                return new(ApplicationValue(row, IpClassificationRules.ParentColumn) as Guid?, ApplicationValue(row, IpIdentity.FilingTypeColumn) as Guid?, date);
+                return new(
+                    ApplicationValue(row, IpClassificationRules.ParentColumn) as Guid?, ApplicationValue(row, IpFamilyInvariant.FamilyColumn) as Guid?,
+                    ApplicationValue(row, IpIdentity.FilingTypeColumn) as Guid?, date);
             logger.LogWarning("[IP-KEY-CHANGE] {Id}: the right was not read after the change (traceId={TraceId})", id, traceId);
         }
         catch (Exception ex)
