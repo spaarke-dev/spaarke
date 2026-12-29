@@ -4,6 +4,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Stages.Map;
@@ -11,6 +12,7 @@ using Sprk.Onboarding.Job.Stages.Validate;
 using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
+using Sprk.Onboarding.Job.Tests.Sources;
 using Sprk.Onboarding.Job.Tests.Staging;
 
 namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
@@ -41,6 +43,7 @@ internal sealed class ParentScene
         [
             Parent("clients", "sprk_primarycontact1", "people"), Parent("clients", "sprk_billingcontact", "people"),
             Parent("matters", "sprk_assignedlawfirm1", "clients"), Parent("matters", "sprk_assignedattorney1", "people"),
+            Parent("matters", "sprk_assignedlawfirm2", "clients"), Parent("matters", "sprk_assignedtoexternal", "people"),
             Parent("events", "sprk_regardingmatter", "matters"), Parent("events", "sprk_regardingevent", "events"),
             Parent("events", "sprk_regardingcommunication", "messages"), Parent("hearings", "sprk_regardingmatter", "matters", "sprk_mattername"),
             Parent("messages", "sprk_regardingmatter", "matters"), Parent("messages", "sprk_regardingevent", "events"),
@@ -53,10 +56,10 @@ internal sealed class ParentScene
     private readonly TestLogs _logs = new();
 
     /// <summary>The records that are asked for parents.</summary>
-    public StoredParents Records { get; private init; } = new();
+    public StoredParents Records { get; init; } = new();
 
     /// <summary>The records that are asked for the rows' own keys. Another store, so that a test of the parents sees its own queries only.</summary>
-    public StoredParents Existing { get; private init; } = new();
+    public StoredParents Existing { get; init; } = new();
 
     /// <summary>Tells the columns of a table; a test of a dedupe rule adds those of its keys.</summary>
     public ReadOnlyDataverse Schema { get; } = new();
@@ -66,6 +69,14 @@ internal sealed class ParentScene
 
     /// <summary>Per table the columns that give somebody access.</summary>
     public Dictionary<string, IReadOnlyCollection<string>> Conferring { get; } = [];
+
+    /// <summary>The answer routes of the BFF. When set, the checks of the owners and the people run too, after the others.</summary>
+    public AnswersRoutes? Routes { get; set; }
+
+    public UsersMap? Users { get; set; }
+
+    /// <summary>The sections that block.</summary>
+    public HashSet<string> Blocking { get; } = [];
 
     /// <summary>Adds a dedupe rule over text columns.</summary>
     public ParentScene Rule(string entity, string name, SourceDuplicate within, ExistingDuplicate against, params string[] columns)
@@ -142,7 +153,7 @@ internal sealed class ParentScene
 
         var context = new ValidationContext(
             MappedRowsFixture.Batch,
-            Mapping with { QualityRules = Dedupe.ToDictionary(rules => rules.Key, rules => new EntityQuality(false, [], rules.Value)) },
+            Mapping with { Users = Users, QualityRules = Dedupe.ToDictionary(rules => rules.Key, rules => new EntityQuality(false, [], rules.Value)) },
             new MappingSummary
             {
                 MapRunId = MappedRowsFixture.MapRun,
@@ -162,15 +173,38 @@ internal sealed class ParentScene
             Schema, indexes, reader, Microsoft.Extensions.Options.Options.Create(Options), _logs.For<DedupeDecisions>());
         await using var csv = new RowsCsv(Staging, MappedRowsFixture.Batch);
         Findings = new ValidationFindings(csv, context.Tables, AllOrNothing);
-        IValidationCheck[] checks =
+        List<IValidationCheck> checks =
         [
             new ReferentialCheck(indexes, decisions, records, reader, Descriptors), new SourceKeyCheck(indexes, decisions, reader),
             new DedupeCheck(indexes, decisions, records, reader, Descriptors),
         ];
+        if (Routes is not null)
+        {
+            var bff = Microsoft.Extensions.Options.Options.Create(
+                new OnboardingBffOptions { BaseUrl = "https://bff.example.test", Scope = "api://sample/.default" });
+            var limits = Microsoft.Extensions.Options.Options.Create(Options);
+            checks.Add(new OwnerPreviewCheck(
+                indexes, decisions, records, reader, Descriptors,
+                new OwnerAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<OwnerAnswersClient>()),
+                limits, _logs.For<OwnerPreviewCheck>()));
+            checks.Add(new PeopleCheck(
+                indexes, decisions, records, reader, Descriptors,
+                new PersonAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<PersonAnswersClient>()),
+                limits, _logs.For<PeopleCheck>()));
+        }
+
         foreach (var check in checks)
         {
             var result = await check.CheckAsync(context, finding => Findings.AddAsync(check.SectionName, finding, default), default);
-            result.Blocks.Should().Be(check is DedupeCheck && result.Content["codes"]!.AsArray().Count > 0, "whether a rejected row blocks is a matter of its table");
+            if (check is not (OwnerPreviewCheck or PeopleCheck))
+            {
+                result.Blocks.Should().Be(check is DedupeCheck && result.Content["codes"]!.AsArray().Count > 0, "whether a rejected row blocks is a matter of its table");
+            }
+            else if (result.Blocks)
+            {
+                Blocking.Add(check.SectionName);
+            }
+
             Findings.Sections[check.SectionName] = result.Content;
         }
 

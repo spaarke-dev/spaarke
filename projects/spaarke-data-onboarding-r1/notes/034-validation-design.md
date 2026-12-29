@@ -151,6 +151,23 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - `contact-linked` and `contact-inactive` reject the row: `ONBOARDING_PERSON_REFUSED`, the route's code in the reason, for the first with the hint to name the user in the users map. Undecided blocks with its causes: `ONBOARDING_PERSON_UNDECIDED`.
 - A table whose access-giving columns are not known reads "not known"; `ownerAnswers` blocks for it.
 
+**As built.** `Checks/OwnerPreviewCheck.cs` and `Checks/PeopleCheck.cs`.
+
+*Section `owners`:* `countsRejectedRows`, `codes`, `undecided` (rows), `tables`. A table that is a key of `OwnershipLookups.ByTable` has `rows`, `rejected`, `findings`, then `teams` (team id: rows), `fallback` (reason: rows), `refused` (route code: rows), `secure`, `undecided`, `existingRecord`, `parentUnknown`, `decidedAtLoad`, `unreadable`, `underBatchParent` (the same nine members, for rows under a row of the batch), `severalParents`, `circle`, `noActingUser` (creator code, or `creator-not-mapped`: rows). Another table has `{"state":"not asked"}`.
+
+*Section `people`:* `countsRejectedRows`, `codes`, `causes` (cause: undecided contacts named), `tables`. A table has `rows`, `rejected`, `findings`, `columns`, or reads `"not known"` or `{"state":"not asked"}`. A column is listed when a row fills it or the mapping fills it by `matchOn`: `rows`, `users`, `otherContacts`, `otherTables`, `createdByBatch`, `tiedByKey`, `externalAccessRemoved`, `externalAccessNotKnown`, `parentUnknown`, `refused` (route code: rows), `changed`, `undecided`, `matched`, `unreadable`.
+
+*Settled in the build:*
+- Every refusal of a contact rejects its row with `ONBOARDING_PERSON_REFUSED`, not only linked and inactive. `contact-not-found` for a parent key is judged by what the batch and `referential` found.
+- A contact that the route does not find and `referential` did has the cause `record-incomplete`.
+- An entry of a person who left is also asked about as itself; `contact-linked` there is `ONBOARDING_PERSON_CHANGED`.
+- Half a regarding pair is an ownership column that cannot be read.
+
+*Known limits:*
+- A response of a call that gave none is compared with nothing; its questions are undecided, which blocks.
+- The distinct questions are held in memory before the number of calls is checked.
+- No descriptor of today stages a regarding pair or a thread, so those rules are met only by the tests.
+
 ### Slice 8: the record rules
 **Delivers:** `Checks/InvariantCheck.cs`, `JOB/Stages/Rows/RowBinder.cs` (staged row to SDK values; the load uses it too), the job's fact loaders, and the field-mapping part of the report (`FilingParentFillSummary`).
 - The registry is asked for each row's table. `RulesIncomplete` or `Unregistered` blocks and names the table.

@@ -64,7 +64,7 @@ public sealed class ValidateStage(
         var policy = policies.Decide(batch.Extra[ImportBatchStore.TriggerPolicyRequestColumn] as string);
         var owner = await owners.AskAsync(batchId, batch.FallbackTeamId, context.Definition.Entities.Select(entity => entity.Table), ct).ConfigureAwait(false);
 
-        context = context with { ConferringColumns = owner.ConferringColumns };
+        context = context with { ConferringColumns = owner.ConferringColumns, FirstOwnerAnswers = owner.Response };
 
         if (context.Mapping.Tables?.Sum(table => table.Rows) > options.Value.MaxRowsPerBatch)
         {

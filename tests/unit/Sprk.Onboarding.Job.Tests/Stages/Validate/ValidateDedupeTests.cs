@@ -253,7 +253,8 @@ public class ValidateDedupeTests
 
         (await sample.ValidateAsync()).Should().Be(isGuarded ? "ONBOARDING_VALIDATION_BLOCKED" : null);
 
-        Blocking(sample).Should().Equal(isGuarded ? ["dedupe"] : []);
+        // An access-giving column that is filled by matchOn also blocks the section of the people.
+        Blocking(sample).Should().Equal(isGuarded ? ["dedupe", "people"] : []);
         SectionCodes(sample).Should().Equal(isGuarded ? ["ONBOARDING_MATCH_UNCONFIRMED"] : []);
         var section = sample.Report()!.Value.Json["sections"]!["dedupe"]!;
         (section["unconfirmedKinds"]!["moved"]!.GetValue<int>(), section["movedOther"]!.GetValue<int>()).Should().Be(isGuarded ? (1, 0) : (0, 1));
