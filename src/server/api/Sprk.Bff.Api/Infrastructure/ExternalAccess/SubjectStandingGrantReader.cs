@@ -43,8 +43,9 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// standing term contributes nothing — an unreadable level is never replaced by a default, lower or higher.
 /// </param>
 /// <param name="NotRead">
-/// #4817: <c>true</c> when the grant was not read: the read faulted, returned no row, or returned the row without the
-/// field-secured flag. <see cref="Held"/> is then <c>false</c> (fail closed), exactly as for a grant read as not held.
+/// #4817: <c>true</c> when the grant was not read: the read faulted, returned no row, or returned the row with the
+/// field-secured flag empty while the BFF's read of that column is not proven (<see cref="SecuredColumnReadProof"/>).
+/// <see cref="Held"/> is then <c>false</c> (fail closed), exactly as for a grant read as not held.
 /// </param>
 public readonly record struct StandingGrantState(
     bool Held, ExternalAccessLevel? Baseline, bool BaselineUnreadable = false, bool NotRead = false)
@@ -140,6 +141,10 @@ public sealed class SubjectStandingGrantReader : ISubjectStandingGrantReader
     // proof is made at first use, held for SecuredColumnReadProof.ProofLifetime, then made again.
     private readonly SecuredColumnReadProof _contactBaselineReadProof;
 
+    // #4817: the same for contact.sprk_standinggrant. A proof of its own: a profile can grant one column without the other, so
+    // neither proof answers for the other column.
+    private readonly SecuredColumnReadProof _contactFlagReadProof;
+
     public SubjectStandingGrantReader(
         IDataverseService dataverse,
         ILogger<SubjectStandingGrantReader> logger,
@@ -150,6 +155,7 @@ public sealed class SubjectStandingGrantReader : ISubjectStandingGrantReader
         _dataverse = dataverse;
         _logger = logger;
         _contactBaselineReadProof = new SecuredColumnReadProof(dataverse, ContactEntity, BaselineAttribute, logger, time);
+        _contactFlagReadProof = new SecuredColumnReadProof(dataverse, ContactEntity, StandingGrantAttribute, logger, time);
     }
 
     /// <inheritdoc />
@@ -191,25 +197,6 @@ public sealed class SubjectStandingGrantReader : ISubjectStandingGrantReader
                 .RetrieveAsync(entityName, subjectId, new[] { StandingGrantAttribute, BaselineAttribute }, ct)
                 .ConfigureAwait(false);
 
-            // Task 051 hardening — make the FLS-denial case OBSERVABLE. A successful retrieve whose
-            // payload does NOT contain the secured attribute is the exact signature of the BFF
-            // Dataverse Application User lacking FLS read on contact.sprk_standinggrant (050 schema §2:
-            // IsSecured=true). Without a grant (via the "Standing Grant Administrators" or System
-            // Administrator field-security profile) the platform silently strips the column, so EVERY
-            // contact would read as "no standing grant" — a whole-feature-dark misconfiguration that a
-            // debug-level "flag = false" line would hide. Surface it at WARNING so the operator-gated
-            // FLS grant (see report / 050 notes §5) is detectable in logs. This does NOT change the
-            // fail-closed decision — an unreadable flag still means NO standing grant.
-            if (isFlsSecured && entity is not null && !entity.Contains(StandingGrantAttribute))
-            {
-                _logger.LogWarning(
-                    "[WF-STANDING] {Entity} {SubjectId}: secured attribute '{Attribute}' absent from an " +
-                    "otherwise-successful app-only retrieve. Most likely the BFF Dataverse Application " +
-                    "User lacks field-level-security READ on {Entity}.{Attribute} (grant via the " +
-                    "'Standing Grant Administrators' FSP). Treating as NO standing grant (fail-closed).",
-                    entityName, subjectId, StandingGrantAttribute, entityName, StandingGrantAttribute);
-            }
-
             // A value read on THIS row is not empty, so it needs no proof. It proves nothing about another row's empty read:
             // a field share can grant one record without the column.
             var baselineRead = entity is not null && entity.Contains(BaselineAttribute) && entity[BaselineAttribute] is not null;
@@ -221,11 +208,34 @@ public sealed class SubjectStandingGrantReader : ISubjectStandingGrantReader
                 _logger.LogDebug(
                     "[WF-STANDING] {Entity} {SubjectId} standing-grant flag = false", entityName, subjectId);
 
-                // #4817: "not held" is an answer only when the flag was read. No row, or a secured flag without a value, was not
-                // read; an organization's flag is not secured, so its absence means "not set".
-                var flagRead = entity is not null
-                    && (!isFlsSecured || (entity.Contains(StandingGrantAttribute) && entity[StandingGrantAttribute] is not null));
-                return flagRead ? StandingGrantState.NotHeld : StandingGrantState.Unread;
+                // #4817: "not held" is an answer only when the flag was read. No row: not read. An organization's flag is not
+                // secured, so its absence means "not set"; a value was read.
+                if (entity is null)
+                {
+                    return StandingGrantState.Unread;
+                }
+
+                if (!isFlsSecured || (entity.Contains(StandingGrantAttribute) && entity[StandingGrantAttribute] is not null))
+                {
+                    return StandingGrantState.NotHeld;
+                }
+
+                // The secured flag read EMPTY: "not set" once the BFF's read of this column is proven, otherwise not read.
+                // Either way it confers nothing.
+                if (await _contactFlagReadProof.IsProvenAsync(ct).ConfigureAwait(false))
+                {
+                    return StandingGrantState.NotHeld;
+                }
+
+                // Task 051 hardening, narrowed by #4817 to the case that needs an operator: the flag is empty AND the BFF's read
+                // of the column is not proven, so every contact would read as "no standing grant".
+                _logger.LogWarning(
+                    "[WF-STANDING] {Entity} {SubjectId}: secured attribute '{Attribute}' read EMPTY in an otherwise-successful " +
+                    "app-only retrieve and the BFF's read of it is not proven. Grant the BFF Dataverse Application User " +
+                    "field-level-security READ on {Entity}.{Attribute} (the 'Standing Grant Administrators' FSP). Treating as NO " +
+                    "standing grant (fail-closed).",
+                    entityName, subjectId, StandingGrantAttribute, entityName, StandingGrantAttribute);
+                return StandingGrantState.Unread;
             }
 
             var baseline = ReadBaseline(entity);

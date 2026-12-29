@@ -546,7 +546,7 @@ public sealed class RequestAccessMemoTests
 
     public static TheoryData<string> NonConferringStandingGrants => new()
     {
-        "not-held", "held-without-level", "held-with-unknown-level", "ended-membership",
+        "not-held", "flag-empty", "held-without-level", "held-with-unknown-level", "ended-membership",
     };
 
     [Theory]
@@ -562,12 +562,13 @@ public sealed class RequestAccessMemoTests
                 switch (kind)
                 {
                     case "not-held": world.Standing!.Set(table, id, held: false, level: (int)ExternalAccessLevel.FullAccess); break;
+                    case "flag-empty": world.Standing!.SetWithoutFlag(table, id); break;
                     case "held-without-level": world.Standing!.Set(table, id, held: true, level: null); break;
                     case "held-with-unknown-level": world.Standing!.Set(table, id, held: true, level: 999999999); break;
                 }
             }
 
-            // The BFF's read of the secured level is proven, so an empty level is "not set".
+            // The BFF's read of the secured columns is proven, so an empty flag or level is "not set".
             world.Standing!.LevelReadProven = true;
             world.Participations.Memberships = new ActiveOrgMemberships(
                 new[] { Firm, FirmC }, new[] { Firm, FirmC, EndedFirm }, Unreadable: false);
@@ -914,6 +915,9 @@ public sealed class RequestAccessMemoTests
 
             _rows[(table, id)] = row;
         }
+
+        /// <summary>#4817: a row whose flag has no value (Dataverse leaves an empty column out).</summary>
+        public void SetWithoutFlag(string table, Guid id) => _rows[(table, id)] = new Entity(table, id);
 
         /// <summary>The next read of the subject does not read its grant, in the way <paramref name="kind"/> names.</summary>
         public void UnreadOnce(string table, Guid id, string kind) => _unreadOnce[(table, id)] = kind;

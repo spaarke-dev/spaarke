@@ -111,7 +111,8 @@ use none of the answers.
 4. `fetch` takes its module from the same `registry.FindByEntity(request.EntityName)` the handler uses. Unknown, empty or unreadable: all three.
 5. The registry refuses a narrow statement for a module with the secure-roots rule, document narrowing, a per-request dimension or invoice rows.
 6. A module's stated types are tested against its real dimensions.
-7. The principal is built once per request and never composed further. No write route gets a declaration.
+7. The principal is built once per request and never composed further. No route that writes a record gets a declaration;
+   `notifications/seen` (only the caller's own read marker) states "none".
 8. `me/entitlements`: every workforce contact composes all three. A licensed user composes all three only when `LinkedHomeContactId` is set and
    differs from its own `ContactId`, otherwise none. The strategy decides this after sign-in is resolved.
 9. `truncated` on `fetch` follows the types the list uses. The per-request and invoice parts keep their own flags. `/me` and the notification
@@ -119,7 +120,8 @@ use none of the answers.
 
 **Standing grants**
 10. The state says when a grant was not read (a fault, or a secured column missing from the row). That state and `BaselineUnreadable` are never
-    remembered. They confer nothing, as today.
+    remembered. They confer nothing, as today. Amended 2026-12-29: an empty contact flag counts as read ("not held") once the BFF's read of
+    `contact.sprk_standinggrant` is proven by a `SecuredColumnReadProof` of its own.
 11. The memo is used in `AccessibleRecordSetService`, not in `SubjectStandingGrantReader`; `AssignedAccessMaterializer` keeps reading live.
 12. `ClearStandingGrantAsync` forgets the memo right after its write, also when the write throws.
 
