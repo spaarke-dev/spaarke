@@ -167,8 +167,8 @@ internal static class AgreementEditPlanAssembler
     /// <summary>
     /// One outcome per position, in the request's order. The plan decides the three <c>deviates_*</c> codes (a kept edit, else only refused edits,
     /// else an unplaceable finding on the topic); the model's <c>outcomes</c> decide only between <c>meets</c> and <c>meets_clause_absent</c> for a
-    /// position the plan does not touch. Fail closed (FR-07): the model's list must name every position exactly once and nothing else, and a
-    /// position the model calls <c>deviates</c> with nothing in the plan to show for it is a contradiction, never read as met.
+    /// position the plan does not touch. Fail closed (FR-07): the model's list must name every position and nothing else, with one outcome each (the same
+    /// outcome repeated is one outcome), and a position the model calls <c>deviates</c> with nothing in the plan to show for it is a contradiction, never read as met.
     /// </summary>
     private static List<AgreementPositionOutcome> ReadOutcomes(JsonElement root, IReadOnlyList<AgentPosition> positions, AgreementEditPlan plan)
     {
@@ -181,7 +181,7 @@ internal static class AgreementEditPlanAssembler
             var path = $"$.outcomes[{index}]";
             var source = RequireObject(item, path);
             var topic = RequireString(source, "topic", path);
-            if (!topics.Contains(topic) || stated.ContainsKey(topic))
+            if (!topics.Contains(topic))
             {
                 throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.topic");
             }
@@ -190,6 +190,16 @@ internal static class AgreementEditPlanAssembler
             if (outcome is not ("meets" or "clause_absent" or "deviates"))
             {
                 throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.outcome");
+            }
+
+            if (stated.TryGetValue(topic, out var first))
+            {
+                if (first.Outcome != outcome)
+                {
+                    throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, $"{path}.topic");
+                }
+
+                continue; // the same outcome said twice; a position left out is still caught by the count below
             }
 
             stated[topic] = (outcome, $"{path}.outcome");
