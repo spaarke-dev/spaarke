@@ -16,7 +16,9 @@
  *     associations are out of scope in Copilot, and the commit tool takes neither.
  *
  *     A commit that gets NO answer (the host did not answer or timed out: `widget.host_unavailable` / `widget.host_timeout`, no
- *     `structuredContent`) is an UNKNOWN outcome: the record may exist. The wizard then gets a 500 ProblemDetails whose `detail` says so
+ *     `structuredContent`) is an UNKNOWN outcome: the record may exist. A create with large files can outlast the host's limit (30 MB took
+ *     33 s against about 30 s), so the same commit is asked again for up to `RECHECK.forMs`; the server runs it once per draft and answers
+ *     `mcp.idempotency_in_progress` until it is done. With still no answer the wizard gets a 500 ProblemDetails whose `detail` says so
  *     (`commitUnknownDetail`); pressing Finish again replays the same commit, which is once per draft on the server (no second record).
  *
  * `createNavPropFetch` answers the Finish's navigation-property discovery (UIC `discoverNavProps`, its `EntityDefinitions(...)` read,
@@ -32,6 +34,12 @@ import { TransportReason, type WidgetToolResult } from '../../../shared/mcp/widg
 import { TABLE_OF, parseCommit, type CommitResult, type RecordType } from '../draft/draft';
 
 export const COMMIT_TOOL = 'spaarke_commit_record_create';
+
+/** The server's answer while the first call of the same commit is still running. */
+export const IN_PROGRESS_REASON = 'mcp.idempotency_in_progress';
+
+/** How a commit with no final answer is asked again: the pause before each ask, and how long after the first answer a new ask may start. */
+export const RECHECK = { everyMs: 3_000, forMs: 60_000 } as const;
 
 /** The base URL handed to the wizards. A placeholder: `.invalid` never resolves, and no request is ever sent to it. */
 export const BFF_BASE_URL = 'https://bff.widget.invalid';
@@ -56,6 +64,8 @@ export interface RecordCreateFetchOptions {
   draftId: string;
   recordType: RecordType;
   prefill: PrefillSource;
+  /** Overrides {@link RECHECK} (tests). */
+  recheck?: { everyMs: number; forMs: number };
   /** A commit call started (the widget holds Cancel back until it ends). */
   onCommitStart?: () => void;
   /** The commit created the record (called before the wizard reads the answer). */
@@ -91,6 +101,15 @@ function isNoAnswer(result: WidgetToolResult): boolean {
   );
 }
 
+/** The server is still running this commit. */
+function isInProgress(result: WidgetToolResult): boolean {
+  return (
+    result.isError === true &&
+    isRecord(result.structuredContent) &&
+    result.structuredContent.reasonCode === IN_PROGRESS_REASON
+  );
+}
+
 function abortError(): Error {
   const error = new Error('The pre-fill request was aborted.');
   error.name = 'AbortError';
@@ -99,7 +118,7 @@ function abortError(): Error {
 
 /** The wizards' `authenticatedFetch` (see the file header). */
 export function createRecordCreateFetch(options: RecordCreateFetchOptions): ResponseFetchFn {
-  const { callTool, draftId, recordType, prefill, onCommitStart, onCommitted, onCommitEnd } = options;
+  const { callTool, draftId, recordType, prefill, recheck = RECHECK, onCommitStart, onCommitted, onCommitEnd } = options;
   const table = TABLE_OF[recordType];
   const commitRoute: McpRoute = {
     method: 'POST',
@@ -119,7 +138,15 @@ export function createRecordCreateFetch(options: RecordCreateFetchOptions): Resp
   // A commit with no answer is an unknown outcome, not a failure: say so (the shim would show "The host did not answer.").
   const commitCallTool: CallServerTool = async (name, args) => {
     // The caller is the widget transport (`WidgetToolResult`, which carries the transport's `reasonCode`); `McpToolResult` is its base shape.
-    const result = await callTool(name, args);
+    let result = await callTool(name, args);
+    if (name === COMMIT_TOOL) {
+      const until = Date.now() + recheck.forMs;
+      const unfinished = () => isNoAnswer(result as WidgetToolResult) || isInProgress(result as WidgetToolResult);
+      while (unfinished() && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, recheck.everyMs));
+        result = await callTool(name, args);
+      }
+    }
     if (name === COMMIT_TOOL && isNoAnswer(result as WidgetToolResult)) {
       return {
         isError: true,
