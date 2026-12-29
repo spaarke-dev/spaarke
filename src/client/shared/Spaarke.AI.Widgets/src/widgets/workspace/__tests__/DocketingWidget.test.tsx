@@ -37,6 +37,7 @@ jest.mock('../../../providers/useAiSession', () => ({
 import { DocketingWidget } from '../DocketingWidget';
 import { NOTICES_STEP } from '../DocketingNotices';
 import { docketingNotices } from '../DocketingNoticesModel';
+import { forgetAllDrafts } from '../DocketReviewQueueWidgetDrafts';
 import { candidateNotices } from '../DocketReviewQueueWidgetModel';
 import { ARRIVALS_WINDOW_MS, announceNoticesArrived, announceNoticesChanged } from '../noticesChanged';
 
@@ -66,6 +67,7 @@ let seen: IntersectionObserverCallback[] = [];
 
 beforeAll(stubResizeObserver);
 beforeEach(() => {
+  forgetAllDrafts();
   seen = [];
   (global as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
     constructor(callback: IntersectionObserverCallback) {
@@ -323,6 +325,22 @@ describe('the two views', () => {
     await click(tab(/^Suggested Actions/));
 
     expect(screen.getByLabelText('Office date')).toHaveValue('2026-12-03');
+  });
+
+  it('open on a typed correction again after the workspace was off the page', async () => {
+    const routes = { [NOTICES]: pending(taskNotice('n-1', 'reminder')) };
+    const first = open(routes);
+    await loaded(1);
+    await click(tab(/^Suggested Actions/));
+    await click(within(await screen.findByTestId('docket-review-row')).getByRole('button'));
+    await click(await screen.findByRole('button', { name: 'Correct' }));
+    fireEvent.change(screen.getByLabelText('Office date'), { target: { value: '2026-12-03' } });
+    first.unmount();
+
+    open(routes);
+
+    expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
+    expect(tab(/^Suggested Actions/)).toHaveAttribute('aria-selected', 'true');
   });
 });
 

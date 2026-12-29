@@ -105,7 +105,7 @@
 
 Completed 2026-12-28; changed to a standard workspace on 2026-12-28 on the owner's decision. Choices: Docketing is a LegalWorkspace section over the shared widget, as Calendar, Matters and Email are. A record is read once per notice and again on Refresh, not on each push. A dismissal is told to the other lists with its id, so that a late answer does not bring it back there.
 
-Rollout: run scripts/Deploy-SystemWorkspaceLayouts.ps1 before or together with the Console deploy. Docketing is listed only where its layout row exists; a Console deploy does not create the row.
+Rollout: deploy the Console first, then run scripts/Deploy-SystemWorkspaceLayouts.ps1 directly after it (-WhatIf first, never -Force). Docketing is listed only where its layout row exists; a Console deploy does not create the row.
 
 Known limits: the number of waiting notices is shown inside the workspace only, because a workspace tab has no place for a number; a tab that is opened again starts on Notices; a person the queue refuses as external sees no notices about suggestions in it.
 
