@@ -3858,3 +3858,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4890 landed 58bd8d462b48ec072d9a9fa55e99d9b774bebdc1 with exactly 19f6e9fa52; #4893 started by uac-r2 (branch work/uac-r2-4893-session-host).
 - 2026-12-29 PR 4888 (IP branch to master) landed 973580ff5cac4eaa90a46df67703cc8f29723f4b with exactly a662c959f0. Neither is in dev build 111. Before the first dev build with it: IP's row 119 count = 0.
 - 2026-12-29 intake PR 4895 landed 2a0efe2a6b12a1688ce3de2399141759d657d75c with exactly f2c2a01980; one marked try on dev follows with the first build that has it (not 111).
+- 2026-12-29 IP PR 4900 (a standing do-not-renew answer says when it was decided): AGREE at 596d4b05d99459598cccdb12f34f5e3a465bf050 by reading. Landed SHA to come.
