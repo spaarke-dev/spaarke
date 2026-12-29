@@ -1141,10 +1141,8 @@ public static class ChatEndpoints
                 sessionId, fullResponse.Length);
 
             // Persist user message then assistant response to history (outside SSE stream). They are appended to the session as it
-            // is stored now, with everything that was written to it while the turn ran. A session store that cannot be read fails
-            // the turn; only a session that is not there is a deleted one.
-            var storedSession = await sessionManager.GetSessionReportingFaultsAsync(tenantId, sessionId, CancellationToken.None)
-                ?? throw DeletedSessionMarker.SessionDeleted();
+            // is stored now, with everything that was written to it while the turn ran. A session that cannot be read fails the turn.
+            var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, CancellationToken.None);
             var seqBase = storedSession.Messages.Count;
 
             var userMessage = new DvChatMessage(
@@ -1220,7 +1218,7 @@ public static class ChatEndpoints
         }
         catch (SdapProblemException ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
         {
-            // The session was deleted while the turn ran, or is no longer stored, so the turn is not kept. The stream is committed:
+            // The session was deleted while the turn ran, so the turn is not kept. The stream is committed:
             // the stable code goes in-band, the same shape as the errors above.
             logger.LogInformation("SendMessage not saved: session={SessionId}, code={Code}", sessionId, ex.Code);
             if (!cancellationToken.IsCancellationRequested)

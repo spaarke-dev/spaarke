@@ -239,11 +239,14 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnUploadedFile_BecomesTheActiveDocument_UnlessAnotherDocumentWasOpenedMeanwhile(bool openedMeanwhile)
+    [InlineData("nothing", true)]
+    [InlineData("a document is opened", false)]
+    [InlineData("an upload that started earlier ends", true)]
+    public async Task AnUploadedFile_BecomesTheActiveDocument_UnlessAnotherOneBecameActiveAfterItsStart(string meanwhile, bool becomesActive)
     {
-        var opened = new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceStored, SprkDocumentId: "doc-later");
+        var earlierUpload = new ActiveDocumentIdentity(
+            ActiveDocumentIdentity.SourceSessionUpload, SessionFileId: "file-earlier", RegisteredAt: DateTimeOffset.UtcNow);
+        ActiveDocumentIdentity? other = null;
         _fx.Reset();
         _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null) with
         {
@@ -252,22 +255,25 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
 
         var response = await AddFileAsync(archive: false, whileItIsRead: () =>
         {
-            if (openedMeanwhile)
+            if (meanwhile != "nothing")
             {
-                _fx.Sessions.Session = _fx.Sessions.Session! with { ActiveDocument = opened };
+                other = meanwhile == "a document is opened"
+                    ? new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceStored, SprkDocumentId: "doc-later", RegisteredAt: DateTimeOffset.UtcNow)
+                    : earlierUpload;
+                _fx.Sessions.Session = _fx.Sessions.Session! with { ActiveDocument = other };
             }
         });
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var saved = _fx.Sessions.PersistedSession!;
         var file = saved.UploadedFiles.Should().ContainSingle().Subject;
-        if (openedMeanwhile)
+        if (becomesActive)
         {
-            saved.ActiveDocument.Should().Be(opened);
+            saved.ActiveDocument!.SessionFileId.Should().Be(file.FileId);
         }
         else
         {
-            saved.ActiveDocument!.SessionFileId.Should().Be(file.FileId);
+            saved.ActiveDocument.Should().Be(other);
         }
     }
 

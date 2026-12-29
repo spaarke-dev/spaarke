@@ -329,6 +329,7 @@ public static class ChatDocumentEndpoints
         }
 
         // 2. Verify session exists
+        var startedAt = DateTimeOffset.UtcNow;
         var session = await sessionManager.GetSessionAsync(tenantId, sessionId, httpContext.RequestAborted);
         if (session == null)
         {
@@ -794,10 +795,10 @@ public static class ChatDocumentEndpoints
                     Source: ActiveDocumentIdentity.SourceSessionUpload,
                     SessionFileId: documentId,
                     FileName: filename,
-                    RegisteredAt: DateTimeOffset.UtcNow);
+                    RegisteredAt: startedAt);
 
                 // The file is added to the session as it is stored now, with everything that was saved to it while the file was
-                // read and indexed. A document that was opened meanwhile stays the active one.
+                // read and indexed. A document that was opened, or a file whose upload started, after this one stays the active document.
                 var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
                 var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>())
                     .Append(newFile)
@@ -805,7 +806,7 @@ public static class ChatDocumentEndpoints
                 var updatedSession = storedSession with
                 {
                     UploadedFiles = updatedFiles,
-                    ActiveDocument = storedSession.ActiveDocument == session.ActiveDocument ? activeDocument : storedSession.ActiveDocument,
+                    ActiveDocument = storedSession.ActiveDocument?.RegisteredAt > startedAt ? storedSession.ActiveDocument : activeDocument,
                 };
 
                 // Persist via UpdateSessionCacheAsync (decision D-06: Redis hot tier +

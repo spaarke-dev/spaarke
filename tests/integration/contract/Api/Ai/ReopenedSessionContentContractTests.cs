@@ -1192,20 +1192,26 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
             (1, ChatMessageRole.System), (2, ChatMessageRole.User), (3, ChatMessageRole.Assistant));
     }
 
-    [Fact]
-    public async Task ASessionThatIsGoneAtTheEndOfATurn_IsNotCreatedAgain()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASessionThatIsGoneAtTheEndOfATurn_IsNotCreatedAgain_AndIsReportedAsDeletedOnlyWhenMarked(bool markedDeleted)
     {
-        _agents.DuringTurn = () =>
+        _agents.DuringTurn = async () =>
         {
             _host.Repo.Setup(r => r.GetSessionAsync(Tenant, _session, It.IsAny<CancellationToken>())).ReturnsAsync((ChatSession?)null);
-            return new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ITenantCache>().RemoveAsync(Tenant, "session", _session, 1);
+            var redis = new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ITenantCache>();
+            await redis.RemoveAsync(Tenant, "session", _session, 1);
+            await redis.SetAsync(Tenant, "deleted-session", _session, 1, markedDeleted, TimeSpan.FromMinutes(5));
         };
         var message = Request(HttpMethod.Post, "messages");
         message.Content = JsonContent.Create(new { message = "Shorter, please." });
 
         var response = await _host.SendAsync(message);
 
-        (await response.Content.ReadAsStringAsync()).Should().Contain("[session.deleted]");
+        var stream = await response.Content.ReadAsStringAsync();
+        stream.Should().Contain("\"type\":\"error\"");
+        stream.Contains("[session.deleted]", StringComparison.Ordinal).Should().Be(markedDeleted);
         (await _host.ReadSessionAsync(_session)).Should().BeNull();
         _host.Repo.Verify(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()), Times.Never());
     }
