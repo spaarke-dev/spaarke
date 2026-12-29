@@ -727,6 +727,7 @@ public class DeadLetterQueueService
             {
                 jobInfo = new DlqJobInfo
                 {
+                    CreatedAt = job.CreatedAt,
                     JobId = job.JobId,
                     JobType = job.JobType,
                     SubjectId = job.SubjectId,

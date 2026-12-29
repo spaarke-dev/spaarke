@@ -332,20 +332,22 @@ Three commands show and settle the messages behind `communications:held`. They n
 |---|---|
 | `GET /api/admin/communications/held` | Lists the messages, oldest first: sequence number, time, job id, correlation id, reason code and, when known, the communication id. 100 at a time (`top`, at most 200); for the next page pass `nextFromSequenceNumber` as `fromSequenceNumber`. When it is null, the list is complete |
 | `POST /api/admin/communications/held/{sequenceNumber}/send-again` | Puts the message back on the queue. If it fails again, it returns to the list with a new sequence number |
-| `DELETE /api/admin/communications/held/{sequenceNumber}` | Deletes the message; it cannot be brought back. The e-mail in the mailbox and its record do not change. The application log says who removed which message (search for `Held e-mail removed`) |
+| `DELETE /api/admin/communications/held/{sequenceNumber}` | Deletes the message; it cannot be brought back. The e-mail in the mailbox and its record do not change. The application log says who removed which message (search for `Held e-mail removed`). If the command ended with an error, search for `Held e-mail removal started` and read the list again |
 
-`sendAgainRefusal` in the list says that a message cannot be sent again: `HELD_EMAIL_TOO_OLD` (the e-mail is filed, and was last processed 14 days ago or more, so another run cannot tell what is missing) or `HELD_EMAIL_NOT_AN_EMAIL_JOB`.
+`sendAgainRefusal` in the list says that a message cannot be sent again: `HELD_EMAIL_TOO_OLD` (the e-mail is filed, and first came in 14 days ago or more, so another run cannot tell what is missing) or `HELD_EMAIL_NOT_AN_EMAIL_JOB`.
 
 | Reason code | What to do |
 |---|---|
 | `RecordOwnerUnresolved` | Correct the owner of the record that the e-mail names, then send again. The log line `HELD` with the job id has the refusal code |
 | `StorageIncomplete`, `IntakeIncomplete`, `LookupFailed`, `NotStarted`, `NotCreated`, `StateUnknown`, `Other` | Find the cause in the log by the job id, correct it, then send again |
-| `LockNotAcquired`, `MaxRetriesExceeded`, `ProcessingError`, `MaxDeliveryCountExceeded`, `TTLExpiredException` | Send again. An e-mail that is already complete is not processed twice |
+| `LockNotAcquired`, `MaxRetriesExceeded`, `ProcessingError`, `MaxDeliveryCountExceeded`, `TTLExpiredException` | Send again; if that is refused, file the e-mail by hand and remove the message. An e-mail that is already complete is not processed twice |
 | `TooOldToResume` | Check the filed e-mail and complete it by hand, then remove |
-| `IntakeRefused` | Correct the request by hand, then remove |
+| `IntakeRefused` | Create or correct the request by hand, then remove |
 | `MessageGone`, `InvalidPayload`, `InvalidFormat`, `WrongQueue` | File the e-mail by hand if it is still needed, then remove |
 | `LeftMailbox` (`held` is false) | Nothing. Remove it to keep the list short |
 | `Poisoned`, `Unknown` | A message from before these codes existed, or with a reason that is not on the list: find the cause in the log by the job id |
+
+For an e-mail at an intake mailbox, sending again after 14 days or more only files it: create its request by hand.
 
 #### Failed rules runs
 

@@ -36,7 +36,10 @@ public static class HeldEmailAdminEndpoints
     /// <summary>The message is in the queue but could not be taken from it: another action holds it, or too many messages are before it.</summary>
     public const string BusyCode = "HELD_EMAIL_BUSY";
 
-    /// <summary>The message could not be sent again. It is still in the queue, unless another action settled it.</summary>
+    /// <summary>
+    /// Sending again was not confirmed. The message is still in the queue unless another action settled it, and a copy may have been sent:
+    /// Service Bus can take the copy and then fail to remove the message.
+    /// </summary>
     public const string SendFailedCode = "HELD_EMAIL_SEND_FAILED";
 
     public const string InvalidRequestCode = "HELD_EMAIL_INVALID_REQUEST";
@@ -67,7 +70,7 @@ public static class HeldEmailAdminEndpoints
         group.MapPost("/{sequenceNumber:long}/send-again", SendAgainAsync)
             .WithName("AdminHeldEmailSendAgain")
             .WithSummary("Send one held e-mail again")
-            .WithDescription("Puts the message back on the communication queue as a first attempt and takes it out of the list. If it fails again it comes back with a new sequence number. 409 HELD_EMAIL_TOO_OLD for an e-mail that is filed and was last processed 14 days ago or more: complete it by hand, then remove it. 409 HELD_EMAIL_NOT_AN_EMAIL_JOB for a message that is not about an e-mail.")
+            .WithDescription("Puts the message back on the communication queue as a first attempt and takes it out of the list. If it fails again it comes back with a new sequence number. 409 HELD_EMAIL_TOO_OLD for an e-mail that is filed and first came in 14 days ago or more: complete it by hand, then remove it. 409 HELD_EMAIL_NOT_AN_EMAIL_JOB for a message that is not about an e-mail.")
             .Produces<HeldEmail>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -160,7 +163,7 @@ public static class HeldEmailAdminEndpoints
             if (sent.SuccessCount != 1)
             {
                 return Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", SendFailedCode,
-                    "The message could not be sent again. Read the list again before you retry.");
+                    "It is not certain that the message was sent again. Read the list again before you retry; an e-mail that is already complete is not processed twice.");
             }
 
             LogAction(logger, "sent again", CallerResolution.ResolveObjectId(user), email);
@@ -199,14 +202,18 @@ public static class HeldEmailAdminEndpoints
                 return NotFound(http);
             }
 
-            // Not the request's token: once the message is removed, the log must say who did it.
+            // Before the call: Service Bus can remove the message and then fail to answer, and the log must still say who did it.
+            var email = HeldEmail.From(message, time.GetUtcNow());
+            LogAction(logger, "removal started", caller, email);
+
+            // Not the request's token: a caller who goes away must not hide how the removal ended.
             if (!await queues.RemoveMessageAsync(sequenceNumber, queue, CancellationToken.None).ConfigureAwait(false))
             {
                 return Problem(http, StatusCodes.Status409Conflict, "Conflict", BusyCode,
                     "The message could not be taken from the queue. Another action may be using it: read the list again and retry.");
             }
 
-            LogAction(logger, "removed", caller, HeldEmail.From(message, time.GetUtcNow()));
+            LogAction(logger, "removed", caller, email);
             return Results.NoContent();
         }
         catch (Exception ex) when (IntakeRunsAdminEndpoints.ServiceBusFault(ex, cancellationToken))

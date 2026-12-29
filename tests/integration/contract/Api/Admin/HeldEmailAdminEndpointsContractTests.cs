@@ -112,11 +112,12 @@ public sealed class HeldEmailAdminEndpointsContractTests : IClassFixture<HeldEma
     [Theory]
     [InlineData(null, false, 30)] // not known to be filed: the run itself decides (#4825)
     [InlineData("StorageIncomplete", true, 13)]
+    [InlineData("RecordOwnerUnresolved", false, 30)]
     public async Task SendAgain_PutsTheJobBackAsAFirstAttempt_AndTakesItOutOfTheList(string? runReason, bool filed, int daysOld)
     {
         var job = Job();
         job.Attempt = 3;
-        job.CreatedAt = DateTimeOffset.UtcNow.AddDays(-40);
+        job.CreatedAt = DateTimeOffset.UtcNow.AddDays(-daysOld);
         var other = Hold();
         var message = Bus.AddDeadLetter(Queue, job, "Poisoned", enqueued: DateTimeOffset.UtcNow.AddDays(-daysOld),
             extra: Properties(runReason, filed ? Communication : null));
@@ -133,13 +134,17 @@ public sealed class HeldEmailAdminEndpointsContractTests : IClassFixture<HeldEma
     }
 
     [Theory]
-    [InlineData("Poisoned", "StorageIncomplete", true, 14, HeldEmailRefusal.TooOld)]
-    [InlineData("Poisoned", "TooOldToResume", false, 0, HeldEmailRefusal.TooOld)]
-    [InlineData("WrongQueue", null, false, 0, HeldEmailRefusal.NotAnEmailJob)]
+    [InlineData("Poisoned", "StorageIncomplete", true, 14, 14, HeldEmailRefusal.TooOld)]
+    [InlineData("Poisoned", "Other", true, 15, 5, HeldEmailRefusal.TooOld)] // sent again on day 10: that run renewed only some of its markers
+    [InlineData("Poisoned", "StorageIncomplete", true, 0, 14, HeldEmailRefusal.TooOld)]
+    [InlineData("Poisoned", "TooOldToResume", false, 0, 0, HeldEmailRefusal.TooOld)]
+    [InlineData("WrongQueue", null, false, 0, 0, HeldEmailRefusal.NotAnEmailJob)]
     public async Task SendAgain_ThatCannotHelp_Is409_AndNothingMoves(
-        string reason, string? runReason, bool filed, int daysOld, string expectedCode)
+        string reason, string? runReason, bool filed, int daysOld, int daysOnTheQueue, string expectedCode)
     {
-        var message = Bus.AddDeadLetter(Queue, Job(), reason, enqueued: DateTimeOffset.UtcNow.AddDays(-daysOld),
+        var job = Job();
+        job.CreatedAt = DateTimeOffset.UtcNow.AddDays(-daysOld);
+        var message = Bus.AddDeadLetter(Queue, job, reason, enqueued: DateTimeOffset.UtcNow.AddDays(-daysOnTheQueue),
             extra: Properties(runReason, filed ? Communication : null));
 
         var (status, body) = await SendAsync(HttpMethod.Post, $"{Base}/{message.SequenceNumber}/send-again");
@@ -168,6 +173,34 @@ public sealed class HeldEmailAdminEndpointsContractTests : IClassFixture<HeldEma
         log.Should().Contain(
             $"removed by oid=test-admin-jobs-user-id: sequence number {message.SequenceNumber}, job {job.JobId}, reason IntakeRefused, communication {Communication}");
         log.Should().NotContain("Kestrel");
+    }
+
+    [Fact]
+    public async Task Remove_WhenAnotherActionHoldsTheMessage_Is409_AndNothingIsSaidToBeRemoved()
+    {
+        var message = Hold();
+        Bus.LockedByAnother = true;
+
+        var (status, body) = await SendAsync(HttpMethod.Delete, $"{Base}/{message.SequenceNumber}");
+
+        status.Should().Be(HttpStatusCode.Conflict);
+        ((string?)body!["errorCode"]).Should().Be(HeldEmailAdminEndpoints.BusyCode);
+        Bus.DeadLettersOf(Queue).Should().ContainSingle();
+        _host.Logs.Text().Should().NotContain("removed by");
+    }
+
+    [Fact]
+    public async Task Remove_WhenTheAnswerOfServiceBusIsLost_Is503_AndTheLogStillSaysWho()
+    {
+        var message = Hold();
+        Bus.AnswerLost = new ServiceBusException(Secret, ServiceBusFailureReason.ServiceTimeout);
+
+        var (status, _) = await SendAsync(HttpMethod.Delete, $"{Base}/{message.SequenceNumber}");
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        Bus.DeadLettersOf(Queue).Should().BeEmpty();
+        _host.Logs.Text().Should().Contain($"removal started by oid=test-admin-jobs-user-id: sequence number {message.SequenceNumber}")
+            .And.NotContain("removed by");
     }
 
     [Fact]

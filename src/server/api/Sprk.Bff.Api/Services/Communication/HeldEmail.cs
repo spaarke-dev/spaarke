@@ -69,10 +69,12 @@ public sealed record HeldEmail(
         var isEmailJob = message.Job?.JobType == IncomingCommunicationJobHandler.JobTypeName
             && message.DeadLetterReason != DeadLetterQueueService.WrongQueueReason;
 
-        // Each run that fails after the e-mail was filed writes its markers again, so their age is the age of the last delivery. A message
-        // without a communication id may still be filed; the run itself then refuses it when it is too old (#4825).
+        // Counted from the first day of the e-mail's job, which a message sent again keeps: a failed run renews only some of its markers, and
+        // without the others another run would end as complete with parts missing. The time on the queue counts for a job without that day.
+        // A message without a communication id may still be filed; the run itself then refuses it when no marker is left (#4825).
+        var tooLate = now - InboundRun.MarkerRetention;
         var tooOld = reason == nameof(InboundEmailUnfinishedReason.TooOldToResume)
-            || (communicationId is not null && enqueuedOn <= now - InboundRun.MarkerRetention);
+            || (communicationId is not null && (enqueuedOn <= tooLate || message.Job?.CreatedAt <= tooLate));
 
         // A body that is not a job reads as one with ids made up at the reading.
         var job = string.IsNullOrEmpty(message.Job?.JobType) ? null : message.Job;

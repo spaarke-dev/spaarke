@@ -52,6 +52,12 @@ internal sealed class FakeDlqServiceBus
     /// <summary>The most messages one peek returns: the broker may return fewer than asked for.</summary>
     public int PeekPage { get; set; } = int.MaxValue;
 
+    /// <summary>Another receiver holds every message: a peek still shows them, a receive returns none.</summary>
+    public bool LockedByAnother { get; set; }
+
+    /// <summary>Thrown after a message is removed: the broker did it, but its answer was lost.</summary>
+    public Exception? AnswerLost { get; set; }
+
     public ServiceBusClient Client { get; }
 
     public FakeDlqServiceBus()
@@ -89,6 +95,8 @@ internal sealed class FakeDlqServiceBus
         MarkerWritten = () => false;
         SendFault = null;
         PeekPage = int.MaxValue;
+        LockedByAnother = false;
+        AnswerLost = null;
     }
 
     public IReadOnlyList<ServiceBusReceivedMessage> DeadLettersOf(string queue) =>
@@ -166,7 +174,7 @@ internal sealed class FakeDlqServiceBus
         receiver.Setup(r => r.ReceiveMessagesAsync(It.IsAny<int>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .Returns((int max, TimeSpan? _, CancellationToken _) =>
             {
-                var batch = Messages().Where(m => !locked.Contains(m.SequenceNumber)).OrderBy(m => m.SequenceNumber).Take(max).ToList();
+                var batch = Messages().Where(m => !LockedByAnother && !locked.Contains(m.SequenceNumber)).OrderBy(m => m.SequenceNumber).Take(max).ToList();
                 locked.UnionWith(batch.Select(m => m.SequenceNumber));
                 ReceiveBatches.Add((queue, batch.Count));
                 return Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(batch);
@@ -177,7 +185,7 @@ internal sealed class FakeDlqServiceBus
                 Messages().Remove(message);
                 locked.Remove(message.SequenceNumber);
                 Completed.Add((queue, message.SequenceNumber));
-                return Task.CompletedTask;
+                return AnswerLost is { } lost ? Task.FromException(lost) : Task.CompletedTask;
             });
         receiver.Setup(r => r.AbandonMessageAsync(It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<IDictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((ServiceBusReceivedMessage message, IDictionary<string, object>? _, CancellationToken _) =>
