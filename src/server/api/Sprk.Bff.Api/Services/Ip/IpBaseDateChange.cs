@@ -145,9 +145,10 @@ internal static class IpBaseDateChange
 
     /// <summary>
     /// Changes right <paramref name="id"/>'s base dates: shape, the caller's read, the caller's Write, the comparison of the stored status
-    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right that takes it from its parent, the rule on a clear, then one version-conditional application write. The HTTP result (204, 200 with
-    /// <see cref="IpPctFilingDateCorrection.CorrectionAnswer"/> for another filing date of a PCT application or a European patent, or ProblemDetails with an
-    /// <c>ip_</c> code).
+    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right that takes it from its parent, the rule on a clear, then one version-conditional application write. The HTTP result: 200 with
+    /// <see cref="IpPctFilingDateCorrection.CorrectionAnswer"/> for another filing date of a PCT application or a European patent while the setting is on (a first
+    /// date included); 204 for every other change, the first filing date of one while the setting is off among them; or ProblemDetails with an <c>ip_</c>
+    /// code (<see cref="IpErrorCodes.SaveNotConfirmed"/> when the outcome of the write is not known).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, WriteAccess? access,
@@ -170,8 +171,10 @@ internal static class IpBaseDateChange
         if (denied is not null)
             return denied;
 
-        // ── The stored status the rule decides on, compared with the application's read of it (DEF-40 (c)) ─────────────────────
-        if (await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false) is { } unconfirmed)
+        // ── The stored status the rule decides on, compared with the application's read of it (DEF-40 (c)). From here on the row holds the two
+        // dates as the application reads them ──────────────────────────────────────────────────────────────────────────
+        (stored, var unconfirmed) = await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false);
+        if (unconfirmed is not null)
             return unconfirmed;
 
         // ── Another filing date of a PCT application or a European patent: behind the setting, except a first date; the same answer for every one of them ──
@@ -282,7 +285,7 @@ internal static class IpBaseDateChange
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError("{Tag} {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", Tag, id, ex.GetType().Name, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
                 "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
         }
 

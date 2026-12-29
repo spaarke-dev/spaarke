@@ -140,7 +140,7 @@ public sealed partial class IpBaseDateChangeTests
     }
 
     [Theory]
-    [InlineData("the create fails", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("the create fails", StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)]
     [InlineData("no owner team", StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ChangeNotAvailable)]
     [InlineData("the team can't be read", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
     public async Task FirstDate_WithoutItsRow_IsNotSaved(string why, int status, string code)

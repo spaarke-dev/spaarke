@@ -368,7 +368,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     {
         TransactionFaults(unchecked((int)0x80040265));
 
-        Problem(await Change(AbandonClose), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        Problem(await Change(AbandonClose), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed);
 
         _transactions.Should().ContainSingle("the right's update rode in the failed transaction, so it rolled back with the create");
         _writes.Should().BeEmpty("the right is never written outside the transaction");
@@ -535,7 +535,8 @@ public sealed class IpStageChangeNonRoutineCloseTests
         }
         else
         {
-            Problem(await act(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed).ProblemDetails.Detail.Should().Be(call == "the transaction"
+            Problem(await act(), StatusCodes.Status500InternalServerError,
+                call == "the transaction" ? IpErrorCodes.SaveNotConfirmed : IpErrorCodes.CheckFailed).ProblemDetails.Detail.Should().Be(call == "the transaction"
                 ? "The close could not be confirmed. Reload the record to see whether it was closed before trying again."
                 : "The close could not be recorded as a Decision, so nothing was changed.");
         }

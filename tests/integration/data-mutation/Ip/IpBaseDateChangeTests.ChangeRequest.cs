@@ -179,7 +179,7 @@ public sealed partial class IpBaseDateChangeTests
             AddAction(IpCreatingTrigger.Created);
         _rightTransactionFault = new Spaarke.Dataverse.DataverseTransactionException("the row was refused", 1, false, new InvalidOperationException());
 
-        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed);
         NothingStored();
     }
 

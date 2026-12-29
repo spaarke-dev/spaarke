@@ -274,7 +274,7 @@ public sealed partial class IpBaseDateChangeTests
 
     [Theory]
     [InlineData("version_moved", StatusCodes.Status409Conflict, "ip_change_conflict")]
-    [InlineData("fault", StatusCodes.Status500InternalServerError, "ip_check_failed")]
+    [InlineData("fault", StatusCodes.Status500InternalServerError, "ip_save_not_confirmed")]
     public async Task ATransactionThatFails_ChangesNeitherRow(string failure, int status, string code)
     {
         AddAction(IpCreatingTrigger.Confirmed);

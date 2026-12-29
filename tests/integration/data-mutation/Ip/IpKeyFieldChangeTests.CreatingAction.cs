@@ -431,7 +431,7 @@ public partial class IpKeyFieldChangeTests
         ActionWorld(NoneType);
         TheWriteGetsNoAnswer(how, () => StoresTheType(EntryType));
 
-        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError)
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().Be(OutcomeUnknown);
 
         _actions.Keys.Should().Equal(IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed, EntryActionCode));
@@ -446,7 +446,7 @@ public partial class IpKeyFieldChangeTests
         ActionWorld(FilingType);
         TheWriteGetsNoAnswer("503");
 
-        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError)
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().Be(OutcomeUnknown);
 
         _actions.Should().BeEmpty();
@@ -468,7 +468,7 @@ public partial class IpKeyFieldChangeTests
             _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("scripted"));
         });
 
-        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed);
 
         _actions.Should().HaveCount(stored ? 1 : 0, "the raise reads the filing type the right has");
         RaiseLines().Should().ContainSingle().Which.Should().Contain("ip_key_change.may_be_saved_raised").And.Contain(nameof(TimeoutException));
@@ -481,7 +481,7 @@ public partial class IpKeyFieldChangeTests
         ActionWorld(NoneType);
         TheWriteGetsNoAnswer("503", () => StoredRightRow["versionnumber"] = Version + 1);
 
-        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+        Problem(await ChangeType(EntryType), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed);
 
         _actions.Should().BeEmpty();
     }
@@ -509,7 +509,7 @@ public partial class IpKeyFieldChangeTests
         ActionWorld(FilingType);
         TheWriteGetsNoAnswer("503", () => StoresTheType(NoneType));
 
-        Problem(await ChangeType(NoneType), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+        Problem(await ChangeType(NoneType), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed);
 
         _actions.Should().BeEmpty();
         RaiseLines().Should().BeEmpty();
@@ -527,7 +527,7 @@ public partial class IpKeyFieldChangeTests
             request.Cancel();
         });
 
-        Problem(await ChangeType(EntryType, ct: request.Token), StatusCodes.Status503ServiceUnavailable, DataverseUserClientErrorCodes.ServiceError);
+        Problem(await ChangeType(EntryType, ct: request.Token), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed);
 
         _actions.Should().ContainSingle();
     }

@@ -543,6 +543,7 @@ public partial class IpKeyFieldChangeTests
         var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
         problem.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         problem.ProblemDetails.Detail.Should().StartWith("The change could not be confirmed.");
+        problem.ProblemDetails.Extensions["errorCode"].Should().Be(IpErrorCodes.SaveNotConfirmed);
         sent.Should().Be(1);
     }
 

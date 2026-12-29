@@ -93,8 +93,9 @@ public partial class IpKeyFieldChangeTests
 
     /// <summary>The application's read of right <paramref name="id"/>: the row as stored (<see cref="ScriptedCaller.Rows"/>, never what a column
     /// profile hides from the caller), in the SDK's types. Recorded among the caller's reads as <see cref="ApplicationRead"/>, for the order.</summary>
+    /// <remarks>Any other scripted right is read the same way (a right below it that takes its date).</remarks>
     internal static void ApplicationReadsTheStoredStatus(Mock<IGenericEntityService> application, ScriptedCaller caller, Guid id) =>
-        application.Setup(e => e.RetrieveAsync("sprk_ipright", id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+        application.Setup(e => e.RetrieveAsync("sprk_ipright", It.Is<Guid>(right => right == id || caller.Rows.ContainsKey($"sprk_iprights({right:D})")), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid right, string[] columns, CancellationToken _) =>
             {
                 caller.Reads.Add(ApplicationRead);
@@ -105,7 +106,9 @@ public partial class IpKeyFieldChangeTests
 
     internal static Entity StoredAsApplication(ScriptedCaller caller, string table, Guid id, string[] columns)
     {
-        columns.Should().BeEquivalentTo(["sprk_stageid", "sprk_lifecycle", "sprk_closedreasonid", "versionnumber"], "the comparison reads nothing else");
+        string[] status = ["sprk_stageid", "sprk_lifecycle", "sprk_closedreasonid", "versionnumber"], dates = ["sprk_filingdate", "sprk_nationalphaseentrydate"];
+        new string[][] { [.. status, .. dates], status, ["sprk_filingdate", "versionnumber"] }.Any(columns.ToHashSet().SetEquals).Should().BeTrue(
+            "the comparison with the stored dates, the status after a write without an answer, and the date a right holds: nothing else");
         var stored = caller.Rows[$"sprk_iprights({id:D})"];
         object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
         var row = new Entity(table, id) { ["versionnumber"] = Convert.ToInt64(stored["versionnumber"], System.Globalization.CultureInfo.InvariantCulture) };
@@ -116,6 +119,12 @@ public partial class IpKeyFieldChangeTests
             row["sprk_closedreasonid"] = new EntityReference("sprk_ipclosedreason_ref", Guid.Parse(reason));
         if (Of("sprk_lifecycle") is { } lifecycle)
             row["sprk_lifecycle"] = new OptionSetValue(Convert.ToInt32(lifecycle, System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var column in dates.Intersect(columns))
+        {
+            if (Of(column) is { } value)
+                row[column] = DateTime.TryParseExact(value as string, "yyyy-MM-dd", null, System.Globalization.DateTimeStyles.None, out var date) ? date : value;
+        }
+
         return row;
     }
 
@@ -929,6 +938,9 @@ public partial class IpKeyFieldChangeTests
 
         /// <summary>Right columns (their Web API names) a column profile keeps from the caller: null in their answer, with no error.</summary>
         public HashSet<string> Masked { get; } = new();
+
+        /// <summary>As <see cref="Masked"/>, for one row.</summary>
+        public HashSet<(string Row, string Column)> MaskedOn { get; } = new();
         public HashSet<string> Missing { get; } = new();
         public List<string> Faulted { get; } = new();
         public List<string> Reads { get; } = new();
@@ -994,8 +1006,8 @@ public partial class IpKeyFieldChangeTests
                 return Task.FromResult(DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "No read."));
             if (Missing.Contains(row) || !Rows.TryGetValue(row, out var values))
                 return Task.FromResult(DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "Does not exist."));
-            if (Masked.Count > 0 && row.StartsWith("sprk_iprights(", StringComparison.Ordinal))
-                values = values.ToDictionary(v => v.Key, v => Masked.Contains(v.Key) ? null : v.Value);
+            if (Masked.Count + MaskedOn.Count > 0 && row.StartsWith("sprk_iprights(", StringComparison.Ordinal))
+                values = values.ToDictionary(v => v.Key, v => Masked.Contains(v.Key) || MaskedOn.Contains((row, v.Key)) ? null : v.Value);
             return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(values)));
         }
 

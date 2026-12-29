@@ -164,6 +164,7 @@ public partial class IpStoredStatusCheckTests
                 problem.ProblemDetails.Detail.Should().Be("The change could not be confirmed. Reload the record to see whether it was saved before trying again.", call);
             else
                 problem.ProblemDetails.Detail.Should().Contain("nothing was changed", call);
+            (Equals(problem.ProblemDetails.Extensions["errorCode"], IpErrorCodes.SaveNotConfirmed)).Should().Be(isTheWrite, call);
         }
     }
 

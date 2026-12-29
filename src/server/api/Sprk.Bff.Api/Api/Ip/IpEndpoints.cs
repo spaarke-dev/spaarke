@@ -139,7 +139,7 @@ public static class IpEndpoints
                 "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
                 "record_creation.denied, one answer for both; an approver who is not found or not available to the caller is 404 " +
                 "ip_record_not_found. The change is written by the application, conditional on the version read (409 ip_change_conflict when the " +
-                "right changed in between); 500 ip_check_failed when it could not be confirmed: reload before trying again.")
+                "right changed in between); 500 ip_save_not_confirmed when it could not be confirmed: reload before trying again.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

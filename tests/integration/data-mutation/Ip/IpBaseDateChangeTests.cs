@@ -399,7 +399,7 @@ public sealed partial class IpBaseDateChangeTests
         _app.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", RightId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("transport"));
 
-        Problem(await Change(json), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+        Problem(await Change(json), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().Contain("Reload the record");
     }
 }

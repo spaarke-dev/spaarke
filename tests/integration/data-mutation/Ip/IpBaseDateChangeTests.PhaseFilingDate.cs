@@ -348,7 +348,7 @@ public sealed partial class IpBaseDateChangeTests
             .Returns((string _, Guid _, string _, Dictionary<string, object> _, CancellationToken token) => NoAnswer(token));
 
         // The recorded date sent as it is stored asks for no change request: the right's update goes on its own.
-        Problem(await Change("""{"sprk_filingdate":"2023-06-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+        Problem(await Change("""{"sprk_filingdate":"2023-06-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().StartWith("The change could not be confirmed.");
 
         sent.Should().Be(1);

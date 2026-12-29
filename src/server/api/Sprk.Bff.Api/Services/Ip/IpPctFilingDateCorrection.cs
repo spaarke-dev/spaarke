@@ -209,7 +209,7 @@ internal static class IpPctFilingDateCorrection
             {
                 try
                 {
-                    (outcome, _) = await CopyAsync(read, entities, rights[i], copy, limit, logger, stop.Token).ConfigureAwait(false);
+                    (outcome, _) = await CopyAsync(read, entities, rights[i], copy, limit, logger, stop.Token, readAsCaller: true).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -229,8 +229,12 @@ internal static class IpPctFilingDateCorrection
     /// or does not take its date from it. A read or a write that faults is <see cref="IpDateCopyOutcome.NotYet"/>, always with its code; only a cancellation of
     /// <paramref name="ct"/> throws.
     /// </summary>
+    /// <param name="read">Reads as the caller in a request, as the application in the follow-up.</param>
+    /// <param name="readAsCaller">Whether <paramref name="read"/> is the caller's: the date the right holds is then read once more, as the application, after the
+    /// caller's own read of the right, and must be of the same version.</param>
     internal static async Task<(IpDateCopyOutcome? Outcome, string? NotYetCode)> CopyAsync(
-        IpRecordLookup read, IGenericEntityService entities, Guid rightId, IpDateToCopy copy, WriteTimeLimit limit, ILogger logger, CancellationToken ct)
+        IpRecordLookup read, IGenericEntityService entities, Guid rightId, IpDateToCopy copy, WriteTimeLimit limit, ILogger logger, CancellationToken ct,
+        bool readAsCaller = false)
     {
         (IpDateCopyOutcome?, string?) NotYet(string code, Exception? ex = null)
         {
@@ -258,6 +262,15 @@ internal static class IpPctFilingDateCorrection
                 || IpFilingTypeReader.NumberOf(row, VersionColumn) is not { } versionRead)
             {
                 return NotYet(NotReadCode);
+            }
+
+            if (readAsCaller)
+            {
+                if (await IpKeyFieldChange.StoredFilingDateAsApplicationAsync(rightId, entities, ct).ConfigureAwait(false) is not { } stored)
+                    return NotYet(NotReadCode);
+                if (stored.Version != versionRead)
+                    return NotYet(VersionMovedCode);
+                held = stored.FilingDate;
             }
 
             if (Settled(held, copy) is { } settled)

@@ -337,8 +337,11 @@ internal static class IpKeyFieldChange
             (person, var denied) = await CallerWriteAsync(id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false);
             if (denied is not null)
                 return denied;
-            if (await StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false) is { } unconfirmed)
+            (var confirmed, var unconfirmed) = await StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false);
+            if (unconfirmed is not null)
                 return unconfirmed;
+            stored = confirmed!; // with the two base dates as the application reads them
+            storedRow = stored.Row;
         }
 
         // ── A new parent or filing type can move the filing date; a person who can't open the stored parent the date comes from changes
@@ -656,7 +659,7 @@ internal static class IpKeyFieldChange
                 creatingAction?.Raise?.ResolveRaiser, id, Guid.Empty, user, creatingAction?.Raise?.CallerBearerToken, logger).ConfigureAwait(false);
         }
 
-        return NotConfirmed(written, traceId);
+        return NotConfirmed(traceId);
     }
 
     /// <summary>The log code of a change without a known outcome that was not saved: no creating Action is raised.</summary>
@@ -807,17 +810,20 @@ internal static class IpKeyFieldChange
     /// <see cref="IpErrorCodes.ChangeConflict"/>. The same version with a different value is 500 <see cref="IpErrorCodes.CheckFailed"/>: the caller is
     /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. A read that fails, returns no
     /// row or returns no version is 500 <see cref="IpErrorCodes.CheckFailed"/> too. Nothing has been written when this answers.</para>
-    /// <para>The application's read reaches no rule and no answer. It requires the application to hold Read on all
-    /// three columns (its field-security profile; proved by the live step's <c>-Verify</c>).</para>
+    /// <para>The status of the application's read reaches no rule and no answer. <b>The two base dates do:</b> the same read holds them
+    /// (<see cref="IpBaseDateRule.BaseDateColumns"/>), and the row that is handed back (null with a refusal) carries them as stored. Every rule, every comparison and the date a
+    /// change request names as replaced go by that row, never by the dates of the caller's read. The read requires the application to hold Read on all
+    /// five columns (its field-security profile; proved by the live step's <c>-Verify</c>).</para>
     /// </remarks>
-    internal static async Task<IResult?> StoredStatusRefusalAsync(
+    internal static async Task<(StoredRow? Stored, IResult? Refusal)> StoredStatusRefusalAsync(
         Guid id, StoredRow stored, IGenericEntityService entities, ILogger logger, string logTag, string traceId, CancellationToken ct)
     {
         Microsoft.Xrm.Sdk.Entity? asApplication = null;
         string? fault = null;
         try
         {
-            asApplication = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [.. StoredStatusColumns, VersionColumn], ct).ConfigureAwait(false);
+            asApplication = await entities.RetrieveAsync(
+                IpFamilyInvariant.RightTable, id, [.. StoredStatusColumns, .. IpBaseDateRule.BaseDateColumns, VersionColumn], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -828,27 +834,42 @@ internal static class IpKeyFieldChange
         {
             logger.LogError("{Tag} {Id}: the application could not read the right's stored status and version ({Reason}); nothing was changed (traceId={TraceId})",
                 logTag, id, fault ?? "no row or no version", traceId);
-            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "A check could not be completed, so nothing was changed.", traceId);
+            return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId));
         }
 
         if (version != stored.Version)
         {
             logger.LogWarning("{Tag} {Id} refused before any rule: {Code} (traceId={TraceId})", logTag, id, IpErrorCodes.ChangeConflict, traceId);
-            return Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
-                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
+            return (null, Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId));
         }
 
         var different = StoredStatusColumns
             .Where(c => !Equals(stored.Values.TryGetValue(c, out var asCaller) ? asCaller : null, ApplicationValue(asApplication, c)))
             .ToList();
         if (different.Count == 0)
-            return null;
+            return (stored with { Row = WithStoredBaseDates(stored.Row, asApplication) }, null);
 
         logger.LogError("{Tag} {Id}: the caller's read of the right's stored status is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
             logTag, id, string.Join(",", different), traceId);
-        return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-            "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId);
+        return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId));
+    }
+
+    /// <summary>The row as read, with the two base dates of <paramref name="asApplication"/> in the caller's shape (<c>yyyy-MM-dd</c>, <c>null</c> when empty). What
+    /// is not a date stays one that can't be read (<see cref="IpInternationalFilingDateRule.TryReadStoredDate"/>).</summary>
+    private static JsonElement WithStoredBaseDates(JsonElement row, Microsoft.Xrm.Sdk.Entity asApplication)
+    {
+        var dated = JsonObject.Create(row)!;
+        foreach (var column in IpBaseDateRule.BaseDateColumns)
+        {
+            dated[column] = asApplication.Attributes.TryGetValue(column, out var value) && value is not null
+                ? Spaarke.Dataverse.Ip.IpInternationalFilingDate.TryReadDate(value, out var date) && date is { } day ? IpInternationalFilingDateRule.Text(day) : "not a date"
+                : null;
+        }
+
+        return JsonSerializer.SerializeToElement(dated);
     }
 
     /// <summary>
@@ -862,6 +883,21 @@ internal static class IpKeyFieldChange
         var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [.. StoredStatusColumns, VersionColumn], ct).ConfigureAwait(false);
         return row is not null && ApplicationVersionOf(row) is { } version
             ? (version, ApplicationValue(row, IpClassificationRules.StageColumn) as Guid?, ApplicationValue(row, IpStatusRules.LifecycleColumn) as long?)
+            : null;
+    }
+
+    /// <summary>
+    /// The right's version and filing date now, by the application's read, for a write that goes by the date the right holds
+    /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>, <see cref="Engine.IpCreatingActionWriter"/>'s late move). <c>null</c>: no row, no version, or what is stored is
+    /// not a date. A fault is thrown. It reaches no answer to the caller.
+    /// </summary>
+    internal static async Task<(long Version, DateOnly? FilingDate)?> StoredFilingDateAsApplicationAsync(
+        Guid id, IGenericEntityService entities, CancellationToken ct)
+    {
+        var row = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [IpBaseDateMap.FilingDateColumn, VersionColumn], ct).ConfigureAwait(false);
+        return row is not null && ApplicationVersionOf(row) is { } version
+               && Spaarke.Dataverse.Ip.IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue(IpBaseDateMap.FilingDateColumn, out var value) ? value : null, out var date)
+            ? (version, date)
             : null;
     }
 
@@ -1712,9 +1748,10 @@ internal static class IpKeyFieldChange
         }, traceId);
     }
 
-    /// <summary>A write that was sent and whose outcome is not known: <see cref="CallerFailure"/>'s status and code, with the base-date change's words.</summary>
-    private static IResult NotConfirmed(DataverseUserResponse failure, string traceId) =>
-        Problem(StatusCodes.Status503ServiceUnavailable, failure.ErrorCode ?? RecordCreationRefusal.UpstreamCode,
+    /// <summary>A write that was sent and whose outcome is not known: <see cref="CallerFailure"/>'s status, the code every such IP answer carries, and the
+    /// base-date change's words.</summary>
+    private static IResult NotConfirmed(string traceId) =>
+        Problem(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed,
             "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
 
     internal static IResult Problem(int status, string code, string detail, string traceId) =>
