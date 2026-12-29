@@ -1,7 +1,7 @@
 # The IP columns only the application writes, one block per field-security target (spaarke-ip-module-r1 DEF-40, task 064). This file is the
 # ONE list: scripts/Set-IpFieldSecurity.ps1 (through scripts/Set-DocumentPointerFieldSecurity.ps1) secures exactly the block of its -Target.
 # It states the requirement. Applying a target is a separate live step per environment, each on the owner's go. The SpaarkeMaster source ships
-# IpRightStatus (column security and profile rows), and none of the other four yet; a managed import brings what the source ships.
+# IpRightStatus (column security and profile rows), and none of the others yet; a managed import brings what the source ships.
 #
 # IpRenewalRow          the renewal period row, and the copy of its due date on the right (sprk_nextrenewaldate). sprk_rightid,
 #                       sprk_designitemid and sprk_periodnumber can be secured only where the retired alternate key
