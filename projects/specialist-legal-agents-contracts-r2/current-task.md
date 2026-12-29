@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-28 (PR #4397 on master; 043 waits for the engine image switch)
+> **Last Updated**: 2026-12-29 (first live contract reviews on dev; two defects being fixed)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -12,13 +12,18 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (`tasks/043-*.poml`). STANDARD; Step 9.5 gates mandatory (testing tags). |
-| **Step** | Ratchet probes done (0 escapes). Golden sets not run: every review on dev returns `contract.engine_disabled`. |
+| **Step** | Engine image and `ContractAgents__EngineOperations__Enabled=true` are LIVE on dev since 2026-12-29 (owner go; release coordinator). Profile B (Reasoning): nda, msa, svc, dpa completed with every topic answered; lic failed. Profile A (Standard, the firm default): nda failed. Results: `notes/golden-dev-043-profile-b.json`. |
 | **Status** | 001, 002, 003, 010–014, 020, 021, 030, 032, 033, 040–042 ✅; 022, 023, 025 🔄 (portable parts built; rest waits for the shared runner); 031 🔄 (built, page on dev; full end-to-end checks not done); 043 🔄; 024, 044, 090 🔲 |
-| **Next Action** | Wait for the release coordinator's LIVE notice for the engine image. Then, in order: (1) the owner's separate go for `ContractAgents__EngineOperations__Enabled=true` on dev; (2) rerun `scripts/specialist-legal-agents/Invoke-ContractsGoldenDev.ps1 -Apply`; (3) the "which document" end-to-end check (mcp-r2 N2); (4) update `notes/verification.md`; (5) Step 9.5 on the new scripts. |
+| **Next Action** | (1) Finish the fix (below): build, tests, review, PR, merge. (2) Send the release coordinator the merge commit for a dev build. (3) Rerun all ten reviews plus probes with `scripts/specialist-legal-agents/Invoke-ContractsGoldenDev.ps1 -Apply` (the owner's 2026-12-29 go covers these test runs). (4) The "which document" check (mcp-r2 N2). (5) `notes/verification.md`, then Step 9.5. |
 
-### Engine image switch (owner approved 2026-12-24)
-- The release coordinator does it, not us. It waits for intake-pipeline-r1 to report that the owner's Front Door NDA test passed, and for no engine run in flight.
-- Job `spaarke-intake-job-dev`. Now, and the rollback: `sha256:81b77e8ec6943f2dd352b1ce590fe67890d8d13d893d451d840df2db248822f5`. New: `sha256:f2e7beffb2eca63a7689f370429652891b2f840d94de336fee2a3f009688219f`.
+### Findings of the first live runs (2026-12-29)
+- **Cut plan (being fixed).** `ActionRunner` caps a non-reasoning answer at 4,000 tokens; a whole position plan does not fit, so the JSON is broken (`contract.review_plan_failed`). Fix: `LinearRunContext.MaxOutputTokens`, set to 16,000 by the position plan only. consolidation-r1 owns `ActionRunner`: tell them.
+- **Stray topic (being fixed).** lic: `$.outcomes[5].topic` refused the whole review. Fix: the answer schema's topics are limited to the run's positions; the same outcome said twice counts once. No retry: one plan took over 4 minutes and the job lock is renewed for 10.
+- **Over-editing (open).** Of the topics expected unchanged, the reasoning model edited 19 across four agreements; one expected edit (svc.transition) was refused by the anchor check. Decide whether the prompt, the positions or the expected rows are wrong.
+- **Shared, not ours:** every intake-style Action logs "Failed to parse JPS schema; falling back to flat text" (also agreement-edit-plan, document-profile, invoice-firm-notice). Runs work. Not filed yet.
+- **Runner:** documents made through the API need `sprk_filename`; the runner now sets it.
+- **Rollback:** remove the switch setting; old image `sha256:81b77e8ec6943f2dd352b1ce590fe67890d8d13d893d451d840df2db248822f5`. Live image `sha256:f2e7beffb2eca63a7689f370429652891b2f840d94de336fee2a3f009688219f`. The release coordinator does both.
+- **Owner question to ask with the results:** should the firm profile default to the Reasoning model (3 to 5 minutes a review) or stay on Standard?
 
 ### Blocked tasks (owner 2026-12-10: wait for the shared runner, consolidation task 063; still open on 2026-12-28)
 - **022** key-term compare: facade 865236b573 + cell rows c3de25421f built. Waits: job start, run plumbing, MCP start call.
@@ -43,9 +48,7 @@
 
 | From | What | Since |
 |---|---|---|
-| intake-pipeline-r1, then the release coordinator | NDA test result, then the engine image switch | 2026-12-24 |
 | consolidation-r1 | Task 063 (shared runner); 063c waits for intake's "Phase 1 closed" | 2026-12-10 |
-| Owner | The review switch on dev, after the image is live | — |
 
 ## Open owner questions
 

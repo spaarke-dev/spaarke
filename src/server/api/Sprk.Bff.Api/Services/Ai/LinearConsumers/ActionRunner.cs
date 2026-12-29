@@ -127,7 +127,7 @@ public sealed class ActionRunner : IActionRunner
                 schema,
                 name,
                 model: deployment,
-                maxOutputTokens: MaxOutputTokensCeiling,
+                maxOutputTokens: context.MaxOutputTokens ?? MaxOutputTokensCeiling,
                 temperature: temperature,
                 cancellationToken: cancellationToken)),
             cancellationToken);
@@ -148,7 +148,7 @@ public sealed class ActionRunner : IActionRunner
                     schema,
                     name,
                     model: deployment,
-                    maxOutputTokens: MaxOutputTokensCeiling,
+                    maxOutputTokens: context.MaxOutputTokens ?? MaxOutputTokensCeiling,
                     temperature: temperature,
                     cancellationToken: cancellationToken);
                 return new ScoredActionOutput(Parse(completion.Json), FieldProbability.Of(completion, scoredField));

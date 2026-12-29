@@ -54,4 +54,11 @@ public sealed record LinearRunContext
     /// flagged: <c>ActionRunner</c> never set <c>KnowledgeSourceIds</c> before this).
     /// </summary>
     public IReadOnlyList<string>? KnowledgeSourceIds { get; init; }
+
+    /// <summary>
+    /// The output-token limit of this run when its answer cannot fit the shared <see cref="ActionRunner.MaxOutputTokensCeiling"/> and cannot be split into
+    /// batches. Null (the default, every other caller) keeps the shared ceiling. Set in code by the capability that owns the answer's shape, never from
+    /// configuration (ADR-039). Azure counts it against the deployment's token rate, so only a run that needs it sets it. A reasoning deployment has no limit either way.
+    /// </summary>
+    public int? MaxOutputTokens { get; init; }
 }
