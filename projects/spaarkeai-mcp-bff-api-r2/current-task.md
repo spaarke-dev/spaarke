@@ -6,7 +6,7 @@
 
 ## Now (2026-12-29): browser checks done
 - 019, 029, 039 complete on build 110; record in `notes/deploy-dev-049.md`.
-- **#4894 (owner go 2026-12-29):** fixed in PR #4917 (branch `fix/4894-run-results-in-card`, worktree `C:\wt4894`). Next: merge when CI and ArchTests are clean; remove the worktree with the safe script; after the next dev deploy, ask Copilot Chat for a completed run's results and check its text; then 090 wrap-up (owner's go).
+- **#4894 (owner go 2026-12-29):** fix merged, PR #4917, ef73b87d09 (2026-12-29 23:53Z); NOT on dev yet. After the next dev deploy that contains it, ask Copilot Chat for a completed run's results and check that its text no longer says they are missing. Then 090 wrap-up (owner's go).
 
 ## Earlier (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
 - **Dev:** BFF build 89 (884d3aa147) live since 2026-12-15 16:51:09Z, GATE PASS; rollback 88 (7ec14b022b). Builds 86–89 changed nothing in Api/Mcp.
