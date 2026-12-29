@@ -194,6 +194,8 @@ public partial class RouteAuthorizationGuardTests
             + "/api/admin/onboarding/batches/{batchId}/fallback-team, authorized as the trigger-policy route is."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
+        new GovernedFile("Api/Admin/HeldEmailAdminEndpoints.cs", Scope.RouteLevelGate,
+            "/api/admin/communications/held — held inbound e-mails: list, send again, remove, SystemAdmin on the group (admin-monitoring-list-r1 task 023b)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
         new GovernedFile("Api/Rules/RulesStoreEndpoints.cs", Scope.GroupGated,
@@ -1598,7 +1600,10 @@ public partial class RouteAuthorizationGuardTests
     // 178 -> 179 (2026-12-26, spaarke-data-onboarding-r1 task 035). Net +1: Api/Onboarding/PersonAnswersEndpoints.cs ADDED --
     // POST /api/onboarding/batches/{batchId:guid}/person-answers. Classified by GovernedFiles (RouteLevelGate) and AdminOnlyRoutes behind
     // the existing AddOwnerAnswersAuthorizationFilter; OwnerAnswersRoleGuardTests pins the role to the two routes.
-    private const int ExpectedEndpointFileCount = 179;
+    // 179 -> 180 (2026-12-29, admin-monitoring-list-r1 task 023b, FR-22). Net +1: Api/Admin/HeldEmailAdminEndpoints.cs ADDED --
+    // the /api/admin/communications/held group. Classified by GovernedFiles (RouteLevelGate: the group carries
+    // RequireAuthorization("SystemAdmin")) and credited by AdminOnlyRoutes below.
+    private const int ExpectedEndpointFileCount = 180;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -2274,6 +2279,16 @@ public partial class RouteAuthorizationGuardTests
                 "GET /api/admin/intake/dlq",
                 "POST /api/admin/intake/dlq/redrive",
                 "POST /api/admin/intake/runs/{runId:guid}/redrive",
+            }),
+        new AdminOnlyGroup("Api/Admin/HeldEmailAdminEndpoints.cs", SystemAdminPolicy,
+            "Held inbound e-mails: the messages in the dead-letter queue of the communication queue, and the two ways to settle one, are an "
+            + "operator control plane behind SystemAdmin (admin-monitoring-list-r1 task 023b, FR-22). Responses carry ids, a time and codes only; "
+            + "401/403 proven by tests/integration/contract/Api/Admin/HeldEmailAdminEndpointsContractTests.cs.",
+            new[]
+            {
+                "GET /api/admin/communications/held",
+                "POST /api/admin/communications/held/{sequenceNumber:long}/send-again",
+                "DELETE /api/admin/communications/held/{sequenceNumber:long}",
             }),
         new AdminOnlyGroup("Api/Admin/MembershipAdminEndpoints.cs", SystemAdminPolicy,
             "Membership-field discovery audit and metadata-cache refresh: tenant-wide configuration diagnostics "

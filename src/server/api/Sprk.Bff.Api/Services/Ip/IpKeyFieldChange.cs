@@ -620,6 +620,15 @@ internal static partial class IpKeyFieldChange
                 // restamper derives from the right as it is NOW, so a write that did not land re-stamps nothing.
                 if (state.WriteAttempted)
                     await RestampRowsUnderAsync(entity, id, move.Restamper, logger, traceId).ConfigureAwait(false);
+
+                // The family was written and the owner step was not settled: the step after a re-file runs,
+                // unless the right is known to be back in the family it had. The answer stays as it is.
+                if (state is { Written: true, Resolution: null or { IsRefused: true } or { IsForbidden: true } }
+                    && (await RightNowAsync(id, entities, clock ?? TimeProvider.System, logger, traceId).ConfigureAwait(false) is not { } now
+                        || now.Family != stored.Values.GetValueOrDefault(IpFamilyInvariant.FamilyColumn) as Guid?))
+                {
+                    await AfterMoveAsync(id, OwningTeamOf(storedRow), move, state.SecureExitCaller, null).ConfigureAwait(false);
+                }
             }
 
             if (moved.Refused is { } refused)
@@ -631,19 +640,8 @@ internal static partial class IpKeyFieldChange
 
             if (moved.Failure is null)
             {
-                // The ONE after-re-file step every re-file writer runs (#2091): the right's own mirror and the descendants' pass
-                // when it moved into, out of or between secure families. Never throws; the move stands either way.
-                var wasTeam = OwningTeamOf(storedRow);
-                await move.Children.AfterRefileAsync(
-                    entity, id,
-                    async () => wasTeam is { } team
-                                && await move.Children.IsSecureOwnerTeamAsync(team, CancellationToken.None).ConfigureAwait(false),
-                    Access.RefileThreadStep.Reconcile, state.SecureExitCaller, state.Resolution,
-                    CancellationToken.None).ConfigureAwait(false);
-
-                // The right's own inherited Access Permission, where its table carries one (none today: a no-op until then); the
-                // rows filed under it are re-stamped above and their Access Permission follows through the reconciliation pass.
-                await move.Restamper.RefreshInheritedAccessPermissionAsync(entity, id, CancellationToken.None).ConfigureAwait(false);
+                // The rows filed under the right are re-stamped above; their Access Permission follows through the reconciliation pass.
+                await AfterMoveAsync(id, OwningTeamOf(storedRow), move, state.SecureExitCaller, state.Resolution).ConfigureAwait(false);
                 logger.LogInformation("[IP-KEY-CHANGE] {Table} {Id}: moved to family {Family}, {Count} key field(s) changed (traceId={TraceId})",
                     entity, id, newFamily, change.Count, traceId);
                 return dateNotices.Count == 0 ? Results.NoContent() : Results.Ok(new KeyChangeNotices(dateNotices));
@@ -1700,10 +1698,12 @@ internal static partial class IpKeyFieldChange
         IRecordOwnershipResolver Ownership, CoreAncestorRestamper Restamper, Access.SecureChildReconciler Children, Guid? CallerObjectId);
 
     /// <summary>What a family move learned on the way: whether the caller's write was attempted (so the rows under the right are
-    /// re-stamped whatever followed), the reparent's answer and the caller the F3 check acted for (the after-re-file step).</summary>
+    /// re-stamped whatever followed), whether Dataverse confirmed it, the reparent's answer and the caller the F3 check acted for (the
+    /// after-re-file step).</summary>
     private sealed class MoveState
     {
         public bool WriteAttempted { get; set; }
+        public bool Written { get; set; }
         public RecordOwnerResolution? Resolution { get; set; }
         public Access.SecureRemovalCaller? SecureExitCaller { get; set; }
     }
@@ -1842,6 +1842,8 @@ internal static partial class IpKeyFieldChange
                             state.WriteAttempted = false;
                         throw new OwnedChildWrite.CallerWriteFailedException(written);
                     }
+
+                    state.Written = true;
                 },
                 CancellationToken.None).ConfigureAwait(false);
             state.Resolution = resolution;

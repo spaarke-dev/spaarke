@@ -197,9 +197,9 @@ public partial class IpKeyFieldChangeTests
         new string[][]
         {
             [.. status, .. place, .. dates], status, ["sprk_filingdate", "versionnumber"], ["sprk_nationalphaseentrydate", "versionnumber"],
-            [.. place, "sprk_filingdate", "versionnumber"], ["sprk_filingtypeid"],
+            [.. place, "sprk_filingdate", "versionnumber"], [.. place, "sprk_familyid", "sprk_filingdate", "versionnumber"], ["sprk_filingtypeid"],
         }.Any(columns.ToHashSet().SetEquals).Should().BeTrue(
-            "the comparison with the stored dates, the status after a write without an answer, the date a right holds, what a right below takes its date by, and whether a parent has a filing type: nothing else");
+            "the comparison with the stored dates, the status after a write without an answer, the date a right holds, what a right below takes its date by, a right whose owner was not settled, and whether a parent has a filing type: nothing else");
         var stored = caller.Rows[$"sprk_iprights({id:D})"];
         object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
         var row = new Entity(table, id) { ["versionnumber"] = Convert.ToInt64(stored["versionnumber"], System.Globalization.CultureInfo.InvariantCulture) };
@@ -212,6 +212,8 @@ public partial class IpKeyFieldChangeTests
             row["sprk_filingtypeid"] = new EntityReference("sprk_ipfilingtype_ref", Guid.Parse(filingType));
         if (columns.Contains("sprk_parentrightid") && Of("_sprk_parentrightid_value") is string parent)
             row["sprk_parentrightid"] = new EntityReference("sprk_ipright", Guid.Parse(parent));
+        if (columns.Contains("sprk_familyid") && Of("_sprk_familyid_value") is string heldFamily)
+            row["sprk_familyid"] = new EntityReference("sprk_ipfamily", Guid.Parse(heldFamily));
         if (Of("sprk_lifecycle") is { } lifecycle)
             row["sprk_lifecycle"] = new OptionSetValue(Convert.ToInt32(lifecycle, System.Globalization.CultureInfo.InvariantCulture));
         foreach (var column in dates.Intersect(columns))
@@ -353,13 +355,21 @@ public partial class IpKeyFieldChangeTests
         _stamps.PatchesTo("sprk_event", EventUnderTheRight)
             .Select(p => p.Fields.TryGetValue(IpFamilyInvariant.StampColumn, out var v) && v is EntityReference r ? r.Id : Guid.Empty);
 
+    /// <summary>The stamp writes there were when the step after a re-file asked its first question.</summary>
+    private IReadOnlyList<Guid> _restampedBeforeTheStep = [];
+
     /// <summary>A real after-re-file step over an empty Dataverse: it runs and never throws (its own tests are the reconciler's).</summary>
     private Sprk.Bff.Api.Services.Access.SecureChildReconciler Children()
     {
         var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
         var entities = new Mock<IGenericEntityService>();
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Callback((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => _afterRefileQueries.Add(query))
+            .Callback((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) =>
+            {
+                if (_afterRefileQueries.Count == 0)
+                    _restampedBeforeTheStep = [.. EventRestamps()];
+                _afterRefileQueries.Add(query);
+            })
             .ReturnsAsync(new EntityCollection());
         var synchronizer = new Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer(entities.Object,
             new Sprk.Bff.Api.Tests.AccessControl.FakeRecordShareTable(),

@@ -817,18 +817,34 @@ public sealed class RecordingOutputRouter : IOutputRouter
         _routeCalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    public async Task<RoutedOutput> RouteAsync(
+    public Task<RoutedOutput> RouteAsync(
         ChatSession session,
         Binding binding,
         JsonElement output,
         IReadOnlyList<string>? sourceRefs = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RecordAsync(output, () => _inner.RouteAsync(session, binding, output, sourceRefs, cancellationToken), cancellationToken);
+
+    public Task<RoutedOutput> RouteToStoredSessionAsync(
+        ChatSession startedFrom,
+        Binding binding,
+        JsonElement output,
+        IReadOnlyList<string>? sourceRefs = null,
+        Func<ChatSession, ChatSession>? change = null,
+        CancellationToken cancellationToken = default) =>
+        RecordAsync(
+            output,
+            () => _inner.RouteToStoredSessionAsync(startedFrom, binding, output, sourceRefs, change, cancellationToken),
+            cancellationToken);
+
+    private async Task<RoutedOutput> RecordAsync(
+        JsonElement output, Func<Task<RoutedOutput>> route, CancellationToken cancellationToken)
     {
         LastExecutorOutput = output.Clone();
         LastRouteCancellationToken = cancellationToken;
         _routeCalled.TrySetResult();
 
-        var routed = await _inner.RouteAsync(session, binding, output, sourceRefs, cancellationToken);
+        var routed = await route();
 
         if (SubstituteStoredPayloadJson is not null)
         {

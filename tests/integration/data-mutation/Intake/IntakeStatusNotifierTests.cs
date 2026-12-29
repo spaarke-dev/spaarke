@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
@@ -307,6 +308,124 @@ public class IntakeStatusNotifierTests
         sent[0].Communication.ReplyParentSetByServer.Should().BeFalse();
         sent[1].Communication.InReplyToMessageId.Should().Be("<status-1@example.test>", "the first status email's message id");
         sent[1].Communication.ReplyParentSetByServer.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Dev, 2026-12-29: Graph failed <c>createReply</c> and the requester was never told that the request was returned. A reply that provably
+    /// did not go out is sent once more, unthreaded, with the same content. MUTATION: without the second send no approval email is sent.
+    /// </summary>
+    [Theory]
+    [InlineData("GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent)]
+    [InlineData(EmailChannelSender.ReplyParentNotFoundCode, null)]
+    public async Task AReplyThatProvablyDidNotGoOut_IsSentOnceUnthreaded_AndIsNoFailure(string code, string? outcome)
+    {
+        var bed = OptedIn();
+        var replies = FailReplies(bed, code, outcome);
+
+        var runId = await RunAsync(bed);
+
+        replies.Should().ContainSingle("the approval email replies to the first one");
+        Texts(bed).Should().Equal(InReviewText, AwaitingApprovalText);
+        var resent = Sent(bed)[1].Communication;
+        resent.InReplyToMessageId.Should().BeNull();
+        resent.ReplyParentSetByServer.Should().BeFalse();
+        resent.Should().BeEquivalentTo(replies[0], o => o.Excluding(c => c.InReplyToMessageId).Excluding(c => c.ReplyParentSetByServer));
+        Failures(bed, runId).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The address and the opt-in are read again before the resend: a change made while the reply was failing means no second email.
+    /// MUTATION: without that read, the old address gets an email in both cases.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeWhileTheReplyFails_MeansNoResend(bool addressChanged)
+    {
+        var bed = OptedIn();
+        FailReplies(bed, "GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent);
+        var fail = bed.Status.Channel.ReplyFault!;
+        bed.Status.Channel.ReplyFault = request =>
+        {
+            var row = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+            if (addressChanged)
+            {
+                row = bed.Dataverse.Get("contact", row.GetAttributeValue<EntityReference>("sprk_requestedby").Id);
+                row["emailaddress1"] = "someone-new@example.test";
+            }
+            else
+            {
+                row["sprk_sendemailupdates"] = false;
+            }
+
+            bed.Dataverse.Seed(row);
+            return fail(request);
+        };
+
+        var runId = await RunAsync(bed);
+
+        Texts(bed).Should().Equal([InReviewText], "only the first email, sent before the change");
+        if (addressChanged)
+        {
+            Failures(bed, runId).Should().Contain(
+                IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.AwaitingApproval), IntakeStatusNotifier.Codes.SendFailed);
+        }
+        else
+        {
+            Failures(bed, runId).Should().BeEmpty();
+        }
+    }
+
+    /// <summary>
+    /// The resent email is stored in the parent's thread and follows that thread's rules, as the reply would have been.
+    /// MUTATION: without the thread on the resend, the row of a Private thread is not internal-only.
+    /// </summary>
+    [Theory]
+    [InlineData(100000000, false)] // Open
+    [InlineData(100000001, true)] // Private
+    public async Task TheResentEmail_KeepsTheParentsThread_AndItsPrivacy(int privacyState, bool internalOnly)
+    {
+        var bed = OptedIn();
+        var thread = Guid.Parse("02000000-0000-4000-8000-0000000000d1");
+        bed.Dataverse.Seed(new Entity("sprk_communicationthread", thread) { ["sprk_privacystate"] = new OptionSetValue(privacyState) });
+        SeedParent(bed, row => row["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", thread));
+        FailReplies(bed, "GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent);
+
+        await RunAsync(bed);
+
+        Sent(bed).Should().HaveCount(2).And.OnlyContain(s => s.Communication.ThreadId == thread && s.Communication.InReplyToMessageId == null);
+        var rows = bed.Dataverse.All("sprk_communication")
+            .Where(r => r.GetAttributeValue<string>("sprk_internetmessageid") != "<origin@example.test>").ToList();
+        rows.Should().NotBeEmpty().And.OnlyContain(r => r.GetAttributeValue<bool>("sprk_isinternalonly") == internalOnly);
+    }
+
+    /// <summary>A reply that may have gone out is never followed by another email. MUTATION: resending on any failure sends a second one.</summary>
+    [Theory]
+    [InlineData(EmailChannelSender.SendOutcomeUnknown)]
+    [InlineData(null)] // no outcome is not "not sent"
+    public async Task AReplyWhoseOutcomeIsUnknown_IsNotSentAgain_AndIsRecorded(string? outcome)
+    {
+        var bed = OptedIn();
+        FailReplies(bed, "GRAPH_SEND_FAILED", outcome);
+
+        var runId = await RunAsync(bed);
+
+        Texts(bed).Should().Equal(InReviewText);
+        Failures(bed, runId).Should().Contain(
+            IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.AwaitingApproval), IntakeStatusNotifier.Codes.SendFailed);
+    }
+
+    /// <summary>Makes the mail channel fail every threaded reply with this problem; returns the replies it was asked for.</summary>
+    private static List<SendCommunicationRequest> FailReplies(IntakeRunTestBed bed, string code, string? outcome)
+    {
+        var replies = new List<SendCommunicationRequest>();
+        bed.Status.Channel.ReplyFault = request =>
+        {
+            replies.Add(request.Communication);
+            return new SdapProblemException(code, "Email Send Failed", "test", 500,
+                outcome is null ? null : new Dictionary<string, object> { [EmailChannelSender.SendOutcomeExtension] = outcome });
+        };
+        return replies;
     }
 
     // ── FR-12 (d): the channel default ────────────────────────────────────────────────────────────────────

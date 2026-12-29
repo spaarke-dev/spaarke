@@ -1,6 +1,6 @@
 # Monitoring and Alerting Setup Guide
 
-> **Last Updated**: 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
+> **Last Updated**: 2026-12-29 (commands for held inbound e-mails). 2026-12-28 (names now those of a customer environment). 2026-12-27 (System Alerts List added)
 >
 > **Scope**: Spaarke production environment monitoring via Azure Application Insights, Log Analytics, and Azure Monitor alerts.
 >
@@ -324,6 +324,31 @@ Alerts in the code today:
 
 The code `jobs:failed` covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
+#### Held inbound e-mails
+
+Three commands show and settle the messages behind `communications:held`. They need the `SystemAdmin` role in the BFF, as `/api/admin/jobs` does.
+
+| Command | What it does |
+|---|---|
+| `GET /api/admin/communications/held` | Lists the messages, oldest first: sequence number, time, job id, correlation id, reason code and, when known, the communication id. 100 at a time (`top`, at most 200); for the next page pass `nextFromSequenceNumber` as `fromSequenceNumber`. When it is null, the list is complete |
+| `POST /api/admin/communications/held/{sequenceNumber}/send-again` | Puts the message back on the queue. If it fails again, it returns to the list with a new sequence number |
+| `DELETE /api/admin/communications/held/{sequenceNumber}` | Deletes the message; it cannot be brought back. The e-mail in the mailbox and its record do not change. The application log says who removed which message (search for `Held e-mail removed`). If the command ended with an error, search for `Held e-mail removal started` and read the list again |
+
+`sendAgainRefusal` in the list says that a message cannot be sent again: `HELD_EMAIL_TOO_OLD` (the e-mail is filed, and first came in 14 days ago or more, so another run cannot tell what is missing) or `HELD_EMAIL_NOT_AN_EMAIL_JOB`.
+
+| Reason code | What to do |
+|---|---|
+| `RecordOwnerUnresolved` | Correct the owner of the record that the e-mail names, then send again. The log line `HELD` with the job id has the refusal code |
+| `StorageIncomplete`, `IntakeIncomplete`, `LookupFailed`, `NotStarted`, `NotCreated`, `StateUnknown`, `Other` | Find the cause in the log by the job id, correct it, then send again |
+| `LockNotAcquired`, `MaxRetriesExceeded`, `ProcessingError`, `MaxDeliveryCountExceeded`, `TTLExpiredException` | Send again; if that is refused, file the e-mail by hand and remove the message. An e-mail that is already complete is not processed twice |
+| `TooOldToResume` | Check the filed e-mail and complete it by hand, then remove |
+| `IntakeRefused` | Create or correct the request by hand, then remove |
+| `MessageGone`, `InvalidPayload`, `InvalidFormat`, `WrongQueue` | File the e-mail by hand if it is still needed, then remove |
+| `LeftMailbox` (`held` is false) | Nothing. Remove it to keep the list short; do not send it again, because it would then most likely come back as a held e-mail (`MessageGone`) |
+| `Poisoned`, `Unknown` | A message from before these codes existed, or with a reason that is not on the list: find the cause in the log by the job id |
+
+For an e-mail at an intake mailbox, sending again after 14 days or more only files it: create its request by hand.
+
 #### Failed rules runs
 
 The application log has one line for every `rules.evaluate` run that ended without success, with the exact code, the run id and the job id, whether or not alerts are on. Search it for `no retry will be made` at the times the row shows (event 50503, `RunFailed`). A job whose payload names no run has the job id only. For `rules.release.unavailable`, one name for several causes, the cause is in another line: search for `Rules release` and `is not loadable`, or for an error of the release read.
@@ -406,7 +431,7 @@ If no row, bell or e-mail appears, search the log for `System alert`. A failure 
 
 Alert texts are fixed in code, so a row can never contain a client, matter, person or document name. The code is in `src/server/api/Sprk.Bff.Api/Services/SystemAlerts/`.
 
-1. In `SystemAlertCodes.cs`, add one `Define` line to `SystemAlertCode`: area, kind, severity, kind of subject, title and what to do. `JobsFailed` is the example. A new reason is one line in `SystemAlertReason` (for a code of the rules engine, agree it with the engine's owner first); a link must be on the list in `SystemAlertLinks`.
+1. In `SystemAlertCodes.cs`, add one `Define` line to `SystemAlertCode`: area, kind, severity, kind of subject, title and what to do. `JobsFailed` is the example. A new reason is one line in `SystemAlertReason` (for a code of the rules engine, agree it with the engine's owner and with `unified-access-control-r2` first); a link must be on the list in `SystemAlertLinks`.
 2. Get the subject from a factory method of `AlertSubject`: `Job`, `Queue` or `Reason`. A subject is never a business record.
 3. Inject `SystemAlertService`. Call `RaiseAsync` when the problem occurs and `ResolveAsync` when its cause is gone; without the second call the row stays open. Neither call throws. A call can take up to 10 seconds, and up to 30 more when a bell or an e-mail is due, so don't make a user wait for it.
 4. Add tests. `SystemAlertCodesTests` checks every code on the list by itself; the producer needs a test that it raises and resolves.

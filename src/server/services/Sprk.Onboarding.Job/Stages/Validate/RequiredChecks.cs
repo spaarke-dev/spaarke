@@ -41,6 +41,10 @@ internal static class RequiredChecks
     /// <summary>The section of the record rules.</summary>
     public const string Invariants = "invariants";
 
+    /// <summary>The section of the values that rows get from their filing parents. It stands after <see cref="Invariants"/>, which judges
+    /// them.</summary>
+    public const string FieldMapping = "fieldMapping";
+
     /// <summary>What the report says of a section of <see cref="NotBlocking"/> that no check gives.</summary>
     public const string NotChecked = "not checked: the load refuses until this is asked again";
 
@@ -59,7 +63,7 @@ internal static class RequiredChecks
         Owners,
         People,
         Invariants,
-        "fieldMapping",
+        FieldMapping,
         "environment.role",
         "environment.automations",
     ];

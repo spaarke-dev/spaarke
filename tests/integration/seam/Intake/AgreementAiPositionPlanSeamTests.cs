@@ -36,6 +36,7 @@ public sealed class AgreementAiPositionPlanSeamTests
         public readonly List<string> Prompts = [];
         public readonly List<string?> Deployments = [];
         public readonly List<string> Schemas = [];
+        public readonly List<int?> OutputLimits = [];
         public AgreementAi Ai { get; }
 
         public Rig(Func<string, string> reply)
@@ -66,11 +67,12 @@ public sealed class AgreementAiPositionPlanSeamTests
             Model.Setup(o => o.GetStructuredCompletionRawAsync(
                     It.IsAny<string>(), It.IsAny<BinaryData>(), It.IsAny<string>(), It.IsAny<string?>(),
                     It.IsAny<int?>(), It.IsAny<float?>(), It.IsAny<CancellationToken>()))
-                .Returns((string prompt, BinaryData schema, string _, string? deployment, int? _, float? _, CancellationToken _) =>
+                .Returns((string prompt, BinaryData schema, string _, string? deployment, int? limit, float? _, CancellationToken _) =>
                 {
                     Prompts.Add(prompt);
                     Schemas.Add(schema.ToString());
                     Deployments.Add(deployment);
+                    OutputLimits.Add(limit);
                     return Task.FromResult(reply(prompt));
                 });
 
@@ -367,12 +369,13 @@ public sealed class AgreementAiPositionPlanSeamTests
         result.PositionOutcomes[4].Outcome.Should().Be(AgreementPositionOutcomeCodes.DeviatesRefused);
     }
 
-    /// <summary>FR-07, fail closed: an outcome list that leaves a position out, names another topic, repeats one, or says a position deviates
+    /// <summary>FR-07, fail closed: an outcome list that leaves a position out, names another topic, gives one two different outcomes, or says a position deviates
     /// with nothing in the plan to show for it refuses the whole review. Nothing is guessed as met.</summary>
     [Theory]
     [InlineData("missing", "$.outcomes")]
     [InlineData("extra", "$.outcomes[5].topic")]
-    [InlineData("repeated", "$.outcomes[4].topic")]
+    [InlineData("repeated-and-one-missing", "$.outcomes")]
+    [InlineData("repeated-with-another-outcome", "$.outcomes[5].topic")]
     [InlineData("unknown-code", "$.outcomes[1].outcome")]
     [InlineData("deviates-without-evidence", "$.outcomes[1].outcome")]
     [InlineData("case-variant", "$.outcomes[0].topic")]
@@ -386,7 +389,8 @@ public sealed class AgreementAiPositionPlanSeamTests
         {
             case "missing": outcomes.RemoveAt(2); break;
             case "extra": outcomes.Add(("msa.audit", "meets")); break;
-            case "repeated": outcomes[4] = ("msa.term", "deviates"); break;
+            case "repeated-and-one-missing": outcomes[4] = ("msa.term", "deviates"); break;
+            case "repeated-with-another-outcome": outcomes.Add(("msa.assignment", "clause_absent")); break;
             case "unknown-code": outcomes[1] = ("msa.assignment", "partly"); break;
             case "deviates-without-evidence": outcomes[1] = ("msa.assignment", "deviates"); break;
             case "case-variant": outcomes[0] = ("MSA.term", "deviates"); break;
@@ -425,6 +429,35 @@ public sealed class AgreementAiPositionPlanSeamTests
 
         result.Plan.RefusedEdits.Should().Contain(new AgreementRefusedEdit(2, AgreementRefusalCodes.EditInvalid, string.Empty));
         result.Plan.TopicIds.Should().Equal("msa.term");
+    }
+
+    [Fact]
+    public async Task BuildPositionPlan_WhenTheModelSaysTheSameOutcomeTwice_ItCountsOnce()
+    {
+        var rig = new Rig(_ => Reply(FiveOutcomeEdits, FiveOutcomeUnplaceable, [.. FiveOutcomes, ("msa.assignment", "meets")]));
+
+        var result = await rig.Ai.BuildPositionPlanAsync(PositionRequest(AiModelTier.Standard));
+
+        result.PositionOutcomes.Select(o => o.TopicId).Should().Equal(Positions().Select(p => p.TopicId));
+        result.PositionOutcomes[1].Outcome.Should().Be(AgreementPositionOutcomeCodes.Meets);
+    }
+
+    /// <summary>The first live reviews (dev, 2026-12-29): a plan was cut at the shared 4,000-token ceiling, and one stray outcome topic refused a whole review.</summary>
+    [Fact]
+    public async Task BuildPositionPlan_GetsRoomForAWholePlan_AndMayOnlyNameThePositionsTopics()
+    {
+        var rig = new Rig(_ => FiveOutcomeReply);
+
+        await rig.Ai.BuildPositionPlanAsync(PositionRequest(AiModelTier.Standard));
+
+        rig.OutputLimits.Should().Equal(AgreementAi.PositionPlanMaxOutputTokens);
+        AgreementAi.PositionPlanMaxOutputTokens.Should().BeInRange(ActionRunner.MaxOutputTokensCeiling + 1, 16384);
+        using var schema = JsonDocument.Parse(rig.Schemas.Single());
+        foreach (var list in new[] { "edits", "unplaceable", "outcomes" })
+        {
+            schema.RootElement.GetProperty("properties").GetProperty(list).GetProperty("items").GetProperty("properties").GetProperty("topic")
+                .GetProperty("enum").EnumerateArray().Select(t => t.GetString()).Should().Equal(Positions().Select(p => p.TopicId));
+        }
     }
 
     [Fact]

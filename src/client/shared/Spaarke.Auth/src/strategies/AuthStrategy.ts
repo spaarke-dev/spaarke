@@ -8,7 +8,8 @@ import type { TokenResult } from '../types';
  *                        user (#1656) — the token was discarded;
  *   - 'user_unverified'  the signed-in Dataverse user could not be read, so no account can be
  *                        checked: no popup was opened (fail closed, #1656);
- *   - 'busy'             another acquisition was still running after a short wait;
+ *   - 'busy'             another acquisition was still running after a short wait and could not be
+ *                        replaced (e.g. a sign-in popup that msal-browser 3/4 holds open);
  *   - 'failed'           the popup was blocked, closed, or MSAL reported an error.
  */
 export type InteractiveSignInFailure = 'unsupported' | 'account_mismatch' | 'user_unverified' | 'busy' | 'failed';
@@ -22,6 +23,24 @@ export interface SignInResult {
 /** A `TokenResult` from a user-initiated sign-in. `failure` is set only when no token was produced. */
 export interface InteractiveTokenResult extends TokenResult {
   failure?: InteractiveSignInFailure;
+}
+
+/**
+ * A sign-in popup MSAL is waiting for (see AuthStrategy.popupInProgress):
+ *   - 'replaceable'  a new click may open another popup now. msal-browser 5 does not notice a closed
+ *                    popup, so it may be waiting for a window that is long gone;
+ *   - 'blocking'     MSAL refuses a second popup. msal-browser 3/4 report a closed popup at once, so
+ *                    this window is still open.
+ */
+export type PopupInProgress = 'replaceable' | 'blocking';
+
+/** Options of `holdAutomaticPopups` (see AuthStrategy). */
+export interface AutomaticPopupHoldOptions {
+  /**
+   * Still let `acquire()` open its popup when none has opened on this page yet, by itself or from a click. Default: hold
+   * back every one.
+   */
+  allowFirst?: boolean;
 }
 
 /**
@@ -66,6 +85,29 @@ export interface AuthStrategy {
    * path leaves this undefined.
    */
   acquireInteractive?(): Promise<InteractiveTokenResult>;
+
+  /**
+   * OPTIONAL. The sign-in popup the running `acquire()` or `acquireInteractive()` is waiting for, or
+   * `null` when none is open. InMemoryCache asks when a click arrives while an acquisition is running:
+   * on 'replaceable' it calls `acquireInteractive()` again at once; on `null` (silent steps are running)
+   * it does so after a short wait. The strategy must then discard the replaced acquisition's late
+   * outcome (no change to its account state, no token), and that acquisition must not open a popup of
+   * its own any more. A strategy that leaves this undefined is never asked to replace anything.
+   */
+  popupInProgress?(): PopupInProgress | null;
+
+  /**
+   * OPTIONAL. Until the returned function is called, `acquire()` must not open its own last-resort popup:
+   *   - by default none at all: a sign-in click is waiting or running (InMemoryCache), and a popup opened now would spend
+   *     the click's user activation;
+   *   - with `allowFirst`, none but the first: the host shows a Sign in button. Where the browser allows pop-ups, one
+   *     window may still open and save the user the click; repeated ones would be in the click's way. An attempt counts
+   *     as soon as it is made, whatever comes of it, and also when no hold was active then. So does a call of
+   *     `acquireInteractive()`: the user has clicked, so a window opened after that would save nothing.
+   * Silent steps, `acquireInteractive()` and a popup that is already open are not affected. Holds add up, and the stricter
+   * one wins; releasing one twice changes nothing.
+   */
+  holdAutomaticPopups?(options?: AutomaticPopupHoldOptions): () => void;
 
   /** Clear any strategy-local cached state (used on logout / 401 retry). */
   clearCache(): void;

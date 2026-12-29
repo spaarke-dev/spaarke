@@ -478,21 +478,46 @@ function Get-WantedPrivileges {
     return [pscustomobject]@{ Wanted = @($wanted); NotYet = @($notYet); Forbidden = @($forbidden) }
 }
 
-function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams = @(), $Forbidden = @()) {
+# What a role, the root one or a business unit's copy of it, holds beyond what it may. $Unsecured names the close columns that are not
+# column-secured: until they are, the AppendTo on the closed reason is held too early.
+function Get-RoleExcess($Have, $Set, [string[]]$Unsecured = @()) {
+    $allowedIds = @($Set.Wanted.Id) + @($Set.Forbidden.Id)
+    $extras = @($Have.Keys | Where-Object { $allowedIds -notcontains $_ -and $PlatformDefaults -notcontains $Have[$_].Name } | ForEach-Object { "$($Have[$_].Name) ($($Have[$_].Depth))" } | Sort-Object)
+    [pscustomobject]@{
+        Early  = @($Set.Wanted | Where-Object { $Unsecured.Count -gt 0 -and $_.Name -eq "prvAppendTo$CloseReasonTable" -and $Have.ContainsKey($_.Id) })
+        Deeper = @($Set.Wanted | Where-Object { $Have.ContainsKey($_.Id) -and $Rank[$Have[$_.Id].Depth] -gt $Rank[$_.Depth] })
+        Over   = @($Set.Forbidden | Where-Object { $Have.ContainsKey($_.Id) })
+        # Privileges on tables not yet created are not "extras" either; only report names that are not IP tables at all.
+        Extras = @($extras | Where-Object { $_ -notmatch 'sprk_ip(rightlink|linktype_ref|trademarkclass|designitem|renewal)' })
+    }
+}
+
+function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams = @(), $Set, [string[]]$Unsecured = @()) {
     $copies = @((Invoke-Dv "roles?`$select=roleid,_businessunitid_value&`$filter=_parentrootroleid_value eq $RoleId and roleid ne $RoleId").value)
     $bad = @()
+    $earlyCopies = @()
+    $deeperCopies = @()
     $overCopies = @()
+    $extraCopies = @()
     foreach ($c in $copies) {
         $cid = ([string]$c.roleid).ToLower()
         $read = { Get-RolePrivilegeMap $cid }
-        $cm = if ($DryRun) { & $read } else { Wait-Settled $read { param($m) @($Wanted | Where-Object { -not $m.ContainsKey($_.Id) -or $m[$_.Id].Depth -ne $_.Depth }).Count -eq 0 } 8 4 }
-        $m = @($Wanted | Where-Object { -not $cm.ContainsKey($_.Id) -or $cm[$_.Id].Depth -ne $_.Depth })
-        if ($m.Count) { $bad += "$cid (business unit $($c._businessunitid_value)): $($m.Count) missing" }
-        $over = @($Forbidden | Where-Object { $cm.ContainsKey($_.Id) })
-        if ($over.Count) { $overCopies += "$cid (business unit $($c._businessunitid_value)): $(($over | ForEach-Object { "$($_.Name) ($($cm[$_.Id].Depth))" }) -join ', ')" }
+        $lacks = { param($m) @($Wanted | Where-Object { -not $m.ContainsKey($_.Id) -or $Rank[$m[$_.Id].Depth] -lt $Rank[$_.Depth] }) }
+        $cm = if ($DryRun) { & $read } else { Wait-Settled $read { param($m) @(& $lacks $m).Count -eq 0 } 8 4 }
+        $copy = "$cid (business unit $($c._businessunitid_value))"
+        $m = @(& $lacks $cm)
+        if ($m.Count) { $bad += "${copy}: $($m.Count) missing" }
+        $excess = Get-RoleExcess $cm $Set $Unsecured
+        if ($excess.Early.Count) { $earlyCopies += "${copy}: $($excess.Early.Name -join ', ')" }
+        if ($excess.Deeper.Count) { $deeperCopies += "${copy}: $(($excess.Deeper | ForEach-Object { "$($_.Name) at $($cm[$_.Id].Depth), wanted $($_.Depth)" }) -join ', ')" }
+        if ($excess.Over.Count) { $overCopies += "${copy}: $(($excess.Over | ForEach-Object { "$($_.Name) ($($cm[$_.Id].Depth))" }) -join ', ')" }
+        if ($excess.Extras.Count) { $extraCopies += "${copy}: $($excess.Extras -join ', ')" }
     }
-    if ($bad.Count) { Report 'FAIL' "$RoleLabel business-unit copies without the set: $($bad -join '; ')" } else { Report 'OK' "$RoleLabel business-unit copies ($($copies.Count)) hold the set" }
+    if ($bad.Count) { Report 'FAIL' "$RoleLabel business-unit copies without the set: $($bad -join '; ')" } elseif (-not $deeperCopies.Count) { Report 'OK' "$RoleLabel business-unit copies ($($copies.Count)) hold the set" }
+    if ($earlyCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold a grant before its columns are secured (secure $($Unsecured -join ' and ') first): $($earlyCopies -join '; ')" }
+    if ($deeperCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold privileges deeper than wanted (never lowered by this script): $($deeperCopies -join '; ')" }
     if ($overCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold privileges this role never holds (apply never removes one: the operator removes it, then runs -Verify again): $($overCopies -join '; ')" }
+    if ($extraCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold privileges outside its set: $($extraCopies -join '; ')" }
     # uac-r2 K-1: a role goes to users directly, never to a business unit's default team. The one exception the owner decided
     # (2026-12-08, DEF-3) is the owner team $IpTeamName holding the IP User role; any other team holding either role is a gap.
     $teams = @()
@@ -534,18 +559,17 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
     # DEF-42: AppendTo on the closed reason comes after the column security of $CloseColumns. A role that already holds it is not changed.
     $wanted = @($set.Wanted)
     $unsecured = @(Get-UnsecuredCloseColumns)
+    $excess = Get-RoleExcess $have $set $unsecured
     if ($unsecured.Count -gt 0) {
         $step = "secure $($unsecured -join ' and ') first (the stage and closed reason step of the IP column security, DEF-40), then run -ApplyRoles again"
         foreach ($g in @($wanted | Where-Object { $_.Name -eq "prvAppendTo$CloseReasonTable" })) {
-            if ($have.ContainsKey($g.Id)) { Report 'FAIL' "'$RoleName' holds $($g.Name) before its columns are secured: $step" }
+            if ($excess.Early.Id -contains $g.Id) { Report 'FAIL' "'$RoleName' holds $($g.Name) before its columns are secured: $step" }
             else { Report 'FAIL' "'$RoleName' is not given $($g.Name): $step" }
             $wanted = @($wanted | Where-Object { $_.Id -ne $g.Id })
         }
     }
-    $deeper = @($set.Wanted | Where-Object { $have.ContainsKey($_.Id) -and $Rank[$have[$_.Id].Depth] -gt $Rank[$_.Depth] })
-    foreach ($d in $deeper) { Report 'FAIL' "'$RoleName' holds $($d.Name) at $($have[$d.Id].Depth), wanted $($d.Depth) (never lowered by this script)" }
-    $over = @($set.Forbidden | Where-Object { $have.ContainsKey($_.Id) })
-    foreach ($o in $over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Create, Write or Delete on reference tables). Apply never removes a privilege: the operator removes it from the role and from each business-unit copy, then runs -Verify again" }
+    foreach ($d in $excess.Deeper) { Report 'FAIL' "'$RoleName' holds $($d.Name) at $($have[$d.Id].Depth), wanted $($d.Depth) (never lowered by this script)" }
+    foreach ($o in $excess.Over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Create, Write or Delete on reference tables). Apply never removes a privilege: the operator removes it from the role and from each business-unit copy, then runs -Verify again" }
     $toAdd = @($wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $Rank[$have[$_.Id].Depth] -lt $Rank[$_.Depth] })
     foreach ($a in $toAdd) {
         if ($Write) { continue }
@@ -561,12 +585,8 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
     }
     $stillMissing = @($wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $have[$_.Id].Depth -ne $_.Depth })
     if ($stillMissing.Count -eq 0 -and $set.Wanted.Count -gt 0 -and $wanted.Count -eq $set.Wanted.Count) { Report 'OK' "'$RoleName' holds all $($set.Wanted.Count) wanted privileges on the existing IP tables" }
-    $allowedIds = @($set.Wanted.Id) + @($set.Forbidden.Id)
-    $extras = @($have.Keys | Where-Object { $allowedIds -notcontains $_ -and $PlatformDefaults -notcontains $have[$_].Name } | ForEach-Object { "$($have[$_].Name) ($($have[$_].Depth))" } | Sort-Object)
-    # Privileges on tables not yet created are not "extras" either; only report names that are not IP tables at all.
-    $extras = @($extras | Where-Object { $_ -notmatch 'sprk_ip(rightlink|linktype_ref|trademarkclass|designitem|renewal)' })
-    if ($extras.Count) { Report 'FAIL' "'$RoleName' holds privileges outside its set: $($extras -join ', ')" }
-    Test-RoleCopies $RoleId $wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) }) -Forbidden $set.Forbidden
+    if ($excess.Extras.Count) { Report 'FAIL' "'$RoleName' holds privileges outside its set: $($excess.Extras -join ', ')" }
+    Test-RoleCopies $RoleId $wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) }) -Set $set -Unsecured $unsecured
 }
 
 # ── Team and profile membership (owner decision 2026-12-08, DEF-3) ──────────────────────────────────────────────
