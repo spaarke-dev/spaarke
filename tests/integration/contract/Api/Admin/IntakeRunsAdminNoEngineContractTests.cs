@@ -81,7 +81,7 @@ public sealed class IntakeRunsAdminNoEngineContractTests : IClassFixture<IntakeA
     }
 
     [Fact]
-    public void DeadLetterQueueService_OnAStampWithNoEngine_AllowsTheJobsQueueOnly()
+    public void DeadLetterQueueService_OnAStampWithNoEngine_AllowsNoEngineQueue()
     {
         _fixture.Arrange();
         using var scope = _fixture.Services.CreateScope();
@@ -89,7 +89,7 @@ public sealed class IntakeRunsAdminNoEngineContractTests : IClassFixture<IntakeA
 
         service.EngineRequestQueueName.Should().BeNull("the request queue name defaults to a value, but no engine is deployed");
         service.EngineCompletionQueueName.Should().BeNull();
-        service.AllowedQueueNames.Should().Equal(IntakeAdminHostFixture.JobsQueue);
+        service.AllowedQueueNames.Should().Equal(IntakeAdminHostFixture.JobsQueue, "sdap-communication");
     }
 }
 
@@ -108,7 +108,7 @@ public sealed class DeadLetterQueueServiceEngineQueueConfigurationTests
         var intake = new IntakePipelineOptions();
         intake.Engine.RequestQueueName = Requests;
         intake.Engine.StagingBlobEndpoint = stagingEndpoint ?? string.Empty;
-        var bus = new ServiceBusOptions { QueueName = Jobs, IntakeEngineCompletionQueueName = completionQueue ?? string.Empty };
+        var bus = new ServiceBusOptions { QueueName = Jobs, CommunicationQueueName = string.Empty, IntakeEngineCompletionQueueName = completionQueue ?? string.Empty };
         return new DeadLetterQueueService(
             new FakeDlqServiceBus().Client,
             new Sprk.Bff.Api.Telemetry.CommunicationTelemetry(),

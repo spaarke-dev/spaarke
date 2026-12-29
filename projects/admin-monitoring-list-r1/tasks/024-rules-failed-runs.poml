@@ -4,7 +4,7 @@
     <title>Rules: runs that failed for good</title>
     <phase>3 More producers and e-mail</phase>
     <gate>after 020 (same code list); agree with spaarke-rules-engine-r1 before starting</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -87,6 +87,8 @@
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
+  <notes>Choices, deviations, known limits and one follow-up (a view of failed rules runs) in notes/024-rules-failed-runs.md. Run on opus instead of sonnet, because the agreed design went beyond one call.
+rework: none task 024</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
