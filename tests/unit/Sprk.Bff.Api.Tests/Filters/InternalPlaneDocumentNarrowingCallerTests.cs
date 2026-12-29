@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
@@ -101,6 +102,37 @@ public class InternalPlaneDocumentNarrowingCallerTests
         await forCaller.Should().ThrowAsync<OperationCanceledException>(
             "a cancellation of the request's own token ends the request; it is not a failed lookup");
         _log.Warnings.Should().BeEmpty("nothing failed: the request was aborted");
+    }
+
+    [Fact]
+    public async Task An_explicit_None_is_kept_and_not_replaced_by_RequestAborted()
+    {
+        using var aborted = new CancellationTokenSource();
+        await aborted.CancelAsync();
+        var tokens = InternalCaller();
+
+        await InternalPlaneDocumentNarrowing.ForCallerAsync(
+            Http(aborted.Token), [Guid.NewGuid().ToString()], Surface, _log, CancellationToken.None);
+
+        tokens.Should().HaveCount(2).And.OnlyContain(ct => ct == CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task AuthorizeDocuments_runs_the_narrowing_under_the_callers_token_after_the_client_has_gone()
+    {
+        using var aborted = new CancellationTokenSource();
+        await aborted.CancelAsync();
+        var tokens = InternalCaller();
+        var authorization = new Mock<IAuthorizationService>();
+        authorization
+            .Setup(a => a.AuthorizeAsync(It.IsAny<AuthorizationContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AuthorizationResult { IsAllowed = true, ReasonCode = "allow", RuleName = "test" });
+
+        var decision = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            Http(aborted.Token), authorization.Object, "user", [Guid.NewGuid()], "write", null, Surface, _log, CancellationToken.None);
+
+        decision.IsAllowed.Should().BeTrue();
+        tokens.Should().HaveCount(2).And.OnlyContain(ct => ct == CancellationToken.None);
     }
 
     // ── the warning a failed lookup logs ───────────────────────────────────────────────────────────
