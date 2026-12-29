@@ -1593,3 +1593,15 @@ The document exists, so a retry counts it as saved. Also: a ticked attachment th
 | **GitHub Issue** | [#4858](https://github.com/spaarke-dev/spaarke/issues/4858) |
 
 The save key names the record and the email, not the person or the document. The background job skips every job whose key it finished in the last 7 days.
+
+## ISS-061 — Office save: a redelivered save is treated like a first try
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next |
+| **Filed** | 2026-12-28 |
+| **Source** | Review of #4848; read from code, not reproduced |
+| **GitHub Issue** | [#4868](https://github.com/spaarke-dev/spaarke/issues/4868) |
+
+A redelivered save should be treated like a retry.
