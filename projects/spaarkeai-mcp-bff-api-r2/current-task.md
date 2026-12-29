@@ -6,7 +6,7 @@
 
 ## Now (2026-12-29): browser checks done
 - 019, 029, 039 complete on build 110; record in `notes/deploy-dev-049.md`.
-- **Next action (owner's choice):** fix #4894 (Copilot says a run's results are missing while the card shows them); then 090 wrap-up.
+- **#4894 (owner go 2026-12-29):** fixed in PR #4917 (branch `fix/4894-run-results-in-card`, worktree `C:\wt4894`). Next: merge when CI and ArchTests are clean; remove the worktree with the safe script; after the next dev deploy, ask Copilot Chat for a completed run's results and check its text; then 090 wrap-up (owner's go).
 
 ## Earlier (2026-12-15): Spaarke 1.3.0 live, but the search skill isn't taking effect
 - **Dev:** BFF build 89 (884d3aa147) live since 2026-12-15 16:51:09Z, GATE PASS; rollback 88 (7ec14b022b). Builds 86–89 changed nothing in Api/Mcp.
