@@ -10,14 +10,14 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Check PASSED (intake, RQST-0032, a marked test request):** awaiting approval at about 17:21Z; three engine executions on the new image, all Succeeded (read in Azure too). Not checked: the legal content, approval and return.
 - **Contract reviews ON, dev only:** `ContractAgents__EngineOperations__Enabled` = true at 17:32:55Z, on the owner's go. One setting added (246 names), nothing else. After the restart, build 110: healthz 200, dataverse 200, anonymous 401. **Way back:** remove the setting. Off in every other environment.
 
-## 2026-12-29 — Console from `ae92ff8e4876e9fbb71a651ce4cbfb64bd332ae6` and the "Docketing" workspace row: LIVE on dev, look OPEN
+## 2026-12-29 — Console from `ae92ff8e4876e9fbb71a651ce4cbfb64bd332ae6` and the "Docketing" workspace row: LIVE on dev, look done in part
 
 - **Asked by:** rre-601 (#4871, #4874). The owner's yes to the row, "Yes, add it", 16:55Z in rre-601's session, read in its transcript.
 - **Content:** Docketing is a workspace in the list; the header button is gone. NOT #4884.
 - **Checks:** full unit tests success on `8da470be79`, only client files after it; all push runs on `ae92ff8e48` success; sign-in pages present; dry run of the row BEFORE the publish: 16 skipped, 1 new, no schema change.
 - **Published** 16:58:36Z, live hash = build `05da6126723a` (artifact of run 52475924679). **Row** created 16:58:51Z without `-Force`; a second dry run skips all 17.
 - **Way back:** Console `sprk_spaarkeai-20261229T025329Z.html` in the restore points AND delete the row "Docketing" (made by this deploy): the older Console does not know that section.
-- **Open:** the look (list in `conditions.md`, items 1 to 6; item 7 not possible on dev): this session's browser pane needs the owner's sign-in.
+- **Look, 17:50Z to 17:53Z:** items 1, 2 and 4 passed, light and dark, normal and low window; keyboard passed for changing views (focus visible). **Still open, because dev has no notices and the switch is off:** 3, 5 and 6 with rows, 7. They stay a condition before `Rules:DocketCandidates:Enabled` goes on anywhere. Sent to rre-601.
 
 ## 2026-12-29 — Dev pages from `edbca08cb350c2261a9d7a1342e52104f6896fd5`: Console and ten pages, LIVE
 
@@ -74,7 +74,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Watch 19:50Z to 20:21Z: PASS.** 141 requests, no 5xx, no 403, no job failure; census errors and renewals reads as on 107; one handled time-out of the prompt safety scan (500 ms limit; also seen on 2026-12-23). Two HTTP 400 from Dataverse on one access table read: not from 108 (14 to 32 a day since at least 2026-12-15), handed to uac-r2.
 - **Open:** intake (approval and return of RQST-0031, the run list as administrator); after the first night: scheduled jobs still record their runs (ontology).
 
-## 2026-12-28 — Eight PCF controls at `3967cbe1cf` (dev was behind since #4723): LIVE, look at the forms still open
+## 2026-12-28 — Eight PCF controls at `3967cbe1cf` (dev was behind since #4723): LIVE, look at the forms done
 
 - **Imported** one by one with `Import-SolutionScoped.ps1`, 16:43:46Z to 16:51:24Z. For each: solution version as built, import job 100% without a failure, live `bundle.js` equal to the build.
 
@@ -90,7 +90,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 | TrackingFieldTrio | 1.0.76 | 1.0.74 | `b548acf83cb7` |
 
 - **On active forms:** RegardingResolver, RelatedDocumentCount, SpeDocumentViewer, TrackingFieldTrio. The other four are on no active form (read from `systemforms`).
-- **Not checked yet:** how they look and work on a Document, Message and Matter form (needs the owner's sign-in in the browser pane after the PC restart).
+- **Looked at 2026-12-29 17:53Z to 17:57Z, signed in as the owner:** Document (viewer, similar-documents count), Message (related record) and Matter (tracking) open and show data, light mode; the pop-up of the search button and saving were not tried. Known, not from this deploy: the Matter's search filter labels are clipped (#3585). Found: 135 of the newest 300 linked messages have no regarding record type, so the related-record box is empty or shows a name only; sent to messaging.
 - **Rollback:** the live files from before: restore points `dev/pcf/eight-controls-20261228T1600Z`; or the previous solution version from git.
 
 ## 2026-12-28 — Dev BFF build 107 `c439983a87b4bc4b73bf957e0c102068f1c6b0d6`: LIVE, watch PASSED
