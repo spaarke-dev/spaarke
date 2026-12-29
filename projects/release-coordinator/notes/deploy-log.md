@@ -2,12 +2,13 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-29 — Dev engine job `spaarke-intake-job-dev`: new image, LIVE, intake's check OPEN
+## 2026-12-29 — Dev engine job `spaarke-intake-job-dev`: new image, LIVE, intake's check PASSED; contract reviews ON
 
 - **Approved** by the owner 2026-12-24 (after the NDA test). RQST-0031 ended Completed 16:48:59Z: segment, redline and return passed. Its one failure (the "returned" status email, Graph answered with an error) is server code, not the engine; the owner knew it when saying "Yes, turn them on" (17:00Z, specialist-legal-agents), a question that builds on this swap.
 - **Swap** 17:08:12Z to 17:08:43Z, image only: from `sha256:81b77e8e…` to `sha256:f2e7beffb2eca63a7689f370429652891b2f840d94de336fee2a3f009688219f`. No execution in flight. Read-back: Succeeded; image the only setting that differs.
 - **Rollback:** the same command with `sha256:81b77e8ec6943f2dd352b1ce590fe67890d8d13d893d451d840df2db248822f5`; first on any failure of the check.
-- **Then:** intake's synthetic NDA check. Only when it passes: `ContractAgents__EngineOperations__Enabled` = true on the dev server (owner's go above, read in the transcript); way back: remove the setting.
+- **Check PASSED (intake, RQST-0032, a marked test request):** awaiting approval at about 17:21Z; three engine executions on the new image, all Succeeded (read in Azure too). Not checked: the legal content, approval and return.
+- **Contract reviews ON, dev only:** `ContractAgents__EngineOperations__Enabled` = true at 17:32:55Z, on the owner's go. One setting added (246 names), nothing else. After the restart, build 110: healthz 200, dataverse 200, anonymous 401. **Way back:** remove the setting. Off in every other environment.
 
 ## 2026-12-29 — Console from `ae92ff8e4876e9fbb71a651ce4cbfb64bd332ae6` and the "Docketing" workspace row: LIVE on dev, look OPEN
 
