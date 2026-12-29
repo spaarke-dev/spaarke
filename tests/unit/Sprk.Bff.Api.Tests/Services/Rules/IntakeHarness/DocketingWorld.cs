@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Azure.Core;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -143,6 +144,9 @@ internal sealed class DocketingWorld
 
     public List<string> Logs { get; } = [];
 
+    /// <summary>How many times a pattern times out before the text can be read.</summary>
+    public int TimeOuts { get; set; }
+
     public List<QueryExpression> Queries { get; } = [];
 
     public InMemoryBlobGateway Blobs { get; } = new();
@@ -176,6 +180,8 @@ internal sealed class DocketingWorld
         (ids, _) =>
         {
             UsableAsked.Add(ids);
+            if (TimeOuts-- > 0)
+                throw new RegexMatchTimeoutException("the text of the letter", "the pattern", TimeSpan.FromSeconds(1));
             return Task.FromResult<IReadOnlySet<Guid>>(ids.Where(id => !Unusable.Contains(id)).ToHashSet());
         },
         _ => Task.FromResult(SetupIsKnown),

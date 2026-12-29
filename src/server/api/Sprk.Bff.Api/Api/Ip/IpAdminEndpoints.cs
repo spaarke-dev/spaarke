@@ -44,14 +44,15 @@ public static class IpAdminEndpoints
             .WithName("ChangeIpFilingTypeFirmColumns")
             .WithSummary("Rename, hide or re-suffix a filing type")
             .WithDescription("Changes the firm's name (sprk_firmnameoverride), hidden flag (sprk_ishidden) and number suffix " +
-                "(sprk_firmsuffixoverride) of a filing type, as the caller; a blank name or suffix clears the override. Any other column is " +
+                "(sprk_firmsuffixoverride) of a filing type the caller can read; a blank name or suffix clears the override. Any other column is " +
                 "Spaarke reference data and is refused 400 ip_reference_row_protected before anything is read. No route creates a filing type.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
 
         admin.MapGet("/numbering", GetNumberingAsync)
             .WithName("GetIpFamilyNumbering")
@@ -136,10 +137,14 @@ public static class IpAdminEndpoints
         Guid id,
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
+        [FromServices] IGenericEntityService entities,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpAdminService.ChangeFilingTypeAsync(id, body, user, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+        // The application writes the row, so it needs the administrator the filter decided on this request.
+        IpAdministratorAuthorizationFilter.DecisionOf(httpContext) is { IsAdministrator: true, SystemUserId: { } administrator }
+            ? IpAdminService.ChangeFilingTypeAsync(id, body, user, entities, administrator, logger, httpContext.TraceIdentifier, ct)
+            : Task.FromResult(IpAdministratorAuthorizationFilter.Refusal(httpContext));
 
     internal static Task<IResult> GetNumberingAsync(
         [FromServices] IGenericEntityService entities,

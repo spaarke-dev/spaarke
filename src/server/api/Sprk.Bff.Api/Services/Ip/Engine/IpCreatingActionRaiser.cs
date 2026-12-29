@@ -456,34 +456,35 @@ internal sealed class IpCreatingActionRaiser
     /// (<c>IpKeyFieldChange.ApplyAsync</c> decides that). <paramref name="actingUserId"/> is the route's answer, or <see cref="Guid.Empty"/> when it
     /// did not ask (then <c>WhoAmI</c> on the caller's client <paramref name="user"/>). <paramref name="resolveRaiser"/> is called INSIDE the
     /// try, as the create hook resolves its raiser, so a fault building the raiser is logged with a code and the move still answers. No raiser
-    /// wired (null, or it answers null): nothing.
+    /// wired (null, or it answers null): nothing. What came of the raise, for a caller that speaks of it; <c>null</c> when none was tried or the hook faulted.
     /// </summary>
-    internal static async Task AfterStageMoveHookAsync(
+    internal static async Task<IpCreatingRaiseResult?> AfterStageMoveHookAsync(
         Func<IpCreatingActionRaiser?>? resolveRaiser, Guid id, Guid actingUserId, IDataverseUserClient user, string? callerToken, ILogger logger)
     {
         if (resolveRaiser is null)
-            return;
+            return null;
         try
         {
             if (resolveRaiser() is not { } raiser)
-                return;
+                return null;
             if (actingUserId == Guid.Empty)
             {
                 var me = await CallerWriteAuthorization.WhoAmIAsync(user, CancellationToken.None).ConfigureAwait(false);
                 if (me.Failure is not null || me.SystemUserId == Guid.Empty)
                 {
                     logger.LogWarning("[IP-ENGINE] creating action not raised | RightId: {RightId} | Code: {Code}", id, NotAuthorizedCode);
-                    return;
+                    return new IpCreatingRaiseResult(NotAuthorizedCode, null);
                 }
 
                 actingUserId = me.SystemUserId;
             }
 
-            _ = await raiser.AfterConfirmAsync(id, actingUserId, callerToken, CancellationToken.None).ConfigureAwait(false);
+            return await raiser.AfterConfirmAsync(id, actingUserId, callerToken, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             Faulted(logger, id, ex);
+            return null;
         }
     }
 

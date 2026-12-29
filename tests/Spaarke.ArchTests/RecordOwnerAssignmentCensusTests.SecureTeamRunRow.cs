@@ -65,11 +65,11 @@ public partial class RecordOwnerAssignmentCensusTests
         new RunRowLine("RunRecorder.Deletion.cs", "DeletionMarkRequest", RunRowRoute.InTheTransactionOfTheChange,
             [ProcessingJobType.RulesEvaluation], [new RunRowCaller("ActionDeletion.cs", "PrepareAsync")], "in the delete's own transaction"),
         new RunRowLine("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", RunRowRoute.AloneBeforeTheChange, [ProcessingJobType.IpFactsChanged],
-            [new RunRowCaller("IpKeyFieldChange.cs", "RecordChangeAsync")],
-            "a row of the application's own store, created before the change it is about"),
+            [new RunRowCaller("IpKeyFieldChange.ParentMove.cs", "RecordSecondChangeAsync")],
+            "a row of the application's own store, the second change request of a parent change whose owner was not settled"),
         new RunRowLine("IpProcessingJobStore.cs", "RowForTransaction", RunRowRoute.InTheTransactionOfTheChange, [ProcessingJobType.IpFactsChanged],
             [new RunRowCaller("IpBaseDateChange.cs", "ChangeRowAsync")],
-            "in the transaction of the date change it is about"),
+            "in the transaction of the change it is about"),
     };
 
     private const string RunRowTable = "sprk_processingjob";

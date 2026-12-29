@@ -182,7 +182,10 @@ export interface IIpActionProblem {
   detail?: string;
   /** The stable `ip_` code (`errorCode` / `reasonCode`), when the BFF gave one. */
   code?: string;
-  /** The change got no answer, or the server could not confirm it ({@link IP_SAVE_NOT_CONFIRMED}): it may have been saved. */
+  /**
+   * The change got no answer, the server could not confirm it ({@link IP_SAVE_NOT_CONFIRMED}), or the server wrote it and did not settle
+   * the right's owner ({@link IP_OWNER_UNSETTLED}): it may have been saved.
+   */
   mayBeSaved?: true;
 }
 
@@ -546,6 +549,12 @@ const CHANGE_TITLES: IIpFailureTitles = { failed: 'The change failed', notSent: 
 /** The server's code for a save that may or may not have happened. */
 export const IP_SAVE_NOT_CONFIRMED = 'ip_save_not_confirmed';
 
+/**
+ * The server's code for a change of the parent or the family that was written and after which the owner was not settled. Its text is shown
+ * as it is: the change may have been saved or put back.
+ */
+export const IP_OWNER_UNSETTLED = 'record_owner_unsettled';
+
 /** A change that got no answer: it may have been sent, and saved. */
 const NO_ANSWER: IIpActionProblem = {
   status: 0,
@@ -653,7 +662,7 @@ async function patch(
     if (err.problem.status === 0 && !wasNotCarriedOut(err.thrown)) throw new IpRightActionError(NO_ANSWER, err.thrown);
     if (isUncodedServerFailure(err.problem))
       throw new IpRightActionError({ ...NO_ANSWER, status: err.problem.status }, err.thrown);
-    if (err.problem.code === IP_SAVE_NOT_CONFIRMED)
+    if (err.problem.code === IP_SAVE_NOT_CONFIRMED || err.problem.code === IP_OWNER_UNSETTLED)
       throw new IpRightActionError({ ...err.problem, mayBeSaved: true }, err.thrown);
     throw err;
   }

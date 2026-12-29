@@ -10,8 +10,8 @@ using Sprk.Bff.Api.Services.RecordCreation;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// The write of a key-field change that gives the right another filing date: the application's, in one request with the change's other fields. This part holds
-/// what comes before it: the person's own rights (<see cref="CallerMayMakeChangeAsync"/>) and the closed set of columns (<see cref="ApplicationColumns"/>). The
+/// The write of a key-field change that gives the right another parent, filing type or filing date: the application's, in one request with the change's other
+/// fields. This part holds what comes before it: the person's own rights (<see cref="CallerMayMakeChangeAsync"/>) and the closed set of columns (<see cref="ApplicationColumns"/>). The
 /// write itself is in <see cref="ApplyAsync"/>.
 /// </summary>
 internal static partial class IpKeyFieldChange
@@ -64,11 +64,17 @@ internal static partial class IpKeyFieldChange
         return row;
     }
 
+    /// <summary>The columns of <see cref="ApplicationColumns"/> that may be under field-level security: exactly the ones this route decides and the person. Any other
+    /// column that is refuses the change. Enforced by: <c>IpKeyFieldApplicationWriteGuardTests</c>.</summary>
+    internal static readonly IReadOnlyList<string> DecidedHere =
+        [IpIdentity.FilingTypeColumn, IpClassificationRules.ParentColumn, IpBaseDateMap.FilingDateColumn, IpKeyChangePerson.Column];
+
     /// <summary>
     /// What Dataverse asks of a person who writes this change, asked AS THAT PERSON on the records themselves, in this order: Read, Write and Append on the right;
-    /// then, for each lookup that gets another record, Read of that record and AppendTo on it. A cleared lookup needs nothing more. Last, none of
-    /// <paramref name="written"/>, the columns of the application's write, is under field-level security, but the filing date, which this route decides, and the
-    /// column that records the person. <c>null</c>: all of it is there.
+    /// then, for each lookup that gets another record, Read of that record and AppendTo on it. A cleared lookup needs nothing more. A parent that is replaced or
+    /// cleared needs Read of the parent the right has too, with the same answer. Last, none of
+    /// <paramref name="written"/>, the columns of the application's write, is under field-level security, but the filing type, the parent and the filing date, which
+    /// this route decides, and the column that records the person (<see cref="DecidedHere"/>). <c>null</c>: all of it is there.
     /// A right that is missing is 403 <c>record_creation.denied</c>, one answer for a record that is not there and one the person can't read; a question that got no
     /// answer is 503. Nothing has been written.
     /// </summary>
@@ -89,11 +95,22 @@ internal static partial class IpKeyFieldChange
             {
                 if (missing is not null)
                     break;
-                if (field.Kind != FieldKind.Lookup || !Changed(change, stored, field.Column) || change[field.Column] is not Guid target)
+                if (field.Kind != FieldKind.Lookup || !Changed(change, stored, field.Column))
                     continue;
 
-                var record = await asked.GetAsync($"{field.EntitySet}({target:D})?$select={field.Table}id", ct).ConfigureAwait(false);
-                if (!record.IsSuccess
+                async Task<bool> MayReadAsync(Guid record) =>
+                    (await asked.GetAsync($"{field.EntitySet}({record:D})?$select={field.Table}id", ct).ConfigureAwait(false)).IsSuccess;
+
+                if (field.Column == IpClassificationRules.ParentColumn && stored.GetValueOrDefault(field.Column) is Guid earlier
+                    && !await MayReadAsync(earlier).ConfigureAwait(false))
+                {
+                    missing = field.Column;
+                    continue;
+                }
+
+                if (change[field.Column] is not Guid target)
+                    continue;
+                if (!await MayReadAsync(target).ConfigureAwait(false)
                     || !(await CallerWriteAuthorization.CheckCallerMayAppendToAsync(
                             asked, person, [new DataverseWriteItemMapper.MappedLookup(field.Column, field.Table!, field.EntitySet!, target)], ct)
                         .ConfigureAwait(false)).Succeeded)
@@ -105,7 +122,7 @@ internal static partial class IpKeyFieldChange
             if (missing is null)
             {
                 var (answered, secured) = await CallerWriteAuthorization.SecuredColumnOfAsync(asked, IpFamilyInvariant.RightTable,
-                    [.. written.Except([IpBaseDateMap.FilingDateColumn, IpKeyChangePerson.Column], StringComparer.Ordinal)], ct).ConfigureAwait(false);
+                    [.. written.Except(DecidedHere, StringComparer.Ordinal)], ct).ConfigureAwait(false);
                 if (!answered)
                     return CallerFailure(DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The columns were not answered."), traceId);
                 missing = secured;

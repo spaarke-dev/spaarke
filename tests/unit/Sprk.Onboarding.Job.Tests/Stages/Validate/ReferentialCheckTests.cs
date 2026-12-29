@@ -91,7 +91,7 @@ public class ReferentialCheckTests
         scene.Records.Queries.Where(query => query.Table == Matters).Select(query => query.Keys.Length).Order().Should().Equal(1, 2, 2);
         scene.Records.Queries.Where(query => query.Table == Matters).SelectMany(query => query.Keys).Order().Should().Equal("a", "b", "c", "d", "e");
         scene.Records.Queries.Should().ContainSingle(query => query.Table == Events);
-        scene.PassesOver(Events).Should().Be(2, "once for the index and once for the parents");
+        scene.PassesOver(Events).Should().Be(3, "once for the index, once for the records and once for the parents");
     }
 
     [Fact]

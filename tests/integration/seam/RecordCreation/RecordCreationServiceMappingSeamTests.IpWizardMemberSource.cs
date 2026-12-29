@@ -84,16 +84,16 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
         result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, "{0}", writer.Outcome?.Refusal?.Detail ?? result.RefusalCode);
         return (writer.Outcome!, right);
+    }
 
-        // A reference row, as the caller and the application read it.
-        void TheRow(string table, Guid id, Dictionary<string, object?> values)
-        {
-            _scripted.RowValues[id] = values;
-            var read = new Entity(table, id);
-            foreach (var (column, value) in values)
-                read[column] = value is int choice ? new OptionSetValue(choice) : value;
-            _sources[(table, id)] = read;
-        }
+    /// <summary>A reference row, as the caller and the application read it.</summary>
+    private void TheRow(string table, Guid id, Dictionary<string, object?> values)
+    {
+        _scripted.RowValues[id] = values;
+        var read = new Entity(table, id);
+        foreach (var (column, value) in values)
+            read[column] = value is int choice ? new OptionSetValue(choice) : value;
+        _sources[(table, id)] = read;
     }
 
     [Fact]

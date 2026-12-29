@@ -318,9 +318,9 @@ public partial class RecordOwnerAssignmentCensusTests
             + "creator only while the Action is unfiled; a refusal throws RulesRunOwnerRefusedException and creates nothing. No person asked (the engine)."),
         new CensusEntry("IpProcessingJobStore.cs", "sprk_processingjob", 2, Disposition.Waived,
             "spaarke-ip-module-r1 (PCT filing date, slice 3): the change request of a right's filing date, parent or filing type (job type 10), owned by the "
-            + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, created before the change it is about. "
-            + "RowForTransaction: in the transaction of the date change it is about (the base-date change, a key-field change with another "
-            + "filing date, a late move of a creating Action). Without exactly one team nothing is written.",
+            + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, the second change request of a parent change whose owner was not settled. "
+            + "RowForTransaction: in the transaction of the change it is about (the base-date change, a key-field change with another "
+            + "parent, filing type or filing date, a late move of a creating Action). Without exactly one team nothing is written.",
             WaiverKind.Permanent),
         new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
             "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "
@@ -862,9 +862,9 @@ public partial class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("RunRecorder.cs", "StartAsync", 1, OwnerWriteKind.Routed,
             "spaarke-rules-engine-r1 task 401: a rules run is owned over its source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
         new OwnerWriteEntry("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", 1, OwnerWriteKind.SecureTeamRunRow,
-            "spaarke-ip-module-r1: the change request of a key-field change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
+            "spaarke-ip-module-r1: the second change request of a parent change, owned by the Secure Record owner team the method asks for; none or several creates nothing."),
         new OwnerWriteEntry("IpProcessingJobStore.cs", "RowForTransaction", 1, OwnerWriteKind.SecureTeamRunRow,
-            "spaarke-ip-module-r1: the change request of a base-date change, owned by the Secure Record owner team its caller asked for in the same method."),
+            "spaarke-ip-module-r1: the change request of a base-date or key-field change, owned by the Secure Record owner team its caller asked for in the same method."),
         new OwnerWriteEntry("RunRecorder.Candidate.cs", "OpenCandidateAsync", 1, OwnerWriteKind.SecureTeamRunRow,
             "spaarke-rules-engine-r1 task 500b: the register entry of a docket candidate; the Secure Record owner team, asked in the method; none or several creates nothing."),
         new OwnerWriteEntry("RunRecorder.Deletion.cs", "DeletionMarkRequest", 1, OwnerWriteKind.SecureTeamRunRow,
@@ -3392,9 +3392,9 @@ public partial class RecordOwnerAssignmentCensusTests
                                           + "It only splits the body its caller built: a re-file's is OwnedChildWrite.RefileAsync's (an "
                                           + "UnscannedWriter, ReparentAsync re-derives the owner after it), and the ordinary updates of "
                                           + "ChildRecordEndpoints and RecordUpdateService (task 041) are PATCHes that file nothing.",
-        ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
-                                + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
-                                + "written, so the PATCHes file the row under nothing and decide no owner.",
+        ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCH of a family's or right's reference number, key copy and "
+                                + "alias (text), and the application's version-conditional update of a filing type's three firm columns (a name, a flag, a suffix). No lookup is "
+                                + "written, so neither files the row under anything or decides an owner.",
         ["IpPartyChange.cs"] = "spaarke-ip-module-r1 task 035 (DEF-6): the caller's own version-conditional PATCH of an inventor link's or ownership "
                                + "row's order, share, period and owner (an organisation or a contact, a party, not an ownership parent) and its "
                                + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "

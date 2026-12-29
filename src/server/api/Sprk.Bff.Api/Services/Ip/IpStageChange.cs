@@ -353,6 +353,7 @@ internal static partial class IpStageChange
         {
             FilingTypeSiblings = IpCallerFilingTypeReads.CallerSiblings(user),
             LinkTypeCodes = stored.LinkTypeCodes,
+            StoredParentType = IpInternationalFilingDateRule.StoredTypeReads(entities),
         };
         var read = OwnedChildWrite.CallerDisplayRecords(entities, OwnedChildWrite.CallerRecordDisplay(user));
 

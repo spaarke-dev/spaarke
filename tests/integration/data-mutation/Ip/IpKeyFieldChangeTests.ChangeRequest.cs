@@ -13,8 +13,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 (PCT filing date, slice 3): another parent, filing type or filing date of a right creates its change request row
-/// (<c>sprk_processingjob</c>, job type 10): with another filing date in the application's one transaction, else before the caller's write. No row, no change;
-/// a caller's write that fails leaves the row and nothing else.
+/// (<c>sprk_processingjob</c>, job type 10): in the application's one transaction. No row, no change; no
+/// change, no row.
 /// </summary>
 public partial class IpKeyFieldChangeTests
 {
@@ -27,7 +27,7 @@ public partial class IpKeyFieldChangeTests
         _caller.OnPatch = () => _jobs.Order.Add("change");
     }
 
-    /// <summary>Another filing type with the date the right holds: the caller's own write, after its row.</summary>
+    /// <summary>Another filing type with the date the right holds: the change without another date.</summary>
     private static Dictionary<string, object?> TypeAlone => Body(Type(FilingType), Filed("2023-06-01"));
 
     [Theory]
@@ -35,7 +35,7 @@ public partial class IpKeyFieldChangeTests
     [InlineData("type", "FILING_TYPE,DATE", "2023-06-01")]
     [InlineData("both", "PARENT,FILING_TYPE,DATE", "2023-06-01")]
     [InlineData("type, the date stays", "FILING_TYPE", null)]
-    public async Task ChangeRequest_AnotherParentOrFilingType_HasItsRow_InTheWriteOfTheDate_OrBeforeTheCallersOwn(string what, string kinds, string? replaced)
+    public async Task ChangeRequest_AnotherParentOrFilingType_HasItsRow_InItsWrite(string what, string kinds, string? replaced)
     {
         ChangeRequestWorld();
 
@@ -47,10 +47,7 @@ public partial class IpKeyFieldChangeTests
             _ => TypeAlone,
         })).Should().BeOfType<NoContent>();
 
-        if (replaced is null)
-            _jobs.Order.Should().Equal("row", "change");
-        else
-            _transactions.Should().ContainSingle().Which.Select(r => r.GetType()).Should().Equal(typeof(UpdateRequest), typeof(CreateRequest));
+        _transactions.Should().ContainSingle().Which.Select(r => r.GetType()).Should().Equal(typeof(UpdateRequest), typeof(CreateRequest));
         var change = _jobs.Single().Change;
         change.RightId.Should().Be(RightId);
         change.PersonId.Should().Be(Caller, "the request's checked identity");
@@ -102,105 +99,50 @@ public partial class IpKeyFieldChangeTests
         _jobs.Stored.Should().BeEmpty();
     }
 
-    /// <summary>What can go wrong with the row itself: the change is not made.</summary>
     [Theory]
-    [InlineData("the team can't be read")]
-    [InlineData("the create fails")]
-    [InlineData("someone else's row has the id")]
-    [InlineData("the row was changed by someone else")]
-    [InlineData("the row has another job type")]
-    [InlineData("the row is no longer open")]
-    [InlineData("the row is about something else")]
-    public async Task ChangeRequest_WithoutItsRow_TheChangeIsNotMade(string why)
-    {
-        ChangeRequestWorld();
-        void There(Action<Entity> how) => _jobs.BeforeCreate = row => _jobs.Seed(row.Id, r => { r["sprk_payload"] = row["sprk_payload"]; how(r); });
-        switch (why)
-        {
-            case "the team can't be read": _jobs.TeamReadFault = new TimeoutException("down"); break;
-            case "the create fails": _jobs.CreateFault = new TimeoutException("down"); break;
-            case "someone else's row has the id": There(r => r["createdby"] = new EntityReference("systemuser", Caller)); break;
-            case "the row was changed by someone else": There(r => r["modifiedby"] = new EntityReference("systemuser", Caller)); break;
-            case "the row has another job type": There(r => r["sprk_jobtype"] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation)); break;
-            case "the row is no longer open": There(r => r["sprk_status"] = new OptionSetValue((int)ProcessingJobStatus.Completed)); break;
-            default: There(r => r["sprk_payload"] = "{}"); break;
-        }
-
-        Refused(await Change(TypeAlone), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)
-            .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
-        _jobs.Order.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task ChangeRequest_OfAnotherDate_WhoseTeamCantBeRead_TheChangeIsNotMade()
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChangeRequest_WhoseTeamCantBeRead_TheChangeIsNotMade(bool anotherDate)
     {
         ChangeRequestWorld();
         _jobs.TeamReadFault = new TimeoutException("down");
 
-        Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+        Refused(await Change(anotherDate ? Body(Parent(PctTwo)) : TypeAlone), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
         _jobs.Stored.Should().BeEmpty();
     }
 
     [Theory]
-    [InlineData(StatusCodes.Status412PreconditionFailed, StatusCodes.Status409Conflict)]
-    [InlineData(StatusCodes.Status500InternalServerError, StatusCodes.Status503ServiceUnavailable)]
-    public async Task ChangeRequest_OfAnotherDateThatFails_IsNotThereEither(int status, int answered)
+    [InlineData(StatusCodes.Status412PreconditionFailed, StatusCodes.Status409Conflict, true)]
+    [InlineData(StatusCodes.Status500InternalServerError, StatusCodes.Status503ServiceUnavailable, true)]
+    [InlineData(StatusCodes.Status412PreconditionFailed, StatusCodes.Status409Conflict, false)]
+    [InlineData(StatusCodes.Status500InternalServerError, StatusCodes.Status503ServiceUnavailable, false)]
+    public async Task ChangeRequest_OfAChangeThatFails_IsNotThereEither(int status, int answered, bool anotherDate)
     {
         ChangeRequestWorld();
         _caller.PatchStatus = status;
 
-        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(answered);
+        (await Change(anotherDate ? Body(Parent(PctTwo)) : TypeAlone)).Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(answered);
 
         NothingWritten();
         _jobs.Stored.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ChangeRequest_ThatIsThereAlready_AsThisRequestWroteIt_LetsTheChangeThrough()
-    {
-        // The create was sent twice by the client's own retry: the first one arrived.
-        ChangeRequestWorld();
-        _jobs.BeforeCreate = row => _jobs.Seed(row.Id, r => r["sprk_payload"] = row["sprk_payload"]);
-
-        (await Change(TypeAlone)).Should().BeOfType<NoContent>();
-        _jobs.Order.Should().Equal("change");
-        _jobs.Single();
-    }
-
-    [Theory]
-    [InlineData(StatusCodes.Status412PreconditionFailed)]
-    [InlineData(StatusCodes.Status403Forbidden)]
-    [InlineData(StatusCodes.Status500InternalServerError)]
-    public async Task ChangeRequest_OfAChangeThatFails_StaysAsItIs_AndNothingElseIsWritten(int status)
-    {
-        ChangeRequestWorld();
-        _caller.PatchStatus = status;
-
-        (await Change(TypeAlone)).Should().BeOfType<ProblemHttpResult>();
-
-        _jobs.Single().Change.RightId.Should().Be(RightId);
-        _appOnly.Invocations.Where(i => i.Method.Name is not (nameof(IGenericEntityService.RetrieveAsync) or nameof(IGenericEntityService.RetrieveMultipleAsync)
-                or nameof(IGenericEntityService.GetCurrentIdentityIdAsync)))
-            .Should().ContainSingle("the row's create is the application's one write").Which.Method.Name.Should().Be(nameof(IGenericEntityService.CreateAsync));
-    }
-
-    [Fact]
-    public async Task ChangeRequest_OfTwoRequestsAtTheSameTime_EachHasItsOwn()
+    public async Task ChangeRequest_OfTwoRequestsAtTheSameTime_OnlyTheSavedOneHasARow()
     {
         ChangeRequestWorld();
         IResult? other = null;
-        _jobs.BeforeCreate = _ =>
+        _caller.OnPatch = () =>
         {
-            _jobs.BeforeCreate = null;
+            _caller.OnPatch = null;
             other = Change(TypeAlone).GetAwaiter().GetResult();
-            _caller.PatchStatus = StatusCodes.Status412PreconditionFailed; // the first write moved the version
-            StoredRightRow["versionnumber"] = Version + 1;
+            StoredRightRow["versionnumber"] = Version + 1; // the other request's write moved the version
         };
 
         Problem(await Change(TypeAlone), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
 
         other.Should().BeOfType<NoContent>();
-        _jobs.Stored.Should().HaveCount(2, "the one of the request that failed stays, and is closed by the follow-up");
+        _jobs.Single();
     }
 
     [Fact]

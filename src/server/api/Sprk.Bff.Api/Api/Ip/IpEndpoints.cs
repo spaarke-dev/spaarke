@@ -58,8 +58,11 @@ public static class IpEndpoints
             .WithDescription("Changes a right's office, IP type, filing type, application or international number, or family, or " +
                 "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
                 "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller, but a change that gives a right another " +
-                "filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
-                "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written); for a right, " +
+                "parent, filing type or filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
+                "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written; 500 ip_check_failed when Dataverse refuses " +
+                "the transaction, or when the route of a filing type or the filing date of a parent cannot be determined; nothing is written). With another parent the right's owner is " +
+                "settled in the same request: 403 record_creation.denied when the caller may not make the change, 409 with reasonCode record_owner_unsettled when it was not settled after the write " +
+                "(the change may or may not be saved; reload the record). For a right, " +
                 "the caller's Write on it is confirmed first (403 record_creation.denied; 503 when a question gets no answer), then its stored status " +
                 "(500 ip_check_failed when it cannot be confirmed; 409 ip_change_conflict when the right changed); " +
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
@@ -76,7 +79,8 @@ public static class IpEndpoints
                 "code is another one, or a validation gets another European patent and nothing else changes: then its Action takes the new date in the same transaction. " +
                 "503 ip_save_not_confirmed: the change may be saved; reload the record. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
                 "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated), " +
-                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand) and " +
+                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand), " +
+                "ip_filing_type.action_not_created (no Action was created for the new filing type) and " +
                 "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
                 "the base-date route), and, when a right that is a PCT application or a European patent afterwards gets another filing date, " +
                 "ip_filing_date.others_follow and ip_filing_date.tasks_keep_dates. While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a right " +

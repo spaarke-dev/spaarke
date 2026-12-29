@@ -164,11 +164,10 @@ public sealed class IpUnfinishedListTests
     public async Task AChangeThatDidNotHappen_GivesNoEntry()
     {
         Change(1, RightAt(N(1), PctType, date: Old));
-        Change(2, RightAt(N(2), DirectType, modified: Now.AddHours(-3)), kinds: IpFactsChangeKind.Parent);
-        Change(3, RightAt(N(3), DirectType, modified: Now.AddHours(-3)), refused: [new(N(3), "x")], kinds: [IpFactsChangeKind.FilingType, IpFactsChangeKind.FilingDate]);
+        Change(2, RightAt(N(2), DirectType, date: Old), refused: [new(N(2), "x")], kinds: [IpFactsChangeKind.FilingType, IpFactsChangeKind.FilingDate]);
         Exactly(await ReadAsync());
 
-        // The controls: the same requests, on rights that were changed; and an entry date, which is changed with its request.
+        // The controls: the same request, on a right that was changed; another parent alone, stored with its request; and an entry date, which is changed with its request.
         var changed = RightAt(N(4), PctType, date: New);
         Change(4, changed);
         var moved = RightAt(N(5), DirectType, modified: Now.AddHours(-1));
@@ -178,6 +177,21 @@ public sealed class IpUnfinishedListTests
         var since = Now.AddHours(-2);
         Exactly(await ReadAsync(), Entry(IpUnfinishedList.ChangeOpen, changed, since: since), Entry(IpUnfinishedList.ChangeOpen, moved, since: since),
             Entry(IpUnfinishedList.ChangeOpen, entered, since: since));
+    }
+
+    /// <summary>A parent change that was put back: its first request is of a change that did not happen, and its second, stored after the right was put back, is listed.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheSecondRequestOfAParentChangeThatWasPutBack_IsListed(bool withADate)
+    {
+        var right = RightAt(N(1), ValidationType, date: Old, modified: Now.AddHours(-2).AddSeconds(-5));
+        IpFactsChangeKind[] kinds = withADate ? [IpFactsChangeKind.Parent, IpFactsChangeKind.FilingDate] : [IpFactsChangeKind.Parent];
+        if (withADate)
+            Change(1, right, TimeSpan.FromHours(3), replaced: Old, kinds: kinds);
+        Change(2, right, TimeSpan.FromHours(2), replaced: New, kinds: kinds);
+
+        Exactly(await ReadAsync(), Entry(IpUnfinishedList.ChangeOpen, right, since: Now.AddHours(-2)));
     }
 
     public static TheoryData<string> WaysARowCannotBeUsed => new(["changed", "closed", "created", "content", "status", "on behalf"]);

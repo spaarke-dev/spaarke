@@ -20,8 +20,9 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-ip-module-r1: the Ontology writer's code neither reads nor writes a right's two base dates (<c>sprk_filingdate</c>,
-/// <c>sprk_nationalphaseentrydate</c>), and runs no shared rule that reads them. <c>scripts/Set-IpFieldSecurity.ps1 -Target IpRightBaseDates -Verify</c>
-/// states this when it leaves the Ontology writer out of its questions; a change here changes that statement.
+/// <c>sprk_nationalphaseentrydate</c>), its filing type (<c>sprk_filingtypeid</c>) or its parent (<c>sprk_parentrightid</c>), and runs no shared rule that
+/// reads them. <c>scripts/Set-IpFieldSecurity.ps1 -Verify</c> states this for the targets <c>IpRightBaseDates</c> and <c>IpRightTypeAndParent</c> when it
+/// leaves the Ontology writer out of its questions; a change here changes that statement. Below, "a date" stands for each of the four columns.
 /// <para><b>Where that code runs.</b> The identity signs in at one place, <c>OntologyWriterDataverseClient</c>, and only the types on
 /// <see cref="Holders"/> and <see cref="IdentityOnly"/> have that client.</para>
 /// <list type="number">
@@ -38,6 +39,10 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para><b>Limits.</b> Calls are followed to the method they name. A call through an interface or a delegate that the application makes on its own client
 /// is not followed: it runs under the application's identity, which rule 1 keeps apart. A column name put together from parts is not seen.</para>
+/// <para><b>The two maps of a record's parents</b> (<see cref="ParentMaps"/>) name the parent of a right among the parent lookups of every table: the
+/// writer's types ask them which records a Signal or a decision belongs to. The rows of a right that such a walk reads are read with the application's
+/// client, because the maps' types do not have the writer's (<see cref="TheParentMapsAreKeptApart"/>) and what the writer's client returns is a Signal or
+/// a Decision Record (<see cref="Reads"/>). The parent column in these two maps alone is therefore no reader; any other of the four columns there is.</para>
 /// <para><b>Maintenance.</b> When one of these types needs a base date, do not list it here: give the Ontology writer Read on the columns in its own
 /// profile and take it back into the <c>-Verify</c> questions, with uac-r2's agreement. A new read of another table goes on <see cref="Reads"/>.</para>
 /// </remarks>
@@ -72,11 +77,22 @@ public class OntologyWriterBaseDateGuardTests
         [Signals + "DecisionRecordWriter::VerifySecureOwnerAsync"] = "sprk_decisionrecord",
     };
 
+    /// <summary>The types whose static maps hold the parent lookups of every table.</summary>
+    internal static readonly IReadOnlySet<string> ParentMaps = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "Sprk.Bff.Api.Services.Access.SecureChildLineage", "Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver",
+    };
+
+    private static readonly string[] TypeAndParent = [IpNumbering.FilingTypeColumn, IpClassification.ParentColumn];
+
     private static readonly HashSet<string> IdentityMembers = new(StringComparer.Ordinal) { ".ctor", "GetWriterUserIdAsync" };
 
     private static readonly HashSet<string> ReadMembers = new(StringComparer.Ordinal) { "RetrieveAsync", "RetrieveMultipleAsync", "RetrieveByAlternateKeyAsync" };
 
-    private static readonly Regex Dates = WholeName([IpBaseDateMap.FilingDateColumn, IpBaseDateMap.NationalPhaseEntryDateColumn]);
+    /// <summary>The four columns, the two lookups in every spelling the platform has for them.</summary>
+    private static readonly Regex Dates = new(
+        WholeName([IpBaseDateMap.FilingDateColumn, IpBaseDateMap.NationalPhaseEntryDateColumn])
+        + $"|(?<![A-Za-z0-9])_?({string.Join('|', TypeAndParent)})(_value)?(?![A-Za-z0-9_])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     private static readonly Regex IpTable = new("(?<![A-Za-z0-9_])sprk_ip[a-z]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
@@ -260,11 +276,14 @@ public class OntologyWriterBaseDateGuardTests
     /// <summary>The calls that lead from the types on <paramref name="holders"/> to a method that names a date or belongs to a shared rule that reads one,
     /// each as the way there. A closure, an async body and a method handed on as a delegate count as called where they are named; a static list counts
     /// where it is read, when its type fills it with a date.</summary>
-    internal static List<string> PathsToTheDates(IReadOnlyList<ModuleDefinition> modules, IReadOnlySet<string> holders)
+    internal static List<string> PathsToTheDates(IReadOnlyList<ModuleDefinition> modules, IReadOnlySet<string> holders, IReadOnlySet<string>? parentMaps = null)
     {
         var bodies = Bodies(modules);
+        bool InAParentMap(string initializer, string text) =>
+            text == IpClassification.ParentColumn && (parentMaps ?? ParentMaps).Contains(initializer[..^"::.cctor".Length]);
         var listTypes = bodies.Where(m => m.Key.EndsWith("::.cctor", StringComparison.Ordinal))
-            .Where(m => CodeOf(m).Any(i => i.Operand is string text && Dates.IsMatch(text) || i.Operand is MethodReference { DeclaringType.Name: nameof(IpBaseDateMap) }))
+            .Where(m => CodeOf(m).Any(i => i.Operand is string text && Dates.IsMatch(text) && !InAParentMap(m.Key, text)
+                || i.Operand is MethodReference { DeclaringType.Name: nameof(IpBaseDateMap) }))
             .Select(m => m.Key[..^"::.cctor".Length]).ToHashSet(StringComparer.Ordinal);
 
         bool Names(Instruction i) => i.Operand switch
@@ -310,8 +329,25 @@ public class OntologyWriterBaseDateGuardTests
 
         var paths = PathsToTheDates(modules, Holders);
         Assert.True(paths.Count == 0,
-            "The Ontology writer's code reaches a reader of a right's base dates. Give it Read on the columns in its own profile, and take it back into the questions of "
+            "The Ontology writer's code reaches a reader of a right's base dates, filing type or parent. Give it Read on the columns in its own profile, and take it back into the questions of "
             + "Set-IpFieldSecurity.ps1 -Verify, with uac-r2's agreement:\n  " + string.Join("\n  ", paths));
+    }
+
+    [Fact(DisplayName = "Ontology writer and the parent: the two maps of a record's parents do not have the writer's client, and only they are let through")]
+    public void TheParentMapsAreKeptApart()
+    {
+        using var bff = Module(typeof(Program));
+        using var shared = Module(typeof(DataverseServiceClientImpl));
+        Assert.Empty(ParentMaps.Intersect(Holders.Concat(IdentityOnly)));
+
+        // Must fire: each map without its entry, from the writer's types; an entry that is no longer needed fails here, too.
+        foreach (var map in ParentMaps)
+            Assert.NotEmpty(PathsToTheDates([bff, shared], Holders, ParentMaps.Where(m => m != map).ToHashSet(StringComparer.Ordinal)));
+
+        // Must fire: a list with a date, also when its type is let through for the parent.
+        using var module = Module(typeof(OntologyWriterDateFixtures));
+        Assert.Contains($"{Here}{nameof(OntologyWriterDateFixtures)}::{nameof(OntologyWriterDateFixtures.UsesItsOwnList)}",
+            PathsToTheDates([module, shared], One(nameof(OntologyWriterDateFixtures)), One(nameof(OntologyWriterDateListFixture))));
     }
 
     [Theory(DisplayName = "Ontology writer and the base dates, controls (must fire): the server's own readers of the dates are found")]
@@ -334,6 +370,15 @@ public class OntologyWriterBaseDateGuardTests
         Assert.Empty(IpStageChange.NonRoutineCloseColumns.Intersect(IpBaseDateMap.BaseDateColumns, StringComparer.OrdinalIgnoreCase));
         foreach (var column in IpBaseDateMap.BaseDateColumns)
             Assert.Equal([column], DecisionRecordWriter.IpCloseStrayAttributes(new Entity("sprk_ipright", Guid.NewGuid()) { [column] = DateTime.UtcNow }));
+    }
+
+    [Fact(DisplayName = "Ontology writer, the filing type and the parent: its one update of a right carries neither")]
+    public void TheUpdateOfARightCarriesNeitherTypeNorParent()
+    {
+        Assert.Equal("sprk_filingtypeid, sprk_parentrightid", string.Join(", ", TypeAndParent));
+        Assert.Empty(IpStageChange.NonRoutineCloseColumns.Intersect(TypeAndParent, StringComparer.OrdinalIgnoreCase));
+        foreach (var column in TypeAndParent)
+            Assert.Equal([column], DecisionRecordWriter.IpCloseStrayAttributes(new Entity("sprk_ipright", Guid.NewGuid()) { [column] = new EntityReference("sprk_x", Guid.NewGuid()) }));
     }
 
     // ── Controls ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -397,6 +442,10 @@ public class OntologyWriterBaseDateGuardTests
     [InlineData(nameof(OntologyWriterDateFixtures.RunsTheSharedRead), true)]
     [InlineData(nameof(OntologyWriterDateFixtures.AsksAnotherType), true)]
     [InlineData(nameof(OntologyWriterDateFixtures.HandsItOn), true)]
+    [InlineData(nameof(OntologyWriterDateFixtures.NamesTheFilingType), true)]
+    [InlineData(nameof(OntologyWriterDateFixtures.NamesTheParentInASelect), true)]
+    [InlineData(nameof(OntologyWriterDateFixtures.BindsTheParent), true)]
+    [InlineData(nameof(OntologyWriterDateFixtures.NamesAnotherLookup), false)]
     [InlineData(nameof(OntologyWriterDateFixtures.ReadsOtherDates), false)]
     [InlineData(nameof(OntologyWriterDateFixtures.RunsAnotherSharedRead), false)]
     public void AReaderOfTheDates_Fires(string fixture, bool fires)
@@ -488,7 +537,7 @@ internal static class OntologyWriterReadFixture
     internal static Task<Entity> ASignal(OntologyWriterDataverseClient writer, Guid id) => writer.RetrieveAsync("sprk_signal", id, ["sprk_name"]);
 }
 
-/// <summary>MUST FIRE, except the last two.</summary>
+/// <summary>MUST FIRE, except the last three.</summary>
 internal static class OntologyWriterDateFixtures
 {
     internal static DateTime? NamesTheColumn(Entity right) => right.GetAttributeValue<DateTime?>("sprk_filingdate");
@@ -504,12 +553,20 @@ internal static class OntologyWriterDateFixtures
     internal static async Task<bool> RunsTheSharedRead(IpRecordLookup read, Guid id, CancellationToken ct)
     {
         await Task.Yield();
-        return (await IpFilingTypeReader.ReadParentRightAsync(read, id, ct)).State == IpRecordReadState.Read;
+        return (await IpFilingTypeReader.ReadParentRightAsync(read, id, null, ct)).State == IpRecordReadState.Read;
     }
 
     internal static bool AsksAnotherType(Entity right) => OntologyWriterDateReaderFixture.HasDate(right);
 
     internal static bool HandsItOn(IEnumerable<Entity> rights) => rights.Any(OntologyWriterDateReaderFixture.HasEntryDate);
+
+    internal static EntityReference? NamesTheFilingType(Entity right) => right.GetAttributeValue<EntityReference>("sprk_filingtypeid");
+
+    internal static string NamesTheParentInASelect(Guid id) => $"sprk_iprights({id})?$select=sprk_name,_sprk_parentrightid_value";
+
+    internal static Dictionary<string, object> BindsTheParent(Guid id) => new() { ["sprk_ParentRightId@odata.bind"] = $"/sprk_iprights({id})" };
+
+    internal static string NamesAnotherLookup(Guid id) => $"sprk_iprights({id})?$select=_sprk_filingtypeid2_value,_sprk_officeid_value,sprk_parentrightidname";
 
     internal static DateTime? ReadsOtherDates(Entity right) => right.GetAttributeValue<DateTime?>("sprk_grantdate") ?? right.GetAttributeValue<DateTime?>("sprk_targetfilingdate");
 

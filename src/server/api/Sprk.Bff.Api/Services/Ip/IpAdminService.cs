@@ -1,3 +1,5 @@
+using System.Data;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
@@ -6,6 +8,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Signals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -17,8 +20,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Filing type (FR-04).</b> A firm may change only the three firm columns of a filing-type row: <c>sprk_firmnameoverride</c>,
 /// <c>sprk_ishidden</c> and <c>sprk_firmsuffixoverride</c>. Any other column named (the code, offices, route, kind, subtype, parent
 /// rule, required links or facts, an id) is refused <see cref="IpErrorCodes.ReferenceRowProtected"/> before any read, and no route
-/// creates a row. The change is read and written AS THE CALLER (the roles script gives IP Administrator Write on the table), so
-/// Dataverse still decides the row.</para>
+/// creates a row. The row is read AS THE CALLER first, and then written by the application, exactly the columns the body names, conditional on
+/// the version the caller read. That write belongs to the IP Administrator role: it takes the acting administrator, whom only the filter's
+/// decision names. Enforced by: <c>IpFilingTypeAdministratorWriteGuardTests</c>.</para>
 /// <para><b>Numbering pattern (FR-15).</b> One Dataverse environment variable, <see cref="IpNumberSettings.DefinitionSchemaName"/>,
 /// holds the pattern and scope as one JSON value (task 024). The read and write are app-only (an administrator holds no right on the
 /// platform tables); the pattern is validated by <see cref="IpNumberPattern.Parse"/> before anything is written, and the definition is
@@ -33,7 +37,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (organisation auditing is on) and the write is the administrator's own, so the audit row names the administrator, the time and the old
 /// and new values. Table auditing is OFF today on <c>sprk_ipfilingtype_ref</c> and <c>environmentvariablevalue</c>, so those two changes
 /// are recorded by the structured <c>[IP-ADMIN]</c> log line (acting systemuserid, record id, columns; never a name or a number)
-/// until the owner enables table auditing there (notes/task-027-notes.md). The numbering set is app-only, so Dataverse would name the BFF.</para>
+/// until the owner enables table auditing there (notes/task-027-notes.md). Both are written by the application, so Dataverse would name the BFF.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="IpKeyFieldChange"/> (typed change as the caller; its
 /// reads, refusal mapping and version handling are reused, not copied), <see cref="IpNumberSettings"/> and
 /// <see cref="IpReferenceNumberAllocator"/> (the seam task 024 left for this task). Extension: the key-field change refuses the number
@@ -130,21 +134,22 @@ internal static class IpAdminService
     }
 
     /// <summary>
-    /// Changes the firm columns of filing type <paramref name="id"/>, as the caller: shape, then the row read (a row the caller cannot read
-    /// and a missing row are one 404), then ONE version-conditional PATCH. Never creates a row.
+    /// Changes the firm columns of filing type <paramref name="id"/>: shape, then the row read as the caller (a row the caller cannot read
+    /// and a missing row are one 404), then ONE version-conditional update by the application. Never creates a row. A version that moved is 409
+    /// <see cref="IpErrorCodes.ChangeConflict"/>; a write that got any other answer, or none, is 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>.
     /// </summary>
+    /// <param name="administrator">The caller, as the administrator filter decided it on this request. Not optional: there is no such write without one.</param>
     internal static async Task<IResult> ChangeFilingTypeAsync(
-        Guid id, JsonElement body, IDataverseUserClient user, Guid? actor, ILogger logger, string traceId, CancellationToken ct)
+        Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, Guid administrator, ILogger logger, string traceId, CancellationToken ct)
     {
         var (change, refusal) = ParseFilingTypeChange(body);
         if (refusal is not null)
         {
-            logger.LogWarning("[IP-ADMIN] filing type {Id}: refused {Code} (actor={Actor}, traceId={TraceId})", id, refusal.Code, actor, traceId);
+            logger.LogWarning("[IP-ADMIN] filing type {Id}: refused {Code} (actor={Actor}, traceId={TraceId})", id, refusal.Code, administrator, traceId);
             return IpKeyFieldChange.Problem(StatusCodes.Status400BadRequest, refusal.Code, $"Nothing was changed: {refusal.Detail}", traceId);
         }
 
-        var path = $"{FilingTypeEntitySet}({id:D})";
-        var stored = await user.GetAsync($"{path}?$select=versionnumber", ct).ConfigureAwait(false);
+        var stored = await user.GetAsync($"{FilingTypeEntitySet}({id:D})?$select=versionnumber", ct).ConfigureAwait(false);
         if (!stored.IsSuccess)
         {
             return stored.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
@@ -158,45 +163,40 @@ internal static class IpAdminService
                 "The filing type could not be read, so nothing was changed.", traceId);
         }
 
-        var patch = new JsonObject();
-        var columns = new List<string>();
+        // An empty value is DBNull: a C# null would be left out of the update.
+        var fields = new Dictionary<string, object>(StringComparer.Ordinal);
         if (change!.NamedName)
-        {
-            patch[FirmNameColumn] = change.Name;
-            columns.Add(FirmNameColumn);
-        }
-
+            fields[FirmNameColumn] = change.Name ?? (object)DBNull.Value;
         if (change.NamedHidden)
-        {
-            patch[HiddenColumn] = change.Hidden;
-            columns.Add(HiddenColumn);
-        }
-
+            fields[HiddenColumn] = change.Hidden;
         if (change.NamedSuffix)
-        {
-            patch[FirmSuffixColumn] = change.Suffix;
-            columns.Add(FirmSuffixColumn);
-        }
+            fields[FirmSuffixColumn] = change.Suffix ?? (object)DBNull.Value;
 
-        var written = await user.PatchAsync(path, patch.ToJsonString(), version, ct).ConfigureAwait(false);
-        if (written.IsSuccess)
+        var columns = string.Join(",", fields.Keys);
+        ct.ThrowIfCancellationRequested();
+        try
         {
-            logger.LogInformation("[IP-ADMIN] filing type {Id}: changed {Columns} (actor={Actor}, traceId={TraceId})",
-                id, string.Join(",", columns), actor, traceId);
-            return Results.NoContent();
+            // Not the request's token: a write that was sent has its outcome logged.
+            await entities.UpdateIfRowVersionMatchesAsync(
+                IpNumbering.FilingTypeTable, id, version.ToString(CultureInfo.InvariantCulture), fields, CancellationToken.None).ConfigureAwait(false);
         }
-
-        if (written.StatusCode == StatusCodes.Status412PreconditionFailed)
+        catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
+            logger.LogWarning("[IP-ADMIN] filing type {Id}: refused at the write: {Code} (actor={Actor}, traceId={TraceId})",
+                id, IpErrorCodes.ChangeConflict, administrator, traceId);
             return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
                 "The filing type changed while this change was being made, so nothing was changed. Reload it and try again.", traceId);
         }
+        catch (Exception ex)
+        {
+            logger.LogError("[IP-ADMIN] filing type {Id}: the write of {Columns} was not confirmed ({ExceptionType}) (actor={Actor}, traceId={TraceId})",
+                id, columns, ex.GetType().Name, administrator, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
+                "The change could not be confirmed. Reload the filing type to see whether it was saved before trying again.", traceId);
+        }
 
-        logger.LogWarning("[IP-ADMIN] filing type {Id}: the write failed (status {Status}, {ErrorCode}) (traceId={TraceId})",
-            id, written.StatusCode, written.ErrorCode, traceId);
-        return written.StatusCode == StatusCodes.Status404NotFound
-            ? IpKeyFieldChange.NotFound(traceId)
-            : IpKeyFieldChange.CallerFailure(written, traceId);
+        logger.LogInformation("[IP-ADMIN] filing type {Id}: changed {Columns} (actor={Actor}, traceId={TraceId})", id, columns, administrator, traceId);
+        return Results.NoContent();
     }
 
     // ── Numbering pattern ────────────────────────────────────────────────────────────────────────────────────────────

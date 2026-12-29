@@ -40,7 +40,7 @@ namespace Spaarke.ArchTests;
 /// joins a block with uac-r2's sign-off, and the deployed build that makes it writer-only is what the target's confirmation switch states.</remarks>
 public class IpFieldSecurityTargetsGuardTests
 {
-    private static readonly string[] TargetNames = ["IpRenewalInstruction", "IpRenewalRow", "IpRightBaseDates", "IpRightLastChangedBy", "IpRightStatus"];
+    private static readonly string[] TargetNames = ["IpRenewalInstruction", "IpRenewalRow", "IpRightBaseDates", "IpRightLastChangedBy", "IpRightStatus", "IpRightTypeAndParent"];
 
     /// <summary>The targets that ship in the SpaarkeMaster source: <c>IsSecured</c> 1 and the profile rows. A target joins this list and the source in one
     /// change, once the BFF build that it needs is in every environment that takes that package (DEF-51).</summary>
@@ -75,6 +75,7 @@ public class IpFieldSecurityTargetsGuardTests
         ],
         ["IpRightStatus"] = ["sprk_ipright.sprk_closedreasonid", "sprk_ipright.sprk_lifecycle", "sprk_ipright.sprk_stageid"],
         ["IpRightBaseDates"] = ["sprk_ipright.sprk_filingdate", "sprk_ipright.sprk_nationalphaseentrydate"],
+        ["IpRightTypeAndParent"] = ["sprk_ipright.sprk_filingtypeid", "sprk_ipright.sprk_parentrightid"],
         ["IpRightLastChangedBy"] = ["sprk_ipright.sprk_keychangebyid"],
     };
 
@@ -86,11 +87,13 @@ public class IpFieldSecurityTargetsGuardTests
 
     /// <summary>Not writer-only and still secured: a create takes them, and after create every generic update and every field mapping refuses them
     /// (<see cref="RecordTableRule.FixedAfterCreateColumns"/> and <see cref="RecordTableRule.MappingProtectedColumns"/>, both required). These are
-    /// exactly the right's base dates (<see cref="IpBaseDateRule.BaseDateColumns"/>).</summary>
+    /// exactly the right's base dates (<see cref="IpBaseDateRule.BaseDateColumns"/>), its filing type and its parent.</summary>
     private static readonly IReadOnlyDictionary<string, string> ChangedByTheApplication = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["sprk_ipright.sprk_filingdate"] = "A create takes it; after create the typed base-date and key-field changes check as the person and write it as the application.",
+        ["sprk_ipright.sprk_filingtypeid"] = "A create takes it; after create the typed key-field change checks as the person and writes it as the application.",
         ["sprk_ipright.sprk_nationalphaseentrydate"] = "A create takes it; after create the typed base-date change checks as the person and writes it as the application.",
+        ["sprk_ipright.sprk_parentrightid"] = "A create takes it; after create the typed key-field change checks as the person and writes it as the application.",
     };
 
     private const string Landing = "Landing column: only the import writer writes it. Outside DEF-40's required list.";
@@ -232,12 +235,14 @@ public class IpFieldSecurityTargetsGuardTests
         Assert.All(NotSecured.Values.Concat(CreatedByTheApplication.Values).Concat(ChangedByTheApplication.Values), reason => Assert.False(string.IsNullOrWhiteSpace(reason)));
     }
 
-    [Fact(DisplayName = "IP field security: the columns a create takes and only the application changes are the right's base dates, all in one target")]
-    public void TheColumnsTheApplicationChanges_AreTheBaseDates()
+    [Fact(DisplayName = "IP field security: the columns a create takes and only the application changes are the right's base dates, its filing type and its parent, in two targets")]
+    public void TheColumnsTheApplicationChanges_AreTheBaseDatesTheTypeAndTheParent()
     {
         var baseDates = IpBaseDateRule.BaseDateColumns.Select(c => $"{IpFamilyInvariant.RightTable}.{c}").Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(baseDates, ChangedByTheApplication.Keys.Order(StringComparer.Ordinal));
+        List<string> typeAndParent = [$"{IpFamilyInvariant.RightTable}.{IpIdentity.FilingTypeColumn}", $"{IpFamilyInvariant.RightTable}.{IpClassificationRules.ParentColumn}"];
+        Assert.Equal(baseDates.Concat(typeAndParent).Order(StringComparer.Ordinal), ChangedByTheApplication.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(baseDates, Blocks(ListText())["IpRightBaseDates"].Order(StringComparer.Ordinal));
+        Assert.Equal(typeAndParent, Blocks(ListText())["IpRightTypeAndParent"].Order(StringComparer.Ordinal));
         Assert.Empty(ChangedByTheApplication.Keys.Intersect(CreatedByTheApplication.Keys));
     }
 
@@ -594,8 +599,8 @@ public class IpFieldSecurityTargetsGuardTests
         return document;
     }
 
-    [Fact(DisplayName = "IP field security: the list holds the five targets and one column no target secures, which every generic write refuses")]
-    public void TheListHoldsTheFiveTargets()
+    [Fact(DisplayName = "IP field security: the list holds the six targets and one column no target secures, which every generic write refuses")]
+    public void TheListHoldsTheSixTargets()
     {
         var blocks = Blocks(ListText());
 

@@ -368,6 +368,17 @@ internal sealed class UpdateRecordActionCore
                 throw DataverseUpdateHandler.RecordNotFoundRefusal(
                     input.EntityLogicalName, input.ImpersonateSystemUserId, DataverseUpdateHandler.CarriesLookupBind(updatePayload.Keys));
             }
+            finally
+            {
+                // #4817: a contact or an organization carries a standing grant, so the request (if any) forgets what it read of it.
+                // This core's constructor is frozen (task 031), so the accessor comes from a scope.
+                if (Sprk.Bff.Api.Infrastructure.ExternalAccess.RequestAccessMemo.CarriesStandingGrant(input.EntityLogicalName))
+                {
+                    using var requestScope = _scopeFactory.CreateScope();
+                    Sprk.Bff.Api.Infrastructure.ExternalAccess.RequestAccessMemo.ForgetAfterRecordWrite(
+                        requestScope.ServiceProvider.GetService<IHttpContextAccessor>()?.HttpContext, input.EntityLogicalName);
+                }
+            }
 
             Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.SignalAfterWrite(acceptedChange, _logger);
         }

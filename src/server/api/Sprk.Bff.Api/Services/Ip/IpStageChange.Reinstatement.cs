@@ -373,7 +373,7 @@ internal static partial class IpStageChange
             }
 
             // CreateFailed is the transaction that was sent and gave no answer that says it was refused: it may have committed.
-            return ex.Reason == DecisionRecordRefusalReason.CreateFailed
+            return ex.Reason == DecisionRecordRefusalReason.CreateFailed && !IpKeyFieldChange.TransactionRefused(ex.InnerException)
                 ? Refuse(id, StatusCodes.Status500InternalServerError, IpErrorCodes.ReinstatementNotConfirmed,
                     "The reinstatement could not be confirmed, so the right may already be reinstated. Send the same answers again: it is never recorded twice.",
                     logger, traceId)

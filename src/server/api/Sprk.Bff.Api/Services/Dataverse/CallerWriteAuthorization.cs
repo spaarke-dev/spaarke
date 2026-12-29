@@ -127,10 +127,13 @@ internal static class CallerWriteAuthorization
     }
 
     /// <summary>The columns of an IP right a create may name while they are field-secured, because the right's create rules decide on their values: the stage
-    /// the right starts in, its filing date and its national-phase entry date. A closed list of its own: a further column needs its own decision, also one
+    /// the right starts in, its filing date, its national-phase entry date, its filing type and its parent. A closed list of its own: a further column needs its own decision, also one
     /// that joins <see cref="Ip.IpBaseDateRule.BaseDateColumns"/>.</summary>
     internal static readonly IReadOnlyList<string> SecuredColumnsOfANewRight =
-        [Ip.IpClassificationRules.StageColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.FilingDateColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.NationalPhaseEntryDateColumn];
+    [
+        Ip.IpClassificationRules.StageColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.FilingDateColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.NationalPhaseEntryDateColumn,
+        Ip.IpIdentity.FilingTypeColumn, Ip.IpClassificationRules.ParentColumn,
+    ];
 
     private static bool IsDecidedByTheRulesOfANewRight(string table, string column) =>
         string.Equals(table.Trim(), Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
@@ -147,11 +150,13 @@ internal static class CallerWriteAuthorization
         // #2799 (uac-r2): and a LOCKED invoice-family column (InvoiceFamilyLockedWrite.LockedColumnsOf) — secured so that only this
         // server writes it — for the same reason: what this server asks before writing it is (2) (AppendTo AS THE CALLER on
         // every record a lookup names) and (1) (the table's Create and Append), and the create is written app-only.
-        // spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22 the stage, 2026-12-28 the dates): and the stage a new IP right starts in, its filing date and
-        // its national-phase entry date (SecuredColumnsOfANewRight) — secured so that only this server writes them — for the same reason: what this
-        // server asks before writing them is (2) (AppendTo AS THE CALLER on the stage row; a date names no record), (1), and the right's create rules,
-        // which decide on them: the stage by IpStatusRules.CheckAsync, IpBaseDateRule.CreateRule and IpCreateApprovalRule; the dates by
-        // IpInternationalFilingDateRule.CreateRule (a filing date that comes from the parent is the parent's, in every stage) and IpBaseDateRule.CreateRule.
+        // spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22 the stage, 2026-12-28 the dates, 2026-12-29 the filing type and the parent): and the stage a new
+        // IP right starts in, its filing date, its national-phase entry date, its filing type and its parent (SecuredColumnsOfANewRight) — secured so that
+        // only this server writes them — for the same reason: what this server asks before writing them is (2) (AppendTo AS THE CALLER on the stage, the
+        // filing type and the parent; a date names no record), (1), and the right's create rules, which decide on them: the stage by
+        // IpStatusRules.CheckAsync, IpBaseDateRule.CreateRule and IpCreateApprovalRule; the dates by IpInternationalFilingDateRule.CreateRule (a filing
+        // date that comes from the parent is the parent's, in every stage) and IpBaseDateRule.CreateRule; the filing type and the parent by
+        // IpClassificationRules.CheckAsync.
         // Those rules run only on the create pipeline, so only it may ask this question (CreateCheckCallSiteGuardTests).
         var bffManaged = BffManagedPairColumnsOf(table);
         var locked = InvoiceFamilyLockedWrite.LockedColumnsOf(table);

@@ -98,6 +98,10 @@ public partial class IpStoredStatusCheckTests
         _ = new IpJobRows(_application, Me);
     }
 
+    private const string TypeValue = "_sprk_filingtypeid_value", ParentValue = "_sprk_parentrightid_value";
+
+    private static readonly Guid Parent = Guid.Parse("0d400000-0000-4000-8000-0000000000da");
+
     private static string RightPath => $"sprk_iprights({RightId:D})";
 
     private Dictionary<string, object?> Stored => _caller.Rows[RightPath];
@@ -133,7 +137,10 @@ public partial class IpStoredStatusCheckTests
                                                || r.StartsWith("sprk_ipstage_refs", StringComparison.Ordinal), "no rule ran");
 
         var said = string.Join("\n", _log.Messages.Append(JsonSerializer.Serialize(problem.ProblemDetails)));
-        foreach (var value in new[] { ClosedStage.ToString("D"), Filed.ToString("D"), NotFiled.ToString("D"), Closed.ToString(), Pending.ToString() })
+        foreach (var value in new[]
+                 {
+                     ClosedStage.ToString("D"), Filed.ToString("D"), NotFiled.ToString("D"), Closed.ToString(), Pending.ToString(), FilingType.ToString("D"), Parent.ToString("D"),
+                 })
             said.Should().NotContain(value, "neither the answer nor the log carries a stored value");
         return problem.ProblemDetails.Detail!;
     }
@@ -141,7 +148,7 @@ public partial class IpStoredStatusCheckTests
     public static TheoryData<string> Routes => new() { StageRoute, KeyFieldRoute, BaseDateRoute };
 
     // =====================================================================================
-    // A difference in any of the three
+    // A difference in any of the five
     // =====================================================================================
 
     public static TheoryData<string, string[], string> RoutesAndHiddenColumns
@@ -153,6 +160,9 @@ public partial class IpStoredStatusCheckTests
             {
                 data.Add(route, [ReasonValue], "sprk_closedreasonid");
                 data.Add(route, [StageValue, LifecycleValue], "sprk_stageid,sprk_lifecycle");
+                data.Add(route, [TypeValue], "sprk_filingtypeid");
+                data.Add(route, [ParentValue], "sprk_parentrightid");
+                data.Add(route, [TypeValue, ParentValue], "sprk_filingtypeid,sprk_parentrightid");
                 data.Add(route, [StageValue, LifecycleValue, ReasonValue], "sprk_stageid,sprk_closedreasonid,sprk_lifecycle");
             }
 
@@ -164,6 +174,7 @@ public partial class IpStoredStatusCheckTests
     [MemberData(nameof(RoutesAndHiddenColumns))]
     public async Task AStoredValueTheCallersReadDoesNotHold_IsCheckFailed_TheAnswerIsNeutral_AndTheLogNamesTheColumns(string route, string[] hidden, string columns)
     {
+        Stored[ParentValue] = Parent.ToString("D");
         _caller.Masked.UnionWith(hidden);
 
         Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
@@ -242,6 +253,30 @@ public partial class IpStoredStatusCheckTests
         Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
         _log.Messages.Should().ContainSingle(m => m.Contains("Columns: sprk_lifecycle ", StringComparison.Ordinal));
+    }
+
+    /// <summary>Not empty but different: the two reads hold two filing types, or two parents.</summary>
+    [Theory]
+    [InlineData(StageRoute, "sprk_filingtypeid")]
+    [InlineData(KeyFieldRoute, "sprk_filingtypeid")]
+    [InlineData(BaseDateRoute, "sprk_filingtypeid")]
+    [InlineData(StageRoute, "sprk_parentrightid")]
+    [InlineData(KeyFieldRoute, "sprk_parentrightid")]
+    [InlineData(BaseDateRoute, "sprk_parentrightid")]
+    public async Task AnotherFilingTypeOrParentOfTheSameVersion_IsCheckFailed(string route, string column)
+    {
+        Stored[ParentValue] = Parent.ToString("D");
+        _application.Setup(a => a.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                var row = IpKeyFieldChangeTests.StoredAsApplication(_caller, table, id, columns);
+                row[column] = new EntityReference(row.GetAttributeValue<EntityReference>(column).LogicalName, Guid.NewGuid());
+                return Task.FromResult(row);
+            });
+
+        Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+
+        _log.Messages.Should().ContainSingle(m => m.Contains($"Columns: {column} ", StringComparison.Ordinal));
     }
 
     // =====================================================================================

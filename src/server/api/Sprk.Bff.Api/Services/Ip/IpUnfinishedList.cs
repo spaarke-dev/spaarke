@@ -220,7 +220,7 @@ internal static class IpUnfinishedList
                 notUsable.Count, string.Join(",", notUsable.Take(20)), IpProcessingJobStore.NotTrusted);
         }
 
-        var rights = await RightsAsync(entities, [.. changes.Select(c => c.Change.RightId).Distinct()], [IpBaseDateMap.FilingDateColumn, "modifiedon"], ct)
+        var rights = await RightsAsync(entities, [.. changes.Select(c => c.Change.RightId).Distinct()], [IpBaseDateMap.FilingDateColumn], ct)
             .ConfigureAwait(false);
         foreach (var (row, change) in changes.OrderBy(c => c.Row.CreatedOn).ThenBy(c => c.Row.Id))
         {
@@ -240,22 +240,15 @@ internal static class IpUnfinishedList
     }
 
     /// <summary>
-    /// Whether the change of a request did not happen, as far as the right shows it: it still has the filing date that the request says was replaced, or, for a
-    /// change of the parent or the filing type (whose request is created before the write), it was not changed since. In any other case the entry stays.
+    /// Whether the change of a request did not happen, as far as the right shows it: it still has the filing date that the request says was replaced. In any other
+    /// case the entry stays. A request is stored in the transaction of its change, so nothing else speaks against it. The second request of a parent change whose owner
+    /// was not settled (<see cref="IpKeyFieldChange"/>) comes after the right was put back and names the date the change gave it, which that right doesn't hold: it stays.
     /// </summary>
-    private static bool DidNotHappen(IpUnfinishedJobRow row, IpFactsChange change, Entity right)
-    {
-        if (change.Kinds.Any(k => k is IpFactsChangeKind.Parent or IpFactsChangeKind.FilingType)
-            && right.GetAttributeValue<DateTime?>("modifiedon") is { } modified && modified < row.CreatedOn.AddSeconds(-1))
-        {
-            return true;
-        }
-
-        // A closed request no longer has the replaced date, and an entry or Action date is changed in the same transaction as its request.
-        return row.Status == ProcessingJobStatus.Pending && change.Kinds.Contains(IpFactsChangeKind.FilingDate)
-            && !change.Kinds.Any(k => k is IpFactsChangeKind.EntryDate or IpFactsChangeKind.ActionDate)
-            && DateOf(right, IpBaseDateMap.FilingDateColumn) == change.ReplacedDate;
-    }
+    /// <remarks>A closed request no longer has the replaced date, and of an entry or Action date it names none.</remarks>
+    private static bool DidNotHappen(IpUnfinishedJobRow row, IpFactsChange change, Entity right) =>
+        row.Status == ProcessingJobStatus.Pending && change.Kinds.Contains(IpFactsChangeKind.FilingDate)
+        && !change.Kinds.Any(k => k is IpFactsChangeKind.EntryDate or IpFactsChangeKind.ActionDate)
+        && DateOf(right, IpBaseDateMap.FilingDateColumn) == change.ReplacedDate;
 
     /// <summary>The rights that take their filing date from <paramref name="origin"/> and do not hold it.</summary>
     private static async Task OtherDatesAsync(

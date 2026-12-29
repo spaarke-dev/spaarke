@@ -240,6 +240,25 @@ public sealed partial class IpFactsChangedJobTests
         (Count(result, "copied"), Count(result, "otherDate"), Count(result, "accepted"), Count(result, "closed")).Should().Be((2, 1, 7, 0));
     }
 
+    /// <summary>A change that was put back after a run had copied its date: its second request names that date as the one that was replaced, so the right below goes
+    /// back too, and one that never held it stays.</summary>
+    [Fact]
+    public async Task AChangeThatWasPutBackAfterACopy_IsFollowedByItsSecondRequest()
+    {
+        Right(N(1), Pct, NationalType, Old);
+        Right(N(2), Pct, NationalType, new DateOnly(2025, 1, 1));
+        Changed();
+        await Run();
+        DateOf(N(1)).Should().Be(New);
+
+        _rights[Pct]["sprk_filingdate"] = Old.ToDateTime(TimeOnly.MinValue);
+        Changed(SecondChangeId, replaced: New);
+        await Run();
+
+        DateOf(N(1)).Should().Be(Old);
+        DateOf(N(2)).Should().Be(new DateOnly(2025, 1, 1));
+    }
+
     [Fact]
     public async Task ARow_IsClosedByACompletePassThatStartedLateEnough_WithoutTheReplacedDateAndThePlace()
     {
@@ -1366,6 +1385,8 @@ public sealed partial class IpFactsChangedJobTests
     [Theory]
     [InlineData("a type that isn't there")]
     [InlineData("a route that is no choice")]
+    [InlineData("no route")]
+    [InlineData("a route that isn't known")]
     [InlineData("a date that is no date")]
     [InlineData("the PCT application's date is no date")]
     public async Task WhatCanNotBeUsed_LeavesTheRightOver_AndTheWalkGoesOn(string what)
@@ -1381,6 +1402,11 @@ public sealed partial class IpFactsChangedJobTests
             case "a route that is no choice":
                 _app.Setup(a => a.RetrieveAsync("sprk_ipfilingtype_ref", NationalType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new Entity("sprk_ipfilingtype_ref", NationalType) { ["sprk_route"] = "PCT" });
+                break;
+            case "no route":
+            case "a route that isn't known":
+                _app.Setup(a => a.RetrieveAsync("sprk_ipfilingtype_ref", NationalType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new Entity("sprk_ipfilingtype_ref", NationalType) { ["sprk_route"] = what == "no route" ? null : new OptionSetValue(659490099) });
                 break;
             case "a date that is no date":
                 _rights[N(1)]["sprk_filingdate"] = "soon";

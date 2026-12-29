@@ -112,27 +112,27 @@ public partial class IpKeyFieldChangeTests
     [Fact]
     public async Task ApplicationWrite_WithAnotherSecuredColumn_IsDenied_AndNothingIsWritten()
     {
-        foreach (var column in new[] { "sprk_parentrightid", IpIdentity.IdentityNumberColumn })
+        foreach (var column in new[] { IpIdentity.DiscriminatorColumn, IpIdentity.IdentityNumberColumn })
         {
             PhaseWorld(onPhase: true, PctOne, "2023-06-01");
             _caller.Secured.Clear();
-            _caller.Secured.UnionWith(["sprk_filingdate", column]);
+            _caller.Secured.UnionWith(["sprk_filingdate", "sprk_filingtypeid", "sprk_parentrightid", column]);
 
             Denied(await Change(Body(Parent(PctTwo))));
         }
     }
 
     [Fact]
-    public async Task ApplicationWrite_WithTheDateColumnsSecured_IsSaved()
+    public async Task ApplicationWrite_WithTheColumnsThisRouteDecidesSecured_IsSaved()
     {
         PhaseWorld(onPhase: true, PctOne, "2023-06-01");
-        _caller.Secured.UnionWith(["sprk_filingdate", "sprk_nationalphaseentrydate", IpKeyChangePerson.Column]);
+        _caller.Secured.UnionWith(["sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid", IpKeyChangePerson.Column]);
 
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
 
         WrittenFilingDate().Should().Be("2023-07-01");
         ScriptedCaller.ColumnsAsked(_caller.Reads.Should().ContainSingle(r => r.Contains(")/Attributes?", StringComparison.Ordinal)).Subject)
-            .Should().BeEquivalentTo(["sprk_parentrightid", .. IpIdentity.DerivedColumns]);
+            .Should().BeEquivalentTo(IpIdentity.DerivedColumns);
     }
 
     /// <summary>A question without an answer is not a missing right: 503, and nothing is written.</summary>
@@ -141,6 +141,8 @@ public partial class IpKeyFieldChangeTests
     [InlineData("the right", 0)]
     [InlineData("the parent", 500)]
     [InlineData("the parent", 429)]
+    [InlineData("the earlier parent", 503)]
+    [InlineData("the earlier parent", 0)]
     [InlineData("append to the parent", 503)]
     [InlineData("append to the parent", -1)]
     [InlineData("the columns", 503)]
@@ -156,6 +158,7 @@ public partial class IpKeyFieldChangeTests
             {
                 "the right" => AsksRightsOn(path, RightId) && ++asked == 2,
                 "the parent" => path == $"{RightRow(PctTwo)}?$select=sprk_iprightid",
+                "the earlier parent" => path == $"{RightRow(PctOne)}?$select=sprk_iprightid",
                 "append to the parent" => AsksRightsOn(path, PctTwo),
                 _ => path.Contains(")/Attributes?", StringComparison.Ordinal),
             };
@@ -178,9 +181,9 @@ public partial class IpKeyFieldChangeTests
         NothingSaved();
     }
 
-    /// <summary>A lookup that is cleared needs Write and Append on the right only.</summary>
+    /// <summary>A parent that is cleared needs Write and Append on the right, and Read of that parent: no right to append to it.</summary>
     [Fact]
-    public async Task ApplicationWrite_AClearedParent_AsksNoOtherRecord()
+    public async Task ApplicationWrite_AClearedParent_AsksOnlyToReadIt()
     {
         PhaseWorld(onPhase: true, PctOne, "2023-06-01");
         _caller.NoAppendTo.Add(PctOne);
@@ -191,19 +194,75 @@ public partial class IpKeyFieldChangeTests
         _caller.Reads.Should().NotContain(r => AsksRightsOn(r, PctOne));
     }
 
-    /// <summary>A change without another date is the person's own write, and asks none of this.</summary>
-    [Fact]
-    public async Task ApplicationWrite_NotForAChangeWithoutAnotherDate()
+    /// <summary>Another parent or filing type without another date is the application's write too, after the same questions, and names no date.</summary>
+    [Theory]
+    [InlineData("parent")]
+    [InlineData("type")]
+    public async Task ApplicationWrite_OfAnotherParentOrFilingTypeAlone_IsTheSameWrite_AndNamesNoDate(string which)
     {
-        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
-        _caller.Secured.Add("sprk_parentrightid");
+        PhaseWorld(onPhase: which == "parent", PctOne, "2023-06-01");
+        _caller.Secured.UnionWith(["sprk_filingtypeid", "sprk_parentrightid"]);
         _caller.Rows[RightRow(PctTwo)]["sprk_filingdate"] = "2023-06-01";
 
-        (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
+        (await Change(which == "parent" ? Body(Parent(PctTwo)) : Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
 
-        WrittenFilingDate().Should().Be("kept");
+        WrittenByTheApplication().Attributes.Keys.Should().BeEquivalentTo(
+            [which == "parent" ? "sprk_parentrightid" : "sprk_filingtypeid", .. IpIdentity.DerivedColumns, IpKeyChangePerson.Column]);
+        _transactions.Single().Select(r => r.GetType()).Should().Equal(typeof(UpdateRequest), typeof(CreateRequest));
+        _jobs.Single().Change.Should().BeEquivalentTo(new IpFactsChange(RightId, [which == "parent" ? IpFactsChangeKind.Parent : IpFactsChangeKind.FilingType], Caller));
+        _caller.Reads.Count(r => AsksRightsOn(r, RightId)).Should().Be(2, "the earlier question of every key-field change, and the one before the application's write");
+        _caller.Reads.Should().ContainSingle(r => r.Contains(")/Attributes?", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("parent")]
+    [InlineData("type")]
+    public async Task ApplicationWrite_OfAnotherParentOrFilingTypeAlone_WithoutAppendToOnIt_IsDenied_AndNothingIsWritten(string which)
+    {
+        PhaseWorld(onPhase: which == "parent", PctOne, "2023-06-01");
+        _caller.Rows[RightRow(PctTwo)]["sprk_filingdate"] = "2023-06-01";
+        _caller.NoAppendTo.Add(which == "parent" ? PctTwo : PhaseType);
+
+        Denied(await Change(which == "parent" ? Body(Parent(PctTwo)) : Body(Type(PhaseType))));
+    }
+
+    /// <summary>What became of the application's write of another filing type alone, in every outcome it can have.</summary>
+    [Theory]
+    [InlineData("the right changed", StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict)]
+    [InlineData("the number is taken", StatusCodes.Status409Conflict, IpErrorCodes.IdentityDuplicate)]
+    [InlineData("refused", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("no answer", StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)]
+    public async Task ApplicationWrite_OfAnotherFilingTypeAlone_ThatFails_HasTheAnswerOfItsOutcome(string what, int status, string code)
+    {
+        PhaseWorld(onPhase: false, PctOne, "2023-06-01");
+        _caller.OnPatch = what switch
+        {
+            "the right changed" => () => StoredRightRow["versionnumber"] = Version + 1,
+            "the number is taken" => () => throw new Spaarke.Dataverse.DataverseTransactionException("scripted", 0, false,
+                new System.ServiceModel.FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80060892) }, "scripted")),
+            "refused" => () => throw new Spaarke.Dataverse.DataverseTransactionException("scripted", 0, false, null),
+            _ => () => throw new Spaarke.Dataverse.DataverseTransactionException("scripted", null, true, new TimeoutException()),
+        };
+
+        Problem(await Change(Body(Type(PhaseType))), status, code);
+        NothingSaved();
+    }
+
+    /// <summary>A change that touches neither the parent, the filing type nor the filing date is the person's own write, and asks none of this.</summary>
+    [Fact]
+    public async Task ApplicationWrite_NotForAChangeOfOtherFields()
+    {
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        _caller.Secured.UnionWith(["sprk_filingtypeid", "sprk_parentrightid"]);
+
+        (await Change(Body(("sprk_applicationnumber", "EP 23 123 456.7"), Parent(PctOne), Type(PhaseType)))).Should().BeOfType<NoContent>();
+
+        _transactions.Should().BeEmpty();
+        _jobs.Stored.Should().BeEmpty();
         _caller.Reads.Should().NotContain(r => r.Contains(")/Attributes?", StringComparison.Ordinal));
-        _caller.Patches[0].Json.Should().NotContain(IpKeyChangePerson.Column);
+        var (_, json, version) = _caller.Patches.Should().ContainSingle().Subject;
+        version.Should().Be(Version);
+        json.Should().Contain("sprk_applicationnumber").And.NotContain(IpKeyChangePerson.Column).And.NotContainEquivalentOf("sprk_parentrightid").And.NotContainEquivalentOf("sprk_filingtypeid");
     }
 
     private void Denied(IResult result)
@@ -231,13 +290,18 @@ public partial class IpKeyFieldChangeTests
         return action;
     }
 
-    private void ActionRows(params Entity[] rows) =>
+    private Entity[] _actionRows = [];
+
+    private void ActionRows(params Entity[] rows)
+    {
+        _actionRows = rows;
         _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) =>
             {
                 var asked = IpCreatingActionRaiseTests.EventIdsAsked(query).ToList();
                 return new EntityCollection([.. rows.Where(row => asked.Contains(row.Id))]);
             });
+    }
 
     [Fact]
     public async Task ActionTakenAlong_TheRight_TheAction_AndTheRow_AreOneTransaction()
@@ -259,6 +323,56 @@ public partial class IpKeyFieldChangeTests
         moved.Attributes.Should().BeEquivalentTo(new Dictionary<string, object> { ["sprk_basedate"] = new DateTime(2023, 7, 1) });
         requests[2].Should().BeOfType<CreateRequest>().Which.Target.LogicalName.Should().Be("sprk_processingjob");
         _jobs.Single().Change.Should().BeEquivalentTo(new IpFactsChange(RightId, [IpFactsChangeKind.Parent, IpFactsChangeKind.FilingDate], Caller, new DateOnly(2023, 6, 1)));
+    }
+
+    /// <summary>An Action that was created between the read of the right's Actions and the write runs from the replaced date: the saved answer says so, and it is
+    /// not moved.</summary>
+    [Theory]
+    [InlineData("the replaced date", "ip_filing_type.action_other_date")]
+    [InlineData("a fault", "ip_filing_type.action_other_date")]
+    [InlineData("another date", null)]
+    [InlineData("none", null)]
+    [InlineData("a first date", null)]
+    public async Task AnActionCreatedInBetween_FromTheReplacedDate_IsSpokenOf_AndStaysAsItIs(string what, string? code)
+    {
+        var action = ValidationWithItsAction(what == "another date" ? new DateTime(2020, 1, 1) : null);
+        if (what == "a first date")
+            StoredRightRow["sprk_filingdate"] = null;
+        ActionRows();
+        _caller.OnPatch = () =>
+        {
+            if (what != "none")
+                ActionRows(action);
+            if (what == "a fault")
+                _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TimeoutException("down"));
+        };
+        var runsFrom = action["sprk_basedate"];
+
+        var result = await Change(Body(Parent(PctTwo)));
+
+        if (code is null)
+            result.Should().BeOfType<NoContent>();
+        else
+            Says(result, (code, OtherDate));
+        WrittenFilingDate().Should().Be("2023-07-01");
+        action["sprk_basedate"].Should().Be(runsFrom);
+        _transactions.Should().ContainSingle();
+    }
+
+    /// <summary>The same for an Action of the filing type the right had.</summary>
+    [Fact]
+    public async Task AnActionOfTheEarlierFilingType_CreatedInBetween_IsSpokenOf_AndStaysAsItIs()
+    {
+        var action = ValidationWithItsAction();
+        ActionRows();
+        _caller.OnPatch = () => ActionRows(action);
+        _caller.Rows[TypeRow(FilingType)]["sprk_creatingactioncode"] = "NONE";
+
+        Says(await Change(Body(Type(FilingType), Filed("2025-02-01"))), ("ip_filing_type.action_left", LeftNoneNeeded));
+
+        action["sprk_basedate"].Should().Be(new DateTime(2023, 6, 1));
+        _transactions.Should().ContainSingle();
     }
 
     [Theory]

@@ -89,7 +89,8 @@ public class IpKeyChangePersonGuardTests
     internal static readonly IReadOnlyList<(string Type, string Method, string Reason)> LaterSlices =
     [
         ("Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver", "PutBackFilingAsync",
-            "Puts back the family a move replaced when the move's owner assignment fails. Only IpKeyFieldChange reaches it for a right, so it joins with the key-field slice."),
+            "Puts back the family, or the parent and what was written with it, when the owner assignment after the change fails. Only IpKeyFieldChange reaches it for a right; "
+            + "the person's name stays, as the one who made the change."),
         ("Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler", "PatchAsync",
             "A generic update: of the watched columns the registry leaves it the filing approval only (OpenToGenericWrites). It joins with the DEF-44 decision."),
         ("Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore", "UpdateAsync",

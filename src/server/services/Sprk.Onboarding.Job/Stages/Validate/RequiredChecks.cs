@@ -29,6 +29,12 @@ internal static class RequiredChecks
     /// <summary>The section of the quality rules of the mapping, <c>required</c> apart, and of the rows that a later pass loads.</summary>
     public const string Plausibility = "plausibility";
 
+    /// <summary>The section of the owners the loaded rows would have.</summary>
+    public const string Owners = "owners";
+
+    /// <summary>The section of the people that rows name in the columns that give somebody access.</summary>
+    public const string People = "people";
+
     /// <summary>What the report says of a section of <see cref="NotBlocking"/> that no check gives.</summary>
     public const string NotChecked = "not checked: the load refuses until this is asked again";
 
@@ -44,8 +50,8 @@ internal static class RequiredChecks
         SourceKeys,
         Dedupe,
         Plausibility,
-        "owners",
-        "people",
+        Owners,
+        People,
         "invariants",
         "fieldMapping",
         "environment.role",

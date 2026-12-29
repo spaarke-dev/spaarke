@@ -57,8 +57,9 @@ public sealed record IpJobRowAnswer(IpJobRowOutcome Outcome, IpJobRow? Row = nul
 /// <para><b>Id.</b> Made by the server once per request, before anything is written, and handed in: this class never makes one.</para>
 /// <para><b>Trust.</b> A row is used only when this application created it and last modified it (<see cref="RunRecorder.IntegrityOf"/>), and
 /// only as the job type it was asked for. Any other row is answered with <see cref="NotTrusted"/> and left as it is.</para>
-/// <para><b>Two ways to create.</b> <see cref="KeepBeforeChangeAsync"/> writes the row on its own, before a change that another identity
-/// makes. <see cref="RowForTransaction"/> gives the create to a caller that commits it together with the change.</para>
+/// <para><b>Two ways to create.</b> <see cref="RowForTransaction"/> gives the create to a caller that commits it together with the change.
+/// <see cref="KeepBeforeChangeAsync"/> writes the row on its own, where there is no such transaction: before the change it is about, or once more after a change
+/// whose owner was not settled (<see cref="IpKeyFieldChange"/>).</para>
 /// <para><b>Afterwards</b> only the follow-up lists the open rows (<see cref="OpenRowsAsync"/>) and updates one (<see cref="MoveOnAsync"/>: its content and
 /// status only, from Pending to Pending, Completed or Failed, conditional on the version read, never its owner). The administrators' list reads what is not finished (<see cref="UnfinishedRowsAsync"/>).</para>
 /// <para>Neither the initiator nor an idempotency key is set, so no reader of the other job types can select the row by them.</para>
@@ -93,12 +94,12 @@ public static class IpProcessingJobStore
     ];
 
     /// <summary>
-    /// Creates a row before the change it is about. The caller makes the change only on <see cref="IpJobRowOutcome.Created"/>, or on
+    /// Creates a row on its own. A caller that makes the change after it makes it only on <see cref="IpJobRowOutcome.Created"/>, or on
     /// <see cref="IpJobRowOutcome.Found"/> when that row is its own and still open.
     /// </summary>
     /// <remarks>
     /// The one method that creates a row of this store outside a transaction. Why it creates the row itself, instead of through
-    /// <c>RecordCreationService</c>: a row of the application's own store, created before the change it is about.
+    /// <c>RecordCreationService</c>: a row of the application's own store, about a change of another record.
     /// </remarks>
     /// <param name="jobType">One of the job types of this store.</param>
     /// <param name="rowId">The row's id, made by the server. The same id is never created twice: an existing row is read and judged.</param>

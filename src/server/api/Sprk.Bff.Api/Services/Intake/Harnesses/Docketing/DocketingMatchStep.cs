@@ -28,6 +28,9 @@ internal sealed class DocketingMatchStep
     private readonly SecureSetupIsKnown _setupIsKnown;
     private readonly ILogger<DocketingMatchStep> _logger;
 
+    /// <summary>How often a text is read when a pattern times out. The limits are clock time, so a busy server can pass one on a short text.</summary>
+    internal const int MaxTries = 3;
+
     public DocketingMatchStep(
         IntakeContentTextReader content,
         IpRightNumberMatcher matcher,
@@ -71,7 +74,7 @@ internal sealed class DocketingMatchStep
         }
 
         var filedOn = await _reading.FiledOnAsync(documentId, ct).ConfigureAwait(false);
-        var items = await ItemsAsync(documentId, filedOn, ct).ConfigureAwait(false);
+        var items = await ItemsAsync(request.RunId, documentId, filedOn, ct).ConfigureAwait(false);
         var blob = await DocketingStaging.WriteAsync(
             _staging, request.RunId, DocketingStaging.MatchStep, request.Subject,
             new DocketingResult(DocketingResult.CurrentVersion, documentId, filedOn, items), ct).ConfigureAwait(false);
@@ -87,7 +90,7 @@ internal sealed class DocketingMatchStep
         return IntakeHarnessStepOutcome.Completed(new IntakeHarnessResultReference { Kind = DocketingStaging.MatchKind, Reference = blob });
     }
 
-    private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(Guid documentId, DateOnly? filedOn, CancellationToken ct)
+    private async Task<IReadOnlyList<DocketingItem>> ItemsAsync(Guid runId, Guid documentId, DateOnly? filedOn, CancellationToken ct)
     {
         var text = await _reading.TextAsync(documentId, ct).ConfigureAwait(false);
         if (text is null)
@@ -97,25 +100,27 @@ internal sealed class DocketingMatchStep
 
         var resolver = await _reading.ReleaseAsync(ct).ConfigureAwait(false);
         var filed = filedOn ?? throw new InvalidOperationException($"Document {documentId:D} has text but no created date.");
-        try
+        for (var attempt = 1; attempt <= MaxTries; attempt++)
         {
-            return await ReadAsync(text, filed, resolver, ct).ConfigureAwait(false);
+            try
+            {
+                return await ReadAsync(text, filed, resolver, ct).ConfigureAwait(false);
+            }
+            catch (RegexMatchTimeoutException ex)
+            {
+                // What was read so far is dropped: half a text can name the wrong right or the wrong date. The exception carries the text: never log it.
+                _logger.LogWarning(
+                    "Intake run {RunId}: docketing match, a pattern timed out (try {Attempt} of {MaxTries}, {TextLength} characters, pattern {Pattern})",
+                    runId, attempt, MaxTries, text.Length, ex.Pattern.Length > 80 ? ex.Pattern[..80] : ex.Pattern);
+            }
         }
-        catch (RegexMatchTimeoutException)
-        {
-            // What was read so far is dropped: half a text can name the wrong right or the wrong date.
-            return [NotReadWhole(1)];
-        }
+
+        return [NotReadWhole(1)];
     }
 
     private async Task<IReadOnlyList<DocketingItem>> ReadAsync(string text, DateOnly filedOn, SignalMapResolver resolver, CancellationToken ct)
     {
         var scan = await _reading.ScanAsync(text, ct).ConfigureAwait(false);
-        if (scan.TimedOut)
-        {
-            return [NotReadWhole(1)];
-        }
-
         var numbers = new List<DocketingNumber>();
         foreach (var number in scan.Mentions.Numbers)
         {
@@ -179,7 +184,7 @@ internal sealed class DocketingMatchStep
 }
 
 /// <summary>The scanned text of a document and what it names.</summary>
-internal sealed record DocketingScan(string Text, DocketingMentions Mentions, bool ReadWhole, bool TimedOut);
+internal sealed record DocketingScan(string Text, DocketingMentions Mentions, bool ReadWhole);
 
 /// <summary>What placing needs to know of a right.</summary>
 internal sealed record DocketingRight(string? Office, ContentIpType? IpType);
@@ -243,7 +248,7 @@ internal sealed class DocketingReading
         return _maps.Publish(load) ?? throw new InvalidOperationException("No rules release is loaded.");
     }
 
-    /// <summary>The numbers and references of the text, up to the extractor's limits. An office list that cannot be read throws.</summary>
+    /// <summary>The numbers and references of the text, up to the extractor's limits. An office list that cannot be read throws, and so does a time-out.</summary>
     internal async Task<DocketingScan> ScanAsync(string text, CancellationToken ct)
     {
         var unreadable = false;
@@ -258,13 +263,16 @@ internal sealed class DocketingReading
         var candidates = IpOfficeNumberExtractor.Extract(scan, null, offices, () => reports++);
 
         // The extractor reports a cut-off list once, when the list is full. Any other report is its time-out.
-        var full = candidates.Count == IpOfficeNumberExtractor.MaxCandidates;
+        if (reports > (candidates.Count == IpOfficeNumberExtractor.MaxCandidates ? 1 : 0))
+        {
+            throw new RegexMatchTimeoutException(string.Empty, nameof(IpOfficeNumberExtractor), Regex.InfiniteMatchTimeout);
+        }
+
         var mentions = DocketingItemFinder.Mentions(scan, candidates, offices, Patterns);
         return new DocketingScan(
             scan,
             mentions,
-            ReadWhole: reports == 0 && scan.Length == text.Length && !mentions.IsCut,
-            TimedOut: reports > (full ? 1 : 0));
+            ReadWhole: reports == 0 && scan.Length == text.Length && !mentions.IsCut);
     }
 
     /// <summary>The active rights that carried the reference before they were renumbered; null when there are more such rows than are read.</summary>

@@ -99,6 +99,22 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Must not fire:** the same source key; a blank dedupe key matches nothing.
 **Needs:** slice 4.
 
+**As built:**
+- The decisions are made once per map run (`Dedupe/DedupeDecisions.cs`); the parent checks, the record-number check, the cascade and the stage use the same ones.
+- Key: folded text, punctuation as a space, a full stop kept inside an address and inside a text of one word (but not in initials: J.R. equals JR), and left out of a text with spaces; a blank part matches nothing. Lookups, secured columns and dates of unknown behaviour in a key block the batch.
+- Key matches read the key columns, the state and the row version of every record of the table that has a value in them, page by page, and fold them in the job.
+- **A dedupe key alone never decides access** (uac-r2, 2026-12-29). A row whose guarded lookup is moved by a key, or names a record tied by a key, holds the batch until a person confirms the pair (`ONBOARDING_MATCH_UNCONFIRMED`). Any key but the source id counts. Guarded: the access-giving columns of the owner-answers response, `RecordFilingLookups` and `OwnershipLookups`. The end of a chain is judged and both steps are listed. A `matchOn` value that a dropped row holds counts as moved, also when a standing row or a record holds it too; every such dropped row is listed. Moves in other columns are a warning.
+- A dropped row that differs from the row that finally stands for it in Access Permission, the Secure flag or a guarded lookup holds the batch (`ONBOARDING_MATCH_UNCONFIRMED`, kind `differs`). `differsIn` of the pair in `toConfirm` names the columns; no value is named, and neither value is taken over. A survivor that dedupe refuses is not compared.
+  - A guarded lookup is compared by the parent at the end of the chain. The same column and key on both sides is no difference. Two keys that end on one row or record are no difference, unless a dropped row has one of them, or one side reaches the row only through a record that a dedupe key ties to it.
+  - A value on one side and blank on the other differs, also when one mapping entity does not fill the column. A parent that is not exactly one row or record differs. A guarded column that names no parent (a contact's id, a plain field) is compared by its value; a contact's id and a person's row are one when the row has that record by its source id.
+- A dropped row with a record of its own by source key is listed and holds the batch (`ONBOARDING_DROPPED_ROW_HAS_RECORD`). What its dedupe keys find counts for the survivor: more than one record, or one that only a dropped row is tied to, refuses the survivor.
+- A match with an inactive record is refused and listed (`ONBOARDING_RECORD_INACTIVE`). A row that stands for the dropped row it names as its parent is refused (`ONBOARDING_PARENT_IS_ITSELF`), also through a `matchOn` value that both hold.
+- A row whose record another batch landed holds the batch until 037.
+- Rate policy U4: inside `job-submission` in `RateLimitingModule`.
+
+**Known limits of slice 5:** a matched row that another check rejects still holds the batch; the fold drops non-spacing marks, so some names in other scripts that differ only in such marks share a key; time and memory of the full read are not measured; a table's descriptor holds no Access Permission or Secure column today, so that comparison is tested at check level only.
+**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2. The filing of the second pass is judged again there (`OwnerCheck`), and a row whose owner it would change is refused; the owner preview shows only the number of such rows (`filedInSecondPass`).
+
 ### Slice 6: quality rules and plausibility
 **Delivers:** the `range`, `oneOf` and `dateOrder` rules in `JOB/Registry/QualityRules/`, `Checks/PlausibilityCheck.cs`, and the counts of rows that later passes load (documents that come from an email, documents under a document: staging plan B8 and B9).
 **Tests, must fire:** a date order that is broken; a value out of range. **Must not fire:** a blank value under any rule but `required`; equal dates.
@@ -109,6 +125,48 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 ### Slice 7: owners and people
 **Delivers:** `Checks/OwnerPreviewCheck.cs`, `Checks/PeopleCheck.cs` (section 5).
 **Needs:** slices 4 and 5 (which parents are in the batch, which records matched).
+
+**Decided before the build (2026-12-29; wins over section 5 where they differ):**
+
+*Both checks*
+- They judge every row that is loaded: a dropped or skipped row is not asked about and not counted. A row that another check rejects is still counted, because the rejection of children comes after every check; the section says so (`countsRejectedRows: true`).
+- Two passes over a table: the first collects the distinct questions, the second counts and reports. Rows are never held.
+- More distinct questions than `Validation:MaxAnswerCalls` calls hold (200 calls, for each check) stop the run before the first call: `ONBOARDING_TOO_MANY_QUESTIONS`. The collecting stops there, and the log says more than which numbers.
+- Every owner-answers response of the run is compared with the first call's: status, team, count of people, columns. A difference ends the run with `ONBOARDING_BATCH_CHANGED`.
+
+*Owners*
+- The parents of a row are its lookups in `OwnershipLookups` that its create fills. A lookup that the descriptor marks `Deferred` is left out: the row is asked as the create asks it, also when that parent has a record, and the rows that fill such a lookup are counted besides in `filedInSecondPass`. Of the others, a parent that has a record in Dataverse (found there, or a batch row tied to a record) is asked with that record's id. One without is a batch parent, and the row is not asked about. A lookup of which only the Secure decision is taken makes no batch parent: a row with no other one stands under `decidedAtLoad`, and so does a row under a table that is not asked about.
+- A row that itself takes a record found by a dedupe key is not asked about: an update never writes the owner. It has a line of its own (`existingRecord`).
+- A parent that is not exactly one: the row is rejected by `referential`; here it stands under `parentUnknown` and is not asked about. An ownership column with a value that no descriptor makes a parent, or a regarding pair the job cannot read as ids, is never read as "names no parent": the row is rejected with `ONBOARDING_OWNER_UNDECIDED`.
+- `Owned`: counted by team, or by the reason of the fallback team. `Secure`: a line of its own; slice 8 judges it. `Refused`: the row is rejected with `ONBOARDING_OWNER_REFUSED`, the route's code in the reason. `Undecided`: the section blocks with `ONBOARDING_OWNER_UNDECIDED` and the number of rows.
+- Rows under a batch parent are counted by the outcome of the top row they hang from. A row whose parents lead to more than one top, or to a record and a batch row, stands under `severalParents`. No circle can form: the descriptor set refuses a cycle among the lookups that order the load. The section does not say who owns these rows: that is decided at the load.
+- Rows without an acting user are counted by the staged creator code, only where the acting user would decide.
+
+*People*
+- Judged are the columns of `ConferringColumns` that the table's rows fill. For each: rows that name a user's contact (an id that the users map gave), rows that name another contact (a key, also one that `user_ref` gave), rows that name a record of another table.
+- Each contact is asked about by the question that names it: a users-map entry as the map stage asked it, a parent key by source key (that of the row that stands for a dropped one). A users-map answer that names another person than the staged value blocks: `ONBOARDING_PERSON_CHANGED`, map again.
+- A contact that is found neither by the route nor in the batch, though `referential` found a record, is undecided.
+- A contact row of the batch that a dedupe key ties to a record is not "created by this batch"; it has a line of its own, and `dedupe` holds the batch.
+- `matchOn` on an access-giving column blocks, whatever list the column is on: `ONBOARDING_ACCESS_COLUMN_MATCHED`. So does a value in an access-giving column that no descriptor makes a lookup: `ONBOARDING_ACCESS_COLUMN_UNREADABLE`.
+- `contact-linked` and `contact-inactive` reject the row: `ONBOARDING_PERSON_REFUSED`, the route's code in the reason, for the first with the hint to name the user in the users map. Undecided blocks with its causes: `ONBOARDING_PERSON_UNDECIDED`.
+- A table whose access-giving columns are not known reads "not known"; `ownerAnswers` blocks for it.
+
+**As built.** `Checks/OwnerPreviewCheck.cs` and `Checks/PeopleCheck.cs`.
+
+*Section `owners`:* `countsRejectedRows`, `codes`, `undecided` (rows), `tables`. A table that is a key of `OwnershipLookups.ByTable` has `rows`, `rejected`, `findings`, then `teams` (team id: rows), `fallback` (reason: rows), `refused` (route code: rows), `secure`, `undecided`, `existingRecord`, `parentUnknown`, `decidedAtLoad`, `unreadable`, `underBatchParent` (the same nine members, for rows under a row of the batch), `severalParents`, `filedInSecondPass` (own rows and rows under a batch row), `noActingUser` (creator code, or `creator-not-mapped`: rows). Another table has `{"state":"not asked"}`.
+
+*Section `people`:* `countsRejectedRows`, `codes`, `causes` (cause: undecided contacts named), `tables`. A table has `rows`, `rejected`, `findings`, `columns`, or reads `"not known"` or `{"state":"not asked"}`. A column is listed when a row fills it or the mapping fills it by `matchOn`: `rows`, `users`, `otherContacts`, `otherTables`, `createdByBatch`, `tiedByKey`, `externalAccessRemoved`, `externalAccessNotKnown`, `parentUnknown`, `refused` (route code: rows), `changed`, `undecided`, `matched`, `unreadable`.
+
+*Settled in the build:*
+- Every refusal of a contact rejects its row with `ONBOARDING_PERSON_REFUSED`, not only linked and inactive. `contact-not-found` for a parent key is judged by what the batch and `referential` found.
+- A contact that the route does not find and `referential` did has the cause `record-incomplete`.
+- An entry of a person who left is also asked about as itself; `contact-linked` there is `ONBOARDING_PERSON_CHANGED`.
+- Half a regarding pair is an ownership column that cannot be read.
+
+*Known limits:*
+- A response of a call that gave none is compared with nothing; its questions are undecided, which blocks.
+- A row whose record is found by its source key is asked about as a create; task 037 decides when it lifts that hold.
+- No descriptor of today stages a regarding pair or a thread, loads an ownership parent that is not asked about, or makes a batch parent of a Secure-only lookup: those rules are met only by the tests.
 
 ### Slice 8: the record rules
 **Delivers:** `Checks/InvariantCheck.cs`, `JOB/Stages/Rows/RowBinder.cs` (staged row to SDK values; the load uses it too), the job's fact loaders, and the field-mapping part of the report (`FilingParentFillSummary`).
@@ -125,6 +183,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 ### Slice 10: a person confirms a match
 **Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
+**Pairs of two source rows (uac-r2, 2026-12-29):** a confirmation names both source ids, is given by a named person, counts for that map run only, and is void when the mapping or either row changes. No "confirm all" that hides the pairs.
 
 ### 1.1 What belongs to another task
 
@@ -168,7 +227,9 @@ A line of the decision list, only for a row that is not simply accepted:
 | `part`, `row` | the position |
 | `action` | `reject`, `drop` (lost a dedupe), `skip` (the record exists), `match` |
 | `recordId`, `rowVersion` | the matched record, with `skip` and `match` |
+| `kind`, `rule` | with `match`: `sourceKey`, `anotherBatch` or `key`; the rule's name only with `key` |
 | `column`, `from`, `to` | on a line with action `repoint`: a parent key that now names the survivor |
+| `by` | on a `repoint` of a `matchOn` lookup: `sprk_sourceid`, since `to` is then a source id |
 
 - Name: `d{first 32 hex characters of the list's SHA-256}_{table}`. The report states the full hash. The same list written again is the same bytes.
 - **Content hash per table:** SHA-256 over the accepted rows in order (part, row). Per row: length-prefixed source id, action, matched record id, then every member of the mapped row by ordinal name with its type and value, after repointing. The reserved members are in it: the load reads them too.
@@ -186,6 +247,7 @@ A line of the decision list, only for a row that is not simply accepted:
 | `$creator`, `$creatorid`, `$creatorcode` | the source value of `users.creators`, the user id it gave, and the code when it gave none |
 | `$rule.{column}` | the detail of the rule, only when it depends on the row (a crosswalk entry) |
 | `$error.{column}` | code of a field that could not be mapped |
+| `$parentby.{column}` | accepted row only: a `matchOn` lookup that now names its parent by source id; the load must read it |
 
 Which rule and source columns made a field follows from the mapping version and `$entity`; task 038 derives it. Only a detail that depends on the row is stored (`$rule.{column}`).
 

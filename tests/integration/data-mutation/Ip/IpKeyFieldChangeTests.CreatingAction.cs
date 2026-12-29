@@ -42,7 +42,10 @@ public partial class IpKeyFieldChangeTests
     private readonly Dictionary<Guid, Entity> _actions = [];
     private readonly StubRulesEngine _actionEngine = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpKeyFieldChangeTests> _changeLog = new();
-    private int _patchesAtTheCreate = -1;
+    private int _writesAtTheCreate = -1;
+
+    /// <summary>What the caller holds on the right when the raise asks.</summary>
+    private Func<AccessRights> _rightsAtTheRaise = () => AccessRights.Read | AccessRights.Write | AccessRights.AppendTo;
 
     /// <summary>The right on <paramref name="type"/> with both dates, and types of each creating code.</summary>
     private void ActionWorld(Guid type, long lifecycle = ActiveLifecycle)
@@ -99,7 +102,7 @@ public partial class IpKeyFieldChangeTests
         entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Entity row, CancellationToken _) =>
             {
-                _patchesAtTheCreate = _caller.Patches.Count;
+                _writesAtTheCreate = _transactions.Count;
                 row["createdby"] = new EntityReference("systemuser", Application);
                 _actions.Add(row.Id, row);
                 return row.Id;
@@ -107,7 +110,7 @@ public partial class IpKeyFieldChangeTests
         var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
         probe.Setup(p => p.GetCallerRightsAsync(ActionToken, "sprk_iprights", RightId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AccessRights.Read | AccessRights.Write | AccessRights.AppendTo);
+            .ReturnsAsync(() => _rightsAtTheRaise());
         probe.Setup(p => p.GetCallerSystemUserIdAsync(ActionToken, It.IsAny<CancellationToken>())).ReturnsAsync(Caller);
         _actionEngine.Assets[RightId] = new StubAsset(new DateOnly(2024, 6, 1), 20, "PAT.ANNUITY", "PAT.ANNUITY.PAID");
         return new IpCreatingActionRaiser(entities.Object, probe.Object,
@@ -168,7 +171,7 @@ public partial class IpKeyFieldChangeTests
 
         Says(await ChangeType(EntryType), ("ip_filing_type.action_left", Left));
 
-        _caller.Patches.Should().ContainSingle();
+        WrittenByTheApplication();
         Counted().Should().ContainSingle().Which.Should().StartWith("Information:").And.Contain("ip_filing_type.left_action_missing")
             .And.Contain(RightId.ToString()).And.Contain(EntryActionCode).And.NotContain(id.ToString());
 
@@ -349,11 +352,23 @@ public partial class IpKeyFieldChangeTests
         action.Id.Should().Be(id);
         action["sprk_eventtypecode"].Should().Be(EntryActionCode);
         action["sprk_basedate"].Should().Be(new DateTime(2025, 1, 10));
-        _patchesAtTheCreate.Should().Be(1, "the Action is written after the change is saved");
+        _writesAtTheCreate.Should().Be(1, "the Action is written after the change is saved");
         var call = _actionEngine.Calls.Should().ContainSingle().Subject;
         call.ActionEventId.Should().Be(id);
         call.Trigger.Should().Be(IpCreatingTrigger.Confirmed);
         Counted().Should().BeEmpty();
+    }
+
+    /// <summary>The write asks no AppendTo on the right; the raise does. Where it is refused for the caller, the saved answer says that the Action is missing.</summary>
+    [Fact]
+    public async Task AnActiveRightWithoutAnAction_WhoseRaiseIsRefusedForTheCaller_IsSaved_AndSaysSo()
+    {
+        ActionWorld(FilingType);
+        _rightsAtTheRaise = () => AccessRights.Read | AccessRights.Write;
+
+        Says(await ChangeType(EntryType), ("ip_filing_type.action_not_created", NoActionCreatedText));
+
+        _actions.Should().BeEmpty();
     }
 
     [Theory]
@@ -544,7 +559,7 @@ public partial class IpKeyFieldChangeTests
         IpDeletedActionMark mark = (_, id, _) => Task.FromResult(id == marked);
 
         Says(await ChangeType(EntryType, mark: mark), ("ip_filing_type.action_deleted_earlier", DeletedEarlier));
-        _caller.Patches.Should().ContainSingle();
+        WrittenByTheApplication();
         _actions.Should().BeEmpty();
 
         // The mark is of its own code, and the Action of the other code stays spoken of.

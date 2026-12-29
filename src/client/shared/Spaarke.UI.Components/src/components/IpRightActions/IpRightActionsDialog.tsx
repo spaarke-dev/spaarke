@@ -24,7 +24,8 @@
  *
  * The BFF is the judge: a refusal (400/403/404/409/500) is shown verbatim (ProblemDetails title and detail) in the dialog's error
  * area and the dialog stays open; a 409 that says the right changed offers to reload it, and so does the refusal of a filing date that the
- * dialog showed as that of the PCT application or European patent. A change that got no answer may have been saved: the dialog says so and offers to reload. A
+ * dialog showed as that of the PCT application or European patent. A change that got no answer may have been saved: the dialog says so and offers to reload.
+ * So does a change after which the server did not settle the right's owner, in the server's words. A
  * success closes the dialog; the launcher refreshes the form (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards'
  * convention). A key-field change that was saved with notices keeps the dialog open: it shows each message, verbatim, as a warning until
  * the person closes it.

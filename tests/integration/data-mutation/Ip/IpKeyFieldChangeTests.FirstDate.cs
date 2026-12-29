@@ -128,7 +128,7 @@ public partial class IpKeyFieldChangeTests
             _appOnly.Invocations.Clear();
             var log = new IpCreatingActionRaiseTests.ListLogger<object>();
             var result = await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(Body(Parent(PctOne))), _caller, _appOnly.Object,
-                new ConfigurationBuilder().Build(), log, "trace-pct", CancellationToken.None);
+                new ConfigurationBuilder().Build(), log, "trace-pct", CancellationToken.None, AnyParentMove());
             var rowId = _jobs.Single().Id.ToString("D");
             return (result.GetType().Name + string.Join(",", WrittenByTheApplication().Attributes.Select(a => a.Key)), [.. _caller.Reads],
                 [.. _appOnly.Invocations.Select(i => i.Method.Name + " " + (i.Arguments[0] is QueryExpression q ? q.EntityName : i.Arguments[0] as string))],
@@ -142,7 +142,7 @@ public partial class IpKeyFieldChangeTests
         {
             ["value"] = new[] { new Dictionary<string, object?> { ["sprk_iprightid"] = Guid.NewGuid().ToString("D"), ["_sprk_filingtypeid_value"] = PhaseType.ToString("D") } },
         };
-        AppOnlyChildren = 3;
+        UnopenedChildren = 3;
         var with = await Once();
 
         with.Answer.Should().Be(without.Answer);

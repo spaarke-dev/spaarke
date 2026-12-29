@@ -68,17 +68,20 @@ public partial class CallerChecksConcurrencyTests
 
     /// <summary>The list, literally: a column is added to it by a decision of its own, never with another list.</summary>
     [Fact]
-    public void SecuredColumnsOfANewRight_AreExactlyTheStageAndTheTwoDates() =>
-        CallerWriteAuthorization.SecuredColumnsOfANewRight.Should().Equal("sprk_stageid", "sprk_filingdate", "sprk_nationalphaseentrydate");
+    public void SecuredColumnsOfANewRight_AreExactlyTheStage_TheTwoDates_TheFilingTypeAndTheParent() =>
+        CallerWriteAuthorization.SecuredColumnsOfANewRight.Should().Equal(
+            "sprk_stageid", "sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid");
 
     [Theory]
     [InlineData("sprk_filingdate", "sprk_applicationnumber")]
     [InlineData("sprk_nationalphaseentrydate", "sprk_nextrenewaldate")]
-    public async Task ABaseDateOfANewRight_BesideAnotherSecuredColumn_IsRefused_NamingThatOne(string date, string other)
+    [InlineData("sprk_filingtypeid", "sprk_familyid")]
+    [InlineData("sprk_parentrightid", "sprk_regardingipfamily")]
+    public async Task AColumnOfTheList_BesideAnotherSecuredColumn_IsRefused_NamingThatOne(string listed, string other)
     {
-        _caller.Secured.UnionWith([date, other]);
+        _caller.Secured.UnionWith([listed, other]);
 
-        (await MayCreate(RightTable, StageCreate(RightTable, columns: [date, other]))).Denied
+        (await MayCreate(RightTable, StageCreate(RightTable, columns: [listed, other]))).Denied
             .Should().Be($"Column '{other}' is field-secured and cannot be set on a record the application creates for you.");
     }
 
@@ -95,20 +98,24 @@ public partial class CallerChecksConcurrencyTests
     }
 
     [Fact]
-    public async Task TheBaseDatesOfANewRight_WhileSecured_AreAllowed_AndTheOtherColumnsAreAsked()
+    public async Task TheListedColumnsOfANewRight_WhileSecured_AreAllowed_AndTheOtherColumnsAreAsked()
     {
-        _caller.Secured.UnionWith(["sprk_filingdate", "sprk_nationalphaseentrydate"]);
+        string[] listed = ["sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid"];
+        _caller.Secured.UnionWith(listed);
 
-        (await MayCreate(RightTable, StageCreate(RightTable, columns: ["sprk_name", "sprk_filingdate", "sprk_nationalphaseentrydate"]))).Succeeded.Should().BeTrue();
+        (await MayCreate(RightTable, StageCreate(RightTable, columns: ["sprk_name", .. listed]))).Succeeded.Should().BeTrue();
 
-        _caller.Asked.Where(p => p.Contains("/Attributes", StringComparison.Ordinal)).Should().ContainSingle()
-            .Which.Should().Contain("'sprk_name'").And.NotContain("sprk_filingdate").And.NotContain("sprk_nationalphaseentrydate");
+        var asked = _caller.Asked.Should().ContainSingle(p => p.Contains("/Attributes", StringComparison.Ordinal)).Subject;
+        asked.Should().Contain("'sprk_name'");
+        listed.Should().AllSatisfy(c => asked.Should().NotContain(c));
     }
 
     [Theory]
     [InlineData("sprk_filingdate")]
     [InlineData("sprk_nationalphaseentrydate")]
-    public async Task ABaseDateColumnOnAnotherTable_IsStillRefused(string column)
+    [InlineData("sprk_filingtypeid")]
+    [InlineData("sprk_parentrightid")]
+    public async Task AListedColumnOnAnotherTable_IsStillRefused(string column)
     {
         _caller.Secured.Remove(StageColumn);
         _caller.TableName = "sprk_iprenewal";
