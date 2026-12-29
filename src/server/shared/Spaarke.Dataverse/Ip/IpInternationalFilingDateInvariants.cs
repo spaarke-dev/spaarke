@@ -120,7 +120,7 @@ internal static class IpInternationalFilingDateRow
         return facts;
     }
 
-    /// <summary>The inputs, or <c>null</c> when the filing type or a date of the row could not be read.</summary>
+    /// <summary>The inputs, or <c>null</c> when the filing type, its route or a date of the row could not be read.</summary>
     internal static Input? Read(InvariantRow row, IReferenceSnapshot refs)
     {
         // A right with no filing type is on no route. One given without an id is IpLookupIdCheck's to refuse.
@@ -128,7 +128,8 @@ internal static class IpInternationalFilingDateRow
             return new Input(IpFilingDateOrigin.Own, IpPctParent.None, null, null);
         if (!refs.Lookup(IpRuleFacts.FilingType, filingTypeId).TryGetValue(out var type) || type is not { State: IpReadState.Read, Value: { } filingType })
             return null;
-        var origin = IpInternationalFilingDate.OriginOf(filingType.Route);
+        if (IpInternationalFilingDate.KnownOriginOf(filingType.Route) is not { } origin)
+            return null;
         if (origin == IpFilingDateOrigin.Own)
             return new Input(origin, IpPctParent.None, null, null);
         if (!IpInternationalFilingDate.TryReadDate(row.GetMergedValue(IpBaseDateMap.FilingDateColumn), out var filed)

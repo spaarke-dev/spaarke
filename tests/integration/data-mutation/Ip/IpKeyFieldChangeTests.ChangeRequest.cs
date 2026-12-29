@@ -59,11 +59,11 @@ public partial class IpKeyFieldChangeTests
     }
 
     [Theory]
-    [InlineData(null)]
     [InlineData(659490000)]
     [InlineData(659490001)]
     [InlineData(659490003)]
-    public async Task ChangeRequest_OnEveryOtherRoute_AFilingTypeChangeHasItsRow(int? route)
+    [InlineData(659490011)]
+    public async Task ChangeRequest_OnEveryOtherRoute_AFilingTypeChangeHasItsRow(int route)
     {
         PhaseWorld(onPhase: false, parent: null, "2024-06-01");
         _caller.Rows[TypeRow(FilingType)]["sprk_route"] = route;

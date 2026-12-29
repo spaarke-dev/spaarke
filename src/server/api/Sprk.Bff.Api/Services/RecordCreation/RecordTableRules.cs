@@ -1312,10 +1312,12 @@ internal sealed record NamedRule
 /// names the caller on the row. Null: such a rule fails closed.</param>
 /// <param name="Clock">spaarke-ip-module-r1: the create's clock, for a rule whose answer holds for a limited time (<see cref="PreWriteResult.Limit"/>).
 /// Null: the system's.</param>
+/// <param name="Entities">spaarke-ip-module-r1: the APP-ONLY reader, for a rule that asks the application one question after the caller's own read
+/// (<see cref="Ip.IpInternationalFilingDateRule"/>). Null: such a rule fails closed.</param>
 internal sealed record PreWriteRow(
     IDataverseUserClient Caller, string Table, DataverseWriteItemMapper.MappedItem Item,
     InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null,
-    Guid? ActingUser = null, TimeProvider? Clock = null);
+    Guid? ActingUser = null, TimeProvider? Clock = null, Spaarke.Dataverse.IGenericEntityService? Entities = null);
 
 /// <summary>
 /// spaarke-ip-module-r1: how long a rule's answer holds. The create sends nothing once <paramref name="Time"/> is past; it answers with

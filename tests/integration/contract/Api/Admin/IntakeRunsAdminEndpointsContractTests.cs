@@ -474,6 +474,49 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RedriveRun_OfAnEmailsRun_Is409_WhileItsRequestHasARegardingTypeWithoutARecord(bool hasTypeOnly)
+    {
+        // The door over the in-memory rows: the host's own one reads the tables' columns from Dataverse.
+        var world = new Sprk.Bff.Api.Tests.Services.Communication.SubmitAsRequestWorld();
+        var bed = _fixture.Arrange(world.Intake.Bed, Sprk.Bff.Api.Tests.Services.Communication.IntakeMailboxStepFiledLevelTests.Door(world));
+        var email = Guid.Parse("04000000-0000-4000-8000-0000000000ca");
+        var requestRef = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+        bed.Dataverse.Seed(new Entity("sprk_communication", email)
+        {
+            ["sprk_direction"] = new OptionSetValue(100000000),
+            ["sprk_associationprovenance"] = Sprk.Bff.Api.Tests.Services.Communication.IntakeMailboxStepTests.Trail(),
+            ["sprk_regardingservicerequest"] = requestRef,
+        });
+        if (hasTypeOnly)
+        {
+            var request = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+            request["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", Guid.NewGuid());
+            bed.Dataverse.Seed(request);
+        }
+
+        var run = await bed.Store.CreateRunAsync(IntakeRunTestBed.RequestId, IntakeMailboxStep.PassFor(email).PassKey,
+            [IntakeRunTestBed.DocumentId], email.ToString("D"), initiatedBy: null, CancellationToken.None);
+        await HoldAsync(bed, run, IntakeRunCodes.EmailNotTaken);
+        using var client = _fixture.CreateAdminClient();
+
+        var (status, body, _) = await PostAsync(client, $"{Base}/runs/{run}/redrive", new { });
+
+        if (hasTypeOnly)
+        {
+            status.Should().Be(HttpStatusCode.Conflict);
+            body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunEmailRefusedCode);
+            Bus.Sent.Should().BeEmpty();
+        }
+        else
+        {
+            status.Should().Be(HttpStatusCode.Accepted);
+            Bus.Sent.Should().ContainSingle();
+        }
+    }
+
+    [Theory]
     [InlineData(ProcessingJobStatus.Completed)]
     [InlineData(ProcessingJobStatus.Failed)]
     [InlineData(ProcessingJobStatus.Cancelled)]

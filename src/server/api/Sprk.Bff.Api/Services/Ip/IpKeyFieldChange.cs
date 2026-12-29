@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.ServiceModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
@@ -36,12 +37,13 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// fields, the derived columns, the date and the person (<see cref="IpKeyChangePerson"/>), a closed set of columns (<see cref="ApplicationColumns"/>), on the version
 /// read before the checks, in one transaction with its change request. What Dataverse would ask of the person is asked as the person directly before it
 /// (<see cref="CallerMayMakeChangeAsync"/>): a missing right is 403 <c>record_creation.denied</c>, a question without an answer 503, nothing written. A version that
-/// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, never sent again; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>.</para>
+/// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, never sent again; a transaction Dataverse refused (<see cref="TransactionRefused"/>) is 500
+/// <see cref="IpErrorCodes.CheckFailed"/>, nothing changed; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>.</para>
 /// <para><b>The stored base dates</b> are the application's read of them, after the person's own read of the right: for every comparison, for whether the right
 /// holds a filing date, and for the date a change request names as replaced. One that is stored and is no date is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
 /// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
-/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: one 403
-/// <c>record_creation.denied</c>), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
+/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteAsync"/>: 403
+/// <c>record_creation.denied</c>, or 503 when a question got no answer), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
 /// (<see cref="StoredStatusRefusalAsync"/>). A family has none of the three, so its change asks neither.</para>
 /// <para><b>Identity.</b> The identity columns are derived again from the row as it will be (<see cref="IpIdentity.DeriveAsync"/>,
 /// the same derive as the create). The write is conditional on the row's version as read: a write in between answers 412 and
@@ -367,7 +369,7 @@ internal static partial class IpKeyFieldChange
                 // From before the first read of a parent to the write, whatever the route: the change request row is stored before the write, and the
                 // follow-up counts on the write not coming later than this after it (IpFactsChangedJob.LateAfter).
                 limit = WriteTimeLimit.Starting(clock ?? TimeProvider.System, IpInternationalFilingDateRule.MaxParentAge);
-                (phase, var phaseRefusal) = await PhaseBeforeAsync(id, stored, named.Named, named.Date, user, logger, traceId, ct).ConfigureAwait(false);
+                (phase, var phaseRefusal) = await PhaseBeforeAsync(id, stored, named.Named, named.Date, user, entities, logger, traceId, ct).ConfigureAwait(false);
                 if (phaseRefusal is not null)
                     return phaseRefusal;
             }
@@ -453,7 +455,7 @@ internal static partial class IpKeyFieldChange
         var filingDate = FilingDateWrite.Kept;
         if (phase is not null)
         {
-            (filingDate, var filingDateRefusal) = await FilingDateAfterAsync(id, values, phase, user, logger, traceId, ct).ConfigureAwait(false);
+            (filingDate, var filingDateRefusal) = await FilingDateAfterAsync(id, values, phase, user, entities, logger, traceId, ct).ConfigureAwait(false);
             if (filingDateRefusal is not null)
                 return filingDateRefusal;
         }
@@ -656,6 +658,13 @@ internal static partial class IpKeyFieldChange
                 // The transaction names which of the two it was: the right or its Action changed since it was read, or the identity is taken.
                 return RefusedAtTheWrite(entity, id, identityTaken: ex is not DBConcurrencyException && !SignalWriter.IsConcurrencyVersionMismatch(ex), logger, traceId);
             }
+            catch (Exception ex) when (asApplication is not null && TransactionRefused(ex))
+            {
+                logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the write was refused ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                    entity, id, ex.GetType().Name, traceId);
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "A check could not be completed, so nothing was changed.", traceId);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
             {
                 written = NoAnswer(ex, id, logger, traceId);
@@ -761,6 +770,24 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>Whether the write's own answer says it was refused, so wrote nothing: a 4xx that is not a timeout (408).</summary>
     private static bool WriteRefused(int status) => status is >= 400 and < 500 and not StatusCodes.Status408RequestTimeout;
+
+    /// <summary>
+    /// Whether <paramref name="failure"/> says that Dataverse refused one request of a transaction, so that all of it was rolled back and nothing was changed: the
+    /// fault names that request (<see cref="DataverseTransactionException.FailedRequestIndex"/>, or the SDK's own fault). Anything else, a fault that names none
+    /// included, is not known: the change may be saved. Shared with the base-date change and the close.
+    /// </summary>
+    internal static bool TransactionRefused(Exception? failure)
+    {
+        for (var current = failure; current is not null; current = current.InnerException)
+        {
+            if (current is DataverseTransactionException transaction)
+                return transaction is { OutcomeUnknown: false, FailedRequestIndex: not null };
+            if (current is FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> { Detail: Microsoft.Xrm.Sdk.ExecuteTransactionFault { FaultedRequestIndex: >= 0 } })
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>A write that got no answer (a fault or a timeout the caller did not cause), as the answer without a status the caller's client gives for
     /// a failed transport, so it ends as <see cref="NotConfirmed"/>.</summary>
@@ -875,7 +902,8 @@ internal static partial class IpKeyFieldChange
     /// <remarks>
     /// <para><b>Answers.</b> <c>null</c> when the versions and the three values are the same. A version that moved is the ordinary 409
     /// <see cref="IpErrorCodes.ChangeConflict"/>. The same version with a different value is 500 <see cref="IpErrorCodes.CheckFailed"/>: the caller is
-    /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. A read that fails, returns no
+    /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. The same holds for a base date that is
+    /// in the caller's read and not in the application's. A read that fails, returns no
     /// row or returns no version is 500 <see cref="IpErrorCodes.CheckFailed"/> too. Nothing has been written when this answers.</para>
     /// <para>The status of the application's read reaches no rule and no answer. <b>The two base dates do:</b> the same read holds them
     /// (<see cref="IpBaseDateRule.BaseDateColumns"/>), and the row that is handed back (null with a refusal) carries them as stored. Every rule, every comparison and the date a
@@ -912,13 +940,17 @@ internal static partial class IpKeyFieldChange
                 "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId));
         }
 
+        // A base date the caller's read shows and the application's does not is not "no date" either.
         var different = StoredStatusColumns
             .Where(c => !Equals(stored.Values.TryGetValue(c, out var asCaller) ? asCaller : null, ApplicationValue(asApplication, c)))
+            .Concat(IpBaseDateRule.BaseDateColumns.Where(c =>
+                stored.Row.TryGetProperty(c, out var asCaller) && asCaller.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+                && ApplicationValue(asApplication, c) is null))
             .ToList();
         if (different.Count == 0)
             return (stored with { Row = WithStoredBaseDates(stored.Row, asApplication) }, null);
 
-        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
+        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status or base dates is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
             logTag, id, string.Join(",", different), traceId);
         return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
             "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId));
@@ -955,7 +987,8 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>
     /// The right's version and its base date in <paramref name="column"/> now, by the application's read, for a write that goes by the date the right holds
-    /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>, <see cref="IpLateActionMove.MoveLateActionAsync"/>). <c>null</c>: no row, no version, or what is
+    /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>, <see cref="IpLateActionMove.MoveLateActionAsync"/>), and for whether a parent has a filing date
+    /// (<see cref="IpInternationalFilingDateRule.ParentAsync"/>). <c>null</c>: no row, no version, or what is
     /// stored is not a date. A fault is thrown. It reaches no answer to the caller.
     /// </summary>
     internal static async Task<(long Version, DateOnly? Date)?> StoredBaseDateAsApplicationAsync(
@@ -986,8 +1019,8 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>
     /// DEF-40 (c): Write on the right, asked AS THE CALLER before the comparison above and any rule, and Append too when the change points a lookup at
-    /// another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. Denied, unknown and faulted are the stage change's one 403
-    /// <c>record_creation.denied</c>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
+    /// another record (what Dataverse asks at the write). The caller's <c>systemuserid</c> when held. A right that is missing is 403
+    /// <c>record_creation.denied</c>; a question that got no answer is 503, as in <see cref="CallerMayMakeChangeAsync"/>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
     /// </summary>
     private static async Task<(Guid Person, IResult? Refusal)> CallerWriteAsync(
         Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
@@ -997,12 +1030,13 @@ internal static partial class IpKeyFieldChange
             needed |= AccessRights.Append;
 
         string? fault = null;
+        var asked = new CallerQuestions(user);
         try
         {
-            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+            var me = await CallerWriteAuthorization.WhoAmIAsync(asked, ct).ConfigureAwait(false);
             if (me.Failure is null)
             {
-                var rights = await CallerWriteAuthorization.RightsOnAsync(user, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
+                var rights = await CallerWriteAuthorization.RightsOnAsync(asked, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
                     .ConfigureAwait(false);
                 if (rights.HasFlag(needed))
                     return (me.SystemUserId, null);
@@ -1013,8 +1047,15 @@ internal static partial class IpKeyFieldChange
             fault = ex.GetType().Name;
         }
 
-        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Needed: {Needed} | Fault: {Fault} (traceId={TraceId})",
-            id, RecordCreationRefusal.DeniedCode, needed, fault, traceId);
+        if (fault is not null || asked.OneWasNotAnswered)
+        {
+            logger.LogWarning("[IP-KEY-CHANGE] {Id}: the caller's rights were not answered; nothing was changed | Needed: {Needed} | Fault: {Fault} (traceId={TraceId})",
+                id, needed, fault, traceId);
+            return (Guid.Empty, CallerFailure(
+                DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The caller's rights were not answered."), traceId));
+        }
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Needed: {Needed} (traceId={TraceId})", id, RecordCreationRefusal.DeniedCode, needed, traceId);
         return (Guid.Empty, Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
             "Your permission to make this change could not be confirmed, so nothing was changed.", traceId));
     }
@@ -1167,7 +1208,8 @@ internal static partial class IpKeyFieldChange
     /// change (<see cref="IpInternationalFilingDateRule.CantOpen"/>); a read that faults, or a stored date that is not one, is 500.
     /// </summary>
     private static async Task<(PhaseChange? Phase, IResult? Refusal)> PhaseBeforeAsync(
-        Guid id, StoredRow stored, bool named, DateOnly? namedDate, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+        Guid id, StoredRow stored, bool named, DateOnly? namedDate, IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId,
+        CancellationToken ct)
     {
         IpFilingDateOrigin? originBefore;
         IpPctParent? parent = IpPctParent.None;
@@ -1176,10 +1218,10 @@ internal static partial class IpKeyFieldChange
             var read = IpInternationalFilingDateRule.CallerReads(user);
             originBefore = await IpInternationalFilingDateRule.OriginAsync(
                 read, stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
-            if (originBefore is not (null or IpFilingDateOrigin.Own))
+            if (originBefore is { } from and not IpFilingDateOrigin.Own)
             {
                 parent = await IpInternationalFilingDateRule.ParentAsync(
-                    read, stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
+                    read, IpInternationalFilingDateRule.ApplicationReads(entities), from, stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -1187,9 +1229,9 @@ internal static partial class IpKeyFieldChange
             return (null, FilingDateUndecided(id, ex.GetType().Name, logger, traceId));
         }
 
-        if (originBefore is { } from && parent?.State == IpPctParentState.Unreadable)
+        if (originBefore is { } origin && parent?.State == IpPctParentState.Unreadable)
         {
-            var (code, detail) = IpInternationalFilingDateRule.CantOpen(from);
+            var (code, detail) = IpInternationalFilingDateRule.CantOpen(origin);
             return (null, FilingDateRefused(id, code, detail, logger, traceId));
         }
 
@@ -1242,8 +1284,8 @@ internal static partial class IpKeyFieldChange
     /// (<see cref="IpFilingDateOrigin"/>) asks the change to name it.
     /// </summary>
     private static async Task<(FilingDateWrite Write, IResult? Refusal)> FilingDateAfterAsync(
-        Guid id, IReadOnlyDictionary<string, object?> values, PhaseChange change, IDataverseUserClient user, ILogger logger, string traceId,
-        CancellationToken ct)
+        Guid id, IReadOnlyDictionary<string, object?> values, PhaseChange change, IDataverseUserClient user, IGenericEntityService entities, ILogger logger,
+        string traceId, CancellationToken ct)
     {
         IpFilingDateOrigin? originAfter;
         IpPctParent? parent = IpPctParent.None;
@@ -1252,10 +1294,10 @@ internal static partial class IpKeyFieldChange
             var read = IpInternationalFilingDateRule.CallerReads(user);
             originAfter = await IpInternationalFilingDateRule.OriginAsync(
                 read, values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
-            if (originAfter is not (null or IpFilingDateOrigin.Own))
+            if (originAfter is { } from and not IpFilingDateOrigin.Own)
             {
                 parent = await IpInternationalFilingDateRule.ParentAsync(
-                    read, values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
+                    read, IpInternationalFilingDateRule.ApplicationReads(entities), from, values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)

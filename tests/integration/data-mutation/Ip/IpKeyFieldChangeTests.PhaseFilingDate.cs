@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// <summary>
 /// spaarke-ip-module-r1: the filing date of a right whose parent or filing type changes. On a phase route it is the one recorded on the PCT
 /// application, set in the same write; a filing type that enters or leaves the phase routes with none recorded asks the change to name it; a
-/// person who can't open the stored parent changes neither. The parents are read as the caller only (the application's mock is strict).
+/// person who can't open the stored parent changes neither. The parents are read as the caller; of one they opened without a date the application is asked
+/// whether one is stored (its mock is strict).
 /// </summary>
 public partial class IpKeyFieldChangeTests
 {
@@ -51,6 +52,7 @@ public partial class IpKeyFieldChangeTests
                 ["_sprk_filingtypeid_value"] = PctType.ToString("D"),
                 ["_sprk_officeid_value"] = Office.ToString("D"),
                 ["sprk_filingdate"] = date,
+                ["versionnumber"] = 3L,
             };
         }
 
@@ -272,6 +274,101 @@ public partial class IpKeyFieldChangeTests
         });
 
         Refused(await Change(Body(Type(FilingType), Filed("2023-06-01"))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    /// <summary>A named filing type with no known route: what its right's filing date comes from is not known, before and after the change.</summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData(659490012L, true)]
+    [InlineData(659490012L, false)]
+    public async Task AFilingTypeWithNoKnownRoute_IsCheckFailed_AndNothingIsWritten(long? route, bool stored)
+    {
+        PhaseWorld(onPhase: !stored, PctOne, "2023-06-01");
+        _caller.Rows[TypeRow(FilingType)]["sprk_route"] = route;
+
+        foreach (var body in new[] { Body(Type(stored ? PhaseType : FilingType)), Body(Type(stored ? PhaseType : FilingType), Filed("2024-01-01")) })
+            Refused(await Change(body), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    // ── A parent whose filing date is not in the caller's read ──────────────────────────────────────────────────────────
+
+    /// <summary>The stored parent or the new one, opened by the caller, holds a filing date that is not in their read: the answer of a parent they can't open.</summary>
+    [Theory]
+    [InlineData("the stored parent", false)]
+    [InlineData("the new parent", false)]
+    [InlineData("the new type's parent", false)]
+    [InlineData("the stored parent", true)]
+    [InlineData("the new parent", true)]
+    [InlineData("the new type's parent", true)]
+    public async Task AParentWithAStoredDateTheCallersReadDoesNotHold_IsTheRefusalOfAParentTheyCantOpen_NeverNoneRecorded(string which, bool part)
+    {
+        var entering = which == "the new type's parent";
+        PhaseWorld(onPhase: !entering, PctOne, "2024-02-02");
+        if (part)
+        {
+            _caller.Rows[TypeRow(PhaseType)]["sprk_route"] = 659490006;
+            _caller.Rows[TypeRow(PctType)]["sprk_code"] = "EP-PAT-APP";
+        }
+
+        _caller.MaskedOn.Add((RightRow(which == "the new parent" ? PctTwo : PctOne), "sprk_filingdate"));
+        var change = entering ? Type(PhaseType) : Parent(PctTwo);
+
+        var answers = new List<string>();
+        foreach (var body in new[] { Body(change), Body(change, Filed("2023-06-01")), Body(change, Filed("2023-07-01")), Body(change, Filed("2022-01-01")) })
+        {
+            var problem = Refused(await Change(body), part ? "ip_filing_date_from_european" : "ip_filing_date_from_pct");
+            problem.ProblemDetails.Detail.Should().Be(part ? "The filing date comes from the European patent, which you can't open." : FromPctText, "the whole text");
+            answers.Add(JsonSerializer.Serialize(problem.ProblemDetails));
+        }
+
+        answers.Distinct().Should().ContainSingle("the answer does not tell what is stored");
+    }
+
+    [Theory]
+    [InlineData("the stored parent")]
+    [InlineData("the new parent")]
+    public async Task AParentTheApplicationCannotRead_IsCheckFailed_AndNothingIsWritten(string which)
+    {
+        var parent = which == "the stored parent" ? PctOne : PctTwo;
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        _caller.MaskedOn.Add((RightRow(parent), "sprk_filingdate"));
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", parent, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    /// <summary>A right with no filing type may be created under a PCT application or a European patent with a date of its own. The type it gets later decides:
+    /// the date is kept when it is the parent's, replaced when the change names none, and another one is refused.</summary>
+    [Theory]
+    [InlineData(false, "2023-06-01", null, "kept")]
+    [InlineData(false, "2024-02-02", null, "2023-06-01")]
+    [InlineData(false, null, null, "2023-06-01")]
+    [InlineData(false, "2024-02-02", "2024-02-02", "ip_filing_date_not_pct")]
+    [InlineData(true, "2023-06-01", null, "kept")]
+    [InlineData(true, "2024-02-02", null, "2023-06-01")]
+    [InlineData(true, "2024-02-02", "2024-02-02", "ip_filing_date_not_european")]
+    public async Task ARightWithNoFilingType_ThatGetsOneThatTakesTheParentsDate_IsComparedOrGetsIt(bool part, string? stored, string? named, string expected)
+    {
+        PhaseWorld(onPhase: false, PctOne, stored);
+        StoredRightRow["_sprk_filingtypeid_value"] = null;
+        if (part)
+        {
+            _caller.Rows[TypeRow(PhaseType)]["sprk_route"] = 659490006;
+            _caller.Rows[TypeRow(PctType)]["sprk_code"] = "EP-PAT-APP";
+        }
+
+        var result = await Change(named is null ? Body(Type(PhaseType)) : Body(Type(PhaseType), Filed(named)));
+
+        if (expected.StartsWith("ip_", StringComparison.Ordinal))
+        {
+            Refused(result, expected);
+            return;
+        }
+
+        result.Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be(expected);
     }
 
     // ── The body ────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -198,6 +198,7 @@ public partial class IpKeyFieldChangeTests
         ["sprk_iptype"] = ipType,
         ["sprk_officecodes"] = "TT",
         ["sprk_treatygroup"] = 659490005,
+        ["sprk_route"] = 659490000,
         ["sprk_parentrule"] = 659490000,
         ["sprk_allowedparentcodes"] = null,
         ["sprk_parentsameoffice"] = false,

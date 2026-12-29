@@ -69,6 +69,28 @@ public sealed partial class IpBaseDateChangeTests
         _caller.Rows[$"sprk_iprights({Phase(1):D})"]["sprk_filingdate"].Should().Be(outcome == "FOLLOWED" ? "2026-04-01" : held);
     }
 
+    /// <summary>A date that is in the caller's read and not in the application's, on one version: which of the two holds is not known, so it is no first date.</summary>
+    [Theory]
+    [InlineData("sprk_filingdate")]
+    [InlineData("sprk_nationalphaseentrydate")]
+    public async Task StoredDates_ADateTheApplicationsReadDoesNotHold_IsCheckFailed_AndNothingIsWritten(string column)
+    {
+        var date = StoredRight[column];
+        StoredRight[column] = null;
+        var stored = new Dictionary<string, object?>(StoredRight) { [column] = date };
+        _caller.OnGet = path => path.StartsWith($"{RightPath}?", StringComparison.Ordinal)
+            ? DataverseUserResponse.Ok(200, System.Text.Json.JsonSerializer.SerializeToElement(stored))
+            : null;
+
+        foreach (var body in new[] { """{"sprk_filingdate":"2026-04-01"}""", """{"sprk_nationalphaseentrydate":"2026-06-01"}""", """{"sprk_filingdate":null}""" })
+        {
+            Problem(await Change(body), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+                .ProblemDetails.Detail.Should().Be("The record could not be checked, so nothing was changed. Ask your administrator to check the record.");
+        }
+
+        NothingStored();
+    }
+
     /// <summary>The two reads of a right below are of one version, or it is not written now.</summary>
     [Fact]
     public async Task StoredDates_ARightBelowThatChangesBetweenItsTwoReads_IsNotYet()

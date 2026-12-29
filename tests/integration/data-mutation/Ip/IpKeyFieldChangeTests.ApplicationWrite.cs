@@ -309,7 +309,10 @@ public partial class IpKeyFieldChangeTests
     [Theory]
     [InlineData("the Action", StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict)]
     [InlineData("the right", StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict)]
-    [InlineData("the row", StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)]
+    [InlineData("the row", StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)] // a fault that names no request
+    [InlineData("the row, by its number", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("the row, by its number in the SDK's fault", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
+    [InlineData("no answer", StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed)]
     [InlineData("no owner team", StatusCodes.Status503ServiceUnavailable, "ip_change_not_available")]
     [InlineData("the team can't be read", StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)]
     public async Task ActionTakenAlong_AFaultOfOne_StoresNone(string what, int status, string code)
@@ -320,6 +323,12 @@ public partial class IpKeyFieldChangeTests
             case "the Action": _actionVersions[action.Id] = "6"; break;
             case "the right": _caller.OnPatch = () => StoredRightRow["versionnumber"] = Version + 1; break;
             case "the row": _caller.OnPatch = () => throw IpJobRows.Fault(unchecked((int)0x80040265)); break;
+            case "the row, by its number": _caller.OnPatch = () => throw new Spaarke.Dataverse.DataverseTransactionException("scripted", 2, false, null); break;
+            case "the row, by its number in the SDK's fault":
+                _caller.OnPatch = () => throw new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                    new ExecuteTransactionFault { ErrorCode = unchecked((int)0x80040265), FaultedRequestIndex = 2 }, "scripted");
+                break;
+            case "no answer": _caller.OnPatch = () => throw new Spaarke.Dataverse.DataverseTransactionException("scripted", null, true, new TimeoutException()); break;
             case "no owner team": _jobs.Teams.Clear(); break;
             default: _jobs.TeamReadFault = new TimeoutException("down"); break;
         }

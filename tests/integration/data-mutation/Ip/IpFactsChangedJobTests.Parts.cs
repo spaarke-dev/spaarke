@@ -303,6 +303,26 @@ public sealed partial class IpFactsChangedJobTests
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
     }
 
+    /// <summary>The source was set back to the date the row names as replaced: a validation that holds it follows nothing, so it is no copy to look at.</summary>
+    [Fact]
+    public async Task ARowWhoseReplacedDateIsTheDateItself_LooksAtNoActionOfARightThatHasIt()
+    {
+        WithActions();
+        Right(N(1), null, EuropeanType, New);
+        Right(N(2), N(1), ValidationType, New);
+        ActionOf(N(2), New);
+        var actionReads = 0;
+        _afterActionRead = () => actionReads++;
+        Changed(right: N(1), replaced: New);
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        await Run();
+
+        actionReads.Should().Be(0);
+        _transactions.Should().BeEmpty();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
     /// <summary>The validation was set back after its write: its Action runs from the date it has, and stays.</summary>
     [Fact]
     public async Task AnActionCreatedInBetween_OfARightThatHasTheReplacedDateAgain_IsNotMoved()

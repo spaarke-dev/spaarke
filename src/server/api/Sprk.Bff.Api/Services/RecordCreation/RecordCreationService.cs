@@ -2805,7 +2805,7 @@ internal sealed partial class RecordCreationService
         // before. The catalog row stays app-only (it names no record's values).
         var row = new PreWriteRow(user, table, item,
             OwnedChildWrite.CallerDisplayRecords(_entities, OwnedChildWrite.CallerRecordDisplay(user)),
-            RecordTypeRowAsync, actingUser, _time);
+            RecordTypeRowAsync, actingUser, _time, _entities);
         foreach (var preWrite in rule.PreWriteRules)
         {
             var result = await preWrite.Check(row, ct).ConfigureAwait(false);

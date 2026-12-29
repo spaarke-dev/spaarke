@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
@@ -57,6 +58,32 @@ public class IpInternationalFilingDateTests
         IpInternationalFilingDate.IsOrigin(Part, code).Should().Be(european);
         IpInternationalFilingDate.IsOrigin(IpFilingDateOrigin.Own, code).Should().BeFalse();
         IpInternationalFilingDate.GivesItsDate(code).Should().Be(pct || european);
+    }
+
+    /// <summary>The known routes are the option set of the filing type's column, each with a code in the fact document. A route added there needs its place here.</summary>
+    [Fact]
+    public void TheKnownRoutes_AreTheOptionSet_AndEachHasItsCode()
+    {
+        var entity = XDocument.Load(Path.Combine(RepositoryRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_ipfilingtype_ref", "Entity.xml"));
+        var options = entity.Descendants("attribute").Single(a => (string?)a.Attribute("PhysicalName") == "sprk_route")
+            .Descendants("option").Select(o => (long)o.Attribute("value")!).ToList();
+
+        options.Should().HaveCount(12);
+        IpInternationalFilingDate.Routes.Should().BeEquivalentTo(options);
+        options.Select(o => IpFactCodes.Route(o)).Should().OnlyHaveUniqueItems().And.NotContainNulls();
+        Enumerable.Range(659489990, 40).Select(v => (long)v).Where(v => IpFactCodes.Route(v) is not null).Should().BeEquivalentTo(options, "no other value has a code");
+        foreach (var route in options)
+            IpInternationalFilingDate.KnownOriginOf(route).Should().Be(IpInternationalFilingDate.OriginOf(route));
+        foreach (var unknown in new long?[] { null, 0, 1, options.Min() - 1, options.Max() + 1 })
+            IpInternationalFilingDate.KnownOriginOf(unknown).Should().BeNull("not known is never the right itself");
+    }
+
+    private static string RepositoryRoot()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !Directory.Exists(Path.Combine(folder.FullName, "scripts", "seed-data")))
+            folder = folder.Parent;
+        return folder?.FullName ?? throw new InvalidOperationException("The repository root was not found.");
     }
 
     // ── A validation and a unitary patent ───────────────────────────────────────────────────────────────────────────────
@@ -218,7 +245,7 @@ public class IpInternationalFilingDateTests
 
     private static readonly InvariantWriteContext AsSystem = new(new InvariantPrincipal.SystemPrincipal("test"), "corr-filingdate");
 
-    public enum TypeCase { None, Phase, Plain, Validation, Unitary, Missing, NoColumns }
+    public enum TypeCase { None, Phase, Plain, Validation, Unitary, Missing, NoColumns, NoRoute, UnknownRoute }
 
     public enum ParentCase { None, PctWithDate, PctWithoutDate, EuropeanWithDate, EuropeanWithoutDate, PlainWithDate, NoType, Missing, NoColumns, TypeUnreadable, OddDate }
 
@@ -239,6 +266,8 @@ public class IpInternationalFilingDateTests
         {
             TypeCase.Missing => null,
             TypeCase.NoColumns => new Entity(table, id),
+            TypeCase.NoRoute => FilingType(id, "US-PAT-NP", null),
+            TypeCase.UnknownRoute => FilingType(id, "US-PAT-NP", 659490012),
             TypeCase.Validation => FilingType(id, "XX-PAT-VAL", 659490006),
             TypeCase.Unitary => FilingType(id, "EP-PAT-UP", 659490005),
             _ => FilingType(id, id == PhaseType ? "US-PAT-NP" : "US-PAT-UTIL", id == PhaseType ? 659490002 : 659490000),
@@ -282,6 +311,11 @@ public class IpInternationalFilingDateTests
         _ => "soon",
     };
 
+    /// <summary>The application's read of the parent's filing date: what <paramref name="reader"/> holds, as both write paths see the same records here.</summary>
+    private static IpInternationalFilingDateRule.StoredFilingDate Stored(IpRecordLookup reader) => async (id, ct) =>
+        await reader(IpNumbering.RightTable, id, ["sprk_filingdate"], ct) is { } row
+        && IpInternationalFilingDate.TryReadDate(row.Attributes.TryGetValue("sprk_filingdate", out var value) ? value : null, out var date) ? (1, date) : null;
+
     private static async Task<string> BffAsync(TypeCase type, ParentCase parent, FilingCase filing, IpRecordLookup reader)
     {
         var values = new Dictionary<string, object?> { ["sprk_nationalphaseentrydate"] = "2025-01-10" };
@@ -293,7 +327,7 @@ public class IpInternationalFilingDateTests
             values["sprk_filingdate"] = FilingText(filing);
 
         var result = await IpInternationalFilingDateRule.CheckCreateAsync(
-            new IpRuleRow("sprk_ipright", values), (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
+            new IpRuleRow("sprk_ipright", values) { StoredFilingDate = Stored(reader) }, (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
         if (result.Refusal is not { } refusal)
             return result.AdditionalColumns.TryGetValue("sprk_filingdate", out var set) ? $"set {set}" : "admit";
         if (refusal.IsUndecided)
@@ -391,6 +425,15 @@ public class IpInternationalFilingDateTests
     [InlineData(TypeCase.Plain, ParentCase.PctWithDate, FilingCase.EntryDay, "admit")]
     [InlineData(TypeCase.Plain, ParentCase.NoColumns, FilingCase.AfterEntry, "admit")]
     [InlineData(TypeCase.None, ParentCase.PctWithDate, FilingCase.None, "admit")]
+    [InlineData(TypeCase.None, ParentCase.PctWithDate, FilingCase.Another, "admit")] // the person's own date, though the parent has another one
+    [InlineData(TypeCase.None, ParentCase.EuropeanWithDate, FilingCase.Another, "admit")]
+    [InlineData(TypeCase.Plain, ParentCase.PctWithDate, FilingCase.Another, "admit")]
+    [InlineData(TypeCase.Plain, ParentCase.EuropeanWithDate, FilingCase.Another, "admit")]
+    [InlineData(TypeCase.NoRoute, ParentCase.PctWithDate, FilingCase.None, "undecided")]
+    [InlineData(TypeCase.NoRoute, ParentCase.PctWithDate, FilingCase.Another, "undecided")]
+    [InlineData(TypeCase.NoRoute, ParentCase.None, FilingCase.Another, "undecided")]
+    [InlineData(TypeCase.UnknownRoute, ParentCase.PctWithDate, FilingCase.Another, "undecided")]
+    [InlineData(TypeCase.UnknownRoute, ParentCase.None, FilingCase.None, "undecided")]
     public async Task TheMatrixAnchors_OnBothSides(TypeCase type, ParentCase parent, FilingCase filing, string expected)
     {
         var reader = Reader(type, parent);
@@ -422,6 +465,35 @@ public class IpInternationalFilingDateTests
             new IpRuleRow("sprk_ipright", values), (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
 
         result.Refusal!.Code.Should().Be(code);
+    }
+
+    /// <summary>A parent that was opened without a date is asked of the application: one stored there, no answer and no reader are never "none recorded".</summary>
+    [Theory]
+    [InlineData("none", "admit")]
+    [InlineData("stored", "undecided")]
+    [InlineData("not read", "undecided")]
+    [InlineData("no reader", "undecided")]
+    public async Task ACreate_UnderAParentWithoutADateInTheCallersRead_GoesByWhetherOneIsStored(string application, string expected)
+    {
+        foreach (var (type, parent) in new[] { (TypeCase.Phase, ParentCase.PctWithoutDate), (TypeCase.Validation, ParentCase.EuropeanWithoutDate) })
+        {
+            var reader = Reader(type, parent);
+            var asked = new List<Guid>();
+            var row = new IpRuleRow("sprk_ipright", new Dictionary<string, object?> { ["sprk_filingtypeid"] = TypeId(type), ["sprk_parentrightid"] = ParentId })
+            {
+                StoredFilingDate = application == "no reader" ? null : (id, _) =>
+                {
+                    asked.Add(id);
+                    return Task.FromResult<(long, DateOnly?)?>(application switch { "none" => (1, null), "stored" => (1, Recorded), _ => null });
+                },
+            };
+
+            var result = await IpInternationalFilingDateRule.CheckCreateAsync(row, (t, i, c, ct) => reader(t, i, c, ct), CancellationToken.None);
+
+            (result.Refusal is null ? "admit" : result.Refusal.IsUndecided ? "undecided" : result.Refusal.Code).Should().Be(expected);
+            result.AdditionalColumns.Should().BeEmpty("what is stored is never used");
+            asked.Should().Equal(application == "no reader" ? [] : new[] { ParentId });
+        }
     }
 
     [Fact]

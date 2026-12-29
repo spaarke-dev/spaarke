@@ -376,6 +376,22 @@ public sealed class IpStageChangeNonRoutineCloseTests
         _h.Org.Verify(o => o.ExecuteAsync(It.Is<OrganizationRequest>(r => r is UpdateRequest), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>A fault that names the refused request: the transaction was rolled back, so the answer says that nothing was changed.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task WhenOneRequestOfTheTransactionIsRefused_NothingWasChanged(int index)
+    {
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(
+                new ExecuteTransactionFault { ErrorCode = unchecked((int)0x80040265), FaultedRequestIndex = index }, "Test fault"));
+
+        Problem(await Change(AbandonClose), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be("The close could not be recorded as a Decision, so nothing was changed.");
+
+        NothingWritten();
+    }
+
     [Fact]
     public async Task WhenTheRightsUpdateFails_NoRecordExists()
     {
