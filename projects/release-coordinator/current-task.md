@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Build 111 `a8c6a2a492` and Console `58a80c01f2` LIVE on dev 22:54:30Z; watch until 23:25Z, then the final log |
-| **Next action** | Watch result of 111, then: (a) Console, both `bff_auth.js` and SmartTodo or DailyBriefing from `f636406ab5` or later (conditions.md, sign-in library), after checking that nothing in them needs a newer server; (b) plan the next server build, which carries IP's branch (conditions.md): #4895 (intake: then one request with email updates), #4899 (tell specialist-legal-agents), #4889 (tell admin monitoring) |
+| **Next action** | Watch result of 111, then: (a) Console, both `bff_auth.js` and SmartTodo or DailyBriefing from `f636406ab5` or later (conditions.md, sign-in library), after checking that nothing in them needs a newer server; (b) plan the next server build, which carries IP's branch (conditions.md): #4895 (intake: then one request with email updates), #4899 (tell specialist-legal-agents), #4889 (tell admin monitoring). Asked 23:1xZ, answers open: IP and ai-consolidation, may a Console from `f636406ab5` or later run on server 111. #4920 (ci-self-hosting, customer alerts): no hold, no deploy; ACME only with the owner |
 | **Not to do** | Nothing at ACME. No ACME cut commit before #4482's fix is merged and checked on dev; no build with it to an environment without the nine columns (dev has them). No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
