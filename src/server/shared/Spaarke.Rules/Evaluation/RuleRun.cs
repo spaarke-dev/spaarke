@@ -18,6 +18,9 @@ internal sealed class FactReader
     /// <summary>The built-in Action fact: the Action type code.</summary>
     internal const string ActionTypeCode = "action.typeCode";
 
+    /// <summary>The start of the trace fact of <see cref="RecordLeftOut"/> (<c>block.leftOut.bar</c>).</summary>
+    internal const string LeftOutPrefix = "block.leftOut.";
+
     private readonly EvaluationContext _ctx;
     private readonly List<TraceFact> _read;
     private readonly HashSet<string> _seen;
@@ -60,6 +63,9 @@ internal sealed class FactReader
             _read.Add(new TraceFact { Name = name, Value = value });
         }
     }
+
+    /// <summary>Records that a date came from a member a person left out: the fact names the member, its value is the block id.</summary>
+    internal void RecordLeftOut(string blockId, string memberKey) => Record(LeftOutPrefix + memberKey, blockId);
 
     private bool Lookup(string name, out FactValue value)
     {
@@ -305,6 +311,19 @@ internal static class Diagnostics
     /// <summary>A reinstated right with renewal rows of a design item (task 405d): for review.</summary>
     internal static PlanDiagnostic ReinstatementDesignItems(string ruleKey) => Decided(
         PlanDiagnosticKind.ReinstatementDesignItems, ruleKey, "The right was reinstated and has renewal periods of design items. The engine plans one series per right, so the rule plans nothing for it.");
+
+    /// <summary>
+    /// A later Task that is not planned, because its block is not open and a person left out a Task of it: information only. The kind says all there is
+    /// to say, so there is no message.
+    /// </summary>
+    internal static PlanDiagnostic LeftOutByPerson(string ruleKey, string memberKey) => new()
+    {
+        Kind = PlanDiagnosticKind.LeftOutByPerson,
+        Message = string.Empty,
+        RuleKey = ruleKey,
+        MemberKey = memberKey,
+        MissingFacts = [],
+    };
 
     private static PlanDiagnostic Decided(PlanDiagnosticKind kind, string ruleKey, string message) => new()
     {

@@ -27,6 +27,7 @@ public class RunDiagnosticsTests
         [
             PlanDiagnosticKind.NotStarted, PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned,
             PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched,
+            PlanDiagnosticKind.LeftOutByPerson,
         ];
         foreach (var kind in decided)
         {
