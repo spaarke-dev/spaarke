@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Sprk.Bff.Api.Models.Ai.Chat;
 
 /// <summary>
@@ -19,4 +21,19 @@ public record DocumentUploadResponse(
     string Status,
     int PageCount,
     int TokenEstimate,
-    bool WasTruncated);
+    bool WasTruncated)
+{
+    /// <summary>
+    /// True when the session already held this document with the same text: <see cref="DocumentId"/> is that entry's id
+    /// and no entry was added. Left out of the body otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AlreadyInSession { get; init; }
+
+    /// <summary>
+    /// True when <see cref="AlreadyInSession"/> is true and that entry has a classified document type. Left out of the
+    /// body otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Classified { get; init; }
+}
