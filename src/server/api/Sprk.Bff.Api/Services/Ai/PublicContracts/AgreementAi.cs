@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Ai.Classification;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -284,7 +285,11 @@ public sealed partial class AgreementAi : IAgreementAi
 
         // FR-03: the profile's tier, on this run, every time. The Action row's tier is never used for a positions review.
         var action = await ResolveAsync(consumerType, request.SubjectId, cancellationToken).ConfigureAwait(false);
-        action = action with { ModelTier = request.ModelTier };
+        action = action with
+        {
+            ModelTier = request.ModelTier,
+            OutputSchemaJson = LimitTopics(action.OutputSchemaJson, request.Positions.Select(p => p.TopicId)),
+        };
 
         var input = ToElement(new
         {
@@ -297,7 +302,7 @@ public sealed partial class AgreementAi : IAgreementAi
             positions = request.Positions.Select(p => new { topic = p.TopicId, position = p.Text }),
         });
 
-        var output = await RunAsync(action, consumerType, input, request.TenantId, request.SubjectId, cancellationToken)
+        var output = await RunAsync(action, consumerType, input, request.TenantId, request.SubjectId, cancellationToken, PositionPlanMaxOutputTokens)
             .ConfigureAwait(false);
 
         AgreementPositionPlan result;
@@ -605,13 +610,43 @@ public sealed partial class AgreementAi : IAgreementAi
         }
     }
 
+    /// <summary>
+    /// The output limit of a position plan. One plan holds every edit and every outcome of an agreement, so it cannot be split; a 24-position NDA was cut at the
+    /// shared 4,000 on a standard deployment (dev, 2026-12-29) and the review failed. 16,000 is under the 16,384 the standard deployments allow.
+    /// </summary>
+    internal const int PositionPlanMaxOutputTokens = 16000;
+
+    /// <summary>
+    /// The Action's output schema with every <c>topic</c> limited to this run's positions, so the model cannot name one that is not there (one stray topic refuses the
+    /// whole review). The assembler still checks the answer. A schema that is missing or shaped differently is returned as it is.
+    /// </summary>
+    private static string? LimitTopics(string? schemaJson, IEnumerable<string> topicIds)
+    {
+        if (string.IsNullOrWhiteSpace(schemaJson) || JsonNode.Parse(schemaJson) is not JsonObject schema)
+        {
+            return schemaJson;
+        }
+
+        var topics = topicIds.ToList();
+        foreach (var list in new[] { "edits", "unplaceable", "outcomes" })
+        {
+            if (schema["properties"]?[list]?["items"]?["properties"]?["topic"] is JsonObject topic)
+            {
+                topic["enum"] = new JsonArray(topics.Select(t => (JsonNode?)JsonValue.Create(t)).ToArray());
+            }
+        }
+
+        return schema.ToJsonString();
+    }
+
     private async Task<JsonElement> RunAsync(
         AnalysisAction action,
         string consumerType,
         JsonElement input,
         string? tenantId,
         Guid? subjectId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? maxOutputTokens = null)
     {
         var boundInputs = new BoundInputs
         {
@@ -628,6 +663,7 @@ public sealed partial class AgreementAi : IAgreementAi
         {
             ConsumerType = consumerType,
             TenantId = tenantId,
+            MaxOutputTokens = maxOutputTokens,
         };
 
         try

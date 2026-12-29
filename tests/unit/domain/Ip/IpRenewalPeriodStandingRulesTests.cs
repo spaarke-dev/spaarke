@@ -197,6 +197,70 @@ public sealed class IpRenewalPeriodStandingRulesTests
         new IpRenewalRightStatus(true, InForce, null).LapsedForDecisions.Should().BeFalse();
     }
 
+    // =====================================================================================
+    // The moment of the decision: exactly with StandingAbandoned, on both answers
+    // =====================================================================================
+
+    private static readonly DateTime Moment = new(2026, 5, 3, 21, 14, 37, DateTimeKind.Utc);
+
+    /// <summary>Every way to state a standing with a moment, on the two answers.</summary>
+    private static IEnumerable<Func<(IpRenewalPeriodStanding? Standing, DateTime? DecidedOn)>> Statements(IpRenewalPeriodStanding standing, DateTime? decidedOn)
+    {
+        yield return () => Parts(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, "ip_renewal.x", standing, decidedOn));
+        yield return () => Parts(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, "ip_renewal.x", IpRenewalPeriodStanding.Open)
+            .WithStanding(standing, decidedOn));
+        yield return () => Parts(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, "ip_renewal.x", IpRenewalPeriodStanding.StandingAbandoned, Moment)
+            .WithStanding(standing, decidedOn));
+        yield return () => IpRenewalStandingAnswer.Of(standing, decidedOn) is var answer ? (answer.Standing, answer.DecidedOn) : default;
+
+        static (IpRenewalPeriodStanding?, DateTime?) Parts(IpRenewalWriteResult result) => (result.PeriodStanding, result.DecidedOn);
+    }
+
+    [Fact]
+    public void AStandingAbandonedPeriod_HasItsMoment_AndNoOtherHasOne()
+    {
+        foreach (var standing in Enum.GetValues<IpRenewalPeriodStanding>())
+        {
+            DateTime? decidedOn = standing == IpRenewalPeriodStanding.StandingAbandoned ? Moment : null;
+            foreach (var statement in Statements(standing, decidedOn))
+                statement().Should().Be((standing, decidedOn));
+        }
+    }
+
+    [Fact]
+    public void AnyOtherPairOfStandingAndMoment_IsRefused()
+    {
+        var refused = Enum.GetValues<IpRenewalPeriodStanding>().Where(s => s != IpRenewalPeriodStanding.StandingAbandoned).Select(s => (s, (DateTime?)Moment))
+            .Append((IpRenewalPeriodStanding.StandingAbandoned, null))
+            .Append((IpRenewalPeriodStanding.StandingAbandoned, Moment.AddMilliseconds(1)))
+            .Append((IpRenewalPeriodStanding.StandingAbandoned, DateTime.SpecifyKind(Moment, DateTimeKind.Unspecified)))
+            .Append((IpRenewalPeriodStanding.StandingAbandoned, DateTime.SpecifyKind(Moment, DateTimeKind.Local)));
+
+        foreach (var (standing, decidedOn) in refused)
+        {
+            foreach (var statement in Statements(standing, decidedOn))
+                statement.Should().Throw<ArgumentException>("{0} with {1:o}", standing, decidedOn).Which.Message.Should().NotContain("14:37", "a moment is not told");
+        }
+    }
+
+    /// <summary>Neither can be set by itself on a result that is there already.</summary>
+    [Theory]
+    [InlineData(nameof(IpRenewalWriteResult.PeriodStanding))]
+    [InlineData(nameof(IpRenewalWriteResult.DecidedOn))]
+    public void TheStandingAndItsMoment_HaveNoSetter(string property) =>
+        typeof(IpRenewalWriteResult).GetProperty(property)!.SetMethod.Should().BeNull();
+
+    [Fact]
+    public void AStandingGivenToAResult_LeavesTheRestAsItWas_AndACodeHasNoMoment()
+    {
+        var result = new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, "ip_renewal.x", IpRenewalPeriodStanding.Open) { LeavesEndedAbandon = true };
+
+        result.WithStanding(IpRenewalPeriodStanding.Settled, null).Should().Be(
+            new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, "ip_renewal.x", IpRenewalPeriodStanding.Settled) { LeavesEndedAbandon = true });
+        IpRenewalStandingAnswer.Refused("ip_renewal.x").DecidedOn.Should().BeNull();
+        IpRenewalStandingAnswer.Unavailable("ip_renewal.x").DecidedOn.Should().BeNull();
+    }
+
     [Fact]
     public void TheWrittenState_TakesTheVerdictsColumns_AndKeepsTheRest()
     {

@@ -262,11 +262,12 @@ internal static class IntentText
             PlanDiagnosticKind.ReinstatementDesignItems => "Reinstated right with renewal periods of design items",
             PlanDiagnosticKind.FirstApplicationTypeNotCounted => "First application of a type the rule does not count from",
             PlanDiagnosticKind.RenewalPeriodPassedOver => "Renewal period without a record",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange, RuleNotMatched, ReinstatementNotTrusted, ReinstatementDesignItems, FirstApplicationTypeNotCounted or RenewalPeriodPassedOver."),
+            PlanDiagnosticKind.LeftOutByPerson => "Not planned, because its task block is not open and a person left out a Task of it (information only, not for review)",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange, RuleNotMatched, ReinstatementNotTrusted, ReinstatementDesignItems, FirstApplicationTypeNotCounted, RenewalPeriodPassedOver or LeftOutByPerson."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")
-            + ": " + ExplanationFormat.Text(diagnostic.Message);
+            + (diagnostic.Kind == PlanDiagnosticKind.LeftOutByPerson ? "." : ": " + ExplanationFormat.Text(diagnostic.Message));
         if (diagnostic.MissingFacts.Count > 0)
         {
             text += " Missing: " + string.Join(", ", diagnostic.MissingFacts) + ".";
@@ -312,7 +313,8 @@ internal static class IntentText
         var about = plan.Diagnostics.Where(d => d.IsAboutTheOutcome()).ToList();
         AddDiagnostics(lines, "Reasons nothing was decided", about.Where(d => !IsPlanned(plan, d)).ToList(), planned: false);
         AddDiagnostics(lines, "Planned, and for review", about.Where(d => IsPlanned(plan, d)).ToList(), planned: true);
-        AddDiagnostics(lines, "Renewal periods without a record, for review", plan.Diagnostics.Except(about).ToList(), planned: false);
+        AddDiagnostics(lines, "Renewal periods without a record, for review", plan.Diagnostics.Where(d => d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver).ToList(), planned: false);
+        AddDiagnostics(lines, "Tasks not planned after a person left out a Task, information only", plan.Diagnostics.Where(d => d.Kind == PlanDiagnosticKind.LeftOutByPerson).ToList(), planned: false);
         return lines.Join();
     }
 

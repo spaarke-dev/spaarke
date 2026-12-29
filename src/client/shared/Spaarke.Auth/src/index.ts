@@ -31,8 +31,10 @@ export { getTelemetryConnectionString } from './bffClientConfig';
 // Pluggable auth strategy (v2 — task 010)
 export type {
   AuthStrategy,
+  AutomaticPopupHoldOptions,
   InteractiveSignInFailure,
   InteractiveTokenResult,
+  PopupInProgress,
   SignInResult,
 } from './strategies/AuthStrategy';
 export { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';

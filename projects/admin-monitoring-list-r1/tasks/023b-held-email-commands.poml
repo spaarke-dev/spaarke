@@ -4,7 +4,7 @@
     <title>Held e-mail: list, send again, remove</title>
     <phase>3 More producers and e-mail</phase>
     <gate>after 023</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api</rigor-reason>
     <model-tier>opus</model-tier>
@@ -38,6 +38,7 @@
     <constraint source="ADR-008">The group uses the existing SystemAdmin policy, as the reference endpoints do. uac-r2 reviews the route before the merge.</constraint>
     <constraint source="FR-22">The list shows sequence number, time, job id, correlation id, reason code and, when filed, the communication id; never the stored error text, a sender or a subject.</constraint>
     <constraint source="FR-22">"Send again" is refused for a filed e-mail older than the resume time (14 days, InboundRun.MarkerRetention), with a text that says what to do. "Remove" logs who removed which message.</constraint>
+    <constraint source="project">"Send again" uses the existing resend of DeadLetterQueueService, which keeps JobContract.CreatedAt (only Attempt starts again): messaging-communication-app-r4 (#4825) recognises a late resend by that date and ends it with InboundEmailUnfinishedReason.TooOldToResume, which the list shows as a reason code. Merge master after that fix lands and build on its IncomingCommunicationJobHandler.cs.</constraint>
     <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
     <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
     <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
@@ -89,6 +90,8 @@
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
+  <notes>Choices, deviations, known limits and the review result in notes/023b-held-email-commands.md.
+rework: fix-round-1 task 023b</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>

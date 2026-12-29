@@ -7,9 +7,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | This branch to master |
-| **Step** | PR #4888 (its head on GitHub is the version to check). uac-r2 agreed at a3cd7f1458; after it came one line in `ci-standalone-checks.yml` (the check of the script tests also fetches `Models`) and this note, so uac-r2 looks at the new head. Merge only when every check on that head is green, Router with a real unit-test verdict and the control-plane tests included. Push nothing more before the merge |
-| **Next Action** | All checks green and unit logs read for "Failed!": full SHA and control-plane result to uac-r2, merge pinned to that head, landed SHA to uac-r2, rules-engine-r1, provisioning-r1 and the Release coordinator, then tell the owner. Coordinator: before the first DEV build with this code the read-only count of creating Actions at an old id (ours; above 0 stops the deploy, result to uac-r2 too); switches stay off; -Revert of both lock targets before a rollback; 50 of 50 filing type codes are on DEV (checked 2026-12-29). Then `DecidedOn` (1a) from the merged master |
+| **Task** | Follow-ups after the merge to master |
+| **Step** | PR #4888 is on master as 973580ff5cac4eaa90a46df67703cc8f29723f4b (2026-12-29); uac-r2, the Release coordinator, provisioning-r1 and data-onboarding-r1 have the SHA. `DecidedOn` is merged into this branch |
+| **Next Action** | Push this branch once its renewal tests pass, SHA with `DecidedOn` to rules-engine-r1. Read the reports of the two slices in work: `C:\wt\iptype` `ip-r1/family-move-access` and `C:\wt\ipmerge` `ip-r1/no-parent-loop`; one Opus pass and the SHA to uac-r2 for each. Then the slice "renewal facts follow the caller's rights on the renewal rows" (uac-r2, before either switch and before the first renewal row anywhere). Before the first DEV build with this code: count of creating Actions at an old id, read-only, result to uac-r2 and the coordinator; above 0 stops it |
 | **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
 | **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
@@ -50,3 +50,9 @@ No question open. Later: should a correction of the closed reason be refused whe
 - A complete run names every project: ArchTests, `Sprk.Bff.Api.Tests`, the five `tests/unit/Spaarke.*`, `Spe.Integration.Tests`, `Sprk.Bff.Api.IntegrationTests`, the Rules, Onboarding and ControlPlane test projects, size; UI tests when client code changes. `*LiveTests`, LoadTests and NightlyTests are left out; say so. A time-out whose class passes alone is accepted (#4512), nothing else.
 - ArchTests: one run at a time on this PC, `bash /tmp/archgate.sh && dotnet test ...` in one background command. At most 4 agents at once.
 - A new head goes to uac-r2 after its AGREE (except notes; a clean merge of master keeps the AGREE after a file comparison).
+
+## In work
+
+- `C:\wt\iptypes`, branch `ip-r1/script-reports`, 418b6baca9: the two script reports for uac-r2. Pester 604 passed; the ArchTests that read the scripts still to be read. SHA to uac-r2, with the places found that also print raw error text (OntologyWriterUnit.ps1, Set-IpPartySchema.ps1, Set-SecureFlag-, Set-ThreadFlag- and Set-RegardingPairFieldSecurity.ps1).
+- Family change and loop of parents: `ip-family-change-and-parent-loop-2026-12-29.md` and uac-r2's answer beside it (PRIVATE; its conditions win). Order: the access fix, the loop check, then the application write (two passes), the lock last.
+- For the first DEV build with this code (after build 111, no date yet) the Release coordinator needs from us: the count of creating Actions at an old id for that moment (0, else stop), which pages or Console parts go out before or with the server, and the safe rollback builds (with rules-engine-r1).

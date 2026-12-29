@@ -60,7 +60,8 @@ public static class IpEndpoints
                 "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller, but a change that gives a right another " +
                 "parent, filing type or filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
                 "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written; 500 ip_check_failed when Dataverse refuses " +
-                "the transaction, or when the route of a filing type or the filing date of a parent cannot be determined; nothing is written). With another parent the right's owner is " +
+                "the transaction, or when the route of a filing type or the filing date of a parent cannot be determined; nothing is written). A parent that is the right itself or is filed below it is " +
+                "400 ip_parent_not_possible; a parent whose own parents can't be followed to the top, or are more than 20 with it, is 500 ip_check_failed; nothing is written. With another parent the right's owner is " +
                 "settled in the same request: 403 record_creation.denied when the caller may not make the change, 409 with reasonCode record_owner_unsettled when it was not settled after the write " +
                 "(the change may or may not be saved; reload the record). For a right, " +
                 "the caller's Write on it is confirmed first (403 record_creation.denied; 503 when a question gets no answer), then its stored status " +

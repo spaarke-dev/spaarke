@@ -57,6 +57,9 @@ public static class IpErrorCodes
     /// <summary>The procedural parent's filing type or IP type is not one the filing type allows.</summary>
     public const string ParentNotAllowed = IpRefusalCodes.ParentNotAllowed;
 
+    /// <summary>A right would be filed under itself or under a right that is filed below it. 400.</summary>
+    public const string ParentNotPossible = IpRefusalCodes.ParentNotPossible;
+
     /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
     public const string SecondParent = IpRefusalCodes.SecondParent;
 
