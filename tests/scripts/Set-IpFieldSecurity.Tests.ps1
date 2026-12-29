@@ -37,6 +37,17 @@ BeforeAll {
     # Every person, team, unit and identity of the mocked environment. None may appear in any output.
     $script:Identities = @('Olga Ontology', 'Team Reserved', 'Unit Reserved', 'Alice Admin', 'Uma User', 'Ada Administrator', 'Bea Backend', 'Ontology App', 'Mallory', 'Team Root', 'Team One', 'Unit Root', 'Unit One', 'Ops Team', 'Maker Name', $script:BffAppId, $script:OntologyAppId)
 
+    # A failed call as Invoke-RestMethod raises it: the message and the body hold a made-up id, account and address.
+    # Global, because the mocked calls run inside the script under test.
+    $script:Secrets = @('5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f', 'some.person@contoso.example', '203.0.113.77')
+    function global:New-CallFailure([int]$Status) {
+        $text = 'id 5ec2e7d1-9b1a-4f0e-8c33-0a1b2c3d4e5f, account some.person@contoso.example, address 203.0.113.77'
+        $exception = if ($Status) { [Microsoft.PowerShell.Commands.HttpResponseException]::new($text, [System.Net.Http.HttpResponseMessage]::new($Status)) } else { [System.Net.Http.HttpRequestException]::new($text) }
+        $record = [System.Management.Automation.ErrorRecord]::new($exception, 'CallFailed', 'InvalidOperation', $null)
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new("{`"error`":`"$text`"}")
+        $record
+    }
+
     function script:Get-Pair([string]$Target) { $b = $script:List[$Target]; @($b.Keys | Sort-Object | ForEach-Object { $t = $_; $b[$t] | ForEach-Object { "$t.$_" } }) }
 
     function script:Reset-World([string]$Target, [ValidateSet('Before', 'Locked')][string]$State) {
@@ -59,6 +70,8 @@ BeforeAll {
             Paged = $null
             # A write: 'column|True' (secure) or 'column|False' (unsecure) -> LostAnswer (applied, then a fault), Refused, or Ignored (accepted, not applied).
             Put = @{}; PublishFails = $false; DeleteFails = $false; RowsGoWithTheSecurity = $false
+            # Calls ('<method> <path>' patterns) that fail with this HTTP status, 0 for none; a Put entry that is a number does the same.
+            HttpFail = @{}
             # Reads of IsSecured: Unreadable faults; Empty answers without a value; EmptyAfterWrite does so once the column was written.
             Unreadable = @(); Empty = @(); EmptyAfterWrite = @()
             IpAdminTeams = @('ops'); IpUserTeams = @(); RolesMissing = @()
@@ -120,7 +133,10 @@ BeforeAll {
     }
 }
 
-AfterAll { Remove-Variable -Scope Global -Name IpFieldSecurityTestWorld -ErrorAction SilentlyContinue }
+AfterAll {
+    Remove-Variable -Scope Global -Name IpFieldSecurityTestWorld -ErrorAction SilentlyContinue
+    Remove-Item function:New-CallFailure -ErrorAction SilentlyContinue
+}
 
 Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
     BeforeEach {
@@ -132,6 +148,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $u = [uri]::UnescapeDataString([string]$Uri)
             $path = $u -replace '^https://[^/]+/api/data/v9\.2/', ''
             $row = { param($h) [pscustomobject]$h }
+            foreach ($pattern in @($w.HttpFail.Keys)) { if ("$Method $path" -match $pattern) { throw (New-CallFailure $w.HttpFail[$pattern]) } }
 
             if ($Method -ne 'Get') {
                 if (-not $w.AllowWrites) { throw "Test: the script wrote ($Method $u)." }
@@ -144,6 +161,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 $b = $Body | ConvertFrom-Json -AsHashtable
                 if ($Method -eq 'Put' -and $path -match "EntityDefinitions\(LogicalName='([^']+)'\)/Attributes\(LogicalName='([^']+)'\)") {
                     $key = "$($Matches[1]).$($Matches[2])"; $mode = $w.Put["$key|$([bool]$b.IsSecured)"]
+                    if ($mode -is [int]) { throw (New-CallFailure $mode) }
                     if ($mode -eq 'Refused') { throw 'write refused' }
                     if ($mode -eq 'Ignored') { return }
                     $w.Secured[$key] = [bool]$b.IsSecured; $w.Bodies[$key] = $b
@@ -1415,6 +1433,73 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             Assert-Refused $r 'FAIL\s+\(p5\) 1 field mapping rule\(s\) target sprk_iprenewal\.sprk_duedate'
             $r.Output | Should -Match 'FAIL\s+\(p5\) 1 email update field\(s\) target sprk_paidon on a table that could not be read'
             $r.Output | Should -Match 'FAIL\s+\(p5\) 1 AI topic registry row\(s\) target sprk_iprenewal\.sprk_decision'
+        }
+    }
+
+    Context 'a failed call is reported by its step, table, column and HTTP status code, and by nothing else of its error' {
+        It '<Case>' -ForEach @(
+            @{ Case = 'a grant on a column that this run secured'; State = 'Before'; Mode = 'Apply'; Change = { param($w) $w.HttpFail['^Post fieldpermissions$'] = 403 }
+                Says = 'FAIL\s+securing sprk_ipright\.sprk_closedreasonid or granting its profiles failed: HTTP 403', 'REVERTED sprk_ipright\.sprk_closedreasonid'
+                Throws = 'securing or granting sprk_ipright\.sprk_closedreasonid failed: HTTP 403' }
+            @{ Case = 'the securing write and then the rollback'; State = 'Before'; Mode = 'Apply'; Change = { param($w) $w.Put['sprk_ipright.sprk_closedreasonid|True'] = 412; $w.Put['sprk_ipright.sprk_closedreasonid|False'] = 423 }
+                Says = 'failed: HTTP 412', 'RECOVERY REQUIRED NOW . sprk_ipright\.sprk_closedreasonid', 'Cause: securing or granting failed \(HTTP 412\) AND the revert failed \(HTTP 423\)'
+                Throws = 'securing or granting sprk_ipright\.sprk_closedreasonid failed: HTTP 412' }
+            @{ Case = 'the publish inside the rollback'; State = 'Before'; Mode = 'Apply'; Change = { param($w) $w.HttpFail['^Post fieldpermissions$'] = 403; $w.HttpFail['^Post PublishXml$'] = 502 }
+                Says = 'Cause: securing or granting failed \(HTTP 403\) AND the revert failed \(HTTP 502\)'
+                Throws = 'securing or granting sprk_ipright\.sprk_closedreasonid failed: HTTP 403' }
+            @{ Case = 'a missing grant on an already secured column'; State = 'Locked'; Mode = 'Apply'; Change = { param($w) $w.BffAdmin = 'Direct'; $w.Perms.Remove("$($w.Reader)|sprk_ipright.sprk_lifecycle"); $w.HttpFail['^Post fieldpermissions$'] = 409 }
+                Says = 'RECOVERY REQUIRED NOW . sprk_ipright\.sprk_lifecycle', 'Cause: granting a missing profile permission on the already-secured column failed: HTTP 409'
+                Throws = 'granting the profiles of sprk_ipright\.sprk_lifecycle failed: HTTP 409' }
+            @{ Case = 'the read of a permission row'; State = 'Locked'; Mode = 'Verify'; Change = { param($w) $w.HttpFail['^Get fieldpermissions\?.*_value eq [0-9a-f-]+ and entityname'] = 429 }
+                Throws = 'field security of sprk_ipright\.sprk_closedreasonid failed: HTTP 429' }
+            @{ Case = 'the read of who else writes a column'; State = 'Locked'; Mode = 'Verify'; Change = { param($w) $w.HttpFail['^Get fieldpermissions\?.*expand=fieldsecurityprofileid'] = 500 }
+                Throws = 'field security of sprk_ipright\.sprk_closedreasonid failed: HTTP 500' }
+            @{ Case = 'the same read before the first write'; State = 'Before'; Mode = 'Apply'; Change = { param($w) $w.HttpFail['^Get fieldpermissions\?.*expand=fieldsecurityprofileid'] = 500 }
+                Throws = 'reading who else writes sprk_ipright\.sprk_closedreasonid failed: HTTP 500' }
+            @{ Case = 'the read of a column''s security'; State = 'Locked'; Mode = 'Verify'; Change = { param($w) $w.HttpFail["^Get EntityDefinitions.*'sprk_stageid'\)\?.*IsSecured"] = 503 }
+                Says = '\(p7\) reading sprk_ipright\.sprk_stageid failed: HTTP 503', 'sprk_ipright\.sprk_stageid was left as it is: HTTP 503', 'Read is not proved for one column: reading sprk_ipright\.sprk_stageid failed: HTTP 503'; Code = 1 }
+            @{ Case = 'the read of a column''s security in -Revert'; State = 'Locked'; Mode = 'Revert'; Change = { param($w) $w.HttpFail["^Get EntityDefinitions.*'sprk_stageid'\)\?.*IsSecured"] = 503 }
+                Says = 'FAIL\s+sprk_ipright\.sprk_stageid could not be reverted: HTTP 503'; Code = 1 }
+            @{ Case = 'the write of -Revert'; State = 'Locked'; Mode = 'Revert'; Change = { param($w) $w.Put['sprk_ipright.sprk_lifecycle|False'] = 400 }
+                Says = 'FAIL\s+sprk_ipright\.sprk_lifecycle could not be reverted: HTTP 400'; Code = 1 }
+            @{ Case = 'the removal of a permission in -Revert'; State = 'Locked'; Mode = 'Revert'; Change = { param($w) $w.HttpFail['^Delete fieldpermissions'] = 403 }
+                Says = 'could not be removed: the permission is still there\. HTTP 403'; Code = 1 }
+            @{ Case = 'the publish of -Revert'; State = 'Locked'; Mode = 'Revert'; Change = { param($w) $w.HttpFail['^Post PublishXml$'] = 502 }
+                Says = 'FAIL\s+the publish of sprk_ipright failed: HTTP 502'; Code = 1 }
+            @{ Case = 'the publish of -Apply'; State = 'Before'; Mode = 'Apply'; Change = { param($w) $w.HttpFail['^Post PublishXml$'] = 502 }
+                Says = 'NOT PUBLISHED'; Throws = 'the publish of sprk_ipright failed: HTTP 502' }
+            @{ Case = 'the first read of the run'; State = 'Before'; Mode = 'DryRun'; Change = { param($w) $w.HttpFail['^Get organizations'] = 401 }
+                Throws = 'reading the environment failed: HTTP 401' }
+            @{ Case = 'a read of the preconditions'; State = 'Before'; Mode = 'DryRun'; Change = { param($w) $w.HttpFail['^Get teams\?'] = 401 }
+                Throws = 'reading the preconditions failed: HTTP 401' }
+            @{ Case = 'a call that gets no answer'; State = 'Before'; Mode = 'DryRun'; Change = { param($w) $w.HttpFail['^Get teams\?'] = 0 }
+                Throws = 'reading the preconditions failed: no HTTP status' }
+            @{ Case = 'the read of the System Administrator holders'; State = 'Before'; Mode = 'DryRun'; Change = { param($w) $w.HttpFail["^Get roles\?.*'System Administrator'"] = 403 }
+                Throws = 'reading the System Administrator role holders failed: HTTP 403' }
+        ) {
+            $w = Reset-World 'IpRightStatus' $State; & $Change $w; $w.AllowWrites = $Mode -in 'Apply', 'Revert'
+            $extra = switch ($Mode) {
+                'Apply' { @{ Apply = $true; BffStageChangeWritesAsApp = $true } }
+                'Verify' { @{ Verify = $true } }
+                'Revert' { @{ Revert = $true; Apply = $true } }
+                'DryRun' { @{} }
+            }
+            $r = Invoke-Script 'IpRightStatus' $extra
+            foreach ($s in $script:Secrets) { "$($r.Output) $($r.Error)" | Should -Not -Match ([regex]::Escape($s)) }
+            foreach ($pattern in @($Says | Where-Object { $_ })) { $r.Output | Should -Match $pattern }
+            if ($Throws) { $r.ExitCode | Should -Be -1; $r.Error | Should -Match $Throws }
+            else { $r.Error | Should -BeNullOrEmpty; $r.ExitCode | Should -Be $Code }
+        }
+        It 'the made-up failure holds the three values that the cases look for' {
+            $record = New-CallFailure 403
+            foreach ($s in $script:Secrets) { $record.Exception.Message | Should -Match ([regex]::Escape($s)); $record.ErrorDetails.Message | Should -Match ([regex]::Escape($s)) }
+        }
+        It 'a text that the script writes itself is kept whole, in the output and in what it throws (must not fire)' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.Put['sprk_ipright.sprk_closedreasonid|True'] = 'Ignored'; $w.Put['sprk_ipright.sprk_closedreasonid|False'] = 423
+            $r = Invoke-Apply 'IpRightStatus'
+            $own = 'sprk_ipright\.sprk_closedreasonid was secured and granted, but still reads as not field-secured'
+            $r.Output | Should -Match "or granting its profiles failed: $own"
+            $r.Error | Should -Match "^$own$"
         }
     }
 

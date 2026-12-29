@@ -373,7 +373,8 @@ public sealed class Issue2876_ServiceBusJobProcessorRetryBackoffTests
 
         h.Notifications.Select(n => n.GetAttributeValue<EntityReference>("ownerid").Id).Should().BeEquivalentTo(admins);
         h.HandlerLogs.Should().Contain(e => e.Level == LogLevel.Critical && e.Message.Contains("HELD"));
-        h.Args.Verify(a => a.DeadLetterMessageAsync(It.IsAny<ServiceBusReceivedMessage>(), "Poisoned", It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        h.Args.Verify(a => a.DeadLetterMessageAsync(
+            It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<IDictionary<string, object>>(), "Poisoned", It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         h.Calls.Should().Equal("deadletter");
         h.Scheduled.Should().BeEmpty();
     }
@@ -579,6 +580,10 @@ public sealed class Issue2876_ServiceBusJobProcessorRetryBackoffTests
             Args.Setup(a => a.AbandonMessageAsync(It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<IDictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns(() => Record("abandon", AbandonFault));
             Args.Setup(a => a.DeadLetterMessageAsync(It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns(() => Record("deadletter", DeadLetterFault));
+            // The communication queue's job also writes why an e-mail is held on the message (admin-monitoring-list-r1 FR-22).
+            Args.Setup(a => a.DeadLetterMessageAsync(
+                    It.IsAny<ServiceBusReceivedMessage>(), It.IsAny<IDictionary<string, object>>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns(() => Record("deadletter", DeadLetterFault));
 
             var options = Options.Create(new ServiceBusOptions

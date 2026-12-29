@@ -307,6 +307,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         return builder.Build();
     }
 
+    /// <summary>The decision, with what the field mapping came to beside it (<see cref="InvariantRowDecision.Fill"/>).</summary>
     private static InvariantRowDecision Decide(
         string table,
         IReadOnlyList<InvariantEntry> entries,
@@ -314,6 +315,20 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         InvariantWriteContext context,
         IReferenceSnapshot snapshot)
     {
+        var decision = Decide(table, entries, supplied, context, snapshot, out var fill);
+        return fill is null ? decision : decision with { Fill = fill };
+    }
+
+    private static InvariantRowDecision Decide(
+        string table,
+        IReadOnlyList<InvariantEntry> entries,
+        InvariantRow supplied,
+        InvariantWriteContext context,
+        IReferenceSnapshot snapshot,
+        out FilingParentFill? fill)
+    {
+        fill = null;
+
         // Row 1's columns are computed here, before the loop, from the row as handed in (uac-r2 pass 2, F1): the declaration
         // UNION the row's keys, never the working copy, so a value a derivation proposes is not taken for the source's. The
         // writer's declaration itself is passed through unchanged.
@@ -329,6 +344,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
             try
             {
                 var result = derivation.Derive(row, context, snapshot);
+                fill = result.Fill ?? fill;
                 if (result.IsRejected)
                 {
                     return InvariantRowDecision.Reject(result.Code!, result.Column, result.Reason ?? string.Empty, result.IsLasting);

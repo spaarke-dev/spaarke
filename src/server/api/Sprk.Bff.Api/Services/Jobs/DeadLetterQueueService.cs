@@ -258,6 +258,67 @@ public class DeadLetterQueueService
     }
 
     /// <summary>
+    /// Every message in the DLQ of <see cref="CommunicationQueueName"/>, oldest first, <paramref name="max"/> at a time (admin-monitoring-list-r1
+    /// FR-22), those with <see cref="LeftMailboxReason"/> included.
+    /// </summary>
+    /// <returns>The messages, and the sequence number to go on from: null only when the queue was read to its end.</returns>
+    public async Task<(IReadOnlyList<DlqMessage> Messages, long? NextFromSequenceNumber)> ListCommunicationMessagesAsync(
+        int max, long fromSequenceNumber = 0, CancellationToken ct = default)
+    {
+        var queue = CommunicationQueueName ?? throw new ArgumentException("There is no separate communication queue.");
+        await using var receiver = _serviceBusClient.CreateReceiver(
+            queue,
+            new ServiceBusReceiverOptions
+            {
+                SubQueue = SubQueue.DeadLetter,
+                ReceiveMode = ServiceBusReceiveMode.PeekLock
+            });
+
+        var messages = new List<DlqMessage>();
+        long? from = fromSequenceNumber > 0 ? fromSequenceNumber : null;
+        while (messages.Count < max)
+        {
+            // A page can hold fewer messages than asked for; only an empty one is the end.
+            var page = await receiver.PeekMessagesAsync(max - messages.Count, from, ct);
+            if (page.Count == 0)
+            {
+                return (messages, null);
+            }
+
+            messages.AddRange(page.Select(MapToDlqMessage));
+            from = page[^1].SequenceNumber + 1;
+        }
+
+        return (messages, from);
+    }
+
+    /// <summary>
+    /// Deletes one message from a DLQ. It cannot be brought back.
+    /// </summary>
+    /// <returns>
+    /// False when the message could not be received, so nothing was deleted: it is gone, another receiver holds it, or it is deeper than
+    /// <see cref="MaxScanMessages"/> messages into the DLQ.
+    /// </returns>
+    public async Task<bool> RemoveMessageAsync(long sequenceNumber, string queueName, CancellationToken ct = default)
+    {
+        await using var receiver = _serviceBusClient.CreateReceiver(
+            ResolveQueue(queueName),
+            new ServiceBusReceiverOptions
+            {
+                SubQueue = SubQueue.DeadLetter,
+                ReceiveMode = ServiceBusReceiveMode.PeekLock
+            });
+
+        if (await ReceiveBySequenceNumberAsync(receiver, sequenceNumber, ct) is not { } message)
+        {
+            return false;
+        }
+
+        await receiver.CompleteMessageAsync(message, ct);
+        return true;
+    }
+
+    /// <summary>
     /// Lists messages in the DLQ with pagination support.
     /// </summary>
     public async Task<DlqListResponse> ListMessagesAsync(
@@ -666,6 +727,7 @@ public class DeadLetterQueueService
             {
                 jobInfo = new DlqJobInfo
                 {
+                    CreatedAt = job.CreatedAt,
                     JobId = job.JobId,
                     JobType = job.JobType,
                     SubjectId = job.SubjectId,

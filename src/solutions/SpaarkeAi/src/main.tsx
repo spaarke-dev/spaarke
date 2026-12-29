@@ -57,6 +57,8 @@ import { authenticatedFetch, ensureAuthInitialized } from "./services/authInit";
 import { startOntologyAdminGate } from "@spaarke/ai-widgets";
 import { initNotificationsClient } from "./services/notificationsBootstrap";
 import { App } from "./App";
+import { AUTH_INIT_RENDER_LIMIT_MS } from "./hooks/useAuthProbe";
+import { settleWithin } from "./utils/settleWithin";
 import type { IRuntimeConfig } from "@spaarke/auth";
 // Round 4 Fix 4.1 (2026-05-21): SpaarkeAi embeds `LegalWorkspaceApp` as a
 // workspace tab widget. LegalWorkspace has its OWN runtime-config singleton
@@ -463,27 +465,35 @@ async function bootstrap(): Promise<void> {
   //    IMPORTANT: Do NOT create a separate PublicClientApplication here.
   //    Multiple MSAL instances with the same clientId and localStorage cache
   //    cause "interaction_in_progress" errors.
+  //
+  //    The wait is bounded (#4627): initialisation runs one full silent sign-in, about 10 s when
+  //    Entra never answers, and may end in a popup that stays open. Past the limit the page renders
+  //    and the auth probe takes it from there: <App> shows its loading state, not the shell, until
+  //    initialisation has created the auth provider (tenant discovery can outlast the limit).
   // -------------------------------------------------------------------------
-  try {
-    await ensureAuthInitialized();
+  const initialiseAuth = async (): Promise<void> => {
+    try {
+      await ensureAuthInitialized();
 
-    // Patch the stored config if tenant ID was empty at resolveRuntimeConfig() time.
-    // MSAL account.tenantId (from the authenticated JWT) is the authoritative source.
-    if (!config.tenantId) {
-      const tenantId = await getAuthProvider().getTenantId();
-      if (tenantId) {
-        setRuntimeConfig({ ...config, tenantId });
-        console.info(
-          "[SpaarkeAi] Tenant ID resolved from MSAL account:",
-          tenantId.substring(0, 8) + "..."
-        );
+      // Patch the stored config if tenant ID was empty at resolveRuntimeConfig() time.
+      // MSAL account.tenantId (from the authenticated JWT) is the authoritative source.
+      if (!config.tenantId) {
+        const tenantId = await getAuthProvider().getTenantId();
+        if (tenantId) {
+          setRuntimeConfig({ ...config, tenantId });
+          console.info(
+            "[SpaarkeAi] Tenant ID resolved from MSAL account:",
+            tenantId.substring(0, 8) + "..."
+          );
+        }
       }
+    } catch (err) {
+      // Auth init failure is non-fatal for rendering — authenticated API calls will
+      // fail individually and surface errors in the relevant components.
+      console.warn("[SpaarkeAi] Eager auth init failed, will retry on first use:", err);
     }
-  } catch (err) {
-    // Auth init failure is non-fatal for rendering — authenticated API calls will
-    // fail individually and surface errors in the relevant components.
-    console.warn("[SpaarkeAi] Eager auth init failed, will retry on first use:", err);
-  }
+  };
+  const authSettled = initialiseAuth(); // never rejects
 
   // -------------------------------------------------------------------------
   // 2a. Notification-spine FIRST consumer wiring (spaarke-notification-spine-r1
@@ -491,10 +501,15 @@ async function bootstrap(): Promise<void> {
   //     kind-routed callback fires) — the real suggestion/communication UI is
   //     task 051's job. Fire-and-forget + non-fatal, same pattern as auth init
   //     above: a notifications-spine failure must never block SpaarkeAi's own
-  //     bootstrap. Started AFTER auth init so negotiate has a valid token.
+  //     bootstrap. The handlers are registered now; the connection starts when
+  //     auth init has SETTLED (not when the wait below gives up), so negotiate
+  //     does not fail with the first sign-in attempt. If there is still no
+  //     token then, <App> connects it once a later attempt succeeds.
   //     See src/services/notificationsBootstrap.ts.
   // -------------------------------------------------------------------------
-  void initNotificationsClient();
+  void initNotificationsClient(authSettled);
+
+  await settleWithin(authSettled, AUTH_INIT_RENDER_LIMIT_MS);
 
   // -------------------------------------------------------------------------
   // 2b. Ontology admin gate (spaarke-ontology-platform-r1 task 104, D-22). One

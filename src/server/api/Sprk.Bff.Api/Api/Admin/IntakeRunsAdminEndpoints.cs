@@ -829,7 +829,7 @@ public static class IntakeRunsAdminEndpoints
     /// A Service Bus fault (not the caller going away) is an unavailable DLQ; a Dataverse fault propagates to the global handler.
     /// <see cref="ArgumentException"/> is the allow-list refusing a queue name configuration no longer holds.
     /// </summary>
-    private static bool ServiceBusFault(Exception ex, CancellationToken ct) =>
+    internal static bool ServiceBusFault(Exception ex, CancellationToken ct) =>
         (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         && ex is Azure.Messaging.ServiceBus.ServiceBusException or UnauthorizedAccessException or TimeoutException or ArgumentException;
 
@@ -890,7 +890,7 @@ public static class IntakeRunsAdminEndpoints
     }
 
     /// <summary>Absent: <paramref name="fallback"/>. A whole number of 1 or more, capped at <paramref name="max"/>. Anything else: false.</summary>
-    private static bool TryParsePositive(string? text, int fallback, int max, out int value)
+    internal static bool TryParsePositive(string? text, int fallback, int max, out int value)
     {
         value = fallback;
         if (string.IsNullOrWhiteSpace(text))
@@ -907,7 +907,7 @@ public static class IntakeRunsAdminEndpoints
         return true;
     }
 
-    private static bool TryParseSequence(string? text, out long value)
+    internal static bool TryParseSequence(string? text, out long value)
     {
         value = 0;
         return string.IsNullOrWhiteSpace(text)

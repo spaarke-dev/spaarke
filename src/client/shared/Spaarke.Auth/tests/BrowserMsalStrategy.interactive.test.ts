@@ -41,7 +41,13 @@ const mockMsal = {
   clearCache: jest.fn(() => Promise.resolve()),
   logoutPopup: jest.fn(() => Promise.resolve()),
 };
-jest.mock('@azure/msal-browser', () => ({ PublicClientApplication: jest.fn().mockImplementation(() => mockMsal) }));
+let mockVersion: string | undefined;
+jest.mock('@azure/msal-browser', () => ({
+  PublicClientApplication: jest.fn().mockImplementation(() => mockMsal),
+  get version() {
+    return mockVersion; // undefined (unreadable) counts as msal-browser 3/4
+  },
+}));
 
 const config: Required<IAuthConfig> = {
   clientId: 'client',
@@ -98,6 +104,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockVersion = undefined;
   delete win.Xrm;
   jest.restoreAllMocks();
 });
@@ -365,5 +372,252 @@ describe('BrowserMsalStrategy.acquireInteractive (#4110)', () => {
 
       expect((await strategy.acquireInteractive()).accessToken).toBe(jwt(OID_B));
     });
+  });
+});
+
+describe('holdAutomaticPopups()', () => {
+  /** Failed background requests, each with a popup the user closes; returns how many popups opened in all. */
+  async function popupsAfter(strategy: any, requests: number): Promise<number> {
+    for (let i = 0; i < requests; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      expect(await strategy.acquire()).toEqual({ accessToken: '', expiresOn: 0 });
+    }
+    return mockMsal.acquireTokenPopup.mock.calls.length;
+  }
+
+  beforeEach(() => {
+    config.requireSilentOnly = false;
+    mockMsal.ssoSilent.mockRejectedValue(new Error('no session'));
+    mockMsal.acquireTokenPopup.mockRejectedValue(new Error('user_cancelled'));
+  });
+  afterEach(() => {
+    config.requireSilentOnly = true;
+  });
+
+  it('no hold: every failed request may open its popup, as before', async () => {
+    expect(await popupsAfter(load(), 3)).toBe(3);
+  });
+
+  it('allowFirst: one popup per strategy instance; without holds they open again', async () => {
+    const strategy = load();
+    const release = strategy.holdAutomaticPopups({ allowFirst: true });
+    expect(await popupsAfter(strategy, 3)).toBe(1);
+
+    release();
+    release();
+    expect(await popupsAfter(strategy, 1)).toBe(2);
+    const other = load(); // another page load
+    other.holdAutomaticPopups({ allowFirst: true });
+    expect(await popupsAfter(other, 2)).toBe(3);
+  });
+
+  it('the full hold wins over allowFirst, and does not use the first popup up', async () => {
+    const strategy = load();
+    strategy.holdAutomaticPopups({ allowFirst: true });
+    const releaseFull = strategy.holdAutomaticPopups();
+    expect(await popupsAfter(strategy, 2)).toBe(0);
+
+    releaseFull();
+    expect(await popupsAfter(strategy, 2)).toBe(1);
+  });
+
+  it('a second request while the first popup is still pending opens none, and none opens after it', async () => {
+    let close!: (e: Error) => void;
+    mockMsal.acquireTokenPopup.mockReturnValueOnce(new Promise((_resolve, reject) => (close = reject)));
+    const strategy = load();
+    strategy.holdAutomaticPopups({ allowFirst: true });
+    const first = strategy.acquire();
+    expect(await popupsAfter(strategy, 1)).toBe(1);
+
+    close(new Error('user_cancelled'));
+    await first;
+    expect(await popupsAfter(strategy, 1)).toBe(1);
+  });
+
+  it('allowFirst: a click that fails uses the first popup up; without holds they open again', async () => {
+    const strategy = load();
+    const release = strategy.holdAutomaticPopups({ allowFirst: true });
+    expect((await strategy.acquireInteractive()).failure).toBe('failed');
+    expect(await popupsAfter(strategy, 2)).toBe(1); // the click's
+
+    release();
+    expect(await popupsAfter(strategy, 1)).toBe(2);
+  });
+
+  it('requireSilentOnly opens none, allowFirst or not', async () => {
+    config.requireSilentOnly = true;
+    const strategy = load();
+    strategy.holdAutomaticPopups({ allowFirst: true });
+
+    expect(await popupsAfter(strategy, 2)).toBe(0);
+  });
+});
+
+describe('replacing a sign-in popup (#3891)', () => {
+  /** acquireTokenPopup calls that stay open until settled, in order. */
+  function heldPopups() {
+    const calls: { resolve: (r: unknown) => void; reject: (e: unknown) => void }[] = [];
+    mockMsal.acquireTokenPopup.mockImplementation(
+      () => new Promise((resolve, reject) => calls.push({ resolve, reject }))
+    );
+    return calls;
+  }
+  const flush = async () => {
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+  };
+
+  it.each(['3.30.0', '4.28.2', undefined])(
+    'msal-browser %s: no override option is passed, and an open popup is "blocking"',
+    async version => {
+      mockVersion = version;
+      const popups = heldPopups();
+      const strategy = load();
+      expect(strategy.popupInProgress()).toBeNull();
+
+      const click = strategy.acquireInteractive();
+      await flush();
+
+      expect(mockMsal.acquireTokenPopup.mock.calls[0][0]).not.toHaveProperty('overrideInteractionInProgress');
+      expect(strategy.popupInProgress()).toBe('blocking');
+      popups[0].reject(new Error('user_cancelled'));
+      await click;
+      expect(strategy.popupInProgress()).toBeNull();
+    }
+  );
+
+  it('msal-browser 5: a click overrides, acquire()\'s own popup does not; both are "replaceable" while open', async () => {
+    mockVersion = '5.6.2';
+    mockMsal.ssoSilent.mockRejectedValue(new Error('no session'));
+    const popups = heldPopups();
+    config.requireSilentOnly = false;
+    try {
+      const strategy = load();
+      const pageLoad = strategy.acquire();
+      await flush();
+      expect(mockMsal.acquireTokenPopup.mock.calls[0][0]).not.toHaveProperty('overrideInteractionInProgress');
+      expect(strategy.popupInProgress()).toBe('replaceable');
+
+      const click = strategy.acquireInteractive();
+      await flush();
+      expect(mockMsal.acquireTokenPopup.mock.calls[1][0]).toEqual(
+        expect.objectContaining({ overrideInteractionInProgress: true })
+      );
+
+      // The replaced page-load popup ends first, with a token: it is not used, and the click's popup is still the open one.
+      popups[0].resolve(ok(jwt(OID_A), A));
+      expect(await pageLoad).toEqual({ accessToken: '', expiresOn: 0 });
+      expect(strategy.popupInProgress()).toBe('replaceable');
+      popups[1].resolve(ok(jwt(OID_B), B));
+      expect((await click).accessToken).toBe(jwt(OID_B));
+      expect(strategy.popupInProgress()).toBeNull();
+    } finally {
+      config.requireSilentOnly = true;
+    }
+  });
+
+  it.each<[string, () => void]>([
+    ['fails', () => mockMsal.ssoSilent.mockRejectedValue(new Error('timed out'))],
+    ['succeeds late as another account', () => mockMsal.ssoSilent.mockResolvedValue(ok(jwt(OID_A), A))],
+  ])(
+    'a click during silent sign-in, which then %s: one popup, and the click decides the account (#4627)',
+    async (_n, arrange) => {
+      const popups = heldPopups();
+      arrange();
+      const silentAnswer = mockMsal.ssoSilent.getMockImplementation()!;
+      let release!: () => void;
+      const held = new Promise<void>(resolve => (release = resolve));
+      mockMsal.ssoSilent.mockImplementation(async () => {
+        await held;
+        return silentAnswer();
+      });
+      config.requireSilentOnly = false;
+      try {
+        const strategy = load();
+        const background = strategy.acquire();
+        await flush();
+        expect(strategy.popupInProgress()).toBeNull();
+        const click = strategy.acquireInteractive();
+        await flush();
+
+        release();
+        expect(await background).toEqual({ accessToken: '', expiresOn: 0 });
+        popups[0].resolve(ok(jwt(OID_B), B));
+        expect((await click).accessToken).toBe(jwt(OID_B));
+
+        expect(mockMsal.acquireTokenPopup).toHaveBeenCalledTimes(1);
+        // The page's account is the one the user signed in with, not the late silent one.
+        mockMsal.getAllAccounts.mockReturnValue([A, B]);
+        mockMsal.acquireTokenSilent.mockResolvedValue(ok(jwt(OID_B), B));
+        await strategy.acquire();
+        expect(mockMsal.acquireTokenSilent).toHaveBeenCalledWith(expect.objectContaining({ account: B }));
+      } finally {
+        config.requireSilentOnly = true;
+      }
+    }
+  );
+
+  it('a click during initialisation: the background run opens no popup and does not take the sign-in away', async () => {
+    let initialised!: () => void;
+    mockMsal.initialize.mockReturnValueOnce(new Promise<void>(resolve => (initialised = resolve)));
+    mockMsal.ssoSilent.mockRejectedValue(new Error('no session'));
+    const popups = heldPopups();
+    config.requireSilentOnly = false;
+    try {
+      const strategy = load();
+      const background = strategy.acquire();
+      const click = strategy.acquireInteractive();
+      await flush();
+      initialised();
+      await flush();
+
+      expect(await background).toEqual({ accessToken: '', expiresOn: 0 });
+      expect(mockMsal.acquireTokenPopup).toHaveBeenCalledTimes(1);
+      popups[0].resolve(ok(jwt(OID_B), B));
+      expect((await click).accessToken).toBe(jwt(OID_B));
+    } finally {
+      config.requireSilentOnly = true;
+    }
+  });
+
+  it('a popup MSAL refuses leaves the one that is open on record (msal-browser 3/4: still "blocking")', async () => {
+    mockVersion = '4.28.2';
+    const popups = heldPopups();
+    const strategy = load();
+    const first = strategy.acquireInteractive();
+    await flush();
+    const second = strategy.acquireInteractive();
+    await flush();
+    popups[1].reject(new Error('interaction_in_progress'));
+    await second;
+
+    expect(strategy.popupInProgress()).toBe('blocking');
+    popups[0].reject(new Error('user_cancelled'));
+    await first;
+    expect(strategy.popupInProgress()).toBeNull();
+  });
+
+  it('a replaced click that ends late as another user: account dropped, but the newer sign-in and its account stay', async () => {
+    mockVersion = '5.6.2';
+    inDataverseAs(OID_B);
+    const popups = heldPopups();
+    const strategy = load();
+    const first = strategy.acquireInteractive();
+    await flush();
+    const second = strategy.acquireInteractive();
+    await flush();
+    popups[1].resolve(ok(jwt(OID_B), B));
+    expect((await second).accessToken).toBe(jwt(OID_B));
+
+    popups[0].resolve(ok(jwt(OID_A), A));
+
+    expect((await first).accessToken).toBe('');
+    expect(mockMsal.clearCache).toHaveBeenCalledTimes(1);
+    expect(mockMsal.clearCache).toHaveBeenCalledWith({ account: A });
+    // The late mismatch belongs to a sign-in the user gave up on: the next click must not show the account picker.
+    const third = strategy.acquireInteractive();
+    await flush();
+    expect(mockMsal.acquireTokenPopup.mock.calls[2][0]).not.toHaveProperty('prompt');
+    popups[2].reject(new Error('user_cancelled'));
+    await third;
   });
 });
