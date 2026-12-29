@@ -110,15 +110,16 @@ First server build containing `58a80c01f2`, every environment:
 7. After it: tell ai-consolidation the build number and time; it runs the access checks in a browser and reports to uac-r2.
 8. uac-r2: not a condition for ACME; its AGREE is still needed on the exact SHA of the build.
 
-## First master SHA with IP's branch (rules-engine, 2026-12-29): NOT deployable to dev until all of these hold
+## First master SHA with IP's branch: `973580ff5cac4eaa90a46df67703cc8f29723f4b` (#4888, merged 2026-12-29 18:16Z): NOT deployable to dev until all of these hold
 
-Applies to every later master SHA too, whatever project asks for the build. Work of others that waits for dev is better taken from a SHA before the merge. IP sends the merged SHA.
+Applies to every later master SHA too, whatever project asks for the build. The last SHA without it is `58bd8d462b` (#4890). Build 111 (`a8c6a2a492`) does not contain it. Full list: `projects/spaarke-ip-module-r1/notes/release-order.md` on master; read it again when the build is planned (also: reinstatement Decision Records 0, no field-mapping profile from `sprk_ipright`, `sprk_purposekey` exists, the writer's identity resolves).
 
 1. Job type 10: done on dev (2026-12-28). Every other environment needs it before its first build with this code.
-2. Read-only count just before the build (IP or uac-r2): no creating Action at an old id on dev. One found: no deploy, ask the owner.
-3. IP's gate 10: `sprk_ipfilingtype_ref.sprk_creatingactioncode` and the codes of the 50 filing types on dev. Not known whether done: ask IP or uac-r2. Schema and data steps are not mine to run.
+2. Name IP a time for the build. Right before it IP counts, read-only, the creating Actions with an old id on dev and sends the result to me and uac-r2. Above 0: no deploy, IP asks the owner.
+3. IP's gate 10: done on dev (IP, 2026-12-29: 50 of 50 filing types have their code, checked read-only).
 4. The seal column readable by the server, as before; 0 IP rights, renewals and engine rows, or tell rules-engine first.
-5. Off or absent by name: `Rules:Interpreter:*`, `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled`, `Rules:ReminderSweep:Enabled`, `Rules:DocketCandidates:Enabled`, `Rules:Connectors:Odp:Enabled`, `Rules:Connectors:Tsdr:Enabled`, `Ip:PctFilingDateCorrection`; its job `ip-facts-changed` disabled.
+5. Off or absent by name: `Rules:Interpreter:*`, `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled`, `Rules:ReminderSweep:Enabled`, `Rules:DocketCandidates:Enabled`, `Rules:Connectors:Odp:Enabled`, `Rules:Connectors:Tsdr:Enabled`, `Ip:PctFilingDateCorrection:Enabled`; its job `ip-facts-changed` disabled.
 6. EventDetailSidePane and the timeline widget (Console) from the same SHA or before the server. Order of IP's own screens: ask IP.
 7. No rules release or import without telling rules-engine first.
 8. Rollback: rules-engine names the safe builds when the deploy is planned. Until then 109 and 110 are not assumed safe after it.
+9. After the build, each on the owner's own go and not part of it: the column locks for the base dates and for type and parent, the role change, the form script, the ribbon. Once those locks are on, a rollback to a build without this code needs `-Revert` of BOTH lock targets first.

@@ -88,7 +88,7 @@ The rest of task 511 waits for RQST-0031 too.
 
 24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: the held-email commands are BUILT (#4889, tests running; it asks the owner about the merge itself).
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: ANSWERED "Yes, add it" (16:55Z), done.
-26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: the owner 16:56Z "merge when completed and then continue": #4888 merges when its checks are green; then conditions.md, last section, applies to every later master SHA.
+26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: #4888 MERGED 18:16Z (`973580ff5c`). Every build after 111 carries it unless cut at `58bd8d462b`: conditions.md, last section.
 27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: done: #4884 merged 14:56Z (`58a80c01f2`), waits for build 111.
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
