@@ -82,6 +82,12 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Must not fire:** the parent exists only in Dataverse; the same id in two tables; an empty lookup.
 **Needs:** slice 3.
 
+**As built:** the children of rejected rows are rejected in one step after the last check (`ParentCascade`), so a later check plugs in by rejecting rows. An event with both deferred lookups is a warning. A rejected parent rejects its children also when Dataverse holds an older record of it. Only the reason `ONBOARDING_PARENT_REJECTED` names a parent's source id, and only in `rows.csv`; an orphan's reason names column and table. For slice 5: a `drop` is no rejection, so the step must take the survivor for repointed children. For slice 8: two matters or two projects with one number in a batch are not found here.
+
+**Known limits of slice 4:** a child that names the old value of a row that is itself rejected is rejected as missing; a `matchOn` column that is not text ends the run as `ONBOARDING_PARENTS_UNDECIDED` (the descriptors hold no column types); a `matchOn` value shared by very many records holds them all in memory; more than about 2,000 values per query is untested (default 500); nothing judges a cycle of records (slice 8 says who does).
+**For slice 5:** the writer refuses a row whose record another batch landed (`RowOwnedByOtherBatch`). Such rows have to be reported before the approval, or a delta is approved with rows the load refuses; decide it together with 037's update by record id.
+**Open with the owner (2026-12-28):** a refused or missing main contact of an organization (`sprk_primarycontact1` to `3`): refuse the organization, or load it without the contact and list it.
+
 ### Slice 5: dedupe
 **Delivers:** `Checks/DedupeCheck.cs`, `Dedupe/DedupeKeyBuilder.cs`, and the actions `drop`, `repoint`, `match` and `skip` in the accepted rows.
 - Within the source: flag, keep the first, or keep the last. The mapping has whole-row survivorship only; there is no merge by field.
@@ -97,6 +103,8 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Delivers:** the `range`, `oneOf` and `dateOrder` rules in `JOB/Registry/QualityRules/`, `Checks/PlausibilityCheck.cs`, and the counts of rows that later passes load (documents that come from an email, documents under a document: staging plan B8 and B9).
 **Tests, must fire:** a date order that is broken; a value out of range. **Must not fire:** a blank value under any rule but `required`; equal dates.
 **Needs:** slice 3. It can be built beside slices 4 and 5.
+
+**As built:** a broken rule is a warning, never a rejection (design.md 6.3); `required` stays with `schema` and rejects. `laterPasses` states null when no column of the mapping tells, and in `untold` the rows of the entities whose columns do not tell: today the `sprk_document` descriptor has no parent document and marks an email by its document type only. Slice 4f settles these columns with B8 and B9.
 
 ### Slice 7: owners and people
 **Delivers:** `Checks/OwnerPreviewCheck.cs`, `Checks/PeopleCheck.cs` (section 5).
@@ -275,7 +283,7 @@ The BFF reads at most 4 MiB by default (`MaxReportBytes`, highest setting 32 MiB
 | `referential` | parents | 4 | as `schema` |
 | `sourceKeys` | ids and numbers used twice | 4 | as `schema` |
 | `dedupe` | within the source, against Dataverse | 5 | a flagged row in an all-or-nothing table; an `update` match |
-| `plausibility` | rules of the mapping | 6 | as `schema` |
+| `plausibility` | rules of the mapping except `required`; `laterPasses` counts rows left to a later pass | 6 | never: warnings (design.md 6.3) |
 | `owners` | owner preview | 7 | section 5 |
 | `people` | people preview, access-giving columns | 7 | section 5 |
 | `invariants` | the registry | 8 | a closed table; as `schema` |

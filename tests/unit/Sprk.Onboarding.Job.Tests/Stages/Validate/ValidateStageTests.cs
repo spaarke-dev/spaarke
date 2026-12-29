@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Registry;
@@ -123,6 +124,31 @@ public class ValidateStageTests
         second.Hash.Should().NotBe(first.Hash);
         second.Json["triggerPolicyHash"]!.GetValue<string>().Should().NotBe(first.Json["triggerPolicyHash"]!.GetValue<string>());
         second.Json["tables"]![Matters]!["live"]!.GetValue<int>().Should().Be(2);
+    }
+
+    /// <summary>The rule comes from the job's own registration: nothing here adds it.</summary>
+    [Fact]
+    public async Task Validate_ADateOrderThatIsBroken_IsWarnedOf()
+    {
+        var definition = Definition
+            .Replace("statuscode: { fn: code_list,", "sprk_closeddate: { fn: parse_date, args: [CLOSED, { const: yyyy-MM-dd }, { const: UTC }] }\n        statuscode: { fn: code_list,", StringComparison.Ordinal)
+            .Replace(
+                "name_required: { rule: required, args: [sprk_mattername] }",
+                "name_required: { rule: required, args: [sprk_mattername] }\n        closed_after_opened: { rule: dateOrder, args: [sprk_openeddate, sprk_closeddate] }",
+                StringComparison.Ordinal);
+        const string cases = """
+            CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,CLOSED
+            1,PAT,Zebra-Title,2026-02-01,10,OPEN,2026-01-31
+            2,PAT,Walrus-Title,2026-02-01,10,OPEN,2026-02-01
+            """;
+        using var sample = await MappedAsync(cases, definition: definition);
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_closeddate", "DateTime", true, false, null, IsValidForCreate: true));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        sample.Report()!.Value.Json["sections"]!["plausibility"]!["tables"]![Matters]!["findings"]!.ToJsonString().Should()
+            .Be("""{"entries":[{"code":"dateOrder","count":1,"field":"closed_after_opened"}],"total":1}""");
+        sample.Rows().Should().ContainSingle().Which.Should().Contain("Rule closed_after_opened: sprk_openeddate is after sprk_closeddate.");
     }
 
     // ---- refusals before the report ----
@@ -380,7 +406,7 @@ public class ValidateStageTests
     public async Task Validate_ARejectedRowWhereRowsMayBeLeftOut_IsLeftOutAndListed_AndAWarnedOneIsKept()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["referential"] = new StandInCheck("referential", false,
+        sample.StandIns["people"] = new StandInCheck("people", false,
             Finding(Matters, 2, RowFindingSeverity.Rejected), Finding(Matters, 2, RowFindingSeverity.Rejected, "another-code"),
             Finding(Matters, 3, RowFindingSeverity.Warned), Finding(Matters, 2, RowFindingSeverity.Warned));
 
@@ -389,10 +415,10 @@ public class ValidateStageTests
         var matters = sample.Report()!.Value.Json["tables"]![Matters]!;
         new[] { "mapped", "rejected", "warned", "accepted", "creates" }.Select(count => matters[count]!.GetValue<int>()).Should().Equal(3, 1, 2, 2, 2);
         sample.Rows().Should().Equal(
-            "\"sprk_matter\",\"0\",\"2\",\"2\",\"referential\",\"rejected\",\"another-code\",\"Sample reason.\"",
-            "\"sprk_matter\",\"0\",\"2\",\"2\",\"referential\",\"warned\",\"sample-code\",\"Sample reason.\"",
-            "\"sprk_matter\",\"0\",\"2\",\"2\",\"referential\",\"rejected\",\"sample-code\",\"Sample reason.\"",
-            "\"sprk_matter\",\"0\",\"3\",\"3\",\"referential\",\"warned\",\"sample-code\",\"Sample reason.\"");
+            "\"sprk_matter\",\"0\",\"2\",\"2\",\"people\",\"rejected\",\"another-code\",\"Sample reason.\"",
+            "\"sprk_matter\",\"0\",\"2\",\"2\",\"people\",\"warned\",\"sample-code\",\"Sample reason.\"",
+            "\"sprk_matter\",\"0\",\"2\",\"2\",\"people\",\"rejected\",\"sample-code\",\"Sample reason.\"",
+            "\"sprk_matter\",\"0\",\"3\",\"3\",\"people\",\"warned\",\"sample-code\",\"Sample reason.\"");
 
         var staging = sample.Job.Staging.Inner;
         var reader = new Sprk.Onboarding.Job.Stages.Validate.MappedRowReader(staging);
@@ -405,22 +431,22 @@ public class ValidateStageTests
     public async Task Validate_ARejectedRowOfAnAllOrNothingTable_BlocksUnderItsCheck_AndAWarnedOneDoesNot()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["sourceKeys"] = new StandInCheck("sourceKeys", false, Finding(People, 1, RowFindingSeverity.Warned));
+        sample.StandIns["owners"] = new StandInCheck("owners", false, Finding(People, 1, RowFindingSeverity.Warned));
         (await sample.ValidateAsync()).Should().BeNull();
 
         sample.Job.SetStatus(ImportBatchStatus.Staged);
         sample.Job.Tables.Change(OnboardingTables.Batches, StageFixture.BatchId, ("sprk_triggerpolicy", null));
-        sample.StandIns["referential"] = new StandInCheck("referential", false, Finding(People, 1, RowFindingSeverity.Rejected));
+        sample.StandIns["people"] = new StandInCheck("people", false, Finding(People, 1, RowFindingSeverity.Rejected));
         (await sample.ValidateAsync()).Should().Be(Blocked);
 
-        Names(sample.Report()!.Value.Json["blockingChecks"]).Should().Equal("referential");
+        Names(sample.Report()!.Value.Json["blockingChecks"]).Should().Equal("people");
     }
 
     [Fact]
     public async Task Validate_ADecisionAboutARowThatIsNotThere_EndsWithoutAReport()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["referential"] = new StandInCheck("referential", false, Finding(Matters, 9, RowFindingSeverity.Rejected));
+        sample.StandIns["people"] = new StandInCheck("people", false, Finding(Matters, 9, RowFindingSeverity.Rejected));
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_DECISIONS_INVALID");
 
@@ -431,7 +457,7 @@ public class ValidateStageTests
     public async Task Validate_AFindingForATableTheMappingSummaryDoesNotHave_EndsWithoutAReport()
     {
         using var sample = await MappedAsync();
-        sample.StandIns["referential"] = new StandInCheck("referential", false, Finding("sprk_document", 1, RowFindingSeverity.Rejected));
+        sample.StandIns["people"] = new StandInCheck("people", false, Finding("sprk_document", 1, RowFindingSeverity.Rejected));
 
         (await sample.ValidateAsync()).Should().Be("ONBOARDING_STAGE_FAILED");
 
@@ -459,6 +485,182 @@ public class ValidateStageTests
             "\"sprk_matter\",\"0\",\"3\",\"3\",\"schema\",\"rejected\",\"required\",\"Rule name_required: There is no value for sprk_mattername.\"");
         var matters = sample.Report()!.Value.Json["tables"]![Matters]!;
         (matters["rejected"]!.GetValue<int>(), matters["accepted"]!.GetValue<int>()).Should().Be((2, 1));
+    }
+
+    /// <summary>Every case has a hearing, and every hearing a document; the design is no matter of the batch.</summary>
+    private static string WithChildren(bool allOrNothing) => Definition.ReplaceLineEndings("\n")
+        .Replace("  relationships:\n", """
+                hearings:
+                  table: sprk_event
+                  source: CASES
+                  fields:
+                    sprk_sourceid: { fn: source_key, args: [HEARING] }
+                    sprk_eventnumber: { fn: trim, args: [KIND_NUMBER] }
+                papers:
+                  table: sprk_document
+                  source: CASES
+                  fields:
+                    sprk_sourceid: { fn: source_key, args: [PAPER] }
+              relationships:
+                hearings:
+                  sprk_regardingmatter: { parent: matters, fn: parent_key, args: [CASE_ID] }
+                papers:
+                  sprk_relatedevent: { parent: hearings, fn: parent_key, args: [HEARING] }
+
+            """.ReplaceLineEndings("\n"), StringComparison.Ordinal)
+        .Replace("    people:\n      allOrNothing: true\n", $"    papers:\n      allOrNothing: {(allOrNothing ? "true" : "false")}\n    people:\n      allOrNothing: true\n", StringComparison.Ordinal);
+
+    private static async Task<ValidateSample> MappedWithChildrenAsync(bool allOrNothing = false, string? rule = null)
+    {
+        var sample = await MappedAsync(
+            """
+            CASE_ID,KIND,TITLE,OPENED,CLIENT,STATE,KIND_NUMBER,HEARING,PAPER
+            1,PAT,Zebra-Title,2026-02-01,10,OPEN,EV-1,H-1,D-1
+            2,PAT,Walrus-Title-That-Is-Too-Long,2026-02-01,10,OPEN,EV-2,H-2,D-2
+            3,PAT,Lynx-Title,2026-02-01,12,OPEN,EV-3,H-3,D-3
+            4,DES,Otter-Title,2026-02-01,11,OPEN,EV-4,H-4,D-4
+            5,PAT,Vole-Title,2026-02-01,11,OPEN,EV-5,H-5,D-5
+            6,PAT,Ibis-Title,2026-02-01,11,OPEN,ev-5,H-6,D-6
+            7,DES,Gnu-Title,2026-02-01,11,OPEN,EV-7,H-7,D-7
+            """, definition: rule is null ? WithChildren(allOrNothing) : WithRule(WithChildren(allOrNothing), "matters", rule));
+        foreach (var (table, column, target) in new[] { ("sprk_event", "sprk_regardingmatter", Matters), ("sprk_document", "sprk_relatedevent", "sprk_event") })
+        {
+            sample.Schema.Column(table, new ColumnMetadata("sprk_sourceid", "String", true, false, 100, IsValidForCreate: true));
+            sample.Schema.Column(table, new ColumnMetadata("sprk_eventnumber", "String", true, false, 100, IsValidForCreate: true));
+            sample.Schema.Column(table, new ColumnMetadata(column, "Lookup", true, false, null, Targets: [target], IsValidForCreate: true));
+        }
+
+        return sample;
+    }
+
+    /// <summary>Case 2 falls under the schema, 3 names no client, 4 is no matter anywhere, 5 and 6 share a number, and 7 is a matter of Dataverse.</summary>
+    [Fact]
+    public async Task Validate_ARejectedRow_TakesItsChildrenAlong_AndEveryCountAgrees()
+    {
+        using var sample = await MappedWithChildrenAsync();
+        var stored = new StoredParents();
+        stored.Add(Matters, "7");
+        sample.Schema.Reads = stored.Answer;
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        var report = sample.Report()!.Value;
+        int[] Counts(string table) => [.. new[] { "mapped", "rejected", "accepted" }.Select(count => report.Json["tables"]![table]![count]!.GetValue<int>())];
+        Counts(Matters).Should().Equal(5, 2, 3);
+        Counts("sprk_event").Should().Equal(7, 5, 2);
+        Counts("sprk_document").Should().Equal(7, 5, 2);
+        sample.Rows().Select(row => row.Split("\",\"")).Select(cells => (cells[0].Trim('"'), cells[3], cells[4], cells[6])).Should().Equal(
+            ("sprk_document", "D-2", "referential", "ONBOARDING_PARENT_REJECTED"),
+            ("sprk_document", "D-3", "referential", "ONBOARDING_PARENT_REJECTED"),
+            ("sprk_document", "D-4", "referential", "ONBOARDING_PARENT_REJECTED"),
+            ("sprk_document", "D-5", "referential", "ONBOARDING_PARENT_REJECTED"),
+            ("sprk_document", "D-6", "referential", "ONBOARDING_PARENT_REJECTED"),
+            ("sprk_event", "H-2", "referential", "ONBOARDING_PARENT_REJECTED"),
+            ("sprk_event", "H-3", "referential", "ONBOARDING_PARENT_REJECTED"),
+            ("sprk_event", "H-4", "referential", "ONBOARDING_PARENT_MISSING"),
+            ("sprk_event", "H-5", "sourceKeys", "invariant.I-11.number_duplicate_in_batch"),
+            ("sprk_event", "H-6", "sourceKeys", "invariant.I-11.number_duplicate_in_batch"),
+            ("sprk_matter", "2", "schema", "record_repair.mapped_value_too_long"),
+            ("sprk_matter", "3", "referential", "ONBOARDING_PARENT_MISSING"));
+        sample.Rows()[0].Should().EndWith("\"sprk_relatedevent: the parent H-2 is rejected.\"");
+        report.Json["sections"]!["referential"]!.ToJsonString().Should().NotContain("H-2", "the section counts, and the list names");
+
+        var accepted = new Sprk.Onboarding.Job.Stages.Validate.AcceptedRows(new(sample.Job.Staging.Inner), new(sample.Job.Staging.Inner));
+        foreach (var (table, ids) in new[] { (Matters, new[] { "1", "5", "6" }), ("sprk_event", ["H-1", "H-7"]), ("sprk_document", ["D-1", "D-7"]) })
+        {
+            var stated = report.Json["tables"]![table]!;
+            var list = new Sprk.Onboarding.Job.Stages.Validate.StagedDecisionList(table, stated["decisionsSha256"]!.GetValue<string>());
+            var rows = await accepted.ReadAsync(StageFixture.BatchId, (await sample.MappingAsync())!, list, CancellationToken.None).ToListAsync();
+            rows.Select(row => row.SourceId).Should().Equal(ids);
+            (await accepted.HashAsync(StageFixture.BatchId, (await sample.MappingAsync())!, list, null, CancellationToken.None)).Sha256
+                .Should().Be(stated["contentSha256"]!.GetValue<string>());
+        }
+
+        sample.Job.SetStatus(ImportBatchStatus.Staged);
+        (await sample.ValidateAsync()).Should().BeNull();
+        sample.Report()!.Value.Bytes.Should().Equal(report.Bytes);
+    }
+
+    [Fact]
+    public async Task Validate_ARowOfAnAllOrNothingTableThatFallsWithItsParent_BlocksUnderReferential()
+    {
+        using var sample = await MappedWithChildrenAsync(allOrNothing: true);
+        sample.Schema.Reads = new StoredParents().Answer;
+
+        await BlocksAsync(sample, "referential");
+    }
+
+    [Fact]
+    public async Task Validate_WhenDataverseDoesNotAnswerAboutTheParents_EndsWithoutAReport()
+    {
+        using var sample = await MappedWithChildrenAsync();
+        sample.Schema.Reads = _ => throw new TimeoutException("Zebra-Title");
+
+        (await sample.ValidateAsync()).Should().Be("ONBOARDING_PARENTS_UNDECIDED");
+
+        (sample.Report(), sample.Job.Status).Should().Be((null, ImportBatchStatus.Staged));
+    }
+
+    /// <summary>The definition with one more quality rule for an entity that has rules.</summary>
+    private static string WithRule(string definition, string entity, string rule)
+    {
+        var text = definition.ReplaceLineEndings("\n");
+        var rules = text.IndexOf("      rules:\n", text.LastIndexOf($"    {entity}:\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        return text.Insert(rules + "      rules:\n".Length, $"        added: {rule}\n");
+    }
+
+    /// <summary>Case 1 breaks a rule and stays, with its hearing and its paper.</summary>
+    [Fact]
+    public async Task Validate_ARowThatBreaksARule_IsWarnedOf_AndStaysWithItsChildren()
+    {
+        using var sample = await MappedWithChildrenAsync(
+            rule: "{ rule: oneOf, args: [sprk_mattername, Walrus-Title-That-Is-Too-Long, Lynx-Title, Vole-Title, Ibis-Title] }");
+        var stored = new StoredParents();
+        stored.Add(Matters, "7");
+        sample.Schema.Reads = stored.Answer;
+        sample.StandIns["people"] = new StandInCheck("people", false, Finding("sprk_event", 7, RowFindingSeverity.Warned));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        var report = sample.Report()!.Value;
+        sample.Rows().Should().Contain([
+            "\"sprk_event\",\"0\",\"7\",\"7\",\"people\",\"warned\",\"sample-code\",\"Sample reason.\"",
+            "\"sprk_matter\",\"0\",\"1\",\"1\",\"plausibility\",\"warned\",\"oneOf\",\"Rule added: sprk_mattername is none of the listed values.\""]);
+        string.Join('\n', sample.Rows()).Should().NotContainAny(Planted);
+        int[] Counts(string table) => [.. new[] { "mapped", "rejected", "warned", "accepted" }.Select(count => report.Json["tables"]![table]![count]!.GetValue<int>())];
+        Counts(Matters).Should().Equal(5, 2, 1, 3);
+        Counts("sprk_event").Should().Equal(7, 5, 1, 2);
+        Counts("sprk_document").Should().Equal(7, 5, 0, 2);
+        report.Json["sections"]!["plausibility"]!["tables"]!.ToJsonString().Should().Be(
+            """{"sprk_matter":{"findings":{"entries":[{"code":"oneOf","count":1,"field":"added"}],"total":1},"notCompared":{"entries":[],"total":0},"rejected":0,"rows":5}}""");
+
+        sample.Job.SetStatus(ImportBatchStatus.Staged);
+        (await sample.ValidateAsync()).Should().BeNull();
+        sample.Report()!.Value.Bytes.Should().Equal(report.Bytes);
+    }
+
+    [Fact]
+    public async Task Validate_ARowThatBreaksARuleInAnAllOrNothingTable_DoesNotBlock()
+    {
+        using var sample = await MappedAsync(definition: WithRule(Definition, "people", "{ rule: oneOf, args: [lastname, Ibis-Name] }"));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        var people = sample.Report()!.Value.Json["tables"]![People]!;
+        (people["rejected"]!.GetValue<int>(), people["warned"]!.GetValue<int>()).Should().Be((0, 1));
+        string.Join('\n', sample.Rows()).Should().NotContainAny(Planted);
+    }
+
+    /// <summary>The dates come from the map stage: 2019-01-02 is before the range, and the first day of it is in.</summary>
+    [Fact]
+    public async Task Validate_ADateOutOfRange_IsWarnedOf_AndTheBoundItselfIsNot()
+    {
+        using var sample = await MappedAsync(definition: WithRule(Definition, "matters", "{ rule: range, args: [sprk_openeddate, 2026-02-01, 2026-03-01] }"));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        sample.Rows().Should().Equal(
+            "\"sprk_matter\",\"0\",\"2\",\"2\",\"plausibility\",\"warned\",\"range\",\"Rule added: sprk_openeddate is below the lowest value.\"");
     }
 
     [Fact]
@@ -508,7 +710,7 @@ public class ValidateStageTests
 
         report["sections"]!["unresolvedUsers"]!["read-failed"]!["entries"]!.ToJsonString().Should().Be("""[{"user":"Yak-User"}]""");
         var notRun = report["notRun"]!.AsObject();
-        notRun.Select(section => section.Key).Should().BeEquivalentTo(["schema", "unmappedCodeValues", "volume", .. NotBuilt.Except(["fieldMapping"])]);
+        notRun.Select(section => section.Key).Should().BeEquivalentTo(["schema", "unmappedCodeValues", "volume", "referential", "sourceKeys", "plausibility", .. NotBuilt.Except(["fieldMapping"])]);
         notRun.Should().OnlyContain(section => section.Value!.GetValue<string>() == "ONBOARDING_USERS_UNDECIDED");
         Names(report["notBuilt"]).Should().Contain("fieldMapping");
         report["tables"]!.AsObject().Should().BeEmpty();

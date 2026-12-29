@@ -151,6 +151,16 @@ public class SchemaCheckTests
     }
 
     [Fact]
+    public async Task ARuleThatJudgesAValue_IsNotRunHere()
+    {
+        _rules.Add(new QualityCheck("known_name", "oneOf", ["sprk_mattername", "b"]));
+
+        await CheckAsync(Row("1", ("sprk_mattername", "a")));
+
+        _findings.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task TheSection_CountsPerFieldAndCode_AndARowOnce_AndAsksForTheColumnsOnce()
     {
         var result = await CheckAsync(
@@ -191,7 +201,7 @@ public class SchemaCheckTests
             },
         };
         var context = new ValidationContext(Batch, definition, fixture.Summary, new ExtractSummary { RunId = ExtractRun, MappingVersion = 3, Sets = [] }, new JsonObject());
-        return await new SchemaCheck(_dataverse, fixture.Reader, Descriptors, new QualityRuleRegistry([new RequiredRule()])).CheckAsync(
+        return await new SchemaCheck(_dataverse, fixture.Reader, Descriptors, new QualityRuleRegistry([new RequiredRule(), new OneOfRule()])).CheckAsync(
             context,
             finding =>
             {
