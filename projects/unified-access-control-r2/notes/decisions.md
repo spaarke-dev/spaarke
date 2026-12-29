@@ -3860,3 +3860,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 intake PR 4895 landed 2a0efe2a6b12a1688ce3de2399141759d657d75c with exactly f2c2a01980; one marked try on dev follows with the first build that has it (not 111).
 - 2026-12-29 IP PR 4900 (a standing do-not-renew answer says when it was decided): AGREE at 596d4b05d99459598cccdb12f34f5e3a465bf050 by reading. Landed SHA to come.
 - 2026-12-29 mine: PR 4902 (closes #4893) at 2358c46ee81947f0f96ac22be225a473764eb8e1. Two Opus passes, no finding to fix; three new tests fail without the fix; 6,073 chat/session/Compose tests pass. Merges on green checks.
+- 2026-12-29 IP: the follow-up job may also run for the renewals setting; copying dates stays behind its own setting. YES with seven conditions (N, private); part of the family change slice or right after it, full SHA. IP reports master's run on 973580ff5c green.
