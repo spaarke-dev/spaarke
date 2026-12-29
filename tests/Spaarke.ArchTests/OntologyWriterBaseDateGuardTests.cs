@@ -504,7 +504,7 @@ internal static class OntologyWriterDateFixtures
     internal static async Task<bool> RunsTheSharedRead(IpRecordLookup read, Guid id, CancellationToken ct)
     {
         await Task.Yield();
-        return (await IpFilingTypeReader.ReadParentRightAsync(read, id, ct)).State == IpRecordReadState.Read;
+        return (await IpFilingTypeReader.ReadParentRightAsync(read, id, null, ct)).State == IpRecordReadState.Read;
     }
 
     internal static bool AsksAnotherType(Entity right) => OntologyWriterDateReaderFixture.HasDate(right);

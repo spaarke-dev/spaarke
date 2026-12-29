@@ -18,7 +18,7 @@ public partial class IpKeyFieldChangeTests
     private Task<IResult> ChangePct(object body, bool on) =>
         IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
             new ConfigurationBuilder().AddInMemoryCollection([new("Ip:PctFilingDateCorrection:Enabled", on ? "true" : null)]).Build(),
-            NullLogger.Instance, "trace-pct", CancellationToken.None);
+            NullLogger.Instance, "trace-pct", CancellationToken.None, AnyParentMove());
 
     /// <summary>The right becomes a PCT application, or stops being one, with another filing date in the same change.</summary>
     private Dictionary<string, object?> PctChange(bool becomes)

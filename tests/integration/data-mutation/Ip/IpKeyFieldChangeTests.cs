@@ -102,6 +102,9 @@ public partial class IpKeyFieldChangeTests
     /// <summary>The committed transactions of the application, each with its requests in order.</summary>
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
 
+    /// <summary>What follows a committed transaction of the right.</summary>
+    private Action<IReadOnlyList<OrganizationRequest>>? _committed;
+
     /// <summary>The version each creating Action has when the transaction comes to it; one that is not here has the version its update names.</summary>
     private readonly Dictionary<Guid, string> _actionVersions = [];
 
@@ -136,6 +139,8 @@ public partial class IpKeyFieldChangeTests
 
         _jobs.Commit(requests);
         _transactions.Add(requests);
+        if (requests.OfType<UpdateRequest>().Any(u => u.Target.Id == RightId))
+            _committed?.Invoke(requests);
         foreach (var moved in requests.OfType<UpdateRequest>().Select(r => r.Target).Where(t => t.LogicalName == "sprk_event"))
         {
             foreach (var action in _actionRows.Where(a => a.Id == moved.Id))
@@ -266,7 +271,7 @@ public partial class IpKeyFieldChangeTests
 
     private Task<IResult> Change(object body, string table = "sprk_ipright") =>
         IpKeyFieldChange.ApplyAsync(table, RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, IpJobRows.Configuration,
-            NullLogger.Instance, "trace-021", CancellationToken.None, clock: _clock);
+            NullLogger.Instance, "trace-021", CancellationToken.None, AnyParentMove(), clock: _clock);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
     {
