@@ -383,6 +383,29 @@ internal static class ReferenceFixtures
     }
 }
 
+/// <summary>
+/// The one marked rule of the tests (task 405ah slice E1), a test fixture and no content: the deadline-family example with
+/// <c>closedRight</c>, a closing trigger and no block-closing Action. Its members, closure groups and finalDueMember stay.
+/// </summary>
+internal static class ClosedRightFixture
+{
+    internal const string Example = "rule.valid.deadline-family.json";
+
+    internal static void Mark(JsonNode rule, string trigger = ClosedRightTriggers.LapsedFee)
+    {
+        rule["closedRight"] = true;
+        rule["match"]!["trigger"] = trigger;
+        rule.AsObject().Remove("blockClosingActions");
+    }
+
+    internal static JsonObject MarkedRule(string trigger = ClosedRightTriggers.LapsedFee)
+    {
+        var rule = ValidatorTestSupport.Example(Example);
+        Mark(rule, trigger);
+        return rule;
+    }
+}
+
 internal static class ValidatorTestSupport
 {
     internal static JsonObject Example(string fileName) => RuleTestContent.LoadNode(fileName).AsObject();

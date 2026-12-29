@@ -100,6 +100,7 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         var otherStage = SeedRun(bed, 3, status: ProcessingJobStatus.InProgress, stage: "Classify", createdOn: now.AddMinutes(-30));
         var done = SeedRun(bed, 4, status: ProcessingJobStatus.Completed, stage: "Record", createdOn: now.AddMinutes(-20));
         var office = SeedRun(bed, 5, status: ProcessingJobStatus.InProgress, stage: "Analyse", createdOn: now, jobType: ProcessingJobType.DocumentSave);
+        var ipChange = SeedRun(bed, 6, status: ProcessingJobStatus.InProgress, stage: "Analyse", createdOn: now, jobType: ProcessingJobType.IpFactsChanged);
         using var client = _fixture.CreateAdminClient();
 
         var filtered = await GetAsync(client, $"{Base}/runs?status=inprogress&stage=analyse");
@@ -108,7 +109,7 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         filtered.Status.Should().Be(HttpStatusCode.OK);
         RunIds(filtered.Body).Should().Equal(newer, older);
         RunIds(all.Body).Should().Equal(done, otherStage, newer, older);
-        RunIds(all.Body).Should().NotContain(office, "an Office job is never an intake run (FR-06b)");
+        RunIds(all.Body).Should().NotContain(office, "an Office job is never an intake run (FR-06b)").And.NotContain(ipChange, "nor is an IP change request");
         filtered.Body!["runs"]![0]!["status"]!.GetValue<string>().Should().Be("InProgress");
         filtered.Body["runs"]![0]!["currentStage"]!.GetValue<string>().Should().Be("Analyse");
     }
@@ -265,11 +266,41 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         text.Should().NotContain("@", "no address");
     }
 
-    [Fact]
-    public async Task GetRun_ForAnOfficeJobOrAnUnknownId_Is404WithTheSameErrorCode()
+    /// <summary>Task 405an: a mark "deleted by a person" of the rules engine, as the application writes it.</summary>
+    private static Entity DeletionMark() => Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(
+        new Sprk.Bff.Api.Services.Rules.Evaluation.ActionDeletionMark(Guid.NewGuid(), Guid.NewGuid(), 1, [], Guid.NewGuid(), NodaTime.Instant.FromUtc(2026, 12, 26, 9, 0)),
+        ofPeriod: false, Guid.NewGuid()).Target;
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-26): the run list, the single run and its re-drive never show or take a mark of the rules engine")]
+    public async Task ADeletionMark_IsNeitherListedNorOpened()
     {
         var bed = _fixture.Arrange();
-        var office = SeedRun(bed, 7, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow, jobType: ProcessingJobType.DocumentSave);
+        var run = SeedRun(bed, 8, ProcessingJobStatus.Completed, "Record", DateTime.UtcNow);
+        var mark = DeletionMark();
+        mark[IntakeRunStore.RunCreatedOn] = DateTime.UtcNow;
+        bed.Dataverse.Seed(mark);
+        using var client = _fixture.CreateAdminClient();
+
+        var list = await GetAsync(client, $"{Base}/runs");
+        var opened = await GetAsync(client, $"{Base}/runs/{mark.Id}");
+
+        RunIds(list.Body).Should().Equal(run);
+        opened.Status.Should().Be(HttpStatusCode.NotFound);
+        opened.Body!["errorCode"]!.GetValue<string>().Should().Be(IntakeRunsAdminEndpoints.RunNotFoundCode);
+
+        var redriven = await PostAsync(client, $"{Base}/runs/{mark.Id}/redrive", new { });
+        redriven.Status.Should().Be(HttpStatusCode.NotFound);
+        bed.Dataverse.Writes.Should().BeEmpty();
+        Bus.Sent.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(ProcessingJobType.DocumentSave)]
+    [InlineData(ProcessingJobType.IpFactsChanged)]
+    public async Task GetRun_ForAnotherJobTypeOrAnUnknownId_Is404WithTheSameErrorCode(ProcessingJobType jobType)
+    {
+        var bed = _fixture.Arrange();
+        var office = SeedRun(bed, 7, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow, jobType);
         using var client = _fixture.CreateAdminClient();
 
         var officeAnswer = await GetAsync(client, $"{Base}/runs/{office}");
@@ -503,11 +534,13 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         Bus.Sent.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task RedriveRun_ForAnOfficeJobOrAnUnknownId_Is404_AndMarksAndSendsNothing()
+    [Theory]
+    [InlineData(ProcessingJobType.DocumentSave)]
+    [InlineData(ProcessingJobType.IpFactsChanged)]
+    public async Task RedriveRun_ForAnotherJobTypeOrAnUnknownId_Is404_AndMarksAndSendsNothing(ProcessingJobType jobType)
     {
         var bed = _fixture.Arrange();
-        var office = SeedRun(bed, 33, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow, jobType: ProcessingJobType.DocumentSave);
+        var office = SeedRun(bed, 33, ProcessingJobStatus.InProgress, "Analyse", DateTime.UtcNow, jobType);
         using var client = _fixture.CreateAdminClient();
 
         var officeAnswer = await PostAsync(client, $"{Base}/runs/{office}/redrive", new { });

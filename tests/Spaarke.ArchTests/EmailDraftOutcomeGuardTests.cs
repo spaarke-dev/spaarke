@@ -257,7 +257,7 @@ internal static class EmailDraftControlMakesAnId
 /// <summary>MUST FIRE (1), task 500b: makes the id of a docket candidate's Action outside its recorder.</summary>
 internal static class EmailDraftControlMakesACandidateActionsId
 {
-    internal static CreateOnlyRecordId Make() => CreateOnlyRecordId.ForCandidateAction(Guid.NewGuid());
+    internal static CreateOnlyRecordId Make() => CreateOnlyRecordId.ForCandidateAction(Guid.NewGuid(), 1);
 }
 
 /// <summary>MUST FIRE (1): sets the create-only id outside the handler.</summary>

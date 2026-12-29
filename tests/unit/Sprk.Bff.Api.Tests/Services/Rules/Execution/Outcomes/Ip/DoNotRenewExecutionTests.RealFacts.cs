@@ -197,9 +197,11 @@ public sealed partial class DoNotRenewExecutionTests
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
                 .Returns((QueryExpression q, CancellationToken ct) => world.Entities.Object.RetrieveMultipleAsync(q, ct));
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalDecisionWriter.RecordTable), It.IsAny<CancellationToken>()))
-                .Returns((QueryExpression _, CancellationToken _) => ++Reads == _failing || Reads >= _failingFrom
+                .Returns((QueryExpression q, CancellationToken _) => ++Reads == _failing || Reads >= _failingFrom
                     ? Task.FromException<EntityCollection>(new TimeoutException("dataverse"))
-                    : Task.FromResult(new EntityCollection()));
+                    : Task.FromResult(LapsedPeriod is { } lapsed && IpReinstatementSamples.IsSearch(q)
+                        ? new EntityCollection([IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Right, lapsed))])
+                        : new EntityCollection()));
             entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily" && ReadsTheFamily()), It.IsAny<CancellationToken>()))
                 .Returns(() => _familyFaults ? Task.FromException<EntityCollection>(new TimeoutException("dataverse")) : Task.FromResult(new EntityCollection()));
             var runs = new IpWizardRunWriter(entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
@@ -209,6 +211,9 @@ public sealed partial class DoNotRenewExecutionTests
         }
 
         public IpFactResolver Resolver { get; }
+
+        /// <summary>The right is reinstated, and this period is the one that had lapsed: the skip limit. Null: no reinstatement.</summary>
+        public int? LapsedPeriod { get; init; }
 
         /// <summary>How often the right's Decision Records were asked for: once for each read of its facts.</summary>
         public int Reads { get; private set; }

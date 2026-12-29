@@ -43,6 +43,7 @@ public sealed class EngineEventWriterActionCloseTests
     [InlineData("period:3/due", ContentCompletionOutcome.Abandoned)]
     [InlineData("period:3/instruction", ContentCompletionOutcome.NotApplicable)]
     [InlineData("period:3/due", ContentCompletionOutcome.NotApplicable)]
+    [InlineData("period:3~4051ee00aaaa4000800000000000c105/due", ContentCompletionOutcome.Completed)] // task 405ah: a period with a mark
     public async Task ACloseByAction_WritesTheOutcome_AsTheSystemActor(string member, ContentCompletionOutcome outcome)
     {
         var task = _world.AddTask(Due, member: member);
@@ -171,6 +172,11 @@ public sealed class EngineEventWriterActionCloseTests
     [InlineData("period:3/due/x", null, null, null)]
     [InlineData("Period:3/due", null, null, null)]
     [InlineData("design:9/period:3/due", null, null, null)]
+    [InlineData("period:3~4051ee00aaaa4000800000000000c105/instruction", 3, null, null)] // task 405ah: a period with a mark
+    [InlineData("period:3~4051ee00aaaa4000800000000000c105/due", 3, 3, null)]
+    [InlineData("period:3~4051ee00aaaa4000800000000000c105", null, null, 3)]
+    [InlineData("period:3~4051ee00aaaa4000800000000000c10", null, null, null)]
+    [InlineData("period:3~4051EE00AAAA4000800000000000C105/due", null, null, null)]
     [InlineData("", null, null, null)]
     [InlineData(null, null, null, null)]
     public void MemberKeys_AreReadExactly(string? key, int? task, int? dueOrGrace, int? claim)

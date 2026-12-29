@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 
@@ -33,9 +34,34 @@ public static partial class RulesModule
         // the stub before this module runs). It answers NotKnown while the renewals switch is off. Justification (section 11) in the type's remarks.
         services.Replace(ServiceDescriptor.Scoped<IIpRenewalTaskConfirmation, EngineRenewalTaskConfirmation>());
 
+        // Task 405ad (slice 4): the engine's answer to IP's "is a Task of this period being closed?", in place of IP's default, which cannot tell. Scoped, as the
+        // recorder it reads with. Justification (section 11) in the type's remarks.
+        services.Replace(ServiceDescriptor.Scoped<IIpRenewalCloseInProgress, EngineRenewalCloseInProgress>());
+
         // Task 405b part 2: the entry IP's gateway calls when a renewal period is recorded as paid, instructed to lapse or lapsed. One concrete class, no
         // interface (ADR-010); scoped, as the writer and the enqueuer it uses. It answers Unavailable while the renewals switch is off. Its callers are pinned
         // (IpRenewalCompletionIntakeCallerGuardTests). Placement and justification (CLAUDE.md sections 10 and 11) in the type's remarks.
         services.AddScoped<IpRenewalCompletionIntake>();
+
+        // Task 405ad (slice 5): the one place that says whether a renewal period is stated as closed by mistake (rule 14a), over IP's own reader, and the entry IP's
+        // gateway calls for such a statement and for its true outcome. Concrete classes, no interface (ADR-010); scoped, as the reader and the enqueuer they use.
+        // The entry does not ask the renewals switch for the correction Task. Its callers are pinned (IpRenewalCorrectionIntakeCallerGuardTests). Placement and
+        // justification (CLAUDE.md sections 10 and 11) in the types' remarks.
+        services.AddScoped<RenewalMistakeStatements>();
+        services.AddScoped<IpRenewalCorrectionIntake>();
+
+        // Task 405ah: the last day a renewal period could be paid, by the rules in force now; the entry for IP's gateway, for a period that is about to lapse. One
+        // concrete class, no interface (ADR-010); scoped, as the reader it uses. It reads only, and does not ask the renewals switch. Its callers are pinned
+        // (IpLapseDateGuardTests). Placement and justification (CLAUDE.md sections 10 and 11) in the type's remarks.
+        services.AddScoped<EngineLapseDate>();
+
+        // Task 405ad (rules 21, 22a, 22b): whether a renewal period's completion Action was corrected, and which Action answers instead. One concrete class, no
+        // interface (ADR-010), read only; by factory, because its constructor is internal. Scoped, as the readers it uses. Its read of IP's settled mistakes is
+        // pinned (IpPeriodCloseCallerGuardTests). Placement and justification (CLAUDE.md sections 10 and 11) in the type's remarks.
+        services.AddScoped(sp => new CorrectedCompletionActions(
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>(),
+            sp.GetRequiredService<IEngineEventCreator>(),
+            sp.GetRequiredService<ILogger<CorrectedCompletionActions>>()));
     }
 }

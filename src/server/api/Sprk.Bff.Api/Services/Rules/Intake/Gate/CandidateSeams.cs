@@ -34,7 +34,8 @@ internal enum CandidateQueryScope
     Corrected,
 
     /// <summary>
-    /// Confirmed or Corrected with no Action id yet (task 500b): what is left to finish. The store also meets the rows marked finished that were written in the
+    /// Confirmed or Corrected with no Action id yet (task 500b): what is left to finish. And the Pending ones that a stopped confirmation left waiting
+    /// (<see cref="DocketCandidate.IsStopped"/>): its people are still to be told. The store also meets the rows marked finished that were written in the
     /// last days, so a marker its payload does not bear out is refused and told as left out.
     /// </summary>
     Finishing,
@@ -79,7 +80,7 @@ internal static class CandidateCaseKind
     /// <summary>The candidate's row was deleted before the candidate was decided.</summary>
     internal const string Deleted = "deleted";
 
-    /// <summary>A person confirmed the candidate, its Action is not recorded and it is not tried again. The reason is the resumer's.</summary>
+    /// <summary>A person confirmed the candidate, its Action is not recorded and it is not tried again (<see cref="DocketCandidate.IsStopped"/>). The reason is the stop's.</summary>
     internal const string ConfirmationStopped = "confirmationStopped";
 
     /// <summary>The candidate's row was changed and cannot be used. The reason is the row check's.</summary>
@@ -211,10 +212,17 @@ internal enum CandidateRecordState
 
     /// <summary>A check faulted: nothing was recorded; the caller retries.</summary>
     Unavailable,
+
+    /// <summary>
+    /// Nothing was recorded, and it is not tried again without a person: the code is the <see cref="CandidateStop"/> the recorder has stored
+    /// (<see cref="CandidateRecordResult.Stored"/>).
+    /// </summary>
+    Stopped,
 }
 
 /// <summary>The result of recording: state, the Action's <c>sprk_event</c> id (recorded or already holding the claim) and a stable code.</summary>
-internal sealed record CandidateRecordResult(CandidateRecordState State, Guid? ActionEventId = null, string? Code = null);
+/// <param name="Stored">The candidate as the recorder has written it, when it did; its version is the one a next write has to name.</param>
+internal sealed record CandidateRecordResult(CandidateRecordState State, Guid? ActionEventId = null, string? Code = null, DocketCandidate? Stored = null);
 
 /// <summary>
 /// "Confirm executes the plan through the executor" (task 500, ADR-041): records the candidate's Action as one <c>sprk_event</c> of origin System and
@@ -227,12 +235,21 @@ internal sealed record CandidateRecordResult(CandidateRecordState State, Guid? A
 /// the evaluation again, because the first call may have ended before it did: the job runs once per Action and release (task 500b). The Action carries the candidate's current (possibly corrected) Action
 /// type code and office date as its base date. No plan travels: the job evaluates afresh on the release in force, so the plan on the review card
 /// is a preview (its hash is stored so a difference can be shown).</para>
+/// <para><b>An Action that is gone</b> is not recorded again by itself, whoever calls: the recorder stops the confirmation (<see cref="CandidateRecordState.Stopped"/>),
+/// and only a person's next decision asks for the next one (<see cref="DocketCandidate.ActionEntry"/>).</para>
 /// <para>The adapter lives in <c>Services/Rules/Execution</c>, as <c>CompletionActionEnqueuer</c> does, because it uses the engine create route.</para>
 /// </remarks>
 internal interface ICandidateActionRecorder
 {
     /// <summary>Records <paramref name="candidate"/>'s Action once and enqueues its evaluation.</summary>
     Task<CandidateRecordResult> RecordAsync(DocketCandidate candidate, string correlationId, CancellationToken ct);
+
+    /// <summary>
+    /// Why <paramref name="candidate"/>'s right takes no Action now: <see cref="GateCodes.RightClosed"/>, or <see cref="GateCodes.NotFound"/> when the right is gone; null
+    /// when it does, or when the candidate is confirmed and its Action is there. It says something about the right, so it is asked after the caller's own checks. A state
+    /// that cannot be read is thrown, never "open".
+    /// </summary>
+    Task<string?> RightRefusalAsync(DocketCandidate candidate, CancellationToken ct);
 }
 
 /// <summary>
@@ -261,6 +278,8 @@ internal sealed class UnavailableCandidateActionRecorder : ICandidateActionRecor
 {
     public Task<CandidateRecordResult> RecordAsync(DocketCandidate candidate, string correlationId, CancellationToken ct) =>
         Task.FromResult(new CandidateRecordResult(CandidateRecordState.Unavailable, null, GateCodes.Unavailable));
+
+    public Task<string?> RightRefusalAsync(DocketCandidate candidate, CancellationToken ct) => throw new CandidateUnavailableException("No candidate recorder is registered.");
 }
 
 /// <summary>A collaborator of the gate is not available. Caught by the intake and the dispositions and turned into <see cref="GateCodes.Unavailable"/>; never escapes them.</summary>

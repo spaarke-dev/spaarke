@@ -8,3 +8,9 @@ export function failureText(failure: ApiFailure, doing: string): string {
   if (failure.status === 409) return `The record changed or the value is taken, so nothing was changed while you tried to ${doing}. Reload and try again.`;
   return `Could not ${doing}. Nothing was changed. Try again in a few minutes.`;
 }
+
+/** The sentence for a failed read. A read changes nothing, so it says nothing about changes. */
+export function readFailureText(failure: ApiFailure, doing: string): string {
+  const told = failure.signInFailed || failure.detail || failure.status === 403;
+  return told ? failureText(failure, doing) : `Could not ${doing}. Try again in a few minutes.`;
+}

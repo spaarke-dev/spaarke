@@ -347,19 +347,19 @@ public sealed class StandingInstructionTests
     {
         static List<string> Traced(JsonObject levels, bool asks = true, string scope = "ENGINE_MANAGED") => TracedOf(Plan(levels, scope, RuleOf(asks)));
 
-        Assert.Equal(["code=PAY_AUTO", "fromPeriod=null"], Traced(Level("PAY_AUTO")));
-        Assert.Equal(["code=PAY_AUTO", "fromPeriod=null", "serviceStartDate=2099-01-01"], Traced(Level("PAY_AUTO", null, "2099-01-01")));
-        Assert.Equal(["code=ASK", "fromPeriod=null"], Traced(Level("ASK", null, "2099-01-01")));
-        Assert.Equal(["code=ASK", "fromPeriod=5", "belowFromPeriod=null"], Traced(Level("ASK", 5)));
+        Assert.Equal(["code=PAY_AUTO", "fromPeriod=null", "source=RIGHT"], Traced(Level("PAY_AUTO")));
+        Assert.Equal(["code=PAY_AUTO", "fromPeriod=null", "source=RIGHT", "serviceStartDate=2099-01-01"], Traced(Level("PAY_AUTO", null, "2099-01-01")));
+        Assert.Equal(["code=ASK", "fromPeriod=null", "source=RIGHT"], Traced(Level("ASK", null, "2099-01-01")));
+        Assert.Equal(["code=ASK", "fromPeriod=5", "source=RIGHT", "belowFromPeriod=null"], Traced(Level("ASK", 5)));
         Assert.Equal(
-            ["code=ASK", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=2", "belowFromPeriod.serviceStartDate=2020-01-01"],
+            ["code=ASK", "fromPeriod=5", "source=RIGHT", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=2", "belowFromPeriod.source=RIGHT", "belowFromPeriod.serviceStartDate=2020-01-01"],
             Traced(Level("ASK", 5, "2099-01-01", Level("PAY_AUTO", 2, "2020-01-01"))));
 
         // A rule that asks nobody says the same for every instruction that is not NONE.
         Assert.Equal(
-            ["code=PAY_AUTO", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=null", "belowFromPeriod.serviceStartDate=2099-01-01"],
+            ["code=PAY_AUTO", "fromPeriod=5", "source=RIGHT", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=null", "belowFromPeriod.source=RIGHT", "belowFromPeriod.serviceStartDate=2099-01-01"],
             Traced(Level("PAY_AUTO", 5, null, Level("PAY_AUTO", null, "2099-01-01")), asks: false));
-        Assert.Equal(["code=PAY_AUTO", "fromPeriod=5", "belowFromPeriod.code=DO_NOT_RENEW", "belowFromPeriod.fromPeriod=null"], Traced(Level("PAY_AUTO", 5, null, Level("DO_NOT_RENEW", null, "2099-01-01")), asks: false));
+        Assert.Equal(["code=PAY_AUTO", "fromPeriod=5", "source=RIGHT", "belowFromPeriod.code=DO_NOT_RENEW", "belowFromPeriod.fromPeriod=null", "belowFromPeriod.source=RIGHT"], Traced(Level("PAY_AUTO", 5, null, Level("DO_NOT_RENEW", null, "2099-01-01")), asks: false));
         Assert.Empty(Traced(Level("DO_NOT_RENEW"), scope: "MONITOR_ONLY"));
     }
 
@@ -375,8 +375,8 @@ public sealed class StandingInstructionTests
         var own = Plan(Level(code), rule: RuleOf(asks));
         var family = Plan(Level("ASK", 5, null, Level(code)), rule: RuleOf(asks));
 
-        Assert.Equal(["code=" + code, "fromPeriod=null"], TracedOf(own));
-        Assert.Equal(["code=ASK", "fromPeriod=5", "belowFromPeriod.code=" + code, "belowFromPeriod.fromPeriod=null"], TracedOf(family));
+        Assert.Equal(["code=" + code, "fromPeriod=null", "source=RIGHT"], TracedOf(own));
+        Assert.Equal(["code=ASK", "fromPeriod=5", "source=RIGHT", "belowFromPeriod.code=" + code, "belowFromPeriod.fromPeriod=null", "belowFromPeriod.source=RIGHT"], TracedOf(family));
         Assert.NotEqual(PlanJson.Hash(own), PlanJson.Hash(family));
         Assert.Equal(WithoutInstructionFacts(own), WithoutInstructionFacts(family));
         Assert.Equal((code, code), (Raise(own).StandingDecision, Raise(family).StandingDecision));
@@ -417,7 +417,7 @@ public sealed class StandingInstructionTests
             var plan = Evaluator.Evaluate(context);
 
             string[] start = serviceStart is null ? [] : ["belowFromPeriod.serviceStartDate=" + serviceStart];
-            Assert.Equal(["code=ASK", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=null", .. start], TracedOf(plan));
+            Assert.Equal(["code=ASK", "fromPeriod=5", "source=RIGHT", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=null", "belowFromPeriod.source=RIGHT", .. start], TracedOf(plan));
 
             var line = "\n  Standing instruction for this period: pay automatically" + (said is null ? string.Empty : ", from service start " + said) + "\n";
             Assert.Contains(line, Explained(plan), StringComparison.Ordinal);
@@ -545,13 +545,307 @@ public sealed class StandingInstructionTests
         Assert.Equal([Below + ".serviceStartDate"], absent.Missing);
     }
 
+    // ── a level that ends the walk (task 405ap, S2) ─────────────────────────────────────────────────────────────────
+
+    private const string Sentence = "An instruction from a related record was not applied to this period, because the years may be counted differently there. "
+        + "If nobody has decided yet, please decide for this period.";
+
+    private static InstructionLevelCases.Period At(int period) => Fourth with { Number = period };
+
+    /// <summary>The evaluation of <paramref name="period"/>, due 2026-06-02, under these levels, for a rule with an instruction Task or without one.</summary>
+    private static EvaluationContext ContextAt(int period, JsonObject levels, bool asks = true, string scope = "ENGINE_MANAGED")
+    {
+        var rule = InstructionLevelCases.Rule(At(period));
+        return InstructionLevelCases.Context(asks ? rule : AsksNobody(rule), InstructionLevelCases.Facts(Element(levels), At(period), scope), At(period));
+    }
+
+    private static OutcomePlan PlanAt(int period, JsonObject levels, bool asks = true, string scope = "ENGINE_MANAGED") => Evaluator.Evaluate(ContextAt(period, levels, asks, scope));
+
+    /// <summary>The plan of a period nobody decided: NONE, not paid by another channel, and its ordinary open Tasks.</summary>
+    private static void IsOrdinary(OutcomePlan plan, int period, bool asks = true)
+    {
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal((period, "NONE", (bool?)null), (Raise(plan).PeriodNumber, Raise(plan).StandingDecision, Raise(plan).PaidOtherChannel));
+        Assert.Equal(asks ? [$"period:{period}/instruction", $"period:{period}/due"] : [$"period:{period}/due"], plan.Intents.OfType<CreateTaskIntent>().Select(t => t.MemberKey));
+        Assert.All(plan.Intents.OfType<CreateTaskIntent>(), t => Assert.Equal((null, null), (t.Alternative, t.ClosedOutcome)));
+        Assert.DoesNotContain(plan.Intents.SelectMany(i => i.Trace.Facts), fact => fact.Name.EndsWith(".serviceStartDate", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "405ap: the sentence is the one a person is told, word for word")]
+    public void TheSentence_IsExact() => Assert.Equal(Sentence, InstructionWalk.NotAppliedText);
+
+    [Theory(DisplayName = "405ap must-fire: a parent or family level that starts after period 1 decides no period, before its number or from it on, whatever its code: NONE and the ordinary open Tasks; the family below it is not read")]
+    [InlineData("DO_NOT_RENEW")]
+    [InlineData("PAY_AUTO")]
+    [InlineData("PAID_OTHER_CHANNEL")]
+    [InlineData("ASK")]
+    public void ANumberedRelatedLevel_EndsTheWalk(string code)
+    {
+        foreach (var period in new[] { 5, 10 })
+        {
+            foreach (var asks in new[] { true, false })
+            {
+                // An un-numbered family instruction behind the parent's; and the same when the document does not hold that level at all.
+                var parent = Level(code, 10, "2099-01-01", Level("DO_NOT_RENEW", source: "FAMILY"), "PARENT");
+                var withoutFamily = Level(code, 10, null, null, "PARENT");
+                withoutFamily.Remove("belowFromPeriod");
+                withoutFamily.Remove("serviceStartDate");
+                foreach (var levels in new[] { parent, withoutFamily, Level(code, 10, "2099-01-01", source: "FAMILY") })
+                {
+                    var plan = PlanAt(period, levels, asks);
+
+                    IsOrdinary(plan, period, asks);
+                    Assert.Equal(["code=" + code, "fromPeriod=10", "source=" + levels["source"]], TracedOf(plan));
+                }
+            }
+        }
+    }
+
+    [Theory(DisplayName = "405ap must-fire: the same below the right's own level that starts later: the walk reaches the parent or the family and ends there")]
+    [InlineData("PARENT", "belowFromPeriod.")]
+    [InlineData("FAMILY", "belowFromPeriod.belowFromPeriod.")]
+    public void ANumberedLowerLevel_EndsTheWalk(string source, string prefix)
+    {
+        var numbered = Level("DO_NOT_RENEW", 2, null, source == "PARENT" ? Level("PAY_AUTO", source: "FAMILY") : null, source);
+        var levels = Level("PAY_AUTO", 9, null, source == "PARENT" ? numbered : Level("PAY_AUTO", 8, null, numbered));
+        var plan = PlanAt(5, levels);
+
+        IsOrdinary(plan, 5);
+        Assert.Equal([prefix + "code=DO_NOT_RENEW", prefix + "fromPeriod=2", prefix + "source=" + source], TracedOf(plan).TakeLast(3));
+        Assert.True(InstructionWalk.EndedAtRelatedLevel(Raise(plan)));
+    }
+
+    [Fact(DisplayName = "405ap must-fire (P14b): past its refusal, the flag reads no service start date of a level that ended the walk: not paid by another channel, and the instruction Task stays")]
+    public void ServiceStartFlag_OfALevelThatEndsTheWalk()
+    {
+        PlannerProbe Probe(JsonObject levels, bool monitorOnly = false)
+        {
+            var rule = InstructionLevelCases.Rule(At(5));
+            rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+            var context = InstructionLevelCases.Context(rule, InstructionLevelCases.Facts(Element(levels), At(5)), At(5));
+            return PlannerProbe.PlanAccepted(context, context.Rules[0].Document.Cycle!, monitorOnly);
+        }
+
+        foreach (var source in new[] { "PARENT", "FAMILY" })
+        {
+            foreach (var code in new[] { "ASK", "PAY_AUTO", "PAID_OTHER_CHANNEL", "DO_NOT_RENEW" })
+            {
+                var ended = Probe(Level(code, 3, "2099-01-01", source: source));
+                Assert.Equal(("Planned", false, "NONE", true), (ended.Kind, ended.PaidOtherChannel, ended.StandingDecision, ended.InstructionTask));
+                Assert.DoesNotContain(ended.Traced, name => name.EndsWith(".serviceStartDate", StringComparison.Ordinal));
+                Assert.False(Probe(Level(code, 3, "2099-01-01", source: source), monitorOnly: true).PaidOtherChannel);
+
+                // The same date of a level that covers the period counts.
+                Assert.Equal(code != "DO_NOT_RENEW", Probe(Level(code, 1, "2099-01-01", source: source)).PaidOtherChannel);
+            }
+        }
+    }
+
+    [Theory(DisplayName = "405ap must-not-fire: a level that covers the period, or passes it on, is read as before")]
+    [InlineData(5, "PARENT", "DO_NOT_RENEW")] // the right's own level from 10 over an un-numbered parent
+    [InlineData(10, "RIGHT", "PAY_AUTO")]
+    public void TheRightsOwnNumber_NeverEndsTheWalk(int period, string covering, string decision)
+    {
+        foreach (var from in new int?[] { null, 1 })
+        {
+            var raise = Raise(PlanAt(period, Level("PAY_AUTO", 10, null, Level("DO_NOT_RENEW", from, source: "PARENT"))));
+
+            Assert.Equal((decision, covering, false), (raise.StandingDecision, InstructionWalk.CoveringLevel(raise), InstructionWalk.EndedAtRelatedLevel(raise)));
+        }
+    }
+
+    [Fact(DisplayName = "405ap must-not-fire: a right's own level that covers the period is used and the parent behind it is not asked, also when it is numbered or its facts are absent")]
+    public void ARightThatCovers_AsksNobodyElse()
+    {
+        foreach (var from in new int?[] { null, 1, 5 })
+        {
+            var absent = Level("PAY_AUTO", from);
+            absent.Remove("belowFromPeriod");
+            foreach (var levels in new[] { absent, Level("PAY_AUTO", from, null, Level("DO_NOT_RENEW", 10, source: "PARENT")) })
+            {
+                var plan = PlanAt(5, levels);
+                Assert.Empty(plan.Diagnostics);
+                Assert.Equal(("PAY_AUTO", "RIGHT"), (Raise(plan).StandingDecision, InstructionWalk.CoveringLevel(Raise(plan))));
+            }
+        }
+    }
+
+    [Fact(DisplayName = "405ap must-fire: a right's own level from 10 above a parent's from 10: period 5 reaches the parent, and the walk ends there")]
+    public void RightAndParentFromTheSamePeriod_EndsAtTheParent()
+    {
+        var levels = Level("PAY_AUTO", 10, null, Level("DO_NOT_RENEW", 10, null, Level("DO_NOT_RENEW", source: "FAMILY"), "PARENT"));
+        var plan = PlanAt(5, levels);
+
+        IsOrdinary(plan, 5);
+        Assert.True(InstructionWalk.EndedAtRelatedLevel(Raise(plan)));
+        Assert.Equal("PAY_AUTO", Raise(PlanAt(10, levels)).StandingDecision);
+    }
+
+    [Theory(DisplayName = "405ap must-not-fire: a parent or family level from period 1, or for every period, counts as before")]
+    [InlineData("PARENT", null)]
+    [InlineData("PARENT", 1)]
+    [InlineData("FAMILY", null)]
+    [InlineData("FAMILY", 1)]
+    public void AnUnnumberedRelatedLevel_Counts(string source, int? from)
+    {
+        foreach (var levels in new[] { Level("DO_NOT_RENEW", from, source: source), Level("PAY_AUTO", 9, null, Level("DO_NOT_RENEW", from, source: source)) })
+        {
+            var raise = Raise(PlanAt(5, levels));
+            Assert.Equal(("DO_NOT_RENEW", source, false), (raise.StandingDecision, InstructionWalk.CoveringLevel(raise), InstructionWalk.EndedAtRelatedLevel(raise)));
+        }
+    }
+
+    [Theory(DisplayName = "405ap negative: the source of a level the walk reaches is a missing fact by name when it is absent, with no plan; so is one that is null")]
+    [InlineData(0, "asset.renewalInstruction.source")]
+    [InlineData(1, Below + ".source")]
+    [InlineData(2, Below + ".belowFromPeriod.source")]
+    public void AnAbsentSource_IsMissing(int depth, string missing)
+    {
+        foreach (var isNull in new[] { false, true })
+        {
+            var last = Level("DO_NOT_RENEW");
+            var levels = depth switch { 0 => last, 1 => Level("PAY_AUTO", 9, null, last), _ => Level("PAY_AUTO", 9, null, Level("PAY_AUTO", 8, null, last)) };
+            if (isNull)
+            {
+                last["source"] = null;
+            }
+            else
+            {
+                last.Remove("source");
+            }
+
+            var plan = Plan(levels);
+
+            Assert.Empty(plan.Intents);
+            Assert.Equal((PlanDiagnosticKind.MissingFact, missing), (Assert.Single(plan.Diagnostics).Kind, Assert.Single(plan.Diagnostics[0].MissingFacts)));
+        }
+    }
+
+    [Theory(DisplayName = "405ap negative: an unknown source, or a from-period below 1, on any of the three levels: NONE and the ordinary open Tasks, without the sentence, and told apart from the end a person is told about")]
+    [InlineData("COUSIN", null)]
+    [InlineData("parent", 3)]
+    [InlineData("DEFAULT", null)]
+    [InlineData("RIGHT", 0)]
+    [InlineData("RIGHT", -1)]
+    [InlineData("PARENT", 0)]
+    [InlineData("FAMILY", -1)]
+    public void ALevelThatCannotBeUsed_EndsTheWalk(string source, int? from)
+    {
+        for (var depth = 0; depth < 3; depth++)
+        {
+            var last = Level("DO_NOT_RENEW", from, source: source);
+            var levels = depth switch { 0 => last, 1 => Level("PAY_AUTO", 9, null, last), _ => Level("PAY_AUTO", 9, null, Level("PAY_AUTO", 8, null, last)) };
+            foreach (var asks in new[] { true, false })
+            {
+                var plan = PlanAt(5, levels, asks);
+
+                IsOrdinary(plan, 5, asks);
+                Assert.Equal((false, true, null), (InstructionWalk.EndedAtRelatedLevel(Raise(plan)), InstructionWalk.EndedAtUnusableLevel(Raise(plan)), InstructionWalk.CoveringLevel(Raise(plan))));
+                Assert.Contains("\n  No standing instruction decides this period\n", Explained(plan), StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>The levels, the scope, whether the walk ends at a parent or family level, and whose level covers period 5.</summary>
+    public static TheoryData<string, string, bool, string?> Walks() => new()
+    {
+        { "parent from 3", "ENGINE_MANAGED", true, null },
+        { "family from 9 below the right's from 9", "ENGINE_MANAGED", true, null },
+        { "parent from 3", "MONITOR_ONLY", false, null },
+        { "right", "ENGINE_MANAGED", false, "RIGHT" },
+        { "right from 5", "ENGINE_MANAGED", false, "RIGHT" },
+        { "parent below the right's from 9", "ENGINE_MANAGED", false, "PARENT" },
+        { "family", "ENGINE_MANAGED", false, "FAMILY" },
+        { "no level", "ENGINE_MANAGED", false, null },
+        { "right from 9 alone", "ENGINE_MANAGED", false, null },
+        { "right from 0", "ENGINE_MANAGED", false, null },
+    };
+
+    private static JsonObject LevelsOf(string name, string code) => name switch
+    {
+        "parent from 3" => Level(code, 3, null, Level("PAY_AUTO", source: "FAMILY"), "PARENT"),
+        "family from 9 below the right's from 9" => Level("PAY_AUTO", 9, null, Level(code, 9, source: "FAMILY")),
+        "right" => Level(code),
+        "right from 5" => Level(code, 5, null, Level("ASK", 3, source: "PARENT")),
+        "parent below the right's from 9" => Level("PAY_AUTO", 9, null, Level(code, source: "PARENT")),
+        "family" => Level(code, 1, source: "FAMILY"),
+        "no level" => Level("ASK", source: "DEFAULT"),
+        "right from 9 alone" => Level(code, 9),
+        "right from 0" => Level(code, 0),
+        _ => throw new ArgumentOutOfRangeException(nameof(name)),
+    };
+
+    [Theory(DisplayName = "405ap: the two readers say of a real plan whether its walk ended at a parent or family level, and whose level covers the period; the explanation has the sentence exactly when it ended there")]
+    [MemberData(nameof(Walks))]
+    public void TheReaders_OfARealPlan(string levels, string scope, bool ended, string? covering)
+    {
+        foreach (var code in new[] { "DO_NOT_RENEW", "PAY_AUTO", "PAID_OTHER_CHANNEL" })
+        {
+            foreach (var asks in new[] { true, false })
+            {
+                var plan = PlanAt(5, LevelsOf(levels, code), asks, scope);
+                Assert.Empty(plan.Diagnostics);
+
+                // Read as it is, and as a run stores it.
+                foreach (var raise in new[] { Raise(plan), Raise(PlanJson.Parse(Json(plan))) })
+                {
+                    Assert.Equal((ended, covering), (InstructionWalk.EndedAtRelatedLevel(raise), InstructionWalk.CoveringLevel(raise)));
+                }
+
+                var text = Explained(plan);
+                Assert.Equal(ended, text.Contains("\n  " + Sentence + "\n", StringComparison.Ordinal));
+                Assert.Equal(!ended && Raise(plan).StandingDecision == "NONE", text.Contains("No standing instruction decides this period", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    [Theory(DisplayName = "405ap negative: a plan stored before its trace named the sources: not ended, whose level it is is not known, and the service start is said as before")]
+    [InlineData("405f-do-not-renew")]
+    [InlineData("405f-none")]
+    [InlineData("405f-paid-other-channel")]
+    [InlineData("405f-pay-auto")]
+    [InlineData("405f-pay-auto-lower-level")]
+    public void TheReaders_OfAPlanWithoutSources(string name)
+    {
+        var plan = PlanJson.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "rules-plans", name + ".json")));
+        var raise = Raise(plan);
+
+        Assert.DoesNotContain(raise.Trace.Facts, fact => fact.Name.EndsWith(".source", StringComparison.Ordinal));
+        Assert.Equal((false, false, null), (InstructionWalk.EndedAtRelatedLevel(raise), InstructionWalk.EndedAtUnusableLevel(raise), InstructionWalk.CoveringLevel(raise)));
+        Assert.Equal(name == "405f-pay-auto-lower-level", Explained(plan).Contains(", from service start 1 Jan 2099", StringComparison.Ordinal));
+        Assert.DoesNotContain(Sentence, Explained(plan), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405ap negative: a from-period in a trace that cannot be read is no level for every period: not ended, nobody's level and no service start; the sign of one that can be read counts")]
+    public void AFromPeriodThatCannotBeRead_IsNoAnswer()
+    {
+        var raise = Raise(PlanAt(5, Level("PAY_AUTO", 1, "2099-01-01", source: "PARENT")));
+        RaiseRenewalIntent From(string? value) => raise with
+        {
+            Trace = raise.Trace with { Facts = raise.Trace.Facts.Select(f => f.Name == "asset.renewalInstruction.fromPeriod" ? f with { Value = value } : f).ToList() },
+        };
+        (bool, bool, string?) Read(string? value) =>
+            (InstructionWalk.EndedAtRelatedLevel(From(value)), InstructionWalk.EndedAtUnusableLevel(From(value)), InstructionWalk.CoveringLevel(From(value)));
+        string Text(string? value) => RuleExplainer.ExplainIntent(From(value), ContentAssurance.AuthoredDraft, null);
+
+        Assert.Equal((false, false, "PARENT"), Read("1"));
+        Assert.Contains("from service start 1 Jan 2099", Text("1"), StringComparison.Ordinal);
+        Assert.All(new[] { "three", string.Empty, "1.5", "99999999999999999999" }, value =>
+        {
+            Assert.Equal((false, false, null), Read(value));
+            Assert.DoesNotContain("from service start", Text(value), StringComparison.Ordinal);
+        });
+        Assert.Equal((false, true, null), Read("-1"));
+        Assert.Equal((true, false, null), Read("3"));
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>One level as the fact document gives it, all five members present.</summary>
-    private static JsonObject Level(string code, int? from = null, string? serviceStart = null, JsonObject? below = null) => new()
+    private static JsonObject Level(string code, int? from = null, string? serviceStart = null, JsonObject? below = null, string? source = "RIGHT") => new()
     {
         ["code"] = code,
-        ["source"] = "RIGHT",
+        ["source"] = source,
         ["fromPeriod"] = from,
         ["serviceStartDate"] = serviceStart,
         ["belowFromPeriod"] = below,

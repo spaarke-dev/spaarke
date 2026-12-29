@@ -66,7 +66,9 @@ internal sealed class CandidateNotifier
     internal Task<CandidateNoticeResult> TellStoppedAsync(DocketCandidate stopped, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(stopped);
-        return TellAsync(stopped.Id, stopped.RightId, RulesNoticeEnvelope.CandidateStoppedOutcomeKind, StoppedKeyOf(stopped), [stopped.DispositionedBy, stopped.OwnerId], ct);
+        return TellAsync(
+            stopped.Id, stopped.RightId, RulesNoticeEnvelope.CandidateStoppedOutcomeKind, StoppedKeyOf(stopped),
+            [stopped.StoppedConfirmation?.By ?? stopped.DispositionedBy, stopped.OwnerId], ct);
     }
 
     /// <summary>Tells <paramref name="reviewer"/> that the candidate's row was deleted before it was decided. The entry of the register says so; the row is gone.</summary>
@@ -115,9 +117,9 @@ internal sealed class CandidateNotifier
     internal static string ActionChangedKeyOf(Guid candidateId, string reason, int restored) =>
         string.Create(CultureInfo.InvariantCulture, $"{candidateId:D}|{reason}|{restored}|{RulesNoticeEnvelope.CandidateActionChangedOutcomeKind}");
 
-    /// <summary>The occasion of a stop: the candidate and its confirmation.</summary>
+    /// <summary>The occasion of a stop: the candidate and its confirmation, also when the candidate waits again since.</summary>
     internal static string StoppedKeyOf(DocketCandidate stopped) =>
-        string.Create(CultureInfo.InvariantCulture, $"{stopped.Id:D}|{stopped.DispositionedAt?.UtcTicks ?? 0}|{RulesNoticeEnvelope.CandidateStoppedOutcomeKind}");
+        string.Create(CultureInfo.InvariantCulture, $"{stopped.Id:D}|{(stopped.StoppedConfirmation?.At ?? stopped.DispositionedAt)?.UtcTicks ?? 0}|{RulesNoticeEnvelope.CandidateStoppedOutcomeKind}");
 
     /// <summary>The occasion of a deletion: the candidate.</summary>
     internal static string DeletedKeyOf(Guid candidateId) => $"{candidateId:D}|{RulesNoticeEnvelope.CandidateDeletedOutcomeKind}";

@@ -44,6 +44,15 @@ internal static class RenewalItemCodes
     /// <summary>409: the item was planned from something else than what is so now (or nothing says what it was planned from). Nothing is written.</summary>
     internal const string OutOfDate = "rules.renewal.item_out_of_date";
 
+    /// <summary>
+    /// 409 (task 405ad): it cannot be told which outcome of the earlier period the date follows from, and no next calculation changes that: a person has to look at
+    /// the records first. Nothing is written.
+    /// </summary>
+    internal const string CannotTell = "rules.renewal.outcome_cannot_tell";
+
+    /// <summary>Task 405ad: the Action the date follows from is not calculated any more, because its own source Action was deleted. Nothing is written.</summary>
+    internal const string SourceActionDeleted = "rules.renewal.source_action_deleted";
+
     /// <summary>409: the item is not at the version the person looked at. Nothing is written; the answer carries the new version and dates.</summary>
     internal const string Updated = "rules.renewal.item_updated";
 
@@ -75,6 +84,12 @@ internal static class RenewalItemCodes
     /// </summary>
     internal const string OutOfDateDateText = OutOfDateText + " Until then you can enter the date by hand.";
 
+    internal const string SourceActionDeletedText =
+        "The Action this date follows from is not calculated any more, because the Action it came from was deleted. Nothing was written. You can enter the date by hand.";
+
+    internal const string CannotTellText =
+        "It cannot be checked which outcome of the earlier renewal period holds, so nothing was written. Ask an administrator to check the renewal's records. Until then you can enter the date by hand.";
+
     internal const string UpdatedConfirmText = "This item was updated while you were looking at it. Check the new dates, then confirm again.";
 
     internal const string UpdatedAcceptText = "This item was updated while you were looking at it. Check the new dates, then accept again.";
@@ -90,6 +105,7 @@ internal static class RenewalItemCodes
     /// Task 405n (slice 2e): the item's renewal period has an outcome, so a check pass shows the item and leaves it as it is (a run's review item, with
     /// <see cref="NotNeededText"/>). Task 405d: also the 409 of a confirmation or an acceptance when the right was reinstated after the item's period
     /// (<see cref="ReinstatedText"/>); for any other period with an outcome those answer <see cref="OutOfDate"/>. The engine never closes the item.
+    /// Task 405ap: also any run's review item for an open item, or an open Task, beside the period's do-not-pay record.
     /// </summary>
     internal const string NotNeeded = "rules.renewal.held_item_not_needed";
 
@@ -127,6 +143,8 @@ internal static class RenewalItemCodes
     {
         OutOfDate => heldDate ? OutOfDateDateText : OutOfDateText,
         NotNeeded => ReinstatedText,
+        CannotTell => CannotTellText,
+        SourceActionDeleted => SourceActionDeletedText,
         _ => UnavailableText,
     };
 }

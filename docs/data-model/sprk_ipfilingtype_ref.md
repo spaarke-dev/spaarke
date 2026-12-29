@@ -76,6 +76,7 @@ None in this task. `sprk_ipright` (task 012) holds a lookup to this table. List 
 - [`sprk_ipstage_ref.md`](sprk_ipstage_ref.md): stages and closed reasons
 - Design: `projects/spaarke-ip-module-r1/design.md` sections 5.5.2 and 5.5.4 (the 47 first filing types)
 - Seed task: 016. Export: `scripts/seed-data/reference/Export-ReferenceData.ps1`
+- Creating-Action codes on filing types that were seeded before the column existed: `scripts/Set-IpFilingTypeCreatingActions.ps1`
 
 ## How office validity is read (task 016, 2026-12-08)
 

@@ -58,6 +58,9 @@ internal sealed record MissSweepRun(
 /// answer: it is counted (<see cref="UnverifiedNoticeRetryCode"/>), and the next run asks again. Each answer is remembered per Task and assignee in the
 /// distributed cache (<see cref="ToldLifetime"/>, <see cref="NotToldLifetime"/>), so a later run reads the item and at most three cache entries and asks
 /// nobody again. The outbox row, not the cache, is what keeps a person from being told twice.</para>
+/// <para><b>Notices on a right (task 405d).</b> A Task that <c>RightNotice</c> made keeps standing when its date passes: its people are told once for that date,
+/// by the same notice, and the Task is neither marked nor closed and no Action is recorded. That they were told is a run row of its own
+/// (<see cref="MissRunId.NoticeToldOf"/>, Completed), written after the notice; a sweep that stops between the two finds the notice delivered.</para>
 /// <para><b>Identity.</b> Background: app-only reads and writes, no caller, no caller-scoped facts (this sweep reads no facts).</para>
 /// <para><b>Placement</b> (bff-extensions.md; design 16.3): the BFF, on the ADR-036 in-process scheduler (<see cref="MissSweepJob"/>); the write
 /// is the engine writer's, which lives here; nothing pure is added to Spaarke.Rules.</para>
@@ -130,6 +133,15 @@ internal sealed class MissSweepService
 
     /// <summary>Task 405ac: how long "cannot be told" is remembered: a person who is given access is told within this time.</summary>
     internal static readonly TimeSpan NotToldLifetime = TimeSpan.FromHours(1);
+
+    /// <summary>Task 405d: the date of a notice on a right has passed; its people were told, now or before. The Task stays open.</summary>
+    internal const string RightNoticeToldCode = "miss.right_notice.told";
+
+    /// <summary>Task 405d: the date of a notice on a right has passed and nobody could be told: asked again after <see cref="NotToldLifetime"/>.</summary>
+    internal const string RightNoticeNobodyToldCode = "miss.right_notice.nobody_told";
+
+    /// <summary>Task 405d: that the people of a notice were told could not be read or kept: the next run tries again.</summary>
+    internal const string RightNoticeRetryCode = "miss.right_notice.retry";
 
     private const string RememberedTold = "told";
     private const string RememberedNotTold = "not_told";
@@ -551,6 +563,9 @@ internal sealed class MissSweepService
         Entity row, MissVerdict verdict, Guid runId, Guid app, bool final, Dictionary<string, int> counts, Dictionary<Guid, Guid?> sourceRights,
         string correlationId, CancellationToken ct)
     {
+        if (EngineRowSeal.Verify(row, app).Verified is { } own && RightNoticeKinds.IsNotice(own))
+            return await TellRightNoticeAsync(row, verdict, runId, app, final, counts, correlationId, ct).ConfigureAwait(false);
+
         // The notice FIRST (task 411d): a notice fault leaves the Task open, so the next run retries both; a mark that does not land
         // after a delivered notice is retried too, and the notice's deterministic outbox row is then found delivered (never sent twice).
         var due = verdict.DueDate!.Value;
@@ -590,6 +605,70 @@ internal sealed class MissSweepService
                 _logger.LogInformation("[RULES-MISS] Task {TaskId} not marked missed ({Code}): correlation {CorrelationId}.",
                     row.Id, result.ReasonCode, correlationId);
                 return RowOutcome.Skipped;
+        }
+    }
+
+    /// <summary>
+    /// Task 405d: tells the people of a notice on a right that its date passed, once for that date, and writes nothing to the Task. Told: the mark is kept, and
+    /// nothing is sent for the date again. Nobody could be told: no mark, and it is asked again after <see cref="NotToldLifetime"/>. A fault is a retry.
+    /// </summary>
+    private async Task<RowOutcome> TellRightNoticeAsync(
+        Entity row, MissVerdict verdict, Guid runId, Guid app, bool final, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+    {
+        var due = verdict.DueDate!.Value;
+        var markId = MissRunId.NoticeToldOf(row.Id, due);
+        try
+        {
+            var stored = await _runs.ReadAsync(markId, ct).ConfigureAwait(false);
+            if (stored is { Status: RulesRunStatus.Completed } && RunRecorder.IsTrustedRunOf(stored, row.Id, Guid.Empty, MissRunId.NoticeToldPassKey(due)))
+            {
+                Count(counts, RightNoticeToldCode);
+                return RowOutcome.Skipped;
+            }
+
+            if (await ReadToldAsync(row.Id, markId, correlationId, ct).ConfigureAwait(false) == false)
+            {
+                Count(counts, RightNoticeNobodyToldCode);
+                return RowOutcome.Skipped;
+            }
+
+            var notice = await _notifier.NotifyAsync(row, due, runId, app, final, ct).ConfigureAwait(false);
+            foreach (var (code, n) in notice.Counts)
+                counts[code] = counts.GetValueOrDefault(code) + n;
+            if (notice.Delivered == 0)
+            {
+                await RememberToldAsync(row.Id, markId, told: false, correlationId, ct).ConfigureAwait(false);
+                Count(counts, RightNoticeNobodyToldCode);
+                return RowOutcome.Skipped;
+            }
+
+            var now = _time.GetUtcNow();
+            var seed = new RulesRunState
+            {
+                RunId = markId,
+                ActionEventId = row.Id,
+                RightId = Guid.Empty, // no run of the right: the mark is about the Task
+                PassKey = MissRunId.NoticeToldPassKey(due),
+                AsOf = RulesRunState.FormatDate(Instant.FromDateTimeOffset(now).InUtc().Date),
+                EvaluatedAt = RulesRunState.FormatInstant(Instant.FromDateTimeOffset(now)),
+            };
+            var state = stored?.State ?? (await _runs.StartAsync(seed, correlationId, ct).ConfigureAwait(false)).State;
+            state.Status = RulesRunStatus.Completed;
+            if (await _runs.FinishAsync(state, ct).ConfigureAwait(false) != RunWriteOutcome.Written)
+                throw new InvalidOperationException($"The mark {markId} was not written.");
+
+            Count(counts, RightNoticeToldCode);
+            _logger.LogInformation("[RULES-MISS] Task {TaskId}: a notice on a right past its date; {Delivered} told, the Task stays open ({Code}): correlation {CorrelationId}.",
+                row.Id, notice.Delivered, RightNoticeToldCode, correlationId);
+            return RowOutcome.Skipped;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Count(counts, RightNoticeRetryCode);
+            _logger.LogWarning(
+                "[RULES-MISS] Task {TaskId}: a notice on a right past its date; its people could not be told or the mark not kept ({Code}, {NoticeCode}, {ExceptionType}); the next run tries again: correlation {CorrelationId}.",
+                row.Id, RightNoticeRetryCode, (ex as NotifyTransientFaultException)?.Code, ex.GetType().Name, correlationId);
+            return RowOutcome.Retry;
         }
     }
 

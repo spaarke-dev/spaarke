@@ -297,6 +297,26 @@ internal sealed partial class RuleChecker
                 "the cycle starts with the first term on or after " + cycle.FirstTermOnOrAfter + " and gathers the terms before the grant too; only one of the two can say which terms the right owes");
         }
 
+        if (cycle.AccumulatedAtGrant is { Mode: not ParametersCycleAccumulatedMode.ToGrantDate } other)
+        {
+            var mode = ContentEnumNames.ToSchemaName(other.Mode);
+            if (other.Through is not null)
+            {
+                Error(
+                    DiagnosticCodes.CycleAccumulatedMemberWithoutGrantDate,
+                    "/cycle/accumulatedAtGrant/through",
+                    "through says which terms the payment after the grant takes, and mode " + mode + " has no such payment; only toGrantDate can have it");
+            }
+
+            if (other.EndOfMonth)
+            {
+                Error(
+                    DiagnosticCodes.CycleAccumulatedMemberWithoutGrantDate,
+                    "/cycle/accumulatedAtGrant/endOfMonth",
+                    "endOfMonth moves the due day of the payment after the grant, and mode " + mode + " has no such payment; only toGrantDate can have it");
+            }
+        }
+
         CheckCycleBound(cycle.FirstTermOnOrAfter, "/cycle/firstTermOnOrAfter", "starts");
         CheckCycleBound(cycle.Until.Fact, "/cycle/until/fact", "stops");
 

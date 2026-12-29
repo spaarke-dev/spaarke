@@ -271,6 +271,72 @@ public class ActionPlanEvaluatorTests
         (result.Plan, result.Code).Should().Be((null, Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused));
     }
 
+    /// <summary>The rig's Action as one the engine recorded: its stamps, its own right <paramref name="sealedRight"/> and the seal over all of it, the link included.</summary>
+    private static async Task<Rig> EngineActionAsync(Guid? sealedRight, Guid? link)
+    {
+        var rig = await Rig.CreateAsync(link);
+        await rig.RunAsync(Right);
+        var action = rig.Rows.Rows[EvaluationRig.ActionId];
+        foreach (var (column, value) in Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.EngineRow(action.Id).Attributes)
+        {
+            if (!action.Contains(column))
+                action[column] = value;
+        }
+
+        action["createdby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        if (sealedRight is { } right)
+            action[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
+        action.Sealed();
+        return rig;
+    }
+
+    [Theory(DisplayName = "405ad must-not-fire: an engine Action has no link and is evaluated for its sealed right; a link to that same right changes nothing")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnEngineAction_IsEvaluatedForItsSealedRight(bool linked)
+    {
+        var rig = await EngineActionAsync(Right, linked ? Right : null);
+
+        var result = await rig.EvaluateAsync();
+
+        (result.Code, result.RightId).Should().Be((null, (Guid?)Right));
+        result.Plan.Should().NotBeNull();
+        (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, Right, CancellationToken.None)).Should().Be(ActionRightCheck.Matches);
+    }
+
+    [Theory(DisplayName = "405ad must-fire: an engine Action whose sealed right is not its run's, whatever its link says, or that also has a link to another right, is a mismatch")]
+    [InlineData(true, null)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task AnEngineActionWithTwoRights_IsAMismatch(bool sealedIsAnother, bool? linkIsTheRuns)
+    {
+        var rig = await EngineActionAsync(sealedIsAnother ? OtherRight : Right, linkIsTheRuns is { } same ? same ? Right : OtherRight : null);
+
+        var result = await rig.EvaluateAsync();
+
+        (result.Plan, result.Code).Should().Be((null, ActionEvaluationCodes.RightLinkMismatch));
+    }
+
+    [Theory(DisplayName = "405ad must-fire: an engine Action with no right of its own, one that is not the application's, and one that does not match its seal have a code each, never the link's right, and each may be counted")]
+    [InlineData("no right", EvaluateActionJobHandler.EngineRightMissingCode)]
+    [InlineData("a person's row", EvaluateActionJobHandler.EngineActionUntrustedCode)]
+    [InlineData("changed", Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused)]
+    public async Task AnEngineActionWithoutATrustedRight_HasItsOwnCode(string how, string code)
+    {
+        var rig = await EngineActionAsync(how == "no right" ? null : Right, link: Right);
+        if (how == "a person's row")
+            rig.Rows.Rows[EvaluationRig.ActionId]["createdby"] = new EntityReference("systemuser", Guid.NewGuid());
+        else if (how == "changed")
+            rig.Rows.Rows[EvaluationRig.ActionId][EngineEventColumns.RuleVersion] = "9";
+
+        var result = await rig.EvaluateAsync();
+
+        (result.Plan, result.Code).Should().Be((null, code));
+        ActionEvaluationCodes.Final.Should().Contain(code);
+        new[] { EvaluateActionJobHandler.EngineRightMissingCode, EvaluateActionJobHandler.EngineActionUntrustedCode,
+            Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused, ActionEvaluationCodes.RightLinkMismatch }.Should().OnlyHaveUniqueItems();
+    }
+
     [Fact(DisplayName = "F1-2 (must-not-fire): the same type code with surrounding spaces is not a mismatch (trimmed, ordinal)")]
     public async Task TheSameTypeCodeTrimmed_IsNotAMismatch()
     {

@@ -30,7 +30,7 @@ public sealed partial class CandidateRegisterTests
     {
         var recorder = new CandidateActionRecorder(
             (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(),
-            (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), _world.Lease, NullLogger<CandidateActionRecorder>.Instance);
+            (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), _world.Lease, _world.Clock, NullLogger<CandidateActionRecorder>.Instance);
         return new CandidateRegisterCheck(_world.Store(), _world.Register, recorder, _access, _world.Notifier(_access), _world.Mock.Object, _world.Clock, _log).RunAsync(default);
     }
 

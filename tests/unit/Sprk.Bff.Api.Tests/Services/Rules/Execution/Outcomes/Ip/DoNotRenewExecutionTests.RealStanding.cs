@@ -1,11 +1,16 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
@@ -20,7 +25,7 @@ public sealed partial class DoNotRenewExecutionTests
     [InlineData("paid", true, ExecutorCodes.RenewalSuperseded)]
     [InlineData("paid", false, ExecutorCodes.PeriodSettled)]
     [InlineData("not payable", true, ExecutorCodes.RenewalSuperseded)]
-    [InlineData("cancelled", true, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("cancelled", true, ExecutorCodes.PeriodOutcomeUnknown)] // task row 135: the row answers, a person must look
     [InlineData("a person's Abandon", true, ExecutorCodes.RenewalSuperseded)]
     [InlineData("a person's Abandon", false, ExecutorCodes.PeriodSettled)]
     [InlineData("lapsed", true, ExecutorCodes.PeriodSettled)]
@@ -39,6 +44,49 @@ public sealed partial class DoNotRenewExecutionTests
         Members().Should().BeEmpty();
         _world.Transactions.Should().HaveCount(transactions, "a finished period is not written again");
         _world.Records.Should().HaveCount(records);
+    }
+
+    [Theory(DisplayName = "Row 135: a period cancelled while it is raised, which IP answers as settled, is shown for a person: neither an ordinary plan nor one with alternatives makes a Task; a paid one stays settled")]
+    [InlineData("cancelled", false, ExecutorCodes.PeriodOutcomeUnknown)]
+    [InlineData("cancelled", true, ExecutorCodes.PeriodOutcomeUnknown)]
+    [InlineData("paid", false, ExecutorCodes.PeriodSettled)]
+    [InlineData("paid", true, ExecutorCodes.PeriodSettled)]
+    public async Task APeriodCancelledWhileItIsRaised_IsShown(string finished, bool alternatives, string code)
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        plan = alternatives ? plan : Ordinary(plan);
+        var settled = new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled) { AfterRaise = () => Finish(finished) };
+
+        var result = await ExecuteAsync(plan, Run, settled);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![0].State.Should().Be(nameof(IntentState.Applied), "the test's premise: the period was raised");
+        result.Intents.Skip(1).Should().HaveCount(plan.Intents.Count - 1).And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == code);
+        Members().Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "Row 135: IP answers that the period is settled and its row cannot be read: no Task; the delivery is tried again, and on the last one the period is still owed")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ASettledPeriodWhoseRowCannotBeRead_IsOwed(bool alternatives, bool finalDelivery)
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        plan = alternatives ? plan : Ordinary(plan);
+        var settled = new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled)
+        {
+            AfterRaise = () => _world.Entities
+                .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("dataverse")),
+        };
+
+        var result = await ExecuteAsync(plan, Run, settled, finalDelivery: finalDelivery);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalInputsUnavailable));
+        result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.RenewalInputsUnavailable);
+        result.Intents.Skip(2).Should().OnlyContain(i => i.State == nameof(IntentState.NotReached));
+        Members().Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405c with IP 064 must-fire: the right lapses between W3's write and W5's read of it: the period is finished, so neither side is created")]
@@ -126,9 +174,14 @@ public sealed partial class DoNotRenewExecutionTests
         var result = await ExecuteAsync(plan, Run, asked, plannedNow: true);
 
         result.State.Should().Be(PlanExecutionState.Executed);
-        asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.Settled, "the test's premise: IP reads the period as finished");
+        var cancelled = finished == "cancelled"; // task row 135: nothing is raised for it, so IP is not asked
+        if (cancelled)
+            asked.Last.Should().BeNull();
+        else
+            asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.Settled, "the test's premise: IP reads the period as finished");
+        var code = cancelled ? ExecutorCodes.PeriodOutcomeUnknown : ExecutorCodes.PeriodSettled;
         result.Intents!.Skip(1).Should().HaveCount(2)
-            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled);
+            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == code);
         Members().Should().BeEmpty();
     }
 
@@ -180,6 +233,127 @@ public sealed partial class DoNotRenewExecutionTests
         _world.Rows.Values.Select(r => (r.Id, r.Attributes.Count)).Should().Equal(before);
         _world.Rows.Values.Where(r => MemberOf(r) is DueMember or GraceMember).Should().OnlyContain(r => EngineTaskRow.IsOpenWork(r));
     }
+
+    // ── 405ap: the period's open work, under any key ──
+
+    [Theory(DisplayName = "405ap must-fire: IP confirms the abandonment and the period has an open Task or an open held item under another key: no record and no second Task; the row stays as it is and is shown")]
+    [InlineData("an older rule version")]
+    [InlineData("another Action")]
+    [InlineData("a held item")]
+    public async Task OpenWorkUnderAnotherKey_GivesNeitherSide(string made)
+    {
+        var older = Plan(await ContentAsync());
+        var row = await OpenWorkAsync(older, made);
+        var before = row.Attributes.ToList();
+        var log = new ChoiceLog();
+        var asked = Confirming();
+
+        var result = await ExecuteAsync(AtVersion(older, 1), LaterRun, asked, log);
+
+        asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.StandingAbandoned, "the test's premise");
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Skip(1).Should().HaveCount(2).And.OnlyContain(i =>
+            i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOpenSideKept && i.EventId == null && i.LookalikeEventId == row.Id);
+        result.Reviews!.Select(r => (r.Kind, r.Severity, r.Code, r.RowIds!.Single())).Should().Equal(
+            (RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, ExecutorCodes.PeriodOpenSideKept, row.Id));
+        log.Entries.Should().ContainSingle().Which.Code.Should().Be(ExecutorCodes.PeriodOpenSideKept);
+        Members().Should().Equal(DueMember);
+        row.Attributes.Should().BeEquivalentTo(before);
+    }
+
+    [Theory(DisplayName = "405ap must-fire: an open Task that appears after the side was chosen and before the record's create: no record; under the plan's own key the open side is finished, under another key neither side is made")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenWorkThatAppearsBeforeTheCreate_GivesNoRecord(bool ownKey)
+    {
+        var older = WithGrace(Plan(await ContentAsync()));
+        var plan = AtVersion(older, 1);
+        var row = await OpenWorkAsync(ownKey ? plan : older, "an older rule version", DueMember);
+        _world.Rows.Remove(row.Id).Should().BeTrue();
+        _world.AfterEngineRowsRead = () => _world.Rows.Add(row.Id, row);
+
+        var result = await ExecuteAsync(plan, LaterRun, Confirming());
+
+        _world.AfterEngineRowsRead.Should().BeNull("the test's premise");
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOpenSideKept);
+        result.Intents.Skip(2).Select(i => (i.State, i.Code)).Should().Equal(ownKey
+            ? [(nameof(IntentState.AlreadyApplied), null), (nameof(IntentState.Applied), null)]
+            : [(nameof(IntentState.NotChosen), ExecutorCodes.PeriodOpenSideKept), (nameof(IntentState.NotChosen), ExecutorCodes.PeriodOpenSideKept)]);
+        Members().Should().Equal(ownKey ? [DueMember, GraceMember] : [DueMember]);
+    }
+
+    [Fact(DisplayName = "405ap must-fire: the due Task of an older rule version is closed, its grace Task is open, and the new version plans no grace Task: neither side; the grace Task is shown and unchanged")]
+    public async Task AnOpenGraceTaskTheNewPlanDoesNotHold_GivesNeitherSide()
+    {
+        var older = Plan(await ContentAsync());
+        await ExecuteAsync(WithGrace(older), Run, switchedOn: false);
+        var (due, grace) = (_world.Row(DueMember), _world.Row(GraceMember));
+        due[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
+        var before = grace.Attributes.ToList();
+
+        var result = await ExecuteAsync(AtVersion(older, 1), LaterRun, Confirming());
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Skip(1).Should().HaveCount(2).And.OnlyContain(i =>
+            i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOpenSideKept && i.LookalikeEventId == grace.Id);
+        result.Reviews!.Select(r => (r.Code, r.MemberKey, r.RowIds!.Single())).Should().Equal((ExecutorCodes.PeriodOpenSideKept, GraceMember, grace.Id));
+        Members().Should().Equal(DueMember, GraceMember);
+        grace.Attributes.Should().BeEquivalentTo(before);
+    }
+
+    [Fact(DisplayName = "405ap must-not-fire: once the open Task of the older version is closed, the next evaluation makes the record")]
+    public async Task OnceTheOpenWorkIsClosed_TheRecordIsMade()
+    {
+        var older = Plan(await ContentAsync());
+        var row = await OpenWorkAsync(older, "an older rule version");
+        await ExecuteAsync(AtVersion(older, 1), LaterRun, Confirming());
+        Members().Should().Equal(DueMember);
+        row[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Cancelled);
+
+        (await ExecuteAsync(AtVersion(older, 1), LaterRun, Confirming())).State.Should().Be(PlanExecutionState.Executed);
+
+        Members().Should().Equal(RecordMember, DueMember);
+    }
+
+    /// <summary>The due Task as <paramref name="older"/> made it, while the period was not raised: under that plan's key, another Action's, or still held for a person.</summary>
+    private async Task<Entity> OpenWorkAsync(OutcomePlan older, string made, string? only = null)
+    {
+        var held = made == "a held item";
+        var plan = older with
+        {
+            Intents = older.Intents.Where(i => only is null || i.MemberKey != GraceMember)
+                .Select(i => held && i is CreateTaskIntent { ClosedOutcome: null } ? i with { Gate = ContentGate.Confirm } : i).ToList(),
+        };
+        await ExecuteAsync(plan, Run, switchedOn: false);
+        var row = _world.Row(DueMember);
+        if (made == "another Action")
+        {
+            var other = Guid.NewGuid();
+            row[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, other);
+            row[EngineEventColumns.IntentKey] = IntentId.Compute(other.ToString("D"), plan.Intents[0].Rule, IntentKind.CreateTask, DueMember);
+            row.Sealed();
+            _world.Entities.Setup(e => e.RetrieveAsync(EngineEventColumns.Table, other, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new Entity(EngineEventColumns.Table, other)
+                {
+                    ["createdby"] = new EntityReference("systemuser", Guid.NewGuid()),
+                    [EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", Right),
+                });
+        }
+
+        row.Contains(EngineEventRegardingLock.TypeCodeColumn).Should().Be(!held, "the test's premise");
+        return row;
+    }
+
+    /// <summary>The same plan under a rule version that is <paramref name="later"/> versions later.</summary>
+    private static OutcomePlan AtVersion(OutcomePlan plan, int later) => plan with
+    {
+        Intents = plan.Intents.Select(i =>
+        {
+            var rule = i.Rule with { Version = i.Rule.Version + later };
+            return i with { Trace = i.Trace with { Rule = rule }, IntentId = IntentId.Compute(Action.ToString("D"), rule, i.Kind, i.MemberKey) };
+        }).ToList(),
+    };
 
     /// <summary>A delivery that stopped after the period: W3 and W5 wrote it, and none of its Tasks exists.</summary>
     private async Task RaiseOnlyAsync(OutcomePlan plan)

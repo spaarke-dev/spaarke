@@ -370,7 +370,60 @@ public class IpFamilyWizardEndpointsContractTests
         RunTokens.TryRead(b.RunToken)!.InputsHash.Should().Be(RunTokens.TryRead(a.RunToken)!.InputsHash);
         limited.Reads.Should().NotContain(r => r.StartsWith("sprk_ipfilingtype_refs", StringComparison.Ordinal) || r.StartsWith("sprk_countryregion_refs", StringComparison.Ordinal),
             "the caller's client is not asked for reference data");
-        limited.AppReads.Should().BeEquivalentTo(["sprk_ipfilingtype_ref", "sprk_countryregion_ref"]);
+        limited.AppReads.Should().BeEquivalentTo(["sprk_ipfilingtype_ref", "sprk_countryregion_ref", "sprk_ipright"]);
+    }
+
+    /// <summary>The members are decided on the parent and the filing type each opened right of the family has stored: one the caller's read does not hold, or an
+    /// application's read that fails, is a check that could not be completed, never a preview.</summary>
+    [Theory]
+    [InlineData("_sprk_parentrightid_value")]
+    [InlineData("_sprk_filingtypeid_value")]
+    [InlineData("the application's read fails")]
+    [InlineData("none")]
+    public async Task ThePreview_GoesByTheStoredParentAndFilingType_OfTheRightsTheCallerOpened(string what)
+    {
+        var user = Scenario();
+        var there = user.AddRight(Family, "US-PAT-NS", "US", parentId: Pct, lifecycle: 659490001);
+        if (what.StartsWith("_sprk", StringComparison.Ordinal))
+            user.EmptyForTheCaller.Add((there, what));
+        else if (what != "none")
+            user.FailAppRead = "sprk_ipright";
+
+        var result = await Service(user, Mappings().Object).PreviewAsync(Request("pct-national-phase", "CN"), "trace-036", default);
+
+        if (what == "none")
+        {
+            Ok(result);
+            return;
+        }
+
+        var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
+        if (what.StartsWith("_sprk", StringComparison.Ordinal))
+        {
+            problem.StatusCode.Should().Be(StatusCodes.Status500InternalServerError);
+            problem.ProblemDetails.Extensions["errorCode"].Should().Be(IpErrorCodes.CheckFailed);
+        }
+        else
+        {
+            problem.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable, "as for every read of the preview that fails");
+        }
+
+        JsonSerializer.Serialize(problem.ProblemDetails).Should().NotContain(there.ToString("D"));
+        user.Writes.Should().BeEmpty();
+    }
+
+    /// <summary>A right of the family the caller can't open changes nothing for them, whatever it has stored.</summary>
+    [Fact]
+    public async Task ThePreview_IsTheSame_WithAndWithoutARightTheCallerCantOpen()
+    {
+        var user = Scenario();
+        var without = Ok(await Service(user, Mappings().Object).PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+        user.Hidden.Add(user.AddRight(Family, "US-PAT-NS", "US", parentId: Pct, lifecycle: 659490001));
+
+        var with = Ok(await Service(user, Mappings().Object).PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+
+        with.Members.Single().Status.Should().Be(IpWizardMemberStatus.Ready);
+        JsonSerializer.Serialize(with.Members.Select(m => m with { RunKey = null })).Should().Be(JsonSerializer.Serialize(without.Members.Select(m => m with { RunKey = null })));
     }
 
     [Fact]

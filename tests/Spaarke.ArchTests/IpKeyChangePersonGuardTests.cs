@@ -56,7 +56,8 @@ public class IpKeyChangePersonGuardTests
         });
 
     /// <summary>The types the scan must find and prove: the writers that name the person themselves.</summary>
-    private static readonly string[] Writers = [StageChange, "Sprk.Bff.Api.Services.Ip.IpBaseDateChange"];
+    private static readonly string[] Writers =
+        [StageChange, "Sprk.Bff.Api.Services.Ip.IpBaseDateChange", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange", "Sprk.Bff.Api.Services.Ip.IpPctFilingDateCorrection"];
 
     /// <summary>Application writers that name the right and a watched column and change none on a stored right: exactly the columns each may name, and the
     /// reviewed reason. Another column in the same type fires.</summary>
@@ -88,7 +89,8 @@ public class IpKeyChangePersonGuardTests
     internal static readonly IReadOnlyList<(string Type, string Method, string Reason)> LaterSlices =
     [
         ("Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver", "PutBackFilingAsync",
-            "Puts back the family a move replaced when the move's owner assignment fails. Only IpKeyFieldChange reaches it for a right, so it joins with the key-field slice."),
+            "Puts back the family, or the parent and what was written with it, when the owner assignment after the change fails. Only IpKeyFieldChange reaches it for a right; "
+            + "the person's name stays, as the one who made the change."),
         ("Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler", "PatchAsync",
             "A generic update: of the watched columns the registry leaves it the filing approval only (OpenToGenericWrites). It joins with the DEF-44 decision."),
         ("Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore", "UpdateAsync",
@@ -131,7 +133,8 @@ public class IpKeyChangePersonGuardTests
 
         Assert.Equal(
             SharedServiceCalls.Select(c => $"{c.Method} -> {c.Call}")
-                .Concat(["CheckedWrite::CheckLookupsAsync -> Set", "IpBaseDateChange::ApplyAsync -> Set"]).Order(StringComparer.Ordinal),
+                .Concat(["CheckedWrite::CheckLookupsAsync -> Set", "IpBaseDateChange::ApplyAsync -> Set", "IpKeyFieldChange::ApplyAsync -> Set",
+                    "IpPctFilingDateCorrection::CopyAsync -> Set"]).Order(StringComparer.Ordinal),
             calls);
     }
 
@@ -158,8 +161,10 @@ public class IpKeyChangePersonGuardTests
         Assert.Equal(OpenToGenericWrites, open.Order(StringComparer.Ordinal));
     }
 
-    /// <summary>The compared columns that may be field-secured: the stage change compares them with the application's own read first.</summary>
-    private static readonly string[] ComparedWithTheApplicationsRead = ["sprk_closedreasonid", "sprk_lifecycle", "sprk_stageid"];
+    /// <summary>The compared columns that may be field-secured: the change compares the status with the application's own read first, and takes the two base dates
+    /// from that read.</summary>
+    private static readonly string[] ComparedWithTheApplicationsRead =
+        ["sprk_closedreasonid", "sprk_filingdate", "sprk_lifecycle", "sprk_nationalphaseentrydate", "sprk_stageid"];
 
     /// <summary>The columns that <see cref="IpKeyChangePerson.Changes"/> judges on the caller's own read. The field-security script names a secured one
     /// (<see cref="IpFieldSecurityTargetsGuardTests"/> keeps its list equal).</summary>
@@ -193,17 +198,18 @@ public class IpKeyChangePersonGuardTests
     }
 
     // Limit: it reads the solution source, so it does not see a column secured by hand in an environment. The field-security script's -Verify reports that.
-    [Fact(DisplayName = "IP key change person: a column compared on the caller's read is not field-secured in the solution source; only stage, lifecycle and closed reason may be")]
+    [Fact(DisplayName = "IP key change person: a column compared on the caller's read is not field-secured in the solution source; only stage, lifecycle, closed reason and the two base dates may be")]
     public void NoColumnComparedOnTheCallersReadIsSecured()
     {
         var secured = SecuredAndComparedOnTheCallersRead(RightXml());
         Assert.True(secured.Count == 0,
             "Field-secured, but IpKeyChangePerson.Changes judges it on the caller's own read. Compare it with the application's read first, as the stage change does "
-            + "for stage, lifecycle and closed reason, then add it to ComparedWithTheApplicationsRead:\n  " + string.Join("\n  ", secured));
+            + "for stage, lifecycle and closed reason, or take it from that read, as the changes do for the base dates, then add it to ComparedWithTheApplicationsRead:\n  "
+            + string.Join("\n  ", secured));
 
         Assert.Equal(["sprk_approvedbyuserid"], SecuredAndComparedOnTheCallersRead(With("sprk_approvedbyuserid", "IsSecured", "1")));
         Assert.Equal(["sprk_st27state"], SecuredAndComparedOnTheCallersRead(With("sprk_st27state", "IsSecured", "1")));
-        Assert.Equal(["sprk_filingdate"], SecuredAndComparedOnTheCallersRead(With("sprk_filingdate", "IsSecured", "1")));
+        Assert.Equal(["sprk_approvedtofileon"], SecuredAndComparedOnTheCallersRead(With("sprk_approvedtofileon", "IsSecured", "1")));
         Assert.All((string[])[.. ComparedWithTheApplicationsRead, "sprk_applicationnumber"],
             c => Assert.Empty(SecuredAndComparedOnTheCallersRead(With(c, "IsSecured", "1"))));
     }

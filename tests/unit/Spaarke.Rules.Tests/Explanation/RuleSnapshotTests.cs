@@ -68,6 +68,32 @@ public class RuleSnapshotTests
         Assert.DoesNotContain("The series starts with", Explain(rule.Cycle!), StringComparison.Ordinal);
     }
 
+    [Fact(DisplayName = "405am: the text of a rule says which terms the payment after the grant takes and whether it ends with the month; without the two members it is as before")]
+    public void RuleText_PaymentAfterTheGrant()
+    {
+        var rule = Load("rule.valid.cycle-schedule");
+        string Explain(ParametersCycleAccumulatedThrough? through, bool endOfMonth) => RuleExplainer.ExplainRule(
+            rule with
+            {
+                Cycle = rule.Cycle! with
+                {
+                    AccumulatedAtGrant = new ParametersCycleAccumulatedAtGrant(ParametersCycleAccumulatedMode.ToGrantDate, ParametersPeriod.Parse("P3M"), null) { Through = through, EndOfMonth = endOfMonth },
+                },
+            },
+            Release);
+
+        const string Before = "Terms that fell due before grant are payable together after grant: all earlier terms up to the grant date (due date offset 3 months";
+        foreach (var through in new ParametersCycleAccumulatedThrough?[] { null, ParametersCycleAccumulatedThrough.Grant })
+        {
+            Assert.Contains(Before + ")", Explain(through, false), StringComparison.Ordinal);
+            Assert.Contains(Before + ", moved to the last day of its month)", Explain(through, true), StringComparison.Ordinal);
+        }
+
+        const string Through = "Terms are payable together after grant: all terms whose anniversary of the base date is on or before the day 3 months after the grant date (before any month-end move) (due date offset 3 months";
+        Assert.Contains(Through + ")", Explain(ParametersCycleAccumulatedThrough.DueDay, false), StringComparison.Ordinal);
+        Assert.Contains(Through + ", moved to the last day of its month)", Explain(ParametersCycleAccumulatedThrough.DueDay, true), StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "405ad: the text of a rule with a list of triggers names each of them")]
     public void RuleText_NamesEveryTrigger()
     {

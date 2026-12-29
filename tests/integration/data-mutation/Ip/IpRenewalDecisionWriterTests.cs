@@ -46,6 +46,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private static readonly Guid BffApplication = Guid.Parse("06400000-0000-4000-8000-0000000000ac");
     private Exception? _identityFault;
     private Exception? _bffLookUpFault;
+    private Exception? _historyFault;
     private bool _bffUserIsAbsent;
     private HashSet<Guid> _bffApplications = [BffApplication];
     private readonly StubConfirmation _confirmation = new();
@@ -534,6 +535,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             return Reinstatements(q);
 
         // The right's renewal rows, or those at given ids.
+        if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0 && _historyFault is { } historyFault)
+            throw historyFault;
         if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
             return new EntityCollection(_renewals.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(r => Selected(r, q)).ToList());
 
@@ -543,6 +546,10 @@ public sealed partial class IpRenewalDecisionWriterTests
             _recordSearches.Add(q);
             return _recordSearchFault is { } fault ? throw fault : Matching(_records.Values.Select(Copy), q);
         }
+
+        // The records at a set of ids, whoever wrote them.
+        if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions[0].Operator == ConditionOperator.In)
+            return new EntityCollection(_records.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
 
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
@@ -614,6 +621,9 @@ public sealed partial class IpRenewalDecisionWriterTests
         /// <summary>Runs with the lease's id before each acquire: after W5's first read of the row, before its second.</summary>
         public Action<string>? OnAcquire { get; set; }
 
+        /// <summary>Runs after each release: W5 has given its answer, and the request goes on without the lease.</summary>
+        public Action? OnRelease { get; set; }
+
         /// <summary>What a renewal throws instead of answering (the lease store can't be reached); null: it answers.</summary>
         public Exception? RenewFault { get; set; }
 
@@ -629,7 +639,11 @@ public sealed partial class IpRenewalDecisionWriterTests
             RenewFault is { } fault ? Task.FromException<bool>(fault)
             : ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);
 
-        public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken) => _inner.ReleaseAsync(jobId, token, cancellationToken);
+        public async Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken)
+        {
+            await _inner.ReleaseAsync(jobId, token, cancellationToken);
+            OnRelease?.Invoke();
+        }
     }
 
     private sealed class StubConfirmation : IIpRenewalTaskConfirmation

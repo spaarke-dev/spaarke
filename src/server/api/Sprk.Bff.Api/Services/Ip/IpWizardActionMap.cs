@@ -33,11 +33,11 @@ internal static class IpWizardActionMap
 
     internal const long RouteNational = 659490000;
     internal const long RoutePctInternational = 659490001;
-    internal const long RoutePctNationalPhase = 659490002;
+    internal const long RoutePctNationalPhase = IpInternationalFilingDate.NationalPhaseRoute;
     internal const long RouteRegional = 659490003;
-    internal const long RoutePctRegionalPhase = 659490004;
-    internal const long RouteUnitary = 659490005;
-    internal const long RouteValidation = 659490006;
+    internal const long RoutePctRegionalPhase = IpInternationalFilingDate.RegionalPhaseRoute;
+    internal const long RouteUnitary = IpInternationalFilingDate.UnitaryRoute;
+    internal const long RouteValidation = IpInternationalFilingDate.ValidationRoute;
 
     internal const long KindOriginal = 659490000;
     internal const long KindContinuation = 659490002;
