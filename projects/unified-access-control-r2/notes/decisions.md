@@ -3849,3 +3849,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 issue #4893 (clearing the host of a chat session can overwrite what was saved in between): uac-r2 fixes it after PR 4890 is merged.
 - 2026-12-29 rules row 160 (a person's change to a Task stays visible after an engine write, before the switch goes on): shape v1 answered YES with conditions (private note). Own slice after 405ap S3; one pass and the full SHA to uac-r2.
 - 2026-12-29 intake PR 4895 (a status email whose threaded reply was provably not sent goes out once as a new message): AGREE at a5f5dc16fd5b0548bd2758781ed5256e5521794f by reading. An unknown outcome never gets a second email. Landed SHA to come.
+- 2026-12-29 IP: two shapes answered (a right's family is changed on the one route, by the application, with the person's rights asked first; no loop of parents). Conditions in a private note. Small first slice agreed; each slice with its full SHA to uac-r2.
+- 2026-12-29 Release coordinator: ContractAgents:EngineOperations is on in dev on the owner's go given in specialist-legal-agents; the AGREE for build 111 stands. Unset everywhere else.
