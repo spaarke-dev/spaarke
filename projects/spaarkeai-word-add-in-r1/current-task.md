@@ -6,9 +6,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4848 (ISS-058): a first Outlook save whose attachments are not all saved is retried for the missing ones and ends Failed with their names. Owner's go 2026-12-28: "1. Yes fix it 2. Yes count them 3. Yes delete it" |
-| **Step** | DONE: PR #4859 merged as ff5dc37501 (2026-12-28). LIVE on dev since build 110 (314d0cb403, 2026-12-29 12:13Z); a normal Outlook save not yet tried there. uac-r2 and the Release coordinator told |
-| **Next Action** | Wait for the owner: fix #4858 (two people save the same email) and the redelivered-save gap (#4868), one after the other? uac-r2 wants the #4858 design before code. The redelivery PR: a redelivered save is treated like a retry, and the container question is asked on a first try too; one small PR, one Opus pass, full SHA to uac-r2 |
+| **Task** | #4858, then #4868. Owner's go 2026-12-29: "Fix both" |
+| **Step** | Designs sent to uac-r2 (2026-12-29), no code yet. Worktree C:\wt4858, branch work/word-add-in-4858-own-job-key. #4848 is done and live on dev since build 110 (2026-12-29 12:13Z); a normal Outlook save not yet tried there |
+| **Next Action** | After uac-r2 agrees, build #4858: OfficeJobQueue builds the message key from the job id for all three callers; AddJobMessageKey and the branch in IsFinalizationPendingAsync go; sprk_idempotencykey unchanged. Then #4868 in its own PR: OfficeJobMessage.DeliveryCount (JsonIgnore), isRetry also when redelivered, the container question on a first try too. Full SHA of each to uac-r2. #4916 filed (ask the owner) |
 
 ### Decided for #4848
 - No add-in change, no package: the pane already names missing attachments after a save and when the email is reopened (issue and notes corrected).

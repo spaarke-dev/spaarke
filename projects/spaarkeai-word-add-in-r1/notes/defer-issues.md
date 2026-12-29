@@ -1605,3 +1605,15 @@ The save key names the record and the email, not the person or the document. The
 | **GitHub Issue** | [#4868](https://github.com/spaarke-dev/spaarke/issues/4868) |
 
 A redelivered save should be treated like a retry.
+
+## ISS-062 — Office save: when queuing the profile and index jobs fails, the retry skips them
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next |
+| **Filed** | 2026-12-29 |
+| **Source** | Reading for #4858; read from code, not reproduced |
+| **GitHub Issue** | [#4916](https://github.com/spaarke-dev/spaarke/issues/4916) |
+
+The processed mark is set before the follow-on jobs are queued, so a retry after a failed queue call is skipped.
