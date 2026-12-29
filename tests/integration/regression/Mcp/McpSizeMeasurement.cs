@@ -23,6 +23,7 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Email;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.MatterSummary;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Playbooks;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Tasks;
@@ -238,6 +239,7 @@ internal static class McpSizeMeasurement
             CreateTaskTool.ResultOf(new ApiCreateEventRequest(new string('s', 5000), new string('d', 5000), RegardingRecordId: Guid.NewGuid(), DueDate: new DateOnly(2026, 12, 1)), Guid.NewGuid(), baseUrl, replayed: false),
             string.Empty);
         add("spaarke_complete_task", "already completed, replayed", CompleteTaskTool.ResultOf(Guid.NewGuid(), baseUrl, alreadyCompleted: true, replayed: true), string.Empty);
+        add("spaarke_get_request_status", "50 held runs of 50 outputs each, both caps applied", GetRequestStatusTool.ResultOf(McpResultSizeTests.RequestStatusBeyondBothCaps(), "RQST-0031", baseUrl), string.Empty);
     }
 
     private static string Count(CallToolResult result)
