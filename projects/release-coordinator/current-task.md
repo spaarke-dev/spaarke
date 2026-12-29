@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~19:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~21:52Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -58,18 +58,18 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 19:47Z)
+## Open for the owner (survey of the sessions, 2026-12-29 21:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0031 DONE (approved 16:48Z; its status email failed, intake builds the fix). Still a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, the next build with it and the ACME release wait for it.
 3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: answered "Yes accept it" (13:39Z, the 30-second create); #4885 merged; nothing open for the owner there.
-4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: nothing open; #4896 waits for its tests, uac-r2 agreed.
+4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: nothing open; #4896 merged; #4910 green on GitHub, waits for its own full test run and then uac-r2.
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: description text on the event table DONE. "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW (17:51Z): who gets the ACME alert e-mails (recommend a shared mailbox that two people read), and the go to write the alert code and open its PR (recommend yes; creates nothing in Azure; provisioning must agree). Production window test: when convenient.
-8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4897 MERGED (`bca7946f89`). Its Console and `bff_auth.js` go out after build 111: conditions.md, last section.
+8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4897 MERGED (`bca7946f89`). Its Console and `bff_auth.js` go out after build 111: conditions.md, last section. #4908 green at 21:50Z, told it (it merges itself and sends the SHA); if it stops again on this, it goes on this list.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
 11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: signed in 17:11Z, checks done. NEW: fix Copilot's wrong text about playbook run results (#4894, one sentence and its test; recommend yes; goes with a later server build).
@@ -86,7 +86,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: a session that cuts the memory use of the architecture tests ("Start it"), and telling admin monitoring about its test alert #4046 ("Tell them"); both waiting there (recommend yes to both).
 The rest of task 511 waits for RQST-0031 too.
 
-24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: #4889 MERGED (`2bb283572d`), for the build after 111: SystemAlerts settings stay unset, I run none of the commands; send it the build number and result.
+24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: #4889 MERGED (`2bb283572d`), for the build after 111: SystemAlerts settings stay unset, I run none of the commands; send it the build number and result. Its question about starting 023c answered 21:51Z with CLAUDE.md §6; its script on an environment stays with the owner.
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: NEW, small: hide the filters in Suggested Actions while it is switched off (recommend yes).
 26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: #4888 MERGED 18:16Z (`973580ff5c`). Every build after 111 carries it unless cut at `58bd8d462b`: conditions.md, last section.
 27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: #4890 merged. Answered 19:49Z with CLAUDE.md §6: #4901 and #4903 may merge without asking. #4884 waits for build 111.
