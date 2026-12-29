@@ -625,7 +625,7 @@ public class ConnectorPollerTests
         world.Store.Refuses = id => id == R(2);
         await world.RunAsync();
 
-        (await world.Unwritten()).Should().Equal(new ConnectorUnwritten(R(2), first));
+        (await world.Unwritten()).Should().Equal(world.Listed(2, first));
         JsonSerializer.Serialize(await world.Unwritten()).Should().NotContain(Number(2), "a right and a day, no number and no reason");
 
         world.Store.Refuses = _ => false;
@@ -635,7 +635,7 @@ public class ConnectorPollerTests
         world.Events[R(2)] = [Event("ABC", 30), Event("ABC", 29)];
         world.CanBeTold = _ => false;
         await world.RunAsync();
-        (await world.Unwritten()).Should().Equal([new ConnectorUnwritten(R(2), first.AddDays(3))], "a new wait has a new first day");
+        (await world.Unwritten()).Should().Equal([world.Listed(2, first.AddDays(3))], "a new wait has a new first day");
     }
 
     [Theory]
@@ -677,15 +677,127 @@ public class ConnectorPollerTests
     }
 
     [Fact]
-    public async Task The_list_holds_at_most_200_rights_and_the_oldest_stay()
+    public async Task The_list_holds_at_most_2000_rights_the_oldest_stay_and_a_run_that_leaves_rights_out_says_so_once()
     {
-        var world = new PollerWorld(rights: 205) { CanBeTold = _ => false, MaxRequestsPerRun = 205 };
+        const int most = 2_000;
+        var world = new PollerWorld(rights: most + 3) { CanBeTold = _ => false, MaxRequestsPerRun = most + 3 };
+        await world.ListAsync(Enumerable.Range(1, most - 1));
+        const string limit = "(2000)";
+
+        world.OnFetch = id => id.CompareTo(R(most)) > 0 ? new ConnectorFetch(ConnectorFetchState.Ok, []) : null;
+        await world.RunAsync();
+        (await world.Unwritten()).Should().HaveCount(most);
+        world.Log.Entries.Should().NotContain(e => e.Contains(limit), "no right was left out");
+
+        world.OnFetch = _ => null;
+        world.Events[R(most + 1)] = world.Events[R(most + 2)] = world.Events[R(most + 3)] = [Event("ABC", 30), Event("ABC", 29)];
+        await world.RunAsync();
+
+        (await world.Unwritten()).Select(e => e.RightId).Should().Equal(Enumerable.Range(1, most).Select(R));
+        world.Log.Entries.Should().ContainSingle(e => e.Contains(limit)).Which.Should().NotContain("50200000-", "the connector and the limit only");
+    }
+
+    [Theory]
+    [InlineData("cannot be told")]
+    [InlineData("not stored")]
+    public async Task A_right_with_no_cursor_keeps_the_window_of_the_day_its_answer_first_could_not_be_written(string why)
+    {
+        var world = new PollerWorld(rights: 1);
+        var first = world.Today;
+        world.Events[R(1)] = [new OfficeEvent("ABC", first.AddDays(-180)), new OfficeEvent("ABC", first.AddDays(-184))];
+        world.CanBeTold = _ => why != "cannot be told";
+        world.Store.Refuses = _ => why == "not stored";
+        await world.RunAsync();
+        world.Time.Advance(TimeSpan.FromDays(5));
+        await world.RunAsync();
+        world.CanBeTold = _ => true;
+        world.Store.Refuses = _ => false;
+
+        (await world.RunAsync()).Created.Should().Be(1, "the event was in the window on the first day");
+
+        world.Store.All.Should().ContainSingle().Which.OfficeDate.Should().Be(first.AddDays(-180));
+        (await world.CursorOf(1))!.Since.Should().Be(first.AddDays(-183), "the cursor keeps that start");
+        (await world.Unwritten()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task While_a_first_window_is_held_the_right_stays_on_the_list_and_keeps_its_start()
+    {
+        var world = new PollerWorld(rights: 2) { CanBeTold = id => id != R(1), CodeOf = e => e.Code == "XYZ" ? null : PollerWorld.Action };
+        var first = world.Today;
+        world.Events[R(1)] = [new OfficeEvent("XYZ", first.AddDays(-180))];
+        world.Store.Refuses = _ => true;
+        await world.RunAsync();
+
+        // The store takes nothing in the whole run, so no first window is written: not the one of the unplaced event either.
+        world.Time.Advance(TimeSpan.FromDays(5));
+        world.CanBeTold = _ => true;
+        await world.RunAsync();
+        (await world.CursorOf(1)).Should().BeNull();
+        (await world.Unwritten()).Should().Contain(world.Listed(1, first));
+
+        world.Store.Refuses = _ => false;
+        world.CodeOf = _ => PollerWorld.Action;
+        (await world.RunAsync()).Created.Should().Be(2);
+        (await world.CursorOf(1))!.Since.Should().Be(first.AddDays(-183));
+        (await world.Unwritten()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_right_leaves_the_list_with_the_first_window_that_is_written_at_the_end_of_the_run()
+    {
+        var world = new PollerWorld(rights: 1) { CanBeTold = _ => false };
+        var first = world.Today;
+        await world.RunAsync();
+        world.Time.Advance(TimeSpan.FromDays(5));
+        world.Events[R(1)] = [];
 
         await world.RunAsync();
-        world.Time.Advance(TimeSpan.FromDays(1));
-        await world.RunAsync();
 
-        (await world.Unwritten()).Select(e => e.RightId).Should().Equal(Enumerable.Range(1, 200).Select(R));
+        (await world.CursorOf(1))!.Since.Should().Be(first.AddDays(-183));
+        (await world.Unwritten()).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("nothing", false)]
+    [InlineData("an event", true)]
+    [InlineData("an item that cannot be read", true)]
+    public async Task A_right_with_no_cursor_waits_only_for_an_answer_that_holds_something(string holds, bool waits)
+    {
+        var world = new PollerWorld(rights: 1) { CanBeTold = _ => false };
+        world.OnFetch = _ => holds switch
+        {
+            "nothing" => new ConnectorFetch(ConnectorFetchState.Ok, []),
+            "an event" => new ConnectorFetch(ConnectorFetchState.Ok, [Event("ABC", 30)]),
+            _ => new ConnectorFetch(ConnectorFetchState.Ok, [], Malformed: 1),
+        };
+
+        var summary = await world.RunAsync();
+
+        summary.Waiting.Should().Be(waits ? 1 : 0);
+        (await world.Unwritten()).Should().HaveCount(waits ? 1 : 0);
+        (await world.CursorOf(1) is null).Should().Be(waits, "an empty answer fixes the first window as before");
+    }
+
+    [Fact]
+    public async Task A_corrected_number_takes_the_right_off_the_list_and_starts_a_day_of_its_own()
+    {
+        var world = new PollerWorld(rights: 2) { CanBeTold = _ => false };
+        var first = world.Today;
+        await world.RunAsync();
+        world.Time.Advance(TimeSpan.FromDays(3));
+        world.OnFetch = _ => ConnectorFetch.Of(ConnectorFetchState.NoRecord);
+        await world.RunAsync();
+        (await world.Unwritten()).Should().Equal([world.Listed(1, first), world.Listed(2, first)], "no record for an unchanged number changes nothing");
+
+        world.Numbers[R(1)] = "99990001";
+        await world.RunAsync();
+        (await world.Unwritten()).Should().Equal([world.Listed(2, first)], "the entry was of the earlier number");
+
+        world.OnFetch = _ => null;
+        await world.RunAsync();
+        (await world.Unwritten()).Should().Equal(world.Listed(2, first), world.Listed(1, first.AddDays(3)));
+        JsonSerializer.Serialize(await world.Unwritten()).Should().NotContain("99990001");
     }
 
     [Theory]
@@ -815,6 +927,12 @@ public class ConnectorPollerTests
         internal DateOnly Today => DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime);
 
         internal Task<IReadOnlyList<ConnectorUnwritten>> Unwritten() => Cursors.ReadUnwrittenAsync(Connector, CancellationToken.None);
+
+        /// <summary>The list's entry of a right, for its present number.</summary>
+        internal ConnectorUnwritten Listed(int right, DateOnly since) => new(R(right), Asset(right).NumberHash, since);
+
+        internal Task ListAsync(IEnumerable<int> rights) =>
+            Cursors.WriteUnwrittenAsync(Connector, [.. rights.Select(r => Listed(r, Today.AddDays(-1)))], CancellationToken.None);
 
         private WatchedAsset Asset(int right) => new(
             R(right), Numbers.GetValueOrDefault(R(right), Number(right)), Designs.Contains(R(right)) ? ContentIpType.Design : ContentIpType.Patent, "UTIL", false);

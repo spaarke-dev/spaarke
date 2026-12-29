@@ -1535,7 +1535,7 @@ public sealed class ReviewQueueAttentionAuthTests : IClassFixture<RulesHostFixtu
         using var client = _fixture.CreateCaller(["SystemAdmin"]);
         await using var scope = _fixture.Services.CreateAsyncScope();
         var lists = scope.ServiceProvider.GetRequiredService<ConnectorCursorStore>();
-        await lists.WriteUnwrittenAsync("uspto-odp", [new ConnectorUnwritten(right, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-9))], CancellationToken.None);
+        await lists.WriteUnwrittenAsync("uspto-odp", [new ConnectorUnwritten(right, "0123456789abcdef", DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-9))], CancellationToken.None);
         try
         {
             var response = await client.GetAsync(Url);

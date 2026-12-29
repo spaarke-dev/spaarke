@@ -120,12 +120,13 @@ public sealed partial class ReviewQueueTests
 
     private const string Odp = "uspto-odp";
     private const string Tsdr = "uspto-tsdr";
+    private const string NumberHash = "0123456789abcdef";
 
     /// <summary>A right whose office answer could not be written since <paramref name="days"/> days ago, in the list of one connector.</summary>
     private async Task WaitsAsync(Guid right, int days, string connector = Odp)
     {
         var lists = new ConnectorCursorStore(_cache);
-        List<ConnectorUnwritten> now = [.. await lists.ReadUnwrittenAsync(connector, CancellationToken.None), new ConnectorUnwritten(right, Today.AddDays(-days))];
+        List<ConnectorUnwritten> now = [.. await lists.ReadUnwrittenAsync(connector, CancellationToken.None), new ConnectorUnwritten(right, NumberHash, Today.AddDays(-days))];
         await lists.WriteUnwrittenAsync(connector, now, CancellationToken.None);
     }
 
@@ -143,7 +144,7 @@ public sealed partial class ReviewQueueTests
         var page = await AttentionAsync();
 
         page.Should().BeEquivalentTo(new AttentionPage(isListed ? [Waiting(Cand.Right)] : [], null, false));
-        JsonSerializer.Serialize(page, JsonSerializerOptions.Web).Should().NotContain(connector).And.NotContain($"{Today.AddDays(-days):yyyy-MM-dd}");
+        JsonSerializer.Serialize(page, JsonSerializerOptions.Web).Should().NotContain(connector).And.NotContain(NumberHash).And.NotContain($"{Today.AddDays(-days):yyyy-MM-dd}");
     }
 
     [Fact(DisplayName = "502: a right that waits in the lists of both connectors is one case, beside the cases of its candidates")]
@@ -183,6 +184,17 @@ public sealed partial class ReviewQueueTests
         page!.Cases.Should().BeEquivalentTo([shown, Waiting(Cand.Right)]);
         page.NotAllShown.Should().BeTrue();
         _log.Lines.Should().ContainSingle().Which.Should().Contain(nameof(TimeoutException)).And.NotContain(failing);
+    }
+
+    [Theory(DisplayName = "502 must-fire: while a connector's list is full the flag says that there may be others")]
+    [InlineData(1_999, false)]
+    [InlineData(2_000, true)]
+    public async Task Attention_WhenAListIsFull_SaysThatThereMayBeOthers(int listed, bool mayBeMore)
+    {
+        List<ConnectorUnwritten> list = [.. Enumerable.Range(0, listed).Select(_ => new ConnectorUnwritten(Guid.NewGuid(), NumberHash, Today))];
+        await new ConnectorCursorStore(_cache).WriteUnwrittenAsync(Odp, list, CancellationToken.None);
+
+        (await AttentionAsync()).Should().BeEquivalentTo(new AttentionPage([], null, mayBeMore));
     }
 
     [Fact(DisplayName = "502 must-fire: the pages go on from a candidate's case to a right's and back, each once")]

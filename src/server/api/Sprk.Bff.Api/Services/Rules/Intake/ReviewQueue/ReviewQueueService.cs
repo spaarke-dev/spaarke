@@ -240,7 +240,7 @@ internal sealed class ReviewQueueService
             return null;
 
         var found = await _store.CasesAsync(ct).ConfigureAwait(false);
-        var (waiting, unread) = await OfficeAnswersWaitingAsync(ct).ConfigureAwait(false);
+        var (waiting, mayBeMore) = await OfficeAnswersWaitingAsync(ct).ConfigureAwait(false);
         List<CandidateCase> cases = [.. found.Cases, .. waiting];
         var readable = new Dictionary<Guid, bool?>();
         foreach (var rights in cases.Select(c => c.RightId).Distinct().Chunk(RightsPerAsk))
@@ -254,32 +254,34 @@ internal sealed class ReviewQueueService
         var next = following.Count > page.Count
             ? ReviewQueueCursor.Issue(_protector, holder, AttentionListing, new CandidatePosition(DateOnly.MinValue, page[^1].Key), _time.GetUtcNow())
             : null;
-        return new AttentionPage([.. page.SelectMany(g => g.OrderBy(c => c.Kind, StringComparer.Ordinal))], next, found.LeftOut || unread || shown.Count < cases.Count);
+        return new AttentionPage([.. page.SelectMany(g => g.OrderBy(c => c.Kind, StringComparer.Ordinal))], next, found.LeftOut || mayBeMore || shown.Count < cases.Count);
     }
 
     /// <summary>
-    /// The rights whose office answer could not be written for more than <see cref="OfficeAnswerWaitDays"/> days, one case each. <c>Unread</c>: a connector's list could
-    /// not be read, so there may be others.
+    /// The rights whose office answer could not be written for more than <see cref="OfficeAnswerWaitDays"/> days, one case each. <c>MayBeMore</c>: a connector's list
+    /// could not be read or is full, so there may be others.
     /// </summary>
-    private async Task<(IReadOnlyList<CandidateCase> Cases, bool Unread)> OfficeAnswersWaitingAsync(CancellationToken ct)
+    private async Task<(IReadOnlyList<CandidateCase> Cases, bool MayBeMore)> OfficeAnswersWaitingAsync(CancellationToken ct)
     {
         var lastDay = Today.AddDays(-OfficeAnswerWaitDays);
         var rights = new HashSet<Guid>();
-        var unread = false;
+        var mayBeMore = false;
         foreach (var connector in Connectors)
         {
             try
             {
-                rights.UnionWith((await _connectors.ReadUnwrittenAsync(connector, ct).ConfigureAwait(false)).Where(e => e.Since < lastDay).Select(e => e.RightId));
+                var listed = await _connectors.ReadUnwrittenAsync(connector, ct).ConfigureAwait(false);
+                mayBeMore |= listed.Count >= ConnectorCursorStore.MaxUnwrittenListed;
+                rights.UnionWith(listed.Where(e => e.Since < lastDay).Select(e => e.RightId));
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                unread = true;
+                mayBeMore = true;
                 _logger.LogWarning("[RULES-REVIEW] a list of office answers that wait could not be read ({ExceptionType}).", ex.GetType().Name);
             }
         }
 
-        return ([.. rights.Select(right => new CandidateCase(null, CandidateCaseKind.OfficeAnswerWaiting, null, right))], unread);
+        return ([.. rights.Select(right => new CandidateCase(null, CandidateCaseKind.OfficeAnswerWaiting, null, right))], mayBeMore);
     }
 
     // The routes refuse a caller without these claims before a read starts.

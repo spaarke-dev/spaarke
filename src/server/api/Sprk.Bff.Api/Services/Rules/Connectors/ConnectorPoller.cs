@@ -32,7 +32,9 @@ namespace Sprk.Bff.Api.Services.Rules.Connectors;
 /// (<see cref="ConnectorPollSummary.Waiting"/>), its cursor stays as it was and the next run asks the office again. The same holds for an answer the store could
 /// not take: its codes are not listed as unmapped and its items are not counted.</para>
 /// <para><b>Rights whose answer could not be written</b> are kept in one list per connector with the day it first happened
-/// (<see cref="ConnectorCursorStore.ReadUnwrittenAsync"/>). An entry goes when an answer was written or the right is no longer watched.</para>
+/// (<see cref="ConnectorCursorStore.ReadUnwrittenAsync"/>). An entry goes when an answer was written or the right is no longer watched under that number. The first
+/// window of a right on the list starts where it would have started on that day, so an event does not get too old while it waits; the entry stays until that window
+/// is written.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the sweeps page Dataverse rows and write through the engine
 /// writer; <c>OfficeNoticeProcessor</c> handles one email. (2) Extension: neither polls an outside feed with a cursor and a back-off.
 /// (3) Cost of doing nothing: 502 and 503 each write this loop, and their cursor and 429 rules drift.</para>
@@ -53,9 +55,6 @@ internal sealed class ConnectorPoller
 
     /// <summary>The most codes a connector's unmapped list holds.</summary>
     internal const int MaxUnmappedListed = 200;
-
-    /// <summary>The most rights a connector's list of answers that could not be written holds; the oldest stay.</summary>
-    internal const int MaxUnwrittenListed = 200;
 
     /// <summary>The longest wait kept for the next run, whatever the office asks for.</summary>
     internal static readonly TimeSpan MaxStoredWait = TimeSpan.FromHours(24);
@@ -189,6 +188,8 @@ internal sealed class ConnectorPoller
         public HashSet<(string Code, string Scope)> Unplaced { get; } = [];
 
         public bool UnmappedListFull { get; set; }
+
+        public bool UnwrittenListFull { get; set; }
     }
 
     private enum Taken
@@ -296,7 +297,7 @@ internal sealed class ConnectorPoller
                 continue;
             }
 
-            if (BringsSomething(run, stored, answer))
+            if (BringsSomething(stored, answer))
             {
                 bool canBeTold;
                 try
@@ -316,7 +317,7 @@ internal sealed class ConnectorPoller
                 {
                     summary.Waiting++;
                     run.Failures = 0;
-                    if (!await NotWrittenAsync(run, asset.RightId, ct).ConfigureAwait(false)
+                    if (!await NotWrittenAsync(run, asset, ct).ConfigureAwait(false)
                         || !await TriedAsync(run, asset.RightId, ct).ConfigureAwait(false))
                         return;
                     continue;
@@ -343,7 +344,7 @@ internal sealed class ConnectorPoller
             if (taken == Taken.NotStored)
             {
                 summary.NotStored++;
-                if (!await NotWrittenAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                if (!await NotWrittenAsync(run, asset, ct).ConfigureAwait(false))
                     return;
                 if (++run.Unstored >= limits.MaxConsecutiveFailures)
                 {
@@ -362,7 +363,8 @@ internal sealed class ConnectorPoller
                         connectorId, asset.RightId, answer.Malformed);
                 }
 
-                if (!await WrittenAsync(run, asset.RightId, ct).ConfigureAwait(false))
+                // A first window that is held is not written yet: the right leaves the list with it (WriteFirstWindowsAsync).
+                if (!run.FirstWindows.Exists(w => w.Asset.RightId == asset.RightId) && !await WrittenAsync(run, asset.RightId, ct).ConfigureAwait(false))
                     return;
             }
 
@@ -371,32 +373,49 @@ internal sealed class ConnectorPoller
         }
     }
 
-    /// <summary>Whether taking the answer could write anything: a first window, an event of the window the intake has not taken, or an item that cannot be read.</summary>
-    private bool BringsSomething(Progress run, ConnectorCursor? stored, ConnectorFetch answer) =>
-        stored is null || answer.Malformed > 0
-        || answer.Events.Any(e => e.Date >= WindowStart(run, stored) && !stored.Seen.Contains(e.Key, StringComparer.Ordinal));
+    /// <summary>
+    /// Whether the answer holds anything to keep or count: an item that cannot be read, an event of the window the intake has not taken, or, while the right has no
+    /// cursor, any event. An empty answer for a right with no cursor holds nothing; its first window is written without a question.
+    /// </summary>
+    private static bool BringsSomething(ConnectorCursor? stored, ConnectorFetch answer) =>
+        answer.Malformed > 0
+        || (stored is null
+            ? answer.Events.Count > 0
+            : answer.Events.Any(e => e.Date >= stored.Since && !stored.Seen.Contains(e.Key, StringComparer.Ordinal)));
 
-    private DateOnly WindowStart(Progress run, ConnectorCursor? stored) => stored?.Since ?? Today.AddDays(-run.Limits.InitialLookbackDays);
+    /// <summary>The start of the right's window: its cursor's, else the lookback from today, or from the day its answer first could not be written.</summary>
+    private DateOnly WindowStart(Progress run, WatchedAsset asset, ConnectorCursor? stored) =>
+        stored?.Since
+        ?? (run.Unwritten.Find(e => e.RightId == asset.RightId)?.Since ?? Today).AddDays(-run.Limits.InitialLookbackDays);
 
     private DateOnly Today => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
 
-    /// <summary>The connector's list of answers that could not be written, without the rights no longer watched. A cache fault is thrown.</summary>
+    /// <summary>The connector's list of answers that could not be written, without the rights no longer watched under that number. A cache fault is thrown.</summary>
     private async Task<List<ConnectorUnwritten>> ReadUnwrittenOfWatchedAsync(string connectorId, IReadOnlyList<WatchedAsset> assets, CancellationToken ct)
     {
         var stored = await _cursors.ReadUnwrittenAsync(connectorId, ct).ConfigureAwait(false);
-        var watched = assets.Select(a => a.RightId).ToHashSet();
-        var kept = stored.Where(e => watched.Contains(e.RightId)).ToList();
+        var watched = assets.Select(a => (a.RightId, a.NumberHash)).ToHashSet();
+        var kept = stored.Where(e => watched.Contains((e.RightId, e.NumberHash))).ToList();
         if (kept.Count != stored.Count)
             await _cursors.WriteUnwrittenAsync(connectorId, kept, ct).ConfigureAwait(false);
         return kept;
     }
 
     /// <summary>Lists a right whose answer could not be written, from the first day on. False ends the run.</summary>
-    private async Task<bool> NotWrittenAsync(Progress run, Guid rightId, CancellationToken ct)
+    private async Task<bool> NotWrittenAsync(Progress run, WatchedAsset asset, CancellationToken ct)
     {
-        if (run.Unwritten.Count >= MaxUnwrittenListed || run.Unwritten.Exists(e => e.RightId == rightId))
+        if (run.Unwritten.Exists(e => e.RightId == asset.RightId))
             return true;
-        run.Unwritten.Add(new ConnectorUnwritten(rightId, Today));
+        if (run.Unwritten.Count >= ConnectorCursorStore.MaxUnwrittenListed)
+        {
+            if (!run.UnwrittenListFull)
+                _logger.LogWarning("[RULES-CONNECTOR] {Connector}: the list of answers that could not be written is full ({Limit}); further rights are not listed.",
+                    run.ConnectorId, ConnectorCursorStore.MaxUnwrittenListed);
+            run.UnwrittenListFull = true;
+            return true;
+        }
+
+        run.Unwritten.Add(new ConnectorUnwritten(asset.RightId, asset.NumberHash, Today));
         return await SaveUnwrittenAsync(run, ct).ConfigureAwait(false);
     }
 
@@ -476,8 +495,15 @@ internal sealed class ConnectorPoller
 
         try
         {
+            var wasListed = false;
             foreach (var (asset, cursor) in run.FirstWindows)
+            {
                 await _cursors.WriteAsync(run.ConnectorId, asset, cursor, ct).ConfigureAwait(false);
+                wasListed |= run.Unwritten.RemoveAll(e => e.RightId == asset.RightId) > 0;
+            }
+
+            if (wasListed)
+                await _cursors.WriteUnwrittenAsync(run.ConnectorId, run.Unwritten, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -514,7 +540,7 @@ internal sealed class ConnectorPoller
     {
         var (connectorId, summary) = (run.ConnectorId, run.Summary);
         var today = Today;
-        var since = WindowStart(run, stored);
+        var since = WindowStart(run, asset, stored);
         var seen = new HashSet<string>(stored?.Seen ?? [], StringComparer.Ordinal);
         var took = false;
         var unplaced = new List<(string Code, string Key)>();
