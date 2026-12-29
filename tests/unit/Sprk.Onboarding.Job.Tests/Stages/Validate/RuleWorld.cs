@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Rows;
@@ -21,6 +22,8 @@ internal sealed class RuleWorld
     public const string UnitTable = "businessunit";
     public const string TeamTable = "team";
     public const string RecordTypes = "sprk_recordtype_ref";
+    public const string Profiles = "sprk_fieldmappingprofile";
+    public const string MappingRules = "sprk_fieldmappingrule";
 
     public static readonly Guid Me = Guid.Parse("03400000-0000-4000-8000-0000000000e1");
     public static readonly Guid SecureTeam = Guid.Parse("03400000-0000-4000-8000-0000000000e2");
@@ -114,6 +117,38 @@ internal sealed class RuleWorld
 
         Records.Add(record);
         return record.Id;
+    }
+
+    /// <summary>An active field-mapping profile from one table to another.</summary>
+    public Guid Profile(string source, string target)
+    {
+        EntityReference TypeOf(string table) => Records.Single(record => record.LogicalName == RecordTypes && (string)record["sprk_recordlogicalname"] == table).ToEntityReference();
+        var profile = new Entity(Profiles, Guid.NewGuid()) { ["sprk_sourcerecordtype"] = TypeOf(source), ["sprk_targetrecordtype"] = TypeOf(target), ["statecode"] = new OptionSetValue(0) };
+        Records.Add(profile);
+        return profile.Id;
+    }
+
+    /// <summary>A rule of a profile; without another mapping type it copies <paramref name="source"/>.</summary>
+    public Guid MappingRule(
+        Guid profile, string target, string? source = null, int type = CreateTimeFieldMapping.FieldTypeText, int mapping = CreateTimeFieldMapping.MappingTypeCopy,
+        string? value = null, string? expression = null, int order = 1, bool isActive = true)
+    {
+        var rule = new Entity(MappingRules, Guid.NewGuid())
+        {
+            ["sprk_name"] = "Gecko-Rule",
+            [Profiles] = new EntityReference(Profiles, profile),
+            ["sprk_sourcefield"] = source,
+            ["sprk_sourcefieldtype"] = new OptionSetValue(type),
+            ["sprk_targetfield"] = target,
+            ["sprk_targetfieldtype"] = new OptionSetValue(type),
+            ["sprk_mapping_type"] = new OptionSetValue(mapping),
+            ["sprk_defaultvalue"] = value,
+            ["sprk_expression"] = expression,
+            ["sprk_executionorder"] = order,
+            ["sprk_isactive"] = isActive,
+        };
+        Records.Add(rule);
+        return rule.Id;
     }
 
     /// <summary>The columns of the loaded tables, each lookup with its target and the rest as text.</summary>
