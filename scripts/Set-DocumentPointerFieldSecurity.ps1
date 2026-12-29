@@ -371,6 +371,7 @@ $Targets = @{
     }
     # ReadersOf = -Verify asks two more questions, about every enabled user who has Read on that table by any role.
     # ReadBeforeApply = -Apply needs the proof, per column, that the BFF's application reads it (p12), and the Ontology writer's id.
+    # OnlyAppWrites = the reference table whose rows only System Administrators and the named application users may create, change or delete.
     # CountOtherDates = the dry run and -Verify count the rights whose filing date is not the one of the parent that it comes from.
     IpRightBaseDates = @{
         Pairs = @(Get-IpPair 'IpRightBaseDates'); What = 'the right''s filing date and national phase entry date'; ReadersOf = 'sprk_ipright'
@@ -378,7 +379,7 @@ $Targets = @{
     }
     IpRightTypeAndParent = @{
         Pairs = @(Get-IpPair 'IpRightTypeAndParent'); What = 'the right''s filing type and parent'; ReadersOf = 'sprk_ipright'
-        ReadBeforeApply = $true; CountOtherDates = $true
+        ReadBeforeApply = $true; OnlyAppWrites = 'sprk_ipfilingtype_ref'; CountOtherDates = $true
         Confirm = @{ Switch = 'BffWritesTypeAndParentAsApp'; Build = 'that takes the filing type and the parent on a create, checks a later change as the person, reads and writes both as the application, and refuses them on every generic update and field mapping' }
     }
     IpRightLastChangedBy = @{
@@ -487,7 +488,7 @@ function Get-DvPrivilegeName([string]$TableName, [string[]]$Kinds) {
     }
 }
 function Get-DvEnabledUser {
-    $people = @(Get-DvAll "systemusers?`$select=systemuserid,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
+    $people = @(Get-DvAll "systemusers?`$select=systemuserid,applicationid,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
     if ($people.Count -eq 0) { throw 'no enabled user was read' }
     if (@($people | Where-Object { -not $_.systemuserid -or -not $_._businessunitid_value }).Count -gt 0) { throw 'a user was read without an id or a business unit' }
     $people
@@ -1416,6 +1417,36 @@ if ($IsIpTarget -and $Verify) {
     }
 }
 
+# Who can create, change or delete a row of a table that only the application changes: every enabled user is asked, by any role, own or through a
+# team. Left out: the application users that this run names (the BFF's and the Ontology writer). Counts only. -Verify requires the answer 0; the dry
+# run says how far it is.
+function Test-DvOnlyAppWrites([string]$TableName) {
+    $state = if ($Verify) { 'FAIL' } else { 'INFO' }
+    $notMet = if ($Verify) { '' } else { ' (not yet met: -Verify requires it)' }
+    $question = "who can create, change or delete a row of $TableName"
+    try {
+        $names = @(Get-DvPrivilegeName $TableName 'Create', 'Write', 'Delete')
+        $people = @(Get-DvEnabledUser)
+    } catch { Report $state "the enabled users, or the privileges of $TableName, could not be read, so it is not proved $question$notMet"; return }
+    $named = @(@($bffUsers) + @($ontologyWriterUser) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" })
+    $admins = 0; $others = 0; $applications = 0; $unread = 0
+    foreach ($person in $people) {
+        $id = "$($person.systemuserid)"
+        if ($id -in $named) { continue }
+        try {
+            if (@(Get-DvHeldPrivilege $id $names).Count -eq 0) { continue }
+            if (Test-DvSystemAdministrator $id) { $admins++; continue }
+            $others++
+            if ($person.applicationid) { $applications++ }
+        } catch { $unread++ }
+    }
+    if ($unread) { Report $state "$unread of $($people.Count) enabled user(s) gave no answer that could be read, so it is not proved $question$notMet" }
+    # Every System Administrator holds them, so "nobody" is a wrong answer, not a good one.
+    if (-not $unread -and -not $others -and -not $admins) { Report $state "not even a System Administrator was answered to hold Create, Write or Delete on $TableName, so it is not proved $question$notMet" }
+    elseif ($others) { Report $state "$others enabled user(s), $applications of them application user(s), hold Create, Write or Delete on $TableName; only System Administrators and the application users that this run names may$notMet" }
+    elseif (-not $unread) { Report 'OK' "0 enabled users hold Create, Write or Delete on $TableName, except System Administrators and the application users that this run names" }
+}
+
 # Rights whose filing date is not the one of the parent that it comes from, as the administrators' list compares them (IpUnfinishedList.OtherDatesAsync):
 # a right on one of these routes against its parent of one of these filing types, when that one has a date. Enforced by: IpOtherFilingDateCountGuardTests.
 $FilingDateFrom = @{
@@ -1439,6 +1470,7 @@ function Get-OtherFilingDateCount {
     $count
 }
 if ($Verify -or $IsDryRun) {
+    if ($TargetSpec.OnlyAppWrites) { Write-Host "`nEvery enabled user and $($TargetSpec.OnlyAppWrites)"; Test-DvOnlyAppWrites $TargetSpec.OnlyAppWrites }
     if ($TargetSpec.CountOtherDates) {
         Write-Host "`nFiling dates (read only)"
         try { Report 'INFO' "$(Get-OtherFilingDateCount) right(s) hold another filing date than the PCT application or European patent above them, or none while that one has a date; the administrators' list has them" }

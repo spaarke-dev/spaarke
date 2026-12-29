@@ -62,6 +62,8 @@
         application user's id and not by its business unit, and an answer that cannot be read is a FAIL:
           1. everyone who has Read on sprk_ipright by any role, own or through a team, can read both columns of the target;
           2. nobody of a reserved business unit has Read on sprk_ipright.
+        IpRightTypeAndParent asks a third: nobody holds Create, Write or Delete on sprk_ipfilingtype_ref, by any role, own or through a team,
+        except System Administrators and the application users that the run names. The dry run shows the same count as not yet met.
       Part 2, per role: the platform answers that every enabled holder, directly or through a team, who is not a System Administrator can
         read each column. A role without such a holder is reported as "NOT CHECKED: no holder", and Read is not asked for it.
     EXIT CODES of -Verify:

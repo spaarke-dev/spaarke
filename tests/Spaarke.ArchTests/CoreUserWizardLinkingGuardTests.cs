@@ -303,10 +303,15 @@ public class CoreUserWizardLinkingGuardTests
         Assert.Contains(IpGaps(Mutate(d => Privilege(d, "prvReadsprk_CountryRegion_Ref").Remove()), config.IpRole!, "Spaarke IP User"), g => g.StartsWith("prvReadsprk_CountryRegion_Ref is None", StringComparison.Ordinal));
         Assert.Contains(IpGaps(Mutate(d => Privilege(d, "prvReadsprk_ipfamily").Remove()), config.IpRole!, "Spaarke IP User"), g => g.StartsWith("prvReadsprk_ipfamily is None", StringComparison.Ordinal));
 
-        // Must not fire: the administrator holds Write on the filing type (the one reference-table Write the design allows), the user does not.
+        // Must not fire: the administrator's real file. Must fire: Write on the filing type, for each of the two roles.
         var admin = File.ReadAllText(RolePath("Spaarke IP Administrator"));
         Assert.Empty(IpGaps(admin, config.IpRole!, "Spaarke IP Administrator"));
-        Assert.Contains("prvWritesprk_ipfilingtype_ref", Assert.Single(IpGaps(Mutate(d => AddPrivilege(d, "prvWritesprk_ipfilingtype_ref", "Global")), config.IpRole!, "Spaarke IP User")), StringComparison.Ordinal);
+        foreach (var (role, xml) in new[] { ("Spaarke IP User", user), ("Spaarke IP Administrator", admin) })
+        {
+            var changed = XDocument.Parse(xml);
+            AddPrivilege(changed, "prvWritesprk_ipfilingtype_ref", "Global");
+            Assert.Contains("prvWritesprk_ipfilingtype_ref", Assert.Single(IpGaps(changed.ToString(), config.IpRole!, role)), StringComparison.Ordinal);
+        }
     }
 
     [Fact(DisplayName = "IP role ratchet control: the five IP entity sets pass through the IP role (must not fire); any other set covered only by the IP role fails (must fire)")]
@@ -344,7 +349,7 @@ public class CoreUserWizardLinkingGuardTests
     /// <summary>
     /// What an IP role lacks or holds wrongly on the IP bind targets: the role's OWN Read at the target's declared depth (no dependence on
     /// Spaarke Core User being assigned), AppendTo equal to that Read and the declared depth, never above it; and no Delete, Assign or Share
-    /// on any target, no Create or Write on a reference table (Write on the filing type is the administrator's one).
+    /// on any target, no Create or Write on a reference table.
     /// </summary>
     internal static List<string> IpGaps(string roleXml, IpRoleConfig ip, string roleName)
     {
@@ -369,8 +374,7 @@ public class CoreUserWizardLinkingGuardTests
             var schema = SchemaNameOf(t.ReadPrivilege, "prvRead");
             var isReference = t.LogicalName.EndsWith("_ref", StringComparison.Ordinal);
             var never = new List<string> { "Delete", "Assign", "Share" };
-            if (isReference) never.Add("Create");
-            if (isReference && !(roleName == "Spaarke IP Administrator" && t.LogicalName == "sprk_ipfilingtype_ref")) never.Add("Write");
+            if (isReference) never.AddRange(["Create", "Write"]);
             foreach (var verb in never.Where(v => Level(held, "prv" + v + schema) != "None"))
                 gaps.Add($"prv{verb}{schema} is {Level(held, "prv" + verb + schema)}; {roleName} never holds it");
         }

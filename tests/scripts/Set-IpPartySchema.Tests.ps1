@@ -17,9 +17,10 @@ BeforeAll {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$tokens, [ref]$errors)
     if ($errors.Count -gt 0) { throw "The script does not parse: $($errors[0].Message)" }
 
-    $wantedVariables = 'IpUserRoleId', 'IpAdminRoleId', 'Right', 'CloseReasonTable', 'CloseColumns', 'Rank', 'PlatformDefaults', 'EngineCreatedTables'
+    $wantedVariables = 'IpUserRoleId', 'IpAdminRoleId', 'Right', 'CloseReasonTable', 'CloseColumns', 'Rank', 'PlatformDefaults', 'EngineCreatedTables',
+        'Family', 'Inventor', 'Link', 'Ownership', 'CoreTables', 'ServerWrittenTables', 'RefTables', 'BindAppendToTables', 'CoreVerbs', 'EngineCreatedVerbs', 'AllVerbs'
     $wantedFunctions = 'Get-IpTeams', 'Get-AllBusinessUnits', 'Get-DvCollection', 'Get-IpRoleCopy', 'Get-IpRoleUserHolder', 'Test-IpOwnerTeamUnit',
-        'Test-IpMemberHome', 'Test-IpRoleHolder', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess', 'Get-UnsecuredCloseColumns', 'Sync-Role'
+        'Test-IpMemberHome', 'Test-IpRoleHolder', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess', 'Get-UnsecuredCloseColumns', 'Get-WantedPrivileges', 'Sync-Role'
     $pieces = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[string]]::new()
     foreach ($statement in $ast.EndBlock.Statements) {
@@ -394,7 +395,7 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             function Get-RootBusinessUnitId { $script:Root }
             function Get-RootRoleByName([string]$Name) { [pscustomobject]@{ roleid = $IpUserRoleId } }
             function Get-DvOrNull([string]$Path, [int]$Retries) { [pscustomobject]@{ roleid = $IpUserRoleId; name = 'Spaarke IP User'; _businessunitid_value = $script:Root } }
-            function Get-WantedPrivileges([bool]$IsAdmin) {
+            function Get-WantedPrivileges {
                 [pscustomobject]@{ NotYet = @(); Forbidden = @(); Wanted = @(
                         [pscustomobject]@{ Name = $script:OtherGrant; Id = 'p-stage'; Depth = 'Global' }
                         [pscustomobject]@{ Name = $script:CloseGrant; Id = 'p-close'; Depth = 'Global' }) }
@@ -458,6 +459,56 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             foreach ($p in @(@('p-stage', $script:OtherGrant), @('p-close', $script:CloseGrant))) { $script:Held[$p[0]] = [pscustomobject]@{ Name = $p[1]; Depth = 'Global' } }
             Invoke-Sync $false
             Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+        }
+    }
+
+    Describe 'No IP role holds Create, Write or Delete on the filing types' {
+        BeforeAll {
+            $script:FilingType = 'sprk_ipfilingtype_ref'
+            function Get-TablePrivileges([string]$Table) {
+                $map = [ordered]@{}
+                foreach ($v in $AllVerbs) { $map[$v] = [pscustomobject]@{ Verb = $v; Name = "prv$v$Table"; Id = "p-$v-$Table"; Deep = $true; Global = $true } }
+                [pscustomobject]@{ Table = $Table; Ownership = $(if ($Table -like '*_ref') { 'OrganizationOwned' } else { 'UserOwned' }); Privs = $map }
+            }
+            function Get-RootBusinessUnitId { $script:Root }
+            function Get-RootRoleByName([string]$Name) { [pscustomobject]@{ roleid = $script:RoleId } }
+            function Get-DvOrNull([string]$Path, [int]$Retries) { [pscustomobject]@{ roleid = $script:RoleId; name = $script:RoleName; _businessunitid_value = $script:Root } }
+            function Get-RolePrivilegeMap([string]$Id) { $m = @{}; foreach ($k in $script:Held.Keys) { $m[$k] = $script:Held[$k] }; $m }
+            function Wait-Settled([scriptblock]$Read, [scriptblock]$Test) { & $Read }
+            function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams) { }
+            function Test-ColumnSecured([string]$Table, [string]$Column) { [pscustomobject]@{ IsSecured = $true } }
+            function Invoke-Dv([string]$Path, [string]$Method, $Body) { $script:Writes.Add("$Method $Path") }
+            function Set-Role([string]$Name) {
+                $script:RoleName = $Name; $script:RoleId = $(if ($Name -eq 'Spaarke IP User') { $IpUserRoleId } else { $IpAdminRoleId })
+                $script:Held = @{}
+                foreach ($p in (Get-WantedPrivileges).Wanted) { $script:Held[$p.Id] = [pscustomobject]@{ Name = $p.Name; Depth = $p.Depth } }
+            }
+        }
+        BeforeEach {
+            $script:Reports = [System.Collections.Generic.List[object]]::new(); $script:Writes = [System.Collections.Generic.List[string]]::new()
+            $script:State = [pscustomobject]@{ Skipped = [System.Collections.Generic.List[string]]::new(); Changed = [System.Collections.Generic.List[string]]::new() }
+        }
+
+        It 'the wanted set holds Read and AppendTo on the filing types, and asserts every other verb absent' {
+            $set = Get-WantedPrivileges
+            @($set.Wanted | Where-Object { $_.Name -like "*$($script:FilingType)" } | ForEach-Object { "$($_.Name) $($_.Depth)" } | Sort-Object) | Should -Be @("prvAppendTo$($script:FilingType) Global", "prvRead$($script:FilingType) Global")
+            foreach ($v in 'Create', 'Write', 'Delete') { @($set.Forbidden.Name) | Should -Contain "prv$v$($script:FilingType)" }
+        }
+        It 'must not fire: a role with exactly the wanted set (<_>)' -ForEach 'Spaarke IP User', 'Spaarke IP Administrator' {
+            Set-Role $_
+            Sync-Role $script:RoleId $_ ($_ -eq 'Spaarke IP Administrator') '' $false 6>$null
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+        }
+        It 'must fire: <Role> holds <Verb> on the filing types; -ApplyRoles says so too, and removes nothing (write: <Write>)' -ForEach @(
+            foreach ($role in 'Spaarke IP User', 'Spaarke IP Administrator') { foreach ($verb in 'Create', 'Write', 'Delete') { foreach ($write in $false, $true) { @{ Role = $role; Verb = $verb; Write = $write } } } }
+        ) {
+            Set-Role $Role
+            $script:Held["p-$Verb-$($script:FilingType)"] = [pscustomobject]@{ Name = "prv$Verb$($script:FilingType)"; Depth = 'Global' }
+            Sync-Role $script:RoleId $Role ($Role -eq 'Spaarke IP Administrator') '' $Write 6>$null
+            $fail = @(Get-ReportLine 'FAIL')
+            $fail.Count | Should -Be 1
+            $fail[0] | Should -Match "'$Role' holds prv$Verb$($script:FilingType) \(Global\); this role never holds it .*Apply never removes a privilege: the operator removes it"
+            $script:Writes.Count | Should -Be 0
         }
     }
 
