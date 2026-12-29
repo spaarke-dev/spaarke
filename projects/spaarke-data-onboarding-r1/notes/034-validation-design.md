@@ -99,6 +99,22 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Must not fire:** the same source key; a blank dedupe key matches nothing.
 **Needs:** slice 4.
 
+**As built:**
+- The decisions are made once per map run (`Dedupe/DedupeDecisions.cs`); the parent checks, the record-number check, the cascade and the stage use the same ones.
+- Key: folded text, punctuation as a space, a full stop kept inside an address and inside a text of one word (but not in initials: J.R. equals JR), and left out of a text with spaces; a blank part matches nothing. Lookups, secured columns and dates of unknown behaviour in a key block the batch.
+- Key matches read the key columns, the state and the row version of every record of the table that has a value in them, page by page, and fold them in the job.
+- **A dedupe key alone never decides access** (uac-r2, 2026-12-29). A row whose guarded lookup is moved by a key, or names a record tied by a key, holds the batch until a person confirms the pair (`ONBOARDING_MATCH_UNCONFIRMED`). Any key but the source id counts. Guarded: the access-giving columns of the owner-answers response, `RecordFilingLookups` and `OwnershipLookups`. The end of a chain is judged and both steps are listed. A `matchOn` value that a dropped row holds counts as moved, also when a standing row or a record holds it too; every such dropped row is listed. Moves in other columns are a warning.
+- A dropped row that differs from the row that finally stands for it in Access Permission, the Secure flag or a guarded lookup holds the batch (`ONBOARDING_MATCH_UNCONFIRMED`, kind `differs`). `differsIn` of the pair in `toConfirm` names the columns; no value is named, and neither value is taken over. A survivor that dedupe refuses is not compared.
+  - A guarded lookup is compared by the parent at the end of the chain. The same column and key on both sides is no difference. Two keys that end on one row or record are no difference, unless a dropped row has one of them, or one side reaches the row only through a record that a dedupe key ties to it.
+  - A value on one side and blank on the other differs, also when one mapping entity does not fill the column. A parent that is not exactly one row or record differs. A guarded column that names no parent (a contact's id, a plain field) is compared by its value; a contact's id and a person's row are one when the row has that record by its source id.
+- A dropped row with a record of its own by source key is listed and holds the batch (`ONBOARDING_DROPPED_ROW_HAS_RECORD`). What its dedupe keys find counts for the survivor: more than one record, or one that only a dropped row is tied to, refuses the survivor.
+- A match with an inactive record is refused and listed (`ONBOARDING_RECORD_INACTIVE`). A row that stands for the dropped row it names as its parent is refused (`ONBOARDING_PARENT_IS_ITSELF`), also through a `matchOn` value that both hold.
+- A row whose record another batch landed holds the batch until 037.
+- Rate policy U4: inside `job-submission` in `RateLimitingModule`.
+
+**Known limits of slice 5:** a matched row that another check rejects still holds the batch; the fold drops non-spacing marks, so some names in other scripts that differ only in such marks share a key; time and memory of the full read are not measured; a table's descriptor holds no Access Permission or Secure column today, so that comparison is tested at check level only.
+**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2.
+
 ### Slice 6: quality rules and plausibility
 **Delivers:** the `range`, `oneOf` and `dateOrder` rules in `JOB/Registry/QualityRules/`, `Checks/PlausibilityCheck.cs`, and the counts of rows that later passes load (documents that come from an email, documents under a document: staging plan B8 and B9).
 **Tests, must fire:** a date order that is broken; a value out of range. **Must not fire:** a blank value under any rule but `required`; equal dates.
@@ -125,6 +141,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 ### Slice 10: a person confirms a match
 **Delivers:** section 6. **Needs:** uac-r2's judgment of the shape, and slice 5.
+**Pairs of two source rows (uac-r2, 2026-12-29):** a confirmation names both source ids, is given by a named person, counts for that map run only, and is void when the mapping or either row changes. No "confirm all" that hides the pairs.
 
 ### 1.1 What belongs to another task
 
@@ -168,7 +185,9 @@ A line of the decision list, only for a row that is not simply accepted:
 | `part`, `row` | the position |
 | `action` | `reject`, `drop` (lost a dedupe), `skip` (the record exists), `match` |
 | `recordId`, `rowVersion` | the matched record, with `skip` and `match` |
+| `kind`, `rule` | with `match`: `sourceKey`, `anotherBatch` or `key`; the rule's name only with `key` |
 | `column`, `from`, `to` | on a line with action `repoint`: a parent key that now names the survivor |
+| `by` | on a `repoint` of a `matchOn` lookup: `sprk_sourceid`, since `to` is then a source id |
 
 - Name: `d{first 32 hex characters of the list's SHA-256}_{table}`. The report states the full hash. The same list written again is the same bytes.
 - **Content hash per table:** SHA-256 over the accepted rows in order (part, row). Per row: length-prefixed source id, action, matched record id, then every member of the mapped row by ordinal name with its type and value, after repointing. The reserved members are in it: the load reads them too.
@@ -186,6 +205,7 @@ A line of the decision list, only for a row that is not simply accepted:
 | `$creator`, `$creatorid`, `$creatorcode` | the source value of `users.creators`, the user id it gave, and the code when it gave none |
 | `$rule.{column}` | the detail of the rule, only when it depends on the row (a crosswalk entry) |
 | `$error.{column}` | code of a field that could not be mapped |
+| `$parentby.{column}` | accepted row only: a `matchOn` lookup that now names its parent by source id; the load must read it |
 
 Which rule and source columns made a field follows from the mapping version and `$entity`; task 038 derives it. Only a detail that depends on the row is stored (`$rule.{column}`).
 

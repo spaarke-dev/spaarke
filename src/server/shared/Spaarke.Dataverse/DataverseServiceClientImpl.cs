@@ -2404,7 +2404,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             columns[attribute.LogicalName] = new ColumnMetadata(
                 attribute.LogicalName, attribute.AttributeType?.ToString(), attribute.IsValidForUpdate, attribute.IsSecured, maxLength,
                 range.Min, range.Max, targets, options, attribute.ColumnNumber, attribute.IsAuditEnabled?.Value,
-                attribute.IsValidForCreate);
+                attribute.IsValidForCreate,
+                (attribute as Microsoft.Xrm.Sdk.Metadata.DateTimeAttributeMetadata)?.DateTimeBehavior?.Value);
         }
 
         return columns;

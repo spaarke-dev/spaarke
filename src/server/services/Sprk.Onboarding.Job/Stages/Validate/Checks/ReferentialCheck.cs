@@ -3,6 +3,7 @@ using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
@@ -19,7 +20,7 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// Extension: neither knows a child. Cost of doing nothing: an orphan is found out while the load writes.</para>
 /// </remarks>
 internal sealed class ReferentialCheck(
-    KeyIndexes indexes, ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors) : IValidationCheck
+    KeyIndexes indexes, DedupeDecisions decisions, ParentRecords records, MappedRowReader rows, TableDescriptorRegistry descriptors) : IValidationCheck
 {
     public string SectionName => RequiredChecks.Referential;
 
@@ -27,6 +28,7 @@ internal sealed class ReferentialCheck(
     public async Task<ValidationCheckResult> CheckAsync(ValidationContext context, Func<RowFinding, ValueTask> report, CancellationToken ct)
     {
         var index = await indexes.OfAsync(context, ct).ConfigureAwait(false);
+        var decided = await decisions.OfAsync(context, ct).ConfigureAwait(false);
         var keys = new ParentKeys(context, descriptors);
         var tables = new JsonObject();
         foreach (var table in keys.TablesOf(context.Tables))
@@ -45,7 +47,7 @@ internal sealed class ReferentialCheck(
                 hasTwoFilings |= filings.Count > 1 && FiledBy(filings, row).Count > 1;
             }
 
-            await records.AskAsync(context, index, ct).ConfigureAwait(false);
+            await records.AskAsync(context, index, decided, ct).ConfigureAwait(false);
             tables[table] = await ReportAsync(
                 context, index, keys, table, filings, hasFindings: hasTwoFilings || (isAsked && records.HasDefects), report, ct).ConfigureAwait(false);
         }

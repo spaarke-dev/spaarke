@@ -2,6 +2,7 @@ using System.Globalization;
 using FluentAssertions;
 using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Stages.Validate;
+using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Sprk.Onboarding.Job.Staging;
 using Xunit;
 using static Sprk.Onboarding.Job.Tests.Stages.Validate.MappedRowsFixture;
@@ -43,12 +44,41 @@ public class AcceptedRowsTests
         var fixture = await FiveRowsAsync();
 
         var rows = await fixture.AcceptedAsync(
-            RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2"), RowDecision.Match(At(1, 1), Record, "7"), RowDecision.Match(At(0, 1), Record, "8"));
+            RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2"), RowDecision.Match(At(1, 1), Record, "7", RecordTie.SourceKey), RowDecision.Match(At(0, 1), Record, "8", RecordTie.SourceKey));
 
         rows.Should().HaveCount(5);
-        (rows[0].RecordId, rows[0].RowVersion).Should().Be((Record, "8"));
+        (rows[0].RecordId, rows[0].RowVersion, rows[0].Tie, rows[0].Rule).Should().Be((Record, "8", RecordTie.SourceKey, null));
         (rows[2].RecordId, rows[2].RowVersion, rows[2].Values["sprk_client"], rows[2].SourceId).Should().Be((Record, "7", "k2", "c"));
         rows[1].RecordId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(RecordTie.SourceKey, null, "sourceKey")]
+    [InlineData(RecordTie.AnotherBatch, null, "anotherBatch")]
+    [InlineData(RecordTie.Update, "by_name", "key")]
+    public async Task AMatch_KeepsItsKindAndItsRule_InTheListAndOnTheRow(RecordTie tie, string? rule, string kind)
+    {
+        var fixture = await FiveRowsAsync();
+        var match = RowDecision.Match(At(0, 1), Record, "7", tie, rule);
+
+        var list = await fixture.DecideAsync(match);
+        var rows = await fixture.AcceptedAsync(match);
+
+        var line = await fixture.Staging.ReadRowsAsync(Batch, StagingArea.Mapped, list.StagedTable).SingleAsync();
+        (line["kind"], line.GetValueOrDefault("rule")).Should().Be((kind, rule));
+        (rows[0].Tie, rows[0].Rule, rows[1].Tie).Should().Be((tie, rule, null));
+    }
+
+    [Fact]
+    public async Task ARepointThatNamesTheParentsColumn_GivesItToTheRow_AndAnotherGivesNone()
+    {
+        var fixture = await FiveRowsAsync();
+
+        var named = await fixture.AcceptedAsync(RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2", "sprk_sourceid"));
+        var plain = await fixture.AcceptedAsync(RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2"));
+
+        (named[2].Values["sprk_client"], named[2].Values["$parentby.sprk_client"]).Should().Be(("k2", "sprk_sourceid"));
+        plain[2].Values.Should().NotContainKey("$parentby.sprk_client");
     }
 
     [Fact]
@@ -141,10 +171,10 @@ public class AcceptedRowsTests
         {
             "reject and drop" => [RowDecision.Reject(at), RowDecision.Drop(at)],
             "drop and skip" => [RowDecision.Drop(at), RowDecision.Skip(at, Record, "7")],
-            "skip and match" => [RowDecision.Skip(at, Record, "7"), RowDecision.Match(at, Record, "7")],
-            "reject and match" => [RowDecision.Reject(at), RowDecision.Match(at, Record, "7")],
+            "skip and match" => [RowDecision.Skip(at, Record, "7"), RowDecision.Match(at, Record, "7", RecordTie.SourceKey)],
+            "reject and match" => [RowDecision.Reject(at), RowDecision.Match(at, Record, "7", RecordTie.SourceKey)],
             "reject and repoint" => [RowDecision.Reject(at), RowDecision.Repoint(at, "sprk_client", "k1", "k2")],
-            "two records" => [RowDecision.Match(at, Record, "7"), RowDecision.Match(at, Batch, "7")],
+            "two records" => [RowDecision.Match(at, Record, "7", RecordTie.SourceKey), RowDecision.Match(at, Batch, "7", RecordTie.SourceKey)],
             _ => [RowDecision.Repoint(at, "sprk_client", "k1", "k2"), RowDecision.Repoint(at, "sprk_client", "k1", "k3")],
         };
 
@@ -159,7 +189,12 @@ public class AcceptedRowsTests
         Refused(() => RowDecision.Reject(At(0, 0)));
         Refused(() => RowDecision.Drop(At(-1, 1)));
         Refused(() => RowDecision.Skip(At(0, 1), Guid.Empty, "7"));
-        Refused(() => RowDecision.Match(At(0, 1), Record, ""));
+        Refused(() => RowDecision.Match(At(0, 1), Record, "", RecordTie.SourceKey));
+        Refused(() => RowDecision.Match(At(0, 1), Record, "7", RecordTie.Skip, "by_name"));
+        Refused(() => RowDecision.Match(At(0, 1), Record, "7", RecordTie.Update));
+        Refused(() => RowDecision.Match(At(0, 1), Record, "7", RecordTie.Update, ""));
+        Refused(() => RowDecision.Match(At(0, 1), Record, "7", RecordTie.SourceKey, "by_name"));
+        Refused(() => RowDecision.Repoint(At(0, 1), "sprk_client", "k1", "k2", ""));
         Refused(() => RowDecision.Repoint(At(0, 1), "sprk_client", "k1", ""));
         Refused(() => RowDecision.Repoint(At(0, 1), "", "k1", "k2"));
         Refused(() => RowDecision.Repoint(At(0, 1), "$entity", "k1", "k2"));
@@ -176,7 +211,7 @@ public class AcceptedRowsTests
         var fixture = await FiveRowsAsync();
         RowDecision[] decisions =
         [
-            RowDecision.Reject(At(0, 2)), RowDecision.Match(At(1, 1), Record, "7"), RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2"), RowDecision.Drop(At(0, 1)),
+            RowDecision.Reject(At(0, 2)), RowDecision.Match(At(1, 1), Record, "7", RecordTie.SourceKey), RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2"), RowDecision.Drop(At(0, 1)),
         ];
 
         var first = await fixture.DecideAsync(decisions);
@@ -214,6 +249,10 @@ public class AcceptedRowsTests
     [InlineData("""{"part":0,"row":"1","action":"reject"}""")]
     [InlineData("""{"part":4294967296,"row":1,"action":"reject"}""")]
     [InlineData("""{"part":0,"row":1,"action":"skip"}""")]
+    [InlineData("""{"part":0,"row":1,"action":"match","recordId":"03400000-0000-4000-8000-0000000000b1","rowVersion":"7"}""")]
+    [InlineData("""{"part":0,"row":1,"action":"match","recordId":"03400000-0000-4000-8000-0000000000b1","rowVersion":"7","kind":"skip"}""")]
+    [InlineData("""{"part":0,"row":1,"action":"match","recordId":"03400000-0000-4000-8000-0000000000b1","rowVersion":"7","kind":"key"}""")]
+    [InlineData("""{"part":0,"row":1,"action":"reject","kind":"sourceKey"}""")]
     public async Task AStoredLineThatIsNoDecision_IsRefused(string line)
     {
         var fixture = await FiveRowsAsync();
@@ -243,14 +282,14 @@ public class AcceptedRowsTests
     }
 
     public static TheoryData<string> Changes() =>
-        new() { "value", "value null", "value absent", "type", "reserved member", "member name", "added", "removed", "moved", "source id", "matched", "other record", "other row version", "repointed" };
+        new() { "value", "value null", "value absent", "type", "reserved member", "member name", "added", "removed", "moved", "source id", "matched", "other record", "other row version", "other kind", "other rule", "repointed", "repointed by" };
 
     [Theory]
     [MemberData(nameof(Changes))]
     public async Task AChangeOfTheAcceptedRows_ChangesTheHash(string what)
     {
         Dictionary<string, object?>[] Rows() => [Row("a", ("x", "1")), Row("b"), Row("c", ("sprk_client", "k1")), Row("d")];
-        RowDecision[] decisions = [RowDecision.Match(At(0, 2), Record, "7"), RowDecision.Reject(At(1, 2))];
+        RowDecision[] decisions = [RowDecision.Match(At(0, 2), Record, "7", RecordTie.SourceKey), RowDecision.Reject(At(1, 2))];
         var before = await (await WithAsync(2, Rows())).HashAsync(decisions);
         var rows = Rows();
         switch (what)
@@ -266,8 +305,17 @@ public class AcceptedRowsTests
             case "moved": (rows[0], rows[2]) = (rows[2], rows[0]); break;
             case "source id": rows[0]["sprk_sourceid"] = "a2"; break;
             case "matched": decisions = [decisions[1]]; break;
-            case "other record": decisions[0] = RowDecision.Match(At(0, 2), Batch, "7"); break;
-            case "other row version": decisions[0] = RowDecision.Match(At(0, 2), Record, "8"); break;
+            case "other record": decisions[0] = RowDecision.Match(At(0, 2), Batch, "7", RecordTie.SourceKey); break;
+            case "other row version": decisions[0] = RowDecision.Match(At(0, 2), Record, "8", RecordTie.SourceKey); break;
+            case "other kind": decisions[0] = RowDecision.Match(At(0, 2), Record, "7", RecordTie.AnotherBatch); break;
+            case "other rule":
+                before = await (await WithAsync(2, Rows())).HashAsync(RowDecision.Match(At(0, 2), Record, "7", RecordTie.Update, "by_name"), decisions[1]);
+                decisions[0] = RowDecision.Match(At(0, 2), Record, "7", RecordTie.Update, "by_mail");
+                break;
+            case "repointed by":
+                before = await (await WithAsync(2, Rows())).HashAsync([.. decisions, RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2")]);
+                decisions = [.. decisions, RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2", "sprk_sourceid")];
+                break;
             default: decisions = [.. decisions, RowDecision.Repoint(At(1, 1), "sprk_client", "k1", "k2")]; break;
         }
 

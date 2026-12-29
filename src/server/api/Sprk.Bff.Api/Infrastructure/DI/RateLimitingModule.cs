@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
@@ -15,6 +16,12 @@ public static class RateLimitingModule
 
     /// <summary>The "mcp" policy's permits per caller per minute.</summary>
     internal const int McpPermitLimit = 60;
+
+    /// <summary>The import application's calls of the answer routes per minute, all of them together ("job-submission").</summary>
+    internal const int ImportAnswersPermitLimit = 60;
+
+    /// <summary>The import application's calls of the answer routes at one time.</summary>
+    internal const int ImportAnswersConcurrencyLimit = 4;
 
     /// <summary>
     /// Adds rate limiting services with the named policies below and a ProblemDetails rejection handler.
@@ -86,9 +93,15 @@ public static class RateLimitingModule
                 });
             });
 
-            // 5. Job Submission - Rate-sensitive, fixed window
+            // 5. Job Submission - Rate-sensitive, fixed window. The import application's calls of its answer routes have a
+            //    window of their own, per application id; every other call has the caller's.
             options.AddPolicy("job-submission", context =>
             {
+                if (OwnerAnswersAuthorizationFilter.ImportApplicationOf(context) is { } applicationId)
+                {
+                    return RateLimitPartition.Get($"import-answers:{applicationId}", _ => ImportAnswersLimiter());
+                }
+
                 var userId = GetUserId(context);
                 return RateLimitPartition.GetFixedWindowLimiter(userId, _ => new FixedWindowRateLimiterOptions
                 {
@@ -338,6 +351,16 @@ public static class RateLimitingModule
 
         return services;
     }
+
+    /// <summary>A call that finds no free place is refused before it counts in the window.</summary>
+    private static RateLimiter ImportAnswersLimiter() => RateLimiter.CreateChained(
+        new ConcurrencyLimiter(new ConcurrencyLimiterOptions { PermitLimit = ImportAnswersConcurrencyLimit, QueueLimit = 0 }),
+        new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = ImportAnswersPermitLimit,
+            QueueLimit = 0
+        }));
 
     private static string GetUserId(HttpContext context)
     {

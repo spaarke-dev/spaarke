@@ -172,7 +172,7 @@ public sealed record QualityCheck(string Name, string Rule, IReadOnlyList<string
 /// <param name="Name">Its name in the definition, unique within the entity.</param>
 /// <param name="Columns">The target columns that make the key.</param>
 /// <param name="WithinSource">What becomes of rows of the source with the same key.</param>
-/// <param name="AgainstDataverse">What becomes of a row whose key an existing record without a source id has.</param>
+/// <param name="AgainstDataverse">What becomes of a row whose key an existing record has that is not found by the row's source id.</param>
 public sealed record DedupeKey(string Name, IReadOnlyList<string> Columns, SourceDuplicate WithinSource, ExistingDuplicate AgainstDataverse);
 
 /// <summary>What becomes of rows of the source with the same key.</summary>
