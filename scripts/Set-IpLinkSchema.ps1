@@ -79,6 +79,7 @@ $ErrorActionPreference = 'Stop'
 if (@($Apply, $Verify, $Probe | Where-Object { $_ }).Count -gt 1) { throw '-Apply, -Verify and -Probe are separate modes; pass at most one.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $Link = 'sprk_iprightlink'
 $LinkType = 'sprk_iplinktype_ref'
 $Right = 'sprk_ipright'
@@ -295,11 +296,7 @@ function Read-Checks {
         $hits = @($labelled | Where-Object { "$($_.LogicalName) $($_.DisplayName.UserLocalizedLabel.Label)" -match 'renew|annuit' -and $_.LogicalName -notin $RenewalAllowed -and $_.LogicalName -notlike '*_base' })
         if ($hits.Count -gt 0) { Report 'FAIL' "$($t.Name) has renewal- or annuity-named column(s) outside the allowed list: $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
         else { Report 'OK' "$($t.Name): no renewal or annuity rule column$(if ($t.Name -eq $LinkType) { ' (only the yes/no flag sprk_renewalhandledatparent)' })" }
-        try {
-            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'" -Retries 1
-            $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-            if ($custom.Count -gt 0) { Report 'FAIL' "$($t.Name) has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$($t.Name): no plugin step registered (only the $(@($steps.value).Count) platform steps)" }
-        } catch { Report 'INFO' "$($t.Name): plugin-step query not available ($($_.Exception.Message))" }
+        Test-IpPluginSteps $t.Name
     }
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
@@ -349,14 +346,15 @@ function Invoke-Probe {
         $id = $r."${Table}id"
         $created.Add("$($set[$Table])($id)"); return $id
     }
-    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { return $_.Exception.Message } }
+    # Returns the failed write's own text, which the checks read and never print; $script:RefusalStatus is its HTTP status.
+    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
     try {
         $lt = Add-ProbeRow $LinkType @{ sprk_name = 'IP013 PROBE link type'; sprk_code = 'IP013_PROBE'; sprk_affectsterm = $false; sprk_affectsfilingdeadline = $true
                                         sprk_inheritsdatesfromparent = $false; sprk_renewalhandledatparent = $false; sprk_applicablerighttypes = "$($patent.Value)" }
         $results.Add('PASS  test link type written (code IP013_PROBE, applicable right types = Patent)')
         $dupType = Test-Refused { Add-ProbeRow $LinkType @{ sprk_name = 'IP013 PROBE dup'; sprk_code = 'IP013_PROBE' } }
-        if ($dupType -and $dupType -match '0x80060892|412|duplicate') { $results.Add('PASS  a second link type with the same code was refused (alternate key)') }
-        else { $failed = $true; $results.Add("FAIL  a duplicate link type code was not refused (message: $dupType)") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dupType) { $results.Add('PASS  a second link type with the same code was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate link type code was not refused (message: $(if ($dupType) { Get-IpStatusText $script:RefusalStatus }))") }
 
         $fam = Add-ProbeRow $Family @{ sprk_name = 'IP013 PROBE family'; sprk_iptype = $patent.Value }
         $r1 = Add-ProbeRow $Right @{ sprk_name = 'IP013 PROBE right 1'; 'sprk_FamilyId@odata.bind' = "/$($set[$Family])($fam)"; sprk_iptype = $patent.Value }
@@ -386,18 +384,23 @@ function Invoke-Probe {
         if ($n -eq 3) { $results.Add('PASS  three links on one right stored (several claims per right)') } else { $failed = $true; $results.Add("FAIL  expected 3 links on right 1, found $n") }
 
         # D: a link without a from right or without a link type is refused (SystemRequired).
+        # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
         $noFrom = Test-Refused { Add-ProbeRow $Link @{ sprk_name = 'IP013 PROBE no from'; 'sprk_LinkTypeId@odata.bind' = "/$($set[$LinkType])($lt)" } }
-        if ($noFrom) { $results.Add('PASS  a link with no from right was refused') } else { $failed = $true; $results.Add('FAIL  a link with no from right was accepted') }
+        if ($noFrom -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a link with no from right was refused') }
+        elseif ($noFrom) { $failed = $true; $results.Add("FAIL  a link with no from right was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a link with no from right was accepted') }
         $noType = Test-Refused { Add-ProbeRow $Link @{ sprk_name = 'IP013 PROBE no type'; 'sprk_FromRightId@odata.bind' = "/$($set[$Right])($r1)" } }
-        if ($noType) { $results.Add('PASS  a link with no link type was refused') } else { $failed = $true; $results.Add('FAIL  a link with no link type was accepted') }
+        if ($noType -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a link with no link type was refused') }
+        elseif ($noType) { $failed = $true; $results.Add("FAIL  a link with no link type was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a link with no link type was accepted') }
 
         # E: source key (landing contract): the same system + id twice is refused; two links with null sources are both written (done above).
         $s1 = Add-ProbeRow $Link @{ sprk_name = 'IP013 PROBE source 1'; sprk_sourcesystem = 'IP013PROBE'; sprk_sourceid = 'L1'
                                     'sprk_FromRightId@odata.bind' = "/$($set[$Right])($r1)"; 'sprk_LinkTypeId@odata.bind' = "/$($set[$LinkType])($lt)" }
         $dupSrc = Test-Refused { Add-ProbeRow $Link @{ sprk_name = 'IP013 PROBE source 2'; sprk_sourcesystem = 'IP013PROBE'; sprk_sourceid = 'L1'
                                                       'sprk_FromRightId@odata.bind' = "/$($set[$Right])($r1)"; 'sprk_LinkTypeId@odata.bind' = "/$($set[$LinkType])($lt)" } }
-        if ($dupSrc -and $dupSrc -match '0x80060892|412|duplicate') { $results.Add('PASS  a second link with the same source system and id was refused (alternate key)') }
-        else { $failed = $true; $results.Add("FAIL  a duplicate source key was not refused (message: $dupSrc)") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dupSrc) { $results.Add('PASS  a second link with the same source system and id was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate source key was not refused (message: $(if ($dupSrc) { Get-IpStatusText $script:RefusalStatus }))") }
         $byKey = Test-Refused { Invoke-Dv -Path "$($set[$Link])(sprk_sourcesystem='IP013PROBE',sprk_sourceid='L1')?`$select=sprk_name" -NoRetry }
         if (-not $byKey) { $results.Add('PASS  retrieve by the source key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the source key failed: $byKey") }
     }

@@ -113,6 +113,7 @@ if ($RemovePeriodKey -and ($Verify -or $Probe)) { throw '-RemovePeriodKey is its
 if ($CheckRowIds -and ($Apply -or $Verify -or $Probe -or $RemovePeriodKey)) { throw '-CheckRowIds is its own mode: pass it alone.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
+. (Join-Path $PSScriptRoot 'common/IpSchemaChecks.ps1')
 $Renewal = 'sprk_iprenewal'
 $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
@@ -444,11 +445,7 @@ function Read-Checks {
         $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -ne 'sprk_name' -and $_.LogicalName -ne 'sprk_iprenewalid' -and $_.LogicalName -ne 'sprk_importbatchid' })
         if ($extra.Count -gt 0) { Report 'FAIL' "$Renewal has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" }
         else { Report 'OK' "$Renewal`: no custom column outside the specification" }
-        try {
-            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$Renewal'" -Retries 1
-            $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
-            if ($custom.Count -gt 0) { Report 'FAIL' "$Renewal has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$Renewal`: no plugin step registered (only the $(@($steps.value).Count) platform steps)" }
-        } catch { Report 'INFO' "$Renewal`: plugin-step query not available ($($_.Exception.Message))" }
+        Test-IpPluginSteps $Renewal
     }
     foreach ($name in @($Right, $Family, $Office)) {
         $attrs = Get-DvOrNull "EntityDefinitions(LogicalName='$name')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" -Retries 2
@@ -513,7 +510,8 @@ function Invoke-Probe {
         $id = $r."${Table}id"
         $created.Add("$($set[$Table])($id)"); return $id
     }
-    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { return $_.Exception.Message } }
+    # Returns the failed write's own text, which the checks read and never print; $script:RefusalStatus is its HTTP status.
+    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
     try {
         $famP = Add-ProbeRow $Family @{ sprk_name = 'IP060 PROBE patent family'; sprk_iptype = $ipPatent }
         $rP = Add-ProbeRow $Right @{ sprk_name = 'IP060 PROBE patent right'; 'sprk_FamilyId@odata.bind' = "/$($set[$Family])($famP)"; sprk_iptype = $ipPatent }
@@ -558,10 +556,15 @@ function Invoke-Probe {
         $results.Add('PASS  period 1 of two different design items of one right was written (per-design renewals)')
 
         # D: required members and ranges.
+        # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
         $noRight = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE no right'; sprk_periodnumber = 1 } }
-        if ($noRight) { $results.Add('PASS  a renewal row with no right was refused') } else { $failed = $true; $results.Add('FAIL  a renewal row with no right was accepted') }
+        if ($noRight -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a renewal row with no right was refused') }
+        elseif ($noRight) { $failed = $true; $results.Add("FAIL  a renewal row with no right was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a renewal row with no right was accepted') }
         $noPeriod = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE no period'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
-        if ($noPeriod) { $results.Add('PASS  a renewal row with no period number was refused') } else { $failed = $true; $results.Add('FAIL  a renewal row with no period number was accepted') }
+        if ($noPeriod -and $script:RefusalStatus -eq 400) { $results.Add('PASS  a renewal row with no period number was refused') }
+        elseif ($noPeriod) { $failed = $true; $results.Add("FAIL  a renewal row with no period number was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  a renewal row with no period number was accepted') }
         $zero = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 0'; sprk_periodnumber = 0; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
         if ($zero) { $results.Add('PASS  period number 0 (outside 1-200) was refused') } else { $failed = $true; $results.Add('FAIL  period number 0 was accepted') }
 
@@ -570,8 +573,8 @@ function Invoke-Probe {
         $b2 = @{ sprk_name = 'IP060 PROBE source 2'; sprk_periodnumber = 12; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
         Add-ProbeRow $Renewal $b1 | Out-Null
         $dupS = Test-Refused { Add-ProbeRow $Renewal $b2 }
-        if ($dupS -and $dupS -match '0x80060892|412|duplicate') { $results.Add('PASS  a second row with the same source system and id was refused (alternate key)') }
-        else { $failed = $true; $results.Add("FAIL  a duplicate source key was not refused (message: $dupS)") }
+        if (Test-IpKeyRefusal $script:RefusalStatus $dupS) { $results.Add('PASS  a second row with the same source system and id was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate source key was not refused (message: $(if ($dupS) { Get-IpStatusText $script:RefusalStatus }))") }
         $bySrc = Test-Refused { Invoke-Dv -Path "$($set[$Renewal])(sprk_sourcesystem='IP060PROBE',sprk_sourceid='S1')?`$select=sprk_name" -NoRetry }
         if (-not $bySrc) { $results.Add('PASS  retrieve by the source key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the source key failed: $bySrc") }
     }
