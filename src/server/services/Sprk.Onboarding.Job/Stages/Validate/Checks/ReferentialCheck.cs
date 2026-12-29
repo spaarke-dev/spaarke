@@ -9,7 +9,8 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
 /// <summary>
 /// The section <c>referential</c>: every parent a row names is one row of the batch or one record of Dataverse. A row that names none, or a
-/// key that several have, is rejected. A row whose filing is ambiguous, because it fills two lookups of the second pass that both file it, is
+/// key that several have, is rejected; when the lookup is <see cref="ParentLookup.Optional"/>, the row loads without it and has a warning, and
+/// <see cref="ParentCascade"/> decides so. A row whose filing is ambiguous, because it fills two lookups of the second pass that both file it, is
 /// listed with a warning.
 /// </summary>
 /// <remarks>
@@ -38,7 +39,7 @@ internal sealed class ReferentialCheck(
             var filings = SecondPassFilings(table);
             await foreach (var row in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
             {
-                foreach (var parent in keys.Of(table, row.Values).Where(parent => !IsInBatch(index, parent)))
+                foreach (var parent in keys.Of(table, row.Values).Where(parent => !ParentRecords.IsInBatch(index, parent)))
                 {
                     records.Want(parent.Column, parent.Key);
                     isAsked = true;
@@ -54,9 +55,6 @@ internal sealed class ReferentialCheck(
 
         return new ValidationCheckResult(new JsonObject { ["tables"] = tables }, Blocks: false);
     }
-
-    /// <summary>Whether the batch has a row with the source id that names the parent. Several such rows are all rejected as they are.</summary>
-    private static bool IsInBatch(KeyIndex index, NamedParent parent) => parent.Column.IsSourceId && index.Find(parent.Column, parent.Key).Count > 0;
 
     /// <summary>The lookups of the table that are filled in the second pass and say what the row is filed under.</summary>
     private List<string> SecondPassFilings(string table)
@@ -83,21 +81,21 @@ internal sealed class ReferentialCheck(
         await foreach (var row in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
         {
             counts.NextRow();
-            foreach (var parent in keys.Of(table, row.Values).Where(parent => !IsInBatch(index, parent)))
+            foreach (var parent in keys.Of(table, row.Values).Where(parent => records.IsUnclear(index, parent)))
             {
-                var column = parent.Lookup.Column;
-                switch (records.Find(parent.Column, parent.Key)!.Value.Count)
+                var (column, target) = (parent.Lookup.Column, parent.Lookup.TargetTable);
+                var (code, reason) = records.Find(parent.Column, parent.Key)!.Value.Count == 0
+                    ? (StageCodes.ParentMissing, $"{column}: neither the batch nor Dataverse has this {target}.")
+                    : (StageCodes.ParentNotUnique, $"{column}: more than one {target} has this key.");
+                if (parent.Lookup.Optional)
                 {
-                    case 0:
-                        counts.Reject(column, StageCodes.ParentMissing);
-                        await GiveAsync(row, RowFindingSeverity.Rejected, StageCodes.ParentMissing,
-                            $"{column}: neither the batch nor Dataverse has this {parent.Lookup.TargetTable}.").ConfigureAwait(false);
-                        break;
-                    case > 1:
-                        counts.Reject(column, StageCodes.ParentNotUnique);
-                        await GiveAsync(row, RowFindingSeverity.Rejected, StageCodes.ParentNotUnique,
-                            $"{column}: more than one {parent.Lookup.TargetTable} has this key.").ConfigureAwait(false);
-                        break;
+                    counts.Warn(column, code);
+                    await GiveAsync(row, RowFindingSeverity.Warned, code, $"{reason} {ParentCascade.LoadedWithout}").ConfigureAwait(false);
+                }
+                else
+                {
+                    counts.Reject(column, code);
+                    await GiveAsync(row, RowFindingSeverity.Rejected, code, reason).ConfigureAwait(false);
                 }
             }
 

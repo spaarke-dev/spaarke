@@ -19,9 +19,11 @@ namespace Sprk.Onboarding.Job.Stages.Validate;
 /// (<see cref="RowAction.Repoint"/>), also when it names the parent by another column that no other row or record has the value in. A row that
 /// itself stands for the parent it names is rejected, also when it has the named value itself and so does a row that it stands for. A dropped
 /// row falls with the row that stands for it.</para>
+/// <para>A lookup that is <see cref="ParentLookup.Optional"/> rejects no row: where its parent is rejected, missing or more than one, the row
+/// loads without the lookup (<see cref="RowAction.Without"/>).</para>
 /// <para>A parent the batch rejects is not taken from Dataverse instead, also when a record with its key is there.</para>
-/// <para><b>Passes and memory.</b> Nothing when no row is rejected or dropped. Otherwise one pass over the tables that name parents, for eight bytes per
-/// child and parent or deciding row, and one over the tables with a child to reject. The rows in between are walked in memory, each once, so
+/// <para><b>Passes and memory.</b> Nothing when no row is rejected or dropped and every named parent was found. Otherwise one pass over the tables that name parents, for eight bytes per
+/// child and parent or deciding row, and one over the tables with a child to reject or a lookup to leave out. The rows in between are walked in memory, each once, so
 /// neither the depth of a chain nor a cycle matters.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="ReferentialCheck"/>. Extension: a check cannot see what the
 /// checks after it reject. Cost of doing nothing: the load creates rows whose parent it left out.</para>
@@ -32,33 +34,45 @@ public sealed class ParentCascade(
     /// <summary>The member of the section <see cref="RequiredChecks.Referential"/> that counts these rows.</summary>
     internal const string SectionMember = "rejectedParents";
 
-    /// <returns>Per table the lookups of its loaded rows that get another parent key.</returns>
+    /// <summary>The member of that section that counts the lookups left out, by table and column.</summary>
+    internal const string WithoutMember = "loadedWithout";
+
+    /// <summary>What the reason of such a lookup ends with.</summary>
+    internal const string LoadedWithout = "The row is loaded without it.";
+
+    /// <returns>Per table the lookups of its loaded rows that get another parent key or are left out.</returns>
     /// <exception cref="StageRefusedException">A check rejected a row that is not there, or the mapped rows are not those of the summary.</exception>
     internal async Task<IReadOnlyDictionary<string, List<RowDecision>>> RejectChildrenAsync(
         Guid runId, ValidationContext context, ValidationFindings findings, CancellationToken ct)
     {
-        var repointed = context.Tables.ToDictionary(table => table, _ => new List<RowDecision>(), StringComparer.Ordinal);
+        var decisionsOf = context.Tables.ToDictionary(table => table, _ => new List<RowDecision>(), StringComparer.Ordinal);
         var decided = await decisions.OfAsync(context, ct).ConfigureAwait(false);
         var tables = new JsonObject();
-        if (decided.Survivors.Count > 0 || context.Tables.Any(table => findings.Rejected(table).Count > 0))
+        if (decided.Survivors.Count > 0 || records.HasDefects || context.Tables.Any(table => findings.Rejected(table).Count > 0))
         {
             var index = await indexes.OfAsync(context, ct).ConfigureAwait(false);
             var keys = new ParentKeys(context, descriptors);
-            var (children, repoints, ownParents) = await ChildrenAsync(context, index, decided, keys, ct).ConfigureAwait(false);
+            var (children, optional, repoints, ownParents) = await ChildrenAsync(context, index, decided, keys, ct).ConfigureAwait(false);
             var rejected = Rejected(context, index, findings);
             ownParents.ForEach(row => rejected[row] = true);
             Spread(children, rejected);
 
-            HashSet<string> affected = [.. children.Where(child => rejected[child.Parent]).Select(child => child.Row).Concat(ownParents).Select(index.TableOf)];
+            HashSet<string> affected = [.. children.Where(child => rejected[child.Parent]).Select(child => child.Row).Concat(ownParents)
+                .Concat(optional.Where(child => child.Parent < 0 || rejected[child.Parent]).Select(child => child.Row)).Select(index.TableOf)];
+            var without = new HashSet<(int Row, string Column)>();
             foreach (var table in context.Tables.Where(affected.Contains))
             {
-                tables[table] = await ReportAsync(context, index, decided, keys, table, rejected, findings, ct).ConfigureAwait(false);
+                var content = await ReportAsync(context, index, decided, keys, table, rejected, findings, without, decisionsOf[table], ct).ConfigureAwait(false);
+                if (children.Exists(child => rejected[child.Parent] && index.TableOf(child.Row) == table) || ownParents.Exists(row => index.TableOf(row) == table))
+                {
+                    tables[table] = content;
+                }
             }
 
-            foreach (var (row, sourceId, decision) in repoints.Where(repoint => !rejected[repoint.Row]))
+            foreach (var (row, sourceId, decision) in repoints.Where(repoint => !rejected[repoint.Row] && !without.Contains((repoint.Row, repoint.Decision.Column!))))
             {
                 var table = index.TableOf(row);
-                repointed[table].Add(decision);
+                decisionsOf[table].Add(decision);
                 await findings.AddAsync(
                     RequiredChecks.Referential,
                     new RowFinding(
@@ -76,9 +90,18 @@ public sealed class ParentCascade(
         }
 
         section[SectionMember] = new JsonObject { ["tables"] = tables };
+        section[WithoutMember] = new JsonObject
+        {
+            ["tables"] = new JsonObject(decisionsOf
+                .Select(table => (table.Key, Columns: table.Value.Where(decision => decision.Action is RowAction.Without)
+                    .GroupBy(decision => decision.Column!, StringComparer.Ordinal).OrderBy(column => column.Key, StringComparer.Ordinal).ToList()))
+                .Where(table => table.Columns.Count > 0)
+                .Select(table => KeyValuePair.Create(
+                    table.Key, (JsonNode?)new JsonObject(table.Columns.Select(column => KeyValuePair.Create(column.Key, (JsonNode?)column.LongCount())))))),
+        };
         logger.LogInformation("Children of rejected parents rejected. BatchId={BatchId} RunId={RunId} Tables={Tables} Blocks={Blocks}",
             context.BatchId, runId, tables.Count, findings.Blocking.Contains(RequiredChecks.Referential));
-        return repointed;
+        return decisionsOf;
     }
 
     /// <summary>Hands over each dropped row that nothing stands for any more.</summary>
@@ -96,12 +119,14 @@ public sealed class ParentCascade(
         }
     }
 
-    /// <summary>Every row that depends on a row of the batch for a parent, sorted by the row depended on; and each lookup of a loaded row that
+    /// <summary>Every row that depends on a row of the batch for a parent, sorted by the row depended on; the same of the optional lookups, with
+    /// -1 for a parent that is missing or more than one; and each lookup of a loaded row that
     /// names a dropped one; and the rows that would become their own parent so.</summary>
-    private async Task<(List<(int Parent, int Row)> Children, List<(int Row, string? SourceId, RowDecision Decision)> Repoints, List<int> OwnParents)> ChildrenAsync(
+    private async Task<(List<(int Parent, int Row)> Children, List<(int Parent, int Row)> Optional, List<(int Row, string? SourceId, RowDecision Decision)> Repoints, List<int> OwnParents)> ChildrenAsync(
         ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, CancellationToken ct)
     {
         var children = new List<(int Parent, int Row)>();
+        var optional = new List<(int Parent, int Row)>();
         var repoints = new List<(int, string?, RowDecision)>();
         var ownParents = new List<int>();
         foreach (var table in keys.TablesOf(context.Tables))
@@ -111,9 +136,15 @@ public sealed class ParentCascade(
             {
                 foreach (var parent in keys.Of(table, staged.Values))
                 {
+                    var dependents = parent.Lookup.Optional ? optional : children;
+                    if (parent.Lookup.Optional && records.IsUnclear(index, parent))
+                    {
+                        optional.Add((-1, row));
+                    }
+
                     if (records.RowOf(index, decided, parent) is >= 0 and var named)
                     {
-                        children.Add((named, row));
+                        dependents.Add((named, row));
                     }
 
                     if (!decided.Gone[row])
@@ -132,7 +163,7 @@ public sealed class ParentCascade(
 
                     foreach (var deciding in Deciding(parent))
                     {
-                        children.Add((deciding, row));
+                        dependents.Add((deciding, row));
                     }
                 }
 
@@ -141,7 +172,7 @@ public sealed class ParentCascade(
         }
 
         children.Sort();
-        return (children, repoints, ownParents);
+        return (children, optional, repoints, ownParents);
     }
 
     /// <summary>Whether the lookup of the row with the number <paramref name="row"/> ends on that row and it stands for a dropped row that has
@@ -182,10 +213,12 @@ public sealed class ParentCascade(
     }
 
     /// <summary>Hands over each lookup of the table that names a rejected row, whose parent a rejected row decides, or that a drop makes end on
-    /// its own row. The reason holds the parent's source id, and of a parent that is matched on another column no value.</summary>
+    /// its own row. The reason holds the parent's source id, and of a parent that is matched on another column no value. Each optional lookup of
+    /// a loaded row that is left out goes to <paramref name="without"/> and <paramref name="lines"/>; that its parent is missing or more than
+    /// one was said by <see cref="ReferentialCheck"/>.</summary>
     private async Task<JsonObject> ReportAsync(
         ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, string table, BitArray rejected,
-        ValidationFindings findings, CancellationToken ct)
+        ValidationFindings findings, HashSet<(int Row, string Column)> without, List<RowDecision> lines, CancellationToken ct)
     {
         var counts = new FindingCounts(index.RowsOf(table));
         var number = index.FirstOf(table) - 1;
@@ -202,28 +235,39 @@ public sealed class ParentCascade(
                 }
 
                 var isNamed = records.RowOf(index, decided, parent) is >= 0 and var named && rejected[named];
-                if (!isNamed && !Deciding(parent).Any(deciding => rejected[deciding]))
-                {
-                    continue;
-                }
-
-                await RejectAsync(
-                    StageCodes.ParentRejected,
-                    !isNamed ? "a row that decides the parent is rejected."
+                var isRejected = isNamed || Deciding(parent).Any(deciding => rejected[deciding]);
+                var reason = !isNamed ? "a row that decides the parent is rejected."
                     : parent.Column.IsSourceId ? $"the parent {parent.Key} is rejected."
-                    : "the parent is rejected.").ConfigureAwait(false);
+                    : "the parent is rejected.";
+                if (parent.Lookup.Optional)
+                {
+                    if (!decided.Gone[number] && !rejected[number] && (isRejected || records.IsUnclear(index, parent)))
+                    {
+                        without.Add((number, parent.Lookup.Column));
+                        lines.Add(RowDecision.Without(row.Position, parent.Lookup.Column, TransformValues.Text(row.Values[parent.Lookup.Column])!));
+                        if (isRejected)
+                        {
+                            await GiveAsync(RowFindingSeverity.Warned, StageCodes.ParentRejected, $"{reason} {LoadedWithout}").ConfigureAwait(false);
+                        }
+                    }
+                }
+                else if (isRejected)
+                {
+                    await RejectAsync(StageCodes.ParentRejected, reason).ConfigureAwait(false);
+                }
 
                 ValueTask RejectAsync(string code, string reason)
                 {
-                    var column = parent.Lookup.Column;
-                    counts.Reject(column, code);
-                    return findings.AddAsync(
-                        RequiredChecks.Referential,
-                        new RowFinding(
-                            table, row.Position, TransformValues.Text(row.Values.GetValueOrDefault(LandingColumns.SourceId)), RowFindingSeverity.Rejected,
-                            code, $"{column}: {reason}"),
-                        ct);
+                    counts.Reject(parent.Lookup.Column, code);
+                    return GiveAsync(RowFindingSeverity.Rejected, code, reason);
                 }
+
+                ValueTask GiveAsync(RowFindingSeverity severity, string code, string reason) => findings.AddAsync(
+                    RequiredChecks.Referential,
+                    new RowFinding(
+                        table, row.Position, TransformValues.Text(row.Values.GetValueOrDefault(LandingColumns.SourceId)), severity, code,
+                        $"{parent.Lookup.Column}: {reason}"),
+                    ct);
             }
         }
 
