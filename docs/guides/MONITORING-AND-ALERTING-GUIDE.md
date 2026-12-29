@@ -317,9 +317,50 @@ Alerts in the code today:
 | Code | Severity | Opens or counts one more when | Closes when |
 |---|---|---|---|
 | `jobs:failed` | Warning | A run of a scheduled job fails after its retries, or a scheduled run could not start | The next run of the job succeeds, scheduled or by hand |
-| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in the main jobs queue or in one of the two intake engine queues. Other queues, such as those for communications and Office uploads, are not checked. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
+| `queues:failed` | Warning | The job `system-alert-sweep` (every 15 minutes) finds failed messages in the main jobs queue or in one of the two intake engine queues. The communication queue has its own code, below; the queues for Office uploads are not checked. "Affected" is their number, counted up to 100 | The same job finds none. A queue it cannot read keeps its row as it is, and the run of the job fails |
+| `communications:held` | Critical | The same job finds inbound e-mails held in the dead-letter queue of the communication queue (`ServiceBus:CommunicationQueueName`). "Affected" is the number of different e-mails, counted up to 100. An e-mail that had left the mailbox before its first delivery (reason `LeftMailbox`) does not count | The same job reads that queue to its end and finds none. When it cannot, because a read fails or because the first 1,000 messages are all of the kind that does not count, the row stays as it is and the run of the job fails |
+| `rules:run-failed` | Warning | A run of the rules job `rules.evaluate` ended without success and is not tried again: after its last delivery, or at once when a retry cannot help. One row per reason code; "Reason Code" shows it | A person closes it |
+| `rules:run-stopped-other` | Warning | The same, for every reason code that is not on the list in `SystemAlertReason`. One row for all of them; the code is in the application log only | A person closes it |
 
-This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
+The code `jobs:failed` covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
+
+#### Failed rules runs
+
+The application log has one line for every `rules.evaluate` run that ended without success, with the exact code, the run id and the job id, whether or not alerts are on. Search it for `no retry will be made` at the times the row shows (event 50503, `RunFailed`). A job whose payload names no run has the job id only. For `rules.release.unavailable`, one name for several causes, the cause is in another line: search for `Rules release` and `is not loadable`, or for an error of the release read.
+
+- A run that will be tried again, one that another delivery completed, and one whose Action was deleted raise no alert.
+- Correcting the cause does not close the row, because a later success of another run says nothing about the failed one.
+- Not covered: the jobs `rules.recalculate` and `rules.reminder`, which have handlers of their own, and messages that Service Bus moves to the dead-letter queue itself. `queues:failed` counts the failed messages of all of them.
+
+#### Fired Azure alerts
+
+Where `SystemAlerts:AzureResourceGroupId` is set, `system-alert-sweep` also reads the alerts of the last 30 days on the resources of that group from Azure Monitor. A rule's name decides its code (`*` is the prefix or environment set at deployment):
+
+| Alert rule | Code | Severity |
+|---|---|---|
+| `*-ai-failure-rate` | `azure:ai-failure-rate` | Critical |
+| `*-circuit-breaker-open` | `azure:circuit-breaker-open` | Critical |
+| `*-rag-high-latency` | `azure:search-slow` | Warning |
+| `*-tool-failures` | `azure:tool-failures` | Warning |
+| `*-cache-miss-spike` | `azure:cache-miss-spike` | Warning |
+| `*-high-token-usage` | `azure:token-usage-high` | Warning |
+| `*-ontology-writer-failures` | `azure:ontology-writer-failures` | Critical |
+| `*-ontology-evaluator-stalled` | `azure:ontology-evaluator-stalled` | Critical |
+| `redis-cache-hit-rate-low-*` | `azure:redis-hit-rate-low` | Warning |
+| `redis-cache-p95-latency-high-*` | `azure:redis-slow` | Warning |
+| `redis-cache-memory-high-*` | `azure:redis-memory-high` | Warning |
+| `notification-playbook-total-failure-*` | `azure:notification-total-failure` | Critical |
+| `notification-playbook-every-user-skipped-*` | `azure:notification-all-skipped` | Warning |
+| Any other rule | `azure:other` | Warning. The rule's name is in the application log, not on the row |
+
+- **One row per code**, however many alerts or resources. "Affected" is the number of alerts fired now; "Correlation Id" is the id of the newest one.
+- **Opens or counts one more** on each run while an alert of the code is fired. A row that a person closed opens again at the next run.
+- **Closes** when Azure returns alerts of the code and all are resolved. An answer without an alert of the code leaves the row as it is.
+- **A read that is refused, fails or is not complete** changes no Azure row. The queue checks still run, and the run of the job fails.
+- An alert that fires and is resolved between two runs gets no row.
+- **Azure never reports some alerts as resolved**, such as those of activity log rules. None of the rules in the table is of that kind, but one shown as `azure:other` can be. Set that row to Acknowledged, or each run opens it again with a new bell. Azure lists the alert for 30 days; close the row after that.
+
+A new alert rule shows as `azure:other` until it has its own entry in `AzureAlertReader` and a code in `SystemAlertCodes.cs`.
 
 ### The Three Statuses
 
@@ -327,13 +368,13 @@ This covers every job on the scheduler, without code in the job. A skipped or ca
 |---|---|---|
 | Open | The problem exists and nobody has taken it on | The BFF |
 | Acknowledged | Someone is on it. Repeats still count, but the status stays and no bell follows | An administrator |
-| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row |
+| Closed | The cause is gone | The BFF, at the next success. An administrator can also close a row; the two `rules:` codes are closed only this way |
 
 A closed problem that comes back opens the same row again: the counter restarts at 1, and "Handled By" and the note are cleared.
 
 ### Who Gets the Bell and the E-mail
 
-A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. No alert code is Critical today.
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. The Critical codes are `communications:held`, `azure:ai-failure-rate`, `azure:circuit-breaker-open`, `azure:ontology-writer-failures`, `azure:ontology-evaluator-stalled` and `azure:notification-total-failure`. For the Azure codes this e-mail is in addition to the one Azure sends.
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.
@@ -353,6 +394,9 @@ The order matters: the table first, the setting last. Changes to a live environm
 |---|---|---|
 | `SystemAlerts:AdministratorTeamId` | `SystemAlerts__AdministratorTeamId` | The team's id. Empty: rows are written and nobody gets a bell or an e-mail |
 | `SystemAlerts:Enabled` | `SystemAlerts__Enabled` | `true`. Default `false`: the BFF reads and writes nothing |
+| `SystemAlerts:AzureResourceGroupId` | `SystemAlerts__AzureResourceGroupId` | Optional. `/subscriptions/{subscription id}/resourceGroups/{name}` of the resource group that holds the monitored resources. Empty: nothing is read from Azure |
+
+Before setting `SystemAlerts__AzureResourceGroupId`, the BFF's managed identity needs the right to read alerts on that resource group (action `Microsoft.AlertsManagement/alerts/read`). A value in another form does not stop the start; each run of `system-alert-sweep` then fails.
 
 To switch the list off, set `SystemAlerts__Enabled` to `false`. Existing rows stay as they are and are not closed.
 
@@ -362,7 +406,7 @@ If no row, bell or e-mail appears, search the log for `System alert`. A failure 
 
 Alert texts are fixed in code, so a row can never contain a client, matter, person or document name. The code is in `src/server/api/Sprk.Bff.Api/Services/SystemAlerts/`.
 
-1. In `SystemAlertCodes.cs`, add one `Define` line to `SystemAlertCode`: area, kind, severity, kind of subject, title and what to do. `JobsFailed` is the example. A new reason is one line in `SystemAlertReason`; a link must be on the list in `SystemAlertLinks`.
+1. In `SystemAlertCodes.cs`, add one `Define` line to `SystemAlertCode`: area, kind, severity, kind of subject, title and what to do. `JobsFailed` is the example. A new reason is one line in `SystemAlertReason` (for a code of the rules engine, agree it with the engine's owner first); a link must be on the list in `SystemAlertLinks`.
 2. Get the subject from a factory method of `AlertSubject`: `Job`, `Queue` or `Reason`. A subject is never a business record.
 3. Inject `SystemAlertService`. Call `RaiseAsync` when the problem occurs and `ResolveAsync` when its cause is gone; without the second call the row stays open. Neither call throws. A call can take up to 10 seconds, and up to 30 more when a bell or an e-mail is due, so don't make a user wait for it.
 4. Add tests. `SystemAlertCodesTests` checks every code on the list by itself; the producer needs a test that it raises and resolves.

@@ -351,7 +351,7 @@ public sealed class SystemAlertEmailTests
     // ── Doubles ─────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// No alert code of the product is Critical yet, and its list is closed: the constructor is private so that no producer can add texts of
+    /// The test needs a code of each severity, and the list of the product is closed: the constructor is private so that no producer can add texts of
     /// its own. The test reaches it here instead of opening it; the code does not get on <see cref="SystemAlertCode.All"/>.
     /// </summary>
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
