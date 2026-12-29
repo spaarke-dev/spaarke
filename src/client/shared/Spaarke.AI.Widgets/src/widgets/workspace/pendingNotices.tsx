@@ -47,9 +47,9 @@ const withId = (set: ReadonlySet<string>, id: string, present: boolean): Readonl
 const once = (items: PendingNoticeItem[]): PendingNoticeItem[] =>
   Array.from(new Map(items.map(item => [item.outboxRowId, item])).values());
 
-/** Nothing is read while there is no service. `select` must be a stable function. */
+/** `select` must be a stable function. */
 export function usePendingNotices<N extends PendingNotice>(
-  service: NoticesService | null,
+  service: NoticesService,
   select: (items: PendingNoticeItem[]) => N[]
 ): PendingNoticesState<N> {
   const [items, setItems] = React.useState<N[]>([]);
@@ -64,7 +64,6 @@ export function usePendingNotices<N extends PendingNotice>(
   const inFlight = React.useRef(new Set<string>());
 
   const refresh = React.useCallback(() => {
-    if (!service) return;
     const read = ++latestRead.current;
     void service.notices().then(result => {
       if (read !== latestRead.current) return;
@@ -94,7 +93,7 @@ export function usePendingNotices<N extends PendingNotice>(
 
   const dismiss = React.useCallback(
     (outboxRowId: string) => {
-      if (!service || inFlight.current.has(outboxRowId)) return;
+      if (inFlight.current.has(outboxRowId)) return;
       inFlight.current.add(outboxRowId);
       setSending(set => withId(set, outboxRowId, true));
       setNotDismissed(set => withId(set, outboxRowId, false));

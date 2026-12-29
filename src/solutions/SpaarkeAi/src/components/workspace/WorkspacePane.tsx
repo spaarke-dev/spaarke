@@ -84,7 +84,6 @@ import type {
 } from './WorkspaceTabManager';
 import { WorkspaceTabManagerComponent } from './WorkspaceTabManagerComponent';
 import { WorkspacePaneMenu } from './WorkspacePaneMenu';
-import { DocketingButton } from './DocketingButton';
 // spaarkeai-compose-r2 UNIFY — the DIRECT 'compose' widget's seed shape. Used to
 // build the ribbon composeMode=editor launch seed (stored-doc pointer) that the
 // workspace handler's 'compose' branch consumes.
@@ -2624,7 +2623,6 @@ export function WorkspacePane({
           headerAccessory
         ) : (
           <>
-            <DocketingButton />
             {headerAccessory}
             <WorkspacePaneMenu
               tabs={tabs}

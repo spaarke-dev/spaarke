@@ -46,6 +46,7 @@ import {
   TaskListSquareLtrRegular,
   DocumentBulletListClockRegular,
   CertificateRegular,
+  CalendarClockRegular,
 } from '@fluentui/react-icons';
 import type { SectionCategory } from './types';
 
@@ -352,6 +353,16 @@ export const SECTION_METADATA_CATALOG: readonly SectionMetadata[] = [
     contentSizing: 'clamped',
     widthPreference: 'full',
     entityName: 'sprk_ipright',
+  },
+  // spaarke-rules-engine-r1 task 609: Docketing section - the person's rules notices and the suggested Actions (Pattern D dual-use
+  // with the `docketing` direct widget).
+  {
+    id: 'docketing',
+    label: 'Docketing',
+    description: 'Your docketing notices and the suggested Actions that wait for a review',
+    category: 'data',
+    icon: CalendarClockRegular,
+    defaultHeight: '480px',
   },
 ] as const;
 
