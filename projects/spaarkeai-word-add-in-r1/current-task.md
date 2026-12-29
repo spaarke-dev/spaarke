@@ -7,8 +7,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | #4848 (ISS-058): a first Outlook save whose attachments are not all saved is retried for the missing ones and ends Failed with their names. Owner's go 2026-12-28: "1. Yes fix it 2. Yes count them 3. Yes delete it" |
-| **Step** | PR #4859 open at 5fe213ce4d (worktree `C:\wt4848`, branch `work/word-add-in-4848-attachments-not-saved`). Reviewed and fixed. uac-r2 has the SHA |
-| **Next Action** | 1. Read the full local run (scratchpad `run4848.sh`, logs `d/full-a.log`, `full-b.log`, `full-arch.log`; rerun failures with `re4848.sh`). 2. CI clean, logs read. 3. uac-r2 agrees at the exact head. 4. Comment the test and size numbers on the PR, merge with `--merge --match-head-commit`. 5. Tell uac-r2 and the Release coordinator; ISS-058 closed; remove `C:\wt4848` |
+| **Step** | DONE: PR #4859 merged as ff5dc37501 (2026-12-28). Not live: goes into the build after 109. uac-r2 and the Release coordinator told |
+| **Next Action** | Wait for the owner: fix #4858 (two people save the same email) and the redelivered-save gap, one after the other? uac-r2 wants the #4858 design before code. The redelivery PR: a redelivered save is treated like a retry, and the container question is asked on a first try too; one small PR, one Opus pass, full SHA to uac-r2 |
 
 ### Decided for #4848
 - No add-in change, no package: the pane already names missing attachments after a save and when the email is reopened (issue and notes corrected).
@@ -20,7 +20,7 @@
 - `C:\wt172d` removed.
 
 ### Task 172
-All parts merged (#4780, #4790, #4806, #4847); part 3 waits for build 109. `Communication:FiledEmailContainerSince` is unset everywhere. Before it is set anywhere: slice 2 live there, dry-run count, the owner's go for that environment, the owner knows the reach limits; to stop, a future date, never unset. Known limits: design note section 9.
+All parts merged (#4780, #4790, #4806, #4847); part 3 is in build 109 (we agreed 2026-12-28; going back to 108 is safe while the setting is unset). `Communication:FiledEmailContainerSince` is unset everywhere. Before it is set anywhere: slice 2 live there, dry-run count, the owner's go for that environment, the owner knows the reach limits; to stop, a future date, never unset. Known limits: design note section 9.
 
 ## Open owner questions
 1. Task 171: the owner's Outlook try on build 104 (live since 2026-12-27 06:00Z); report the result to the Release coordinator.

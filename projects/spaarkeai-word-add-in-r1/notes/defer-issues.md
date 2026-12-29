@@ -1558,7 +1558,7 @@ The rebuilt email has no attachment text, so approval answers 422 `CITATION_NOT_
 
 | Field | Value |
 |---|---|
-| **Status** | In progress (branch `work/word-add-in-4848-attachments-not-saved`) |
+| **Status** | Done: PR #4859, merged as ff5dc37501 |
 | **Urgency** | next |
 | **Filed** | 2026-12-28 |
 | **Source** | Task 172 slice 2, uac-r2's read; read from code, not reproduced |
