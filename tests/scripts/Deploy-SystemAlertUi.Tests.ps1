@@ -32,6 +32,9 @@ Describe 'Deploy-SystemAlertUi: unpublished changes on the table' {
                             savedqueryid = $f.ViewId; name = 'Active System Alerts'; isdefault = $true; statecode = 0; layoutxml = '<grid><row /></grid>'
                             fetchxml = '<fetch><entity name="sprk_systemalert" /></fetch>'; modifiedon = $(if ($unpublished -and $f.Saved.View) { '2026-01-02' } else { '2026-01-01' })
                         }
+                        if ($f.Saved.OtherHeldView) {
+                            [pscustomobject]@{ savedqueryid = [guid]::NewGuid(); name = 'Held e-mails'; isdefault = $false; statecode = 0; layoutxml = '<grid><row /></grid>'; fetchxml = '<fetch><entity name="sprk_systemalert" /></fetch>'; modifiedon = '2026-01-01' }
+                        }
                         break
                     }
                     '/systemforms' { [pscustomobject]@{ formid = $f.FormId; name = 'Information'; formxml = $(if ($unpublished -and $f.Saved.Form) { '<form><tabs><tab /></tabs></form>' } else { '<form><tabs /></form>' }) }; break }
@@ -51,6 +54,32 @@ Describe 'Deploy-SystemAlertUi: unpublished changes on the table' {
         $run.Output | Should -Match "view 'Active system alerts': update"
         $run.Output | Should -Match 'DRY RUN \(nothing written\)'
         $run.Exit | Should -Be 0
+    }
+
+    It 'plans the view of held e-mails, and leaves those rows out of the default view' {
+        $run = Invoke-DryRun
+        $run.Output | Should -Match "view 'Held e-mails': create"
+        $run.Output | Should -Match "'Active system alerts': update .*'Key not-like communications:held-email:%'"
+        $global:AlertUiFake.Writes | Should -Be 0
+    }
+
+    # The alert's link opens the view by its id, and the views filter by the key: both also stand in the BFF.
+    It 'uses the view id and the key of the BFF' {
+        $codes = Get-Content (Join-Path $PSScriptRoot '../../src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs') -Raw
+        $codes -match 'HeldEmailsViewId = "([0-9a-f-]{36})"' | Should -BeTrue
+        $inCode = $Matches[1]
+        $codes | Should -Match 'SystemAlertArea\.Communications,\s+kind: "held-email"'
+        $source = Get-Content $Target -Raw
+        $source | Should -Match "\`$HeldEmailKeys = 'communications:held-email:%'"
+        $source | Should -Match "Key = 'held-emails'; Name = 'Held e-mails'.*FixedId = \`$true"
+        [regex]::Match($source, '(?s)function New-StableGuid.*?\n\}').Value | Invoke-Expression
+        New-StableGuid 'view/held-emails' | Should -Be $inCode
+    }
+
+    It 'stops when another view has the name of the view the link opens' {
+        $run = Invoke-DryRun @{ OtherHeldView = $true }
+        $run.Exit | Should -Be 2
+        $run.Output | Should -Match "another view of sprk_systemalert is named 'Held e-mails'"
     }
 
     It 'stops when the <What> it would rewrite has an unpublished change' -ForEach @(

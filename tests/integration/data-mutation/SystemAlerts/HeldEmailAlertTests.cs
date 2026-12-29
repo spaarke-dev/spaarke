@@ -108,7 +108,7 @@ public sealed class HeldEmailAlertTests
         await _bed.RunAsync();
 
         StatusOf(Row()).Should().Be(Open);
-        Row().GetAttributeValue<int>("sprk_bed.Timesseen").Should().Be(1, "it is a new opening");
+        Row().GetAttributeValue<int>("sprk_timesseen").Should().Be(1, "it is a new opening");
     }
 
     // Covers the rows of the list as well: no write at all.

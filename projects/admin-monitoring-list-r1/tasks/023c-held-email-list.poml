@@ -27,6 +27,7 @@
       <file role="new">tests/integration/data-mutation/SystemAlerts/HeldEmailListTests.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertSweepJob.cs</file>
       <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertCodes.cs</file>
+      <file role="modify">scripts/Set-SystemAlertSchema.ps1</file>
       <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_systemalert/</file>
       <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/022-held-email.md</file>
     </relevant-files>

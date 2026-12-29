@@ -52,7 +52,7 @@ public sealed class HeldEmailListTests
     }
 
     [Fact]
-    public async Task Run_OneRingsAndNoneOfTheList_ReadsTheAdministratorsOnce()
+    public async Task Run_ThreeEmails_TellsPeopleOfTheOneAlertThatRingsOnly()
     {
         _bed.Hold("mail-1");
         _bed.Hold("mail-2");

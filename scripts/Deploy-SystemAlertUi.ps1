@@ -256,6 +256,8 @@ function Get-FormProblems([string]$FormXml) {
         if ($controls.Count -eq 0) { "the field $field is not on the form"; continue }
         if (@($controls | Where-Object { -not $_.SelectSingleNode("ancestor-or-self::*[@visible='false']") }).Count -eq 0) { "the field $field is hidden" }
     }
+    $link = $doc.SelectSingleNode("/form/tabs//control[@datafieldname='sprk_link']")
+    if ($link -and $link.GetAttribute('classid') -ne $ClassId.Url) { 'the link cannot be clicked' }
     $affected = @($doc.SelectNodes("/form/tabs//cell[control[@datafieldname='sprk_affected']]"))
     if ($affected.Count -gt 0) {
         $without = @($affected | Where-Object { $label = $_.SelectSingleNode('labels/label'); -not $label -or -not $label.GetAttribute('description').Contains($AffectedText) -or $_.GetAttribute('showlabel') -eq 'false' })

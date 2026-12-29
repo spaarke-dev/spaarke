@@ -33,14 +33,14 @@ One shared list, "System alerts", for administrators: **one row per problem** in
 | `sprk_area` | Area | Choice (local) | BFF, from the alert code | Yes | See Choices |
 | `sprk_severity` | Severity | Choice (local) | BFF, from the alert code | Yes | See Choices |
 | `sprk_alertstatus` | Alert Status | Choice (local) | BFF and administrator | Yes | See Choices |
-| `sprk_firstseen` | First Seen | Date and time | BFF | Yes | First occurrence of this opening |
+| `sprk_firstseen` | First Seen | Date and time | BFF | Yes | First occurrence of this opening. For `communications:held-email`: when the message was put on the queue |
 | `sprk_lastseen` | Last Seen | Date and time | BFF | No | Last occurrence; changes on every repeat |
 | `sprk_timesseen` | Times Seen | Whole number | BFF | No | Occurrences in this opening |
 | `sprk_affected` | Affected | Whole number, optional | BFF | No | A total only; may include records you can't open |
 | `sprk_reasoncode` | Reason Code | Text 100 | BFF | No | A code from a closed list |
-| `sprk_correlationid` | Correlation Id | Text 100 | BFF | No | To find the log entry or run |
+| `sprk_correlationid` | Correlation Id | Text 100 | BFF | No | To find the log entry or run. For `communications:held-email`: `message:{number}` and, when the e-mail is filed, `\|communication:{id}` |
 | `sprk_whattodo` | What To Do | Text 1000 | BFF, from the alert code | Yes | One or two fixed sentences |
-| `sprk_link` | Link | Text 400 | BFF, from the alert code | Yes | A path from a closed list, or empty |
+| `sprk_link` | Link | Text 400, format URL | BFF, from the alert code | Yes | The full address of a list or view from a closed list, or empty |
 | `sprk_handledby` | Handled By | Lookup `systemuser`, no cascade | Administrator | Yes | Who is handling the problem. Relationship `sprk_systemuser_sprk_systemalert_handledby` (delete: remove link) |
 | `sprk_note` | Note | Multi-line 2000 | Administrator | Yes | Don't enter client or matter names |
 
