@@ -315,14 +315,8 @@ export {
 export type { WorklistLookupDataSource } from './widgets/workspace/worklistLookup';
 
 // ---------------------------------------------------------------------------
-// Docketing (rules-engine task 609): what the host needs for the button that opens the tab, and for its `rules-notice` handler.
+// Docketing (rules-engine task 609): what the host needs for its `rules-notice` handler.
 // ---------------------------------------------------------------------------
-export {
-  DOCKETING_LABEL,
-  DOCKETING_WIDGET_TYPE,
-  noticeCountLabel,
-  useWaitingNoticeCount,
-} from './widgets/workspace/docketingEntry';
 export { announceNoticesArrived } from './widgets/workspace/noticesChanged';
 
 // ---------------------------------------------------------------------------

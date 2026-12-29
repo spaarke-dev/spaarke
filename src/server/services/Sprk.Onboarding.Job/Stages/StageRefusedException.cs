@@ -88,6 +88,21 @@ public static class StageCodes
     /// <summary>In the report: the columns that give somebody access are not known for every table.</summary>
     public const string ConferringColumnsUnknown = "ONBOARDING_CONFERRING_COLUMNS_UNKNOWN";
 
+    /// <summary>Whether Dataverse has the parents that rows name could not be told: a question failed, or its answer was not whole.</summary>
+    public const string ParentsUndecided = "ONBOARDING_PARENTS_UNDECIDED";
+
+    /// <summary>In the report: neither the batch nor Dataverse has the parent that a row names.</summary>
+    public const string ParentMissing = "ONBOARDING_PARENT_MISSING";
+
+    /// <summary>In the report: more than one row or record has the key by which a row names its parent.</summary>
+    public const string ParentNotUnique = "ONBOARDING_PARENT_NOT_UNIQUE";
+
+    /// <summary>In the report: the parent that a row names is a rejected row of the batch.</summary>
+    public const string ParentRejected = "ONBOARDING_PARENT_REJECTED";
+
+    /// <summary>In the report: a row fills more than one lookup of the second pass that files it.</summary>
+    public const string FilingAmbiguous = "ONBOARDING_FILING_AMBIGUOUS";
+
     /// <summary>A code list names a target that Dataverse does not have; the mapping summary names them.</summary>
     public const string CodeListsInvalid = "ONBOARDING_CODE_LISTS_INVALID";
 

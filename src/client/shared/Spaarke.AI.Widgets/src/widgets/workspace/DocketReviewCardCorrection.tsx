@@ -6,6 +6,8 @@
  * not saved: it then reads only, when the card no longer shows what the person started from or can no longer be decided. While a decision
  * is being saved the fields take no changes, because the answer may close the form.
  *
+ * A correction that can no longer be edited shows only what the person changed.
+ *
  * ADR-021: Fluent v9 and tokens only.
  */
 import * as React from 'react';
@@ -15,6 +17,7 @@ import {
   draftProblems,
   factLabels,
   hasProblems,
+  isTyped,
   type CorrectionDraft,
 } from './DocketReviewQueueWidgetModel';
 
@@ -26,7 +29,7 @@ export interface DocketReviewCardCorrectionProps {
   busy: boolean;
   /** True from the moment a decision is sent until it is done: the fields are then read-only and the form cannot be closed. */
   saving: boolean;
-  /** Another value moves keyboard focus back to the first field. */
+  /** Another value moves keyboard focus to the first field; none is moved before there is one. */
   focusKey?: number;
   onChange: (draft: CorrectionDraft) => void;
   onSubmit: () => void;
@@ -35,6 +38,7 @@ export interface DocketReviewCardCorrectionProps {
 
 export const CHANGE_A_VALUE_TEXT = 'Change a value to save a correction.';
 export const TYPED_VALUES_TEXT = 'What you typed. It can no longer be saved from here.';
+export const NOTHING_TYPED_TEXT = 'You had changed nothing. The suggestion can no longer be corrected from here.';
 
 const useStyles = makeStyles({
   form: {
@@ -70,9 +74,12 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
   const message = (problem: string | null) => (editable && problem ? problem : undefined);
   // Read-only, not disabled: the field keeps keyboard focus.
   const readOnly = !editable || saving;
+  const shows = (value: string, original: string) => editable || value !== original;
   const labels = factLabels(draft.facts);
   const first = React.useRef<HTMLInputElement>(null);
-  React.useEffect(() => first.current?.focus(), [focusKey]);
+  React.useEffect(() => {
+    if (focusKey) first.current?.focus();
+  }, [focusKey]);
 
   return (
     <form
@@ -83,37 +90,47 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
         if (editable && changed && !busy) onSubmit();
       }}
     >
-      {editable ? <Text weight="semibold">Correct the suggestion</Text> : <Text>{TYPED_VALUES_TEXT}</Text>}
-      <Field label="Event type code" validationMessage={message(problems.actionTypeCode)}>
-        <Input
-          ref={first}
-          value={draft.actionTypeCode}
-          readOnly={readOnly}
-          onChange={(_, data) => onChange({ ...draft, actionTypeCode: data.value })}
-        />
-      </Field>
-      <Field label="Office date" validationMessage={message(problems.officeDate)}>
-        <Input
-          type="date"
-          value={draft.officeDate}
-          readOnly={readOnly}
-          onChange={(_, data) => onChange({ ...draft, officeDate: data.value })}
-        />
-      </Field>
-      {draft.facts.map((fact, index) => (
-        <Field key={`${fact.name}-${index}`} label={labels[index]} validationMessage={message(problems.facts[index])}>
+      {editable ? (
+        <Text weight="semibold">Correct the suggestion</Text>
+      ) : (
+        <Text>{isTyped(draft) ? TYPED_VALUES_TEXT : NOTHING_TYPED_TEXT}</Text>
+      )}
+      {shows(draft.actionTypeCode, draft.originalActionTypeCode) ? (
+        <Field label="Event type code" validationMessage={message(problems.actionTypeCode)}>
           <Input
-            value={fact.value}
+            ref={first}
+            value={draft.actionTypeCode}
             readOnly={readOnly}
-            onChange={(_, data) =>
-              onChange({
-                ...draft,
-                facts: draft.facts.map((f, i) => (i === index ? { ...f, value: data.value } : f)),
-              })
-            }
+            onChange={(_, data) => onChange({ ...draft, actionTypeCode: data.value })}
           />
         </Field>
-      ))}
+      ) : null}
+      {shows(draft.officeDate, draft.originalOfficeDate) ? (
+        <Field label="Office date" validationMessage={message(problems.officeDate)}>
+          <Input
+            type="date"
+            value={draft.officeDate}
+            readOnly={readOnly}
+            onChange={(_, data) => onChange({ ...draft, officeDate: data.value })}
+          />
+        </Field>
+      ) : null}
+      {draft.facts.map((fact, index) =>
+        shows(fact.value, fact.original) ? (
+          <Field key={`${fact.name}-${index}`} label={labels[index]} validationMessage={message(problems.facts[index])}>
+            <Input
+              value={fact.value}
+              readOnly={readOnly}
+              onChange={(_, data) =>
+                onChange({
+                  ...draft,
+                  facts: draft.facts.map((f, i) => (i === index ? { ...f, value: data.value } : f)),
+                })
+              }
+            />
+          </Field>
+        ) : null
+      )}
       <div className={styles.buttons}>
         {editable ? (
           <Button appearance="primary" type="submit" disabledFocusable={!changed || busy}>

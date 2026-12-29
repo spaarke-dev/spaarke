@@ -151,6 +151,7 @@ public sealed class IntakeRunRedriveMarkerTests
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted, true)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown, true)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand, true)]
+    [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled, true)]
     [InlineData(EmailReturn.Holds.OutputKeptRestricted, true)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject, false)]
     [InlineData(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned, false)]
@@ -201,10 +202,13 @@ public sealed class IntakeRunRedriveMarkerTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task RecordRedrive_TwoAdministratorsAtOnce_TheFirstDecisionStands_AndTheRunEndsOnce(bool firstWithout, bool secondWithout)
+    [InlineData(true, false, CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled)]
+    [InlineData(false, true, CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled)]
+    public async Task RecordRedrive_TwoAdministratorsAtOnce_TheFirstDecisionStands_AndTheRunEndsOnce(
+        bool firstWithout, bool secondWithout, string detail = Decision)
     {
         var bed = new IntakeRunTestBed();
-        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, Decision);
+        var runId = await bed.HeldAtReturnAsync(IntakeRunCodes.ReturnReleaseFailed, detail);
         (bed.Door.HoldWith, bed.Door.HoldDetail) = (null, null);
 
         // The other administrator's write lands between this one's read and write.

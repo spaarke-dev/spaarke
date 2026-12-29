@@ -131,6 +131,14 @@
       "sortOrder": 14,
       "isDefault": false,
       "description": "spaarke-ontology-platform-r1. LegalWorkspace decisionRecords section (the Decision Record). Same row as scripts/seed-decision-records-workspace-layout.ps1. Added here by ISS-037 (2026-11-23): only the standalone script seeded it, so customer stamps never had it."
+    },
+    {
+      "name": "Docketing",
+      "sectionId": "docketing",
+      "layoutTemplateId": "single-column",
+      "sortOrder": 15,
+      "isDefault": false,
+      "description": "spaarke-rules-engine-r1 task 609 (owner, 2026-12-28). LegalWorkspace docketing section: the person's rules notices, and the suggested Actions that wait for a review."
     }
   ]
 }
