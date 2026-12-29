@@ -39,6 +39,9 @@ internal sealed partial class Issue4817AccessWorld
     public const string Matter = "sprk_matter";
     public const string WorkAssignment = "sprk_workassignment";
 
+    /// <summary>Appended to a licensed or linked user: <c>ExternalAccess:ImpersonatedRootSets:Enabled</c> is off, its default.</summary>
+    public const string SettingOff = " (setting off)";
+
     public const int Open = 100000000;
     public const int Restricted = 100000002;
 
@@ -79,8 +82,17 @@ internal sealed partial class Issue4817AccessWorld
     /// <summary>The calls of the request being measured.</summary>
     public RouteCallProfile Profile { get; } = new();
 
-    /// <summary>What Dataverse answers the licensed user holds itself, at Read.</summary>
+    /// <summary>The licensed user's own records: what Dataverse answers for it, or (setting off) what its membership walk reaches.</summary>
     public HashSet<(string Entity, Guid Id)> OwnRecords { get; } = new();
+
+    /// <summary>The own records the user or its team owns (setting off: the rest are reached through a lookup).</summary>
+    public HashSet<(string Entity, Guid Id)> OwnedRecords { get; } = new();
+
+    /// <summary>The own records on which Dataverse, asked about this user, refuses Read.</summary>
+    public HashSet<(string Entity, Guid Id)> RefusedRecords { get; } = new();
+
+    /// <summary>The licensed user is flagged external.</summary>
+    public bool ExternalUser { get; set; }
 
     /// <summary>What a standing grant reaches.</summary>
     public HashSet<(string Entity, Guid Id)> StandingRecords { get; } = new();
@@ -120,14 +132,14 @@ internal sealed partial class Issue4817AccessWorld
         _filing.Add(row);
     }
 
-    /// <summary>A Collaborate grant row: of <paramref name="contact"/>, or (none given) of the organization <see cref="Firm"/>.</summary>
+    /// <summary>A FullAccess grant row (more than a licensed user's own term gives): of <paramref name="contact"/>, or (none given) of the organization <see cref="Firm"/>.</summary>
     public void Grant(string entity, Guid record, Guid? contact, int state = 0, string expires = "2999-12-31") =>
         Add("sprk_externalrecordaccesses",
             ("_sprk_contact_value", contact), ("_sprk_organization_value", contact is null ? Firm : null),
             ("sprk_Organization", contact is null ? ActiveOrganization : null),
             ("_sprk_project_value", entity == Project ? record : null), ("_sprk_matter_value", entity == Matter ? record : null),
             ("_sprk_workassignment_value", entity == WorkAssignment ? record : null),
-            ("sprk_accesslevel", (int)ExternalAccessLevel.Collaborate), ("statecode", state), ("sprk_expiresdate", expires));
+            ("sprk_accesslevel", (int)ExternalAccessLevel.FullAccess), ("statecode", state), ("sprk_expiresdate", expires));
 
     /// <summary>A no-access entry: a contact or an organization, kept off one record or off every record that names an organization.</summary>
     public void NoAccess(Guid? contact = null, Guid? organization = null, Guid? record = null, Guid? recordsOf = null) =>
@@ -162,11 +174,12 @@ internal sealed partial class Issue4817AccessWorld
         {
             User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("tid", "tenant-4817") }, "test")),
         });
-        var sets = Evaluator(request);
+        var dataverseDecides = !caller.EndsWith(SettingOff, StringComparison.Ordinal);
+        var sets = Evaluator(request, dataverseDecides);
         if (caller == "partner")
             return await CiamContactPrincipalStrategy.ComposeAsync(sets, Contact, "p@x.test", "oid", CancellationToken.None, types);
 
-        var principal = (caller switch
+        var principal = (caller.Replace(SettingOff, "", StringComparison.Ordinal) switch
         {
             "contact" => WorkforcePrincipalResolution.ForContact(Contact, "oid", "tid"),
             "linked user" => WorkforcePrincipalResolution.ForSystemUser(
@@ -176,7 +189,7 @@ internal sealed partial class Issue4817AccessWorld
         return await WorkforcePrincipalStrategy.ComposeAsync(sets, principal, "p@x.test", CancellationToken.None, types);
     }
 
-    private AccessibleRecordSetService Evaluator(IHttpContextAccessor request)
+    private AccessibleRecordSetService Evaluator(IHttpContextAccessor request, bool dataverseDecides)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Dataverse:ServiceUrl"] = "https://org.test" }).Build();
@@ -190,15 +203,18 @@ internal sealed partial class Issue4817AccessWorld
             new SubjectStandingGrantReader(Profile.Wrap(StandingRows(), "SDK (standing grants)"), NullLogger<SubjectStandingGrantReader>.Instance),
             new NoAccessListReader(new HttpClient(new Wire(this)), configuration, credential, NullLogger<NoAccessListReader>.Instance, request),
             Profile.Wrap<IContactIdentityStore>(_identities, "identity store"),
-            Profile.Wrap(AccessibleRecordSetTestFactory.InternalSystemUsers(), "internal/external lookup"),
+            Profile.Wrap(AccessibleRecordSetTestFactory.InternalSystemUsers(ExternalUser ? new[] { SystemUser } : Array.Empty<Guid>()), "internal/external lookup"),
             filing,
             NullLogger<AccessibleRecordSetService>.Instance,
+            principalRights: new NoAccessEnforcementStore(
+                new HttpClient(new Wire(this)), configuration, credential, NullLogger<NoAccessEnforcementStore>.Instance),
+            rightsCache: _cache,
             httpContextAccessor: request,
             impersonatedRootSets: new CappedRootSets(this, new ImpersonatedRootSetSource(
                 Profile.Wrap(OwnTerm(), "impersonated read"), _cache, NullLogger<ImpersonatedRootSetSource>.Instance, request)),
             externalAccessOptions: Options.Create(new ExternalAccessOptions
             {
-                ImpersonatedRootSets = new ImpersonatedRootSetsOptions { Enabled = true },
+                ImpersonatedRootSets = new ImpersonatedRootSetsOptions { Enabled = dataverseDecides },
             }));
     }
 
@@ -238,6 +254,16 @@ internal sealed partial class Issue4817AccessWorld
                 var ids = StandingRecords.Where(r => r.Entity == entity).Select(r => r.Id).ToArray();
                 return new MembershipResponse(
                     entity, new PersonIdentity(Guid.Empty, ContactId: contact), ids, new Dictionary<string, IReadOnlyList<Guid>>(), ids.Length,
+                    DateTimeOffset.MaxValue, entity == CappedEntity ? "more" : null);
+            });
+        membership
+            .Setup(m => m.ResolveAsync(SystemUser, It.IsAny<string>(), It.IsAny<MembershipResolveOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid user, string entity, MembershipResolveOptions? options, CancellationToken _) =>
+            {
+                var records = options?.IdentityTypes is null ? OwnRecords : OwnedRecords;
+                var ids = records.Where(r => r.Entity == entity).Select(r => r.Id).ToArray();
+                return new MembershipResponse(
+                    entity, new PersonIdentity(user), ids, new Dictionary<string, IReadOnlyList<Guid>>(), ids.Length,
                     DateTimeOffset.MaxValue, entity == CappedEntity ? "more" : null);
             });
         return membership.Object;
@@ -293,6 +319,11 @@ internal sealed partial class Issue4817AccessWorld
             {
                 body = rows.Single(r => string.Equals(Text(r["contactid"]), key.Groups[1].Value, StringComparison.OrdinalIgnoreCase));
             }
+            else if (PrincipalAccess().Match(path) is { Success: true } asked && Guid.Parse(asked.Groups[1].Value) == SystemUser)
+            {
+                var refused = world.RefusedRecords.Any(r => r.Entity + "s" == asked.Groups[2].Value && r.Id == Guid.Parse(asked.Groups[3].Value));
+                body = new { AccessRights = refused ? "None" : "ReadAccess" };
+            }
             else
             {
                 var options = path[(path.IndexOf('?') + 1)..].Split("&$").Select(o => o.TrimStart('$').Split('=', 2))
@@ -314,6 +345,9 @@ internal sealed partial class Issue4817AccessWorld
 
     [GeneratedRegex(@"^contacts\(([0-9a-fA-F-]{36})\)")]
     private static partial Regex ByKey();
+
+    [GeneratedRegex(@"^systemusers\(([0-9a-fA-F-]{36})\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipalAccess\(.*""(\w+)\(([0-9a-fA-F-]{36})\)""")]
+    private static partial Regex PrincipalAccess();
 
     private static string? Text(object? value) => value switch
     {

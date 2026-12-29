@@ -16,8 +16,17 @@ namespace Sprk.Bff.Api.Tests.Integration.Regression;
 public sealed class Issue4817_RealEvaluatorTests
 {
     private static readonly ExternalGrantRootType[] Types = Enum.GetValues<ExternalGrantRootType>();
-    private static readonly string[] Callers = { "licensed user", "contact", "partner" };
-    private static readonly AccessRights Collaborate = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate);
+
+    /// <summary>The same user with <c>ExternalAccess:ImpersonatedRootSets:Enabled</c> off, its default: the membership walk decides its own records.</summary>
+    private const string LicensedUserOff = "licensed user" + SettingOff;
+
+    private static readonly string[] Callers = { "licensed user", LicensedUserOff, "contact", "partner" };
+
+    /// <summary>What every grant row gives.</summary>
+    private static readonly AccessRights Granted = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.FullAccess);
+
+    /// <summary>What the membership walk gives on an open record (setting off).</summary>
+    private const AccessRights Membership = AccessRights.Read | AccessRights.Write | AccessRights.Create;
 
     private static readonly Guid OtherRecordFirm = Id(0xf3);
 
@@ -75,40 +84,43 @@ public sealed class Issue4817_RealEvaluatorTests
         return world;
     }
 
-    /// <summary>Each case's world, and what is left on the judged record for a licensed user (its own right in Dataverse, or nothing).</summary>
-    private static (Issue4817AccessWorld World, AccessRights LicensedUserKeeps) Case(string name)
+    /// <summary>
+    /// Each case's world, and what is left on the judged record for a licensed user: its own right, or nothing. With the setting off the own
+    /// right is the membership term's, and on a secure record what Dataverse confirms (Read).
+    /// </summary>
+    private static (Issue4817AccessWorld World, AccessRights LicensedUserKeeps, AccessRights KeepsWithTheSettingOff) Case(string name)
     {
         Issue4817AccessWorld world;
         switch (name)
         {
             case "a revoked grant":
                 world = World(grantJudged: false, standing: false);
-                return (With(world, e => world.Grant(e, Judged(e), Contact, state: 1)), AccessRights.Read);
+                return (With(world, e => world.Grant(e, Judged(e), Contact, state: 1)), AccessRights.Read, Membership);
             case "an expired grant":
                 world = World(grantJudged: false, standing: false);
-                return (With(world, e => world.Grant(e, Judged(e), Contact, expires: "2001-01-01")), AccessRights.Read);
+                return (With(world, e => world.Grant(e, Judged(e), Contact, expires: "2001-01-01")), AccessRights.Read, Membership);
             case "a no-access entry for the contact":
                 world = World();
-                return (With(world, e => world.NoAccess(contact: Contact, record: Judged(e))), AccessRights.Read);
+                return (With(world, e => world.NoAccess(contact: Contact, record: Judged(e))), AccessRights.Read, Membership);
             case "a no-access entry for the contact's organization":
                 world = World();
-                return (With(world, e => world.NoAccess(organization: Firm, record: Judged(e))), AccessRights.Read);
+                return (With(world, e => world.NoAccess(organization: Firm, record: Judged(e))), AccessRights.Read, Membership);
             case "a no-access entry for an organization the record names":
                 world = World(judgedFirm: OtherRecordFirm);
                 world.NoAccess(contact: Contact, recordsOf: OtherRecordFirm);
-                return (world, AccessRights.Read);
+                return (world, AccessRights.Read, Membership);
             case "a restricted record":
-                return (World(permission: Restricted), AccessRights.Read);
+                return (World(permission: Restricted), AccessRights.Read, Membership);
             case "a secure matter above, held through the organization":
-                return (World(throughOrganization: true, secureMatter: true), AccessRights.Read);
+                return (World(throughOrganization: true, secureMatter: true), AccessRights.Read, AccessRights.Read);
             case "a no-access entry on the secure matter above":
                 world = World(secureMatter: true, standing: false);
                 world.NoAccess(contact: Contact, record: Judged(Matter));
-                return (world, AccessRights.None);
+                return (world, AccessRights.None, AccessRights.None);
             case "a no-access entry for an organization the secure matter above names":
                 world = World(secureMatter: true, standing: false, judgedFirm: OtherRecordFirm, onlyTheMatterNamesIt: true);
                 world.NoAccess(organization: Firm, recordsOf: OtherRecordFirm);
-                return (world, AccessRights.None);
+                return (world, AccessRights.None, AccessRights.None);
             default:
                 throw new ArgumentOutOfRangeException(nameof(name), name, null);
         }
@@ -142,10 +154,11 @@ public sealed class Issue4817_RealEvaluatorTests
 
         // The rule acts: the judged record lost what the kept one has, in the full composition and in the narrow one.
         var entity = EntityOf(type);
-        var left = caller == "licensed user" ? Case(name).LicensedUserKeeps : AccessRights.None;
+        var (_, keeps, keepsWithTheSettingOff) = Case(name);
+        var left = caller switch { "licensed user" => keeps, LicensedUserOff => keepsWithTheSettingOff, _ => AccessRights.None };
         foreach (var composed in new[] { all, one })
         {
-            composed.Principal.RightsOn(type, Kept(entity)).Should().Be(Collaborate, "the kept record keeps its grant");
+            composed.Principal.RightsOn(type, Kept(entity)).Should().Be(Granted, "the kept record keeps its grant");
             composed.Principal.RightsOn(type, Judged(entity)).Should().Be(left);
             composed.SetFor(entity)!.Rights.ContainsKey(Judged(entity)).Should().Be(left != AccessRights.None);
         }
@@ -154,6 +167,7 @@ public sealed class Issue4817_RealEvaluatorTests
     /// <summary>A project files a work assignment as a matter does: the secure project, not a matter, judges it.</summary>
     [Theory]
     [InlineData("licensed user")]
+    [InlineData(LicensedUserOff)]
     [InlineData("contact")]
     [InlineData("partner")]
     public async Task AWorkAssignmentUnderASecureProject_AnswersAsItDoesOverAllThree(string caller)
@@ -178,8 +192,49 @@ public sealed class Issue4817_RealEvaluatorTests
         var one = await New().ComposeAsync(caller, ExternalRootTypes.Of(type));
 
         SameAnswer(one, all, type);
-        one.Principal.RightsOn(type, Kept(WorkAssignment)).Should().Be(Collaborate);
-        one.Principal.RightsOn(type, Judged(WorkAssignment)).Should().Be(caller == "licensed user" ? AccessRights.Read : AccessRights.None);
+        one.Principal.RightsOn(type, Kept(WorkAssignment)).Should().Be(Granted);
+        one.Principal.RightsOn(type, Judged(WorkAssignment)).Should().Be(caller.StartsWith("licensed user") ? AccessRights.Read : AccessRights.None);
+    }
+
+    /// <summary>
+    /// The rules only the membership walk has (setting off), on a secure matter and what is filed under it: a record reached through a lookup
+    /// is kept only when Dataverse confirms Read, one the user owns is kept as it is, and a user flagged external keeps no restricted record.
+    /// </summary>
+    [Theory]
+    [InlineData("refused by Dataverse", AccessRights.None)]
+    [InlineData("confirmed by Dataverse", AccessRights.Read)]
+    [InlineData("owned", Membership)]
+    [InlineData("restricted, for a user flagged external", AccessRights.None)]
+    public async Task OneType_AnswersAsItDoesOverAllThree_ForAUsersOwnRecords_WithTheSettingOff(string name, AccessRights left)
+    {
+        Issue4817AccessWorld New()
+        {
+            var restricted = name.StartsWith("restricted");
+            var world = World(throughOrganization: true, secureMatter: !restricted, permission: restricted ? Restricted : Open);
+            world.ExternalUser = restricted;
+            foreach (var entity in Entities)
+            {
+                if (name.StartsWith("refused"))
+                    world.RefusedRecords.Add((entity, Judged(entity)));
+                if (name == "owned")
+                    world.OwnedRecords.Add((entity, Judged(entity)));
+            }
+
+            return world;
+        }
+
+        foreach (var type in Types)
+        {
+            var all = await New().ComposeAsync(LicensedUserOff, types: null);
+            var one = await New().ComposeAsync(LicensedUserOff, ExternalRootTypes.Of(type));
+
+            SameAnswer(one, all, type);
+            foreach (var composed in new[] { all, one })
+            {
+                composed.Principal.RightsOn(type, Kept(EntityOf(type))).Should().Be(Granted);
+                composed.Principal.RightsOn(type, Judged(EntityOf(type))).Should().Be(left, $"{type}, {name}");
+            }
+        }
     }
 
     // ── a licensed user with a separate linked home contact ──────────────────────────────────────────────────────────
@@ -204,24 +259,27 @@ public sealed class Issue4817_RealEvaluatorTests
     private static Guid Own(string entity) => Id(entity switch { Project => 0xa3, Matter => 0xb3, _ => 0xd3 });
 
     [Theory]
-    [InlineData(ExternalGrantRootType.Project)]
-    [InlineData(ExternalGrantRootType.Matter)]
-    [InlineData(ExternalGrantRootType.WorkAssignment)]
-    public async Task OneType_AnswersAsItDoesOverAllThree_ForWhatALinkedContactsGrantsOpen(ExternalGrantRootType type)
+    [InlineData("", ExternalGrantRootType.Project)]
+    [InlineData("", ExternalGrantRootType.Matter)]
+    [InlineData("", ExternalGrantRootType.WorkAssignment)]
+    [InlineData(SettingOff, ExternalGrantRootType.Project)]
+    [InlineData(SettingOff, ExternalGrantRootType.Matter)]
+    [InlineData(SettingOff, ExternalGrantRootType.WorkAssignment)]
+    public async Task OneType_AnswersAsItDoesOverAllThree_ForWhatALinkedContactsGrantsOpen(string setting, ExternalGrantRootType type)
     {
         var entity = EntityOf(type);
-        var all = await LinkedWorld().ComposeAsync("linked user", types: null);
-        var one = await LinkedWorld().ComposeAsync("linked user", ExternalRootTypes.Of(type));
+        var all = await LinkedWorld().ComposeAsync("linked user" + setting, types: null);
+        var one = await LinkedWorld().ComposeAsync("linked user" + setting, ExternalRootTypes.Of(type));
 
         SameAnswer(one, all, type);
         all.Principal.LinkedContactOnlyRights.Should().HaveCount(3, "the linked contact opens one record of each type");
         one.Principal.LinkedContactOnlyRights.Should().Equal(
-            new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(type, Kept(entity))] = Collaborate });
+            new Dictionary<(ExternalGrantRootType, Guid), AccessRights> { [(type, Kept(entity))] = Granted });
         one.SetFor(entity)!.Rights.Should().BeEquivalentTo(
-            new Dictionary<Guid, AccessRights> { [Kept(entity)] = Collaborate, [Own(entity)] = AccessRights.Read });
+            new Dictionary<Guid, AccessRights> { [Kept(entity)] = Granted, [Own(entity)] = setting == SettingOff ? Membership : AccessRights.Read });
 
         // Without the link the same user holds only its own record.
-        var unlinked = await LinkedWorld().ComposeAsync("licensed user", ExternalRootTypes.Of(type));
+        var unlinked = await LinkedWorld().ComposeAsync("licensed user" + setting, ExternalRootTypes.Of(type));
         unlinked.SetFor(entity)!.RecordIds.Should().Equal(Own(entity));
         unlinked.Principal.LinkedContactOnlyRights.Should().BeEmpty();
     }
@@ -232,7 +290,7 @@ public sealed class Issue4817_RealEvaluatorTests
     public static TheoryData<string, ExternalGrantRootType, ExternalGrantRootType> CappedSets()
     {
         var data = new TheoryData<string, ExternalGrantRootType, ExternalGrantRootType>();
-        foreach (var caller in new[] { "licensed user", "contact" })
+        foreach (var caller in new[] { "licensed user", LicensedUserOff, "contact" })
             foreach (var capped in Types)
                 foreach (var type in Types)
                     data.Add(caller, capped, type);
@@ -287,9 +345,10 @@ public sealed class Issue4817_RealEvaluatorTests
 
     /// <summary>
     /// The calls of one request, per caller kind and statement: "cold" is the first request, "warm" the second one of the same caller, whose
-    /// grant set and own-record sets (the only cached answers) are already cached. Two records of each type: one matter is secure, and one
-    /// project and one work assignment are filed under it; the contact belongs to one organization and holds a standing grant. A call is one
-    /// request at the Web API, the SDK, the identity store or the impersonated read; the membership resolver and the internal/external lookup count one per call of them.
+    /// grant set, own-record sets and (setting off) confirmed rights, the only cached answers, are already cached. Two records of each type: one
+    /// matter is secure, and one project and one work assignment are filed under it; the contact belongs to one organization and holds a
+    /// standing grant. A call is one request at the Web API, the SDK, the identity store or the impersonated read; the membership resolver and
+    /// the internal/external lookup count one per call of them.
     /// </summary>
     public static TheoryData<string, string, int, int> Counts() => new()
     {
@@ -298,6 +357,11 @@ public sealed class Issue4817_RealEvaluatorTests
         { "licensed user", "M", 14, 10 },
         { "licensed user", "W", 17, 13 },
         { "licensed user", "PMW", 29, 23 },
+        { LicensedUserOff, "none", 0, 0 },
+        { LicensedUserOff, "P", 20, 16 },
+        { LicensedUserOff, "M", 16, 12 },
+        { LicensedUserOff, "W", 19, 15 },
+        { LicensedUserOff, "PMW", 35, 29 },
         { "contact", "none", 0, 0 },
         { "contact", "P", 17, 14 },
         { "contact", "M", 13, 10 },
