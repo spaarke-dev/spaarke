@@ -63,9 +63,11 @@ public sealed class MappingPlan : IEquatable<MappingPlan>
         IEnumerable<FieldMappingRuleEntity>? rules = null,
         IReadOnlyDictionary<string, ColumnMetadata>? sourceColumns = null,
         IReadOnlyDictionary<string, ColumnMetadata>? targetColumns = null,
-        IEnumerable<string>? conferringColumns = null)
+        IEnumerable<string>? conferringColumns = null,
+        Guid? profileId = null)
     {
         State = state;
+        ProfileId = profileId;
         SourceTable = sourceTable?.Trim().ToLowerInvariant();
         Rules = rules is null
             ? []
@@ -94,22 +96,28 @@ public sealed class MappingPlan : IEquatable<MappingPlan>
     /// <param name="sourceColumns">The source table's whole column metadata.</param>
     /// <param name="targetColumns">The target table's whole column metadata.</param>
     /// <param name="conferringColumns">The target's access-conferring columns; null when they are not known.</param>
+    /// <param name="profileId">The profile the rules are of (<see cref="ProfileId"/>).</param>
     public static MappingPlan Found(
         string sourceTable,
         IEnumerable<FieldMappingRuleEntity> rules,
         IReadOnlyDictionary<string, ColumnMetadata> sourceColumns,
         IReadOnlyDictionary<string, ColumnMetadata> targetColumns,
-        IEnumerable<string>? conferringColumns)
+        IEnumerable<string>? conferringColumns,
+        Guid? profileId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceTable);
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(sourceColumns);
         ArgumentNullException.ThrowIfNull(targetColumns);
-        return new MappingPlan(MappingPlanState.Found, sourceTable, rules, sourceColumns, targetColumns, conferringColumns);
+        return new MappingPlan(MappingPlanState.Found, sourceTable, rules, sourceColumns, targetColumns, conferringColumns, profileId);
     }
 
     /// <summary>Undetermined, no profile, several, or found.</summary>
     public MappingPlanState State { get; }
+
+    /// <summary>The active profile, for a report and for the hash of the rules; null when the plan is not found, or its reader did not say.
+    /// It decides nothing.</summary>
+    public Guid? ProfileId { get; }
 
     /// <summary>The table the rules read, lower case; null unless the plan is found.</summary>
     public string? SourceTable { get; }
@@ -131,6 +139,7 @@ public sealed class MappingPlan : IEquatable<MappingPlan>
         other is not null
         && State == other.State
         && SourceTable == other.SourceTable
+        && ProfileId == other.ProfileId
         && Rules.Select(RuleValues).SequenceEqual(other.Rules.Select(RuleValues))
         && SameColumns(SourceColumns, other.SourceColumns)
         && SameColumns(TargetColumns, other.TargetColumns)

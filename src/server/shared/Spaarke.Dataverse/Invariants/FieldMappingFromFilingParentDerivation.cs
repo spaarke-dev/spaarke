@@ -1,3 +1,5 @@
+using Spaarke.Dataverse.FieldMapping;
+
 namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
@@ -32,9 +34,12 @@ public sealed class FieldMappingFromFilingParentDerivation : IRowDerivation
         _judgment.FactsNeeded(row);
 
     /// <inheritdoc />
-    public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
-        DerivationResult.Propose(
-            PlanFor(row, context, refs).Fill.ToDictionary(pair => pair.Key, object? (pair) => pair.Value, StringComparer.Ordinal));
+    public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
+    {
+        var fill = PlanFor(row, context, refs);
+        var proposed = fill.Fill.ToDictionary(pair => pair.Key, object? (pair) => pair.Value, StringComparer.Ordinal);
+        return DerivationResult.Propose(proposed) with { Fill = fill };
+    }
 
     /// <summary>What <paramref name="row"/> gets from its filing parent, and what became of each rule target. Pure. The row is one the
     /// stamp and level derivations have run on, or a stored one.</summary>
@@ -42,4 +47,19 @@ public sealed class FieldMappingFromFilingParentDerivation : IRowDerivation
     /// differ between a Create and an Update.</remarks>
     public FilingParentFill PlanFor(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
         _judgment.Judge(row, context, refs);
+
+    /// <summary>The tables a rule can copy from on a load, in ordinal order: the filing parents of the table, people and firms not.</summary>
+    public IReadOnlyList<string> SourceTables => _judgment.SourceTables;
+
+    /// <summary>Why a load fills <paramref name="column"/> from no rule of <paramref name="plan"/>, on any row: a
+    /// <see cref="LoadedMappingReason"/>, a <see cref="FieldMappingReason"/> or the code of the refusal, as <see cref="PlanFor"/> gives it for
+    /// a row; null when it may.</summary>
+    /// <param name="column">The target column of a rule, in normal form.</param>
+    /// <param name="plan">The found plan the rule is of.</param>
+    public string? WhyNeverFilled(string column, MappingPlan plan)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(column);
+        ArgumentNullException.ThrowIfNull(plan);
+        return _judgment.WhyNeverFilled(column, plan);
+    }
 }
