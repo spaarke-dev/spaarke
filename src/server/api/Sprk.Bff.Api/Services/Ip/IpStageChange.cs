@@ -194,10 +194,11 @@ internal static partial class IpStageChange
 
         // ── Who the caller is, and their Write and Append on the right, as the caller, before any rule: no rule's refusal reaches a caller
         // who could not make the change ───────────────────────────────────────────────────────────────────────────────
-        // The same check then compares the stored status the rules decide on with the application's read of it.
+        // The same check then compares the stored status the rules decide on with the application's read of it, which also gives the base dates.
         var (onRight, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (notHeld is not null)
             return notHeld;
+        stored = onRight!.Stored;
 
         // ── The right as it will be, and its status ─────────────────────────────────────────────────────────────────────────
         var (status, moveRefusal) = await ResolveMoveAsync(
@@ -236,7 +237,7 @@ internal static partial class IpStageChange
         // caller names is written as given and a null clears its column.
         var alreadyThere = stored.Values.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) && Equals(storedStage, stage.Id);
         var stamps = !alreadyThere && string.Equals(stage.Code, IpStatusRules.ApprovedToFileStageCode, StringComparison.OrdinalIgnoreCase);
-        var actingUser = onRight!.ActingUser;
+        var actingUser = onRight.ActingUser;
         var approval = stamps
             ? IpStatusRules.StampApproval(stage.Code, given, actingUser, DateOnly.FromDateTime(now.UtcDateTime))
             : given;
@@ -457,8 +458,8 @@ internal static partial class IpStageChange
                 return (null, NotConfirmed(id, RightFaultedCode, logger, traceId, fault: ex.GetType().Name));
             }
 
-            var unconfirmed = await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-STAGE-CHANGE]", traceId, ct).ConfigureAwait(false);
-            return unconfirmed is null ? (new CallerOnRight(id, actingUser, stored), null) : (null, unconfirmed);
+            var (confirmed, unconfirmed) = await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-STAGE-CHANGE]", traceId, ct).ConfigureAwait(false);
+            return unconfirmed is null ? (new CallerOnRight(id, actingUser, confirmed!), null) : (null, unconfirmed);
         }
     }
 
@@ -558,8 +559,8 @@ internal static partial class IpStageChange
     /// <summary>
     /// The ONE application write of a routine stage change: exactly the checked columns, in one update, conditional on the version read before the
     /// check. <c>null</c> when it committed; a version that moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>; any other failure (the right
-    /// deleted in between, Dataverse throttling) is 500 <see cref="IpErrorCodes.CheckFailed"/>, which cannot say whether it was saved
-    /// (<c>OutcomeUnknown</c>).
+    /// deleted in between, Dataverse throttling, no answer) is 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>: this one update's fault does not say
+    /// whether it was saved (<c>OutcomeUnknown</c>).
     /// </summary>
     private static async Task<(IResult? NotWritten, bool OutcomeUnknown)> WriteStageAsync(
         CheckedWrite write, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
@@ -580,7 +581,7 @@ internal static partial class IpStageChange
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError("[IP-STAGE-CHANGE] {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", id, ex.GetType().Name, traceId);
-            return (IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            return (IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
                 "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId), true);
         }
     }
@@ -867,8 +868,9 @@ internal static partial class IpStageChange
                 DecisionRecordRefusalReason.IpCloseRightChanged or DecisionRecordRefusalReason.IpCloseAlreadyRecorded =>
                     IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
                         "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId),
-                DecisionRecordRefusalReason.CreateFailed =>
-                    IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                // The transaction was refused, so it was rolled back: the last answer below.
+                DecisionRecordRefusalReason.CreateFailed when !IpKeyFieldChange.TransactionRefused(ex.InnerException) =>
+                    IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
                         "The close could not be confirmed. Reload the record to see whether it was closed before trying again.", traceId),
                 _ => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                     "The close could not be recorded as a Decision, so nothing was changed.", traceId),

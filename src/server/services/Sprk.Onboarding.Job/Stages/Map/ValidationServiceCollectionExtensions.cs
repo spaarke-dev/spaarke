@@ -1,4 +1,10 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Registry.QualityRules;
+using Sprk.Onboarding.Job.Stages.Validate;
+using Sprk.Onboarding.Job.Stages.Validate.Checks;
 
 namespace Sprk.Onboarding.Job.Stages.Map;
 
@@ -8,11 +14,35 @@ namespace Sprk.Onboarding.Job.Stages.Map;
 /// </summary>
 public static class ValidationServiceCollectionExtensions
 {
-    public static IServiceCollection AddOnboardingValidation(this IServiceCollection services)
+    public static IServiceCollection AddOnboardingValidation(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddOnboardingStage<MapStage>(StageNames.Map);
+        services.AddOnboardingStage<ValidateStage>(StageNames.Validate);
+
+        services.AddSingleton<IValidateOptions<ValidationOptions>, ValidationOptionsValidator>();
+        services.AddOptions<ValidationOptions>().Bind(configuration.GetSection(ValidationOptions.SectionName)).ValidateOnStart();
+        services.AddSingleton<MappedRowReader>();
+        services.AddSingleton<DecisionLists>();
+        services.AddSingleton<AcceptedRows>();
+        services.AddSingleton<ValidationReportWriter>();
+        services.AddSingleton<MappingSummaryReader>();
+        services.AddSingleton<PolicyStep>();
+        services.AddSingleton<OwnerStep>();
+        services.AddSingleton<KeyIndexes>();
+        services.AddSingleton<ParentRecords>();
+        services.AddSingleton<ParentCascade>();
+        services.AddSingleton<IValidationCheck, SchemaCheck>();
+        services.AddSingleton<IValidationCheck, VolumeCheck>();
+        services.AddSingleton<IValidationCheck, ReferentialCheck>();
+        services.AddSingleton<IValidationCheck, SourceKeyCheck>();
+        services.AddSingleton<IValidationCheck, PlausibilityCheck>();
+        services.AddSingleton<IQualityRule, RequiredRule>();
+        services.AddSingleton<IQualityRule, RangeRule>();
+        services.AddSingleton<IQualityRule, OneOfRule>();
+        services.AddSingleton<IQualityRule, DateOrderRule>();
 
         return services;
     }

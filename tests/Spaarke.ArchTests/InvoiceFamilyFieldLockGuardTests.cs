@@ -405,7 +405,7 @@ public class InvoiceFamilyFieldLockGuardTests
 
         // Not a family table: the IP module's typed key-field change (spaarke-ip-module-r1 task 021).
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
-            "PATCHes, as the caller, a sprk_ipright or sprk_ipfamily only (IpKeyFieldChange.FieldsByTable), and only their key fields "
+            "Writes, as the caller or, with another filing date, as the application, a sprk_ipright or sprk_ipfamily only (IpKeyFieldChange.FieldsByTable), and only their key fields "
             + "(ParseChange refuses any other column): no invoice-family table, so no locked column."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
             "spaarke-ip-module-r1 task 035: PATCHes, as the caller, a sprk_ipinventorlink or sprk_ipownership only (IpPartyChange.EntitySetByTable), "

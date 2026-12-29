@@ -15,7 +15,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// <summary>
 /// spaarke-ip-module-r1: the filing date of a right whose parent or filing type changes. On a phase route it is the one recorded on the PCT
 /// application, set in the same write; a filing type that enters or leaves the phase routes with none recorded asks the change to name it; a
-/// person who can't open the stored parent changes neither. The parents are read as the caller only (the application's mock is strict).
+/// person who can't open the stored parent changes neither. The parents are read as the caller; of one they opened without a date the application is asked
+/// whether one is stored (its mock is strict).
 /// </summary>
 public partial class IpKeyFieldChangeTests
 {
@@ -51,6 +52,7 @@ public partial class IpKeyFieldChangeTests
                 ["_sprk_filingtypeid_value"] = PctType.ToString("D"),
                 ["_sprk_officeid_value"] = Office.ToString("D"),
                 ["sprk_filingdate"] = date,
+                ["versionnumber"] = 3L,
             };
         }
 
@@ -84,21 +86,28 @@ public partial class IpKeyFieldChangeTests
 
     private static (string, object?) Filed(string? date) => ("sprk_filingdate", date);
 
-    /// <summary>The one write's filing date: its text, <c>"null"</c> for a clear, or <c>"kept"</c> when the write does not name it.</summary>
+    /// <summary>The one write's filing date: its text, <c>"null"</c> for a clear, or <c>"kept"</c> when the write does not name it. A write that names it is the
+    /// application's, one that does not is the caller's own.</summary>
     private string WrittenFilingDate()
     {
+        if (_transactions.Count > 0)
+        {
+            var right = WrittenByTheApplication();
+            right.Attributes.Should().ContainKey("sprk_filingdate", "a change without another date is the caller's own write");
+            return right["sprk_filingdate"] is DateTime day ? day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : "null";
+        }
+
         var (_, json, version) = _caller.Patches.Should().ContainSingle().Subject;
         version.Should().Be(Version);
         using var written = JsonDocument.Parse(json);
-        return written.RootElement.TryGetProperty("sprk_filingdate", out var date)
-            ? date.ValueKind == JsonValueKind.Null ? "null" : date.GetString()!
-            : "kept";
+        written.RootElement.TryGetProperty("sprk_filingdate", out _).Should().BeFalse("the caller writes no filing date here");
+        return "kept";
     }
 
     private ProblemHttpResult Refused(IResult result, string code, int status = StatusCodes.Status400BadRequest)
     {
         var problem = Problem(result, status, code);
-        _caller.Patches.Should().BeEmpty();
+        NothingWritten();
         var all = JsonSerializer.Serialize(problem.ProblemDetails);
         foreach (var held in new[] { "2023-", PctOne.ToString("D"), PctTwo.ToString("D") })
             all.Should().NotContain(held, "a refusal holds neither the date nor the record");
@@ -116,7 +125,7 @@ public partial class IpKeyFieldChangeTests
 
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-07-01");
-        _caller.Patches[0].Json.Should().Contain("sprk_ParentRightId@odata.bind").And.NotContain(IpKeyChangePerson.Column, "the write is the caller's own");
+        WrittenByTheApplication()["sprk_parentrightid"].Should().Be(new EntityReference("sprk_ipright", PctTwo));
     }
 
     [Fact]
@@ -139,7 +148,7 @@ public partial class IpKeyFieldChangeTests
         (await Change(Body(Parent(PctTwo), Filed("2023-07-01")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-07-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         PhaseWorld(onPhase: false, PctOne, "2023-06-01");
         (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept", "it is the recorded one already");
@@ -163,11 +172,11 @@ public partial class IpKeyFieldChangeTests
         (await Change(Body(next, Filed("2024-03-01")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2024-03-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         (await Change(Body(next, Filed("2023-06-01")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept", "the person says the stored date is right");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         var cleared = await Change(Body(next, Filed(null)));
         if (leaves && active)
         {
@@ -267,6 +276,101 @@ public partial class IpKeyFieldChangeTests
         Refused(await Change(Body(Type(FilingType), Filed("2023-06-01"))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
     }
 
+    /// <summary>A named filing type with no known route: what its right's filing date comes from is not known, before and after the change.</summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData(659490012L, true)]
+    [InlineData(659490012L, false)]
+    public async Task AFilingTypeWithNoKnownRoute_IsCheckFailed_AndNothingIsWritten(long? route, bool stored)
+    {
+        PhaseWorld(onPhase: !stored, PctOne, "2023-06-01");
+        _caller.Rows[TypeRow(FilingType)]["sprk_route"] = route;
+
+        foreach (var body in new[] { Body(Type(stored ? PhaseType : FilingType)), Body(Type(stored ? PhaseType : FilingType), Filed("2024-01-01")) })
+            Refused(await Change(body), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    // ── A parent whose filing date is not in the caller's read ──────────────────────────────────────────────────────────
+
+    /// <summary>The stored parent or the new one, opened by the caller, holds a filing date that is not in their read: the answer of a parent they can't open.</summary>
+    [Theory]
+    [InlineData("the stored parent", false)]
+    [InlineData("the new parent", false)]
+    [InlineData("the new type's parent", false)]
+    [InlineData("the stored parent", true)]
+    [InlineData("the new parent", true)]
+    [InlineData("the new type's parent", true)]
+    public async Task AParentWithAStoredDateTheCallersReadDoesNotHold_IsTheRefusalOfAParentTheyCantOpen_NeverNoneRecorded(string which, bool part)
+    {
+        var entering = which == "the new type's parent";
+        PhaseWorld(onPhase: !entering, PctOne, "2024-02-02");
+        if (part)
+        {
+            _caller.Rows[TypeRow(PhaseType)]["sprk_route"] = 659490006;
+            _caller.Rows[TypeRow(PctType)]["sprk_code"] = "EP-PAT-APP";
+        }
+
+        _caller.MaskedOn.Add((RightRow(which == "the new parent" ? PctTwo : PctOne), "sprk_filingdate"));
+        var change = entering ? Type(PhaseType) : Parent(PctTwo);
+
+        var answers = new List<string>();
+        foreach (var body in new[] { Body(change), Body(change, Filed("2023-06-01")), Body(change, Filed("2023-07-01")), Body(change, Filed("2022-01-01")) })
+        {
+            var problem = Refused(await Change(body), part ? "ip_filing_date_from_european" : "ip_filing_date_from_pct");
+            problem.ProblemDetails.Detail.Should().Be(part ? "The filing date comes from the European patent, which you can't open." : FromPctText, "the whole text");
+            answers.Add(JsonSerializer.Serialize(problem.ProblemDetails));
+        }
+
+        answers.Distinct().Should().ContainSingle("the answer does not tell what is stored");
+    }
+
+    [Theory]
+    [InlineData("the stored parent")]
+    [InlineData("the new parent")]
+    public async Task AParentTheApplicationCannotRead_IsCheckFailed_AndNothingIsWritten(string which)
+    {
+        var parent = which == "the stored parent" ? PctOne : PctTwo;
+        PhaseWorld(onPhase: true, PctOne, "2023-06-01");
+        _caller.MaskedOn.Add((RightRow(parent), "sprk_filingdate"));
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", parent, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        Refused(await Change(Body(Parent(PctTwo))), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
+    }
+
+    /// <summary>A right with no filing type may be created under a PCT application or a European patent with a date of its own. The type it gets later decides:
+    /// the date is kept when it is the parent's, replaced when the change names none, and another one is refused.</summary>
+    [Theory]
+    [InlineData(false, "2023-06-01", null, "kept")]
+    [InlineData(false, "2024-02-02", null, "2023-06-01")]
+    [InlineData(false, null, null, "2023-06-01")]
+    [InlineData(false, "2024-02-02", "2024-02-02", "ip_filing_date_not_pct")]
+    [InlineData(true, "2023-06-01", null, "kept")]
+    [InlineData(true, "2024-02-02", null, "2023-06-01")]
+    [InlineData(true, "2024-02-02", "2024-02-02", "ip_filing_date_not_european")]
+    public async Task ARightWithNoFilingType_ThatGetsOneThatTakesTheParentsDate_IsComparedOrGetsIt(bool part, string? stored, string? named, string expected)
+    {
+        PhaseWorld(onPhase: false, PctOne, stored);
+        StoredRightRow["_sprk_filingtypeid_value"] = null;
+        if (part)
+        {
+            _caller.Rows[TypeRow(PhaseType)]["sprk_route"] = 659490006;
+            _caller.Rows[TypeRow(PctType)]["sprk_code"] = "EP-PAT-APP";
+        }
+
+        var result = await Change(named is null ? Body(Type(PhaseType)) : Body(Type(PhaseType), Filed(named)));
+
+        if (expected.StartsWith("ip_", StringComparison.Ordinal))
+        {
+            Refused(result, expected);
+            return;
+        }
+
+        result.Should().BeOfType<NoContent>();
+        WrittenFilingDate().Should().Be(expected);
+    }
+
     // ── The body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -303,7 +407,7 @@ public partial class IpKeyFieldChangeTests
             .ProblemDetails.Detail.Should().Be("The filing date is required while the right is in an active stage, so it cannot be cleared. Nothing was changed.");
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("kept", "an ordinary right's filing date is its own");
-        _caller.Patches.Clear();
+        ForgetWrites();
         (await Change(Body(Parent(PctTwo), Filed("2024-06-02")))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2024-06-02");
     }
@@ -392,12 +496,12 @@ public partial class IpKeyFieldChangeTests
         (await Change(Body(Parent(PctTwo)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-07-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         PartWorld(isPart: false, PctOne, "2025-01-10", route: route);
         (await Change(Body(Type(PhaseType)))).Should().BeOfType<NoContent>();
         WrittenFilingDate().Should().Be("2023-06-01");
 
-        _caller.Patches.Clear();
+        ForgetWrites();
         PartWorld(isPart: true, PctOne, "2023-06-01", route: route);
         foreach (var named in new[] { "2023-06-01", null })
         {
@@ -480,7 +584,7 @@ public partial class IpKeyFieldChangeTests
 
     // ── The write's time limit ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>From before the first parent is read to the write, for every change of the parent or the filing type: its change request row is stored first.</summary>
+    /// <summary>From before the first parent is read to the write, for every change of the parent or the filing type.</summary>
     [Theory]
     [InlineData("parent", -1)]
     [InlineData("parent", 0)]
@@ -489,7 +593,7 @@ public partial class IpKeyFieldChangeTests
     [InlineData("another route", 0)]
     public async Task Phase_TheChangeIsSentOnlyWithinTheTimeTheParentsMayBeUsed(string change, int secondsPast)
     {
-        PhaseWorld(onPhase: change != "type", PctOne, "2023-06-01");
+        PhaseWorld(onPhase: change != "type", PctOne, change == "type" ? "2024-06-01" : "2023-06-01");
         var first = true;
         _caller.OnGet = path =>
         {
@@ -501,7 +605,21 @@ public partial class IpKeyFieldChangeTests
 
             return null;
         };
-        _jobs.BeforeCreate = _ => _clock.Advance((IpInternationalFilingDateRule.MaxParentAge / 2) + TimeSpan.FromSeconds(secondsPast));
+        var rest = (IpInternationalFilingDateRule.MaxParentAge / 2) + TimeSpan.FromSeconds(secondsPast);
+        if (change == "another route")
+        {
+            _jobs.BeforeCreate = _ => _clock.Advance(rest);
+        }
+        else
+        {
+            var before = _caller.OnGet;
+            _caller.OnGet = path =>
+            {
+                if (path.Contains(")/Attributes?", StringComparison.Ordinal)) // the last question before the application's write
+                    _clock.Advance(rest);
+                return before(path);
+            };
+        }
 
         var result = await Change(change switch
         {
@@ -514,13 +632,13 @@ public partial class IpKeyFieldChangeTests
         if (secondsPast < 0)
         {
             result.Should().BeOfType<NoContent>();
-            _caller.Patches.Should().ContainSingle();
+            (_caller.Patches.Count + _transactions.Count).Should().Be(1);
             return;
         }
 
         Refused(result, IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)
             .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
-        _jobs.Stored.Should().ContainSingle("the follow-up closes it by its own rule");
+        _jobs.Stored.Should().HaveCount(change == "another route" ? 1 : 0, "the row of the caller's own write is stored before it; the follow-up closes it by its own rule");
     }
 
     [Theory]
@@ -543,6 +661,7 @@ public partial class IpKeyFieldChangeTests
         var problem = result.Should().BeOfType<ProblemHttpResult>().Subject;
         problem.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
         problem.ProblemDetails.Detail.Should().StartWith("The change could not be confirmed.");
+        problem.ProblemDetails.Extensions["errorCode"].Should().Be(IpErrorCodes.SaveNotConfirmed);
         sent.Should().Be(1);
     }
 

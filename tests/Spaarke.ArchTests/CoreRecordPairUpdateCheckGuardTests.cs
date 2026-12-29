@@ -89,7 +89,8 @@ public class CoreRecordPairUpdateCheckGuardTests
         // The typed writer of fixed-after-create columns (spaarke-ip-module-r1 task 021; owner 2026-12-08, E1).
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
             "The ONE typed change of an IP right's or family's key fields, which every generic update refuses: a closed column set " +
-            "(ParseChange refuses any other column), written as the caller after the IP checks, version-conditional. Not a generic update."),
+            "(ParseChange refuses any other column), written as the caller after the IP checks, or, with another filing date, by the application after " +
+            "the caller's rights were asked (IpKeyFieldChange.ApplicationColumns), version-conditional. Not a generic update."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
             "spaarke-ip-module-r1 task 035 (DEF-6; owner E1): the ONE typed change of an inventor link's or ownership row's rule columns (order, " +
             "share, owner, period), which every generic update refuses (RecordTableRule.FixedAfterCreateColumns); a closed column set " +

@@ -596,15 +596,13 @@ public sealed partial class IpReinstatementTests
     [Theory]
     [InlineData("the filing type")]
     [InlineData("the date")]
-    [InlineData("a date that was not answered")]
     public async Task WhenTheRightsDateCannotBeRead_NothingIsAnswered(string what)
     {
         Renewal(5);
         switch (what)
         {
             case "the filing type": _caller.Faulted.Add($"sprk_ipfilingtype_refs({FilingType:D})"); break;
-            case "the date": StoredRight["sprk_filingdate"] = "1 March 2020"; break;
-            default: StoredRight.Remove("sprk_filingdate"); break;
+            default: StoredRight["sprk_filingdate"] = "1 March 2020"; break;
         }
 
         Problem(await Preview(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);

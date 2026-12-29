@@ -199,7 +199,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
 
         var asOf = AsOf(message);
         var ipType = OfficeNoticeReader.IpTypeOf(numbers);
-        var picked = Resolve(resolver, office, asOf, ipType, message.Subject, scan, options.MaxSignalLines);
+        var picked = PlaceText(resolver, office, asOf, ipType, message.Subject, scan, options.MaxSignalLines, _patterns);
         if (picked is { } placed)
         {
             return new OfficeNoticeRecognition
@@ -298,13 +298,17 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
         return false;
     }
 
-    private sealed record Picked(SignalResolution Resolution, ResolutionMethod Method);
+    /// <summary>The signal the map placed a text by.</summary>
+    internal sealed record Picked(SignalResolution Resolution, ResolutionMethod Method);
 
     /// <summary>
     /// Lifts every signal the text can carry (labelled and bracketed codes, form numbers, each line as a title and a fingerprint), lets the map
     /// resolve each, and keeps the best tier. Two different Action types at the best tier are a conflict: nothing is picked (a person decides).
+    /// <paramref name="text"/> is the plain text to place; <paramref name="subject"/> is an email's subject, or null for a text that has none.
+    /// A pattern time-out throws.
     /// </summary>
-    private Picked? Resolve(SignalMapResolver resolver, string office, LocalDate asOf, ContentIpType? ipType, string? subject, string scan, int maxLines)
+    internal static Picked? PlaceText(
+        SignalMapResolver resolver, string office, LocalDate asOf, ContentIpType? ipType, string? subject, string text, int maxLines, OfficeNoticePatterns patterns)
     {
         var results = new List<(SignalResolution Resolution, ResolutionMethod Method)>();
 
@@ -317,17 +321,17 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
             }
         }
 
-        foreach (var code in Codes(subject, scan))
+        foreach (var code in Codes(subject, text, patterns))
         {
             Try(new SignalInput(office, asOf, IpType: ipType, Code: code, CodeKind: SignalMapKind.IfwDocumentCode), ResolutionMethod.Code);
         }
 
-        foreach (var form in Forms(scan))
+        foreach (var form in Forms(text, patterns))
         {
             Try(new SignalInput(office, asOf, IpType: ipType, FormNumber: form), ResolutionMethod.Form);
         }
 
-        foreach (var line in Lines(subject, scan, maxLines))
+        foreach (var line in Lines(subject, text, maxLines, patterns))
         {
             Try(new SignalInput(office, asOf, IpType: ipType, Title: line, TemplateFingerprint: line), ResolutionMethod.Title);
         }
@@ -357,10 +361,10 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
     private static SignalResolution CapForEmail(SignalResolution resolution) =>
         resolution.Trust == SignalMapTrust.Green ? resolution with { Trust = SignalMapTrust.Yellow } : resolution;
 
-    private IEnumerable<string> Codes(string? subject, string scan)
+    private static IEnumerable<string> Codes(string? subject, string scan, OfficeNoticePatterns patterns)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match match in _patterns.DocumentCodeLine.Matches(scan))
+        foreach (Match match in patterns.DocumentCodeLine.Matches(scan))
         {
             var code = match.Groups["code"].Value.TrimEnd('.', '-', '/');
             if (code.Length > 0 && seen.Add(code))
@@ -371,7 +375,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
 
         if (!string.IsNullOrWhiteSpace(subject))
         {
-            foreach (Match match in _patterns.BracketCode.Matches(subject))
+            foreach (Match match in patterns.BracketCode.Matches(subject))
             {
                 var code = match.Groups["code"].Value.TrimEnd('.', '-', '/');
                 if (code.Length > 0 && seen.Add(code))
@@ -382,10 +386,10 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
         }
     }
 
-    private IEnumerable<string> Forms(string scan)
+    private static IEnumerable<string> Forms(string scan, OfficeNoticePatterns patterns)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match match in _patterns.FormNumber.Matches(scan))
+        foreach (Match match in patterns.FormNumber.Matches(scan))
         {
             if (seen.Add(match.Groups["form"].Value))
             {
@@ -395,7 +399,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
     }
 
     /// <summary>The subject (whole, and each " - " part, reply prefixes removed) and the first non-empty lines of the text, each trimmed and bounded.</summary>
-    private IEnumerable<string> Lines(string? subject, string scan, int maxLines)
+    private static IEnumerable<string> Lines(string? subject, string scan, int maxLines, OfficeNoticePatterns patterns)
     {
         const int MaxLength = 200;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -407,7 +411,7 @@ internal sealed class OfficeNoticeDetector : IStructuralDetector
                 yield break;
             }
 
-            var bare = _patterns.ReplyPrefix.Replace(subject.Trim(), string.Empty).Trim();
+            var bare = patterns.ReplyPrefix.Replace(subject.Trim(), string.Empty).Trim();
             yield return bare;
             foreach (var part in bare.Split([" - ", " – ", " — "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {

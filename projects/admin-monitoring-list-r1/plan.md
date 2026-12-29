@@ -13,7 +13,7 @@
 - Step 2: failed messages per queue, held inbound e-mail, rules engine producers, e-mail for Critical
 - Step 3: Azure alerts in the same list
 
-**Estimated effort**: 27 tasks of 2 to 4 hours each (task sizing, not a schedule). Step 1 is 14 of them. Several step 2 and 3 tasks wait for other work.
+**Estimated effort**: 30 tasks of 2 to 4 hours each (task sizing, not a schedule). Step 1 is 14 of them. Several step 2 and 3 tasks wait for other work.
 
 ## 2. Architecture Context
 
@@ -92,8 +92,8 @@ Wrap-up                           (090)
 ### Phase 3: More producers and e-mail
 - [ ] 020 Sweep of failed messages per queue
 - [ ] 021 E-mail for Critical
-- [ ] 022 Held e-mail: settle the two open questions
-- [ ] 023 Held e-mail producer, then removal of today's bell
+- [x] 022 Held e-mail: settle the two open questions
+- [ ] 023 to 023d Held e-mail: the row, the admin commands, the list in the app, then removal of the bells the row replaces
 - [ ] 024 Rules: runs that failed for good
 - [ ] 025 Rules: daily check not finished, rights without a paralegal
 - [ ] 026 Rules: Tasks nobody could be given, run stopped at its limit

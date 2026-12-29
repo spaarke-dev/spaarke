@@ -376,6 +376,10 @@ public sealed class SecureChildShareSynchronizer
     internal Task<(Guid? TeamId, string? Refusal)> SecureOwnerTeamAsync(CancellationToken ct) =>
         ResolveSecureOwnerTeamForCopyGateAsync(_dataverse, _configuration, ct);
 
+    /// <summary>spaarke-rules-engine-r1 task 511: <see cref="SecureSettingsConfigured"/> for this environment. When it is <c>true</c>,
+    /// <see cref="SecureOwnerTeamAsync(CancellationToken)"/> without a team is a wrong setting, not "no secure records".</summary>
+    internal bool HasSecureSettings => SecureSettingsConfigured(_configuration);
+
     /// <summary>ISS-010 D1: <see cref="SecureOwnerTeamAsync(CancellationToken)"/> over a child-records request's
     /// <paramref name="cache"/> (R1, R2); <see langword="null"/> is exactly the overload without it.</summary>
     internal Task<(Guid? TeamId, string? Refusal)> SecureOwnerTeamAsync(CancellationToken ct, RecordOwnerLookupCache? cache) =>

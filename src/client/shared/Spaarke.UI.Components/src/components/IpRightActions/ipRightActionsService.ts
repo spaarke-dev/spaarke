@@ -182,7 +182,7 @@ export interface IIpActionProblem {
   detail?: string;
   /** The stable `ip_` code (`errorCode` / `reasonCode`), when the BFF gave one. */
   code?: string;
-  /** The change got no answer: it may have been saved. */
+  /** The change got no answer, or the server could not confirm it ({@link IP_SAVE_NOT_CONFIRMED}): it may have been saved. */
   mayBeSaved?: true;
 }
 
@@ -543,6 +543,9 @@ export interface IIpFailureTitles {
 
 const CHANGE_TITLES: IIpFailureTitles = { failed: 'The change failed', notSent: 'The change could not be sent' };
 
+/** The server's code for a save that may or may not have happened. */
+export const IP_SAVE_NOT_CONFIRMED = 'ip_save_not_confirmed';
+
 /** A change that got no answer: it may have been sent, and saved. */
 const NO_ANSWER: IIpActionProblem = {
   status: 0,
@@ -628,7 +631,15 @@ export async function sendIpRequest(
   return response;
 }
 
-/** One change of the right: the successful response, or an {@link IpRightActionError}; one that got no answer says that it may have been saved. */
+/** Whether an answer without a code of ours leaves open if the request landed: a time-out or a server error, also one of a gateway. */
+export function isUncodedServerFailure(problem: IIpActionProblem): boolean {
+  return problem.code === undefined && (problem.status === 408 || problem.status >= 500);
+}
+
+/**
+ * One change of the right: the successful response, or an {@link IpRightActionError}. One that got no answer of ours, or that the server
+ * could not confirm, says that it may have been saved.
+ */
 async function patch(
   authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
@@ -638,8 +649,12 @@ async function patch(
   try {
     return await sendIpRequest(authenticatedFetch, bffBaseUrl, 'PATCH', path, body);
   } catch (err) {
-    if (err instanceof IpRightActionError && err.problem.status === 0 && !wasNotCarriedOut(err.thrown))
-      throw new IpRightActionError(NO_ANSWER, err.thrown);
+    if (!(err instanceof IpRightActionError)) throw err;
+    if (err.problem.status === 0 && !wasNotCarriedOut(err.thrown)) throw new IpRightActionError(NO_ANSWER, err.thrown);
+    if (isUncodedServerFailure(err.problem))
+      throw new IpRightActionError({ ...NO_ANSWER, status: err.problem.status }, err.thrown);
+    if (err.problem.code === IP_SAVE_NOT_CONFIRMED)
+      throw new IpRightActionError({ ...err.problem, mayBeSaved: true }, err.thrown);
     throw err;
   }
 }

@@ -397,7 +397,7 @@ internal sealed class IpCreatingActionWriter
     internal const int RightsPerRead = 100;
 
     /// <summary><see cref="ReadActionsOfAsync"/> for many rights, one query for every <see cref="RightsPerRead"/>. No answer throws. For the administrators' list,
-    /// which writes nothing.</summary>
+    /// which writes nothing, and for the follow-up (<see cref="IpFactsChangedJob"/>), which looks for an Action that still runs from a replaced date.</summary>
     internal static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<Entity>>> ReadActionsOfManyAsync(
         IGenericEntityService entities, IReadOnlyCollection<Guid> rightIds, CancellationToken ct)
     {
@@ -441,9 +441,9 @@ internal sealed class IpCreatingActionWriter
     /// <summary>
     /// B4 engine base-date sync: THE one update of an existing creating Action. It sets <see cref="BaseDateColumn"/> only (never the code, the
     /// right, the name, the owner or any origin, creator or engine stamp) to <paramref name="baseDate"/>, the value written to the right in the
-    /// same transaction, conditional on <paramref name="rowVersion"/> (the version read with the trust check, uac-r2): a row changed since is a
-    /// version mismatch and the whole transaction rolls back. Its callers are <see cref="IpBaseDateChange"/>, the copy of a corrected date to a validation
-    /// (<see cref="IpPctFilingDateCorrection"/>) and, for the Action of the raise that is under way, <see cref="FollowBaseDateAsync"/> (pinned by <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
+    /// same transaction or, for an Action created in between, just before, conditional on <paramref name="rowVersion"/> (the version read with the trust check, uac-r2): a row changed since is a
+    /// version mismatch and the whole transaction rolls back. Its callers are <see cref="IpBaseDateChange"/>, the one decision whether an Action may be moved
+    /// (<see cref="IpPctFilingDateCorrection.ActionToMoveAsync"/>) and, for the Action of the raise that is under way, <see cref="FollowBaseDateAsync"/> (pinned by <c>IpCreatingActionWriterGuardTests</c>); it sends nothing.
     /// </summary>
     internal static UpdateRequest BaseDateUpdate(Guid actionId, DateTime baseDate, string rowVersion)
     {

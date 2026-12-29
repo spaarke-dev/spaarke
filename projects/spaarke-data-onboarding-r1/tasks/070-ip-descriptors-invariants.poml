@@ -40,6 +40,15 @@
   </context>
 
   <constraints>
+    <constraint source="uac-r2 2026-12-28 (design; with ip-module-r1's answers; binds 034, 037, 070 and slice 4f)">Scope: `sprk_filingdate` and `sprk_nationalphaseentrydate` of `sprk_ipright`, field-secured in every environment. They join the five columns of condition (6) below: seven for Create, on the same terms.
+      (1) Before validate, and again before the first write, `ColumnReadProof` shows that the identity reads each date it uses. Not proven: the stage stops and nothing is written; never "no date".
+      (2) Read is there from validate and preview on, and again for a later import that lists differences; Create for the write window only. The profile list names Create and Read separately, with start and end of each grant. It goes to uac-r2 per environment, then the owner is asked.
+      (3) A difference is listed as one of three cases: another date, no date stored, could not be read. The third stops the stage.
+      (4) A right under a PCT application or a European patent takes the parent's filing date as it is stored, also when the parent is in the same batch; the write follows that read within 5 minutes.
+      (5) A row the shared rule refuses is blocked and listed with its code. No right is written without its date instead, and no other stage writes it.
+      (6) An update of a right always leaves both columns out, in every environment, also before they are secured. A repeated run looks up a row whose create may have gone through and does not send it as an update.
+      (7) Settled with ip-module-r1, whose `-Verify` is started by hand per environment (after the lock is set, before the first person gets an IP role, with a release that changes the locks). An import window does not open while one of those steps is under way, and none starts inside a window. At the end: remove the write grants, then Read on `sprk_ipright` and on the dates, then run `-Verify`; the window is closed only when it ends with exit 0, and stays open in the record until then. No result of a `-Verify` run inside a window is relied on. The runbook holds this order.
+      Tests: as for the five, for both columns; plus a parent with a date and no Read stops, the three cases of (3), and (5); an update with either date writes neither, and the difference is in the report.</constraint>
     <constraint source="uac-r2 2026-12-28 (D-ON-29 approved as design; binds 070 and slice 4f)">Scope: the renewal values of a right.
       (1) A from-period or service start date without an instruction on the same right: the row is blocked. From-period outside 1 to 200: blocked.
       (2) No value in the source stays empty. It is not "ask" and not "engine managed". A value the mapping does not know blocks the row and lists it; never written as empty or as a raw number. The mapping names each source value to one of the four instructions and three scopes, and the approver sees that table.

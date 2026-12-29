@@ -319,7 +319,8 @@ public partial class RecordOwnerAssignmentCensusTests
         new CensusEntry("IpProcessingJobStore.cs", "sprk_processingjob", 2, Disposition.Waived,
             "spaarke-ip-module-r1 (PCT filing date, slice 3): the change request of a right's filing date, parent or filing type (job type 10), owned by the "
             + "Secure Record owner team. KeepBeforeChangeAsync: a row of the application's own store, created before the change it is about. "
-            + "RowForTransaction: in the transaction of the base-date change it is about. Without exactly one team nothing is written.",
+            + "RowForTransaction: in the transaction of the date change it is about (the base-date change, a key-field change with another "
+            + "filing date, a late move of a creating Action). Without exactly one team nothing is written.",
             WaiverKind.Permanent),
         new CensusEntry("RunRecorder.Candidate.cs", "sprk_processingjob", 1, Disposition.Waived,
             "spaarke-rules-engine-r1 task 500b: OpenCandidateAsync, the register entry of a docket candidate (job type RulesEvaluation, deterministic id): "

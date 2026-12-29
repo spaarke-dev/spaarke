@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.SystemAlerts;
@@ -358,6 +359,8 @@ public sealed class SystemAlertServiceTests :
                 _table.Dataverse, new ConfigurationBuilder().Build(), options, Mock.Of<ISystemUserIdentityResolver>(),
                 Mock.Of<IServiceScopeFactory>(), _logs.CreateLogger<SystemAlertRecipients>()),
             new NotificationService(_table.Dataverse, _logs.CreateLogger<NotificationService>()),
+            Mock.Of<IServiceScopeFactory>(),
+            Options.Create(new DataverseOptions()),
             _time,
             _logs.CreateLogger<SystemAlertService>());
     }

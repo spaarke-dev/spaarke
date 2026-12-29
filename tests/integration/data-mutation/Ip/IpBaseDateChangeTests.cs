@@ -54,7 +54,11 @@ public sealed partial class IpBaseDateChangeTests
             ["sprk_filingdate"] = "2026-03-14",
             ["sprk_nationalphaseentrydate"] = "2026-05-01",
         };
-        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = new Dictionary<string, object?> { ["sprk_creatingactioncode"] = FilingCode };
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = new Dictionary<string, object?>
+        {
+            ["sprk_creatingactioncode"] = FilingCode,
+            ["sprk_route"] = 659490000,
+        };
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = ActingUser.ToString("D") };
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         Rights(AccessRights.Read | AccessRights.Write);
@@ -399,7 +403,7 @@ public sealed partial class IpBaseDateChangeTests
         _app.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipright", RightId, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("transport"));
 
-        Problem(await Change(json), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+        Problem(await Change(json), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
             .ProblemDetails.Detail.Should().Contain("Reload the record");
     }
 }

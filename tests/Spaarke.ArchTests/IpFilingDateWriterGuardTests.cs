@@ -61,7 +61,12 @@ public class IpFilingDateWriterGuardTests
     {
         ["Spaarke.Dataverse.Ip.IpBaseDateMap::.cctor"] = (false, "The shared map from a creating Action's code to its date column; no row is touched."),
         ["Sprk.Bff.Api.Services.Ip.IpBaseDateChange::ParseChange"] = (true, "Reads the request body into the named dates; ApplyAsync decides and writes."),
+        ["Sprk.Bff.Api.Services.Dataverse.CallerWriteAuthorization::.cctor"] = (false, "The secured columns a person may still name on a new right; the create's own rule decides the date."),
+        ["Sprk.Bff.Api.Services.Ip.IpFactsChangedJob::TakersBelowAsync"] = (false,
+            "Looks for the rights below that still need the date, or the move of an Action that runs from it; IpPctFilingDateCorrection.CopyAsync decides and writes."),
+        ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::.cctor"] = (false, "The closed set of columns of the application's write (IpKeyFieldApplicationWriteGuardTests); ApplyAsync decides and writes."),
         ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::ParseChange"] = (false, "Reads the request body into the named key fields, without this date; ApplyAsync decides and writes."),
+        ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::WithStoredBaseDates"] = (true, "Puts the application's read of both base dates into the row as read, in memory, for the checks after it; it writes nothing."),
         ["Sprk.Bff.Api.Services.Ip.IpStageChange::ApplyAsync"] = (true, "Reads both base dates with the right, for the base-date rule; the write sets the stage."),
         ["Sprk.Bff.Api.Services.Ip.IpUnfinishedList::ActionsAsync"] = (true, "The administrators' list: takes the creating Actions' codes from the shared map, and hands the lifecycle and stage it read to the active-right test; it writes nothing."),
     };

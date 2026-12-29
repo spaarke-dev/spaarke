@@ -27,7 +27,7 @@ public partial class IpKeyFieldChangeTests
     private void SavedAsAFirstDate(string date, params IpFactsChangeKind[] kinds)
     {
         WrittenFilingDate().Should().Be(date);
-        _jobs.Order.Should().Equal("row", "change");
+        _jobs.Order.Should().Equal("change");
         _jobs.Single().Change.Should().BeEquivalentTo(new IpFactsChange(RightId, kinds, Caller), "nothing was replaced");
     }
 
@@ -90,28 +90,26 @@ public partial class IpKeyFieldChangeTests
     }
 
     [Fact]
-    public async Task FirstDate_WhenTheRightChangedInBetween_Is409_AndTheCallersWriteIsNotStored()
+    public async Task FirstDate_WhenTheRightChangedInBetween_Is409_AndNothingIsWritten()
     {
         FirstDateWorld(onPhase: true, parent: null);
-        _jobs.BeforeCreate = _ =>
+        _caller.OnPatch = () =>
         {
-            _caller.PatchStatus = StatusCodes.Status412PreconditionFailed;
             StoredRightRow["sprk_filingdate"] = "2022-02-02";
             StoredRightRow["versionnumber"] = Version + 1;
         };
 
         Problem(await ChangePct(Body(Parent(PctOne)), on: false), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
 
-        _caller.Patches.Should().BeEmpty();
+        NothingSaved();
         StoredRightRow["sprk_filingdate"].Should().Be("2022-02-02");
-        _jobs.Single().Change.ReplacedDate.Should().BeNull("the row is stored before the write; the follow-up goes by what the right holds then");
     }
 
     [Fact]
     public async Task FirstDate_WithoutItsRow_IsNotSaved_WithTheSettingOff()
     {
         FirstDateWorld(onPhase: true, parent: null);
-        _jobs.CreateFault = new TimeoutException("down");
+        _jobs.TeamReadFault = new TimeoutException("down");
 
         Refused(await ChangePct(Body(Parent(PctOne)), on: false), IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError);
         _jobs.Order.Should().BeEmpty();
@@ -126,14 +124,13 @@ public partial class IpKeyFieldChangeTests
         async Task<(string Answer, List<string> Reads, List<string> Application, List<string> Log)> Once()
         {
             _caller.Reads.Clear();
-            _caller.Patches.Clear();
+            ForgetWrites();
             _appOnly.Invocations.Clear();
-            _jobs.Stored.Clear();
             var log = new IpCreatingActionRaiseTests.ListLogger<object>();
             var result = await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(Body(Parent(PctOne))), _caller, _appOnly.Object,
                 new ConfigurationBuilder().Build(), log, "trace-pct", CancellationToken.None);
             var rowId = _jobs.Single().Id.ToString("D");
-            return (result.GetType().Name + _caller.Patches.Should().ContainSingle().Subject, [.. _caller.Reads],
+            return (result.GetType().Name + string.Join(",", WrittenByTheApplication().Attributes.Select(a => a.Key)), [.. _caller.Reads],
                 [.. _appOnly.Invocations.Select(i => i.Method.Name + " " + (i.Arguments[0] is QueryExpression q ? q.EntityName : i.Arguments[0] as string))],
                 [.. log.Entries.Select(l => $"{l.Level} {l.Message.Replace(rowId, "row", StringComparison.Ordinal)}")]);
         }

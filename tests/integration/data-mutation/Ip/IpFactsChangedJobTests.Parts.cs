@@ -34,6 +34,8 @@ public sealed partial class IpFactsChangedJobTests
 
     private readonly Dictionary<Guid, Entity> _actions = [];
     private readonly List<IReadOnlyList<UpdateRequest>> _transactions = [];
+    private Action? _beforeTransaction;
+    private Action? _afterActionRead;
 
     /// <summary>The creating Actions, and the transaction that writes a right with its Action.</summary>
     private void WithActions()
@@ -42,12 +44,15 @@ public sealed partial class IpFactsChangedJobTests
             .Returns((QueryExpression query, CancellationToken _) =>
             {
                 var asked = IpCreatingActionRaiseTests.EventIdsAsked(query).ToList();
-                return Task.FromResult(new EntityCollection([.. _actions.Values.Where(a => asked.Contains(a.Id))]));
+                var rows = new EntityCollection([.. _actions.Values.Where(a => asked.Contains(a.Id))]);
+                _afterActionRead?.Invoke();
+                return Task.FromResult(rows);
             });
         _app.Setup(a => a.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
             {
-                var updates = requests.Cast<UpdateRequest>().ToList();
+                _beforeTransaction?.Invoke();
+                var updates = requests.OfType<UpdateRequest>().ToList();
                 Entity RowOf(UpdateRequest r) => r.Target.LogicalName == "sprk_ipright" ? _rights[r.Target.Id] : _actions[r.Target.Id];
                 if (updates.Any(r => r.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches || r.Target.RowVersion != RowOf(r)["versionnumber"].ToString()))
                     throw new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
@@ -59,6 +64,7 @@ public sealed partial class IpFactsChangedJobTests
                     RowOf(update)["versionnumber"] = (long)RowOf(update)["versionnumber"] + 1;
                 }
 
+                _rows.Commit(requests);
                 _transactions.Add(updates);
                 return Task.CompletedTask;
             });
@@ -242,6 +248,102 @@ public sealed partial class IpFactsChangedJobTests
         (DateOf(N(2)), BaseDateOf(action)).Should().Be((New, New));
         StatusOf().Should().Be(ProcessingJobStatus.Completed);
         IpFactsChangedJob.SettlesAfter.Should().Be(IpFactsChangedJob.LongestWrite + IpFactsChangedJob.ClockMargin);
+    }
+
+    // ── An Action that was created between the read of the validation's Actions and the write of its date ────────────────
+
+    [Fact]
+    public async Task AnActionCreatedInBetween_IsMovedOnce_WithARequestOfItsOwn_AndTheRowCloses()
+    {
+        WithActions();
+        Right(N(1), null, EuropeanType, New);
+        Right(N(2), N(1), ValidationType, Old);
+        _beforeRightWrite = id => ActionOf(id, Old);
+        Changed(right: N(1));
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        await Run();
+
+        (DateOf(N(2)), BaseDateOf(_actions.Values.Single())).Should().Be((New, New));
+        _transactions.Should().ContainSingle().Which.Should().ContainSingle().Which.Target.Id.Should().Be(_actions.Keys.Single());
+        var request = _rows.Stored.Keys.Single(id => id != ChangeId);
+        Content(request).Should().BeEquivalentTo(new IpFactsChange(N(2), [IpFactsChangeKind.ActionDate], Person));
+
+        _beforeRightWrite = null;
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+        _transactions.Should().ContainSingle("nothing is moved twice");
+        _rows.Stored.Should().HaveCount(2);
+    }
+
+    /// <summary>The right has the date, its Action could not follow: the row stays open with the reason, and the next run moves the Action.</summary>
+    [Fact]
+    public async Task AnActionCreatedInBetween_ThatCouldNotFollow_IsMovedByTheNextRun()
+    {
+        WithActions();
+        Right(N(1), null, EuropeanType, New);
+        Right(N(2), N(1), ValidationType, Old);
+        _beforeRightWrite = id => ActionOf(id, Old);
+        _beforeTransaction = () => _actions.Values.Single()["versionnumber"] = 31L;
+        Changed(right: N(1));
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        await Run();
+
+        (DateOf(N(2)), BaseDateOf(_actions.Values.Single())).Should().Be((New, Old));
+        StatusOf().Should().Be(ProcessingJobStatus.Pending);
+        Content().NotCopied.Should().Equal(new IpRefusedRight(N(2), "ip_date_copy.version_moved"));
+
+        (_beforeRightWrite, _beforeTransaction) = (null, null);
+        await Run();
+
+        BaseDateOf(_actions.Values.Single()).Should().Be(New);
+        _writes.Should().ContainSingle("the right is written once");
+        await Run();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>The source was set back to the date the row names as replaced: a validation that holds it follows nothing, so it is no copy to look at.</summary>
+    [Fact]
+    public async Task ARowWhoseReplacedDateIsTheDateItself_LooksAtNoActionOfARightThatHasIt()
+    {
+        WithActions();
+        Right(N(1), null, EuropeanType, New);
+        Right(N(2), N(1), ValidationType, New);
+        ActionOf(N(2), New);
+        var actionReads = 0;
+        _afterActionRead = () => actionReads++;
+        Changed(right: N(1), replaced: New);
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        await Run();
+
+        actionReads.Should().Be(0);
+        _transactions.Should().BeEmpty();
+        StatusOf().Should().Be(ProcessingJobStatus.Completed);
+    }
+
+    /// <summary>The validation was set back after its write: its Action runs from the date it has, and stays.</summary>
+    [Fact]
+    public async Task AnActionCreatedInBetween_OfARightThatHasTheReplacedDateAgain_IsNotMoved()
+    {
+        WithActions();
+        Right(N(1), null, EuropeanType, New);
+        Right(N(2), N(1), ValidationType, Old);
+        _beforeRightWrite = id => ActionOf(id, Old);
+        var actionReads = 0;
+        Changed(right: N(1));
+        _afterActionRead = () =>
+        {
+            if (_writes.Count == 1 && ++actionReads == 2)
+                _rights[N(2)]["sprk_filingdate"] = Old.ToDateTime(TimeOnly.MinValue);
+        };
+        _time.Advance(IpFactsChangedJob.LateAfter);
+
+        await Run();
+
+        BaseDateOf(_actions.Values.Single()).Should().Be(Old);
+        _transactions.Should().BeEmpty();
     }
 
     /// <summary>A part that can't get the date: the reason is in its row, passes start with every run for a day and then once a day, and the row stays open.</summary>

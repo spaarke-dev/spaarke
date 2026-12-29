@@ -393,21 +393,37 @@ public partial class IpStoredStatusCheckTests
     }
 
     [Theory]
-    [InlineData("who: no answer")]
-    [InlineData("rights: no answer")]
-    [InlineData("rights: fault")]
-    public async Task KeyField_RightsThatCannotBeConfirmed_AreTheOne403(string shape)
+    [InlineData("WhoAmI()", 0)]
+    [InlineData("WhoAmI()", 503)]
+    [InlineData("WhoAmI()", null)]
+    [InlineData("RetrievePrincipalAccess", 0)]
+    [InlineData("RetrievePrincipalAccess", 408)]
+    [InlineData("RetrievePrincipalAccess", 429)]
+    [InlineData("RetrievePrincipalAccess", 503)]
+    [InlineData("RetrievePrincipalAccess", null)]
+    public async Task KeyField_AQuestionAboutTheRightsWithoutAnAnswer_Is503_NeverADenial(string question, int? status)
     {
-        if (shape == "who: no answer")
-            _caller.Rows.Remove("WhoAmI()");
-        else
-            _caller.OnGet = path => !path.Contains("RetrievePrincipalAccess", StringComparison.Ordinal) ? null
-                : shape == "rights: fault" ? throw new HttpRequestException("transport detail")
-                : DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "Scripted fault.");
+        _caller.OnGet = path => !path.Contains(question, StringComparison.Ordinal) ? null
+            : status is not { } answered ? throw new HttpRequestException("transport detail")
+            : DataverseUserResponse.Fail(answered, DataverseUserClientErrorCodes.ServiceError, "Scripted fault.");
+
+        Refused(await KeyField(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status503ServiceUnavailable, RecordCreationRefusal.UpstreamCode)
+            .Should().Be("Dataverse could not be reached, so nothing was changed. Try again in a few minutes.");
+        ApplicationWasAsked.Should().BeFalse();
+        _log.Messages.Should().NotContain(m => m.Contains("transport detail"));
+    }
+
+    [Theory]
+    [InlineData("WhoAmI()")]
+    [InlineData("RetrievePrincipalAccess")]
+    public async Task KeyField_AQuestionAboutTheRightsThatIsRefused_IsThe403(string question)
+    {
+        _caller.OnGet = path => path.Contains(question, StringComparison.Ordinal)
+            ? DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "No.")
+            : null;
 
         Refused(await KeyField(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode)
             .Should().Be("Your permission to make this change could not be confirmed, so nothing was changed.");
-        _log.Messages.Should().NotContain(m => m.Contains("transport detail"));
     }
 
     [Fact]

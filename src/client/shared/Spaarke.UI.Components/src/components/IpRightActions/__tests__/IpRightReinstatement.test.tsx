@@ -696,6 +696,43 @@ describe('a lost answer', () => {
     expect(previews()).toHaveLength(1);
   });
 
+  test('a save that the server could not confirm is one: its words are shown, and only the same request can be sent', async () => {
+    const { posts, onClose } = renderDialog({
+      changes: [
+        async () => refusal(500, 'ip_save_not_confirmed', 'The save could not be confirmed.'),
+        async () => response(undefined, 204),
+      ],
+    });
+    await fill();
+    fireEvent.click(button('Reinstate'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('It is not known whether the right was reinstated')).toBeInTheDocument();
+    expect(within(alert).getByText('The save could not be confirmed.')).toBeInTheDocument();
+    expect(button('Reinstate')).toBeDisabled();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(posts()[1].raw).toBe(posts()[0].raw);
+  });
+
+  test('a corrected closed reason that may have been saved: no way to the reinstatement before the right was read again', async () => {
+    const { retrieveRecord } = renderDialog({
+      changes: [async () => refusal(500, 'ip_save_not_confirmed', 'The save could not be confirmed.')],
+    });
+    await ready();
+    fireEvent.click(radio('Correct the closed reason'));
+    fireEvent.change(stageSelect(/^Closed reason/), { target: { value: G(41) } });
+    fireEvent.click(button('Save closed reason'));
+    const alert = await screen.findByRole('alert');
+    expect(button('Save closed reason')).toBeDisabled();
+    expect(radio('Reinstate this right')).toBeDisabled();
+    expect(stageSelect(/^Closed reason/)).toBeDisabled();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(retrieveRecord).toHaveBeenCalledTimes(2));
+    await ready();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(radio('Reinstate this right')).toBeEnabled();
+  });
+
   test('the message is brought into view and keeps its full height, so its button can be reached in a small window', async () => {
     const original = Element.prototype.scrollIntoView;
     const scrolled = jest.fn();

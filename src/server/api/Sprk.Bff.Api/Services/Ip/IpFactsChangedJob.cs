@@ -29,7 +29,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// its next pass. A copy in the middle of a pass never stops its walk.</para>
 /// <para><b>Level by level.</b> The phase rights of a PCT application take its date, and the validations and the unitary patent of a European patent take that
 /// one's, also when it is itself a phase right. So the copy goes on below a right that others take their date from, but only when that right holds the
-/// corrected date now, read there or given by this run. Below one with another date, or one that is not there yet, nothing is written.</para>
+/// corrected date now, read there or given by this run. Below one with another date, or one that is not there yet, nothing is written. A validation that has the
+/// date and whose creating Action still runs from the replaced one is not done: its Action is moved
+/// (<see cref="IpLateActionMove.MoveLateActionAsync"/>), again with every pass until it is.</para>
 /// <para><b>The answers.</b> Refused: the right and the code are noted (<see cref="IpFactsChange.WithRefused"/>) and the pass goes on. Unavailable, or a call that
 /// faults: the pass goes on past the right and says so (<see cref="IpFactsPlace.NotAllAnswered"/>). <see cref="UnansweredInARow"/> such rights in a row, of one row
 /// or of several, mean that the engine is not there: the place stays at the last right before them, and this run tells the engine nothing more. The dates of the
@@ -497,7 +499,8 @@ public sealed class IpFactsChangedJob : IScheduledJob
 
                 tried = true;
                 KeepTurn(rowId, rightId);
-                var (outcome, notYet) = await IpPctFilingDateCorrection.CopyAsync(run.Read, run.Entities, rightId, copy, limit, _logger, ct).ConfigureAwait(false);
+                var (outcome, notYet) = await IpPctFilingDateCorrection.CopyAsync(run.Read, run.Entities, _configuration, rightId, copy, limit, _logger, ct)
+                    .ConfigureAwait(false);
                 switch (outcome)
                 {
                     case IpDateCopyOutcome.Followed:
@@ -536,6 +539,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
         {
             var bySource = sources.ToDictionary(s => s.SourceRightId);
             var holding = new List<IpDateToCopy>();
+            var follows = new Dictionary<Guid, IpDateToCopy>();
             var below = await BelowAsync([.. bySource.Keys],
                 [IpClassificationRules.ParentColumn, IpIdentity.FilingTypeColumn, IpBaseDateMap.FilingDateColumn, ModifiedOnColumn], run.Entities, ct).ConfigureAwait(false);
             foreach (var row in below)
@@ -566,6 +570,23 @@ public sealed class IpFactsChangedJob : IScheduledJob
                             || _time.GetUtcNow().UtcDateTime - modified < SettlesAfter;
                         holding.Add(copy with { SourceRightId = row.Id, SourceCode = code });
                         break;
+                    case IpDateCopyOutcome.Followed when IpInternationalFilingDate.IsOrigin(IpFilingDateOrigin.EuropeanPatent, copy.SourceCode)
+                                                         && copy is { Date: not null, Replaced: not null } && copy.Replaced != copy.Date:
+                        follows.Add(row.Id, copy);
+                        break;
+                }
+            }
+
+            // A validation that has the date and whose creating Action still runs from the replaced one: created in between, or not moved by the last try.
+            if (follows.Count > 0)
+            {
+                foreach (var (rightId, actions) in await IpCreatingActionWriter.ReadActionsOfManyAsync(run.Entities, follows.Keys, ct).ConfigureAwait(false))
+                {
+                    if (actions.Any(a => IpCreatingActionWriter.BaseDateOf(a) == follows[rightId].Replaced
+                                         && IpCreatingActionRaiser.BaseDateColumnOf(IpCreatingActionWriter.CodeOf(a)) == IpBaseDateMap.FilingDateColumn))
+                    {
+                        takers.Add((rightId, null, follows[rightId]));
+                    }
                 }
             }
 

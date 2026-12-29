@@ -126,10 +126,15 @@ internal static class CallerWriteAuthorization
             : Outcome.Allowed;
     }
 
-    /// <summary>The one column of an IP right a create may name while it is field-secured: the stage the right starts in.</summary>
-    private static bool IsStageOfANewRight(string table, string column) =>
+    /// <summary>The columns of an IP right a create may name while they are field-secured, because the right's create rules decide on their values: the stage
+    /// the right starts in, its filing date and its national-phase entry date. A closed list of its own: a further column needs its own decision, also one
+    /// that joins <see cref="Ip.IpBaseDateRule.BaseDateColumns"/>.</summary>
+    internal static readonly IReadOnlyList<string> SecuredColumnsOfANewRight =
+        [Ip.IpClassificationRules.StageColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.FilingDateColumn, Spaarke.Dataverse.Ip.IpBaseDateMap.NationalPhaseEntryDateColumn];
+
+    private static bool IsDecidedByTheRulesOfANewRight(string table, string column) =>
         string.Equals(table.Trim(), Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
-        && string.Equals(column, Ip.IpClassificationRules.StageColumn, StringComparison.OrdinalIgnoreCase);
+        && SecuredColumnsOfANewRight.Contains(column, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>(3) of <see cref="CheckCallerMayCreateAsync"/>: no column the row sets is under field-level security.</summary>
     private static async Task<Outcome> NoFieldSecuredColumnAsync(
@@ -142,19 +147,19 @@ internal static class CallerWriteAuthorization
         // #2799 (uac-r2): and a LOCKED invoice-family column (InvoiceFamilyLockedWrite.LockedColumnsOf) — secured so that only this
         // server writes it — for the same reason: what this server asks before writing it is (2) (AppendTo AS THE CALLER on
         // every record a lookup names) and (1) (the table's Create and Append), and the create is written app-only.
-        // spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22): and the stage a new IP right starts in (IsStageOfANewRight) — secured so that
-        // only this server writes it — for the same reason: what this server asks before writing it is (2) (AppendTo AS THE CALLER on
-        // the stage row), (1), and the right's create rules, which decide the stage (IpStatusRules.CheckAsync, IpBaseDateRule.CreateRule,
-        // IpCreateApprovalRule). Those rules run only on the create pipeline, so only it may ask this question (CreateCheckCallSiteGuardTests).
+        // spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22 the stage, 2026-12-28 the dates): and the stage a new IP right starts in, its filing date and
+        // its national-phase entry date (SecuredColumnsOfANewRight) — secured so that only this server writes them — for the same reason: what this
+        // server asks before writing them is (2) (AppendTo AS THE CALLER on the stage row; a date names no record), (1), and the right's create rules,
+        // which decide on them: the stage by IpStatusRules.CheckAsync, IpBaseDateRule.CreateRule and IpCreateApprovalRule; the dates by
+        // IpInternationalFilingDateRule.CreateRule (a filing date that comes from the parent is the parent's, in every stage) and IpBaseDateRule.CreateRule.
+        // Those rules run only on the create pipeline, so only it may ask this question (CreateCheckCallSiteGuardTests).
         var bffManaged = BffManagedPairColumnsOf(table);
         var locked = InvoiceFamilyLockedWrite.LockedColumnsOf(table);
-        var asked = item.Columns.Where(c => !bffManaged.Contains(c) && !locked.ContainsKey(c) && !IsStageOfANewRight(table, c)).ToArray();
+        var asked = item.Columns.Where(c => !bffManaged.Contains(c) && !locked.ContainsKey(c) && !IsDecidedByTheRulesOfANewRight(table, c)).ToArray();
         var columnFilter = string.Join(" or ", asked.Select(c => $"LogicalName eq '{c}'"));
         if (asked.Length > 0 || item.Columns.Count == 0)
         {
-            var attributes = await user.GetAsync(
-                $"EntityDefinitions(LogicalName='{table}')/Attributes?$select=LogicalName,IsSecured&$filter={Uri.EscapeDataString(columnFilter)}", ct)
-                .ConfigureAwait(false);
+            var attributes = await SecurityOfColumnsAsync(user, table, columnFilter, ct).ConfigureAwait(false);
             if (!attributes.IsSuccess)
                 return new Outcome { ClientFailure = attributes };
 
@@ -168,6 +173,32 @@ internal static class CallerWriteAuthorization
         }
 
         return Outcome.Allowed;
+    }
+
+    private static Task<DataverseUserResponse> SecurityOfColumnsAsync(IDataverseUserClient user, string table, string columnFilter, CancellationToken ct) =>
+        user.GetAsync($"EntityDefinitions(LogicalName='{table}')/Attributes?$select=LogicalName,IsSecured&$filter={Uri.EscapeDataString(columnFilter)}", ct);
+
+    /// <summary>
+    /// The first of <paramref name="columns"/> of <paramref name="table"/> under field-level security, for an UPDATE the application makes for a caller; it exempts
+    /// nothing, so the caller of this method names the columns it asks about. <c>Answered</c> is false when the definitions were not read, or say nothing about one
+    /// of the columns: nothing may be written then.
+    /// </summary>
+    internal static async Task<(bool Answered, string? Secured)> SecuredColumnOfAsync(
+        IDataverseUserClient user, string table, IReadOnlyCollection<string> columns, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(columns);
+        if (columns.Count == 0)
+            return (true, null);
+        var answer = await SecurityOfColumnsAsync(user, table, string.Join(" or ", columns.Select(c => $"LogicalName eq '{c}'")), ct).ConfigureAwait(false);
+        if (answer is not { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } body }
+            || !body.TryGetProperty("value", out var attributes) || attributes.ValueKind != JsonValueKind.Array)
+        {
+            return (false, null);
+        }
+
+        var named = attributes.EnumerateArray().Select(a => a.TryGetProperty("LogicalName", out var name) ? name.GetString() : null);
+        return SecuredColumnIn(body) is { } secured ? (true, secured) : (!columns.Except(named, StringComparer.OrdinalIgnoreCase).Any(), null);
     }
 
     /// <summary>(2) of <see cref="CheckCallerMayCreateAsync"/>, for a pair whose id is a record id (or absent).</summary>

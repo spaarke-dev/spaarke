@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.SystemAlerts;
@@ -420,6 +421,8 @@ public sealed class AlertingBackgroundJobStoreTests :
                 _rows.Object, new ConfigurationBuilder().Build(), options, Mock.Of<ISystemUserIdentityResolver>(),
                 Mock.Of<IServiceScopeFactory>(), NullLogger<SystemAlertRecipients>.Instance),
             new NotificationService(_rows.Object, NullLogger<NotificationService>.Instance),
+            Mock.Of<IServiceScopeFactory>(),
+            Options.Create(new DataverseOptions()),
             _alertTime,
             _logs.CreateLogger<SystemAlertService>());
     }

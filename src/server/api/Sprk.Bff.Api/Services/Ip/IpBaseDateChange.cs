@@ -66,6 +66,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// a right with no creating Action (e.g. Planned since create) leaves the Action alone, and so does an Action whose own code is not the filing
 /// type's current one: the filing type was changed after it, and it runs from the date its own code names. With an Action there, no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/> and a code that cannot be read, is empty or names no known date fails closed (500).</para>
+/// <para><b>An Action that was created in between</b> (<see cref="LateActionLeftAsync"/>). When no Action was there and the right's date was replaced by another, the
+/// Actions are looked for once more after the save: one that runs from the replaced date is moved, while the right holds the date this change saved, in a transaction
+/// of its own with a change request of its own. When that does not succeed the answer is 200 with <see cref="IpKeyFieldChange.KeyChangeNotice.ActionOtherDate"/>: the
+/// date is saved, and it never says that nothing was changed.</para>
+/// <para><b>The stored dates</b> are the application's read of them, after the person's own read of the right, for every comparison, for whether the right holds a
+/// filing date, and for the date the change request names as replaced.</para>
 /// <para><b>The change request.</b> A change that gives the right another filing date or another entry date, a cleared one included, or that moves the base
 /// date of its creating Action while both dates stay, creates one row with every kind that applies (<see cref="IpFactsChangeKind"/>) in
 /// <c>sprk_processingjob</c> (<see cref="IpProcessingJobStore.RowForTransaction"/>) in that same transaction, so the right, its Action and the
@@ -145,9 +151,10 @@ internal static class IpBaseDateChange
 
     /// <summary>
     /// Changes right <paramref name="id"/>'s base dates: shape, the caller's read, the caller's Write, the comparison of the stored status
-    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right that takes it from its parent, the rule on a clear, then one version-conditional application write. The HTTP result (204, 200 with
-    /// <see cref="IpPctFilingDateCorrection.CorrectionAnswer"/> for another filing date of a PCT application or a European patent, or ProblemDetails with an
-    /// <c>ip_</c> code).
+    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the filing date of a right that takes it from its parent, the rule on a clear, then one version-conditional application write. The HTTP result: 200 with
+    /// <see cref="IpPctFilingDateCorrection.CorrectionAnswer"/> for another filing date of a PCT application or a European patent while the setting is on (a first
+    /// date included); 204 for every other change, the first filing date of one while the setting is off among them; or ProblemDetails with an <c>ip_</c>
+    /// code (<see cref="IpErrorCodes.SaveNotConfirmed"/> when the outcome of the write is not known).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, IConfiguration configuration, WriteAccess? access,
@@ -170,8 +177,10 @@ internal static class IpBaseDateChange
         if (denied is not null)
             return denied;
 
-        // ── The stored status the rule decides on, compared with the application's read of it (DEF-40 (c)) ─────────────────────
-        if (await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false) is { } unconfirmed)
+        // ── The stored status the rule decides on, compared with the application's read of it (DEF-40 (c)). From here on the row holds the two
+        // dates as the application reads them ──────────────────────────────────────────────────────────────────────────
+        (stored, var unconfirmed) = await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false);
+        if (unconfirmed is not null)
             return unconfirmed;
 
         // ── Another filing date of a PCT application or a European patent: behind the setting, except a first date; the same answer for every one of them ──
@@ -181,7 +190,7 @@ internal static class IpBaseDateChange
 
         // ── The filing date of a right on a phase route comes from its PCT application, that of a part of a European patent from the patent ──
         clock ??= TimeProvider.System;
-        var (limit, filingDateRefusal) = await PhaseFilingDateAsync(id, stored!, change!, user, clock, logger, traceId, ct).ConfigureAwait(false);
+        var (limit, filingDateRefusal) = await PhaseFilingDateAsync(id, stored!, change!, user, entities, clock, logger, traceId, ct).ConfigureAwait(false);
         if (filingDateRefusal is not null)
             return filingDateRefusal;
 
@@ -238,10 +247,18 @@ internal static class IpBaseDateChange
 
         // ── The change request row, for the same transaction (none when both dates and the Action's stay) ────────────────────────────
         var changeId = Guid.NewGuid(); // once per request, before anything is written
-        var (changeRow, notRecorded) = await ChangeRowAsync(
-            id, changeId, stored.Row, fields, actions.Any(a => a.Moves), actingUser, entities, configuration, logger, traceId, ct).ConfigureAwait(false);
-        if (notRecorded is not null)
-            return notRecorded;
+        var kinds = ChangedDates(stored.Row, fields, actions.Any(a => a.Moves));
+        CreateRequest? changeRow = null;
+        if (kinds.Count > 0)
+        {
+            DateOnly? replaced = null;
+            if (kinds.Contains(IpFactsChangeKind.FilingDate) && !IpInternationalFilingDateRule.TryReadStoredDate(stored.Row, IpBaseDateMap.FilingDateColumn, out replaced))
+                return IpKeyFieldChange.ChangeNotRecorded(Tag, id, "stored_date_not_read", logger, traceId);
+            (changeRow, var notRecorded) = await ChangeRowAsync(Tag, id, changeId, kinds, replaced, actingUser, entities, configuration, logger, traceId, ct)
+                .ConfigureAwait(false);
+            if (notRecorded is not null)
+                return notRecorded;
+        }
 
         // ── One write, as the application: the right's two date columns and that name only, conditional on the version read; with an Action to keep in step
         //    or a change request, the right's update, the Action's sprk_basedate and the row in ONE transaction (all or none) ──────────────────
@@ -279,22 +296,60 @@ internal static class IpBaseDateChange
             return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
                 "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
         }
+        catch (Exception ex) when (IpKeyFieldChange.TransactionRefused(ex))
+        {
+            logger.LogError("{Tag} {Id}: the write was refused ({ExceptionType}); nothing was changed (traceId={TraceId})", Tag, id, ex.GetType().Name, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError("{Tag} {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", Tag, id, ex.GetType().Name, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
                 "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
         }
 
         logger.LogInformation("{Tag} {Id}: base date(s) changed: {Columns} | ChangeId: {ChangeId} (traceId={TraceId})",
             Tag, id, string.Join(",", change.Dates.Keys), changeRow?.Target.Id, traceId);
+
+        // ── The date is saved. No Action was there to move with it: one that was created in between, from the replaced date, follows now. The answer stays
+        // "saved" whatever comes of it ─────────────────────────────────────────────────────────────────────────────
+        IReadOnlyList<IpKeyFieldChange.KeyChangeNotice> late = actions.Count == 0 && await LateActionLeftAsync(
+                id, stored, change, actingUser, user, entities, configuration, copyLimit, logger).ConfigureAwait(false)
+            ? [IpKeyFieldChange.KeyChangeNotice.ActionOtherDate]
+            : [];
         if (correction is null)
-            return Results.NoContent();
+            return late.Count == 0 ? Results.NoContent() : Results.Ok(new IpPctFilingDateCorrection.CorrectionAnswer([], late));
 
         // ── The date is saved: the rights directly below that the caller can read follow it now, the others and the rest with the follow-up ──
-        var outcomes = await IpPctFilingDateCorrection.CopyForCallerAsync(user, entities, rightsBelow,
+        var outcomes = await IpPctFilingDateCorrection.CopyForCallerAsync(user, entities, configuration, rightsBelow,
             correction with { PersonId = actingUser }, copyLimit, clock, logger, ct).ConfigureAwait(false);
-        return Results.Ok(new IpPctFilingDateCorrection.CorrectionAnswer(outcomes, IpPctFilingDateCorrection.Notices));
+        return Results.Ok(new IpPctFilingDateCorrection.CorrectionAnswer(outcomes, [.. IpPctFilingDateCorrection.Notices, .. late]));
+    }
+
+    /// <summary>
+    /// After the save: moves the right's creating Action that runs from the date this change replaced (<see cref="IpLateActionMove.MoveLateActionAsync"/>).
+    /// True: one is there and could not be moved. A date that was set for the first time, cleared or sent as it is stored has none to move. It never throws, and
+    /// it does not end with the request: the right is saved.
+    /// </summary>
+    private static async Task<bool> LateActionLeftAsync(
+        Guid id, IpKeyFieldChange.StoredRow stored, Change change, Guid person, IDataverseUserClient user, IGenericEntityService entities,
+        IConfiguration configuration, WriteTimeLimit limit, ILogger logger)
+    {
+        if (stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) is not Guid filingType)
+            return false;
+
+        var left = false;
+        foreach (var (column, value) in change.Dates)
+        {
+            if (value is { } date && IpInternationalFilingDateRule.TryReadStoredDate(stored.Row, column, out var held) && held is { } replaced && replaced != date)
+            {
+                left |= await IpLateActionMove.MoveLateActionAsync(IpInternationalFilingDateRule.CallerReads(user), entities, configuration,
+                    new IpSavedDate(id, filingType, column, replaced, date, person), limit, logger, CancellationToken.None).ConfigureAwait(false) is not null;
+            }
+        }
+
+        return left;
     }
 
     /// <summary>
@@ -337,11 +392,9 @@ internal static class IpBaseDateChange
         return (new IpDateToCopy(id, sourceCode, date, replaced, Guid.Empty), null);
     }
 
-    /// <summary>The create of the change request row, when the change gives the right another date than <paramref name="storedRow"/> holds or
-    /// <paramref name="actionMoves"/>; or why it can't be made. Writes nothing.</summary>
-    private static async Task<(CreateRequest? Row, IResult? Refusal)> ChangeRowAsync(
-        Guid id, Guid changeId, JsonElement storedRow, IReadOnlyDictionary<string, object> fields, bool actionMoves, Guid person, IGenericEntityService entities,
-        IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
+    /// <summary>What the change request is about: the dates that get another value than <paramref name="storedRow"/> holds, or the Action's alone
+    /// (<paramref name="actionMoves"/>). Empty: no request is made.</summary>
+    private static List<IpFactsChangeKind> ChangedDates(JsonElement storedRow, IReadOnlyDictionary<string, object> fields, bool actionMoves)
     {
         bool Changes(string column) => IpKeyChangePerson.Changes(storedRow, fields.Where(f => f.Key == column).ToDictionary());
         var kinds = new List<IpFactsChangeKind>();
@@ -351,35 +404,38 @@ internal static class IpBaseDateChange
             kinds.Add(IpFactsChangeKind.EntryDate);
         if (kinds.Count == 0 && actionMoves)
             kinds.Add(IpFactsChangeKind.ActionDate);
-        if (kinds.Count == 0)
-            return (null, null);
+        return kinds;
+    }
 
-        DateOnly? replaced = null;
-        if (kinds.Contains(IpFactsChangeKind.FilingDate) && !IpInternationalFilingDateRule.TryReadStoredDate(storedRow, IpBaseDateMap.FilingDateColumn, out replaced))
-            return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, "stored_date_not_read", logger, traceId));
-
+    /// <summary>The create of the change request row (<see cref="IpProcessingJobStore.RowForTransaction"/>) for the transaction of the change it is about: this
+    /// route's, a key-field change's with another filing date, and a late move of an Action; or why it can't be made. Writes nothing.</summary>
+    internal static async Task<(CreateRequest? Row, IResult? Refusal)> ChangeRowAsync(
+        string logTag, Guid id, Guid changeId, IReadOnlyList<IpFactsChangeKind> kinds, DateOnly? replaced, Guid person, IGenericEntityService entities,
+        IConfiguration configuration, ILogger logger, string traceId, CancellationToken ct)
+    {
         try
         {
             var content = new IpFactsChange(id, kinds, person, replaced).ToContent();
             var (teamId, refusal) = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(entities, configuration, ct).ConfigureAwait(false);
             if (teamId is not { } ownerTeam)
-                return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, IpProcessingJobStore.NoTeamCode(refusal), logger, traceId));
+                return (null, IpKeyFieldChange.ChangeNotRecorded(logTag, id, IpProcessingJobStore.NoTeamCode(refusal), logger, traceId));
             return (IpProcessingJobStore.RowForTransaction(changeId, content, ownerTeam), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return (null, IpKeyFieldChange.ChangeNotRecorded(Tag, id, ex.GetType().Name, logger, traceId));
+            return (null, IpKeyFieldChange.ChangeNotRecorded(logTag, id, ex.GetType().Name, logger, traceId));
         }
     }
 
     /// <summary>
     /// The filing date rule on the right as it will be (<see cref="IpInternationalFilingDate"/>); no refusal = allowed, or the date is the
-    /// right's own. The route and the stored parent are read as the caller; the parent is never read as the application. A right that takes its date from
-    /// a parent is written within the limit that starts before the parent is read.
+    /// right's own. The route and the stored parent are read as the caller; of a parent they opened without a date the application is asked whether one is
+    /// stored (<see cref="IpInternationalFilingDateRule.ParentAsync"/>). A right that takes its date from a parent is written within the limit that starts before the
+    /// parent is read.
     /// </summary>
     private static async Task<(WriteTimeLimit? Limit, IResult? Refusal)> PhaseFilingDateAsync(
-        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, TimeProvider clock, ILogger logger, string traceId,
-        CancellationToken ct)
+        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, IGenericEntityService entities, TimeProvider clock, ILogger logger,
+        string traceId, CancellationToken ct)
     {
         WriteTimeLimit? limit = null;
         IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
@@ -399,7 +455,10 @@ internal static class IpBaseDateChange
             var parentId = stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?;
             if (parentId is not null)
                 limit = WriteTimeLimit.Starting(clock, IpInternationalFilingDateRule.MaxParentAge);
-            parent = await IpInternationalFilingDateRule.ParentAsync(read, parentId, ct).ConfigureAwait(false);
+            parent = origin is { } known
+                ? await IpInternationalFilingDateRule.ParentAsync(
+                    read, IpInternationalFilingDateRule.ApplicationReads(entities), known, parentId, ct).ConfigureAwait(false)
+                : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

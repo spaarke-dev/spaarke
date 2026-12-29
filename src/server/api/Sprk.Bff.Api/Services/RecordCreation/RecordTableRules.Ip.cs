@@ -129,8 +129,9 @@ internal static partial class RecordTableRules
                 .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns,
                 IpFamilyValues.Column, .. landing, .. IpWizardRunKeyRoute.Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
                 .. renewalInstruction, IpKeyChangePerson.Column,
-                // The filing date is the right's own (or its parent's, IpInternationalFilingDateRule): never copied by a mapping rule.
-                IpBaseDateMap.FilingDateColumn,
+                // The two base dates are the right's own (the filing date possibly its parent's, IpInternationalFilingDateRule): never filled by a mapping
+                // rule. A create by a person or the family wizard still takes them.
+                .. IpBaseDateRule.BaseDateColumns,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads

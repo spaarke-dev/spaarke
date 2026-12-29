@@ -197,9 +197,10 @@ internal static partial class IpStageChange
             IpFamilyInvariant.RightTable, id, user, logger, ReinstateTag, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
-        var (_, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, entities, logger, traceId, ct).ConfigureAwait(false);
+        var (onRight, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (notHeld is not null)
             return notHeld;
+        stored = onRight!.Stored;
         if (NotAvailableRefusal(id, resolveGateway, logger, traceId) is { } notAvailable)
             return notAvailable;
         if (await NotLapsedRefusalAsync(id, stored!, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notLapsed)

@@ -444,14 +444,71 @@ describe('the calls', () => {
     }
   });
 
-  it('negative: a body that is not ProblemDetails gives the status alone, never the body', async () => {
-    const fetch = jest.fn(async () => failed(500, '<html>secret</html>'));
+  it.each<[string, string, true | undefined]>([
+    ['the server could not confirm the save', 'ip_save_not_confirmed', true],
+    ['a check that failed (must not fire)', 'ip_check_failed', undefined],
+  ])('%s: the words of the server, and whether it may have been saved', async (_name, errorCode, mayBeSaved) => {
+    const body = { title: 'Not confirmed', detail: 'The words of the server.', errorCode };
+    const base = 'https://bff.test';
+    const answered = async () => failed(500, body);
+    // @spaarke/auth throws for the same answer.
+    const thrown = async () => {
+      throw Object.assign(new Error('x'), { name: 'ApiError', status: 500, problemDetails: body });
+    };
+    for (const fetch of [answered, thrown]) {
+      const calls: Array<() => Promise<unknown>> = [
+        () => changeIpRightStage(fetch, base, RIGHT, { sprk_stageid: G(21) }),
+        () => changeIpRightBaseDates(fetch, base, RIGHT, { sprk_filingdate: null }),
+        () => changeIpRightKeyFields(fetch, base, RIGHT, { sprk_register: 'X' }),
+      ];
+      for (const call of calls) {
+        const err = (await call().catch(e => e)) as IpRightActionError;
+        expect(err.problem).toEqual({
+          status: 500,
+          title: body.title,
+          detail: body.detail,
+          code: errorCode,
+          mayBeSaved,
+        });
+      }
+    }
+  });
+
+  it.each([408, 500, 502, 503, 504])(
+    'an HTTP %i without a code of ours: the change may have been saved, and the body is not shown',
+    async status => {
+      const base = 'https://bff.test';
+      const answered = async () => failed(status, '<html>secret</html>');
+      const thrown = async () => {
+        throw Object.assign(new Error('x'), { name: 'ApiError', status });
+      };
+      for (const fetch of [answered, thrown]) {
+        const calls: Array<() => Promise<unknown>> = [
+          () => changeIpRightStage(fetch, base, RIGHT, { sprk_stageid: G(21) }),
+          () => changeIpRightBaseDates(fetch, base, RIGHT, { sprk_filingdate: null }),
+          () => changeIpRightKeyFields(fetch, base, RIGHT, { sprk_register: 'X' }),
+        ];
+        for (const call of calls) {
+          const err = (await call().catch(e => e)) as IpRightActionError;
+          expect(err.problem).toEqual({
+            status,
+            title: 'The change may have been saved',
+            detail: 'The server gave no answer. Reload to see the current values.',
+            mayBeSaved: true,
+          });
+        }
+      }
+    }
+  );
+
+  it('negative: a refusal whose body is not ProblemDetails gives the status alone, never the body', async () => {
+    const fetch = jest.fn(async () => failed(404, '<html>secret</html>'));
     const err = (await changeIpRightBaseDates(fetch, 'https://bff.test', RIGHT, { sprk_filingdate: null }).catch(
       e => e
     )) as IpRightActionError;
     expect(err.problem).toEqual({
-      status: 500,
-      title: 'The change failed (HTTP 500)',
+      status: 404,
+      title: 'The change failed (HTTP 404)',
       detail: undefined,
       code: undefined,
     });

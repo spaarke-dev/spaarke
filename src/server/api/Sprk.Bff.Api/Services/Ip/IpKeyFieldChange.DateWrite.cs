@@ -1,0 +1,162 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// The write of a key-field change that gives the right another filing date: the application's, in one request with the change's other fields. This part holds
+/// what comes before it: the person's own rights (<see cref="CallerMayMakeChangeAsync"/>) and the closed set of columns (<see cref="ApplicationColumns"/>). The
+/// write itself is in <see cref="ApplyAsync"/>.
+/// </summary>
+internal static partial class IpKeyFieldChange
+{
+    /// <summary>
+    /// Every column of a right this change writes as the application, a closed set: the key fields but the family (a family is changed on its own), the columns
+    /// derived from them, the filing date, and the person. The entry date is not among them: this route changes none.
+    /// Enforced by: <c>IpKeyFieldApplicationWriteGuardTests</c>.
+    /// </summary>
+    internal static readonly IReadOnlySet<string> ApplicationColumns = ((string[])
+    [
+        IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn, IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn,
+        IpClassificationRules.ParentColumn, "sprk_entitysize", "sprk_markform", "sprk_kindofmark", "sprk_register",
+        .. IpIdentity.DerivedColumns,
+        IpBaseDateMap.FilingDateColumn, IpKeyChangePerson.Column,
+    ]).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The right's row of the application's write, conditional on <paramref name="version"/>, each value in the type of its column.
+    /// <c>null</c> for a column outside <see cref="ApplicationColumns"/> or a value that is not of its column's kind: nothing is written then. Pure.</summary>
+    internal static Entity? RowForApplication(Guid id, long version, IReadOnlyDictionary<string, object> fields)
+    {
+        var row = new Entity(IpFamilyInvariant.RightTable, id) { RowVersion = version.ToString(CultureInfo.InvariantCulture) };
+        foreach (var (column, value) in fields)
+        {
+            if (!ApplicationColumns.Contains(column))
+                return null;
+            var field = FieldsByTable[IpFamilyInvariant.RightTable].FirstOrDefault(f => f.Column == column);
+            switch (value)
+            {
+                case DBNull:
+                    row[column] = null;
+                    break;
+                case Guid target when field is { Kind: FieldKind.Lookup, Table: { } table }:
+                    row[column] = new EntityReference(table, target);
+                    break;
+                case long option when field is { Kind: FieldKind.Choice }:
+                    row[column] = new OptionSetValue(checked((int)option));
+                    break;
+                case string text when field is null or { Kind: FieldKind.Text }:
+                    row[column] = text;
+                    break;
+                case DateTime or EntityReference when field is null:
+                    row[column] = value;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return row;
+    }
+
+    /// <summary>
+    /// What Dataverse asks of a person who writes this change, asked AS THAT PERSON on the records themselves, in this order: Read, Write and Append on the right;
+    /// then, for each lookup that gets another record, Read of that record and AppendTo on it. A cleared lookup needs nothing more. Last, none of
+    /// <paramref name="written"/>, the columns of the application's write, is under field-level security, but the filing date, which this route decides, and the
+    /// column that records the person. <c>null</c>: all of it is there.
+    /// A right that is missing is 403 <c>record_creation.denied</c>, one answer for a record that is not there and one the person can't read; a question that got no
+    /// answer is 503. Nothing has been written.
+    /// </summary>
+    private static async Task<IResult?> CallerMayMakeChangeAsync(
+        Guid id, IReadOnlyDictionary<string, object?> change, IReadOnlyDictionary<string, object?> stored, IEnumerable<string> written, Guid person,
+        IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+    {
+        const AccessRights onTheRight = AccessRights.Read | AccessRights.Write | AccessRights.Append;
+        var asked = new CallerQuestions(user);
+        string? missing = null;
+        try
+        {
+            var rights = await CallerWriteAuthorization.RightsOnAsync(asked, person, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct).ConfigureAwait(false);
+            if (!rights.HasFlag(onTheRight))
+                missing = "the right";
+
+            foreach (var field in FieldsByTable[IpFamilyInvariant.RightTable])
+            {
+                if (missing is not null)
+                    break;
+                if (field.Kind != FieldKind.Lookup || !Changed(change, stored, field.Column) || change[field.Column] is not Guid target)
+                    continue;
+
+                var record = await asked.GetAsync($"{field.EntitySet}({target:D})?$select={field.Table}id", ct).ConfigureAwait(false);
+                if (!record.IsSuccess
+                    || !(await CallerWriteAuthorization.CheckCallerMayAppendToAsync(
+                            asked, person, [new DataverseWriteItemMapper.MappedLookup(field.Column, field.Table!, field.EntitySet!, target)], ct)
+                        .ConfigureAwait(false)).Succeeded)
+                {
+                    missing = field.Column;
+                }
+            }
+
+            if (missing is null)
+            {
+                var (answered, secured) = await CallerWriteAuthorization.SecuredColumnOfAsync(asked, IpFamilyInvariant.RightTable,
+                    [.. written.Except([IpBaseDateMap.FilingDateColumn, IpKeyChangePerson.Column], StringComparer.Ordinal)], ct).ConfigureAwait(false);
+                if (!answered)
+                    return CallerFailure(DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The columns were not answered."), traceId);
+                missing = secured;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("[IP-KEY-CHANGE] {Id}: a question about the caller's rights faulted ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                id, ex.GetType().Name, traceId);
+            return CallerFailure(DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The caller's rights were not answered."), traceId);
+        }
+
+        if (missing is null)
+            return null;
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Asked: {Asked} | Unanswered: {Unanswered} (traceId={TraceId})",
+            id, RecordCreationRefusal.DeniedCode, missing, asked.OneWasNotAnswered, traceId);
+        return CallerFailure(asked.OneWasNotAnswered
+            ? DataverseUserResponse.Fail(0, RecordCreationRefusal.UpstreamCode, "The caller's rights were not answered.")
+            : DataverseUserResponse.Fail(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode, "The caller's rights do not allow the change."), traceId);
+    }
+
+    /// <summary>
+    /// The person's client for questions only: it notes whether one of them got no answer, which the shared checks answer like a right that is missing. It writes
+    /// nothing: every write throws.
+    /// </summary>
+    private sealed class CallerQuestions(IDataverseUserClient user) : IDataverseUserClient
+    {
+        internal bool OneWasNotAnswered { get; private set; }
+
+        public async Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
+        {
+            var answer = await user.GetAsync(relativePath, cancellationToken).ConfigureAwait(false);
+            if (!answer.IsSuccess
+                && answer.StatusCode is 0 or StatusCodes.Status408RequestTimeout or StatusCodes.Status429TooManyRequests or >= StatusCodes.Status500InternalServerError)
+            {
+                OneWasNotAnswered = true;
+            }
+
+            return answer;
+        }
+
+        public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken) => throw Refused();
+
+        public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, bool preferRepresentation, CancellationToken cancellationToken) =>
+            throw Refused();
+
+        public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, CancellationToken cancellationToken) => throw Refused();
+
+        public Task<DataverseUserResponse> DeleteAsync(string relativePath, CancellationToken cancellationToken) => throw Refused();
+
+        private static NotSupportedException Refused() => new("This client only asks.");
+    }
+}

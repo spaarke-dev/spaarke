@@ -26,13 +26,13 @@ public sealed partial class IpBaseDateChangeTests
     }
 
     [Theory]
-    [InlineData(null)]
     [InlineData(659490000L)]
     [InlineData(659490001L)]
     [InlineData(659490002L)]
     [InlineData(659490003L)]
     [InlineData(659490004L)]
-    public async Task ChangeRequest_AnotherFilingDate_OnEveryRoute_IsStoredWithItsRow_InOneTransaction(long? route)
+    [InlineData(659490011L)]
+    public async Task ChangeRequest_AnotherFilingDate_OnEveryRoute_IsStoredWithItsRow_InOneTransaction(long route)
     {
         PhaseWorld(stored: "2022-01-31", route: 0);
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_route"] = route;
@@ -179,8 +179,22 @@ public sealed partial class IpBaseDateChangeTests
             AddAction(IpCreatingTrigger.Created);
         _rightTransactionFault = new Spaarke.Dataverse.DataverseTransactionException("the row was refused", 1, false, new InvalidOperationException());
 
-        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
         NothingStored();
+    }
+
+    /// <summary>Only a fault that names the refused request says that nothing was changed.</summary>
+    [Theory]
+    [InlineData(null, true)] // no answer
+    [InlineData(null, false)] // a fault that names no request
+    [InlineData(1, true)]
+    public async Task ChangeRequest_ACommitWhoseOutcomeIsNotKnown_IsNotConfirmed(int? index, bool unknown)
+    {
+        _rightTransactionFault = new Spaarke.Dataverse.DataverseTransactionException("scripted", index, unknown, new TimeoutException());
+
+        Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed)
+            .ProblemDetails.Detail.Should().Contain("Reload the record");
     }
 
     [Fact]
