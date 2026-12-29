@@ -280,6 +280,7 @@ public class OnboardingApprovalService
         {
             case OnboardingStagedReportStatus.NotConfigured:
                 return Unavailable("The onboarding staging store is not configured.");
+            case OnboardingStagedReportStatus.HashInvalid:
             case OnboardingStagedReportStatus.Missing:
             case OnboardingStagedReportStatus.TooLarge:
             case OnboardingStagedReportStatus.HashMismatch:

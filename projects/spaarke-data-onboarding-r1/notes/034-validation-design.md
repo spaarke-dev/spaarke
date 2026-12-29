@@ -270,7 +270,7 @@ The BFF reads at most 4 MiB by default (`MaxReportBytes`, highest setting 32 MiB
 | `schema` | type, length, range, choice, `required` rule | 3 | a rejected row in an all-or-nothing table |
 | `unmappedCodeValues` | exists (033) | 3 | `unmapped: reject` |
 | `unresolvedUsers` | exists (035), with guests (C40) | 3 | an undecided entry |
-| `volume` | rows in = filtered + mapped, per entity; against the profile | 3 | a difference |
+| `volume` | rows in = filtered + mapped, per entity; against the profile; the rows the extract could not read, listed by set, row number and code | 3 | a difference; an unreadable row of a set that an all-or-nothing table reads |
 | `triggerPolicy` | section 4, step 7 | 3 | missing or not valid |
 | `referential` | parents | 4 | as `schema` |
 | `sourceKeys` | ids and numbers used twice | 4 | as `schema` |

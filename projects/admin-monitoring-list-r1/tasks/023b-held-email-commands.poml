@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023b" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Held e-mail: list, send again, remove</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>after 023</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Removes and resends messages</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Changes the same files as its neighbours</parallel-reason>
+    <deps>023</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+  <prompt>Add three admin commands under /api/admin/communications/held: list the held e-mails, send one again, remove one.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>An administrator can see and settle every held e-mail.</goal>
+  <context>
+    <background>The owner agreed to these endpoints on 2026-12-28 (note 022, section 6). Requirements: FR-22.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Admin/HeldEmailAdminEndpoints.cs</file>
+      <file role="new">tests/integration/contract/Api/Admin/HeldEmailAdminEndpointsContractTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Admin/IntakeRunsAdminEndpoints.cs</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Admin/FakeDlqServiceBus.cs</file>
+      <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/022-held-email.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="023" status="pending">Held e-mail: the row in the list</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="ADR-008">The group uses the existing SystemAdmin policy, as the reference endpoints do. uac-r2 reviews the route before the merge.</constraint>
+    <constraint source="FR-22">The list shows sequence number, time, job id, correlation id, reason code and, when filed, the communication id; never the stored error text, a sender or a subject.</constraint>
+    <constraint source="FR-22">"Send again" is refused for a filed e-mail older than the resume time (14 days, InboundRun.MarkerRetention), with a text that says what to do. "Remove" logs who removed which message.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="022-held-email.md" location="projects/admin-monitoring-list-r1/notes/022-held-email.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read the reference endpoints and the queue service.</step>
+    <step order="2">Add "remove" to the queue service.</step>
+    <step order="3">Add the three endpoints.</step>
+    <step order="4">Write the tests; measure the publish size.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before adding any command beyond list, send again and remove, because the owner agreed to these three. Finish the three meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>src/server/api/Sprk.Bff.Api/Api/Admin/IntakeRunsAdminEndpoints.cs; src/server/api/Sprk.Bff.Api/Services/Jobs/DeadLetterQueueService.cs</existing>
+    <extension>The service yes, with one method. The endpoints no: they list and send only messages with an intake run id.</extension>
+    <cost-of-doing-nothing>The row gives a number, and nobody can see or settle the e-mails behind it.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Admin/HeldEmailAdminEndpoints.cs</output>
+    <output type="test">tests/integration/contract/Api/Admin/HeldEmailAdminEndpointsContractTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests: list, send again and remove work on a held message; the list has every held message.</criterion>
+    <criterion testable="true">Negative: no sign-in gives 401, no SystemAdmin gives 403, an unknown message gives 404, a filed e-mail after 14 days cannot be sent again.</criterion>
+    <criterion testable="true">No answer holds an error text, sender or subject.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

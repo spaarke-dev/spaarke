@@ -56,10 +56,12 @@ const LOOKUP_ROWS: Record<string, Array<{ id: string; name: string }>> = {
   'Practice Area': [{ id: PRACTICE_AREA_ID, name: 'Corporate' }],
 };
 
-const defaultLookup = (args: Record<string, unknown>) => ok(lookupBody(String(args.field), LOOKUP_ROWS[String(args.field)] ?? []));
+const defaultLookup = (args: Record<string, unknown>) =>
+  ok(lookupBody(String(args.field), LOOKUP_ROWS[String(args.field)] ?? []));
 
 function scriptedHost(script: HostScript) {
   const calls: Call[] = [];
+  const told: string[] = [];
   const gates: Array<(answer: ToolAnswer) => void> = [];
   const commitGates: Array<(answer: ToolAnswer) => void> = [];
   let draftIndex = 0;
@@ -73,7 +75,9 @@ function scriptedHost(script: HostScript) {
     }
     if (name === 'spaarke_search_record_lookup') return (script.lookup ?? defaultLookup)(args);
     if (name === 'spaarke_commit_record_create') {
-      const answer = script.commit ? script.commit(args) : ok(args.action === 'discard' ? { draftId: DRAFT_ID, discarded: true } : {});
+      const answer = script.commit
+        ? script.commit(args)
+        : ok(args.action === 'discard' ? { draftId: DRAFT_ID, discarded: true } : {});
       if (answer === 'reject') throw new Error('bridge closed');
       if (answer === 'gate') return new Promise<ToolAnswer>(resolve => commitGates.push(resolve));
       return answer;
@@ -89,6 +93,9 @@ function scriptedHost(script: HostScript) {
     callTool,
     openLink,
     requestDisplayMode: () => Promise.resolve(null),
+    updateModelContext: async text => {
+      told.push(text);
+    },
   };
   const release = async (answer: ToolAnswer) => {
     await waitFor(() => expect(gates.length).toBeGreaterThan(0));
@@ -103,7 +110,7 @@ function scriptedHost(script: HostScript) {
     });
   };
   const count = (name: string) => calls.filter(c => c.name === name).length;
-  return { calls, callTool, openLink, connection, release, releaseCommit, count };
+  return { calls, told, callTool, openLink, connection, release, releaseCommit, count };
 }
 
 const POLL = { intervalMs: 5, maxAttempts: 20, maxWaitMs: 10_000 };
@@ -116,7 +123,11 @@ function renderApp(host: ReturnType<typeof scriptedHost>) {
   );
 }
 
-const stage = (s: string, fields?: Record<string, string>) => ({ stage: s, reasonCode: null, ...(fields ? { fields } : {}) });
+const stage = (s: string, fields?: Record<string, string>) => ({
+  stage: s,
+  reasonCode: null,
+  ...(fields ? { fields } : {}),
+});
 const draftWith = (overrides: Record<string, unknown>) => ok(draftBody(overrides));
 const sleep = (ms: number) => act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
 
@@ -132,7 +143,8 @@ const cancelButton = () => screen.getByRole('button', { name: 'Cancel' });
 const currentStepLabel = () =>
   screen
     .getByRole('status', { name: 'Filling the form from your files' })
-    .querySelector('[aria-current="step"]')?.textContent?.replace('→', '')
+    .querySelector('[aria-current="step"]')
+    ?.textContent?.replace('→', '')
     .trim();
 
 // ── Isolation: no real fetch, no XMLHttpRequest, no Xrm, in any test ─────────────────────────────────────────────────────────
@@ -171,7 +183,12 @@ describe('opening the wizard', () => {
     const host = scriptedHost({
       drafts: [
         draftWith({
-          hints: { title: 'Acme dispute', description: 'Breach of supply contract.', type: 'Litigation', practiceArea: 'Corporate' },
+          hints: {
+            title: 'Acme dispute',
+            description: 'Breach of supply contract.',
+            type: 'Litigation',
+            practiceArea: 'Corporate',
+          },
           files: TWO_FILES,
           preFill: stage('nothing_found'),
         }),
@@ -244,7 +261,12 @@ describe('pre-fill progress', () => {
     await host.release(
       draftWith({
         files: TWO_FILES,
-        preFill: stage('done', { title: 'AI matter name', description: 'AI summary', type: 'Litigation', practiceArea: 'Corporate' }),
+        preFill: stage('done', {
+          title: 'AI matter name',
+          description: 'AI summary',
+          type: 'Litigation',
+          practiceArea: 'Corporate',
+        }),
       })
     );
     await waitFor(() => expect(currentStepLabel()).toBe(STEP_LABELS[2]));
@@ -338,7 +360,13 @@ describe('Create', () => {
     const host = scriptedHost({
       drafts: [validMatterDraft()],
       commit: () =>
-        ok({ id: RECORD_ID, number: 'MAT-0042', title: 'Acme dispute', consoleLink: CONSOLE_LINK, warnings: ['File 2 of 2 was not saved.'] }),
+        ok({
+          id: RECORD_ID,
+          number: 'MAT-0042',
+          title: 'Acme dispute',
+          consoleLink: CONSOLE_LINK,
+          warnings: ['File 2 of 2 was not saved.'],
+        }),
     });
     renderApp(host);
     await toEnterInfo();
@@ -357,6 +385,12 @@ describe('Create', () => {
         'sprk_PracticeArea@odata.bind': `/sprk_practicearea_refs(${PRACTICE_AREA_ID})`,
       },
     });
+    // The model is told once, with the record and the warning (#4850).
+    expect(host.told).toHaveLength(1);
+    expect(host.told[0]).toMatch(/matter is created in Spaarke: MAT-0042 Acme dispute/);
+    expect(host.told[0]).toContain(RECORD_ID);
+    expect(host.told[0]).toContain('File 2 of 2 was not saved.');
+    expect(host.told[0]).toMatch(/needs no check\. Spaarke search may not list the new record/);
     // The wizard's own success screen lists the returned warnings.
     expect(await screen.findByText('File 2 of 2 was not saved.')).toBeInTheDocument();
 
@@ -395,7 +429,8 @@ describe('Create', () => {
           preFill: null,
         }),
       ],
-      commit: () => ok({ id: RECORD_ID, number: 'PRJ-0007', title: 'Data room clean-up', consoleLink: CONSOLE_LINK, warnings: [] }),
+      commit: () =>
+        ok({ id: RECORD_ID, number: 'PRJ-0007', title: 'Data room clean-up', consoleLink: CONSOLE_LINK, warnings: [] }),
     });
     renderApp(host);
     await screen.findByText(/No files are added to this project/);
@@ -433,9 +468,16 @@ describe('Create', () => {
     await toEnterInfo();
     fireEvent.click(finishButton());
 
-    expect(await screen.findByText(new RegExp(commitUnknownDetail('matter').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
+    expect(
+      await screen.findByText(new RegExp(commitUnknownDetail('matter').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    ).toBeInTheDocument();
     expect(screen.queryByText('The host did not answer.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open in Spaarke' })).toBeNull();
+    // An unknown outcome is told as unknown, never as created or as not created (#4850).
+    expect(host.told).toHaveLength(1);
+    expect(host.told[0]).toMatch(/did not confirm/);
+    expect(host.told[0]).toMatch(/do not start another create .* an empty search proves nothing/);
+    expect(host.told[0]).not.toContain('needs no check');
 
     await waitFor(() => expect(finishButton()).not.toBeDisabled());
     fireEvent.click(finishButton());
@@ -465,7 +507,9 @@ describe('Create', () => {
     await waitFor(() => expect(finishButton()).not.toBeDisabled());
     fireEvent.click(finishButton());
 
-    expect(await screen.findByText(new RegExp(SECURE_REFUSED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
+    expect(
+      await screen.findByText(new RegExp(SECURE_REFUSED.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    ).toBeInTheDocument();
     expect(host.count('spaarke_commit_record_create')).toBe(0);
   });
 });
@@ -478,6 +522,9 @@ describe('Cancel', () => {
     fireEvent.click(cancelButton());
 
     expect(await screen.findByText('The create was cancelled. Nothing was created.')).toBeInTheDocument();
+    expect(host.told).toEqual([
+      'The user pressed Cancel on the form to create the matter "Acme dispute". The create was cancelled. Nothing was created.',
+    ]);
     expect(host.calls.filter(c => c.name === 'spaarke_commit_record_create').map(c => c.args)).toEqual([
       { draftId: DRAFT_ID, action: 'discard' },
     ]);
@@ -523,11 +570,17 @@ describe('Cancel (more)', () => {
 
     fireEvent.click(cancelButton());
     await sleep(20);
-    expect(host.calls.filter(c => c.name === 'spaarke_commit_record_create').map(c => c.args.action)).toEqual(['commit']);
+    expect(host.calls.filter(c => c.name === 'spaarke_commit_record_create').map(c => c.args.action)).toEqual([
+      'commit',
+    ]);
 
-    await host.releaseCommit(ok({ id: RECORD_ID, number: 'MAT-0042', title: 'Acme dispute', consoleLink: CONSOLE_LINK, warnings: [] }));
+    await host.releaseCommit(
+      ok({ id: RECORD_ID, number: 'MAT-0042', title: 'Acme dispute', consoleLink: CONSOLE_LINK, warnings: [] })
+    );
     await screen.findByText('MAT-0042 · Acme dispute');
-    expect(host.calls.filter(c => c.name === 'spaarke_commit_record_create').map(c => c.args.action)).toEqual(['commit']);
+    expect(host.calls.filter(c => c.name === 'spaarke_commit_record_create').map(c => c.args.action)).toEqual([
+      'commit',
+    ]);
   });
 });
 
@@ -539,4 +592,3 @@ describe('opening failures', () => {
     expect(within(alert).getByText('No draft with that id was found.')).toBeInTheDocument();
   });
 });
-

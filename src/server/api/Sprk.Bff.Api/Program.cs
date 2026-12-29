@@ -237,7 +237,7 @@ builder.Services.AddEmailServicesModule(builder.Configuration);
 builder.Services.AddJobProcessingModule(builder.Configuration, builder.Logging);
 
 // System alerts (admin-monitoring-list-r1 task 012): the service behind the administrators' list of problems. Unconditional (ADR-032):
-// SystemAlerts:Enabled (default false) is read inside the service. No endpoint and no background work.
+// SystemAlerts:Enabled (default false) is read inside the service. No endpoint; one scheduled job (system-alert-sweep, task 020).
 builder.Services.AddSystemAlertsModule();
 
 // R3 task 020 (FR-2.6) — in-process Spaarke.Scheduling registry + run-history store

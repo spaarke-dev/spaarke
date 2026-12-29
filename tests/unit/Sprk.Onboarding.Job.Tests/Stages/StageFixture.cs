@@ -217,6 +217,9 @@ internal sealed class HookedStagingStore : IStagingStore
     /// <summary>Runs once, after a report was written.</summary>
     public Func<Task>? AfterReport { get; set; }
 
+    /// <summary>A report that a read does not find.</summary>
+    public StagingReportName? Missing { get; set; }
+
     private readonly HashSet<string> _tables = [];
 
     public async Task<long> WriteRowsAsync(
@@ -247,6 +250,18 @@ internal sealed class HookedStagingStore : IStagingStore
         await (hook?.Invoke() ?? Task.CompletedTask);
     }
 
+    public Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        Writes.Add("validation report");
+        return Inner.PutValidationReportAsync(batchId, content, ct);
+    }
+
+    public Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
+    {
+        Writes.Add("text file");
+        return Inner.PutTextFileAsync(batchId, write, ct);
+    }
+
     public Task RemoveRawTableAsync(Guid batchId, string table, CancellationToken ct = default)
     {
         Writes.Add($"remove {table}");
@@ -256,7 +271,8 @@ internal sealed class HookedStagingStore : IStagingStore
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Guid batchId, StagingArea area, string table, int? part = null, CancellationToken ct = default) =>
         Inner.ReadRowsAsync(batchId, area, table, part, ct);
 
-    public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) => Inner.GetReportAsync(batchId, name, ct);
+    public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) =>
+        name == Missing ? Task.FromResult<BinaryData?>(null) : Inner.GetReportAsync(batchId, name, ct);
 
     public Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default) =>
         throw new InvalidOperationException("The stages write no ledger entry.");
