@@ -222,7 +222,9 @@ internal static class ComposeActiveDocumentEndpoints
                     DocumentSessionId: identity.DocumentSessionId));
             }
 
-            var updated = session with { ActiveDocument = identity };
+            // Added to the session as it is stored now: reading the document takes time.
+            var stored = await sessionManager.GetSessionToSaveAsync(tenantId, sessionKey!, ct).ConfigureAwait(false);
+            var updated = stored with { ActiveDocument = identity };
             await sessionManager.UpdateSessionCacheAsync(updated, ct).ConfigureAwait(false);
 
             // DEF-11 doc-session dispatch fix (spaarkeai-compose-r2): the Compose "document session"

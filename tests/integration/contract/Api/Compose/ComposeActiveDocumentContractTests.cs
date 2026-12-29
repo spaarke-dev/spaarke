@@ -170,6 +170,56 @@ public sealed class ComposeActiveDocumentContractTests : IClassFixture<ComposeAc
         SessionLedger.DocumentRefOf(documentSession!).Should().Be(SessionLedger.NoDocument);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PostActiveDocument_IsAddedToTheSessionAsItIsStoredWhenTheDocumentIsRead(bool deletedMeanwhile)
+    {
+        var sessionId = await SeedOwnedSessionAsync();
+        var documentId = Guid.NewGuid();
+        _fixture.DataverseUser
+            .Setup(d => d.GetAsync(ComposeActiveDocumentEndpoints.CallerDocumentReadPath(documentId), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (deletedMeanwhile)
+                {
+                    await _fixture.Sessions.DeleteSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+                }
+                else
+                {
+                    var current = (await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId))!;
+                    await _fixture.Sessions.UpdateSessionCacheAsync(current with
+                    {
+                        Title = "Acme lease",
+                        Messages = [new ChatMessage("m1", sessionId, ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+                    });
+                }
+
+                return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+                {
+                    sprk_documentid = documentId.ToString("D"),
+                    sprk_graphitemid = "item-of-the-row",
+                    sprk_graphdriveid = "drive-of-the-row",
+                }));
+            });
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, documentId = documentId.ToString("D") });
+
+        var stored = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        if (deletedMeanwhile)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            stored.Should().BeNull();
+            return;
+        }
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        stored!.ActiveDocument!.SprkDocumentId.Should().Be(documentId.ToString("D"));
+        stored.Title.Should().Be("Acme lease");
+        stored.Messages.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task PostActiveDocument_ForADocumentSessionThatIsDeleted_Is404_AndTheDocumentSessionStaysDeleted()
     {

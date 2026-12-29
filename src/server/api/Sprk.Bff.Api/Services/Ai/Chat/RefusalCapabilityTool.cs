@@ -267,7 +267,7 @@ public sealed class RefusalCapabilityTool : AIFunction
             // an addressable SessionOutput ({bindingId}@t{n}); the text relayed below is
             // read back FROM the stored entry (render follows store).
             var routed = await outputRouter
-                .RouteAsync(session, _binding, output, sourceRefs: null, cancellationToken)
+                .RouteToStoredSessionAsync(session, _binding, output, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
             // ── dispatch_refused telemetry (NFR-09 / ADR-016; identifiers only, NFR-07).

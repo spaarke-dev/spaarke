@@ -263,7 +263,8 @@ public sealed class EngineOutputLedgerAdapter : IEngineOutputLedgerAdapter
 
         // STORE through the task-021 universal write path (write-before-render; append-only).
         var routed = await _outputRouter
-            .RouteAsync(session, binding, payload, sourceRefs.Count > 0 ? sourceRefs : null, cancellationToken)
+            .RouteToStoredSessionAsync(
+                session, binding, payload, sourceRefs.Count > 0 ? sourceRefs : null, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
 
         _logger.LogInformation(

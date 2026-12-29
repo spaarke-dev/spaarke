@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Errors;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -781,11 +782,6 @@ public static class ChatDocumentEndpoints
                     ExtractedText = extractionResult.Text,
                 };
 
-                // Append to UploadedFiles (immutable record — use `with` expression).
-                var updatedFiles = (session.UploadedFiles ?? Array.Empty<ChatSessionFile>())
-                    .Append(newFile)
-                    .ToList();
-
                 // Wave 2 (UAT-R3 Test #2 fix): a chat upload also becomes the session's ACTIVE
                 // document — most-recent-upload-wins. This is the "which document is the user acting
                 // on?" fact SendWorkspaceArtifactHandler.ResolveActiveDocumentAsync reads when the LLM
@@ -800,7 +796,13 @@ public static class ChatDocumentEndpoints
                     FileName: filename,
                     RegisteredAt: DateTimeOffset.UtcNow);
 
-                var updatedSession = session with
+                // The file is added to the session as it is stored now, with everything that was saved to it while the file was
+                // read and indexed.
+                var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
+                var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>())
+                    .Append(newFile)
+                    .ToList();
+                var updatedSession = storedSession with
                 {
                     UploadedFiles = updatedFiles,
                     ActiveDocument = activeDocument,
@@ -836,6 +838,16 @@ public static class ChatDocumentEndpoints
                     sessionId, documentId, DeletedSessionMarker.SessionDeletedCode);
                 await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, documentId);
                 return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
+            catch (SdapProblemException ex) when (ex.Code == SessionPersistenceService.StoreUnavailableCode)
+            {
+                // The session could not be read, so it does not hold the file: the upload is not reported as done.
+                logger.LogWarning(
+                    "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, Code={Code}",
+                    sessionId, documentId, ex.Code);
+                return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId)
+                    ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
+                    : SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
             }
             catch (Exception ex)
             {
@@ -1211,9 +1223,10 @@ public static class ChatDocumentEndpoints
                 SearchDocumentIdsCsv: string.Empty,
                 UploadedAt: DateTimeOffset.UtcNow);
 
-            var updatedFiles = (session.UploadedFiles ?? Array.Empty<ChatSessionFile>()).Append(newFile).ToList();
-            var updatedSession = session with { UploadedFiles = updatedFiles };
-            await sessionManager.UpdateSessionCacheAsync(updatedSession, ct);
+            // Added to the session as it is stored now, with everything that was saved to it while the file was read.
+            var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, ct);
+            var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>()).Append(newFile).ToList();
+            await sessionManager.UpdateSessionCacheAsync(storedSession with { UploadedFiles = updatedFiles }, ct);
         }
         catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
         {
@@ -1222,6 +1235,16 @@ public static class ChatDocumentEndpoints
                 sessionId, fileId, DeletedSessionMarker.SessionDeletedCode);
             await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, fileId);
             return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+        }
+        catch (SdapProblemException ex) when (ex.Code == SessionPersistenceService.StoreUnavailableCode)
+        {
+            // The session could not be read, so it does not hold the file: the ingest is not reported as done.
+            logger.LogWarning(
+                "Ingested archive not added to its session: SessionId={SessionId}, FileId={FileId}, Code={Code}",
+                sessionId, fileId, ex.Code);
+            return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId)
+                ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
+                : SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
         }
         catch (Exception ex)
         {

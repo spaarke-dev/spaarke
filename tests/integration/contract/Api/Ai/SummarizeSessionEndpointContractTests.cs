@@ -672,6 +672,10 @@ public sealed class TestableChatSessionManager : ChatSessionManager
     public override Task<ChatSession?> GetSessionAsync(
         string tenantId, string sessionId, CancellationToken ct = default)
         => Task.FromResult(Session);
+
+    internal override Task<ChatSession?> GetSessionReportingFaultsAsync(
+        string tenantId, string sessionId, CancellationToken ct = default)
+        => GetSessionAsync(tenantId, sessionId, ct);
 }
 
 /// <summary>

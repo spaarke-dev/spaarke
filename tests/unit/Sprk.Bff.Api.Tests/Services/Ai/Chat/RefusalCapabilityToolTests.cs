@@ -12,7 +12,9 @@ using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Telemetry;
+using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
@@ -237,6 +239,74 @@ public class RefusalCapabilityToolTests
     }
 
     // ─────────────────────────────────────────────────────────────────────────
+    // A session that changes while the template renders
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task InvokeAsync_WhatIsSavedToTheSessionMeanwhile_Stays_AndTheEntryBelongsToTheStart()
+    {
+        var (sessions, _) = await SessionsAsync();
+        var started = SessionLedger.DocumentRefOf((await sessions.GetSessionAsync(TenantId, SessionId))!);
+        var harness = new Harness
+        {
+            Sessions = sessions,
+            DuringRun = async () => await sessions.UpdateSessionCacheAsync((await sessions.GetSessionAsync(TenantId, SessionId))! with
+            {
+                Title = "Acme lease",
+                DocumentId = "doc-later",
+                Messages = [new Sprk.Bff.Api.Models.Ai.Chat.ChatMessage(
+                    "m1", SessionId, Sprk.Bff.Api.Models.Ai.Chat.ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+            }),
+        };
+
+        var result = await harness.CreateTool().InvokeAsync(new AIFunctionArguments());
+
+        result!.ToString().Should().Contain("RAW executor output", "the text of the stored entry is relayed");
+        var stored = (await sessions.GetSessionAsync(TenantId, SessionId))!;
+        stored.Outputs.Should().ContainSingle().Which.DocumentRef.Should().Be(started);
+        stored.Title.Should().Be("Acme lease");
+        stored.DocumentId.Should().Be("doc-later");
+        stored.Messages.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvokeAsync_ASessionThatIsDeletedOrUnreadableMeanwhile_IsNotSaved_AndTheToolDeclines(bool deleted)
+    {
+        var (sessions, cache) = await SessionsAsync();
+        _warmStore
+            .Setup(p => p.LoadSessionReportingFaultsAsync(TenantId, SessionId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException());
+        var harness = new Harness
+        {
+            Sessions = sessions,
+            DuringRun = () => deleted
+                ? sessions.DeleteSessionAsync(TenantId, SessionId)
+                : cache.RemoveAsync(TenantId, ChatSessionManager.CacheResource, SessionId, ChatSessionManager.CacheVersion),
+        };
+
+        var result = await harness.CreateTool().InvokeAsync(new AIFunctionArguments());
+
+        result!.ToString().Should().Be(RefusalCapabilityTool.BuildRenderFailureInstruction());
+        (await cache.GetAsync<ChatSession>(TenantId, ChatSessionManager.CacheResource, SessionId, ChatSessionManager.CacheVersion)).Should().BeNull();
+    }
+
+    private readonly Mock<ISessionPersistenceService> _warmStore = new();
+
+    /// <summary>The real session manager, holding the session.</summary>
+    private async Task<(ChatSessionManager Sessions, ITenantCache Cache)> SessionsAsync()
+    {
+        var cache = new TrackingTenantCache();
+        var sessions = new ChatSessionManager(
+            cache, Mock.Of<IChatDataverseRepository>(), NullLogger<ChatSessionManager>.Instance, _warmStore.Object);
+        await sessions.UpdateSessionCacheAsync(new ChatSession(
+            SessionId, TenantId, DocumentId: "doc-start", PlaybookId: null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, Messages: [])
+        { OwnerOid = TestSessionOwner.Oid });
+        return (sessions, cache);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
     // NFR-07 — the request label never reaches the ToolChain audit
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -320,6 +390,12 @@ public class RefusalCapabilityToolTests
         public string StoredKey { get; private set; } = string.Empty;
         public bool ActionRunnerThrows { get; init; }
 
+        /// <summary>The real session manager, with the real router over it, in place of the substituted ones.</summary>
+        public ChatSessionManager? Sessions { get; init; }
+
+        /// <summary>What happens while the template renders.</summary>
+        public Func<Task> DuringRun { get; init; } = () => Task.CompletedTask;
+
         public List<string> CallSequence { get; } = new();
         public Binding? RoutedBinding { get; private set; }
         public ChatSession? RoutedSession { get; private set; }
@@ -363,7 +439,7 @@ public class RefusalCapabilityToolTests
                 .Setup(r => r.RunAsync(
                     It.IsAny<AnalysisAction>(), It.IsAny<DocumentText>(),
                     It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
-                .Returns((AnalysisAction action, DocumentText text, LinearRunContext _, CancellationToken _) =>
+                .Returns(async (AnalysisAction action, DocumentText text, LinearRunContext _, CancellationToken _) =>
                 {
                     CallSequence.Add("actionRunner.Run");
                     RunAction = action;
@@ -374,15 +450,16 @@ public class RefusalCapabilityToolTests
                     }
 
                     using var doc = JsonDocument.Parse("""{"refusal":"RAW executor output"}""");
-                    return Task.FromResult(doc.RootElement.Clone());
+                    await DuringRun();
+                    return doc.RootElement.Clone();
                 });
 
             var outputRouter = new Mock<IOutputRouter>();
             outputRouter
-                .Setup(r => r.RouteAsync(
+                .Setup(r => r.RouteToStoredSessionAsync(
                     It.IsAny<ChatSession>(), It.IsAny<Binding>(), It.IsAny<JsonElement>(),
-                    It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
-                .Returns((ChatSession s, Binding b, JsonElement _, IReadOnlyList<string>? _, CancellationToken _) =>
+                    It.IsAny<IReadOnlyList<string>?>(), It.IsAny<Func<ChatSession, ChatSession>?>(), It.IsAny<CancellationToken>()))
+                .Returns((ChatSession s, Binding b, JsonElement _, IReadOnlyList<string>? _, Func<ChatSession, ChatSession>? _, CancellationToken _) =>
                 {
                     CallSequence.Add("outputRouter.Route");
                     RoutedBinding = b;
@@ -407,10 +484,10 @@ public class RefusalCapabilityToolTests
                 });
 
             var services = new ServiceCollection();
-            services.AddSingleton(sessionManager.Object);
+            services.AddSingleton(Sessions ?? sessionManager.Object);
             services.AddSingleton(scopeResolver.Object);
             services.AddSingleton(actionRunner.Object);
-            services.AddSingleton(outputRouter.Object);
+            services.AddSingleton(Sessions is null ? outputRouter.Object : new OutputRouter(Sessions, NullLogger<OutputRouter>.Instance));
             services.AddSingleton<AiTelemetry>();
 
             return new RefusalCapabilityTool(

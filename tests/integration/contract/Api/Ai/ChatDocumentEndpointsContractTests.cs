@@ -172,6 +172,105 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
         await ShouldHaveKeptNothingAsync(response);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhatIsSavedToTheSessionWhileAFileIsRead_StaysWhenTheFileIsAdded(bool archive)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+
+        var response = await AddFileAsync(archive, whileItIsRead: () => _fx.Sessions.Session = _fx.Sessions.Session! with
+        {
+            Title = "Acme lease",
+            HostContext = new ChatHostContext("sprk_matter", "matter-1"),
+            Messages = [new ChatMessage("m1", TestSessionId, ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+            UploadedFiles = [new ChatSessionFile("file-1", "other.pdf", "application/pdf", 1, "", DateTimeOffset.UnixEpoch)],
+            Outputs = [new SessionOutput { Key = "sum@t1", BindingId = "sum", UcId = "summarize", Turn = 1, Disposition = "informational", Payload = default, CreatedAt = DateTimeOffset.UnixEpoch }],
+        });
+
+        response.IsSuccessStatusCode.Should().BeTrue();
+        var saved = _fx.Sessions.PersistedSession!;
+        saved.Title.Should().Be("Acme lease");
+        saved.HostContext!.EntityId.Should().Be("matter-1");
+        saved.Messages.Should().ContainSingle();
+        saved.Outputs.Should().ContainSingle();
+        saved.UploadedFiles!.Select(file => file.FileName).Should().Equal("other.pdf", archive ? "Re Acme.eml" : "contract.pdf");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASessionThatIsGoneWhenItsFileIsRead_Is404_AndNothingIsSaved(bool archive)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+
+        var response = await AddFileAsync(archive, whileItIsRead: () => _fx.Sessions.Session = null);
+
+        await ShouldHaveKeptNothingAsync(response);
+        _fx.Sessions.PersistedSession.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ASessionThatCannotBeReadWhenItsFileIsRead_Is503_UnlessItIsMarkedDeleted(bool archive, bool markedDeleted)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        _fx.Sessions.ReadFault = new TimeoutException();
+        await using var deleted = markedDeleted ? await _fx.MarkDeletedAsync(TestTenantId, TestSessionId) : null;
+
+        var response = await AddFileAsync(archive, whileItIsRead: () => { });
+
+        _fx.Sessions.PersistedSession.Should().BeNull();
+        if (markedDeleted)
+        {
+            await ShouldHaveKeptNothingAsync(response);
+            return;
+        }
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.store-unavailable");
+    }
+
+    /// <summary>Uploads a file, or ingests an archived email, with <paramref name="whileItIsRead"/> during the read of its content.</summary>
+    private async Task<HttpResponseMessage> AddFileAsync(bool archive, Action whileItIsRead)
+    {
+        var client = _fx.CreateAuthenticatedClient();
+        if (!archive)
+        {
+            _fx.TextExtractorMock
+                .Setup(t => t.ExtractAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Callback(whileItIsRead)
+                .ReturnsAsync(TextExtractionResult.Succeeded("The rent is due monthly.", TextExtractionMethod.DocumentIntelligence));
+            using var form = BuildMultipartForm(filename: "contract.pdf", content: "Contract body text for indexing.");
+            return await client.PostAsync($"/api/ai/chat/sessions/{TestSessionId}/documents", form);
+        }
+
+        _fx.DataverseMock
+            .Setup(d => d.GetDocumentAsync(ArchiveDocumentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DocumentEntity
+            {
+                Id = ArchiveDocumentId,
+                Name = "Re Acme",
+                GraphDriveId = "drive-1",
+                GraphItemId = "item-1",
+                FileName = "Re Acme.eml",
+                IsEmailArchive = true,
+                HasFile = true
+            });
+        _fx.SpeMock
+            .Setup(s => s.DownloadFileAsync("drive-1", "item-1", It.IsAny<CancellationToken>()))
+            .Callback(whileItIsRead)
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("From: a@x.com\r\n\r\nbody")));
+        return await client.PostAsJsonAsync(
+            $"/api/ai/chat/sessions/{TestSessionId}/documents/from-document", new { documentId = ArchiveDocumentId });
+    }
+
     /// <summary>The answer of a write to a deleted session, after which nothing the request stored is left.</summary>
     private async Task ShouldHaveKeptNothingAsync(HttpResponseMessage response, int durableCopies = 0)
     {
@@ -1073,6 +1172,7 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         Sessions.PersistedSession = null;
         Sessions.DeletedMeanwhile = false;
         Sessions.WriteFault = null;
+        Sessions.ReadFault = null;
         TextExtractorMock.Reset();
         AuthMock.Reset();
         SessionFilesSearchClientMock.Reset();
@@ -1204,12 +1304,19 @@ public sealed class TestableChatSessionManagerForUpload : ChatSessionManager
     /// <summary>The session is deleted between the read and the write.</summary>
     public bool DeletedMeanwhile { get; set; }
 
+    /// <summary>What a read of the session that reports faults fails with.</summary>
+    public Exception? ReadFault { get; set; }
+
     /// <summary>What the session write fails with.</summary>
     public Exception? WriteFault { get; set; }
 
     public override Task<ChatSession?> GetSessionAsync(
         string tenantId, string sessionId, CancellationToken ct = default)
         => Task.FromResult(Session);
+
+    internal override Task<ChatSession?> GetSessionReportingFaultsAsync(
+        string tenantId, string sessionId, CancellationToken ct = default)
+        => ReadFault is null ? Task.FromResult(Session) : Task.FromException<ChatSession?>(ReadFault);
 
     internal override Task UpdateSessionCacheAsync(
         ChatSession session, CancellationToken ct = default, bool awaitCosmosWrite = false)

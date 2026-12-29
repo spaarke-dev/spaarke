@@ -5,12 +5,14 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.EventRules;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.EventRules;
@@ -579,6 +581,61 @@ public class EventRulesServiceTests
         persistedFile.ClassifiedConfidence.Should().Be(0.95);
     }
 
+    // ─── A session that changes while the rule runs ─────────────────────────────────────
+
+    [Fact]
+    public async Task FireAsync_WhatIsSavedToTheSessionMeanwhile_StaysWithEveryResult_AndTheResultsBelongToTheStart()
+    {
+        _sessionManager.SessionToReturn = BuildSession(BuildFile("file-1", "first.pdf"), BuildFile("file-2", "second.pdf")) with { DocumentId = "doc-start" };
+        DuringTheRun(() => _sessionManager.SessionToReturn = _sessionManager.SessionToReturn! with
+        {
+            DocumentId = "doc-later",
+            Title = "Acme lease",
+            Messages = [.. _sessionManager.SessionToReturn.Messages,
+                new ChatMessage(Guid.NewGuid().ToString("N"), SessionId, ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+            UploadedFiles = [.. _sessionManager.SessionToReturn.UploadedFiles!, BuildFile("file-" + Guid.NewGuid(), "later.pdf")],
+        });
+
+        await FireAsync(new[] { "file-1", "file-2" });
+
+        var stored = _sessionManager.SessionToReturn!;
+        stored.DocumentId.Should().Be("doc-later");
+        stored.Title.Should().Be("Acme lease");
+        stored.Messages.Should().HaveCount(2);
+        stored.UploadedFiles!.Select(file => (file.FileName, file.ClassifiedDocType)).Should().Equal(
+            ("first.pdf", "nda"), ("second.pdf", "nda"), ("later.pdf", null), ("later.pdf", null));
+        stored.Outputs!.Select(output => (output.Turn, output.DocumentRef)).Should().Equal(
+            (1, SessionLedger.DocumentRefOf(BuildSession() with { DocumentId = "doc-start" })),
+            (2, SessionLedger.DocumentRefOf(BuildSession() with { DocumentId = "doc-start" })));
+    }
+
+    [Fact]
+    public async Task FireAsync_ASessionDeletedMeanwhile_IsReportedAsNotFound_AndNothingIsSaved()
+    {
+        DuringTheRun(() => _sessionManager.SessionToReturn = null);
+
+        var fire = () => FireAsync(new[] { "file-1" });
+
+        (await fire.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*not found*");
+        _sessionManager.PersistedSessions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task FireAsync_ASessionThatCannotBeReadWhenTheResultIsSaved_Fails_AndIsNotReportedAsNotFound()
+    {
+        DuringTheRun(() => _sessionManager.ReadFault = new TimeoutException());
+
+        var fire = () => FireAsync(new[] { "file-1" });
+
+        (await fire.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(SessionPersistenceService.StoreUnavailableCode);
+        _sessionManager.PersistedSessions.Should().BeEmpty();
+    }
+
+    private void DuringTheRun(Action change) => _actionRunner
+        .Setup(a => a.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<DocumentText>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
+        .Callback(change)
+        .ReturnsAsync(ParseJson("""{"docType":"nda","confidence":0.95}"""));
+
     // ─── Rule resolution edge: no members ───────────────────────────────────────────────
 
     [Fact]
@@ -712,9 +769,16 @@ public class EventRulesServiceTests
             return Task.FromResult(SessionQueue.Count > 0 ? SessionQueue.Dequeue() : SessionToReturn);
         }
 
+        internal override Task<ChatSession?> GetSessionReportingFaultsAsync(string tenantId, string sessionId, CancellationToken ct = default) =>
+            ReadFault is null ? Task.FromResult(SessionToReturn) : Task.FromException<ChatSession?>(ReadFault);
+
+        /// <summary>What a read of the session that reports faults fails with.</summary>
+        public Exception? ReadFault { get; set; }
+
         internal override Task UpdateSessionCacheAsync(ChatSession session, CancellationToken ct = default, bool awaitCosmosWrite = false)
         {
             PersistedSessions.Add(session);
+            SessionToReturn = session;
             return Task.CompletedTask;
         }
     }

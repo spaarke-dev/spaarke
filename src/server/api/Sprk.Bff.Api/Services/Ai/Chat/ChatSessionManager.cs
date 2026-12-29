@@ -235,11 +235,46 @@ public class ChatSessionManager
     /// <param name="tenantId">Tenant ID (multi-tenant isolation).</param>
     /// <param name="sessionId">Session ID to look up.</param>
     /// <param name="ct">Cancellation token.</param>
-    internal Task<ChatSession?> GetSessionReportingFaultsAsync(
+    internal virtual Task<ChatSession?> GetSessionReportingFaultsAsync(
         string tenantId,
         string sessionId,
         CancellationToken ct = default) =>
         ReadSessionAsync(tenantId, sessionId, reportReadFaults: true, ct);
+
+    /// <summary>
+    /// The session as it is stored now, for a caller that ends longer work: it adds its own result to this session and saves it at
+    /// once (<see cref="UpdateSessionCacheAsync"/>), so what was saved while the work ran stays.
+    /// </summary>
+    /// <param name="tenantId">Tenant ID (multi-tenant isolation).</param>
+    /// <param name="sessionId">Session ID to look up.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="SdapProblemException">
+    /// The session is deleted or no longer stored (<see cref="DeletedSessionMarker.SessionDeletedCode"/>, 404), or it could not be
+    /// read (<see cref="SessionPersistenceService.StoreUnavailableCode"/>, 503).
+    /// </exception>
+    internal async Task<ChatSession> GetSessionToSaveAsync(
+        string tenantId,
+        string sessionId,
+        CancellationToken ct = default)
+    {
+        ChatSession? stored;
+        try
+        {
+            stored = await GetSessionReportingFaultsAsync(tenantId, sessionId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "Session {SessionId} could not be read before a save (tenant={TenantId}, code={Code})",
+                sessionId, tenantId, SessionPersistenceService.StoreUnavailableCode);
+            throw new SdapProblemException(
+                SessionPersistenceService.StoreUnavailableCode, "Service Unavailable",
+                "The session could not be read right now, so nothing was saved. Try again shortly.",
+                StatusCodes.Status503ServiceUnavailable, innerException: ex);
+        }
+
+        return stored ?? throw DeletedSessionMarker.SessionDeleted();
+    }
 
     /// <summary>
     /// The one way a session is loaded. Every writer of a session starts from one, so an output without a stored
@@ -957,7 +992,8 @@ public class ChatSessionManager
             WorkspaceType: session.HostContext?.WorkspaceType,
             PageType: session.HostContext?.PageType);
 
-        var updated = session with { HostContext = analysisHostContext };
+        var stored = await GetSessionToSaveAsync(tenantId, sessionId, ct).ConfigureAwait(false);
+        var updated = stored with { HostContext = analysisHostContext };
         await UpdateSessionCacheAsync(updated, ct).ConfigureAwait(false);
 
         _logger.LogInformation(

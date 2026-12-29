@@ -264,10 +264,10 @@ public class SessionDispatchManifestProbeTests
 
         var router = new Mock<IOutputRouter>();
         router
-            .Setup(r => r.RouteAsync(
+            .Setup(r => r.RouteToStoredSessionAsync(
                 It.IsAny<ChatSession>(), It.IsAny<Binding>(), It.IsAny<JsonElement>(),
-                It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
-            .Returns((ChatSession s, Binding b, JsonElement output, IReadOnlyList<string>? _, CancellationToken _) =>
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<Func<ChatSession, ChatSession>?>(), It.IsAny<CancellationToken>()))
+            .Returns((ChatSession s, Binding b, JsonElement output, IReadOnlyList<string>? _, Func<ChatSession, ChatSession>? _, CancellationToken _) =>
                 Task.FromResult(new RoutedOutput
                 {
                     Entry = new SessionOutput
