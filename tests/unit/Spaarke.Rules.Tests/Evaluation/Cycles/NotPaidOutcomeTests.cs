@@ -31,7 +31,8 @@ public sealed class NotPaidOutcomeTests
     private static ExpectedRenewalResult Expected(Dictionary<string, FactValue> facts) => ExpectedRenewal.For(Right(facts)).Single(r => r.Slot == PatentSlot);
 
     private static string Fingerprint(
-        Dictionary<string, FactValue> facts, RenewalPeriodOutcome outcome = RenewalPeriodOutcome.NoOutcome, int period = 2, params RenewalHistoryEntry[] history)
+        Dictionary<string, FactValue> facts, RenewalPeriodOutcome outcome = RenewalPeriodOutcome.NoOutcome, int period = 2, int planner = RenewalInputsFingerprint.PlannerNumber,
+        params RenewalHistoryEntry[] history)
     {
         var fingerprint = RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
         {
@@ -43,6 +44,7 @@ public sealed class NotPaidOutcomeTests
             PeriodOutcome = outcome,
             History = RenewalHistory.Of(history),
             ParentHistoryUnreadable = false,
+            PlannerNumber = planner,
         });
         Assert.Null(fingerprint.NotReadable);
         return fingerprint.Value!;
@@ -121,7 +123,7 @@ public sealed class NotPaidOutcomeTests
         Assert.Equal(notPaid, Fingerprint(facts, RenewalPeriodOutcome.NotPaid));
     }
 
-    /// <summary>What the inputs of a right with no Not paid period gave before the value was there (planner 4).</summary>
+    /// <summary>What the inputs of a right with no Not paid period gave before the value was there (planner 4), and give for every planner before the sources counted (8).</summary>
     [Theory(DisplayName = "405ah: the fingerprint of a right with no Not paid period is the one it had before the value was there, for each other outcome")]
     [InlineData(RenewalPeriodOutcome.NoOutcome, "44e0a2da8b2b18be4456f2be07d9523c", "aa051835199ff3fde0cb02977441d1a0")]
     [InlineData(RenewalPeriodOutcome.Paid, "ebf4dcbda2145ee7b34ee7811ec35df6", "5473536af8493bf3295b4b830b58f508")]
@@ -136,7 +138,7 @@ public sealed class NotPaidOutcomeTests
     public void ARightWithoutNotPaid_KeepsItsFingerprintInputs(RenewalPeriodOutcome outcome, string own, string beside)
     {
         var facts = Patent("2020-02-18");
-        Assert.Equal((2, own, beside), (RenewalInputsFingerprint.TextFormat, Fingerprint(facts, outcome), Fingerprint(facts, period: 3, history: Row(1, outcome))));
+        Assert.Equal((2, own, beside), (RenewalInputsFingerprint.TextFormat, Fingerprint(facts, outcome, planner: 7), Fingerprint(facts, period: 3, planner: 7, history: Row(1, outcome))));
     }
 
     [Fact(DisplayName = "405ah: every other outcome has its fixed fingerprint above")]

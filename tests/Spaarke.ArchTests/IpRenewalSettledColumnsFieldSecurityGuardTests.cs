@@ -12,7 +12,9 @@ namespace Spaarke.ArchTests;
 /// <c>IpRenewalDecisionRules.IsSettled</c> reads (IL, followed through the methods and computed properties it calls) equals
 /// <c>IpRenewalDecisionRules.SettledColumns</c>, and each of those is in the expected list
 /// <c>scripts/common/IpRenewalExpectedSecuredColumns.psd1</c>. The whole classification (<c>PeriodStandingOf</c>) reads nothing outside that list
-/// and <c>OpenOnlyColumns</c>, the gates that can only keep the answer Open.
+/// and <c>OpenOnlyColumns</c>, the gates that can only keep the answer Open. The second way to Settled, a standing Abandon that is kept although its
+/// look-up ends (task 064c-4), has its own list, <c>KeptAbandonColumns</c>, pinned in the same way; so has what the standing decision, and with it the
+/// end of the look-up, is derived from, <c>StandingDerivationColumns</c>.
 /// </summary>
 /// <remarks>
 /// <para><b>A requirement list.</b> This guard and that file state which columns must be secured; securing them is a separate live step.
@@ -27,6 +29,8 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
 {
     private const string RowType = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRow";
     private const string RightType = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRightStatus";
+
+    private const string FactsType = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalStandingFacts";
 
     /// <summary>The trust check reads the row through this interface: those reads are the row's.</summary>
     private const string RowInterface = "Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalHistoryRow";
@@ -53,6 +57,77 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         [RowType + ".PeriodNumber"] = ["sprk_iprenewal.sprk_periodnumber"],
         [RightType + ".Active"] = ["sprk_ipright.statecode"],
     };
+
+    /// <summary>What <c>RightLapsed</c>, a value the reader puts on the row, comes from: the test holds this to what <c>LapsedForDecisions</c> reads.</summary>
+    private static readonly string[] ColumnsOfRightLapsed = ["sprk_ipright.sprk_lifecycle", "sprk_ipright.sprk_closedreasonid", "sprk_ipclosedreason_ref.sprk_code"];
+
+    /// <summary>What the judgement of a kept standing Abandon reads besides: the dates, the zone, the series and whether the right has lapsed.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> ColumnsOfKeptAbandonProperty = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        [RowType + ".DecidedOn"] = ["sprk_iprenewal.sprk_decidedon"],
+        [RowType + ".DueDate"] = ["sprk_iprenewal.sprk_duedate"],
+        [RowType + ".GraceEnd"] = ["sprk_iprenewal.sprk_graceperiodend"],
+        [RowType + ".OfficeZoneId"] = ["sprk_iprenewal.sprk_officetimezone"],
+        [RowType + ".PeriodsCovered"] = ["sprk_iprenewal.sprk_periodscovered"],
+        [RowType + ".RightLapsed"] = ColumnsOfRightLapsed,
+    };
+
+    /// <summary>What the standing derivation reads, and the column each value comes from (<c>StandingFactsAsync</c>). A level that was not found is told by
+    /// the look-up that names it.</summary>
+    private static readonly IReadOnlyDictionary<string, string[]> ColumnsOfStandingFacts = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        [FactsType + ".RightInstruction"] = ["sprk_ipright.sprk_renewalinstruction"],
+        [FactsType + ".RightFromPeriod"] = ["sprk_ipright.sprk_renewalinstructionfromperiod"],
+        [FactsType + ".RightServiceStart"] = ["sprk_ipright.sprk_renewalservicestartdate"],
+        [FactsType + ".RightScope"] = ["sprk_ipright.sprk_renewalscope"],
+        [FactsType + ".ParentInstruction"] = ["sprk_ipright.sprk_renewalinstruction"],
+        [FactsType + ".ParentFromPeriod"] = ["sprk_ipright.sprk_renewalinstructionfromperiod"],
+        [FactsType + ".ParentServiceStart"] = ["sprk_ipright.sprk_renewalservicestartdate"],
+        [FactsType + ".ParentUnread"] = ["sprk_ipright.sprk_parentrightid"],
+        [FactsType + ".FamilyInstruction"] = ["sprk_ipfamily.sprk_renewalinstruction"],
+        [FactsType + ".FamilyFromPeriod"] = ["sprk_ipfamily.sprk_renewalinstructionfromperiod"],
+        [FactsType + ".FamilyServiceStart"] = ["sprk_ipfamily.sprk_renewalservicestartdate"],
+        [FactsType + ".FamilyScope"] = ["sprk_ipfamily.sprk_renewalscope"],
+        [FactsType + ".FamilyUnread"] = ["sprk_ipright.sprk_familyid"],
+    };
+
+    /// <summary>The columns of the derivation that the renewal targets do not cover, each with its reason.</summary>
+    private static readonly IReadOnlyDictionary<string, string> KeyFieldsOfTheDerivation = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["sprk_ipright.sprk_parentrightid"] = "A key field of the right: how it is changed is pinned by the key-field guards (IpKeyFieldApplicationWriteGuardTests).",
+        ["sprk_ipright.sprk_familyid"] = "A key field of the right: it changes only with the move to another family, pinned by the same guards.",
+    };
+
+    private static List<string> DerivationColumnsNotRequired(string psd1)
+    {
+        var expected = ExpectedColumns(psd1);
+        return IpRenewalDecisionRules.StandingDerivationColumns.Where(c => !KeyFieldsOfTheDerivation.ContainsKey(c) && !expected.Contains(c)).ToList();
+    }
+
+    private static readonly string[] SetByDataverse = ["sprk_iprenewal.createdby", "sprk_iprenewal.createdonbehalfby"];
+
+    /// <summary>The methods that decide it, in the writer's one judgement (<c>JudgedPeriodStandingAsync</c>).</summary>
+    private static readonly (Type Type, string Method)[] KeptAbandonJudgement =
+    [
+        (typeof(IpRenewalDecisionRules), nameof(IpRenewalDecisionRules.HoldsEndedStandingDecision)),
+        (typeof(IpRenewalDecisionRules), nameof(IpRenewalDecisionRules.LapseDateMissing)),
+        (typeof(IpRenewalDecisionRules), nameof(IpRenewalDecisionRules.AbandonStays)),
+        (typeof(IpRenewalHistory), nameof(IpRenewalHistory.Judge)),
+    ];
+
+    private static (IReadOnlySet<string> Columns, IReadOnlyList<string> Unmapped) KeptAbandonReads(params string[] unmap)
+    {
+        var map = ColumnsOfProperty.Concat(ColumnsOfGateProperty).Concat(ColumnsOfKeptAbandonProperty)
+            .Where(p => !unmap.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value);
+        var reads = KeptAbandonJudgement.Select(m => ReadsOf(MethodOf(m.Type, m.Method), map)).ToList();
+        return (reads.SelectMany(r => r.Columns).ToHashSet(StringComparer.Ordinal), reads.SelectMany(r => r.Unmapped).Distinct().ToList());
+    }
+
+    private static List<string> KeptAbandonColumnsNotRequired(string psd1)
+    {
+        var expected = ExpectedColumns(psd1);
+        return IpRenewalDecisionRules.KeptAbandonColumns.Except(SetByDataverse).Where(c => !expected.Contains(c)).ToList();
+    }
 
     private static readonly string[] LoadedButNotRead = ["sprk_iprenewal.sprk_periodscovered"];
 
@@ -84,7 +159,7 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
                         var type = called.DeclaringType.FullName;
                         if (type == RowInterface)
                             type = RowType;
-                        if ((type == RowType || type == RightType) && called.Name.StartsWith("get_", StringComparison.Ordinal))
+                        if (type is RowType or RightType or FactsType && called.Name.StartsWith("get_", StringComparison.Ordinal))
                         {
                             var key = $"{type}.{called.Name[4..]}";
                             if (columnsOf.TryGetValue(key, out var mapped))
@@ -101,7 +176,7 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
 
                         break;
 
-                    case FieldReference field when instruction.OpCode == OpCodes.Ldfld && field.DeclaringType.FullName is RowType or RightType
+                    case FieldReference field when instruction.OpCode == OpCodes.Ldfld && field.DeclaringType.FullName is RowType or RightType or FactsType
                                                    && !method.IsGetter:
                         unmapped.Add($"{field.DeclaringType.FullName}.{field.Name} (field read)");
                         break;
@@ -187,6 +262,44 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         all.Remove(RowType + ".CreatedBy");
         Assert.Equal([RowType + ".CreatedBy"],
             ReadsOf(MethodOf(typeof(IpRenewalDecisionRules), nameof(IpRenewalDecisionRules.PeriodStandingOf)), all).Unmapped);
+    }
+
+    [Fact(DisplayName = "IP renewal Settled: KeptAbandonColumns is exactly what the judgement of a kept standing Abandon reads, and each is in the required field-security list; controls fire")]
+    public void TheKeptAbandonList_IsWhatItsJudgementReads_AndIsRequired()
+    {
+        var (columns, unmapped) = KeptAbandonReads();
+        Assert.Empty(unmapped);
+        Assert.Equal(columns.Order(StringComparer.Ordinal), IpRenewalDecisionRules.KeptAbandonColumns.Order(StringComparer.Ordinal));
+        var lapsed = ReadsOf(MethodOf(typeof(IpRenewalRightStatus), "get_" + nameof(IpRenewalRightStatus.LapsedForDecisions)), ColumnsOfProperty);
+        Assert.Empty(lapsed.Unmapped);
+        Assert.Equal(ColumnsOfRightLapsed.Order(StringComparer.Ordinal), lapsed.Columns.Order(StringComparer.Ordinal));
+
+        var text = File.ReadAllText(ExpectedListPath);
+        Assert.Empty(KeptAbandonColumnsNotRequired(text));
+
+        // Must fire: a read with no mapping, and each column dropped from the required list.
+        Assert.Equal([RowType + ".GraceEnd"], KeptAbandonReads(RowType + ".GraceEnd").Unmapped);
+        Assert.All(IpRenewalDecisionRules.KeptAbandonColumns.Except(SetByDataverse), column =>
+            Assert.Contains(column, KeptAbandonColumnsNotRequired(text.Replace($"'{column.Split('.')[1]}'", "'sprk_other'", StringComparison.Ordinal))));
+    }
+
+    [Fact(DisplayName = "IP renewal standing decision: StandingDerivationColumns is exactly what the derivation reads, and each but the right's two look-ups is in the required field-security list; controls fire")]
+    public void TheStandingDerivation_ReadsThePinnedList_AndItIsRequired()
+    {
+        var start = MethodOf(typeof(IpRenewalDecisionRules), nameof(IpRenewalDecisionRules.StandingDecisionOf));
+        var (columns, unmapped) = ReadsOf(start, ColumnsOfStandingFacts);
+        Assert.Empty(unmapped);
+        Assert.Equal(columns.Order(StringComparer.Ordinal), IpRenewalDecisionRules.StandingDerivationColumns.Order(StringComparer.Ordinal));
+        Assert.Subset(columns.ToHashSet(StringComparer.Ordinal), KeyFieldsOfTheDerivation.Keys.ToHashSet(StringComparer.Ordinal));
+
+        var text = File.ReadAllText(ExpectedListPath);
+        Assert.Empty(DerivationColumnsNotRequired(text));
+
+        // Must fire: a read with no mapping, and each column dropped from the required list.
+        var withoutParent = ColumnsOfStandingFacts.Where(p => p.Key != FactsType + ".ParentUnread").ToDictionary(p => p.Key, p => p.Value);
+        Assert.Equal([FactsType + ".ParentUnread"], ReadsOf(start, withoutParent).Unmapped.Distinct());
+        Assert.All(IpRenewalDecisionRules.StandingDerivationColumns.Except(KeyFieldsOfTheDerivation.Keys), column =>
+            Assert.Contains(column, DerivationColumnsNotRequired(text.Replace($"'{column.Split('.')[1]}'", "'sprk_other'", StringComparison.Ordinal))));
     }
 
     [Fact(DisplayName = "IP renewal Settled control (must fire): a column dropped from the expected list, and a read with no mapping, are reported")]

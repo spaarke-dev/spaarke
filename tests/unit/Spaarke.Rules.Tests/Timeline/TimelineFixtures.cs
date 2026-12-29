@@ -85,6 +85,7 @@ internal static class TimelineFixtures
         ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
         ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
         ("asset.renewalInstruction.fromPeriod", FactValue.Null),
+        ("asset.renewalInstruction.source", FactValue.OfText("DEFAULT")),
         ("asset.renewalInstruction.serviceStartDate", FactValue.Null),
         ("asset.renewalInstruction.belowFromPeriod", FactValue.Null),
     ]);

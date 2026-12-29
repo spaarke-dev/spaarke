@@ -194,7 +194,7 @@ public sealed class IpPeriodCloseKeyTests
             DecisionActionCatalog.TryGetIpPeriodClose(action.Code.ToUpperInvariant(), out _).Should().BeFalse("a code is never guessed");
         }
 
-        DecisionActionCatalog.IpRenewalActions.Should().HaveCount(4);
+        DecisionActionCatalog.IpRenewalActions.Should().HaveCount(5);
         foreach (var renewal in DecisionActionCatalog.IpRenewalActions)
             DecisionActionCatalog.TryGetIpPeriodClose(renewal.Code, out _).Should().BeFalse();
     }

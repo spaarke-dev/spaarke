@@ -150,7 +150,7 @@ public class IpFactSourceFilingDateTests
             document.GetProperty("referenceRelease").GetString().Should().Be("ip-ref-test.1", "its filing type is no reference row of the document");
         }
 
-        IpFactDocument.Read(agrees).ContractVersion.Should().Be("1.12.0");
+        IpFactDocument.Read(agrees).ContractVersion.Should().Be("1.13.0");
     }
 
     [Fact]

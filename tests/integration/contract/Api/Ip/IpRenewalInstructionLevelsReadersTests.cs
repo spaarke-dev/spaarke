@@ -17,7 +17,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.7.0, §1.12): the fact document (<see cref="IpFactSource.ReadAsync"/>) and W5's standing
+/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.13.0, §1.12): the fact document (<see cref="IpFactSource.ReadAsync"/>) and W5's standing
 /// path (<see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>) read the SAME stored rows and give the same instruction, level and service
 /// start date for every period, as the shared cases state (<see cref="IpRenewalInstructionLevelCases"/>). The in-memory Dataverse returns only
 /// the columns a query names, so a column either reader leaves out is seen here.
@@ -34,12 +34,7 @@ public sealed class IpRenewalInstructionLevelsReadersTests
     public async Task TheDocumentAndW5_ReadTheSameRows_AndGiveTheCasesInstructionForEveryPeriod(string id)
     {
         var c = IpRenewalInstructionLevelCases.ById(id);
-        var scenario = new IpFactsScenario();
-        var right = scenario.World.Row("sprk_ipright", IpFactsScenario.Open);
-        right["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Parent);
-        IpRenewalInstructionLevelCases.Store(right, c.Right);
-        IpRenewalInstructionLevelCases.Store(scenario.AddRight(Parent, IpFactsScenario.FamilyId, "2020-01-01"), c.Parent);
-        IpRenewalInstructionLevelCases.Store(scenario.World.Row("sprk_ipfamily", IpFactsScenario.FamilyId), c.Family);
+        var scenario = Scenario(c.Right, c.Parent, c.Family);
 
         var log = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
         var (source, _) = IpFactHarness.SourceFor(scenario, _ => new CallerRecordAccessProbeDouble(), log);
@@ -49,9 +44,13 @@ public sealed class IpRenewalInstructionLevelsReadersTests
 
         JsonNode.DeepEquals(JsonNode.Parse(document.GetRawText()), JsonNode.Parse(c.ExpectedDocument.GetRawText()))
             .Should().BeTrue($"{id}: the document gives {document.GetRawText()}, the case {c.ExpectedDocument.GetRawText()}");
-        string[] warnings = IpRenewalInstructionLevelCases.UnknownSources(c) is { Count: > 0 } unknown ? [Warning(string.Join(',', unknown))] : [];
+        string[] warnings =
+        [
+            .. IpRenewalInstructionLevelCases.EndOf(c) is { } end && !c.ExpectedDocument.TryGetProperty("endedBy", out _) ? new[] { Warning(end, "LOOKUP_ENDED") } : [],
+            .. IpRenewalInstructionLevelCases.UnknownSources(c) is { Count: > 0 } unknown ? new[] { Warning(string.Join(',', unknown)) } : [],
+        ];
         log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should()
-            .Equal(warnings, $"{id}: one line, only when a level holds an unknown value, with the right, the code and the levels' sources");
+            .Equal(warnings, $"{id}: one line when a level holds an unknown value, and one when a level ends the look-up and the document does not name it");
         foreach (var period in Enumerable.Range(1, 12).Union(c.Periods.Select(p => p.Number)))
         {
             var at = IpFactCodes.InstructionFor(facts.InstructionLevels, period);
@@ -104,6 +103,71 @@ public sealed class IpRenewalInstructionLevelsReadersTests
         log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should().Equal(mayReadTheParent ? [Warning("PARENT")] : Array.Empty<string>());
     }
 
+    /// <summary>A look-up that ends at a level the document does not name (<c>endedBy</c>, contract 1.13.0) is logged once; one it names is not.</summary>
+    [Theory]
+    [InlineData(0, null, "RIGHT")]
+    [InlineData(null, -1, "PARENT")]
+    [InlineData(null, 3, null)]
+    public async Task AFromPeriodThatEndsTheLookUp_IsLoggedOnlyWhenTheDocumentDoesNotNameTheLevel(int? rightFrom, int? parentFrom, string? logged)
+    {
+        var scenario = Scenario(rightFrom is null ? None : PayFrom(rightFrom), PayFrom(parentFrom), PayFrom(null));
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        var (source, _) = IpFactHarness.SourceFor(scenario, _ => new CallerRecordAccessProbeDouble(), log);
+
+        var read = await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun());
+        var facts = await DecisionWriter(scenario).StandingFactsAsync(IpFactsScenario.Open, CancellationToken.None);
+
+        var document = read.Document!.Value.GetProperty("renewalInstruction");
+        document.TryGetProperty("endedBy", out _).Should().Be(logged is null);
+        log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should().Equal(logged is null
+            ? Array.Empty<string>()
+            : [$"IP facts: renewal instruction | RightId: {IpFactsScenario.Open} | Code: LOOKUP_ENDED | Source: {logged}"]);
+        foreach (var period in Enumerable.Range(1, 5))
+        {
+            ReadAt(document, period).Should().Be(("ASK", "DEFAULT", null), $"period {period}");
+            IpFactCodes.InstructionFor(facts.InstructionLevels, period).Should().Be(new IpInstructionAt("ASK", "DEFAULT", null, null), $"period {period}");
+        }
+    }
+
+    /// <summary>A from-period of another type than the column's is a failed read for both readers, never a level with no from-period.</summary>
+    [Theory]
+    [InlineData("right", "10")]
+    [InlineData("parent", "10")]
+    [InlineData("family", "10")]
+    [InlineData("parent", 10L)]
+    public async Task AFromPeriodOfAnotherType_FailsTheRead_AndIsNeverNull(string level, object value)
+    {
+        var scenario = Scenario(PayFrom(10), PayFrom(10), PayFrom(10));
+        var row = level switch
+        {
+            "right" => scenario.World.Row("sprk_ipright", IpFactsScenario.Open),
+            "parent" => scenario.World.Row("sprk_ipright", Parent),
+            _ => scenario.World.Row("sprk_ipfamily", IpFactsScenario.FamilyId),
+        };
+        row["sprk_renewalinstructionfromperiod"] = value;
+        var (source, _) = IpFactHarness.SourceFor(scenario, _ => new CallerRecordAccessProbeDouble(), new IpCreatingActionRaiseTests.ListLogger<IpFactSource>());
+
+        await FluentActions.Awaiting(() => source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Should().ThrowAsync<InvalidCastException>();
+        await FluentActions.Awaiting(() => DecisionWriter(scenario).StandingFactsAsync(IpFactsScenario.Open, CancellationToken.None)).Should().ThrowAsync<InvalidCastException>();
+    }
+
+    private static readonly IpRenewalInstructionLevelCases.Level None = new(null, null, null);
+
+    private static IpRenewalInstructionLevelCases.Level PayFrom(int? fromPeriod) => new("PAY_AUTO", fromPeriod, null);
+
+    /// <summary>The scenario's open right with a procedural parent, and the three levels stored on their rows.</summary>
+    private static IpFactsScenario Scenario(
+        IpRenewalInstructionLevelCases.Level right, IpRenewalInstructionLevelCases.Level parent, IpRenewalInstructionLevelCases.Level family)
+    {
+        var scenario = new IpFactsScenario();
+        var row = scenario.World.Row("sprk_ipright", IpFactsScenario.Open);
+        row["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Parent);
+        IpRenewalInstructionLevelCases.Store(row, right);
+        IpRenewalInstructionLevelCases.Store(scenario.AddRight(Parent, IpFactsScenario.FamilyId, "2020-01-01"), parent);
+        IpRenewalInstructionLevelCases.Store(scenario.World.Row("sprk_ipfamily", IpFactsScenario.FamilyId), family);
+        return scenario;
+    }
+
     /// <summary>An unknown provider scope (contract 1.8.0): stated in the document and logged once, only when its level decides.</summary>
     [Theory]
     [InlineData(null, 659490999, "UNKNOWN", "FAMILY")]
@@ -127,7 +191,8 @@ public sealed class IpRenewalInstructionLevelsReadersTests
     }
 
     /// <summary>The whole line: the right's id, the code and the levels' sources, and nothing else.</summary>
-    private static string Warning(string sources) => $"IP facts: renewal instruction | RightId: {IpFactsScenario.Open} | Code: UNKNOWN | Source: {sources}";
+    private static string Warning(string sources, string code = "UNKNOWN") =>
+        $"IP facts: renewal instruction | RightId: {IpFactsScenario.Open} | Code: {code} | Source: {sources}";
 
     [Fact]
     public void AnEmptyTable_ACaseWithNoPeriods_AndAReasonItsDataDoesNotGive_AreProblems_AndTheEnginesPlannerIsNot()
@@ -148,13 +213,16 @@ public sealed class IpRenewalInstructionLevelsReadersTests
         ProblemsOf(With(period.Replace(", \"reason\": \"BEFORE_SERVICE_START\"", ""))).Should().ContainSingle().Which.Should().StartWith("a-case period 4: the reason is absent");
     }
 
-    /// <summary>How a reader walks the document: the first node that covers the period, else ASK (DEFAULT) with no service start date.</summary>
+    /// <summary>How a reader walks the document: the first node that covers the period, unless a node reached ends the look-up; else ASK (DEFAULT) with no
+    /// service start date.</summary>
     private static (string Code, string Source, DateOnly? ServiceStartDate) ReadAt(JsonElement node, int period)
     {
         for (; node.ValueKind == JsonValueKind.Object; node = node.GetProperty("belowFromPeriod"))
         {
-            var from = node.GetProperty("fromPeriod");
-            if (from.ValueKind == JsonValueKind.Null || period >= from.GetInt32())
+            var from = node.GetProperty("fromPeriod").ValueKind == JsonValueKind.Null ? (int?)null : node.GetProperty("fromPeriod").GetInt32();
+            if (from < 1 || (node.GetProperty("source").GetString() is "PARENT" or "FAMILY" && from > 1))
+                break;
+            if (from is null || period >= from)
             {
                 // A node without the member is a wrong document, reported by the comparison above, not a crash here.
                 var start = node.TryGetProperty("serviceStartDate", out var date) && date.GetString() is { } iso ? DateOnly.Parse(iso) : (DateOnly?)null;

@@ -60,6 +60,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
             [IpRenewalPeriodWriter.NextRenewalDateColumn] = OldNextRenewal,
         };
+        _families[Family] = new Entity("sprk_ipfamily", Family);
         _standing = new IpRenewalDecisionWriterTests.StandingRecords(_records, RecordWriter);
 
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() =>

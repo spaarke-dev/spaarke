@@ -1,3 +1,5 @@
+using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -46,6 +48,12 @@ internal static class RulesExecutionEvents
     /// none did before it (<see cref="EngineEventRegardingLock.SignalAfterWrite"/>). The Action's id only.
     /// </summary>
     public static readonly EventId ActionChangedWithEngineRow = new(50536, nameof(ActionChangedWithEngineRow));
+
+    /// <summary>
+    /// Warning (counted; task 405ap): a renewal period has no standing decision because a level of its instruction has a source the planner does not know, or a from-period
+    /// below 1 (<see cref="ExecutorCodes.InstructionLevelUnusable"/>). The ids of the right and of the period's row, the rule key and the period only.
+    /// </summary>
+    public static readonly EventId InstructionLevelUnusable = new(50537, nameof(InstructionLevelUnusable));
 }
 
 /// <summary>The stable codes of the executor (ADR-015). Each fits <c>sprk_processingjob.sprk_errorcode</c> (50 characters).</summary>
@@ -381,6 +389,26 @@ internal static class ExecutorCodes
     internal const string HeldItemKeepsKeyText =
         "This item keeps the period's 'do not pay' record from being made. If it isn't needed, delete it; closing it is not enough. If you can't delete it, ask someone who can.";
 
+    /// <summary>
+    /// Task 405ap (uac-r2): the plan is of a planner before <see cref="RenewalInputsFingerprint.InstructionSourcePlanner"/>, which did not ask where an instruction comes from, so no
+    /// renewal is raised from it, W3 is not asked, and nothing of the period is written; Tasks the run already made stay. When the period's raise was applied before (<see cref="PlanExecutionRequest.EarlierIntents"/>,
+    /// or the period's row beside the run's claim) and the plan has no two alternatives, the run is finished on its own plan instead. The review item names the rule and the period. What to do:
+    /// open the right and compare its renewal period with its Tasks.
+    /// </summary>
+    internal const string RenewalPlannerTooOld = "rules.exec.renewal_planner_too_old";
+
+    /// <summary>
+    /// Task 405ap: a level of the right's standing instruction has a source the planner does not know, or a from-period below 1, so nothing decides the period and its ordinary open Tasks are
+    /// made. In the log only, once for each raise of a run. What to do: correct the instruction's source or from-period on the record it is from.
+    /// </summary>
+    internal const string InstructionLevelUnusable = "rules.exec.instruction_level_unusable";
+
+    /// <summary>
+    /// Task 405ap: a check pass could not ask IP about its period, because the row that holds the period's raise was changed by somebody or still waits for a person. The period
+    /// stays as it is stored. Only a code of the run's review item, with the rule and the period. What to do: open the right and compare its renewal period with its Tasks.
+    /// </summary>
+    internal const string PeriodNotAsked = "rules.exec.period_not_asked";
+
     /// <summary>Every executor code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
     [
@@ -390,6 +418,7 @@ internal static class ExecutorCodes
         PeriodStandingAbandoned, PeriodRowUntrusted, PeriodOutcomeUnknown, PeriodTaskUnproven, PeriodTaskOtherType,
         RenewalSuperseded, RenewalInputsNotComparable, RenewalFactNotCounted, NeighbourOutcomeUnknown, PeriodTaskExists, PeriodTaskLookalike, PeriodTasksUnread, RenewalLeaseUnavailable, RenewalInputsUnavailable,
         NotInThisPass, HeldItemUpdated, HeldItemNotUpdated, HeldItemOtherAction, HeldItemActionMoved, PeriodTaskActionMoved, ActionWithoutRight, ClaimOfAnotherRight, HeldItemTextFull, PeriodBlockedByClosedItem, HeldItemNewerVersion, HeldItemKeepsKey,
+        RenewalPlannerTooOld, InstructionLevelUnusable, PeriodNotAsked,
     ];
 }
 
@@ -499,6 +528,9 @@ internal enum IntentState
 /// recorded on the run.</para>
 /// <para><b>A rule's tier (task 213).</b> A rule whose tier is a draft (migrated, Helios, authored) is applied with its warning
 /// (<see cref="AssuranceText.For"/>) on the row's description, so the Task shows it.</para>
+/// <para><b>A plan of an earlier planner (task 405ap; uac-r2).</b> While the renewal switch is on, no renewal is raised from a plan of a planner before
+/// <see cref="RenewalInputsFingerprint.InstructionSourcePlanner"/>: the period is held back with <see cref="ExecutorCodes.RenewalPlannerTooOld"/> and shown, without a call to W3. A period that was
+/// raised before (<see cref="RaisedBeforeAsync"/>) is finished on its own plan; with the two alternatives it gets neither side, because IP is not asked.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="NullPlanExecutor"/>, the seam task 401 left for this.
 /// (2) Extension: this is that seam's implementation; nothing else applies plans. (3) Cost of doing nothing: no plan is ever applied (FR-17).</para>
 /// </remarks>
@@ -657,6 +689,14 @@ internal sealed partial class PlanExecutor : IPlanExecutor
                 continue;
             }
 
+            if (intent is RaiseRenewalIntent walked && InstructionWalk.EndedAtUnusableLevel(walked))
+            {
+                _logger.LogWarning(RulesExecutionEvents.InstructionLevelUnusable,
+                    "[RULES-EXEC] run {RunId}: right {RightId}, rule {RuleKey}, period {Period}, row {RenewalId}: a level of the standing instruction cannot be used ({Code}); nothing decides the period.",
+                    request.RunId, request.RightId, walked.Rule.RuleKey, walked.PeriodNumber,
+                    IpRenewalRowId.RowIdOf(request.RightId, designItemId: null, walked.PeriodNumber), ExecutorCodes.InstructionLevelUnusable);
+            }
+
             if (SideOf(intent) is { } side)
             {
                 var period = (intent.Rule.RuleKey, PeriodOf(intent.MemberKey)!);
@@ -705,12 +745,20 @@ internal sealed partial class PlanExecutor : IPlanExecutor
                 var isTask = intent is not RaiseRenewalIntent;
                 var periodKey = isTask ? PeriodOf(intent.MemberKey)! : intent.MemberKey;
                 RenewalPass pass;
+                (bool Applied, Guid? ClaimId) raised = default;
                 try
                 {
                     // A period IP says is settled gets no Task, whatever kind of plan it is. Its row says only whether it is cancelled.
                     pass = isTask && answers.GetValueOrDefault((intent.Rule.RuleKey, periodKey)) is { Standing: IpRenewalPeriodStanding.Settled }
                         ? new RenewalPass(null, new RenewalInputsNow(await SettledRowAsync(renewals, renewalPeriod, ct).ConfigureAwait(false), RenewalInputsAnswer.Equal))
-                        : await renewals.PassAsync(intent.Rule.RuleKey, renewalPeriod, [], ct).ConfigureAwait(false);
+                        : await renewals.PassAsync(intent.Rule.RuleKey, renewalPeriod, [], ct, raises: !isTask).ConfigureAwait(false);
+
+                    // Task 405ap: what an earlier delivery raised from a plan that no renewal is raised from any more stays raised, without a call to W3. The rest of the period
+                    // is finished on that plan, compared like any other.
+                    if (!isTask && pass.Inputs == RenewalInputsAnswer.PlannerTooOld)
+                        raised = await RaisedBeforeAsync(request, intent, pass.Row, ct).ConfigureAwait(false);
+                    if (raised.Applied && !CarriesAlternatives(request.Plan, intent.Rule.RuleKey, periodKey))
+                        pass = await renewals.PassAsync(intent.Rule.RuleKey, renewalPeriod, [], ct).ConfigureAwait(false);
                 }
                 catch (RenewalGuardUnavailableException unavailable)
                 {
@@ -737,8 +785,16 @@ internal sealed partial class PlanExecutor : IPlanExecutor
                     // The row answers where it says that a person must look; else the comparison of the inputs does.
                     var why = pass.Row is IpRenewalPeriodRowState.UnknownOutcome or IpRenewalPeriodRowState.Cancelled
                         ? ExecutorCodes.PeriodOutcomeUnknown : CodeOf(pass.Inputs);
-                    outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, why));
+                    outcomes.Add(raised.Applied && why == ExecutorCodes.RenewalPlannerTooOld
+                        ? Outcome(intent, gate, IntentState.AlreadyApplied, null, raised.ClaimId) // Task 405ap: its two alternatives need IP's answer at this delivery, so it gets neither side.
+                        : Outcome(intent, gate, IntentState.NotChosen, why));
                     (blockedPeriods ??= []).Add((intent.Rule.RuleKey, periodKey + "/", why, IntentState.NotChosen));
+                    continue;
+                }
+
+                if (raised.Applied && held is null)
+                {
+                    outcomes.Add(Outcome(intent, gate, IntentState.AlreadyApplied, null, raised.ClaimId));
                     continue;
                 }
 
@@ -756,7 +812,16 @@ internal sealed partial class PlanExecutor : IPlanExecutor
             if (run.ChosenAgain is { } again)
                 choices[(intent.Rule.RuleKey, PeriodOf(intent.MemberKey)!)] = again;
             if (intent is RaiseRenewalIntent)
+            {
                 answers[(intent.Rule.RuleKey, intent.MemberKey)] = new PeriodAnswer(standing, SwitchedOff: false);
+                if (NotAnswered(request, outcome, standing) is { } unanswered
+                    && !answers.Any(other => other.Key.Item2 == intent.MemberKey && other.Value.Standing is not null) // another rule of the slot got the period's answer
+                    && reviews?.Exists(r => r.RuleKey == intent.Rule.RuleKey && r.MemberKey == intent.MemberKey && r.Code == unanswered) != true)
+                {
+                    (reviews ??= []).Add(new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, intent.Rule.RuleKey, intent.MemberKey, Code: unanswered));
+                }
+            }
+
             if (proof is not null && owed is not null)
                 (blockedPeriods ??= []).Add((intent.Rule.RuleKey, (intent is RaiseRenewalIntent ? intent.MemberKey : PeriodOf(intent.MemberKey)) + "/", owed, IntentState.NotReached));
             else if (intent is RaiseRenewalIntent && outcome.State == nameof(IntentState.Refused))
@@ -850,6 +915,7 @@ internal sealed partial class PlanExecutor : IPlanExecutor
         RenewalInputsAnswer.NotComputable => ExecutorCodes.RenewalInputsUnavailable,
         RenewalInputsAnswer.FactNotCounted => ExecutorCodes.RenewalFactNotCounted,
         RenewalInputsAnswer.NeighbourUnknown or RenewalInputsAnswer.CancelledBefore => ExecutorCodes.NeighbourOutcomeUnknown,
+        RenewalInputsAnswer.PlannerTooOld => ExecutorCodes.RenewalPlannerTooOld,
         _ => ExecutorCodes.RenewalSuperseded,
     };
 
@@ -861,10 +927,40 @@ internal sealed partial class PlanExecutor : IPlanExecutor
     {
         var (_, inputs, fact, rows, _) = pass.Now;
         if (inputs == RenewalInputsAnswer.Equal
-            || (pass.Proof is null && inputs is not (RenewalInputsAnswer.FactNotCounted or RenewalInputsAnswer.NeighbourUnknown or RenewalInputsAnswer.CancelledBefore)))
+            || (pass.Proof is null && inputs is not (RenewalInputsAnswer.FactNotCounted or RenewalInputsAnswer.NeighbourUnknown or RenewalInputsAnswer.CancelledBefore or RenewalInputsAnswer.PlannerTooOld)))
             return null;
         return new RunDiagnostic(pass.Proof is null ? RunDiagnostics.RenewalPeriodReviewKind : RunDiagnostics.RenewalInputsReviewKind, RunDiagnosticSeverity.Review,
             fact?.RuleKey ?? ruleKey, period, fact is null ? null : [fact.Fact], Code: CodeOf(inputs), RowIds: rows);
+    }
+
+    /// <summary>
+    /// Whether the period of <paramref name="raise"/> was raised before from this plan (task 405ap), with the id of its claim: the run stored that it applied the intent, or the period has its
+    /// row (<paramref name="row"/>) and the run's Action has the claim, verified, applied by the engine and for this right. The claim alone never says so, nor does a stored
+    /// "already applied", which an earlier version may have said from the claim.
+    /// </summary>
+    /// <exception cref="RenewalGuardUnavailableException">The claim could not be read.</exception>
+    private async Task<(bool Applied, Guid? ClaimId)> RaisedBeforeAsync(PlanExecutionRequest request, PlanIntent raise, IpRenewalPeriodRowState row, CancellationToken ct)
+    {
+        if (request.EarlierIntents?.FirstOrDefault(i => string.Equals(i.IntentId, raise.IntentId, StringComparison.Ordinal)) is { State: nameof(IntentState.Applied) } stored)
+            return (true, stored.EventId);
+        if (row is not (IpRenewalPeriodRowState.Open or IpRenewalPeriodRowState.StandingAbandoned or IpRenewalPeriodRowState.Finished))
+            return (false, null);
+
+        EngineClaimHolder? holder;
+        try
+        {
+            holder = await _creator.FindClaimAsync(raise.IntentId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-EXEC] run {RunId}: the claim of intent {IntentId} could not be read ({ExceptionType}); nothing written.",
+                request.RunId, raise.IntentId, ex.GetType().Name);
+            throw new RenewalGuardUnavailableException(ExecutorCodes.ClaimFault);
+        }
+
+        return holder is { Verified: true, ConfirmationState: (int)EngineConfirmationState.AutoCreated, RightId: { } claimed } && claimed == request.RightId
+            ? (true, holder.EventId)
+            : (false, null);
     }
 
     /// <summary>
@@ -1066,6 +1162,17 @@ internal sealed partial class PlanExecutor : IPlanExecutor
         await renewals.ReadPeriodRowAsync(period, ct).ConfigureAwait(false) == IpRenewalPeriodRowState.Cancelled
             ? IpRenewalPeriodRowState.Cancelled
             : IpRenewalPeriodRowState.Finished;
+
+    /// <summary>
+    /// The code a check pass shows its period with when IP gave no standing for it (task 405ap): IP's own code when it refused the period, else <see cref="ExecutorCodes.PeriodNotAsked"/>.
+    /// Null when there is a standing, when the raise of this run waits for a person or is tried again, and for every other run. A check pass was started because something about the period
+    /// does not agree, so one that settles nothing is always shown.
+    /// </summary>
+    private static string? NotAnswered(PlanExecutionRequest request, IntentOutcome raised, IpRenewalPeriodStanding? standing) =>
+        request.CheckPeriod is null || standing is not null ? null
+        : raised.State == nameof(IntentState.Refused) ? raised.Code ?? ExecutorCodes.ClaimRefused
+        : raised.State == nameof(IntentState.AlreadyApplied) ? ExecutorCodes.PeriodNotAsked
+        : null;
 
     /// <summary>
     /// Whether <paramref name="raise"/>'s period carries alternatives, or is the one a check pass is for (task 405n, G3: the claim may stand without the period's
@@ -1488,7 +1595,8 @@ internal sealed partial class PlanExecutor : IPlanExecutor
     /// The claim row of an intent at its gate: the handler's columns, the rule tier's warning, the gate state and the stamps. Task 421: a Task
     /// also carries the assignee role map that applies to it (<paramref name="settings"/>' override by Task type or rule key, else the
     /// rule's), which only the creator turns into people. <paramref name="settings"/> is required: a caller that left it out would drop a
-    /// customer override silently (the 409b confirmation path must pass the run's settings).
+    /// customer override silently (the 409b confirmation path must pass the run's settings). Task 405ap: an open Task of a renewal period whose instruction was not
+    /// applied, because it is a parent's or a family's from a later period, says so (<see cref="NotAppliedTextOf"/>).
     /// </summary>
     internal static EngineEventCreate ClaimOf(
         PlanExecutionRequest request, PlanIntent intent, ContentGate gate, OutcomeApplyMode? mode, IReadOnlyDictionary<string, object?> handlerColumns,
@@ -1496,11 +1604,11 @@ internal sealed partial class PlanExecutor : IPlanExecutor
     {
         ArgumentNullException.ThrowIfNull(settings);
         var columns = new Dictionary<string, object?>(handlerColumns, StringComparer.Ordinal);
-        if (intent.Rule.Assurance is { } tier)
+        var first = new[] { intent.Rule.Assurance is { } tier ? AssuranceText.For(tier) : null, NotAppliedTextOf(request.Plan, intent) }.OfType<string>().ToList();
+        if (first.Count > 0)
         {
-            var warning = AssuranceText.For(tier);
             var existing = columns.TryGetValue(DescriptionColumn, out var value) ? value as string : null;
-            var text = string.IsNullOrWhiteSpace(existing) ? warning : warning + Environment.NewLine + existing;
+            var text = string.Join(Environment.NewLine, string.IsNullOrWhiteSpace(existing) ? first : [.. first, existing]);
             columns[DescriptionColumn] = text.Length > DescriptionMaxLength ? text[..DescriptionMaxLength] : text;
         }
 
@@ -1546,6 +1654,17 @@ internal sealed partial class PlanExecutor : IPlanExecutor
             Closed = closed,
         };
     }
+
+    /// <summary>
+    /// The sentence of an open Task whose period has no standing decision because the walk through its instruction ended at a parent or family level (task 405ap): the raise of the same rule
+    /// and period in the plan says it. Null for every other intent, a Task that is planned closed among them.
+    /// </summary>
+    private static string? NotAppliedTextOf(OutcomePlan plan, PlanIntent intent) =>
+        intent is CreateTaskIntent { ClosedOutcome: null } && PeriodOf(intent.MemberKey) is { } period
+        && plan.Intents.OfType<RaiseRenewalIntent>().Any(raise => string.Equals(raise.Rule.RuleKey, intent.Rule.RuleKey, StringComparison.Ordinal)
+                                                                  && string.Equals(raise.MemberKey, period, StringComparison.Ordinal) && InstructionWalk.EndedAtRelatedLevel(raise))
+            ? InstructionWalk.NotAppliedText
+            : null;
 
     /// <summary>The rule stamps <paramref name="intent"/>'s plan gives its row. The office zone is the create's alone (<see cref="ClaimOf"/>).</summary>
     private static EngineEventStamp StampOf(PlanExecutionRequest request, PlanIntent intent) =>

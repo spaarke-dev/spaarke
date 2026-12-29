@@ -507,11 +507,17 @@ public sealed partial class DoNotRenewExecutionTests
 
     // ── Another planner, another text (uac-r2 2026-12-23): #4382 stands above a new plan ──
 
-    /// <summary>What another version left on the run: its planner's number, the number of its fingerprints' text, and another due date than this version plans.</summary>
+    /// <summary>
+    /// What another version left on the run: its planner's number, the fingerprint that planner gives the same inputs (task 405ap), the number of its fingerprints' text, and
+    /// another due date than this version plans.
+    /// </summary>
     private static string StoreAsAnotherVersion(JobPath path, int plannerOffset, int textFormat, LocalDate? due = null, bool begun = true)
     {
         var state = path.State;
-        state.RenewalInputs = state.RenewalInputs! with { PlannerNumber = RenewalInputsFingerprint.PlannerNumber + plannerOffset, TextFormat = textFormat };
+        var recorded = state.RenewalInputs!;
+        recorded.Periods.Single().Fingerprint.Should().Be(FingerprintUnder(RenewalInputsFingerprint.PlannerNumber), "the helper's premise: the inputs of the run");
+        var planner = RenewalInputsFingerprint.PlannerNumber + plannerOffset;
+        state.RenewalInputs = recorded with { PlannerNumber = planner, TextFormat = textFormat, Periods = [recorded.Periods.Single() with { Fingerprint = FingerprintUnder(planner) }] };
         if (due is { } date)
         {
             var plan = EvaluateActionJobHandler.StoredPlanOf(state)!;
@@ -524,6 +530,20 @@ public sealed partial class DoNotRenewExecutionTests
             state.Execution = null;
         path.Rig.Rows.ForeignWrite(path.RunId, new Dictionary<string, object> { [RunRecorder.ResultColumn] = state.Serialize() });
         return state.PlanHash!;
+
+        string? FingerprintUnder(int number) => RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+        {
+            Slot = recorded.Periods.Single().Slot,
+            ReleaseContentHash = state.ReleaseContentHash!,
+            Facts = FactSnapshot.Create(RenewalInputsFingerprint.Facts.Where(f => f.Value.IsInput).Select(f => KeyValuePair.Create(f.Key, FactValue.Null))
+                .Concat(JobPath.FactsOf(path.DoNotRenew)).GroupBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Last())),
+            RecordedDate = new RenewalMilestoneDate(recorded.RecordedFact!, Grant),
+            Period = recorded.Periods.Single().Period,
+            PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+            History = RenewalHistory.Of([]),
+            ParentHistoryUnreadable = false,
+            PlannerNumber = number,
+        }).Value;
     }
 
     private static readonly LocalDate OtherDue = new(2026, 11, 30);
@@ -587,6 +607,53 @@ public sealed partial class DoNotRenewExecutionTests
         const int Offset = 6 - RenewalInputsFingerprint.PlannerNumber;
         PlannedBy(Offset).Should().Equal(RunDiagnostics.PlannedByEarlierVersionKind);
         return ABegunRun_IsFinishedOnItsOwnPlan(Offset, stoppedAt);
+    }
+
+    [Theory(DisplayName = "405ap must-fire: a begun run of an earlier planner whose plan has the two alternatives gets neither side: IP is not asked again, the period is shown, a Task the run made stays as it is, and the rest of its plan runs")]
+    [InlineData(6, RecordMember)]
+    [InlineData(7, RecordMember)]
+    [InlineData(7, OtherMember)]
+    public async Task ABegunRunOfAnEarlierPlanner_WithTwoAlternatives_GetsNeitherSide(int planner, string stoppedAt)
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: true, realInputs: true);
+        var handed = new List<IReadOnlyList<IntentOutcome>?>();
+        path.Request = request =>
+        {
+            handed.Add(request.EarlierIntents);
+            return request;
+        };
+        _world.FaultCreateOf = stoppedAt;
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Failed);
+        var made = _world.Rows.Values.Where(r => MemberOf(r) is RecordMember or DueMember).Select(r => (r.Id, r.RowVersion, Columns: r.Attributes.ToDictionary(a => a.Key, a => a.Value))).ToList();
+        made.Should().HaveCount(stoppedAt == RecordMember ? 0 : 1, "the test's premise: how far the run came");
+        var ip = (_world.Renewals, _world.Renewal.RowVersion, _world.Transactions.Count, _world.Standing.Creates);
+        var hash = StoreAsAnotherVersion(path, planner - RenewalInputsFingerprint.PlannerNumber, RenewalInputsFingerprint.TextFormat);
+
+        _world.FaultCreateOf = null;
+        (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        var raise = path.Executed!.Intents.OfType<RaiseRenewalIntent>().Single();
+        handed.Should().HaveCount(2);
+        handed[0].Should().BeNull("nothing went before");
+        handed[1].Should().ContainSingle(i => i.IntentId == raise.IntentId && i.State == nameof(IntentState.Applied), "the run stored how its first delivery left the raise");
+        var state = path.State;
+        state.PlanHash.Should().Be(hash);
+        state.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+        KindsOf(path).Should().BeEquivalentTo([RunDiagnostics.RenewalPeriodReviewKind, .. PlannedBy(-1)]);
+        var period = path.Executed.Intents.Where(i => i.MemberKey.StartsWith("period:1", StringComparison.Ordinal)).Select(i => i.IntentId).ToList();
+        state.Execution!.Intents!.Where(i => period.Contains(i.IntentId)).Select(i => (i.State, i.Code)).Should().Equal(
+            (nameof(IntentState.AlreadyApplied), null),
+            (nameof(IntentState.NotChosen), ExecutorCodes.RenewalPlannerTooOld),
+            (nameof(IntentState.NotChosen), ExecutorCodes.RenewalPlannerTooOld));
+        (_world.Renewals, _world.Renewal.RowVersion, _world.Transactions.Count, _world.Standing.Creates).Should().Be(ip, "IP is not asked");
+        _world.Rows.Values.Where(r => MemberOf(r) is RecordMember or DueMember).Should().HaveCount(made.Count);
+        foreach (var (id, version, columns) in made)
+        {
+            _world.Rows[id].RowVersion.Should().Be(version);
+            _world.Rows[id].Attributes.ToDictionary(a => a.Key, a => a.Value).Should().BeEquivalentTo(columns);
+        }
+
+        OtherTasks().Should().Be(1);
     }
 
     [Fact(DisplayName = "405n: what the execution adds to a run that already holds as many review items as it keeps comes first, and the run says that something was left out")]
@@ -666,7 +733,9 @@ public sealed partial class DoNotRenewExecutionTests
         state.PlanHash.Should().Be(hash);
         state.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
         KindsOf(path).Should().BeEquivalentTo([RunDiagnostics.RenewalPeriodReviewKind, .. PlannedBy(plannerOffset)]);
-        PeriodCodes(path).Should().Equal(ExecutorCodes.RenewalInputsNotComparable, ExecutorCodes.RenewalInputsNotComparable);
+        // Task 405ap: that no renewal is raised from an earlier planner's plan comes before every other answer about it.
+        var code = plannerOffset < 0 ? ExecutorCodes.RenewalPlannerTooOld : ExecutorCodes.RenewalInputsNotComparable;
+        PeriodCodes(path).Should().Equal(code, code);
         (_world.Renewals, OtherTasks()).Should().Be((0, 1));
         Members().Should().BeEmpty();
     }

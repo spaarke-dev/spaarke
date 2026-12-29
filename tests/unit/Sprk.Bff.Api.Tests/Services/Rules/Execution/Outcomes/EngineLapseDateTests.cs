@@ -148,6 +148,7 @@ public sealed class EngineLapseDateTests
         facts["asset.dates.grant"] = Day(grant);
         facts["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED");
         facts["asset.renewalInstruction.code"] = FactValue.OfText("ASK");
+        facts["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT");
         facts[RecordedFact] = FactValue.Null;
         facts[PaidFact] = FactValue.Null;
         facts[OpenFact] = Whole(1);
