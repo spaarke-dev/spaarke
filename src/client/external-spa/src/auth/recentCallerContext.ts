@@ -7,10 +7,13 @@
  *
  * Rules:
  *   - the age counts from when the read STARTED; an older answer is read again;
- *   - callers that arrive while the read is in flight share it; a failed read is never kept;
- *   - it is forgotten after every write (`bffApiCall`), on Refresh in a record window, when the active backend changes or
+ *   - callers that arrive while the read is in flight share it; a failed read or an empty answer is never kept;
+ *   - it is forgotten after every write (`bffApiCall`) and every 401 or 403 (all three request paths), on Refresh in a record window, when the active backend changes or
  *     is cleared, and with the page (a change of account reloads it).
  *     A read that was in flight at that moment is not handed to a later caller.
+ *
+ * Limits (agreed with unified-access-control-r2, 2026-12-29): in memory only, never in browser storage; it decides which
+ * actions are offered, never which records or fields are asked for.
  *
  * An answer can be incomplete without failing (`firms: null` or a `null` action flag after a read the BFF could not finish).
  * It looks the same as "switched off", so it is kept too: reopening within the minute shows the same buttons, Refresh asks anew.
@@ -29,13 +32,21 @@ export const CALLER_CONTEXT_REUSE_MS = 60_000;
 
 let recent: { startedAt: number; answer: Promise<ExternalUserContextResponse> } | null = null;
 
+/** No body, or a body that says nothing about the caller. */
+function isEmpty(answer: ExternalUserContextResponse | null | undefined): boolean {
+  return !answer || Object.keys(answer).length === 0;
+}
+
 /** Ask the server now, whatever is kept, and keep this answer for {@link recentCallerContext}. */
 export function freshCallerContext(load: Load): Promise<ExternalUserContextResponse> {
   const entry = { startedAt: Date.now(), answer: load() };
   recent = entry;
-  entry.answer.catch(() => {
+  const drop = (): void => {
     if (recent === entry) recent = null;
-  });
+  };
+  entry.answer.then(answer => {
+    if (isEmpty(answer)) drop();
+  }, drop);
   return entry.answer;
 }
 
@@ -49,4 +60,10 @@ export function recentCallerContext(load: Load): Promise<ExternalUserContextResp
 /** Drop the kept answer: the next caller asks the server. */
 export function forgetCallerContext(): void {
   recent = null;
+}
+
+/** A refused call can mean the caller's access changed: drop the kept answer. Returns the response as it came. */
+export function forgetWhenRefused(response: Response): Response {
+  if (response.status === 401 || response.status === 403) forgetCallerContext();
+  return response;
 }

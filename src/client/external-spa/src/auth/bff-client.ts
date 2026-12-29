@@ -58,7 +58,7 @@
 import { acquireActiveBffToken, type BffTokenAcquireOptions } from './msal-auth';
 import { bffRequestUrl, getActiveBackend } from './backend-selection';
 import { INVITE_CODE_HEADER, clearInviteCode, inviteCodeFor } from './invite-code';
-import { forgetCallerContext } from './recentCallerContext';
+import { forgetCallerContext, forgetWhenRefused } from './recentCallerContext';
 import { ApiError } from '../types';
 import { getMockResponse } from '../mocks/mock-service';
 import { isDevMockEnabled } from '../dev-mock';
@@ -425,10 +425,7 @@ async function executeFetch(
     delete headers['Content-Type'];
   }
 
-  return fetch(url, {
-    ...options,
-    headers,
-  });
+  return forgetWhenRefused(await fetch(url, { ...options, headers }));
 }
 
 /**

@@ -48,7 +48,7 @@ export function useCallerContext(enabled: boolean, attempt = 0): ExternalUserCon
     withBinderFaultRetry(() => recentCallerContext(getExternalUserContext)).then(
       data => {
         if (cancelled) return;
-        setContext({ ...data });
+        setContext(data && { ...data }); // an empty body stays "unknown", not a caller without facts
         setFailed(false);
       },
       () => {

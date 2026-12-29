@@ -17,7 +17,7 @@ vi.mock('../src/auth/msal-auth', async () => ({
 vi.mock('@azure/msal-react', () => ({ useMsal: () => ({ instance: {}, accounts: [] }) }));
 
 import { activateBackend, clearActiveBackend, type Backend } from '../src/auth/backend-selection';
-import { bffApiCall, getExternalUserContext } from '../src/auth/bff-client';
+import { bffApiBlob, bffApiCall, getExternalUserContext } from '../src/auth/bff-client';
 import {
   CALLER_CONTEXT_REUSE_MS,
   forgetCallerContext,
@@ -27,6 +27,7 @@ import {
 import { WorkforceHomeGate } from '../src/components/auth/WorkforceHomeGate';
 import { postFetch } from '../src/components/record/recordReads';
 import { useCallerContext } from '../src/hooks/useCallerContext';
+import { gridDataverseClient } from '../src/services/gridDataverseClient';
 
 const ME = '/api/v1/external/me';
 const backend = (key: string): Backend => ({
@@ -107,6 +108,14 @@ describe('the answer is reused', () => {
   });
 });
 
+it('the answer is kept in memory only: nothing is added to browser storage', async () => {
+  const stored = (): string => JSON.stringify([{ ...sessionStorage }, { ...localStorage }]);
+  const before = stored();
+  await openWindow();
+  await openWindow();
+  expect(stored()).toBe(before);
+});
+
 it('two windows that share a binder fault share its retry', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   let faults = 1;
@@ -175,6 +184,34 @@ describe('the server is asked again', () => {
 
   it('after a failed read', async () => {
     meStatuses = [500];
+    expect(await openWindow()).toBeUndefined();
+    expect(await openWindow()).toBe('answer-2');
+  });
+
+  describe.each([401, 403])('after a call was refused with %i', status => {
+    it.each<[string, () => Promise<unknown>]>([
+      ['a read', () => bffApiCall('/api/v1/external/matters/m/events')],
+      ['a file', () => bffApiBlob('/api/v1/external/matters/m/documents/d/content')],
+      ['a record read', () => postFetch('sprk_matter', '<fetch/>')],
+      ['a grid read', () => gridDataverseClient.retrieveMultipleRecords('sprk_matter', '<fetch/>')],
+    ])('%s; the refusal still reaches its caller', async (_label, call) => {
+      await openWindow();
+      fetchMock.mockImplementationOnce(async () => json(status, {}));
+      if (status === 401) fetchMock.mockImplementationOnce(async () => json(status, {})); // the one retry
+      await expect(call()).rejects.toThrow();
+      expect(await openWindow()).toBe('answer-2');
+    });
+  });
+
+  it('but not after a call that failed for another reason', async () => {
+    await openWindow();
+    fetchMock.mockImplementationOnce(async () => json(404, {}));
+    await expect(bffApiCall('/api/v1/external/matters/m/events')).rejects.toThrow();
+    expect(await openWindow()).toBe('answer-1');
+  });
+
+  it.each([null, {}])('after an empty answer (%j)', async empty => {
+    fetchMock.mockImplementationOnce(async () => json(200, empty));
     expect(await openWindow()).toBeUndefined();
     expect(await openWindow()).toBe('answer-2');
   });
