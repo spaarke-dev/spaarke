@@ -515,6 +515,14 @@ public sealed class WorkforcePrincipal
     public Guid? LinkedHomeContactId { get; init; }
 
     /// <summary>
+    /// #4817 rule 8: whether <see cref="LinkedHomeContactId"/> adds a term of its own: set, not empty, and not this
+    /// principal's own <see cref="ContactId"/>. The same condition <c>AccessibleRecordSetService.ComposeForSystemUserAsync</c>
+    /// composes the linked term on; keep the two alike.
+    /// </summary>
+    internal bool HasSeparateLinkedHomeContact =>
+        LinkedHomeContactId is { } linkedId && linkedId != Guid.Empty && linkedId != ContactId;
+
+    /// <summary>
     /// #3154 review round 2: the linked WorkforceHome contact lookup did NOT end in a clean read — it failed, a column was
     /// missing, the match was ambiguous, or it threw — so whether a contact shares this user's home sign-in is unknown, not
     /// "no link". <see cref="LinkedHomeContactId"/> is null then (its grants add nothing), and because a No Access entry

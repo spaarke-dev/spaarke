@@ -3089,6 +3089,37 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
     }
 
     /// <summary>
+    /// #4817: a contact's standing grant, read once per request. Only a proven answer
+    /// (<see cref="StandingGrantState.IsProven"/>) is shared; a grant or baseline that was not read is asked again by the next
+    /// composition. The memo is here and not in the reader, so every other caller of the reader reads live.
+    /// </summary>
+    private Task<StandingGrantState> ReadContactStandingGrantAsync(Guid contactId, CancellationToken ct)
+    {
+        var memo = RequestMemo;
+        return memo is null
+            ? _standingGrant.ReadForContactAsync(contactId, ct)
+            : memo.GetOrReadAsync(
+                RequestAccessMemo.StandingGrantKey(SubjectStandingGrantReader.ContactEntity, contactId),
+                token => _standingGrant.ReadForContactAsync(contactId, token),
+                standing => standing.IsProven,
+                ct);
+    }
+
+    /// <summary>#4817: an organization's standing grant, read once per request and organization, under the rule of
+    /// <see cref="ReadContactStandingGrantAsync"/>.</summary>
+    private Task<StandingGrantState> ReadOrganizationStandingGrantAsync(Guid organizationId, CancellationToken ct)
+    {
+        var memo = RequestMemo;
+        return memo is null
+            ? _standingGrant.ReadForOrganizationAsync(organizationId, ct)
+            : memo.GetOrReadAsync(
+                RequestAccessMemo.StandingGrantKey(SubjectStandingGrantReader.OrganizationEntity, organizationId),
+                token => _standingGrant.ReadForOrganizationAsync(organizationId, token),
+                standing => standing.IsProven,
+                ct);
+    }
+
+    /// <summary>
     /// Slice C: the live read of a contact's removed marker (<see cref="IContactIdentityStore.ReadRemovedMarkerAsync"/>). A
     /// fault is <see cref="RemovedMarkerRead.Unreadable"/> (fail closed); cancellation propagates. Never cached across
     /// requests; #2845: a proven answer is shared by the compositions of ONE request (<see cref="RequestAccessMemo"/>), an
@@ -3259,7 +3290,7 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
         var standingRights = AccessRights.None;
         if (includeDerivedMemberTerms)
         {
-            var standing = await _standingGrant.ReadForContactAsync(contactId, ct).ConfigureAwait(false);
+            var standing = await ReadContactStandingGrantAsync(contactId, ct).ConfigureAwait(false);
             standingRights = standing.Rights;
         }
 
@@ -3325,8 +3356,7 @@ public sealed class AccessibleRecordSetService : IAccessibleRecordSetService
                 // (POML escalation trigger 1). An organization with the flag unset, no baseline, or an
                 // unreadable row yields Rights == None and contributes NOTHING — the same fail-closed
                 // value task 042 established for the contact plane.
-                var orgStanding = await _standingGrant
-                    .ReadForOrganizationAsync(orgId, ct).ConfigureAwait(false);
+                var orgStanding = await ReadOrganizationStandingGrantAsync(orgId, ct).ConfigureAwait(false);
                 var orgRights = orgStanding.Rights;
                 if (orgRights == AccessRights.None)
                 {

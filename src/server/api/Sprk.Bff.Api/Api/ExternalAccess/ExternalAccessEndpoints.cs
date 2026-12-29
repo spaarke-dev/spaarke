@@ -105,6 +105,7 @@ public static class ExternalAccessEndpoints
         // contact that can read a record also gets assigned-work (R4 task 040, FR-24). Distinct from /me above (Tier-2
         // record access). Same group → same dual-scheme policy + CallerPrincipal filter.
         externalGroup.MapGet("/me/entitlements", MeEntitlementsEndpoint.Handle)
+            .ReadsRootTypesByCaller()
             .WithName("GetExternalUserEntitlements")
             .WorkforceCeilingInHandler("Module codes and intake types are intersected with the ceiling in the handler (review round 1 F2).")
             .WithSummary("Get the authenticated collaboration caller's Tier-1 module entitlement context")

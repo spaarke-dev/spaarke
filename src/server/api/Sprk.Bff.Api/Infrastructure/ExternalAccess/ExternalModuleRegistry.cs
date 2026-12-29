@@ -144,6 +144,17 @@ public sealed class ExternalModuleDescriptor
     public IReadOnlyList<ScopeDimension>? ScopeDimensions { get; init; }
 
     /// <summary>
+    /// #4817: the root types this module's scope reads from the principal, when they are fewer than all three. The module read
+    /// routes then compose only those. Null (no statement) means all three. <see cref="ExternalModuleRegistry.Register"/>
+    /// refuses a narrower statement on a module whose rows are also judged by other roots; a read outside the statement fails
+    /// the request (<see cref="RootTypeNotComposedException"/>).
+    /// </summary>
+    public IReadOnlySet<ExternalGrantRootType>? StatedRootTypes { get; init; }
+
+    /// <summary>The root types composed for this module's reads: <see cref="StatedRootTypes"/>, else all three.</summary>
+    public IReadOnlySet<ExternalGrantRootType> RootTypesRead => StatedRootTypes ?? ExternalRootTypes.All;
+
+    /// <summary>
     /// The primary-NAME attribute of <see cref="RecordEntity"/> (Dataverse
     /// <c>EntityDefinitions.PrimaryNameAttribute</c>) — e.g. <c>sprk_projectnumber</c>, NOT
     /// <c>sprk_projectname</c>. Unified-access-control-r2 task 134: the no-<c>$select</c> <c>/record</c>
@@ -618,6 +629,7 @@ public sealed class ExternalModuleRegistry
         ValidateReadableColumns(descriptor, dimensions);
         ValidateRootDimensionsAreTyped(descriptor);
         ValidateSavedQueryIds(descriptor);
+        ValidateStatedRootTypes(descriptor);
         if (!_byName.TryAdd(descriptor.Name, descriptor))
         {
             throw new InvalidOperationException(
@@ -682,6 +694,29 @@ public sealed class ExternalModuleRegistry
                     "ExternalModuleDescriptor.RootLinks does not type it, so the secure-roots rule would not see it. " +
                     "Map it in RootTypeOfScopeAttribute or declare it in AdditionalRootLookups.");
             }
+        }
+    }
+
+    /// <summary>
+    /// #4817 rule 5: a module may state fewer than all three root types only when its scope dimensions are the whole decision. It
+    /// is refused for a module with the secure-roots rule, the document narrowing, a per-request dimension or invoice rows:
+    /// each of those reads the caller's access on whatever root a row names.
+    /// </summary>
+    private static void ValidateStatedRootTypes(ExternalModuleDescriptor descriptor)
+    {
+        if (descriptor.RootTypesRead.IsSupersetOf(ExternalRootTypes.All))
+            return;
+
+        var reason = descriptor.RequireReadOnSecureRoots ? "it requires Read on secure roots"
+            : descriptor.NarrowsDocuments ? "it narrows documents"
+            : descriptor.PerRequestAttributes.Count > 0 ? "it has a per-request scope dimension"
+            : ExternalInvoiceVisibility.IsInvoiceFamilyTable(descriptor.RecordEntity) ? "its rows are invoice rows"
+            : null;
+        if (reason is not null)
+        {
+            throw new InvalidOperationException(
+                $"External module '{descriptor.Name}' states only the root types [{string.Join(", ", descriptor.RootTypesRead.Order())}], " +
+                $"but {reason}, so it reads all three. Remove StatedRootTypes.");
         }
     }
 

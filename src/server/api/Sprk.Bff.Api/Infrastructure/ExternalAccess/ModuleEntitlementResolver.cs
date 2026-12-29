@@ -126,6 +126,9 @@ public class ModuleEntitlementResolver
     /// open. A systemuser reached through the stored home link whose linked contact's grants open at least one record after
     /// every veto (<see cref="CallerPrincipal.LinkedContactGrantsOpenRecords"/>, composed by the same filter, no extra read)
     /// gets the record tabs those grants open. Its own Dataverse access, and its derived contact's grants, still never do.</para>
+    /// <para>#4817 rule 8: a systemuser with no separate linked home contact has no such grants, so <c>/me/entitlements</c>
+    /// composes nothing for it and the answer is no without a read. Every other combination reads the composed answer, which
+    /// refuses when the request did not compose it.</para>
     /// </summary>
     internal static bool IsGrantedWorkforceContact(CallerPrincipal principal) =>
         principal.Plane == CallerPrincipalPlane.Workforce
@@ -133,7 +136,9 @@ public class ModuleEntitlementResolver
              && (principal.ReadableProjects.Any()
                  || principal.AccessibleMatterIds.Count > 0
                  || principal.AccessibleWorkAssignmentIds.Count > 0))
-            || (principal.SystemUserId is not null && principal.LinkedContactGrantsOpenRecords));
+            || (principal.SystemUserId is not null
+                && (principal.ComposedRootTypes.Count > 0 || principal.HasSeparateLinkedHomeContact)
+                && principal.LinkedContactGrantsOpenRecords));
 
     /// <summary>
     /// THE server-side Tier-1 check for a module-gated route (r3 task 035; review 011 K2): whether
