@@ -873,8 +873,7 @@ describe('docketing - registration (rules-engine task 609)', () => {
     loadRegistrations();
   });
 
-  it('is registered under the type the header button opens, as one tab with an order of its own', () => {
-    expect(require('../docketingEntry').DOCKETING_WIDGET_TYPE).toBe('docketing');
+  it('is registered as one tab with an order of its own', () => {
     const meta = registry.getWorkspaceWidgetMetadata('docketing')!;
     expect(meta.displayName).toBe('Docketing');
     expect(meta.allowMultiple).toBe(false);

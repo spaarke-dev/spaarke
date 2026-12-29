@@ -1129,8 +1129,8 @@ safeRegisterWidget(
 // spaarke-rules-engine-r1 task 609 - Docketing
 //
 // The person's rules notices, and the review queue above as its second view.
-// Opened by the Docketing button of the Console's Workspace header. It takes
-// no mount data.
+// The Console opens it as the Docketing workspace, through LegalWorkspace's
+// `docketing` section (docketing.registration.ts). It takes no mount data.
 // ---------------------------------------------------------------------------
 
 const DOCKETING_OPT_OUT = assistantContractOptOut(
