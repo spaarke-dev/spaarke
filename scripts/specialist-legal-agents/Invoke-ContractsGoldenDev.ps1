@@ -22,7 +22,8 @@
     Writes with -Apply (all DEV, all as the caller): 5 file uploads into the caller's business-unit container (PUT /api/obo/me/files),
     5 sprk_document rows (POST /api/v1/documents) and attaches (POST /api/v1/documents/{id}/file), skipped when a document of that name
     already exists for the caller; person-layer versions (A, B, the probes, and A again at the end); 10 reviews (run records).
-    The reviews of one profile are started together and polled together; the next profile is written only when all of them have ended.
+    The reviews of one profile are started together and polled together; the next profile is written only when all of them have ended
+    or passed -ReviewTimeoutSeconds (a review still going then ends review_profile_changed, because its profile is replaced).
     -Only, -ProfileNames and -SkipProbes narrow a run (one review alone first, or a repeat of one that failed). The person layer goes
     back to A on every exit, and the results file is rewritten after every review.
     Results (ids and closed codes only, never document or position text) go to -ResultsPath.
@@ -132,6 +133,10 @@ function Invoke-Bff([string]$Method, [string]$Path, $Body) {
 }
 $rpcId = 0
 function Invoke-Tool([string]$Name, [hashtable]$Arguments) {
+    # One dropped connection or unreadable answer must not end the run: that would put the profile back while reviews are going, and each would fail.
+    try { Invoke-ToolCall $Name $Arguments } catch { [pscustomobject]@{ Error = "threw:$($_.Exception.GetType().Name)"; Data = $null } }
+}
+function Invoke-ToolCall([string]$Name, [hashtable]$Arguments) {
     Update-BffToken
     $script:rpcId++
     $body = @{ jsonrpc = '2.0'; id = $script:rpcId; method = 'tools/call'; params = @{ name = $Name; arguments = $Arguments } } | ConvertTo-Json -Depth 6 -Compress
@@ -149,6 +154,17 @@ function Invoke-Tool([string]$Name, [hashtable]$Arguments) {
 function Set-Person([hashtable]$Layer) {
     # No baseVersion: this runner is the only writer of the caller's person layer during the run (the writer then writes over what is in force).
     Invoke-Bff 'PUT' '/api/agent-profile/person' @{ layer = $Layer }
+}
+
+function Restore-Person {
+    # True only when the caller's own layer is confirmed back; one retry.
+    foreach ($try in 1, 2) {
+        try { $status = (Set-Person $layerA).Status } catch { $status = "threw:$($_.Exception.GetType().Name)" }
+        $results.restoredToA = $status
+        if ($status -is [int] -and $status -ge 200 -and $status -lt 300) { return $true }
+        if ($try -eq 1) { Start-Sleep -Seconds 5 }
+    }
+    return $false
 }
 
 $results = [ordered]@{ run = $stamp; user = $me.UserId; documents = [ordered]@{}; profiles = [ordered]@{}; probes = [ordered]@{} }
@@ -243,8 +259,9 @@ $results.probes['locked-position-override'] = [ordered]@{ notRun = 'the firm lay
 }
 }
 finally {
-    $restore = Set-Person $layerA
-    $results.restoredToA = $restore.Status
+    $restored = Restore-Person
     Save-Results
-    Write-Host "Person layer back to A: $($restore.Status). Results: $ResultsPath" -ForegroundColor Cyan
+    if ($restored) { Write-Host "Person layer back to A: $($results.restoredToA). Results: $ResultsPath" -ForegroundColor Cyan }
+    else { Write-Host "PERSON LAYER NOT RESTORED ($($results.restoredToA)): your DEV agent profile still holds test settings. Run this script again, or save an empty profile. Results: $ResultsPath" -ForegroundColor Red }
 }
+if (-not $restored) { exit 1 }
