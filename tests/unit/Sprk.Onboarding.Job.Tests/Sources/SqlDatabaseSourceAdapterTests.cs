@@ -176,6 +176,7 @@ public class SqlDatabaseSourceAdapterTests
 
         sets.Select(set => set.Name).Should().Equal("Matter", "party");
         sets[1].Columns.Should().Equal("name", "born");
+        sets.Should().OnlyContain(set => !set.ColumnsFromData, "the catalog names every column");
         var command = database.Commands.Single();
         command.CommandText.Should().Be(SqlSourceQueries.Catalog);
         command.Parameters["@schema"].Value.Should().Be("dbo");

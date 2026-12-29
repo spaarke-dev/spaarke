@@ -56,7 +56,7 @@ public sealed partial class CandidateRegisterTests
         };
         if (how == "its Action is there")
         {
-            _world.Put(new Entity("sprk_event", CreateOnlyRecordId.ForCandidateAction(candidate.Id).Value)
+            _world.Put(new Entity("sprk_event", CreateOnlyRecordId.ForCandidateAction(candidate.Id, 2).Value)
             {
                 ["createdby"] = new EntityReference("systemuser", CandidateWorld.App),
             });

@@ -18,6 +18,7 @@ import userEvent from '@testing-library/user-event';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { RULE_ASSURANCE_NOT_VERIFIED } from '@spaarke/ui-components';
 import { DocketReviewCard, type ReviewHost } from '../DocketReviewCard';
+import { forgetAllDrafts } from '../DocketReviewQueueWidgetDrafts';
 import {
   CANDIDATE,
   COLLEAGUE,
@@ -40,7 +41,10 @@ import {
 } from './DocketReviewQueueWidget.fixtures';
 
 beforeAll(stubResizeObserver);
-beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => {}));
+beforeEach(() => {
+  forgetAllDrafts();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+});
 afterEach(() => jest.restoreAllMocks());
 
 const ONE = `/${CANDIDATE}`;
@@ -237,7 +241,7 @@ describe('the three parts of the card', () => {
     await loaded();
     const reasons = within(screen.getByRole('list', { name: 'Why it is red' })).getAllByRole('listitem');
     expect(reasons.map(r => r.textContent)).toEqual([
-      'Check the right and the event type.',
+      'Compare the right, the event type and the date with the source before you confirm.',
       'The sources do not agree.',
       'Check this suggestion.',
     ]);
@@ -592,6 +596,27 @@ describe('correct', () => {
     await click('Close correction');
     await answer('Drop it');
     expect(screen.queryByRole('form', { name: 'Correction' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['what the person changed', '2026-12-03', 1, 'What you typed.'],
+    ['nothing when nothing was changed', '2026-12-01', 0, 'You had changed nothing.'],
+  ])('shows only %s once the card that is read again withholds a value', async (_, value, left, said) => {
+    const withheld = { facts: [{ name: 'assetNumber', value: null, valueState: 'withheld', grounding: null }] };
+    const { container } = setup({
+      [`GET ${ONE}`]: [{ body: card() }, { body: card(withheld) }],
+      [`POST ${ONE}/reassign`]: { body: disposition() },
+    });
+    await loaded();
+    await click('Correct');
+    fireEvent.change(date(), { target: { value } });
+    expect(screen.getByDisplayValue('7654321')).toBeInTheDocument();
+    await click('Assign to me');
+
+    expect(screen.queryByDisplayValue('7654321')).not.toBeInTheDocument();
+    expect(container).not.toHaveTextContent('7654321');
+    expect(screen.queryAllByLabelText('Office date')).toHaveLength(left);
+    expect(screen.getByRole('form', { name: 'Correction' })).toHaveTextContent(said);
   });
 
   it('shows the server words for a date that belongs on the right, with the way there', async () => {

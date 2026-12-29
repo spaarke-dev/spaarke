@@ -10,6 +10,7 @@ using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -42,9 +43,11 @@ public sealed partial class IpRenewalCompletionIntakeTests
     private readonly IpRows _ip = new(Right, MissWorld.App);
     private readonly IntakeLog _log = new();
     private bool _enabled = true;
+    private readonly MistakeRecords _mistakes;
 
     public IpRenewalCompletionIntakeTests()
     {
+        _mistakes = new MistakeRecords(() => _ip.All);
         _ip.Attach(_world.Dataverse);
         AddClaim(Claim, N);
         ActionIsAbout(Right);
@@ -79,6 +82,23 @@ public sealed partial class IpRenewalCompletionIntakeTests
         action.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id.Should().Be(Right);
         var payload = RenewalReleaseTestData.PayloadOf(_world.Submitted.Should().ContainSingle().Subject);
         (payload.ActionEventId, payload.RightId).Should().Be((action.Id, Right));
+    }
+
+    [Fact(DisplayName = "405ah: a raise finds the claim and the open Tasks of a period with a mark, closes them and records its Action; a Task whose mark is not one is left")]
+    public async Task APeriodWithAMark_IsClosedAndRecorded()
+    {
+        const string marked = "period:3~4051ee00aaaa4000800000000000c105";
+        _world.Rows.TryRemove(Claim, out _);
+        _world.Rows[Claim] = ClaimRow(Claim, N, Right, MissWorld.SourceAction, MissWorld.App, "4051ee00aaaa4000800000000000c105").Sealed();
+        var tasks = new[] { "/instruction", "/due", "/grace" }.Select(part => _world.AddTask(Due, member: marked + part).Id).ToList();
+        var other = _world.AddTask(Due, member: marked.ToUpperInvariant().Replace("PERIOD", "period", StringComparison.Ordinal) + "/due").Id;
+        _ip.Paid(N, "2027-01-15");
+
+        var result = await RaiseAsync(Raise());
+
+        (result.State, result.TasksClosed).Should().Be((IpRenewalCompletionState.Enqueued, 3));
+        tasks.Should().OnlyContain(id => _world.Status(id) == EventStatusCode.Completed);
+        _world.Status(other).Should().Be(EventStatusCode.Open);
     }
 
     [Theory(DisplayName = "405b part 2 must-fire: both lapse outcomes close the period's Tasks as Abandoned and record the lapse Action on the date of the decision, some days back")]
@@ -888,7 +908,8 @@ public sealed partial class IpRenewalCompletionIntakeTests
     [Fact(DisplayName = "405b part 2: every code of the intake and of the period record fits sprk_errorcode (50); each is used once; those only logged are listed apart from those of a result; the raise key is IP's")]
     public void Codes_Fit()
     {
-        IpRenewalCompletionCodes.LogOnly.Should().Equal("rules.ip_completion.office_zone_missing", "rules.ip_completion.office_zone_invalid");
+        IpRenewalCompletionCodes.LogOnly.Should().Equal("rules.ip_completion.office_zone_missing", "rules.ip_completion.office_zone_invalid",
+            "rules.ip_completion.source_not_verified");
         IpRenewalCompletionCodes.All.Concat(IpRenewalCompletionCodes.LogOnly).Concat(RenewalPeriodCodes.All).Should().OnlyHaveUniqueItems().And.OnlyContain(c => c.Length <= 50 && c.StartsWith("rules."));
         IpRenewalCompletionCodes.All.Concat(IpRenewalCompletionCodes.LogOnly).Should().HaveCount(typeof(IpRenewalCompletionCodes)
             .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Count(f => f.IsLiteral));
@@ -960,11 +981,12 @@ public sealed partial class IpRenewalCompletionIntakeTests
     private static IpRenewalCompletion Late(IpRenewalCompletion raise, int days) => raise with { OccurredAt = raise.OccurredAt + Duration.FromDays(days) };
 
     private IpRenewalCompletionIntake Intake() => new(
-        _world.Dataverse.Object, _world.Writer(), _world.Actions(), Options.Create(new IpRenewalsOptions { Enabled = _enabled }), _log);
+        _world.Dataverse.Object, _world.Writer(), _world.Actions(), _mistakes.Statements(), _world.Notice(kinds: RightNoticeKinds.Declared),
+        Options.Create(new IpRenewalsOptions { Enabled = _enabled }), _log);
 
     private Task<IpRenewalCompletionResult> RaiseAsync(IpRenewalCompletion raise) => Intake().RaiseAsync(raise, "corr-405b2", CancellationToken.None);
 
-    private static IpRenewalCompletionIntake Over(RenewalClosureTestRig rig) => new(
+    internal static IpRenewalCompletionIntake Over(RenewalClosureTestRig rig) => new(
         rig.Rig.Dataverse.Object, rig.Rig.Writer(),
         new CompletionActionEnqueuer(rig.Rig.Dataverse.Object, rig.Rig.Claims, rig.Rig.Jobs.Object,
             new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
@@ -973,9 +995,9 @@ public sealed partial class IpRenewalCompletionIntakeTests
             ReleaseSource = (_, _) => Task.FromResult(
                 RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3, rig.Rig.CatalogOverride, EventOutcomeTestData.RenewalTaskType)),
         },
-        rig.Switch, NullLogger<IpRenewalCompletionIntake>.Instance);
+        MistakeRecords.None(), RightNoticeSamples.EndsOnly(rig.Rig.Dataverse.Object, rig.Rig.Writer()), rig.Switch, NullLogger<IpRenewalCompletionIntake>.Instance);
 
-    private static IpRenewalCompletion Raise(IpRenewalOutcomeKind kind = IpRenewalOutcomeKind.Completed, int period = N) => new(
+    internal static IpRenewalCompletion Raise(IpRenewalOutcomeKind kind = IpRenewalOutcomeKind.Completed, int period = N) => new(
         "1.6.0", IpRenewalRowId.RowIdOf(Right, null, period), Right, null, period, kind,
         kind == IpRenewalOutcomeKind.Completed ? "PAID" : kind == IpRenewalOutcomeKind.NotPayable ? "NOT_PAYABLE" : "ABANDONED",
         new LocalDate(2027, 1, 14), "USER", kind == IpRenewalOutcomeKind.NotPayable ? CloseRecord : null, Instant.FromUtc(2027, 1, 14, 9, 0));
@@ -1006,9 +1028,9 @@ public sealed partial class IpRenewalCompletionIntakeTests
     }
 
     /// <summary>A RaiseRenewal intent's claim row as the executor writes it: the stamps, the member key and its own intent key, and no type code.</summary>
-    private static Entity ClaimRow(Guid id, int period, Guid right, Guid source, Guid creator) => EventOutcomeTestData.EngineRow(id,
-        (EngineEventColumns.MemberKey, $"period:{period}"),
-        (EngineEventColumns.IntentKey, IntentId.Compute(source.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.RaiseRenewal, $"period:{period}")),
+    internal static Entity ClaimRow(Guid id, int period, Guid right, Guid source, Guid creator, string? mark = null) => EventOutcomeTestData.EngineRow(id,
+        (EngineEventColumns.MemberKey, CycleMemberKeys.Of(period, mark: mark)),
+        (EngineEventColumns.IntentKey, IntentId.Compute(source.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.RaiseRenewal, CycleMemberKeys.Of(period, mark: mark))),
         (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, source)),
         (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, right)),
         (EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Open)),
@@ -1069,6 +1091,9 @@ public sealed partial class IpRenewalCompletionIntakeTests
         public Exception? RowFault { get; set; }
 
         public Exception? RightFault { get; set; }
+
+        /// <summary>Every stored row.</summary>
+        public IEnumerable<Entity> All => _rows.Values;
 
         /// <summary>The stored row of a period.</summary>
         public Entity this[int period] => _rows[IdOf(period)];

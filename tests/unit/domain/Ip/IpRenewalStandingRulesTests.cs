@@ -74,7 +74,8 @@ public sealed class IpRenewalStandingRulesTests
     {
         var (facts, decision, source, code) = DerivationCases[why];
 
-        IpRenewalDecisionRules.StandingDecisionOf(facts, 4, null).Should().Be(new IpRenewalStandingDerivation(decision, source, code), why);
+        IpRenewalDecisionRules.StandingDecisionOf(facts, 4, null).Should().Be(
+            new IpRenewalStandingDerivation(decision, source, code) { EndedBy = why == "below the parent's from-period" ? "PARENT" : null }, why);
     }
 
     // ── The verdict on the row ──────────────────────────────────────────────────────────────────────────────────────────
@@ -285,13 +286,45 @@ public sealed class IpRenewalStandingRulesTests
     public static TheoryData<string, string> EveryKindAndEveryCode()
     {
         var data = new TheoryData<string, string>();
-        foreach (var kind in new[] { "standing PAY_AUTO", "standing DO_NOT_RENEW", "user PAY", "user ABANDON", "user HOLD" })
+        foreach (var kind in new[] { "standing PAY_AUTO", "standing DO_NOT_RENEW", "user PAY", "user ABANDON", "user HOLD", "withdrawal" })
         {
             foreach (var code in DecisionActionCatalog.IpRenewalActions.Select(a => a.Code))
                 data.Add(kind, code);
         }
 
         return data;
+    }
+
+    /// <summary>What is said of the level at which the look-up ends is its kind only; a source this build does not know is one fixed word (task 064c-4).</summary>
+    [Theory]
+    [InlineData("RIGHT", "RIGHT")]
+    [InlineData("PARENT", "PARENT")]
+    [InlineData("FAMILY", "FAMILY")]
+    [InlineData("parent", "OTHER")]
+    [InlineData("GRANDPARENT 123", "OTHER")]
+    [InlineData(null, "OTHER")]
+    public void TheKindOfALevel_IsOneOfFourWords(string? source, string kind)
+    {
+        IpRenewalDecisionRules.LevelKindOf(new IpInstructionLevel(source!, 659490000, 3, null)).Should().Be(kind);
+        IpRenewalDecisionKey.LevelKinds.Should().Contain(kind).And.HaveCount(4);
+    }
+
+    /// <summary>The level that ends the look-up is stated only when that is why nothing is decided: the scope and Monitor only are judged first.</summary>
+    [Theory]
+    [InlineData(0, null, null, null, "RIGHT")]
+    [InlineData(null, 3, null, null, "PARENT")]
+    [InlineData(null, null, 3, null, "FAMILY")]
+    [InlineData(null, 3, null, IpFactCodes.RenewalScopeOff, null)]
+    [InlineData(null, 3, null, IpFactCodes.RenewalScopeMonitorOnly, null)]
+    [InlineData(null, 3, null, 1L, null)]
+    [InlineData(null, 1, null, null, null)]
+    public void TheDerivation_SaysWhichKindOfLevelEndedTheLookUp(int? right, int? parent, int? family, long? scope, string? endedBy)
+    {
+        const long Pay = 659490000;
+        var facts = new IpRenewalStandingFacts(
+            right is null ? null : Pay, right, scope, parent is null ? null : Pay, parent, family is null ? null : Pay, family, null);
+
+        IpRenewalDecisionRules.StandingDecisionOf(facts, 4, new DateOnly(2026, 6, 1)).EndedBy.Should().Be(endedBy);
     }
 
     /// <summary>uac-r2's check 1 on the catalog commit: W5 accepts each code only for its own decision and actor, every pair both ways.</summary>
@@ -304,11 +337,18 @@ public sealed class IpRenewalStandingRulesTests
             "standing PAY_AUTO" or "user PAY" => DecisionActionCatalog.IpRenewalPayCode,
             "standing DO_NOT_RENEW" => DecisionActionCatalog.IpRenewalDoNotRenewCode,
             "user ABANDON" => DecisionActionCatalog.IpRenewalAbandonCode,
+            "withdrawal" => DecisionActionCatalog.IpRenewalStandingWithdrawnCode,
             _ => DecisionActionCatalog.IpRenewalHoldCode,
         };
 
         string? problem;
-        if (kind.StartsWith("standing ", StringComparison.Ordinal))
+        if (kind == "withdrawal")
+        {
+            var id = IpRenewalDecisionKey.WithdrawalRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn);
+            problem = IpRenewalDecisionRules.WithdrawalRecordProblem(
+                Renewal, IpRenewalDecisionRules.DecisionPay, PriorOn, new(id, true, Right, code, null), Right);
+        }
+        else if (kind.StartsWith("standing ", StringComparison.Ordinal))
         {
             var decision = kind["standing ".Length..];
             problem = IpRenewalDecisionRules.StandingRecordProblem(

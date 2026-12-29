@@ -81,6 +81,9 @@ internal static class GateCodes
     /// <summary>The Action's date is one of the right's own (its filing or national phase entry date) and is entered there. Nothing was written.</summary>
     internal const string DateOnRight = "rules.candidate.date_on_right";
 
+    /// <summary>The right is closed or inactive, so no Action is recorded on it. Nothing was recorded.</summary>
+    internal const string RightClosed = "rules.candidate.right_closed";
+
     /// <summary>Reasons that survive a merge: a source cannot lift them by agreeing (post-checks and fact conflicts).</summary>
     internal static readonly IReadOnlySet<string> HardRed = new HashSet<string>(StringComparer.Ordinal) { PostCheckFailed, FactsConflict };
 
@@ -89,7 +92,7 @@ internal static class GateCodes
     [
         RightMatchWeak, SignalTrustRed, AiBelowThreshold, AiConfidenceUnusable, PostCheckFailed, FactsConflict,
         NotFound, Dismissed, AlreadyConfirmed, EarlierCorrection, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Finishing, Unavailable, RecordRefused,
-        NotPermitted, ActionExists, ActionIdHeld, DateOnRight,
+        NotPermitted, ActionExists, ActionIdHeld, DateOnRight, RightClosed,
     ];
 }
 

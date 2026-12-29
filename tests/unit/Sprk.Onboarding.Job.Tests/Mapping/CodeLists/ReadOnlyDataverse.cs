@@ -26,15 +26,22 @@ internal sealed class ReadOnlyDataverse : IGenericEntityService
     /// <summary>Takes the reads over, for a test whose queries are of another shape; writes stay recorded and failing.</summary>
     public Func<QueryExpression, EntityCollection>? Reads { get; set; }
 
+    /// <summary>Answers the read of one record; without it such a read fails.</summary>
+    public Func<string, Guid, Entity>? Retrieves { get; set; }
+
     /// <summary>A column of a table; with options it is a choice.</summary>
-    public void Column(string table, string column, params int[] options)
+    public void Column(string table, string column, params int[] options) =>
+        Column(table, new ColumnMetadata(column, options.Length > 0 ? "Status" : "String", true, false, null, OptionValues: options.Length > 0 ? options : null));
+
+    /// <summary>A column of a table with every fact the test gives it.</summary>
+    public void Column(string table, ColumnMetadata metadata)
     {
         if (!_columns.TryGetValue(table, out var columns))
         {
             _columns[table] = columns = new Dictionary<string, ColumnMetadata>(StringComparer.OrdinalIgnoreCase);
         }
 
-        columns[column] = new ColumnMetadata(column, options.Length > 0 ? "Status" : "String", true, false, null, OptionValues: options.Length > 0 ? options : null);
+        columns[metadata.LogicalName] = metadata;
     }
 
     public Guid Row(string table, string column, string value)
@@ -99,7 +106,8 @@ internal sealed class ReadOnlyDataverse : IGenericEntityService
     public Task DeleteAsync(string entityLogicalName, Guid id, CancellationToken ct = default) => throw Write("delete");
     public Task AssociateAsync(string entityLogicalName, Guid entityId, string relationshipName, IEnumerable<EntityReference> relatedEntities, CancellationToken ct = default) => throw Write("associate");
 
-    public Task<Entity> RetrieveAsync(string entityLogicalName, Guid id, string[] columns, CancellationToken ct = default) => throw new NotSupportedException();
+    public Task<Entity> RetrieveAsync(string entityLogicalName, Guid id, string[] columns, CancellationToken ct = default) =>
+        Retrieves is null ? throw new NotSupportedException() : Task.FromResult(Retrieves(entityLogicalName, id));
     public Task<Entity> RetrieveByAlternateKeyAsync(string entityLogicalName, KeyAttributeCollection alternateKeyValues, string[]? columns = null, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<string> GetEntitySetNameAsync(string entityLogicalName, CancellationToken ct = default) => throw new NotSupportedException();
     public Task<LookupNavigationMetadata> GetLookupNavigationAsync(string childEntityLogicalName, string relationshipSchemaName, CancellationToken ct = default) => throw new NotSupportedException();

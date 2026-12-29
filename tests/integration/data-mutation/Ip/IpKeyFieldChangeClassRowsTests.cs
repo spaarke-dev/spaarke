@@ -181,7 +181,7 @@ public class IpKeyFieldChangeClassRowsTests
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Guid.NewGuid().ToString("D") };
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(appOnly, _caller, RightId);
         await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId,
-            JsonSerializer.SerializeToElement(new { sprk_applicationnumber = "XT-2026-0001" }), _caller, appOnly.Object,
+            JsonSerializer.SerializeToElement(new { sprk_applicationnumber = "XT-2026-0001" }), _caller, appOnly.Object, IpJobRows.Configuration,
             NullLogger.Instance, "trace-051", CancellationToken.None);
 
         _caller.Reads.Should().NotContain(r => r.StartsWith("sprk_iptrademarkclasses", StringComparison.Ordinal) || r.StartsWith("sprk_ipdesignitems", StringComparison.Ordinal));
@@ -217,7 +217,7 @@ public class IpKeyFieldChangeClassRowsTests
             .ReturnsAsync(new EntityCollection());
 
         var result = await IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId,
-            JsonSerializer.SerializeToElement(new { sprk_officeid = OneClassOffice.ToString("D") }), _caller, appOnly.Object,
+            JsonSerializer.SerializeToElement(new { sprk_officeid = OneClassOffice.ToString("D") }), _caller, appOnly.Object, IpJobRows.Configuration,
             NullLogger.Instance, "trace-051", CancellationToken.None);
 
         Refused(result, StatusCodes.Status400BadRequest, IpErrorCodes.SingleClassExceeded);

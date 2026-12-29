@@ -59,13 +59,17 @@ public sealed class CapturingChatDataverseRepository : IChatDataverseRepository
     public List<(string TenantId, string SessionId, Guid AnalysisId)> Bound { get; } = new();
     public bool FailOnBind { get; set; }
 
-    public Task<bool> BindSessionToAnalysisAsync(string tenantId, string sessionId, Guid analysisId, CancellationToken ct = default)
+    /// <summary>Runs while the session is bound: another change of the session at that moment.</summary>
+    public Func<string, Task>? DuringBind { get; set; }
+
+    public async Task<bool> BindSessionToAnalysisAsync(string tenantId, string sessionId, Guid analysisId, CancellationToken ct = default)
     {
         if (FailOnBind)
         {
             throw new InvalidTimeZoneException("simulated bind failure (promote compensation test)");
         }
         Bound.Add((tenantId, sessionId, analysisId));
-        return Task.FromResult(true);
+        await (DuringBind?.Invoke(sessionId) ?? Task.CompletedTask);
+        return true;
     }
 }

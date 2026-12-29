@@ -1,23 +1,27 @@
 # Current Task State - admin-monitoring-list-r1
 
-> **Last Updated**: 2026-12-28 (by context-handoff)
+> **Last Updated**: 2026-12-29 (by context-handoff)
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | none active. 13 of 27 done; step 1 goes to master with PR 4688 |
-| **Step** | - |
-| **Status** | 018 waits for the owner: switch the alerts on for dev, name the administrator group, give the role to people. Each is a separate yes |
-| **Next Action** | Wave 7 on a new branch from master: tasks 020, 021, 022, 030 |
+| **Task** | none active. 20 of 30 done; PR 4688 and PR 4838 are on master |
+| **Step** | 023, 031 and 024 are built and reviewed; one pull request for the three |
+| **Status** | on `work/admin-monitoring-list-r1-step2b` |
+| **Next Action** | Pull request: uac-r2 (023, 024) and rules-engine-r1 (024) check the final commit, then the owner decides on the merge. After that 023b |
 
 ## State
 
-- Done: 001, 002, 003, 004, 005, 010, 011, 012, 013, 014, 015, 016, 017.
-- Step 1: PR 4688 (owner yes to the merge 2026-12-28).
+- Done: 001 to 005, 010 to 017, 020 to 024 (without 023b to 023d), 030, 031.
+- 018 waits for the BFF of master on dev, then three owner decisions, each a separate yes: switch the alerts on for dev, name the administrator group, give the role to people.
+- The owner chose the commands and a clickable list for held e-mail (2026-12-28): tasks 023, 023b, 023c, 023d.
+- Later, each its own yes: reading Azure alerts on dev (032). A code on the list of shown rules codes needs spaarke-rules-engine-r1 and uac-r2.
+- Filed: #4824, #4825 (inbound e-mail), #4834 (daily send count), #4835 (Office queues without an alert).
+- On a branch with another name than the project, run the drift check with `-Project admin-monitoring-list-r1`.
 - Rights in `notes/002-role-rights.md`: reviewed by uac-r2, agreed with conditions on order and texts; the conditions are in tasks 004, 005, 013 and 017.
 - For the uac-r2 code review: the entry for `SystemAlertService::WriteRowAsync` in `ExternalDocumentNarrowingGuardTests.cs`, and the one for `SystemAlertRecipients.cs` in `NoticeGroupGrantsNothingGuardTests.cs`.
 - Known failure outside this project: `GetAgreementReviewToolKeyTermsTests` can hit a 100 ms pattern time-out under load (#4594).
 - A new worktree needs `git lfs pull --include='*.docx'` before the full BFF tests; without it about 1,100 Compose tests fail.
 - Builds and tests one after another: the PC can be short of memory.
-- Dev has the table, screens, role and rights (task 004). No other environment changed. The setting is off everywhere; the BFF code is not on master.
+- Dev has the table, screens, role and rights (task 004). No other environment changed. The setting is off everywhere; the BFF code of step 1 is on master and not yet deployed.

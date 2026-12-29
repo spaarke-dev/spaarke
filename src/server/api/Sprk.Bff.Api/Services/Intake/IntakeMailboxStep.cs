@@ -62,6 +62,12 @@ public enum IntakeMailOutcome
     /// <summary>A reply on a request that is closed, returned or inactive. The request is not reopened. Final: a person must act.</summary>
     RequestEnded,
 
+    /// <summary>
+    /// The regarding pair of a record the door asked about holds a record type and no record, so where that record is filed is not known.
+    /// Final: a person must complete or clear the pair (<see cref="IntakeMailResult.RecordToRepair"/>).
+    /// </summary>
+    RegardingWithoutRecord,
+
     /// <summary>More files than <see cref="IntakeMailboxStep.MaxFiles"/>. Final: a person must act.</summary>
     TooManyFiles,
 
@@ -78,8 +84,11 @@ public enum IntakeMailOutcome
 /// <summary>The outcome, and for a refusal the request that may already hold a part of the email: a person must withdraw it.</summary>
 public sealed record IntakeMailResult(IntakeMailOutcome Outcome, Guid? LeftRequestId = null)
 {
+    /// <summary>With <see cref="IntakeMailOutcome.RegardingWithoutRecord"/>: the record whose regarding pair a person must complete or clear.</summary>
+    public (string Table, Guid Id)? RecordToRepair { get; init; }
+
     /// <summary>The email starts nothing by itself and a person must decide what to do with it.</summary>
-    public bool NeedsAPerson => Outcome is IntakeMailOutcome.ContainerRefused or IntakeMailOutcome.TooManyFiles
+    public bool NeedsAPerson => Outcome is IntakeMailOutcome.ContainerRefused or IntakeMailOutcome.RegardingWithoutRecord or IntakeMailOutcome.TooManyFiles
         or IntakeMailOutcome.AttachmentNotAFile or IntakeMailOutcome.ReplyFromOutsider or IntakeMailOutcome.RequestEnded;
 
     public static implicit operator IntakeMailResult(IntakeMailOutcome outcome) => new(outcome);
@@ -318,6 +327,10 @@ public class IntakeMailboxStep
         {
             ordinary = isUnderWay || (areAllRead && await AreOrdinaryAsync(emails, replyTo, ct).ConfigureAwait(false));
         }
+        catch (IntakeMailUnfinishedException ex) when (ex.RecordToRepair is not null)
+        {
+            return await RefuseAsync(IntakeMailOutcome.RegardingWithoutRecord).ConfigureAwait(false) with { RecordToRepair = ex.RecordToRepair };
+        }
         catch (IntakeMailUnfinishedException ex) when (leftBefore is not null)
         {
             throw new IntakeMailUnfinishedException(mail.CommunicationId, ex.Outcome) { LeftRequestId = leftBefore };
@@ -440,23 +453,31 @@ public class IntakeMailboxStep
     /// <summary>
     /// Whether a person may turn the email, with these of its attachment documents, into an ordinary request (task 041): what the door asks of
     /// the email (<see cref="AreOrdinaryAsync"/>), and the same of each document as it is filed now. A request that has ended takes nothing more.
+    /// A record with a regarding type and no record is a no: asking again does not help until a person repairs it.
     /// </summary>
     /// <exception cref="IntakeMailUnfinishedException">It cannot be told now. Any other fault means the same.</exception>
     public virtual async Task<bool> MayBeAcceptedAsync(Guid communicationId, IReadOnlyCollection<Guid> documents, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(documents);
         var request = await _submit.FindRequestAsync(IntakeRequestSubmitService.MailRequestIdFor(communicationId), ct).ConfigureAwait(false);
-        if (request is { IsEnded: true } || !await AreOrdinaryAsync([communicationId], replyTo: null, ct).ConfigureAwait(false))
+        try
         {
-            return false;
-        }
-
-        foreach (var document in documents)
-        {
-            if (!await IsOrdinaryDocumentAsync(communicationId, document, ct).ConfigureAwait(false))
+            if (request is { IsEnded: true } || !await AreOrdinaryAsync([communicationId], replyTo: null, ct).ConfigureAwait(false))
             {
                 return false;
             }
+
+            foreach (var document in documents)
+            {
+                if (!await IsOrdinaryDocumentAsync(communicationId, document, ct).ConfigureAwait(false))
+                {
+                    return false;
+                }
+            }
+        }
+        catch (IntakeMailUnfinishedException ex) when (ex.RecordToRepair is not null)
+        {
+            return false;
         }
 
         return true;
@@ -489,16 +510,10 @@ public class IntakeMailboxStep
 
             var row = await _entities.RetrieveAsync(
                 IntakeRunStore.DocumentEntity, current,
-                [.. DocumentLinks.Select(l => l.Column), CoreAncestorResolver.RegardingRecordIdColumn], ct).ConfigureAwait(false);
+                [.. DocumentLinks.Select(l => l.Column)], ct).ConfigureAwait(false);
             var named = DocumentLinks
                 .Select(l => (l.Table, Id: row.GetAttributeValue<EntityReference>(l.Column)?.Id ?? Guid.Empty))
                 .Where(r => r.Id != Guid.Empty).ToList();
-            if (row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn) is { } pair && !string.IsNullOrWhiteSpace(pair)
-                && !(Guid.TryParse(pair.Trim(), out var paired) && named.Any(r => r.Id == paired)))
-            {
-                throw Unfinished(current, "pair_unknown"); // a document's pair has no type: alone it does not say what it names
-            }
-
             foreach (var record in named.Where(seen.Add))
             {
                 if (record.Table == IntakeRunStore.DocumentEntity)
@@ -527,22 +542,7 @@ public class IntakeMailboxStep
                 throw Unfinished(documentId, "table_unknown"); // the container rules do not know where such a record is filed
             }
 
-            try
-            {
-                if ((await _records.ResolveForRecordWithFixedFallbackAsync(record.Table, record.Id, Ordinary, ct).ConfigureAwait(false)).Outcome
-                    != ContainerDecisionOutcome.ResolvedFallback)
-                {
-                    return false;
-                }
-            }
-            catch (SdapProblemException problem) when (problem.StatusCode < 500)
-            {
-                throw Unfinished(documentId, problem.Code);
-            }
-
-            // The lineage map leaves a document's request out, so its filing is read here; the walk above has read every other record's.
-            return record.Table != IntakeRunStore.RequestEntity
-                || await ReadUnrestrictedFilingAsync(communicationId, record, ct).ConfigureAwait(false) is not null;
+            return await IsRecordOutsideSecureRecordsAsync(communicationId, record, ct).ConfigureAwait(false); // the walk above has read its level
         }
 
         IntakeMailUnfinishedException Unfinished(Guid document, string reason)
@@ -578,134 +578,84 @@ public class IntakeMailboxStep
     public virtual async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadOrdinaryFilingAsync(Guid communicationId, Guid requestId, CancellationToken ct)
     {
         var emails = await EmailsOfRunAsync(communicationId, requestId, ct).ConfigureAwait(false);
-        if (!await AreOrdinaryAsync(emails, requestId, ct).ConfigureAwait(false))
-        {
-            return null;
-        }
-
+        IntakeMailUnfinishedException? toRepair = null;
         try
         {
-            if ((await _records.ResolveForRecordWithFixedFallbackAsync(IntakeRunStore.RequestEntity, requestId, Ordinary, ct).ConfigureAwait(false)).Outcome
-                != ContainerDecisionOutcome.ResolvedFallback)
+            if (!await AreOrdinaryAsync(emails, requestId, ct).ConfigureAwait(false))
             {
                 return null;
             }
         }
-        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        catch (IntakeMailUnfinishedException ex) when (ex.RecordToRepair is not null)
         {
-            _logger.LogWarning("Email door: request {RequestId}: its container was refused ({Code})", requestId, problem.Code);
-            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
+            toRepair = ex; // the request can be restricted
         }
 
-        return await ReadUnrestrictedFilingAsync(communicationId, (IntakeRunStore.RequestEntity, requestId), ct).ConfigureAwait(false);
+        var request = (IntakeRunStore.RequestEntity, requestId);
+        var above = await IsRecordOutsideSecureRecordsAsync(communicationId, request, ct).ConfigureAwait(false)
+            ? await ReadUnrestrictedFilingAsync(communicationId, request, ct).ConfigureAwait(false)
+            : null;
+        return above is null || toRepair is null ? above : throw toRepair;
     }
 
-    /// <summary>
-    /// Which lookups file a record under another for <see cref="ReadUnrestrictedFilingAsync"/>: the one lineage map, and the two kinds of
-    /// record it leaves out, a request (the links the container rules follow) and a project or work assignment (their own filing lookups).
-    /// </summary>
-    private static readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> RequestFiling =
-        new Dictionary<string, IReadOnlyDictionary<string, string>>(ParentLineage.ChildFiling, StringComparer.OrdinalIgnoreCase)
+    /// <summary>Whether the record is under no secure record, by the container rules.</summary>
+    /// <exception cref="IntakeMailUnfinishedException">They refuse to say.</exception>
+    private async Task<bool> IsRecordOutsideSecureRecordsAsync(Guid communicationId, (string Table, Guid Id) record, CancellationToken ct)
+    {
+        try
         {
-            [IntakeRunStore.RequestEntity] = RecordContainerResolver.ChildAncestorLinks.For(IntakeRunStore.RequestEntity)!.FollowedLinks
-                .ToDictionary(l => l.LinkColumn, l => l.Target, StringComparer.OrdinalIgnoreCase),
-            [SecureRootInheritance.WorkAssignment] = SecureRootInheritance.TypedLookupsOf(SecureRootInheritance.WorkAssignment)
-                .ToDictionary(l => l.Column, l => l.Table, StringComparer.OrdinalIgnoreCase),
-        };
+            return (await _records.ResolveForRecordWithFixedFallbackAsync(record.Table, record.Id, Ordinary, ct).ConfigureAwait(false)).Outcome
+                == ContainerDecisionOutcome.ResolvedFallback;
+        }
+        catch (SdapProblemException problem) when (problem.StatusCode < 500)
+        {
+            _logger.LogWarning("Email door: {CommunicationId}: {Table} {RecordId}: its container was refused ({Code})",
+                communicationId, record.Table, record.Id, problem.Code);
+            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
+        }
+    }
 
-    /// <summary>
-    /// The records the row is filed under, at any depth; null when the row or one of them is Restricted. The walk of
-    /// <see cref="IsRestrictedAsync"/>, but the stored level of every record on the way is ranked, an inherited one too, and each is named to the caller.
-    /// </summary>
+    /// <summary>The records the row is filed under, at any depth and through every service request on the way; null when the row or one of them is
+    /// Restricted (<see cref="FiledAccessLevel.ReadThroughRequestsAsync"/>).</summary>
+    /// <exception cref="IntakeMailUnfinishedException">It cannot be told: a read failed, or one of them names a record that was not read. With
+    /// <see cref="IntakeMailUnfinishedException.RecordToRepair"/> when a regarding pair holds a record type and no record.</exception>
     private async Task<IReadOnlyList<(string Table, Guid Id)>?> ReadUnrestrictedFilingAsync(
         Guid communicationId, (string Table, Guid Id) self, CancellationToken ct)
     {
-        var walk = new ParentLineageWalk(_entities, _columns,
-            [InheritedAccessPermission.Column, CoreAncestorResolver.RegardingRecordIdColumn, CoreAncestorResolver.RegardingRecordTypeColumn], RequestFiling);
-        var seen = new HashSet<(string Table, Guid Id)> { self };
-        IReadOnlyList<(string Table, Guid Id)> level = [self];
-        for (var depth = 0; level.Count > 0; depth++)
+        FiledAccessLevel.Answer filed;
+        try
         {
-            if (depth > ParentLineageWalk.MaxDepth)
-            {
-                throw Unfinished("too_deep");
-            }
-
-            var next = new List<(string Table, Guid Id)>();
-            foreach (var (table, id) in level)
-            {
-                if ((await walk.RowsAsync(table, [id], ct).ConfigureAwait(false)).FirstOrDefault() is not { } row)
-                {
-                    throw Unfinished("record_missing");
-                }
-
-                if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
-                {
-                    return null;
-                }
-
-                var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
-                next.AddRange(parents.Where(seen.Add));
-                var (paired, isUnknown) = await PairParentOfAsync(row, parents, ct).ConfigureAwait(false);
-                if (isUnknown)
-                {
-                    throw Unfinished("pair_unknown");
-                }
-
-                if (paired is { } parent && seen.Add(parent))
-                {
-                    next.Add(parent);
-                }
-            }
-
-            level = next;
+            filed = await FiledAccessLevel.ReadThroughRequestsAsync(_entities, _columns, self, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw Unknown(ex.GetType().Name);
         }
 
-        seen.Remove(self);
-        return [.. seen];
-
-        IntakeMailUnfinishedException Unfinished(string reason)
+        if (filed is FiledAccessLevel.Answer.NotTold(var reason))
         {
-            _logger.LogWarning("Email door: {Table} {RecordId}: whether it is under a restricted record is not known ({Reason})", self.Table, self.Id, reason);
+            throw Unknown(reason);
+        }
+
+        if (filed is not FiledAccessLevel.Answer.Told told)
+        {
+            return null;
+        }
+
+        if (told.PairsWithoutRecord is [var record, ..])
+        {
+            _logger.LogWarning("Email door: {CommunicationId}: the regarding pair of {Table} {RecordId} holds a type and no record",
+                communicationId, record.Table, record.Id);
+            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused) { RecordToRepair = record };
+        }
+
+        return told.IsComplete ? told.Above : throw Unknown("names_unread_record");
+
+        IntakeMailUnfinishedException Unknown(string why)
+        {
+            _logger.LogWarning("Email door: {Table} {RecordId}: whether it is under a restricted record is not known ({Reason})", self.Table, self.Id, why);
             return new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
         }
-    }
-
-    /// <summary>
-    /// The record a request's or a project's regarding pair names when no lookup repeats it, the two tables whose pair files a record on its
-    /// own. The container rules have accepted the request's pair, so one without a type repeats a contact or an organization.
-    /// </summary>
-    private async Task<((string Table, Guid Id)? Parent, bool IsUnknown)> PairParentOfAsync(
-        Entity row, IReadOnlyList<(string Table, Guid Id)> typed, CancellationToken ct)
-    {
-        var text = row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn);
-        var type = row.GetAttributeValue<EntityReference>(CoreAncestorResolver.RegardingRecordTypeColumn)?.Id;
-        if (row.LogicalName != IntakeRunStore.RequestEntity)
-        {
-            var (parent, undetermined) = await SecureRootInheritance.PairParentAsync(_entities, row.LogicalName, text, type, ct).ConfigureAwait(false);
-            return (parent is null ? null : (parent.EntityLogicalName, parent.RecordId), undetermined is not null);
-        }
-
-        if (string.IsNullOrWhiteSpace(text) || type is not { } typeId)
-        {
-            return (null, false);
-        }
-
-        if (!Guid.TryParse(text.Trim(), out var id))
-        {
-            return (null, true);
-        }
-
-        if (typed.Any(p => p.Id == id))
-        {
-            return (null, false);
-        }
-
-        var named = (await _entities.RetrieveAsync(SecureRootInheritance.RecordTypeRefEntity, typeId, ["sprk_recordlogicalname"], ct).ConfigureAwait(false))
-            .GetAttributeValue<string>("sprk_recordlogicalname")?.Trim().ToLowerInvariant();
-        return string.IsNullOrEmpty(named) || RecordContainerResolver.ChildAncestorLinks.KindOf(named) is not { } kind
-            ? (null, true)
-            : (kind == RecordContainerResolver.ChildAncestorLinks.RecordKind.Party ? null : (named, id), false);
     }
 
     /// <summary>
@@ -731,7 +681,8 @@ public class IntakeMailboxStep
     /// (<see cref="AssociationProvenance.Candidates"/>, written or not) is secure or restricted. No candidate at all is ordinary.
     /// </summary>
     /// <exception cref="IntakeMailUnfinishedException">It cannot be told now, or a filing was not written: the job retries, and at its last
-    /// delivery a person is told.</exception>
+    /// delivery a person is told. With <see cref="IntakeMailUnfinishedException.RecordToRepair"/> only after every record was asked: a no comes
+    /// first.</exception>
     private async Task<bool> AreOrdinaryAsync(IReadOnlyList<Guid> emails, Guid? replyTo, CancellationToken ct)
     {
         var candidates = new HashSet<(string Table, Guid Id)>();
@@ -744,32 +695,31 @@ public class IntakeMailboxStep
             }
         }
 
-        try
+        foreach (var candidate in candidates)
         {
-            foreach (var (table, id) in candidates)
-            {
-                if ((await _records.ResolveForRecordWithFixedFallbackAsync(table, id, Ordinary, ct).ConfigureAwait(false)).Outcome
-                    != ContainerDecisionOutcome.ResolvedFallback)
-                {
-                    return false;
-                }
-            }
-        }
-        catch (SdapProblemException problem) when (problem.StatusCode < 500)
-        {
-            _logger.LogWarning("Email door: {CommunicationId}: a record it may belong to was refused ({Code})", emails[0], problem.Code);
-            throw new IntakeMailUnfinishedException(emails[0], IntakeSubmitOutcome.ContainerRefused);
-        }
-
-        foreach (var email in emails)
-        {
-            if (await IsRestrictedAsync(email, candidates, ct).ConfigureAwait(false))
+            if (!await IsRecordOutsideSecureRecordsAsync(emails[0], candidate, ct).ConfigureAwait(false))
             {
                 return false;
             }
         }
 
-        return true;
+        IntakeMailUnfinishedException? toRepair = null;
+        foreach (var record in emails.Select(email => (CommunicationEntity, email)).Concat(candidates))
+        {
+            try
+            {
+                if (await ReadUnrestrictedFilingAsync(emails[0], record, ct).ConfigureAwait(false) is null)
+                {
+                    return false;
+                }
+            }
+            catch (IntakeMailUnfinishedException ex) when (ex.RecordToRepair is not null)
+            {
+                toRepair ??= ex; // one of the others can be restricted
+            }
+        }
+
+        return toRepair is null ? true : throw toRepair;
     }
 
     /// <summary>
@@ -816,36 +766,6 @@ public class IntakeMailboxStep
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Whether the email itself, a record it is filed under or a candidate is Restricted, by the one lineage walk
-    /// (<see cref="InheritedAccessPermission"/>). A blank value is Standard; a value that is no known level is Restricted.
-    /// </summary>
-    private async Task<bool> IsRestrictedAsync(Guid communicationId, IReadOnlyCollection<(string Table, Guid Id)> candidates, CancellationToken ct)
-    {
-        var walk = ParentLineageWalk.ForAccessPermission(_entities, _columns);
-        var row = (await walk.RowsAsync(CommunicationEntity, [communicationId], ct).ConfigureAwait(false)).FirstOrDefault()
-            ?? throw new InvalidOperationException($"Email {communicationId:D} was not found.");
-        if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
-        {
-            return true;
-        }
-
-        var parents = (await walk.ParentsOfAsync(row, ct).ConfigureAwait(false)).Concat(candidates).Distinct().ToList();
-        var answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (CommunicationEntity, communicationId)).ConfigureAwait(false);
-        if (answer.AnyTopRanksAsRestricted)
-        {
-            return true;
-        }
-
-        if (!answer.NoRestrictedAncestor)
-        {
-            _logger.LogWarning("Email door: {CommunicationId}: whether it is under a restricted record is not known ({Reason})", communicationId, answer.Reason);
-            throw new IntakeMailUnfinishedException(communicationId, IntakeSubmitOutcome.ContainerRefused);
-        }
-
-        return false;
     }
 
     /// <summary>The answer for a record under no secure record; never used as a container.</summary>
@@ -1068,6 +988,9 @@ public sealed class IntakeMailUnfinishedException(Guid communicationId, IntakeSu
 
     /// <summary>The request that may already hold a part of the email; null when there is none.</summary>
     public Guid? LeftRequestId { get; init; }
+
+    /// <summary>The record whose regarding pair holds a record type and no record: a person must repair it, a retry does not help. Null otherwise.</summary>
+    public (string Table, Guid Id)? RecordToRepair { get; init; }
 }
 
 /// <summary>The door does not take the email for its attachments. Thrown before any content is read.</summary>

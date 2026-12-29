@@ -680,6 +680,7 @@ public sealed class IntakeRunJobHandlerTests
         (await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
 
         bed.Door.SubjectCounts.Should().Equal(2);
+        bed.Door.Subjects.Single().Should().Equal(IntakeRunTestBed.DocumentId, SecondDocumentId);
 
         var single = new IntakeRunTestBed();
         var singleRun = await single.CreateRunAsync();
@@ -687,6 +688,7 @@ public sealed class IntakeRunJobHandlerTests
         single.Approve(singleRun);
         await single.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(singleRun), CancellationToken.None);
         single.Door.SubjectCounts.Should().Equal(1);
+        single.Door.Subjects.Single().Should().Equal(IntakeRunTestBed.DocumentId);
     }
 
     public static TheoryData<string> TwoSubjectCrashPoints() => new()

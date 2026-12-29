@@ -9,6 +9,14 @@
  */
 
 import {
+  changeComposeRunState,
+  draftHtmlOfEntry,
+  draftTabKey,
+  draftTabsOf,
+  keepDraftsOfDeletedSession,
+  removeDraftsOfTabs,
+  removeStoredDrafts,
+  tabIdOfDraftKey,
   COMPOSE_RUN_STATE_STORAGE_KEY,
   COMPOSE_RUN_STATE_SCHEMA_VERSION,
   COMPOSE_RUN_STATE_TTL_MS,
@@ -30,6 +38,7 @@ import {
   type ComposeRunPersistenceSnapshot,
   type ComposeLedgerOutputLike,
 } from '../composeRunPersistence';
+import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
 
 // ---------------------------------------------------------------------------
 // In-memory Storage double
@@ -51,9 +60,9 @@ function makeStorage(seed?: Record<string, string>): StorageLike & { map: Map<st
 
 function tab(overrides: Partial<PersistedComposeTab> = {}): PersistedComposeTab {
   return {
-    instanceKey: 'upload:file-1',
+    instanceKey: 'upload:11111111-1111-4111-8111-111111111111',
     widgetType: 'compose',
-    widgetData: { compose: { upload: { sessionId: 's1', sessionFileId: 'file-1' }, fileName: 'NDA.docx' } },
+    widgetData: { compose: { upload: { sessionId: '22222222-2222-4222-8222-222222222222', sessionFileId: '11111111-1111-4111-8111-111111111111' }, fileName: 'NDA.docx' } },
     displayName: 'NDA.docx',
     savedAt: 1_000,
     ...overrides,
@@ -78,7 +87,7 @@ describe('readComposeRunState / writeComposeRunState', () => {
     const read = readComposeRunState(NOW, store);
     expect(read).not.toBeNull();
     expect(read?.tabs).toHaveLength(1);
-    expect(read?.tabs[0].instanceKey).toBe('upload:file-1');
+    expect(read?.tabs[0].instanceKey).toBe('upload:11111111-1111-4111-8111-111111111111');
   });
 
   it('returns null when nothing is stored', () => {
@@ -150,7 +159,7 @@ describe('upsertPersistedComposeTab', () => {
       tabs: [tab({ sessionId: 'sess-keep', run: { inFlight: true, dispatchedAt: 42 }, savedAt: 1 })],
     };
     const out = upsertPersistedComposeTab(prior, {
-      instanceKey: 'upload:file-1',
+      instanceKey: 'upload:11111111-1111-4111-8111-111111111111',
       widgetType: 'compose',
       widgetData: { compose: { upload: { sessionFileId: 'file-1' } }, filename: 'renamed.docx' },
       displayName: 'renamed.docx',
@@ -380,5 +389,213 @@ describe('withComposeSessionId', () => {
     const wd = { compose: { speDriveItemId: 'd1' } };
     withComposeSessionId(wd, 'sess-9');
     expect((wd.compose as { composeSessionId?: string }).composeSessionId).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// What an entry holds, and unsaved drafts
+// ---------------------------------------------------------------------------
+
+describe('unsaved drafts', () => {
+  const draftTab = (savedAt: number) =>
+    tab({
+      instanceKey: draftTabKey('wstab-7-compose'),
+      widgetData: { filename: 'Synthetic.docx', compose: { draft: { html: '<p>x</p>', fileName: 'Synthetic.docx' } } },
+      savedAt,
+    });
+  const snapshot = (...tabs: PersistedComposeTab[]): ComposeRunPersistenceSnapshot => ({
+    version: COMPOSE_RUN_STATE_SCHEMA_VERSION,
+    tabs,
+  });
+
+  it('are stored under the id of their tab, without a file name, and outlive the time limit', () => {
+    const store = makeStorage();
+    writeComposeRunState(snapshot(draftTab(1)), store);
+    const [entry] = readComposeRunState(NOW + COMPOSE_RUN_STATE_TTL_MS * 2, store)!.tabs;
+    expect(tabIdOfDraftKey(entry.instanceKey)).toBe('wstab-7-compose');
+    expect(draftHtmlOfEntry(entry)).toBe('<p>x</p>');
+    expect(store.map.get(COMPOSE_RUN_STATE_STORAGE_KEY)).not.toContain('Synthetic');
+  });
+
+  it('stay, unopened, under a key without a person, and nothing else does', () => {
+    const named = { ...draftTab(Date.now()), instanceKey: 'name:Draft response' };
+    localStorage.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, JSON.stringify(snapshot(named, tab({ savedAt: NOW }))));
+    expect(readComposeRunState(NOW)).toBeNull();
+    writeComposeRunState(snapshot(tab({ savedAt: NOW })));
+    const left = JSON.parse(localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY)!) as ComposeRunPersistenceSnapshot;
+    expect(left.tabs.map(draftHtmlOfEntry)).toEqual(['<p>x</p>']);
+    expect(left.version).toBe(COMPOSE_RUN_STATE_SCHEMA_VERSION);
+
+    for (const raw of [JSON.stringify(snapshot(tab({ savedAt: NOW }))), '{not json']) {
+      localStorage.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, raw);
+      expect(readComposeRunState(NOW)).toBeNull();
+      expect(localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY)).toBeNull();
+    }
+  });
+
+  it('are removed from a key without a person 30 days after their date, or after they were first seen', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const start = Date.UTC(2026, 0, 31);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    const left = (): string[] => {
+      readComposeRunState(start);
+      const raw = localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as ComposeRunPersistenceSnapshot).tabs.map(t => tabIdOfDraftKey(t.instanceKey)) : [];
+    };
+    const at = (id: string, savedAt: unknown) => ({ ...draftTab(0), instanceKey: draftTabKey(id), savedAt: savedAt as number });
+    try {
+      localStorage.setItem(
+        COMPOSE_RUN_STATE_STORAGE_KEY,
+        JSON.stringify(snapshot(at('old', start - 31 * DAY), at('recent', start - 29 * DAY), at('undated', undefined)))
+      );
+      expect(left()).toEqual(['recent', 'undated']);
+      now.mockReturnValue(start + 2 * DAY);
+      expect(left()).toEqual(['undated']);
+      now.mockReturnValue(start + 31 * DAY);
+      expect(left()).toEqual([]);
+      expect(localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY)).toBeNull();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('leave the store only when the server holds the same text', () => {
+    const stored = snapshot({ ...draftTab(NOW), sessionId: 's-1' }, tab({ savedAt: NOW }));
+    const isHere = (): boolean => true;
+    expect(removeStoredDrafts(stored, (_id, html) => html === '<p>y</p>', 's-1', isHere)?.tabs).toHaveLength(2);
+    expect(
+      removeStoredDrafts(stored, id => id === 'wstab-7-compose', 's-1', isHere)?.tabs.map(t => t.instanceKey)
+    ).toEqual([tab().instanceKey]);
+  });
+
+  it('stay when the server holds the text for another session, or another window has the tab without one', () => {
+    const isStored = (): boolean => true;
+    const ofSession = snapshot({ ...draftTab(NOW), sessionId: 's-1' });
+    expect(removeStoredDrafts(ofSession, isStored, 's-2', () => true)?.tabs).toHaveLength(1);
+    const ofNone = snapshot(draftTab(NOW));
+    expect(removeStoredDrafts(ofNone, isStored, 's-2', () => false)?.tabs).toHaveLength(1);
+    expect(removeStoredDrafts(ofNone, isStored, 's-2', () => true)).toBeNull();
+  });
+
+  const ID = 'wstab-1700000000000000-compose';
+  const SESSION = '11111111-1111-4111-8111-111111111111';
+  const OTHER_SESSION = '22222222-2222-4222-8222-222222222222';
+  const drafted = (sessionId?: string): PersistedComposeTab =>
+    tab({
+      instanceKey: draftTabKey(ID),
+      widgetData: { compose: { draft: { ledgerRef: 'loop@t1', sessionId: SESSION } } },
+      savedAt: NOW,
+      sessionId,
+    });
+
+  it('of a tab with a drafted answer are named by its ids, for the session of the entry, and outlive the time limit', () => {
+    const store = makeStorage();
+    writeComposeRunState(snapshot(drafted(SESSION)), store);
+    const read = readComposeRunState(NOW + COMPOSE_RUN_STATE_TTL_MS * 2, store);
+    expect(draftTabsOf(read, SESSION)).toMatchObject([{ id: ID, widgetData: drafted().widgetData }]);
+    expect(draftTabsOf(read, OTHER_SESSION)).toEqual([]);
+  });
+
+  it('belong to the session they were written for last, or to none', () => {
+    const later = upsertPersistedComposeTab(snapshot({ ...draftTab(1), sessionId: SESSION }), draftTab(2));
+    expect(later.tabs.map(entry => entry.sessionId)).toEqual([undefined]);
+  });
+
+  it('of an open tab lose their entry whatever session it names, when the id is that tab in every session', () => {
+    const before = snapshot(drafted(SESSION), { ...draftTab(NOW), sessionId: SESSION });
+    expect(removeDraftsOfTabs(before, OTHER_SESSION, [ID, 'wstab-7-compose'])?.tabs).toEqual([before.tabs[1]]);
+  });
+
+  it('go with a deleted session when they were started from an answer of it', () => {
+    const before = snapshot(drafted(SESSION), { ...draftTab(NOW), sessionId: SESSION });
+    const left = keepDraftsOfDeletedSession(before, SESSION, [], NOW).tabs;
+    expect(left.map(entry => [entry.instanceKey, entry.sessionId])).toEqual([[draftTabKey('wstab-7-compose'), undefined]]);
+  });
+
+  it('stay in the session they are kept for when another one, with the answer of the tab, is deleted', () => {
+    const before = snapshot(drafted(OTHER_SESSION), tab({ widgetData: drafted().widgetData, sessionId: OTHER_SESSION }));
+    expect(keepDraftsOfDeletedSession(before, SESSION, [], NOW).tabs).toEqual([before.tabs[0]]);
+  });
+
+  it('are found in the tab with the id that the entry of a document or an answer keeps', () => {
+    const store = makeStorage();
+    writeComposeRunState(snapshot(tab({ savedAt: NOW, tabId: ID })), store);
+    const again = upsertPersistedComposeTab(readComposeRunState(NOW, store), tab({ savedAt: NOW }));
+    expect(again.tabs[0].tabId).toBe(ID);
+  });
+});
+
+describe('changeComposeRunState', () => {
+  const ID = 'wstab-1700000000000000-compose';
+  const OWN = 'wstab-1700000000000001-compose';
+  const answer = tab({ savedAt: NOW, tabId: ID, sessionId: 's-1', run: { inFlight: true, dispatchedAt: NOW } });
+  const named = tab({ instanceKey: draftTabKey(ID), savedAt: NOW });
+  const withText = { ...named, widgetData: { compose: { draft: { html: '<p>x</p>' } } } };
+  /** What is stored after `change`, while the text of tab `ID` is elsewhere. */
+  const after = (
+    before: PersistedComposeTab[],
+    change: (snapshot: ComposeRunPersistenceSnapshot | null) => ComposeRunPersistenceSnapshot | null,
+    isElsewhere = true
+  ): Array<[string, string | undefined, string | undefined]> => {
+    const store = makeStorage();
+    writeComposeRunState({ version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: before }, store);
+    changeComposeRunState(change, ({ id }) => isElsewhere && id === ID, NOW, store);
+    return (readComposeRunState(NOW, store)?.tabs ?? []).map(t => [t.instanceKey, t.tabId, t.sessionId]);
+  };
+
+  it('keeps the newest tab entries, as many as the draft store has texts, and those of open tabs', () => {
+    const store = makeStorage();
+    const idOf = (age: number): string => `wstab-${1700000000000000 + age}-compose`;
+    const entries = Array.from({ length: MAX_RETAINED_DRAFTS + 3 }, (_, age) => ({
+      ...withText,
+      instanceKey: draftTabKey(idOf(age)),
+      savedAt: NOW - age,
+    }));
+    const document = tab({ savedAt: NOW - 1000 });
+    const isOpenHere = (id: string): boolean => id === idOf(MAX_RETAINED_DRAFTS + 1);
+    const next = { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: [...entries, document] };
+    changeComposeRunState(() => next, () => true, NOW, store, isOpenHere);
+    const kept = [...entries.slice(0, MAX_RETAINED_DRAFTS), entries[MAX_RETAINED_DRAFTS + 1], document];
+    expect(readComposeRunState(NOW, store)?.tabs.map(t => t.instanceKey)).toEqual(kept.map(t => t.instanceKey));
+  });
+
+  it('keeps the tab entry of a text that is elsewhere, and removes it otherwise', () => {
+    expect(after([named, tab({ savedAt: NOW, tabId: OWN })], () => null)).toEqual([[draftTabKey(ID), undefined, undefined]]);
+    expect(after([named], () => null, false)).toEqual([]);
+  });
+
+  it('gives the entry of an answer to another tab, and the text a tab entry in its own session', () => {
+    const next = tab({ savedAt: NOW, tabId: OWN, sessionId: 's-2' });
+    const toOwn = (prev: ComposeRunPersistenceSnapshot | null) => upsertPersistedComposeTab(prev, next);
+    expect(after([answer], toOwn)).toEqual([
+      [answer.instanceKey, OWN, 's-2'],
+      [draftTabKey(ID), undefined, 's-1'],
+    ]);
+    expect(after([answer], toOwn, false)).toEqual([[answer.instanceKey, OWN, 's-2']]);
+    expect(after([answer], () => null)).toEqual([[draftTabKey(ID), undefined, 's-1']]);
+    // With a tab entry already there, or for a change that leaves the tab, nothing is added.
+    expect(after([answer, named], toOwn)).toHaveLength(2);
+    expect(after([answer], prev => clearRunInFlight(prev, answer.instanceKey))).toEqual([[answer.instanceKey, ID, 's-1']]);
+  });
+
+  it('leaves a text that is elsewhere in its session, and lets only another text of the tab replace it', () => {
+    const store = makeStorage();
+    const stored = { version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: [withText] };
+    writeComposeRunState(stored, store);
+    const change = (entry: PersistedComposeTab): PersistedComposeTab => {
+      changeComposeRunState(prev => upsertPersistedComposeTab(prev, { ...entry, sessionId: 's-2' }), () => true, NOW, store);
+      return readComposeRunState(NOW, store)!.tabs[0];
+    };
+    expect(draftHtmlOfEntry(change(named))).toBe('<p>x</p>');
+    const changed = change({ ...named, widgetData: { compose: { draft: { html: '<p>y</p>' } } } });
+    expect([draftHtmlOfEntry(changed), changed.sessionId]).toEqual(['<p>y</p>', undefined]);
+  });
+
+  it('does not write when nothing changes', () => {
+    const store = makeStorage();
+    writeComposeRunState({ version: COMPOSE_RUN_STATE_SCHEMA_VERSION, tabs: [named] }, store);
+    const set = jest.spyOn(store, 'setItem');
+    changeComposeRunState(prev => prev, () => true, NOW, store);
+    expect(set).not.toHaveBeenCalled();
   });
 });

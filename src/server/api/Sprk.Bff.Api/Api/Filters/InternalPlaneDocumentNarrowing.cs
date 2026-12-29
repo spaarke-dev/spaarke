@@ -56,8 +56,9 @@ internal static class InternalPlaneDocumentNarrowing
     /// <param name="logger">Optional logger.</param>
     /// <param name="cancellationToken">
     /// What stops the lookup and the narrowing (GitHub #3699): a caller that bounds the call in time (the document search's
-    /// request phase) passes its limit-linked token, so work abandoned at the limit stops; everyone else gets the request's
-    /// <see cref="HttpContext.RequestAborted"/>, as before.
+    /// request phase) passes its limit-linked token, so work abandoned at the limit stops; a caller that passes none gets the
+    /// request's <see cref="HttpContext.RequestAborted"/>. Nullable, so an explicit <see cref="CancellationToken.None"/> is kept: a
+    /// save past its point of no return must not end because the client went away.
     /// </param>
     /// <remarks>
     /// A caller whose externality could not be read (a failed lookup) is narrowed as external, exactly as before; the answer says
@@ -66,11 +67,11 @@ internal static class InternalPlaneDocumentNarrowing
     /// </remarks>
     internal static async Task<CallerDocumentVisibility> ForCallerAsync(
         HttpContext httpContext, IEnumerable<string?> documentIds, string surface, ILogger? logger,
-        CancellationToken cancellationToken = default)
+        CancellationToken? cancellationToken = null)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(documentIds);
-        var ct = cancellationToken == default ? httpContext.RequestAborted : cancellationToken;
+        var ct = cancellationToken ?? httpContext.RequestAborted;
 
         var asked = documentIds.ToList();
         if (asked.Count == 0)
@@ -168,7 +169,7 @@ internal static class InternalPlaneDocumentNarrowing
         }
 
         var visibility = await ForCallerAsync(
-            httpContext, documentIds.Select(id => (string?)id.ToString()), surface, logger).ConfigureAwait(false);
+            httpContext, documentIds.Select(id => (string?)id.ToString()), surface, logger, ct).ConfigureAwait(false);
         if (documentIds.All(id => visibility.IsShown(id.ToString())))
         {
             return allowed;
@@ -227,11 +228,11 @@ internal static class InternalPlaneDocumentNarrowing
     /// </summary>
     internal static async Task<CallerDocumentVisibility> NarrowForExternalCallerAsync(
         HttpContext httpContext, IEnumerable<string?> documentIds, string surface, ILogger? logger,
-        CancellationToken cancellationToken = default)
+        CancellationToken? cancellationToken = null)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
         ArgumentNullException.ThrowIfNull(documentIds);
-        var ct = cancellationToken == default ? httpContext.RequestAborted : cancellationToken;
+        var ct = cancellationToken ?? httpContext.RequestAborted;
         var asked = documentIds.ToList();
 
         var ids = new HashSet<Guid>();

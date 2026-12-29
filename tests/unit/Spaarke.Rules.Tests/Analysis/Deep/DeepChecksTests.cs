@@ -304,6 +304,22 @@ public sealed class DeepChecksTests
         Assert.True(!same.Has(DeepChecks.OverlapAnalysisIncomplete) && same.Has(DeepChecks.UniqueOverlap), Describe(same));
     }
 
+    [Theory(DisplayName = "405am: another set of terms, or a month end, in the payment after the grant is another cycle-date dimension; the stated default is not")]
+    [InlineData(""" "through": "dueDay" """, true)]
+    [InlineData(""" "endOfMonth": true """, true)]
+    [InlineData(""" "through": "dueDay", "endOfMonth": true """, true)]
+    [InlineData(""" "through": "grant" """, false)]
+    public void ThePaymentAfterTheGrantSeparatesTheCycleDateDimension(string member, bool separates)
+    {
+        const string Payment = """{ "mode": "toGrantDate", "dueOffset": "P3M" """;
+        var fixture = CycleRivalFixture("/cycle/accumulatedAtGrant", Payment + "," + member + "}");
+        JsonEdit.Set(fixture.Cycle, "/cycle/accumulatedAtGrant", JsonEdit.Parse(Payment + "}"));
+
+        var report = DeepChecks.Run(fixture.Build());
+
+        Assert.True(report.Has(DeepChecks.OverlapAnalysisIncomplete) == separates && report.Has(DeepChecks.UniqueOverlap) != separates, Describe(report));
+    }
+
     [Theory(DisplayName = "Each cycle member that does not move the cycle date leaves the two keys on one dimension (an overlap, as before)")]
     [InlineData("/cycle/gate", "\"Confirm\"")]
     [InlineData("/cycle/windowOpenBefore", "\"P3M\"")]

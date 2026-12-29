@@ -144,7 +144,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         }
 
         // Create run context. StartedByOid (task 164, sweep #78): the HTTP caller's Entra oid, recorded so the
-        // agent status route can answer only the caller who started the run. NOT UserId, which is a Dataverse
+        // run routes can tell who started the run. NOT UserId, which is a Dataverse
         // systemuserid for the eq-userid substitution: on the HTTP path it is the authenticated caller's systemuserid,
         // resolved server-side by the entry route (request.RunUserId — owner round 16 item 3), never a caller value.
         var context = new PlaybookRunContext(
@@ -169,6 +169,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             context.Document = request.Document;
         }
 
+        // The context already names its starter (StartedByOid, init-only), so the run has one from the first moment it can be found.
         _activeRuns[runId] = context;
 
         // Use a channel to handle events from try/catch blocks
@@ -467,7 +468,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
     /// <inheritdoc />
     /// <remarks>
-    /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the run-row read rule
+    /// FR-13 (task 005): the in-memory run when the current caller started it (<see cref="FindRunStartedByCaller"/>), else the durable record when the run-row read rule
     /// lets the caller read it (FR-15, task 031: <see cref="ReadOwnedStoredRunAsync"/>; the status for a document or record reader of a
     /// run no person started, the detail for the starter, the <c>sprk_onbehalfofuser</c> person (task 062) and administrators only), else <c>null</c>.
     /// </remarks>
@@ -475,7 +476,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         Guid runId,
         CancellationToken cancellationToken)
     {
-        if (_activeRuns.TryGetValue(runId, out var context))
+        if (FindRunStartedByCaller(runId) is { } context)
         {
             // Approximate node count from stored outputs
             var nodeCount = context.NodeOutputs.Count;
@@ -487,11 +488,15 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The starter's only (<see cref="FindRunStartedByCaller"/>), as <c>IPlaybookRunAi.CancelAsCallerAsync</c>, which the cancel route calls.
+    /// Server code stops a run it started itself with the token it passed to the run.
+    /// </remarks>
     public Task<bool> CancelAsync(
         Guid runId,
         CancellationToken cancellationToken)
     {
-        if (_activeRuns.TryGetValue(runId, out var context))
+        if (FindRunStartedByCaller(runId) is { } context)
         {
             if (context.State == PlaybookRunState.Running)
             {
@@ -512,9 +517,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         string? stateFilter = null,
         CancellationToken cancellationToken = default)
     {
-        // Filter runs for this playbook
-        var runs = _activeRuns.Values
-            .Where(r => r.PlaybookId == playbookId);
+        // This playbook's runs that the caller started (IsSameOid: no caller, or a run no person started, matches nothing).
+        var callerOid = Sprk.Bff.Api.Infrastructure.Authentication.CallerResolution.ResolveObjectId(_httpContextAccessor?.HttpContext?.User);
+        var runs = _activeRuns.Values.Where(r => r.PlaybookId == playbookId && callerOid is not null && PlaybookRuns.PlaybookRunRecordStore.IsSameOid(r.StartedByOid, callerOid));
 
         // Apply state filter
         if (!string.IsNullOrWhiteSpace(stateFilter) &&
@@ -557,7 +562,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
     /// <inheritdoc />
     /// <remarks>
-    /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the run-row read rule
+    /// FR-13 (task 005): the in-memory run when the current caller started it (<see cref="FindRunStartedByCaller"/>), else the durable record when the run-row read rule
     /// lets the caller read it (FR-15, task 031: <see cref="ReadOwnedStoredRunAsync"/>; the status for a document or record reader of a
     /// run no person started, the detail for the starter, the <c>sprk_onbehalfofuser</c> person (task 062) and administrators only), else <c>null</c>.
     /// </remarks>
@@ -565,7 +570,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         Guid runId,
         CancellationToken cancellationToken)
     {
-        if (!_activeRuns.TryGetValue(runId, out var context))
+        if (FindRunStartedByCaller(runId) is not { } context)
         {
             // FR-15: the detail (node names, timings, node errors) is the starter's, the on-behalf-of person's and administrators' only.
             var stored = await ReadOwnedStoredRunAsync(runId, PlaybookRuns.PlaybookRunReadScope.Full, cancellationToken).ConfigureAwait(false);
@@ -665,10 +670,27 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
     #endregion
 
+    /// <summary>
+    /// The in-memory run <paramref name="runId"/> when the current HTTP caller started it, else <c>null</c>: every route for a playbook run
+    /// asks for its starter.
+    /// </summary>
+    /// <remarks>
+    /// The stored-run rule's own starter comparison (<see cref="PlaybookRuns.PlaybookRunRecordStore.IsSameOid"/>) on
+    /// <see cref="PlaybookRunContext.StartedByOid"/>. Its other readers (the on-behalf-of person, an administrator, a subject reader) are
+    /// decided from the run row, so a read goes on to <see cref="ReadOwnedStoredRunAsync"/> for them, as the detached runner's read does. A run
+    /// with no known starter (an app-only run) and a request with no caller match nothing here.
+    /// </remarks>
+    private PlaybookRunContext? FindRunStartedByCaller(Guid runId) =>
+        Sprk.Bff.Api.Infrastructure.Authentication.CallerResolution.ResolveObjectId(_httpContextAccessor?.HttpContext?.User) is { } callerOid
+        && _activeRuns.TryGetValue(runId, out var context)
+        && PlaybookRuns.PlaybookRunRecordStore.IsSameOid(context.StartedByOid, callerOid)
+            ? context
+            : null;
+
     #region Private Methods - Durable Run Record (FR-13, task 005)
 
     /// <summary>
-    /// Reads the durable record of a run that is not in this instance's memory, for the current HTTP caller as the run-row read rule allows.
+    /// Reads the durable record of a run <see cref="FindRunStartedByCaller"/> did not answer, for the current HTTP caller as the run-row read rule allows.
     /// </summary>
     /// <remarks>
     /// <para>

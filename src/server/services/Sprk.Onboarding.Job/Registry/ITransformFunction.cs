@@ -55,8 +55,9 @@ public sealed record TransformResult
     public object? Value { get; }
 
     /// <summary>
-    /// What the field's provenance names as its rule when the function's name does not say enough: which entry of a list gave the value,
-    /// for example <c>docket_crosswalk:{entry key hash}</c>. Null: the function's name. It holds no customer value.
+    /// What the field's provenance names as its rule when that depends on the row: which entry of a list gave the value, for example
+    /// <c>docket_crosswalk:{entry key hash}</c>. The map stage keeps it with every row, so a function gives null when the rule as the
+    /// definition states it says enough. It holds no customer value.
     /// </summary>
     public string? RuleDetail { get; }
 
@@ -66,7 +67,7 @@ public sealed record TransformResult
     /// <summary>The reason in words when the transform failed, for the report; otherwise null.</summary>
     public string? Reason { get; }
 
-    /// <summary>The transform gave <paramref name="value"/>, by <paramref name="ruleDetail"/> where the function's name does not say enough.</summary>
+    /// <summary>The transform gave <paramref name="value"/>, by <paramref name="ruleDetail"/> where what gave it depends on the row.</summary>
     public static TransformResult Of(object? value, string? ruleDetail = null) => new(value, ruleDetail, null, null);
 
     /// <summary>The transform cannot take the row's value.</summary>

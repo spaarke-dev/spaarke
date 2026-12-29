@@ -138,7 +138,7 @@ internal static class IpClassificationRules
             row.Lookup(IpIdentity.FilingTypeColumn), row.Lookup(IpIdentity.OfficeColumn), row.Number(IpIdentity.IpTypeColumn),
             row.Lookup(ParentColumn), row.Lookup(StageColumn),
             [.. FactColumns.Where(f => HasValue(row, f.Value)).Select(f => f.Key)], row.LinkTypeCodes, scope);
-        var step = await IpRuleFactAdapters.Loaders(read, row.FilingTypeSiblings)
+        var step = await IpRuleFactAdapters.Loaders(read, row.FilingTypeSiblings, storedType: row.StoredParentType)
             .RunAsync(refs => IpClassification.Plan(input, refs), ct).ConfigureAwait(false);
         return IpRuleFactAdapters.ToResult(step);
     }

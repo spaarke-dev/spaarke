@@ -1,4 +1,4 @@
-import { aliasList, createIpAdminApi, FIRM_COLUMNS, readNumbering, readRenumber } from '../services/ipAdminApi';
+import { aliasList, createIpAdminApi, FIRM_COLUMNS, readNumbering, readRenumber, readUnfinished } from '../services/ipAdminApi';
 import { BASE, ID_CON, RIGHT_ID, FAMILY_ID, jsonResponse, problem, AuthError } from './testKit';
 
 const calls = (fetchFn: jest.Mock) => fetchFn.mock.calls.map(([url, init]) => ({ url: url as string, init: init as RequestInit }));
@@ -56,6 +56,7 @@ describe('the client: routes, verbs and bodies', () => {
     await api.setNumbering('a-{seq:1}', 'firm');
     await api.changeFilingType(ID_CON, { hidden: false });
     await api.renumber('right', RIGHT_ID, 'n');
+    await api.getUnfinished();
     for (const { url } of calls(fetchFn)) expect(url).toMatch(/^https:\/\/bff\.example\.com\/api\/ip\/admin\//);
   });
 
@@ -104,5 +105,36 @@ describe('readers', () => {
   it('splits the alias on commas', () => {
     expect(aliasList('A-1, B-2 ,')).toEqual(['A-1', 'B-2']);
     expect(aliasList(null)).toEqual([]);
+  });
+});
+
+describe('the unfinished follow-ups', () => {
+  const entry = { kind: 'ENGINE_REFUSED', right: { id: RIGHT_ID.toUpperCase(), name: 'A widget' }, code: 'some.code', since: '2026-12-01T07:00:00Z' };
+  const body = { entries: [entry, { kind: 'CHANGE_NOT_USABLE', right: null, code: null, since: null }], othersExist: true, notRead: ['ANSWERS_DIFFER'], notComplete: false };
+
+  it('reads GET /unfinished and keeps everything the server said', async () => {
+    const fetchFn = jest.fn().mockResolvedValue(jsonResponse(body));
+    expect(await createIpAdminApi(fetchFn as never, BASE).getUnfinished()).toEqual({
+      ok: true,
+      value: { ...body, entries: [{ ...entry, right: { id: RIGHT_ID, name: 'A widget' } }, body.entries[1]] },
+    });
+    expect(calls(fetchFn)).toMatchObject([{ url: 'https://bff.example.com/api/ip/admin/unfinished', init: { method: 'GET' } }]);
+  });
+
+  it.each([
+    ['no list', {}],
+    ['no word on other rights', { ...body, othersExist: undefined }],
+    ['no word on what was not read', { ...body, notRead: undefined }],
+    ['no word on completeness', { ...body, notComplete: undefined }],
+    ['an entry without a kind', { ...body, entries: [{ ...entry, kind: '' }] }],
+    ['an entry with a right that has no id', { ...body, entries: [{ ...entry, right: { name: 'A widget' } }] }],
+  ])('an answer with %s is a failure, never an empty list', async (_, answer) => {
+    expect(readUnfinished(answer)).toBeNull();
+    expect(await createIpAdminApi(jest.fn().mockResolvedValue(jsonResponse(answer)) as never, BASE).getUnfinished()).toMatchObject({ ok: false });
+  });
+
+  it("a refusal keeps the server's own words", async () => {
+    const api = createIpAdminApi(jest.fn().mockRejectedValue(problem(500, 'ip_check_failed', 'The server said this.')) as never, BASE);
+    expect(await api.getUnfinished()).toMatchObject({ ok: false, failure: { status: 500, errorCode: 'ip_check_failed', detail: 'The server said this.' } });
   });
 });

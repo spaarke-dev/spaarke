@@ -102,6 +102,7 @@ internal sealed partial class RecordCreationService
     private readonly ILogger<RecordCreationService> _logger;
     private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
     private readonly IHttpContextAccessor? _requests;
+    private readonly TimeProvider _time;
 
     public RecordCreationService(
         IRecordOwnershipResolver ownership,
@@ -114,8 +115,10 @@ internal sealed partial class RecordCreationService
         IMembershipEventPublisher membership,
         ILogger<RecordCreationService> logger,
         Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null,
-        IHttpContextAccessor? requests = null)
+        IHttpContextAccessor? requests = null,
+        TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         _telemetry = telemetry;
         // spaarke-ip-module-r1 (uac-r2 pass 1 on the dateless active create): the request a caller's right is created in, whose services and
         // bearer token the right's CREATED raise uses after the commit (IpCreatingActionRaiser.AfterCreateHookAsync). Optional: with none
@@ -229,16 +232,18 @@ internal sealed partial class RecordCreationService
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
         // is refused at step 2) collides on THAT number, which no retry changes.
         var retriesTheNumber = rule.AutonumberColumn is not null && !decision.Item!.Columns.Any(c => IsNumberColumn(rule, c));
+        // spaarke-ip-module-r1: every send, a repeat with another number included, is made within the limit a pre-write rule gave its answer.
+        Task SendAsync(Func<CancellationToken, Task> send, CancellationToken token) =>
+            decision.Limit is { } limit ? limit.Time.SendAsync(send, token) : send(token);
         for (var attempt = 1; ; attempt++)
         {
             try
             {
                 if (numbering is null)
                 {
-                    if (request.CreateOnlyId is not null)
-                        await _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
-                    else
-                        await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                    await SendAsync(sending => request.CreateOnlyId is not null
+                        ? _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields!, sending)
+                        : _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, sending), ct).ConfigureAwait(false);
                 }
                 else if (await IpReferenceNumberAllocator.WriteAsync(
                              numbering, IpNumberReaders,
@@ -247,9 +252,9 @@ internal sealed partial class RecordCreationService
                                  decision.Fields![IpReferenceNumberAllocator.NumberColumn] = number;
                                  decision.Fields[IpReferenceNumberAllocator.NormColumn] = norm;
                                  // Task 407b: a create-only id stays create-only on a numbered create too.
-                                 return request.CreateOnlyId is not null
-                                     ? _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields, token)
-                                     : _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields, token);
+                                 return SendAsync(sending => request.CreateOnlyId is not null
+                                     ? _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields, sending)
+                                     : _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields, sending), token);
                              },
                              IsAlternateKeyDuplicate, _logger, ct).ConfigureAwait(false) is { } numberRefusal)
                 {
@@ -259,6 +264,16 @@ internal sealed partial class RecordCreationService
                 }
 
                 break;
+            }
+            catch (WriteTooLateException)
+            {
+                // The first send was not made, or the one before it was refused whole by a number's key (the only fault a send is repeated after):
+                // nothing was written, and the rule's own refusal answers.
+                var past = decision.Limit!.Past;
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "the pre-write checks' time limit was past");
+                _logger.LogWarning("[RECORD-CREATE] create of {Table} refused before its write: {Code} | Reason: {LogCode} (correlationId={CorrelationId})",
+                    table, past.Code, past.LogCode, correlationId);
+                return trace.Refused(MapPreWriteRefusal(past, noun));
             }
             catch (Spaarke.Dataverse.RecordIdTakenException) when (request.CreateOnlyId is not null)
             {
@@ -326,7 +341,8 @@ internal sealed partial class RecordCreationService
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                // NFR-03: a create that faulted may have landed, so it is never retried; it propagates as before.
+                // NFR-03: a create that faulted may have landed, so it is never retried; it propagates as before. A send that met its own time limit
+                // (WriteTimeLimit) is such a fault.
                 trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the app-only create faulted");
                 _logger.LogError(ex, "[RECORD-CREATE] the app-only create of {Table} faulted (correlationId={CorrelationId})",
                     table, correlationId);
@@ -711,6 +727,9 @@ internal sealed partial class RecordCreationService
 
         /// <summary>Task 039 (FR-38): the client-supplied search-index values dropped before step 5 (logged at step 12, when the id is known).</summary>
         public IReadOnlyList<RecordTableRules.DroppedSearchIndexValue> SearchIndexDrops { get; init; } = [];
+
+        /// <summary>The earliest time limit the pre-write rules gave (<see cref="PreWriteResult.Limit"/>); <c>null</c>: none.</summary>
+        public PreWriteTimeLimit? Limit { get; init; }
 
         /// <summary>DEF-31: a right's columns to record as its family's (<see cref="IpFamilyValueWriter"/>), each while it holds what is said.</summary>
         public IReadOnlyList<IpFamilyValues.Candidate> FamilyValues { get; init; } = [];
@@ -1168,10 +1187,11 @@ internal sealed partial class RecordCreationService
         item = recordUrl.Item!;
 
         // ── Step 5½: the table's pre-write rules, on the row as it will be written (ebilling-r1 recipe) ────────────────
+        var limits = new List<PreWriteTimeLimit>();
         if (rule.PreWriteRules.Count > 0)
         {
             trace.Begin(RecordCreationStep.PreWriteRules);
-            var preWrite = await RunPreWriteRulesAsync(table, rule, user, callerSystemUserId, item, noun, ct).ConfigureAwait(false);
+            var preWrite = await RunPreWriteRulesAsync(table, rule, user, callerSystemUserId, item, noun, limits, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
                 return Decision.Refuse(preWriteRefusal);
 
@@ -1312,7 +1332,7 @@ internal sealed partial class RecordCreationService
         // asked as step 5 asks an adapter default; a re-filled column is a default from then on.
         var displacedDefaults = user is null
             ? null
-            : new DisplacedDefaults(defaults, callerSystemUserId!.Value, appendToSkip);
+            : new DisplacedDefaults(defaults, callerSystemUserId!.Value, appendToSkip, limits);
         if (mappingGate is { } sourceGate && mappedValues.Count > 0 && user is not null)
         {
             var enforced = await EnforceMappingSourceOwnerAsync(
@@ -1393,6 +1413,7 @@ internal sealed partial class RecordCreationService
             MappingWarnings = referenceWarnings.Count == 0 ? mappingWarnings : [.. referenceWarnings, .. mappingWarnings],
             SearchIndexDrops = indexDrops,
             FamilyValues = FamilyValuesToRecord(),
+            Limit = limits.MinBy(l => l.Time.Left),
         };
 
         // DEF-31: the family's values that are still in the row after every check and removal, never a default, and what step 3 says of the
@@ -2764,11 +2785,11 @@ internal sealed partial class RecordCreationService
     /// Task 045d (owner ruling Q8 (a)): with no refusal, the columns the rules derived, merged in rule order (a later rule's
     /// value wins); each rule decides on the row as the caller sent it. The regarded record's name and number are read as
     /// the caller (fix round 5); the record-type catalog app-only, as the dedicated writers read it. Both are asked here,
-    /// after step 5's AppendTo.
+    /// after step 5's AppendTo. A time limit a rule gives its answer is added to <paramref name="limits"/>.
     /// </summary>
     private async Task<(RecordCreationRefusal? Refusal, IReadOnlyDictionary<string, object?> Columns)> RunPreWriteRulesAsync(
         string table, RecordTableRule rule, IDataverseUserClient? user, Guid? actingUser, DataverseWriteItemMapper.MappedItem item, string noun,
-        CancellationToken ct)
+        List<PreWriteTimeLimit> limits, CancellationToken ct)
     {
         var columns = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         if (user is null)
@@ -2784,7 +2805,7 @@ internal sealed partial class RecordCreationService
         // before. The catalog row stays app-only (it names no record's values).
         var row = new PreWriteRow(user, table, item,
             OwnedChildWrite.CallerDisplayRecords(_entities, OwnedChildWrite.CallerRecordDisplay(user)),
-            RecordTypeRowAsync, actingUser);
+            RecordTypeRowAsync, actingUser, _time, _entities);
         foreach (var preWrite in rule.PreWriteRules)
         {
             var result = await preWrite.Check(row, ct).ConfigureAwait(false);
@@ -2792,6 +2813,8 @@ internal sealed partial class RecordCreationService
             {
                 foreach (var (column, value) in result.AdditionalColumns)
                     columns[column] = value;
+                if (result.Limit is { } limit)
+                    limits.Add(limit);
                 continue;
             }
 
@@ -3491,14 +3514,17 @@ internal sealed class CreateOnlyRecordId
     }
 
     /// <summary>
-    /// The id of the one Action a confirmed docket candidate records (spaarke-rules-engine-r1 task 500b): derived like <see cref="ForEngineDraft"/>, from the
-    /// candidate's id alone, so every attempt to record it names the same row.
+    /// The id of the Action a confirmed docket candidate records (spaarke-rules-engine-r1 task 500b): derived like <see cref="ForEngineDraft"/>, from the
+    /// candidate's id and the number of the entry, so every attempt to record that entry names the same row. The first entry's id is from the candidate's id alone.
     /// </summary>
-    public static CreateOnlyRecordId ForCandidateAction(Guid candidateId)
+    public static CreateOnlyRecordId ForCandidateAction(Guid candidateId, int entry)
     {
         if (candidateId == Guid.Empty)
             throw new ArgumentException("The candidate is required.", nameof(candidateId));
-        return Named($"rules-candidate-action|{candidateId:N}");
+        ArgumentOutOfRangeException.ThrowIfLessThan(entry, 1);
+        return Named(entry == 1
+            ? $"rules-candidate-action|{candidateId:N}"
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"rules-candidate-action|{candidateId:N}|{entry}"));
     }
 
     private static CreateOnlyRecordId Named(string name)

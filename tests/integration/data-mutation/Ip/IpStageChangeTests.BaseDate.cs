@@ -50,6 +50,17 @@ public partial class IpStageChangeTests
         IpErrorCodes.BaseDateRequired.Should().Be("ip_base_date_required");
     }
 
+    /// <summary>The date that counts is the stored one, by the application's read: a move of a right that has it is not refused.</summary>
+    [Fact]
+    public async Task BaseDate_AStoredDateTheCallersReadDoesNotHold_Counts()
+    {
+        _caller.Masked.Add("sprk_filingdate");
+
+        (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.NoContent>();
+
+        _writes.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task BaseDate_PlannedToInForce_WithNoDate_IsRefusedToo()
     {

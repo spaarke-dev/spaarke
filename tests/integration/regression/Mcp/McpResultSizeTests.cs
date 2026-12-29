@@ -11,6 +11,8 @@
 using System.Text.Json;
 using FluentAssertions;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
+using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Api.Mcp;
 using Xunit;
@@ -140,6 +142,33 @@ public sealed class McpResultSizeTests
 
         ShouldBeASuccessUnder64KiB(result);
         result.GetProperty("structuredContent").GetProperty("signals").GetArrayLength().Should().Be(200);
+    }
+
+    /// <summary>50 held runs of 50 outputs each, every time set and the longest current-stage and status text: far past both of the status
+    /// tool's caps. Also seeds <see cref="McpSizeMeasurement"/>.</summary>
+    internal static IntakeRequestRunStatusDto RequestStatusBeyondBothCaps()
+    {
+        var at = new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero);
+        var held = new IntakeRunStageStatusDto(nameof(IntakeRunStage.Approve), IntakeStageStatuses.Held, at);
+        return new IntakeRequestRunStatusDto(
+            Guid.NewGuid(),
+            "AwaitingApproval",
+            Enumerable.Range(0, 50)
+                .Select(_ => new IntakeRunStatusDto(
+                    Guid.NewGuid(), "InProgress", new string('s', 100), [held], at, at,
+                    Enumerable.Range(0, 50).Select(_ => Guid.NewGuid()).ToList(), OutputsMayBeIncomplete: true))
+                .ToList());
+    }
+
+    [Fact]
+    public void GetRequestStatus_FarPastItsRunAndOutputCaps_IsASuccessUnder64KiB()
+    {
+        var built = GetRequestStatusTool.ResultOf(RequestStatusBeyondBothCaps(), "RQST-0031", "https://spaarke-test.crm.dynamics.com");
+
+        var result = JsonSerializer.SerializeToElement(built, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+
+        ShouldBeASuccessUnder64KiB(result);
+        result.GetProperty("structuredContent").GetProperty("runs").GetArrayLength().Should().Be(GetRequestStatusTool.MaxRuns);
     }
 
     [Fact]

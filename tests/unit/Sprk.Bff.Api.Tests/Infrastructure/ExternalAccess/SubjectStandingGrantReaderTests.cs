@@ -13,6 +13,7 @@
 // Module-boundary substitute only (IDataverseService) per tests/CLAUDE.md.
 
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -333,7 +334,8 @@ public class SubjectStandingGrantReaderTests
     /// <summary>What the BFF's own-identity queries answer.</summary>
     private sealed record Platform(
         bool OwnUserReadable = true, bool SystemAdministrator = false, bool DirectProfileRead = false,
-        bool TeamProfileRead = false, bool Faults = false);
+        bool TeamProfileRead = false, bool Faults = false,
+        string ProfileColumn = "sprk_accesspermissiongrant");
 
     private static Mock<IDataverseService> DataverseWith(Entity contact, Platform platform, List<QueryExpression> queries)
         => DataverseWith(contact, () => platform, queries);
@@ -372,7 +374,7 @@ public class SubjectStandingGrantReaderTests
                             rows.Entities.Add(new Entity("fieldpermission", Guid.NewGuid())
                             {
                                 ["entityname"] = ContactEntity,
-                                ["attributelogicalname"] = "sprk_accesspermissiongrant",
+                                ["attributelogicalname"] = platform.ProfileColumn,
                             });
                         }
                         break;
@@ -645,6 +647,201 @@ public class SubjectStandingGrantReaderTests
         await FluentActions
             .Awaiting(() => CreateSut(dataverse.Object).ReadForContactAsync(ContactId, cts.Token))
             .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    // ═════════════════════════════════════════════════════════════════════════════
+    // #4817 (rule 10): the state says when a grant was not read. It confers what "not held" confers: nothing.
+    // ═════════════════════════════════════════════════════════════════════════════
+
+    [Theory]
+    [InlineData("contact", "fault", false)]
+    [InlineData("contact", "no-row", false)]
+    [InlineData("contact", "flag-missing", false)]
+    [InlineData("contact", "flag-null", false)]
+    [InlineData("contact", "not-held", true)]
+    [InlineData("sprk_organization", "fault", false)]
+    [InlineData("sprk_organization", "no-row", false)]
+    [InlineData("sprk_organization", "flag-missing", true)] // not field-secured: absent is "not set"
+    [InlineData("sprk_organization", "not-held", true)]
+    public async Task TheState_SaysWhetherTheGrantWasRead_AndConfersNothingEitherWay(string table, string answer, bool proven)
+    {
+        var id = Guid.NewGuid();
+        var dataverse = new Mock<IDataverseService>(MockBehavior.Strict);
+        dataverse
+            .Setup(d => d.RetrieveAsync(table, id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() => answer switch
+            {
+                "fault" => Task.FromException<Entity>(new HttpRequestException("read faulted")),
+                "no-row" => Task.FromResult<Entity>(null!),
+                "flag-missing" => Task.FromResult(new Entity(table, id)),
+                "flag-null" => Task.FromResult(new Entity(table, id) { [StandingGrantAttribute] = null }),
+                _ => Task.FromResult(new Entity(table, id) { [StandingGrantAttribute] = false }),
+            });
+        var sut = CreateSut(dataverse.Object);
+
+        var state = table == ContactEntity
+            ? await sut.ReadForContactAsync(id, CancellationToken.None)
+            : await sut.ReadForOrganizationAsync(id, CancellationToken.None);
+
+        state.IsProven.Should().Be(proven);
+        state.NotRead.Should().Be(!proven);
+        state.Held.Should().BeFalse();
+        state.Baseline.Should().BeNull();
+        state.Rights.Should().Be(AccessRights.None);
+    }
+
+    // An EMPTY contact flag is "not held" once the BFF's read of that column is proven, by a proof of its own.
+
+    public static TheoryData<string> EmptyFlags => new() { "absent", "null" };
+
+    private static Entity EmptyFlag(string shape) => shape == "absent"
+        ? new Entity(ContactEntity, ContactId)
+        : new Entity(ContactEntity, ContactId) { [StandingGrantAttribute] = null };
+
+    [Theory]
+    [MemberData(nameof(EmptyFlags))]
+    public async Task EmptyFlag_WhenTheBffsReadOfItIsProven_IsNotHeld_WithoutTheWarning(string shape)
+    {
+        foreach (var platform in new[]
+                 {
+                     new Platform(SystemAdministrator: true),
+                     new Platform(DirectProfileRead: true, ProfileColumn: StandingGrantAttribute),
+                     new Platform(TeamProfileRead: true, ProfileColumn: StandingGrantAttribute),
+                 })
+        {
+            var log = new CapturingLogger();
+            var dataverse = DataverseWith(EmptyFlag(shape), platform, new List<QueryExpression>());
+
+            var state = await new SubjectStandingGrantReader(dataverse.Object, log)
+                .ReadForContactAsync(ContactId, CancellationToken.None);
+
+            state.Should().Be(StandingGrantState.NotHeld);
+            state.IsProven.Should().BeTrue();
+            state.Rights.Should().Be(AccessRights.None);
+            log.Warnings.Should().BeEmpty();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EmptyFlags))]
+    public async Task EmptyFlag_WhenTheProofDoesNotHold_IsUnread_WithTheWarning_AndIsProvenAgainAtTheNextRead(string shape)
+    {
+        foreach (var platform in new[] { new Platform(), new Platform(OwnUserReadable: false), new Platform(Faults: true) })
+        {
+            var log = new CapturingLogger();
+            var queries = new List<QueryExpression>();
+            var sut = new SubjectStandingGrantReader(DataverseWith(EmptyFlag(shape), platform, queries).Object, log);
+
+            (await sut.ReadForContactAsync(ContactId, CancellationToken.None)).Should().Be(StandingGrantState.Unread);
+            var first = queries.Count;
+            (await sut.ReadForContactAsync(ContactId, CancellationToken.None)).Should().Be(StandingGrantState.Unread);
+
+            first.Should().BePositive();
+            queries.Should().HaveCount(first * 2, "a proof that did not hold is not remembered");
+            log.Warnings.Count(w => w.StartsWith("[WF-STANDING]", StringComparison.Ordinal)).Should().Be(2);
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_accesspermissiongrant")] // the level is readable: that proves nothing about the flag
+    [InlineData("sprk_standinggrant")]         // the flag is readable: that proves nothing about the level
+    public async Task TheProofOfOneColumn_NeverAnswersForTheOther(string readableColumn)
+    {
+        var flagReadable = readableColumn == StandingGrantAttribute;
+        var platform = new Platform(DirectProfileRead: true, ProfileColumn: readableColumn);
+        var row = EmptyFlag("absent");
+        var dataverse = DataverseWith(row, platform, new List<QueryExpression>());
+        var other = Guid.NewGuid();
+        dataverse
+            .Setup(d => d.RetrieveAsync(ContactEntity, other, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HeldWithoutBaseline(other));
+        var sut = CreateSut(dataverse.Object);
+
+        // Twice, so each proof is asked after the other was made.
+        for (var i = 0; i < 2; i++)
+        {
+            (await sut.ReadForContactAsync(ContactId, CancellationToken.None)).NotRead.Should().Be(!flagReadable);
+            (await sut.ReadForContactAsync(other, CancellationToken.None)).BaselineUnreadable.Should().Be(flagReadable);
+        }
+    }
+
+    [Theory]
+    [InlineData("contact", "no-row")]
+    [InlineData("contact", "fault")]
+    [InlineData("contact", "flag-true")]
+    [InlineData("sprk_organization", "flag-missing")]
+    public async Task TheFlagsProof_IsAskedOnlyForAnEmptyContactFlag(string table, string answer)
+    {
+        var id = Guid.NewGuid();
+        var dataverse = new Mock<IDataverseService>(MockBehavior.Strict);
+        dataverse
+            .Setup(d => d.RetrieveAsync(table, id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() => answer switch
+            {
+                "no-row" => Task.FromResult<Entity>(null!),
+                "fault" => Task.FromException<Entity>(new HttpRequestException("read faulted")),
+                "flag-true" => Task.FromResult(ContactWithBaseline(true, 100000000)),
+                _ => Task.FromResult(new Entity(table, id)),
+            });
+        var sut = CreateSut(dataverse.Object);
+
+        _ = table == ContactEntity
+            ? await sut.ReadForContactAsync(id, CancellationToken.None)
+            : await sut.ReadForOrganizationAsync(id, CancellationToken.None);
+
+        dataverse.Verify(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CancellationDuringTheFlagsProof_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        var dataverse = new Mock<IDataverseService>(MockBehavior.Strict);
+        dataverse
+            .Setup(d => d.RetrieveAsync(ContactEntity, ContactId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EmptyFlag("absent"));
+        dataverse
+            .Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression _, CancellationToken token) =>
+            {
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new EntityCollection());
+            });
+
+        await FluentActions
+            .Awaiting(() => CreateSut(dataverse.Object).ReadForContactAsync(ContactId, cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task AHeldGrant_IsProven_ExceptWhenItsLevelCouldNotBeRead()
+    {
+        var held = DataverseWith(ContactWithBaseline(true, 100000000), new Platform(), new List<QueryExpression>());
+        var unreadable = DataverseWith(HeldWithoutBaseline(), new Platform(), new List<QueryExpression>());
+        var notSet = DataverseWith(HeldWithoutBaseline(), new Platform(SystemAdministrator: true), new List<QueryExpression>());
+
+        (await CreateSut(held.Object).ReadForContactAsync(ContactId, CancellationToken.None)).IsProven.Should().BeTrue();
+        (await CreateSut(unreadable.Object).ReadForContactAsync(ContactId, CancellationToken.None)).IsProven.Should().BeFalse();
+        (await CreateSut(notSet.Object).ReadForContactAsync(ContactId, CancellationToken.None)).IsProven.Should().BeTrue();
+    }
+
+    private sealed class CapturingLogger : ILogger<SubjectStandingGrantReader>
+    {
+        public List<string> Warnings { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
     }
 
     private static SubjectStandingGrantReader CreateSut(IDataverseService dataverse, TimeProvider? time = null)

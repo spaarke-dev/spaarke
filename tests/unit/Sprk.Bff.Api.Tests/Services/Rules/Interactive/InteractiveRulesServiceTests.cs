@@ -180,6 +180,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
             Facts = Spaarke.Rules.Evaluation.FactSnapshot.Create(
                 snapshot.Facts.Names.Select(n => KeyValuePair.Create(n, n == "asset.renewalInstruction.code"
                     ? Spaarke.Rules.Evaluation.FactValue.OfText(code)
+                    : n == "asset.renewalInstruction.source" ? Spaarke.Rules.Evaluation.FactValue.OfText("RIGHT") // a code is on a level
                     : snapshot.Facts.TryGet(n, out var value) ? value : Spaarke.Rules.Evaluation.FactValue.Null)),
                 snapshot.Facts.Links),
             NullFacts = snapshot.NullFacts,

@@ -1222,6 +1222,12 @@ export interface ComposeEditorHandle {
   getDraftHtml(): string | null;
 
   /**
+   * What the editor was loaded with, as {@link getDraftHtml} returned it right after the load: it can differ from the loaded text
+   * without an edit, because the schema writes some HTML in its own way. Null before the first load.
+   */
+  getLoadedHtml(): string | null;
+
+  /**
    * FR-04 draft-into-editor (spaarkeai-compose-r2 task 016). Materialize a
    * `compose`-disposition draft — re-read FROM the stored session-ledger entry
    * by ComposeWorkspace (ADR-040 render-follows-store) — into the TipTap
@@ -2785,6 +2791,13 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [editor, docxBytes, initialHtml, onDirtyChange, onImportWarnings]);
 
+    // Runs right after the import above, for each load. The dirty flag does not say this: ids for paragraphs without one are given
+    // after the load, and set it.
+    const loadedHtmlRef = React.useRef<string | null>(null);
+    React.useEffect(() => {
+      loadedHtmlRef.current = editor ? editor.getHTML() : null;
+    }, [editor, docxBytes, initialHtml, onDirtyChange, onImportWarnings]);
+
     // ----- Selection dispatch (heartbeat hoisted to ComposeWorkspace) -----
     useSelectionEventDispatch(editor, documentRef, sessionId, dispatch);
 
@@ -3524,6 +3537,7 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
         // FR-03 draft-safe autosave (task 040): the cheap HTML view for the CLIENT-ONLY local draft
         // store. Read-only — no dirty reset, no byte authoring, no network. Null when unmounted.
         getDraftHtml: () => (editor ? editor.getHTML() : null),
+        getLoadedHtml: () => loadedHtmlRef.current,
         // FR-04 seam (task 016) now delegates to the FR-16 redline path (task 033):
         // the stored ledger draft renders as a PENDING redline, not a committed
         // insertion. ComposeWorkspace's render-follows-store path calls this.

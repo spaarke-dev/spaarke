@@ -187,6 +187,7 @@ jest.mock('@spaarke/auth', () => {
 });
 
 jest.mock('@spaarke/ui-components', () => ({
+  personalStorage: () => null,
   useDocumentActions: () => ({ openInWeb: jest.fn(), openInDesktop: jest.fn(), isActing: false }),
   // r8 task 052 (FR-C05) — ComposeWorkspace also mounts <ConfirmModal/> unconditionally for the
   // stale-target "apply anyway?" question (controlled via its own `open` prop, same pattern as

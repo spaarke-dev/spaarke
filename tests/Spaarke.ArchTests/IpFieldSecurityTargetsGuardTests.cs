@@ -13,7 +13,8 @@ namespace Spaarke.ArchTests;
 /// block per target; this pins that file to <see cref="RecordTableRules"/> both ways:
 /// <list type="number">
 /// <item>a column of a target is <see cref="RecordTableRule.WriterOnlyColumns"/>, so no generic write can set it: such a write would fail once it is
-/// secured. The one exception is pinned (<see cref="CreatedByTheApplication"/>);</item>
+/// secured. Two exceptions are pinned: <see cref="CreatedByTheApplication"/>, and <see cref="ChangedByTheApplication"/>, whose columns no generic
+/// update and no field mapping may set after create;</item>
 /// <item>every writer-only column of the targets' tables is in a target or in <see cref="NotSecured"/> with its reason; a stale entry fails;</item>
 /// <item>the columns <c>-Verify</c> names when secured are the ones a change compares with the caller's own read
 /// (<see cref="IpKeyChangePersonGuardTests.ComparedOnTheCallersRead"/>), and no target secures one;</item>
@@ -30,7 +31,8 @@ namespace Spaarke.ArchTests;
 /// <item>the source secures the targets of <see cref="ShippedTargets"/> exactly as the script does, and nothing of the other targets: every column of the
 /// targets' tables, both ways (<see cref="SourceDifferences"/>). The script's <c>InPackage</c> says the same.</item>
 /// </list>
-/// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a column generic writes may set; a writer-only column left out; a stale
+/// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a column generic writes may set; a column of the second exception
+/// that a generic update or a field mapping may still set, or that no target holds; a writer-only column left out; a stale
 /// reason; two columns swapped between targets; a close column secured without the Ontology writer's profile; a written column without a reason; a key
 /// column; each drift of the source from the list) and the real list and source as the must-not-fire control.
 /// </summary>
@@ -38,7 +40,7 @@ namespace Spaarke.ArchTests;
 /// joins a block with uac-r2's sign-off, and the deployed build that makes it writer-only is what the target's confirmation switch states.</remarks>
 public class IpFieldSecurityTargetsGuardTests
 {
-    private static readonly string[] TargetNames = ["IpRenewalInstruction", "IpRenewalRow", "IpRightLastChangedBy", "IpRightStatus"];
+    private static readonly string[] TargetNames = ["IpRenewalInstruction", "IpRenewalRow", "IpRightBaseDates", "IpRightLastChangedBy", "IpRightStatus", "IpRightTypeAndParent"];
 
     /// <summary>The targets that ship in the SpaarkeMaster source: <c>IsSecured</c> 1 and the profile rows. A target joins this list and the source in one
     /// change, once the BFF build that it needs is in every environment that takes that package (DEF-51).</summary>
@@ -72,6 +74,8 @@ public class IpFieldSecurityTargetsGuardTests
             "sprk_ipright.sprk_renewalinstructionseton", "sprk_ipright.sprk_renewalscope", "sprk_ipright.sprk_renewalservicestartdate",
         ],
         ["IpRightStatus"] = ["sprk_ipright.sprk_closedreasonid", "sprk_ipright.sprk_lifecycle", "sprk_ipright.sprk_stageid"],
+        ["IpRightBaseDates"] = ["sprk_ipright.sprk_filingdate", "sprk_ipright.sprk_nationalphaseentrydate"],
+        ["IpRightTypeAndParent"] = ["sprk_ipright.sprk_filingtypeid", "sprk_ipright.sprk_parentrightid"],
         ["IpRightLastChangedBy"] = ["sprk_ipright.sprk_keychangebyid"],
     };
 
@@ -79,6 +83,17 @@ public class IpFieldSecurityTargetsGuardTests
     private static readonly IReadOnlyDictionary<string, string> CreatedByTheApplication = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["sprk_ipright.sprk_stageid"] = "Fixed after create; the create of a right takes the stage it starts in and writes it as the application (CallerWriteAuthorization.IsStageOfANewRight).",
+    };
+
+    /// <summary>Not writer-only and still secured: a create takes them, and after create every generic update and every field mapping refuses them
+    /// (<see cref="RecordTableRule.FixedAfterCreateColumns"/> and <see cref="RecordTableRule.MappingProtectedColumns"/>, both required). These are
+    /// exactly the right's base dates (<see cref="IpBaseDateRule.BaseDateColumns"/>), its filing type and its parent.</summary>
+    private static readonly IReadOnlyDictionary<string, string> ChangedByTheApplication = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["sprk_ipright.sprk_filingdate"] = "A create takes it; after create the typed base-date and key-field changes check as the person and write it as the application.",
+        ["sprk_ipright.sprk_filingtypeid"] = "A create takes it; after create the typed key-field change checks as the person and writes it as the application.",
+        ["sprk_ipright.sprk_nationalphaseentrydate"] = "A create takes it; after create the typed base-date change checks as the person and writes it as the application.",
+        ["sprk_ipright.sprk_parentrightid"] = "A create takes it; after create the typed key-field change checks as the person and writes it as the application.",
     };
 
     private const string Landing = "Landing column: only the import writer writes it. Outside DEF-40's required list.";
@@ -147,14 +162,22 @@ public class IpFieldSecurityTargetsGuardTests
             .ToDictionary(m => m.Groups["b"].Value, m => IpRenewalSettledColumnsFieldSecurityGuardTests.ExpectedColumns(m.Groups["body"].Value), StringComparer.Ordinal);
 
     /// <summary>Every difference between the targets and the registry, both ways.</summary>
-    internal static List<string> Differences(IReadOnlyCollection<string> targeted, IReadOnlyDictionary<string, string> notSecured)
+    internal static List<string> Differences(
+        IReadOnlyCollection<string> targeted, IReadOnlyDictionary<string, string> notSecured, IReadOnlyDictionary<string, string>? changedByTheApplication = null)
     {
+        var changed = changedByTheApplication ?? ChangedByTheApplication;
         static (string Table, string Column) Split(string pair) => (pair.Split('.')[0], pair.Split('.')[1]);
         static bool WriterOnly(string pair) => RecordTableRules.Get(Split(pair).Table).WriterOnlyColumns.Contains(Split(pair).Column);
 
-        var problems = targeted.Where(p => !WriterOnly(p) && !(CreatedByTheApplication.ContainsKey(p)
+        var problems = targeted.Where(p => !WriterOnly(p) && !changed.ContainsKey(p) && !(CreatedByTheApplication.ContainsKey(p)
                                                && RecordTableRules.Get(Split(p).Table).FixedAfterCreateColumns.Contains(Split(p).Column)))
             .Select(p => $"{p} is secured by a target, but a generic write may still set it (not in RecordTableRules' WriterOnlyColumns)").ToList();
+        problems.AddRange(changed.Keys.Where(p => !RecordTableRules.Get(Split(p).Table).FixedAfterCreateColumns.Contains(Split(p).Column))
+            .Select(p => $"{p} is in ChangedByTheApplication, but a generic update may still set it (not in RecordTableRules' FixedAfterCreateColumns)"));
+        problems.AddRange(changed.Keys.Where(p => !RecordTableRules.Get(Split(p).Table).MappingProtectedColumns.Contains(Split(p).Column))
+            .Select(p => $"{p} is in ChangedByTheApplication, but a field mapping may still fill it (not in RecordTableRules' MappingProtectedColumns)"));
+        problems.AddRange(changed.Keys.Where(p => !targeted.Contains(p) || WriterOnly(p))
+            .Select(p => $"{p} is a stale ChangedByTheApplication entry (in no target, or writer-only)"));
         problems.AddRange(targeted.Select(p => Split(p).Table).Distinct()
             .SelectMany(t => RecordTableRules.Get(t).WriterOnlyColumns.Select(c => $"{t}.{c}"))
             .Where(p => !targeted.Contains(p) && !notSecured.ContainsKey(p))
@@ -209,7 +232,18 @@ public class IpFieldSecurityTargetsGuardTests
         Assert.True(problems.Count == 0, "scripts/common/IpRenewalExpectedSecuredColumns.psd1 and RecordTableRules disagree:\n  " + string.Join("\n  ", problems));
 
         Assert.Equal(targeted.Count, targeted.Distinct(StringComparer.Ordinal).Count());
-        Assert.All(NotSecured.Values.Concat(CreatedByTheApplication.Values), reason => Assert.False(string.IsNullOrWhiteSpace(reason)));
+        Assert.All(NotSecured.Values.Concat(CreatedByTheApplication.Values).Concat(ChangedByTheApplication.Values), reason => Assert.False(string.IsNullOrWhiteSpace(reason)));
+    }
+
+    [Fact(DisplayName = "IP field security: the columns a create takes and only the application changes are the right's base dates, its filing type and its parent, in two targets")]
+    public void TheColumnsTheApplicationChanges_AreTheBaseDatesTheTypeAndTheParent()
+    {
+        var baseDates = IpBaseDateRule.BaseDateColumns.Select(c => $"{IpFamilyInvariant.RightTable}.{c}").Order(StringComparer.Ordinal).ToList();
+        List<string> typeAndParent = [$"{IpFamilyInvariant.RightTable}.{IpIdentity.FilingTypeColumn}", $"{IpFamilyInvariant.RightTable}.{IpClassificationRules.ParentColumn}"];
+        Assert.Equal(baseDates.Concat(typeAndParent).Order(StringComparer.Ordinal), ChangedByTheApplication.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(baseDates, Blocks(ListText())["IpRightBaseDates"].Order(StringComparer.Ordinal));
+        Assert.Equal(typeAndParent, Blocks(ListText())["IpRightTypeAndParent"].Order(StringComparer.Ordinal));
+        Assert.Empty(ChangedByTheApplication.Keys.Intersect(CreatedByTheApplication.Keys));
     }
 
     [Fact(DisplayName = "IP field security: each target holds exactly its own columns")]
@@ -565,8 +599,8 @@ public class IpFieldSecurityTargetsGuardTests
         return document;
     }
 
-    [Fact(DisplayName = "IP field security: the list holds the four targets and one column no target secures, which every generic write refuses")]
-    public void TheListHoldsTheFourTargets()
+    [Fact(DisplayName = "IP field security: the list holds the six targets and one column no target secures, which every generic write refuses")]
+    public void TheListHoldsTheSixTargets()
     {
         var blocks = Blocks(ListText());
 
@@ -603,20 +637,41 @@ public class IpFieldSecurityTargetsGuardTests
     {
         var targeted = Targeted(ListText());
 
-        // Payer is a person's column; the filing date is fixed after create but not an application-written create column.
-        Assert.StartsWith("sprk_iprenewal.sprk_payer is secured by a target", Assert.Single(Differences([.. targeted, "sprk_iprenewal.sprk_payer"], NotSecured)));
-        Assert.StartsWith("sprk_ipright.sprk_filingdate is secured by a target", Assert.Single(Differences([.. targeted, "sprk_ipright.sprk_filingdate"], NotSecured)));
+        // What the real list reports is TheTargetsMatchTheRegistry's to fail on; each control looks at what its own change adds.
+        var real = Differences(targeted, NotSecured);
+        List<string> Added(IReadOnlyCollection<string> columns, IReadOnlyDictionary<string, string> notSecured, IReadOnlyDictionary<string, string>? changed = null) =>
+            Differences(columns, notSecured, changed).Except(real, StringComparer.Ordinal).ToList();
 
-        Assert.StartsWith("sprk_iprenewal.sprk_paidon is writer-only", Assert.Single(Differences([.. targeted.Where(p => p != "sprk_iprenewal.sprk_paidon")], NotSecured)));
+        // Payer is a person's column; the application number is fixed after create, which alone is not enough.
+        Assert.Contains("sprk_applicationnumber", RecordTableRules.Get(IpFamilyInvariant.RightTable).FixedAfterCreateColumns);
+        Assert.StartsWith("sprk_iprenewal.sprk_payer is secured by a target", Assert.Single(Added([.. targeted, "sprk_iprenewal.sprk_payer"], NotSecured)));
+        Assert.StartsWith("sprk_ipright.sprk_applicationnumber is secured by a target", Assert.Single(Added([.. targeted, "sprk_ipright.sprk_applicationnumber"], NotSecured)));
+
+        // The base dates pass only through their own exception: without its entry each fires.
+        foreach (var date in ChangedByTheApplication.Keys)
+        {
+            Assert.StartsWith($"{date} is secured by a target",
+                Assert.Single(Added(targeted, NotSecured, ChangedByTheApplication.Where(c => c.Key != date).ToDictionary(c => c.Key, c => c.Value))));
+            Assert.Contains(Added([.. targeted.Where(p => p != date)], NotSecured), p => p.StartsWith($"{date} is a stale ChangedByTheApplication entry", StringComparison.Ordinal));
+        }
+
+        // An entry takes both halves: a column a generic update may set, one a field mapping may fill, and one that is writer-only each fire.
+        List<string> Entered(string column) => Added([.. targeted.Where(p => p != column), column], NotSecured,
+            new Dictionary<string, string>(ChangedByTheApplication, StringComparer.Ordinal) { [column] = "x" });
+        Assert.StartsWith("sprk_ipright.sprk_applicationnumber is in ChangedByTheApplication, but a field mapping may still fill it", Assert.Single(Entered("sprk_ipright.sprk_applicationnumber")));
+        Assert.Contains(Entered("sprk_ipright.sprk_grantdate"), p => p.StartsWith("sprk_ipright.sprk_grantdate is in ChangedByTheApplication, but a generic update may still set it", StringComparison.Ordinal));
+        Assert.Contains(Entered("sprk_ipright.sprk_keychangebyid"), p => p.StartsWith("sprk_ipright.sprk_keychangebyid is a stale ChangedByTheApplication entry", StringComparison.Ordinal));
+
+        Assert.StartsWith("sprk_iprenewal.sprk_paidon is writer-only", Assert.Single(Added([.. targeted.Where(p => p != "sprk_iprenewal.sprk_paidon")], NotSecured)));
         Assert.StartsWith("sprk_ipright.sprk_st27state is writer-only",
-            Assert.Single(Differences(targeted, NotSecured.Where(n => n.Key != "sprk_ipright.sprk_st27state").ToDictionary(n => n.Key, n => n.Value))));
+            Assert.Single(Added(targeted, NotSecured.Where(n => n.Key != "sprk_ipright.sprk_st27state").ToDictionary(n => n.Key, n => n.Value))));
 
-        // Two columns swapped between targets 2 and 4: every other check still passes, both targets are named here.
+        // Two columns swapped between two targets: every other check still passes, both targets are named here.
         var swapped = Blocks(ListText().Replace("'sprk_keychangebyid')\r\n    }\r\n    Ontology", "'sprk_renewalscope')\r\n    }\r\n    Ontology", StringComparison.Ordinal)
             .Replace("'sprk_keychangebyid')\n    }\n    Ontology", "'sprk_renewalscope')\n    }\n    Ontology", StringComparison.Ordinal)
             .Replace("sprk_ipright  = @('sprk_renewalinstruction', 'sprk_renewalinstructionfromperiod', 'sprk_renewalinstructionsetby', 'sprk_renewalinstructionseton', 'sprk_renewalscope'",
                 "sprk_ipright  = @('sprk_renewalinstruction', 'sprk_renewalinstructionfromperiod', 'sprk_renewalinstructionsetby', 'sprk_renewalinstructionseton', 'sprk_keychangebyid'", StringComparison.Ordinal));
-        Assert.Empty(Differences(TargetNames.SelectMany(t => swapped[t]).ToList(), NotSecured));
+        Assert.Equal(real, Differences(TargetNames.SelectMany(t => swapped[t]).ToList(), NotSecured));
         Assert.Equal(["IpRenewalInstruction", "IpRightLastChangedBy"], TargetDifferences(swapped));
 
         // A close column that a target takes is one the Ontology writer's profile must be granted; a column of no close is not.

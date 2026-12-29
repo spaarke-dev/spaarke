@@ -136,6 +136,7 @@ internal sealed class PlanBuilder
     private readonly List<PlanIntent> _intents = [];
     private readonly List<PlanDiagnostic> _diagnostics = [];
     private readonly List<RenewalPeriodPassedOver> _passedOver = [];
+    private readonly List<RenewalPeriodPassedOver> _series = [];
     private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
 
     internal IReadOnlyList<PlanIntent> Intents => _intents;
@@ -145,6 +146,10 @@ internal sealed class PlanBuilder
     internal IReadOnlyList<RenewalPeriodPassedOver> PassedOver => _passedOver;
 
     internal void AddAll(IEnumerable<RenewalPeriodPassedOver> periods) => _passedOver.AddRange(periods);
+
+    internal IReadOnlyList<RenewalPeriodPassedOver> Series => _series;
+
+    internal void AddSeries(IEnumerable<RenewalPeriodPassedOver> periods) => _series.AddRange(periods);
 
     internal void Add(PlanIntent intent) => _intents.Add(intent);
 
@@ -251,7 +256,7 @@ internal static class Diagnostics
 
     /// <summary>No next period after an abandoned one (task 405k): information only.</summary>
     internal static PlanDiagnostic Abandoned(string ruleKey) => Decided(
-        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned, so no later period is planned; information only.");
+        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned or not paid, so no later period is planned; information only.");
 
     /// <summary>No period left (task 405k): information only.</summary>
     internal static PlanDiagnostic SeriesComplete(string ruleKey) => Decided(
@@ -288,7 +293,7 @@ internal static class Diagnostics
             Message = "Renewal period " + Number(passed.Period) + (passed.ThroughPeriod == passed.Period ? string.Empty : "-" + Number(passed.ThroughPeriod))
                 + " of the right has no record, and nothing is planned for it. " + until + ". Check whether it was paid.",
             RuleKey = passed.RuleKey,
-            MemberKey = Cycles.CycleMemberKeys.PeriodPrefix + Number(passed.Period),
+            MemberKey = Cycles.CycleMemberKeys.Of(passed.Period),
             MissingFacts = [],
         };
     }

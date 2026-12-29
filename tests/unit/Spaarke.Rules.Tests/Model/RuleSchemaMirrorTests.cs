@@ -232,6 +232,7 @@ public class RuleSchemaMirrorTests : IDisposable
         [typeof(ParametersCycleGranularity), "/$defs/cycle/properties/granularity/enum", Array.Empty<string>()],
         [typeof(ParametersCycleUntilKind), "/$defs/cycle/properties/until/properties/kind/enum", Array.Empty<string>()],
         [typeof(ParametersCycleAccumulatedMode), "/$defs/cycle/properties/accumulatedAtGrant/properties/mode/enum", Array.Empty<string>()],
+        [typeof(ParametersCycleAccumulatedThrough), "/$defs/cycle/properties/accumulatedAtGrant/properties/through/enum", Array.Empty<string>()],
         [typeof(ParametersCycleFeeFactor), "/$defs/cycle/properties/feeDependsOn/items/enum", Array.Empty<string>()],
         [typeof(ParametersCycleDateOrigin), "/$defs/cycle/properties/graceAndWindowFrom/enum", Array.Empty<string>()],
         [typeof(RuleEventKind), "/$defs/outcome/properties/eventKind/const", Array.Empty<string>()],
@@ -251,6 +252,32 @@ public class RuleSchemaMirrorTests : IDisposable
             .Concat(extraReserved);
 
         Assert.Equal(schemaValues.Order(Ordinal), SpellingsOf(enumType).Order(Ordinal));
+    }
+
+    [Fact(DisplayName = "405am: the two optional members of the payment after the grant take in the loader exactly what the schema allows: each value of through, and endOfMonth as true alone")]
+    public void ThePaymentAfterTheGrant_TakesTheSchemasValues()
+    {
+        var members = At("/$defs/cycle/properties/accumulatedAtGrant/properties");
+        Assert.True(members.GetProperty("endOfMonth").GetProperty("const").GetBoolean());
+
+        ContentLoadResult<ParametersCycleSchedule> Load(string member, System.Text.Json.Nodes.JsonNode? value)
+        {
+            var cycle = RuleTestContent.LoadNode("rule.valid.cycle-schedule.json")["cycle"]!.AsObject();
+            cycle["accumulatedAtGrant"] = new System.Text.Json.Nodes.JsonObject { ["mode"] = "toGrantDate", ["dueOffset"] = "P3M", [member] = value };
+            using var document = JsonDocument.Parse(cycle.ToJsonString());
+            return ParametersCycleScheduleLoader.Load(document.RootElement, "rule.json", "/cycle");
+        }
+
+        foreach (var value in members.GetProperty("through").GetProperty("enum").EnumerateArray().Select(v => v.GetString()!))
+        {
+            Assert.True(Load("through", value).Succeeded, value);
+        }
+
+        Assert.True(Load("endOfMonth", true).Succeeded);
+        foreach (var (member, value) in new (string, System.Text.Json.Nodes.JsonNode?)[] { ("through", "later"), ("through", "Grant"), ("through", true), ("through", null), ("endOfMonth", false), ("endOfMonth", "yes"), ("endOfMonth", null) })
+        {
+            Assert.False(Load(member, value).Succeeded, member + " " + value?.ToJsonString());
+        }
     }
 
     public static IEnumerable<object[]> NarrowedSets() =>

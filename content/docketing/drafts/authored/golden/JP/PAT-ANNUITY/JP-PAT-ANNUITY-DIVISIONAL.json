@@ -3,7 +3,7 @@
   "ruleKey": "JP-PAT-ANNUITY-DIVISIONAL",
   "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
   "calendarKnownAt": "2026-12-09T00:00:00Z",
-  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.source": "DEFAULT", "asset.renewalInstruction.fromPeriod": null },
   "cases": [
     {
       "key": "year-four-first-fee",
@@ -61,7 +61,7 @@
         "asset.filingType.code": "XX-PAT-DIV",
         "asset.status.stageCode": "GRANTED",
         "asset.parent.filingTypeCode": "XX-PAT-NP",
-        "asset.parent.dates.filing": "2021-09-10",
+        "asset.parent.dates.filing": "2020-03-15",
         "asset.parentChain.firstApplication.filingTypeCode": "WO-PAT-PCT",
         "asset.parentChain.firstApplication.filingDate": "2020-03-15",
         "asset.dates.filing": "2022-09-10",
@@ -126,9 +126,9 @@
         "asset.filingType.code": "XX-PAT-DIV",
         "asset.status.stageCode": "GRANTED",
         "asset.parent.filingTypeCode": "XX-PAT-NP",
-        "asset.parent.dates.filing": "2021-09-10",
+        "asset.parent.dates.filing": "2020-03-15",
         "asset.parentChain.firstApplication.filingTypeCode": "XX-PAT-NP",
-        "asset.parentChain.firstApplication.filingDate": "2021-09-10",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
         "asset.dates.filing": "2022-09-10",
         "asset.dates.registration": "2023-06-10",
         "asset.renewal": null

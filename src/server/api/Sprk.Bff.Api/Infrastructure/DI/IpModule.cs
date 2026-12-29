@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Spaarke.Scheduling;
 using Sprk.Bff.Api.Api.Filters;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
@@ -82,10 +83,17 @@ public static class IpModule
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>();
         services.TryAddScoped<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>(sp =>
             sp.GetService<Sprk.Bff.Api.Services.Rules.Evaluation.Ip.IpActionEntry>() is { } entry
-                ? new Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway(entry)
+                ? new Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway(
+                    entry,
+                    sp.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
+                    sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ip.Engine.RulesEngineIpGateway>>())
                 : sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.Engine.NoEngineGateway>());
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionWriter>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>();
+
+        // PCT filing date, slice 3: the follow-up of a changed right (ADR-036 scheduled job, every five minutes). Registered DISABLED, and each run also asks
+        // the setting Ip:PctFilingDateCorrection:Enabled. Justification (CLAUDE.md section 11) in the type's remarks.
+        services.AddScheduledJob<Sprk.Bff.Api.Services.Ip.IpFactsChangedJob>(Sprk.Bff.Api.Services.Ip.IpFactsChangedJob.DefaultCronSchedule, enabled: false);
 
         // Task 063 (slice 063a; contract §3.3 W3, owner decisions 2026-12-17): THE app-only writer of the rules engine's renewal period row and
         // the right's next renewal date, one transaction. Concrete and scoped, no interface; its callers are pinned (empty until rules task 405's
@@ -113,6 +121,8 @@ public static class IpModule
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.Renewals.IIpRenewalCloseInProgress,
             Sprk.Bff.Api.Services.Ip.Renewals.NoEngineRenewalCloseInProgress>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalCloseAvailability>();
+        // Slice S5: what the routes under /api/ip/renewals/{id} do for a person. Scoped, as the W5 that it asks. Justification in the type's remarks.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpRenewalByHand>();
         // The standing path (uac-r2 ruling on the 064a stop point, option (b)) writes its keyed record FIRST, as the Decision Record writer,
         // through WriteIpRenewalDecisionAsync; this factory is that entry's ONE caller (IL-pinned), and W5 reads the record back and checks it.
         services.AddScoped(sp =>

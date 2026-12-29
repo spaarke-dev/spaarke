@@ -8,7 +8,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22): <c>CallerWriteAuthorization.CheckCallerMayCreateAsync</c> admits the secured columns only this
-/// server writes, the stage a new IP right starts in included, because the create pipeline's own rules decide their values. So only
+/// server writes, the stage, the filing date and the national-phase entry date of a new IP right included, because the create pipeline's own rules decide on
+/// their values. So only
 /// <c>RecordCreationService</c>, which runs those rules on every create, may ask it. An IL scan of <c>Sprk.Bff.Api</c> pins every reference (a call, a
 /// method group, a lambda) to that type; a caller anywhere else fails.
 /// </summary>

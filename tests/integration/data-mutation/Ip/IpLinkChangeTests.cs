@@ -57,7 +57,18 @@ public class IpLinkChangeTests
         _caller.Rows[$"sprk_ipstage_refs({Stage:D})"] = new Dictionary<string, object?> { ["sprk_lifecycle"] = Pending };
         _caller.Links[RequiredLink] = Required;
         _caller.Links[OtherLink] = Other;
+        // The application's read of the right: the filing type as it is stored.
+        _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", RightId, new[] { "sprk_filingtypeid" }, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                var right = new Microsoft.Xrm.Sdk.Entity("sprk_ipright", RightId);
+                if (_storedType is { } type)
+                    right["sprk_filingtypeid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipfilingtype_ref", type);
+                return right;
+            });
     }
+
+    private Guid? _storedType = FilingType;
 
     private Task<IResult> Delete(Guid id) =>
         IpLinkChange.DeleteAsync(id, _caller, _appOnly.Object, NullLogger.Instance, "trace-025", CancellationToken.None);
@@ -106,6 +117,37 @@ public class IpLinkChangeTests
         (await Delete(OtherLink)).Should().BeOfType<NoContent>();
     }
 
+    /// <summary>The rule goes by the filing type that is stored: one the caller's read does not hold, and one the application can't read, delete nothing.</summary>
+    [Theory]
+    [InlineData("not in the caller's read")]
+    [InlineData("another one")]
+    [InlineData("a fault")]
+    [InlineData("no row")]
+    public async Task DeleteAsync_WithAFilingTypeThatIsNotTheStoredOne_IsCheckFailed_AndEveryLinkStays(string what)
+    {
+        var read = _appOnly.Setup(e => e.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()));
+        switch (what)
+        {
+            case "a fault": read.ThrowsAsync(new TimeoutException("down")); break;
+            case "no row": read.Returns(Task.FromResult<Microsoft.Xrm.Sdk.Entity>(null!)); break;
+            default:
+                read.ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_ipright", RightId)
+                {
+                    ["sprk_filingtypeid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipfilingtype_ref", what == "another one" ? Guid.NewGuid() : FilingType),
+                });
+                break;
+        }
+
+        if (what == "not in the caller's read")
+            _caller.Right!["_sprk_filingtypeid_value"] = null;
+
+        foreach (var link in new[] { RequiredLink, OtherLink })
+            IsProblem(await Delete(link), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+
+        _caller.Deletes.Should().BeEmpty();
+        _caller.Links.Keys.Should().BeEquivalentTo([RequiredLink, OtherLink]);
+    }
+
     [Fact]
     public async Task DeleteAsync_ASecondLinkOfTheRequiredType_KeepsTheRightValid_SoTheDeleteIsAllowed()
     {
@@ -128,6 +170,7 @@ public class IpLinkChangeTests
     [Fact]
     public async Task DeleteAsync_ARightWithNoFilingType_IsDeleted()
     {
+        _storedType = null;
         _caller.Right!["_sprk_filingtypeid_value"] = null;
 
         (await Delete(RequiredLink)).Should().BeOfType<NoContent>();

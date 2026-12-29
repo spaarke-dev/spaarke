@@ -460,6 +460,21 @@ public sealed class TaskWriteToolsTests
         VerifyWrites(host, id, Times.Never());
     }
 
+    [Fact(DisplayName = "405d must-fire: the MCP tool refuses a notice on a right under its own code; nothing is written")]
+    public async Task Complete_ARightNotice_IsRefused_AndWritesNothing()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var (id, _) = WritableEvent(host, EventStatusCode.Open);
+        host.RenewalStamps.MemberKeys[id] = "notice:sample-a:s1";
+        var (capability, request) = CapabilityOver(host);
+
+        var result = await Complete(capability, request(OidOne), new InMemoryTenantCache(), new { taskId = id, idempotencyKey = "c-notice" });
+
+        ReasonOf(result).Should().Be("rules.close.use_closure_route.notice");
+        Body(result).GetProperty("status").GetInt32().Should().Be(409);
+        VerifyWrites(host, id, Times.Never());
+    }
+
     [Theory(DisplayName = "405b must-fire: the MCP tool refuses a renewal due Task with rules.close.use_closure_route, and a failed check as unavailable; nothing is written")]
     [InlineData(false, "rules.close.use_closure_route", 409)]
     [InlineData(true, "rules.close.use_closure_route.check_unavailable", 503)]
@@ -497,7 +512,7 @@ public sealed class TaskWriteToolsTests
         VerifyWrites(host, id, Times.Never());
     }
 
-    [Fact(DisplayName = "405b switch off: the MCP tool completes a renewal due Task as before, and its stamps are never read")]
+    [Fact(DisplayName = "405b switch off: the MCP tool completes a renewal due Task as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]
     public async Task Complete_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
     {
         await using var host = await EventsAuthHost.StartAsync();
@@ -510,7 +525,7 @@ public sealed class TaskWriteToolsTests
 
         result.IsError.Should().NotBe(true, result.StructuredContent?.ToString());
         VerifyWrites(host, id, Times.Once());
-        host.RenewalStamps.Asked.Should().BeEmpty();
+        host.RenewalStamps.Asked.Should().ContainSingle();
     }
 
     [Fact]

@@ -95,6 +95,7 @@ public static class Evaluator
             Intents = [.. derivations.Intents.Where(i => i is not UpdateFieldIntent write || !conflicted.Contains(write.Field)), .. watches.Intents, .. main.Intents],
             Diagnostics = [.. diagnostics, .. derivations.Diagnostics, .. watches.Diagnostics, .. main.Diagnostics],
             PassedOver = main.PassedOver,
+            Series = main.Series,
         };
 
         // A plan that breaks its own invariants is an engine defect: fail loudly rather than hand it to the executor.
@@ -132,6 +133,7 @@ public static class Evaluator
             Intents = plan.Intents.ToList(),
             Diagnostics = plan.Diagnostics.ToList(),
             PassedOver = plan.PassedOver.ToList(),
+            Series = plan.Series.ToList(),
         };
 
         result.Validate();

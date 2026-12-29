@@ -80,7 +80,7 @@ public class FirstTurnCosmosWriteSurvivesEvictionTests
     public async Task AddMessageAsync_FirstMessageOfNewSession_AwaitsCosmosWriteBeforeReturning()
     {
         // Arrange — a brand-new session (no messages yet); `userMessage` will become messages[0].
-        var session = NewSession(sessionId: "session-first-turn", messageCount: 0);
+        var session = await StoredSessionAsync(sessionId: "session-first-turn", messageCount: 0);
         var userMessage = NewMessage(session.SessionId, sequenceNumber: 0);
 
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -131,7 +131,7 @@ public class FirstTurnCosmosWriteSurvivesEvictionTests
     {
         // Arrange — a session that already has one message (messages[0] already landed); the new
         // message becomes messages[1] — a later turn, which must NOT block on Cosmos.
-        var session = NewSession(sessionId: "session-second-turn", messageCount: 1);
+        var session = await StoredSessionAsync(sessionId: "session-second-turn", messageCount: 1);
         var secondMessage = NewMessage(session.SessionId, sequenceNumber: 1);
 
         // The mock NEVER completes this task. If AddMessageAsync awaited it, `await`ing the method
@@ -164,7 +164,7 @@ public class FirstTurnCosmosWriteSurvivesEvictionTests
         // Arrange — brand-new session; the confirmed write means Cosmos genuinely has messages[0]
         // by the time AddMessageAsync returns (no gating needed here — Returns(Task.CompletedTask)
         // resolves synchronously, matching a successful real Cosmos upsert).
-        var session = NewSession(sessionId: "session-evicted", messageCount: 0);
+        var session = await StoredSessionAsync(sessionId: "session-evicted", messageCount: 0);
         var userMessage = NewMessage(session.SessionId, sequenceNumber: 0, content: "What are the key terms?");
 
         StoredSession? cosmosDocument = null;
@@ -199,6 +199,14 @@ public class FirstTurnCosmosWriteSurvivesEvictionTests
     // =========================================================================
     // Private helpers
     // =========================================================================
+
+    /// <summary>A session that Redis holds.</summary>
+    private async Task<ChatSession> StoredSessionAsync(string sessionId, int messageCount)
+    {
+        var session = NewSession(sessionId, messageCount);
+        await _cache.SetAsync(TenantId, ChatSessionManager.CacheResource, sessionId, ChatSessionManager.CacheVersion, session);
+        return session;
+    }
 
     private static ChatSession NewSession(string sessionId, int messageCount)
     {

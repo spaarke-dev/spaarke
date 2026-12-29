@@ -1,6 +1,9 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using NodaTime;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Plans;
 using Xunit;
 
 namespace Spaarke.Rules.Cli.Tests;
@@ -12,6 +15,13 @@ namespace Spaarke.Rules.Cli.Tests;
 /// </summary>
 public sealed partial class AuthoredDraftTests
 {
+    private const string PassedFees = "EP-PAT-ANNUITY-DIV-PASSED";
+    private const string FilingRecorded = "ASSET.FILING.RECORDED";
+    private const string StageField = "asset.status.stageCode";
+    private const string GraceStage = "IN_GRACE_PERIOD";
+    private const string ScopeField = "asset.renewalScope.code";
+    private const string PendingDivisional = "EP-PAT-ANNUITY-PENDING-DIV";
+
     private static readonly string Authored = Path.Combine(RepoContent.Root, "drafts", "authored");
 
     [Fact(DisplayName = "Authored drafts: every rule is included by assemble without a finding, and every golden case passes")]
@@ -53,6 +63,59 @@ public sealed partial class AuthoredDraftTests
             .Select(c => c.Name);
 
         silent.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Authored drafts: in a golden case a right, a parent and a first application that came from a PCT application hold the international filing date")]
+    public void PctEntryCases_HoldTheInternationalFilingDate()
+    {
+        var files = Directory.EnumerateFiles(Path.Combine(Authored, "golden"), "*-PAT-ANNUITY*-PCT*.json", SearchOption.AllDirectories).ToList();
+        files.Select(Path.GetFileNameWithoutExtension).Should().BeEquivalentTo(
+            RuleFiles().Select(Path.GetFileNameWithoutExtension).Where(key => key!.EndsWith("-PCT", StringComparison.Ordinal) || key.EndsWith("-PCT-NEXT", StringComparison.Ordinal))).And.NotBeEmpty();
+        foreach (var file in files)
+        {
+            var dated = Read(file)["cases"]!.AsArray()
+                .Select(item => (Key: item!["key"]!.GetValue<string>(), Own: Fact(item, "asset.dates.filing"), Parent: Fact(item, "asset.parent.dates.filing")))
+                .Where(item => item.Own is not null && item.Parent is not null)
+                .ToList();
+            dated.Should().NotBeEmpty(file);
+            dated.Where(item => item.Own != item.Parent).Select(item => item.Key).Should().BeEmpty(file);
+        }
+
+        // Above the right: a parent or a first application of a type that entered the national or regional phase holds the filing date of its
+        // PCT application (fact contract 1.11.0 section 1.12): the one of the case's own chain, or, where the chain does not record it, one the
+        // cases of the same file record.
+        const int nationalPhase = 659490002;
+        const int regionalPhase = 659490004;
+        var entryTypes = JsonNode.Parse(File.ReadAllText(Path.Combine(RepoContent.Root, "..", "..", "scripts", "seed-data", "reference", "sprk_ipfilingtype_ref.json")))!["rows"]!.AsArray()
+            .Where(row => row!["sprk_route"]!.GetValue<int>() is nationalPhase or regionalPhase)
+            .Select(row => row!["sprk_code"]!.GetValue<string>())
+            .ToHashSet(StringComparer.Ordinal);
+        entryTypes.Should().Contain("EP-PAT-EPCT").And.Contain("XX-PAT-NP");
+
+        var above = new List<(string Name, string Date, bool Held)>();
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(Authored, "golden"), "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var cases = Read(file)["cases"]!.AsArray().Select(item => item!).ToList();
+            var recorded = cases.SelectMany(Above).Where(a => a.Type == "WO-PAT-PCT" && a.Date is not null).Select(a => a.Date!).ToHashSet(StringComparer.Ordinal);
+            foreach (var item in cases)
+            {
+                var own = Above(item).Where(a => a.Type == "WO-PAT-PCT").Select(a => a.Date).FirstOrDefault(date => date is not null);
+                above.AddRange(Above(item)
+                    .Where(a => a.Type is not null && entryTypes.Contains(a.Type) && a.Date is not null)
+                    .Select(a => (Path.GetFileNameWithoutExtension(file) + "/" + item["key"] + " " + a.Level, a.Date!, own is null ? recorded.Contains(a.Date!) : a.Date == own)));
+            }
+        }
+
+        above.Should().NotBeEmpty();
+        above.Where(a => !a.Held).Select(a => a.Name + " " + a.Date).Should().BeEmpty();
+
+        static string? Fact(JsonNode item, string name) => item["facts"]![name]?.GetValue<string>();
+
+        static (string Level, string? Type, string? Date)[] Above(JsonNode item) =>
+        [
+            ("parent", Fact(item, "asset.parent.filingTypeCode"), Fact(item, "asset.parent.dates.filing")),
+            ("first application", Fact(item, "asset.parentChain.firstApplication.filingTypeCode"), Fact(item, "asset.parentChain.firstApplication.filingDate")),
+        ];
     }
 
     [Theory(DisplayName = "Authored drafts (negative): a golden case with another reason, or without a passed-over period, fails and names the case")]
@@ -99,7 +162,8 @@ public sealed partial class AuthoredDraftTests
     [Fact(DisplayName = "Authored drafts: a -NEXT rule has the cycle, scope, tests and slot of its start rule, so a payment never changes the series")]
     public void NextRule_IsTheSameSeries()
     {
-        var rules = RuleFiles().Select(Read).ToDictionary(rule => rule["ruleKey"]!.GetValue<string>(), StringComparer.Ordinal);
+        var rules = RuleFiles().Select(Read).Where(rule => rule["ruleType"]!.GetValue<string>() == "CycleSchedule")
+            .ToDictionary(rule => rule["ruleKey"]!.GetValue<string>(), StringComparer.Ordinal);
         var starts = rules.Keys.Where(key => !key.EndsWith("-NEXT", StringComparison.Ordinal)).ToList();
         rules.Should().HaveCount(starts.Count * 2);
         foreach (var key in starts)
@@ -112,6 +176,170 @@ public sealed partial class AuthoredDraftTests
 
             JsonNode.DeepEquals(start["match"]!["tests"], next["match"]!["tests"]).Should().BeTrue(key + " and its -NEXT rule must take the same rights");
         }
+    }
+
+    [Fact(DisplayName = "Authored drafts: a pending European divisional has the rule for its later years and the rule for the fees already due when it was filed")]
+    public void PendingEuropeanDivisional_HasBothRules()
+    {
+        var rules = RuleFiles().Select(Read).ToList();
+
+        MissingForEuropeanDivisionals(rules).Should().BeEmpty();
+
+        // Must fire: the content without one of the two.
+        MissingForEuropeanDivisionals(rules.Where(rule => rule["ruleKey"]!.GetValue<string>() != PendingDivisional)).Should().Equal("later years");
+        MissingForEuropeanDivisionals(rules.Where(rule => rule["ruleKey"]!.GetValue<string>() != PassedFees)).Should().Equal("fees already due");
+    }
+
+    [Fact(DisplayName = "Authored drafts: the fees already due when a European divisional is filed are Tasks with no completion Action and no renewal period; a direct application has none, and nor has a right whose renewal scope is off")]
+    public void PassedFees_StartNoSeries()
+    {
+        using var output = TempContent.Empty();
+        var tree = ContentTree.Load(Assemble(output));
+
+        var plan = PendingEuropean(tree, "EP-PAT-DIV", FilingRecorded);
+
+        var tasks = plan.Intents.Where(intent => intent.Rule.RuleKey == PassedFees).ToList();
+        tasks.Should().HaveCount(2).And.AllBeOfType<CreateTaskIntent>();
+        tasks.Cast<CreateTaskIntent>().Select(task => task.TypeCode).Should().AllBe("TASK.PAY_ACCRUED_ANNUITIES");
+        tree.Catalog!.FindTaskType("TASK.PAY_ACCRUED_ANNUITIES")!.RecordedActionCodes.Should().BeEmpty();
+
+        // The controls: the yearly fee has the completion Action that starts the -NEXT rules, and only the rule for later years raises a period.
+        tree.Catalog.FindTaskType("TASK.PAY_ANNUAL_MAINTENANCE_FEE")!.RecordedActionCodes.Should().Equal("COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE");
+        plan.Intents.OfType<RaiseRenewalIntent>().Select(raise => raise.Rule.RuleKey).Should().Equal(PendingDivisional);
+
+        PendingEuropean(tree, "EP-PAT-APP", FilingRecorded).Intents.Select(intent => intent.Rule.RuleKey).Distinct()
+            .Should().Equal("EP-PAT-ANNUITY-PENDING");
+
+        // The right's renewal scope (fact contract section 1.12): off and unknown plan nothing, a provider that decides keeps the dated Tasks,
+        // and a scope with no value is read as the contract's default, engine managed.
+        foreach (var (scope, made) in new[] { ("MONITOR_ONLY", 2), ((string?)null, 2), ("OFF", 0), ("UNKNOWN", 0) })
+        {
+            var scoped = PendingEuropean(tree, "EP-PAT-DIV", FilingRecorded, facts => facts[ScopeField] = scope is null ? FactValue.Null : FactValue.OfText(scope));
+            scoped.Intents.Where(intent => intent.Rule.RuleKey == PassedFees).Should().HaveCount(made, scope ?? "no value");
+            if (scope == "UNKNOWN")
+            {
+                // The yearly series tells a person about a scope nobody knows.
+                scoped.Diagnostics.Should().Contain(said => said.RuleKey == PendingDivisional && said.Kind == PlanDiagnosticKind.ScopeOff);
+            }
+        }
+
+        // A fact document without the scope is a missing fact, named, as for the yearly series.
+        var unstated = PendingEuropean(tree, "EP-PAT-DIV", FilingRecorded, facts => facts.Remove(ScopeField));
+        unstated.Intents.Where(intent => intent.Rule.RuleKey is PassedFees or PendingDivisional).Should().BeEmpty();
+        foreach (var key in new[] { PassedFees, PendingDivisional })
+        {
+            unstated.Diagnostics.Should().ContainSingle(said => said.RuleKey == key && said.Kind == PlanDiagnosticKind.MissingFact, key)
+                .Which.MissingFacts.Should().Equal(ScopeField);
+        }
+    }
+
+    [Theory(DisplayName = "Authored drafts: no plan for a pending European application asks for another stage, when it is filed, when a yearly fee is recorded and when a Task's date passes")]
+    [InlineData("EP-PAT-APP")]
+    [InlineData("EP-PAT-DIV")]
+    public void PendingEuropeanPlan_AsksForNoStage(string filingType)
+    {
+        using var output = TempContent.Empty();
+        var root = Assemble(output);
+        var tree = ContentTree.Load(root);
+
+        PendingEuropean(tree, filingType, FilingRecorded).Intents.Should().NotBeEmpty();
+        PendingEuropean(tree, filingType, "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE").Intents.Should().NotBeEmpty();
+        foreach (var action in new[] { FilingRecorded, "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "SYS.TASK.MISSED" })
+        {
+            StagesAskedFor(PendingEuropean(tree, filingType, action)).Should().BeEmpty(action);
+        }
+
+        // Must fire: a rule that moves a right to the grace stage when a Task's date passes, with no test on the lifecycle.
+        output.Write("tree/rules/EP/PAT-ANNUITY/EP-PAT-STAGE.json", StageRule);
+        StagesAskedFor(PendingEuropean(ContentTree.Load(root), filingType, "SYS.TASK.MISSED")).Should().Equal(GraceStage);
+    }
+
+    [Fact(DisplayName = "Authored drafts: the rules for a pending European application start at no stage of a right in force; the grace stage is one")]
+    public void PendingEuropeanRules_StartAtNoStageInForce()
+    {
+        const int inForce = 659490002;
+        var stages = JsonNode.Parse(File.ReadAllText(Path.Combine(RepoContent.Root, "..", "..", "scripts", "seed-data", "reference", "sprk_ipstage_ref.json")))!["rows"]!.AsArray()
+            .Where(row => row!["sprk_iptype"]!.GetValue<int>() == 659490000)
+            .ToLookup(row => row!["sprk_lifecycle"]!.GetValue<int>(), row => row!["sprk_code"]!.GetValue<string>());
+        stages[inForce].Should().Contain(GraceStage).And.Contain("GRANTED");
+
+        var pending = RuleFiles().Select(Read).Where(rule => rule["ruleKey"]!.GetValue<string>().StartsWith("EP-PAT-ANNUITY-PENDING", StringComparison.Ordinal))
+            .ToDictionary(rule => rule["ruleKey"]!.GetValue<string>(), rule => rule["cycle"]!["startStageCodes"]!.AsArray().Select(stage => stage!.GetValue<string>()).ToList(), StringComparer.Ordinal);
+
+        pending.Keys.Should().HaveCount(6);
+        foreach (var (key, starts) in pending)
+        {
+            starts.Should().NotBeEmpty(key).And.NotIntersectWith(stages[inForce], key);
+        }
+    }
+
+    private const string StageRule = """
+        {
+          "schemaVersion": "1.0", "domain": "Docketing", "ruleKey": "EP-PAT-STAGE", "version": 1, "title": "Test rule", "ruleType": "FieldDerivation", "assurance": "authored-draft",
+          "effective": { "from": "2020-01-01" }, "governingDate": { "kind": "actionBaseDate" }, "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
+          "match": { "trigger": "SYS.TASK.MISSED", "tests": [] }, "hitPolicy": "Collect", "slot": "EP-PAT-STAGE",
+          "outcomes": [{ "type": "UpdateField", "gate": "Confirm", "field": "asset.status.stageCode", "valueKind": "code", "value": "IN_GRACE_PERIOD" }],
+          "sources": [{ "authorityCode": "EPC-R51", "part": "general", "locator": "Rule 51(2) EPC" }]
+        }
+        """;
+
+    /// <summary>The rules that start when a European divisional is filed: which of the two kinds is not there.</summary>
+    private static List<string> MissingForEuropeanDivisionals(IEnumerable<JsonObject> rules)
+    {
+        var types = rules
+            .Where(rule => rule["scope"]!["offices"]!.AsArray().Any(office => office!.GetValue<string>() == "EP") && rule["match"]!["trigger"]!.ToJsonString() == "\"" + FilingRecorded + "\"")
+            .Where(rule => rule["match"]!["tests"]!.AsArray().Any(test => test!["attr"]!.GetValue<string>() == "asset.filingType.code"
+                && test["test"]!.GetValue<string>() == "in" && test["values"]!.AsArray().Any(value => value!.GetValue<string>() == "EP-PAT-DIV")))
+            .Select(rule => rule["ruleType"]!.GetValue<string>())
+            .ToHashSet(StringComparer.Ordinal);
+        return new[] { (Type: "CycleSchedule", Name: "later years"), (Type: "DeadlineFamily", Name: "fees already due") }.Where(kind => !types.Contains(kind.Type)).Select(kind => kind.Name).ToList();
+    }
+
+    private static IEnumerable<string?> StagesAskedFor(OutcomePlan plan) =>
+        plan.Intents.OfType<UpdateFieldIntent>().Where(update => update.Field == StageField).Select(update => update.Value?.Text);
+
+    /// <summary>
+    /// The whole release evaluated for a pending European application whose first application was filed 2020-03-15: at its filing nothing is recorded yet, and at every
+    /// other Action years 3 and 4 are.
+    /// </summary>
+    private static OutcomePlan PendingEuropean(ContentTree tree, string filingType, string action, Action<Dictionary<string, FactValue>>? change = null)
+    {
+        var first = new LocalDate(2020, 3, 15);
+        var filed = filingType == "EP-PAT-DIV" ? new LocalDate(2023, 2, 1) : first;
+        var on = action == FilingRecorded ? filed : new LocalDate(2023, 4, 3);
+        var recorded = action == FilingRecorded ? FactValue.Null : FactValue.OfInteger(4);
+        var facts = new Dictionary<string, FactValue>(StringComparer.Ordinal)
+        {
+            ["asset.ipType"] = FactValue.OfText("PATENT"),
+            ["asset.office.st3Code"] = FactValue.OfText("EP"),
+            ["asset.filingType.code"] = FactValue.OfText(filingType),
+            [StageField] = FactValue.OfText("EXAMINATION"),
+            ["asset.status.lifecycle"] = FactValue.OfText("PENDING"),
+            ["asset.parentChain.firstApplication.filingTypeCode"] = FactValue.OfText("EP-PAT-APP"),
+            ["asset.parentChain.firstApplication.filingDate"] = FactValue.OfDate(first),
+            ["asset.dates.filing"] = FactValue.OfDate(filed),
+            ["asset.renewal.lastRecordedPeriod"] = recorded,
+            ["asset.renewal.lastPaidPeriod"] = recorded,
+            ["asset.renewal.openPeriodNumber"] = FactValue.Null,
+            [ScopeField] = FactValue.OfText("ENGINE_MANAGED"),
+            ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
+            ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT"),
+        };
+        change?.Invoke(facts);
+        return Evaluator.Evaluate(new EvaluationContext
+        {
+            Action = new EvaluationAction { ActionId = "pending", TypeCode = action, BaseDate = on },
+            Facts = FactSnapshot.Create(facts),
+            Rules = tree.Rules.Select(rule => CompiledRule.Compile(rule.Document!)).ToList(),
+            Calendars = tree.Calendars,
+            Parameters = tree.Parameters,
+            Catalog = tree.Catalog,
+            Settings = new EvaluationSettings { EngineVersion = "authored" },
+            AsOf = on,
+            CalendarKnownAt = Instant.FromUtc(2026, 12, 9, 0, 0),
+            OpenBlocks = [],
+        });
     }
 
     private static List<string> RuleFiles() =>

@@ -40,6 +40,8 @@ internal static class NotifyHandlerStandIns
         // Task 405a: never called; uninitialized, so no second W3 construction site exists even in a test (IpRenewalWriterConstructionGuardTests).
         services.TryAddScoped(_ => (IpRenewalPeriodWriter)RuntimeHelpers.GetUninitializedObject(typeof(IpRenewalPeriodWriter)));
         services.AddScoped(_ => (CompletionActionEnqueuer)RuntimeHelpers.GetUninitializedObject(typeof(CompletionActionEnqueuer))); // never called
+        services.TryAddSingleton(_ => (Sprk.Bff.Api.Services.Finance.Files.StoredFileService)RuntimeHelpers.GetUninitializedObject(typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileService))); // never called
+        services.TryAddScoped(_ => Shared.Ip.IpPeriodCloseSamples.NoStatements()); // IP's own reader, which IpModule registers (task 405ad)
         return services;
     }
 }

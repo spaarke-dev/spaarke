@@ -125,10 +125,10 @@ public sealed class CandidateRegistrationTests
         services.AddSingleton(Flag("true"));
         var recorder = new CandidateActionRecorder(
             (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), world.Mock.Object, world.Store(),
-            (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), world.Lease, NullLogger<CandidateActionRecorder>.Instance);
+            (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), world.Lease, TimeProvider.System, NullLogger<CandidateActionRecorder>.Instance);
         services.AddScoped(_ => new CandidateResumer(
             world.Store(), new CandidateDispositions(world.Store(), new FakeCandidateAccess(), recorder, TimeProvider.System, NullLogger<CandidateDispositions>.Instance),
-            recorder, world.Notifier(new FakeCandidateAccess()), world.Mock.Object, TimeProvider.System, NullLogger<CandidateResumer>.Instance));
+            recorder, world.Notifier(new FakeCandidateAccess()), TimeProvider.System, NullLogger<CandidateResumer>.Instance));
         services.AddScoped(_ => new CandidateRegisterCheck(
             world.Store(), world.Register, recorder, new FakeCandidateAccess(), world.Notifier(new FakeCandidateAccess()), world.Mock.Object, TimeProvider.System,
             NullLogger<CandidateRegisterCheck>.Instance));
@@ -152,7 +152,7 @@ public sealed class CandidateRegistrationTests
                 DispositionedBy = Cand.Person,
                 DispositionedAt = world.Clock.GetUtcNow(),
                 FinishTries = CandidateResumer.MaxTries + 1,
-                StopReason = CandidateResumer.RightClosed,
+                StopReason = CandidateStop.RightClosed,
             });
             world.OutboxLookupFaults = true;
         }

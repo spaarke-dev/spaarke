@@ -118,7 +118,8 @@ public class UploadFinalizationSameNameDocumentNamesTests
         var payload = world.Payload(new List<string> { SameName });
 
         (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
-        (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
+        (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).Retryable.Should().BeTrue("#4848: delivered again");
+        (await world.Worker.ProcessAsync(world.Message(payload) with { Attempt = 2 }, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         world.Children().Select(c => c.Name).Should().Equal(SameName, "report (2).pdf");
         world.Drive.Paths.Should().HaveCount(2);

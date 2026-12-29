@@ -863,3 +863,37 @@ describe('docket-review-queue - registration (rules-engine task 600)', () => {
     expect(resolved).toBe(require('../DocketReviewQueueWidget').DocketReviewQueueWidget);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Tests: docketing - the Docketing tab (spaarke-rules-engine-r1 task 609)
+// ---------------------------------------------------------------------------
+
+describe('docketing - registration (rules-engine task 609)', () => {
+  beforeEach(() => {
+    loadRegistrations();
+  });
+
+  it('is registered as one tab with an order of its own', () => {
+    const meta = registry.getWorkspaceWidgetMetadata('docketing')!;
+    expect(meta.displayName).toBe('Docketing');
+    expect(meta.allowMultiple).toBe(false);
+    const same = registry
+      .getAllWorkspaceWidgetTypes()
+      .filter((t: string) => registry.getWorkspaceWidgetMetadata(t)?.defaultOrder === meta.defaultOrder);
+    expect(same).toEqual(['docketing']);
+  });
+
+  it('declares an explicit Assistant-contract opt-out with a reason (FR-15)', () => {
+    const declared = registry.getWorkspaceWidgetMetadata('docketing')!.assistantContract as {
+      optOut?: boolean;
+      reason?: string;
+    };
+    expect(declared.optOut).toBe(true);
+    expect(declared.reason).toMatch(/end only when the person dismisses them/);
+  });
+
+  it('resolves to the real DocketingWidget, not the GenericTextWidget fallback', async () => {
+    const resolved = await registry.resolveWorkspaceWidget('docketing');
+    expect(resolved).toBe(require('../DocketingWidget').DocketingWidget);
+  });
+});

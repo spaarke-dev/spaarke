@@ -3658,7 +3658,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // While the matched job has not finished creating its documents they are not all there to be counted: no add yet,
             // the duplicate answer (the pane tells the user to save again if they do not appear). This runs after the
             // caller's rights, so a refused caller learns nothing from what the app holds.
-            if (await _attachmentAddPlanner.IsFinalizationPendingAsync(existingJob, idempotencyKey, cancellationToken))
+            if (await _attachmentAddPlanner.IsFinalizationPendingAsync(existingJob, candidate.Id, idempotencyKey, cancellationToken))
             {
                 return null;
             }

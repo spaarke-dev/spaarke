@@ -1126,6 +1126,37 @@ safeRegisterWidget(
 );
 
 // ---------------------------------------------------------------------------
+// spaarke-rules-engine-r1 task 609 - Docketing
+//
+// The person's rules notices, and the review queue above as its second view.
+// The Console opens it as the Docketing workspace, through LegalWorkspace's
+// `docketing` section (docketing.registration.ts). It takes no mount data.
+// ---------------------------------------------------------------------------
+
+const DOCKETING_OPT_OUT = assistantContractOptOut(
+  'Docketing - the notices are the person’s own and end only when the person dismisses them, and a person decides each ' +
+    'suggested Action; the Assistant neither queries nor acts on either (outside R3 FR-06/07 scope).'
+);
+
+safeRegisterWidget(
+  'docketing',
+  {
+    displayName: 'Docketing',
+    category: 'data',
+    icon: 'CalendarClockRegular',
+    allowMultiple: false,
+    // defaultOrder=250: after the Docket review queue (249).
+    defaultOrder: 250,
+    // FR-15 (task 050): explicit opt-out - see DOCKETING_OPT_OUT.
+    assistantContract: DOCKETING_OPT_OUT,
+  },
+  () =>
+    import('./DocketingWidget').then(m => ({
+      default: m.DocketingWidget as unknown as import('../../types/widget-types').WorkspaceWidgetComponent,
+    }))
+);
+
+// ---------------------------------------------------------------------------
 // ai-spaarke-ai-workspace-UI-r1 #7 (2026-06-08) — Metrics dashboards
 //
 // Each dashboard ("Matters Report", "Invoice Report", "Project Report", …) is

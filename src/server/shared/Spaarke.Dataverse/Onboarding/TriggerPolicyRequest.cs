@@ -26,6 +26,9 @@ public sealed record TriggerPolicyRequest
     /// <summary>The earliest date a request or a batch date may name: Dataverse's date columns start here.</summary>
     public static readonly DateOnly MinDate = new(1753, 1, 1);
 
+    /// <summary>The latest day a Dataverse date column takes.</summary>
+    public static readonly DateOnly MaxDate = new(9999, 12, 30);
+
     private static readonly string[] Properties = ["document", "preset", "recordCutoff"];
 
     private TriggerPolicyRequest(string preset, DateOnly? recordCutoff, ImportTriggerPolicy? document, string canonical)
@@ -146,15 +149,15 @@ public sealed record TriggerPolicyRequest
     }
 
     /// <summary>
-    /// An absolute <c>yyyy-MM-dd</c> date from <see cref="MinDate"/> on. Anything relative ("today", "-30d"), malformed, or earlier
-    /// than a Dataverse date column holds is false.
+    /// An absolute <c>yyyy-MM-dd</c> date from <see cref="MinDate"/> to <see cref="MaxDate"/>. Anything relative ("today", "-30d"),
+    /// malformed, or outside what a Dataverse date column holds is false.
     /// </summary>
     public static bool TryParseDate(string? text, out DateOnly date)
     {
         date = default;
         return text is { Length: 10 }
             && DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
-            && date >= MinDate;
+            && date >= MinDate && date <= MaxDate;
     }
 
     private static ParseResult Valid(string preset, DateOnly? cutoff, ImportTriggerPolicy? document, Action<Utf8JsonWriter> write)

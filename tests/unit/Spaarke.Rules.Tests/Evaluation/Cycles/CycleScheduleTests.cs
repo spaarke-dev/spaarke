@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using NodaTime;
+using Spaarke.Rules.Dates;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -61,6 +62,7 @@ public sealed class CycleScheduleTests
             ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
             ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
             ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT"),
             ["asset.renewalInstruction.serviceStartDate"] = FactValue.Null,
             ["asset.renewalInstruction.belowFromPeriod"] = FactValue.Null,
         };
@@ -194,6 +196,7 @@ public sealed class CycleScheduleTests
         ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
         ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
         ("asset.renewalInstruction.fromPeriod", FactValue.Null),
+        ("asset.renewalInstruction.source", FactValue.OfText("DEFAULT")),
     ]);
 
     [Fact(DisplayName = "AC-2: a US trademark gets its Section 8/15 declaration Task and its Section 8/9 renewal Task")]
@@ -360,7 +363,7 @@ public sealed class CycleScheduleTests
             c["instructionLead"] = "P1M";
             c["instructionCloseMode"] = "quick";
         });
-        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.code", FactValue.OfText("PAY_AUTO")), ("asset.renewalInstruction.fromPeriod", FactValue.OfInteger(1))]);
+        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.code", FactValue.OfText("PAY_AUTO")), ("asset.renewalInstruction.fromPeriod", FactValue.OfInteger(1)), (InstructionSource, FactValue.OfText("RIGHT"))]);
         var plan = Run(rule, facts);
         Assert.DoesNotContain("period:1/instruction", Tasks(plan).Keys);
         Assert.Equal(Date("2027-01-15"), Raise(plan).InstructionDeadline);
@@ -623,6 +626,7 @@ public sealed class CycleScheduleTests
         ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
         ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
         ("asset.renewalInstruction.fromPeriod", FactValue.Null),
+        ("asset.renewalInstruction.source", FactValue.OfText("DEFAULT")),
     ]);
 
     public static TheoryData<string?, string> TrademarkOrigins() => new()
@@ -845,6 +849,202 @@ public sealed class CycleScheduleTests
 
         // After the accumulated period is recorded (as period 1-4 paid), the next is annuity 5.
         Assert.Equal(5, Raise(Run(rule, Patent(Date("2024-09-18"), 4, 4), baseDate: Date("2024-09-18"))).PeriodNumber);
+    }
+
+    /// <summary>Year 5 onward, counted from the filing date and paid by the month end, with the years up to a late grant in one payment three months after it.</summary>
+    private static JsonObject AfterLateGrant(string? through, bool endOfMonth, Action<JsonObject>? cycle = null) => Annuity(c =>
+    {
+        c["firstTermNumber"] = 5;
+        c["firstPeriod"] = "P4Y";
+        c["until"] = new JsonObject { ["kind"] = "count", ["count"] = 16 };
+        c["grace"] = new JsonObject { ["period"] = "P6M", ["asTier"] = false };
+        c["endOfMonth"] = true;
+        c["roll"] = new JsonObject { ["mode"] = "none" };
+        c["accumulatedAtGrant"] = new JsonObject { ["mode"] = "toGrantDate", ["dueOffset"] = "P3M" };
+        if (through is not null)
+        {
+            c["accumulatedAtGrant"]!["through"] = through;
+        }
+
+        if (endOfMonth)
+        {
+            c["accumulatedAtGrant"]!["endOfMonth"] = true;
+        }
+
+        cycle?.Invoke(c);
+    });
+
+    [Theory(DisplayName = "405am: the payment after the grant takes the terms its through member says, before any month-end move; its month end moves the due day and not the late end")]
+    [InlineData("2018-09-20", "2024-07-01", null, false, 5, 6, "2024-10-01", "2025-04-30")]
+    [InlineData("2018-09-20", "2024-07-01", "grant", false, 5, 6, "2024-10-01", "2025-04-30")]
+    [InlineData("2018-09-20", "2024-07-01", "dueDay", false, 5, 7, "2024-10-01", "2025-04-30")]
+    [InlineData("2018-09-20", "2024-07-01", null, true, 5, 6, "2024-10-31", "2025-04-30")]
+    [InlineData("2018-09-20", "2024-07-01", "dueDay", true, 5, 7, "2024-10-31", "2025-04-30")]
+    // The anniversary decides, not the month end it moves to: after it and before the month end the grant takes that year too.
+    [InlineData("2018-03-15", "2023-03-28", null, false, 5, 5, "2023-06-28", "2023-12-31")]
+    [InlineData("2018-03-15", "2023-03-28", "dueDay", false, 5, 6, "2023-06-28", "2023-12-31")]
+    // The day three months after the grant decides, not its month end: the anniversary on that day is in, the one the day after is not.
+    [InlineData("2018-10-15", "2024-07-15", "dueDay", true, 5, 7, "2024-10-31", "2025-04-30")]
+    [InlineData("2018-10-15", "2024-07-14", "dueDay", true, 5, 6, "2024-10-31", "2025-04-30")]
+    // A day three months later that the month does not have.
+    [InlineData("2020-02-29", "2023-11-30", "dueDay", true, 5, 5, "2024-02-29", "2024-08-31")]
+    [InlineData("2020-03-01", "2023-11-30", "dueDay", true, 5, 5, "2024-03-31", "2024-09-30")]
+    public void AccumulatedAtGrant_ThroughAndEndOfMonth(string filing, string grant, string? through, bool endOfMonth, int first, int last, string due, string lateEnd)
+    {
+        var plan = Run(AfterLateGrant(through, endOfMonth), Filed(filing, Date(grant)), baseDate: Date(grant), asOf: Date(grant));
+
+        var raise = Raise(plan);
+        Assert.Equal((first, last), (raise.PeriodNumber, raise.ThroughPeriodNumber ?? raise.PeriodNumber));
+        Assert.Equal((Date(due), Date(lateEnd)), (raise.DueDate, raise.GraceEnd!.Value));
+        Assert.Equal(Date(due), Assert.Single(Tasks(plan)).Value.ComputedDate);
+
+        // Once it is recorded the next year has its own days, whatever the payment took.
+        var next = Raise(Run(AfterLateGrant(through, endOfMonth), Filed(filing, Date(grant), last), baseDate: Date(grant), asOf: Date(grant)));
+        Assert.Equal((last + 1, null), (next.PeriodNumber, next.ThroughPeriodNumber));
+        Assert.Equal(DateOperators.EndOfMonth(Date(filing).PlusYears(last)), next.DueDate);
+    }
+
+    [Fact(DisplayName = "405am: the late end counts from the due date, moved to its month end, where the cycle says that it does")]
+    public void AccumulatedAtGrant_LateEndFromTheDueDate()
+    {
+        LocalDate LateEnd(string? origin) => Raise(Run(
+            AfterLateGrant("dueDay", true, c =>
+            {
+                c["endOfMonth"] = false;
+                if (origin is not null)
+                {
+                    c["graceAndWindowFrom"] = origin;
+                }
+            }),
+            Filed("2018-09-20", Date("2024-07-10")), baseDate: Date("2024-07-10"), asOf: Date("2024-07-10"))).GraceEnd!.Value;
+
+        Assert.Equal((Date("2025-04-10"), Date("2025-04-10"), Date("2025-04-30")), (LateEnd(null), LateEnd("anchor"), LateEnd("due")));
+    }
+
+    [Fact(DisplayName = "405am: the two members change nothing for a right with no payment after its grant, and the stated default changes nothing at all; only the hash of the rule's own text differs")]
+    public void AccumulatedAtGrant_NoPayment_SamePlan()
+    {
+        string Bytes(string? through, bool endOfMonth, string grant, long? recorded = null) => System.Text.RegularExpressions.Regex.Replace(
+            System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(
+                Run(AfterLateGrant(through, endOfMonth), Filed("2020-03-15", Date(grant), recorded), baseDate: Date(grant), asOf: Date(grant)))),
+            "\"contentHash\":\"sha256:[0-9a-f]+\"",
+            "\"contentHash\":\"\"");
+
+        // Granted more than three months before the fourth anniversary, and a late grant whose payment is recorded.
+        Assert.Equal(Bytes(null, false, "2023-06-10"), Bytes("dueDay", true, "2023-06-10"));
+        Assert.Equal(Bytes(null, false, "2024-05-10", 5), Bytes("dueDay", true, "2024-05-10", 5));
+
+        Assert.Equal(Bytes(null, false, "2024-05-10"), Bytes("grant", false, "2024-05-10"));
+        Assert.NotEqual(Bytes(null, false, "2024-05-10"), Bytes(null, true, "2024-05-10"));
+    }
+
+    /// <summary>Years 5 to 7 together, last day 2024-10-31, late until 2025-04-30; year 8 is due 2025-09-30.</summary>
+    private static OutcomePlan OfLateGrant(JsonObject rule, long? recorded = null, long? open = null, string asOf = "2024-10-15", ActionRegarding? regarding = null, params (string Name, FactValue Value)[] extra) =>
+        Run(rule, With(Filed("2018-09-20", Date("2024-07-01"), recorded, open), extra), baseDate: Date("2024-07-01"), asOf: Date(asOf), regarding: regarding);
+
+    private static (int First, int Last) Years(OutcomePlan plan) => Raise(plan) is var raise ? (raise.PeriodNumber, raise.ThroughPeriodNumber ?? raise.PeriodNumber) : default;
+
+    [Theory(DisplayName = "405am: when what is recorded, not payable or paid at the parent ends inside the payment after the grant, the years after it are planned, with the days of the whole payment")]
+    [InlineData(null, 5, 7)]
+    [InlineData(4, 5, 7)]
+    [InlineData(5, 6, 7)]
+    [InlineData(6, 7, 7)]
+    [InlineData(7, 8, 8)]
+    [InlineData(8, 9, 9)]
+    public void AccumulatedAtGrant_RestAfterWhatIsDone(int? done, int first, int last)
+    {
+        var (rule, parents) = (AfterLateGrant("dueDay", true), AfterLateGrant("dueDay", true, c => c["inheritPaidTermsFromParent"] = true));
+        var plans = new[]
+        {
+            OfLateGrant(rule, done),
+            OfLateGrant(rule, extra: ("asset.renewal.lastNotPayablePeriod", Int(done))),
+            OfLateGrant(parents, extra: ("asset.parent.lastPaidPeriod", Int(done))),
+        };
+
+        var whole = OfLateGrant(rule);
+        foreach (var plan in plans)
+        {
+            Assert.Empty(plan.Diagnostics);
+            Assert.Equal((first, last), Years(plan));
+            var (raise, task) = (Raise(plan), Assert.Single(Tasks(plan)).Value);
+            Assert.Equal(("period:" + first, "period:" + first + "/due"), (raise.MemberKey, task.MemberKey));
+            if (last > 7)
+            {
+                continue;
+            }
+
+            Assert.Equal((Date("2024-10-31"), (LocalDate?)Date("2025-04-30")), (raise.DueDate, raise.GraceEnd));
+            Assert.Equal((Date("2024-10-31"), Date("2024-10-31"), (LocalDate?)Date("2025-04-30")), (task.DueDate, task.ComputedDate, task.FinalDueDate));
+            Assert.Equal(Raise(whole).Trace.Steps, raise.Trace.Steps);
+            Assert.Equal(first == last ? null : first + "-" + last + " accumulated at grant", TraceFact(raise, "cycle.terms"));
+            Assert.Equal(first == 5, raise.IntentId == Raise(whole).IntentId);
+            Assert.Equal(first == 5, task.IntentId == Assert.Single(Tasks(whole)).Value.IntentId);
+        }
+    }
+
+    [Fact(DisplayName = "405am: the rest of the payment after the grant is planned whichever terms the payment takes; a block of terms is one fee and is never planned in part")]
+    public void AccumulatedAtGrant_RestWithoutTheMembers_NeverOfABlock()
+    {
+        var plain = Raise(OfLateGrant(AfterLateGrant(null, false), 5));
+        Assert.Equal((6, null, Date("2024-10-01")), (plain.PeriodNumber, plain.ThroughPeriodNumber, plain.DueDate));
+
+        var blocks = AfterLateGrant(null, false, c =>
+        {
+            c.Remove("accumulatedAtGrant");
+            c["termsPerBlock"] = 3;
+        });
+        Assert.Equal((5, 7), Years(OfLateGrant(blocks, 4)));
+        Assert.Equal((8, 10), Years(OfLateGrant(blocks, 5)));
+        Assert.Equal((8, 10), Years(OfLateGrant(blocks, 6)));
+
+        // Beside the payment after the grant, the blocks are those after it.
+        var both = AfterLateGrant("dueDay", true, c => c["termsPerBlock"] = 3);
+        Assert.Equal((7, 7), Years(OfLateGrant(both, 6)));
+        Assert.Equal((8, 10), Years(OfLateGrant(both, 7)));
+        Assert.Equal((11, 13), Years(OfLateGrant(both, 8)));
+    }
+
+    [Theory(DisplayName = "405am: an open year of the payment after the grant is planned with the years after what is recorded; one that is not after it gives the whole payment, as before")]
+    [InlineData(null, 5, 5, 7)]
+    [InlineData(null, 7, 5, 7)]
+    [InlineData(4, 6, 5, 7)]
+    [InlineData(5, 6, 6, 7)]
+    [InlineData(5, 7, 6, 7)]
+    [InlineData(6, 7, 7, 7)]
+    [InlineData(6, 5, 5, 7)]
+    [InlineData(6, 6, 5, 7)]
+    [InlineData(6, 8, 8, 8)]
+    public void AccumulatedAtGrant_RestWithAnOpenYear(int? recorded, int open, int first, int last) =>
+        Assert.Equal((first, last), Years(OfLateGrant(AfterLateGrant("dueDay", true), recorded, open)));
+
+    [Fact(DisplayName = "405am: a year of the payment after the grant that was abandoned or not paid ends the series, as before")]
+    public void AccumulatedAtGrant_NoRestAfterAnAbandonedYear()
+    {
+        var rule = AfterLateGrant("dueDay", true);
+        Nothing(PlanDiagnosticKind.Abandoned, OfLateGrant(rule, 6, extra: ("asset.renewal.lastPaidPeriod", Int(5))));
+        Nothing(PlanDiagnosticKind.Abandoned, OfLateGrant(rule, 6, extra: ("asset.renewal.lastPaidPeriod", FactValue.Null)));
+        Nothing(PlanDiagnosticKind.Abandoned, OfLateGrant(rule, regarding: new ActionRegarding { BlockId = "period", MemberKey = "period:5/due", Outcome = ContentCompletionOutcome.Abandoned }));
+    }
+
+    [Theory(DisplayName = "405am: the limit of a reinstatement inside the payment after the grant leaves the years after it, planned while they could be paid on the day of the reinstatement, else passed over")]
+    [InlineData(5, null, null, null, "2024-12-01", 6, 7, "")]
+    [InlineData(6, null, null, null, "2024-12-01", 7, 7, "")]
+    [InlineData(6, 6, null, null, "2024-12-01", 7, 7, "")] // the lapsed year is at the limit
+    [InlineData(5, 6, 6, null, "2024-12-01", 7, 7, "")]
+    [InlineData(5, null, null, 6, "2024-12-01", 6, 7, "")]
+    [InlineData(6, null, null, null, "2025-05-01", 8, 8, "7-7")]
+    [InlineData(6, null, null, 8, "2025-05-01", 8, 8, "7-7")]
+    [InlineData(7, null, null, null, "2024-12-01", 8, 8, "")]
+    public void AccumulatedAtGrant_RestAfterAReinstatementsLimit(int limit, int? recorded, int? paid, int? open, string on, int first, int last, string passedOver)
+    {
+        var plan = OfLateGrant(AfterLateGrant("dueDay", true), recorded, open, on, extra:
+        [
+            ("asset.renewal.lastPaidPeriod", Int(paid)), ("asset.renewal.reinstatement.skippedThroughPeriod", Int(limit)),
+            ("asset.renewal.reinstatement.reinstatedOn", FactValue.OfDate(Date(on))), ("asset.renewal.reinstatement.hasDesignItemRows", FactValue.OfBoolean(false)),
+        ]);
+
+        Assert.Equal((first, last), Years(plan));
+        Assert.Equal(passedOver, string.Join(" ", plan.PassedOver.Select(p => p.Period + "-" + p.ThroughPeriod)));
     }
 
     [Theory(DisplayName = "P11: the accumulated modes whose meaning is not settled are reported, never guessed")]
@@ -1089,7 +1289,7 @@ public sealed class CycleScheduleTests
     private static FactSnapshot ServiceStartFacts(string serviceStart, string instruction)
     {
         const string Fact = "asset.renewalInstruction.serviceStartDate";
-        var facts = Patent(Date("2024-09-18"), 3, 3, extra: [(InstructionCode, FactValue.OfText(instruction))]);
+        var facts = Patent(Date("2024-09-18"), 3, 3, extra: [(InstructionCode, FactValue.OfText(instruction)), (InstructionSource, FactValue.OfText("RIGHT"))]);
         return serviceStart switch
         {
             "missing" => Without(facts, Fact),
@@ -1152,6 +1352,7 @@ public sealed class CycleScheduleTests
     private const string ScopeCode = "asset.renewalScope.code";
     private const string InstructionCode = "asset.renewalInstruction.code";
     private const string InstructionFrom = "asset.renewalInstruction.fromPeriod";
+    private const string InstructionSource = "asset.renewalInstruction.source";
 
     /// <summary>The maintenance rule with an instruction Task type, reminders and assignee roles: everything a closed record must not carry over.</summary>
     private static JsonObject Instructed() => Maintenance(c =>
@@ -1165,7 +1366,8 @@ public sealed class CycleScheduleTests
 
     private static FactSnapshot Scoped(string scope, string instruction = "ASK", long? from = null, long? lastRecorded = null, long? lastPaid = null, long? open = null) =>
         Patent(Date("2023-08-15"), lastRecorded, lastPaid, open,
-            [(ScopeCode, FactValue.OfText(scope)), (InstructionCode, FactValue.OfText(instruction)), (InstructionFrom, Int(from))]);
+            [(ScopeCode, FactValue.OfText(scope)), (InstructionCode, FactValue.OfText(instruction)), (InstructionFrom, Int(from)),
+                (InstructionSource, FactValue.OfText(instruction == "ASK" && from is null ? "DEFAULT" : "RIGHT"))]);
 
     private static IEnumerable<string> Members(OutcomePlan plan) => plan.Intents.Select(i => i.MemberKey);
 
@@ -1313,7 +1515,7 @@ public sealed class CycleScheduleTests
             var decision = "\"standingDecision\":\"" + (instruction == "ASK" ? "NONE" : instruction) + "\",";
             var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
             Assert.Contains(decision, json, StringComparison.Ordinal);
-            const string level = "{\"name\":\"asset.renewalInstruction.code\",\"value\":\"PAY_AUTO\"},{\"name\":\"asset.renewalInstruction.fromPeriod\"},";
+            const string level = "{\"name\":\"asset.renewalInstruction.code\",\"value\":\"PAY_AUTO\"},{\"name\":\"asset.renewalInstruction.fromPeriod\"},{\"name\":\"asset.renewalInstruction.source\",\"value\":\"RIGHT\"},";
             Assert.Equal(instruction == "ASK" ? 0 : plan.Intents.Count, json.Split(level).Length - 1);
             var before = json.Replace(decision, string.Empty, StringComparison.Ordinal).Replace(level, string.Empty, StringComparison.Ordinal);
             Assert.Equal(EligiblePlanHashBefore405f, HashOf(before));
@@ -1360,7 +1562,7 @@ public sealed class CycleScheduleTests
         Assert.Equal(["period:3", "period:3/due"], Members(Plan(2, 2, 3)));
 
         // A do-not-renew period that IP recorded as abandoned plans nothing more: the record Task is not planned twice.
-        Nothing(PlanDiagnosticKind.Abandoned, Run(Annuity(), Patent(Date("2024-09-18"), 3, 2, extra: [(InstructionCode, FactValue.OfText("DO_NOT_RENEW"))]), baseDate: Date("2024-09-18")));
+        Nothing(PlanDiagnosticKind.Abandoned, Run(Annuity(), Patent(Date("2024-09-18"), 3, 2, extra: [(InstructionCode, FactValue.OfText("DO_NOT_RENEW")), (InstructionSource, FactValue.OfText("RIGHT"))]), baseDate: Date("2024-09-18")));
     }
 
     // ── re-entry through the completion Action (task 108) ───────────────────────────────────────────────────────────

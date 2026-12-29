@@ -13,6 +13,7 @@ using Moq;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
@@ -125,6 +126,63 @@ public sealed class IntakeMailboxStepTests
                 return base.RunAsync(mail, ct);
             }
         }
+    }
+
+    // ── #4825: a job sent again after the markers of its run expired ───────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task AnUnfinishedEmail_SentAgainAfterItsMarkersExpired_IsNeverDone_WhateverTheDoorDidMeanwhile(bool intake, bool duplicateBefore)
+    {
+        var (world, madeAt) = await UnfinishedAndExpiredAsync(intake);
+        var stepRuns = world.StepRuns;
+        if (duplicateBefore)
+        {
+            // The mailbox lists the email once more: a new job, so an ordinary duplicate. It says nothing about the first run.
+            (await world.Mail.DeliverAsync(jobId: Guid.NewGuid())).Status.Should().Be(JobStatus.Completed);
+            world.Mail.Restart();
+        }
+
+        (await world.Mail.DeliverAsync(createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.Mail.Has(InboundRun.Finished).Should().BeFalse();
+        (world.StepRuns - stepRuns).Should().Be(intake ? 1 : 0, "the door is asked once for an email whose run is not repeated");
+    }
+
+    [Fact]
+    public async Task AResendThatTheMailboxDidNotAnswer_StillTellsThatTheNextOneIsTooLate()
+    {
+        var (world, madeAt) = await UnfinishedAndExpiredAsync(intake: true);
+        world.Mail.MailboxNotFound = "MailboxNotEnabledForRESTAPI";
+        (await world.Mail.DeliverAsync(JobContract.MaxDeliveryCount, createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+        world.Mail.MailboxNotFound = null;
+        world.Mail.Restart();
+
+        (await world.Mail.DeliverAsync(createdAt: madeAt)).Status.Should().Be(JobStatus.Poisoned);
+
+        world.Mail.Notices(InboundMailWorld.Reader).Should().Contain(n => n.GetAttributeValue<string>("body").Contains("too late"));
+    }
+
+    /// <summary>An email filed without one of its files, dead-lettered; storage works again and its markers have expired.</summary>
+    private static async Task<(DoorWorld World, DateTimeOffset MadeAt)> UnfinishedAndExpiredAsync(bool intake)
+    {
+        var world = new DoorWorld();
+        world.SetMailbox(InboundMailWorld.MailboxId, intake);
+        world.Mail.Fault = operation => operation.StartsWith("upload", StringComparison.Ordinal) && operation.EndsWith("brief.docx", StringComparison.Ordinal)
+            ? new TimeoutException("storage unavailable")
+            : null;
+        var madeAt = world.Mail.Clock.Now;
+        for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount; delivery++)
+            await world.Mail.DeliverAsync(delivery, createdAt: madeAt);
+        world.Mail.Has(InboundRun.Started).Should().BeTrue();
+        world.Mail.Fault = null;
+        world.Mail.Restart(InboundRun.MarkerRetention + TimeSpan.FromDays(1));
+        return (world, madeAt);
     }
 
     [Fact]
@@ -407,6 +465,171 @@ public sealed class IntakeMailboxStepTests
         var body = world.Mail.All("appnotification").Last().GetAttributeValue<string>("body");
         body.Should().Contain(request.ToString("D")).And.EndWith(email.ToString("D"), "a longer text is cut at its end");
     }
+
+    [Theory(DisplayName = "A regarding type without a record: a person is told at once which record to repair, and nothing is tried again")]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_communicationthread")]
+    [InlineData("sprk_event")]
+    public async Task ARegardingTypeWithoutARecord(string on)
+    {
+        var world = new DoorWorld();
+        var type = new EntityReference("sprk_recordtype_ref", Guid.NewGuid()) { Name = "Matter Type Name" };
+        var row = Guid.NewGuid();
+        world.Filed = email =>
+        {
+            email["sprk_regardingrecordname"] = "The Name Of A Record";
+            if (on == "sprk_communication")
+            {
+                row = email.Id;
+                email["sprk_regardingrecordtype"] = type;
+                return;
+            }
+
+            world.Intake.Bed.Dataverse.Seed(new Entity(on, row)
+            {
+                [on == "sprk_event" ? "sprk_regardingrecordtype" : "sprk_regardingrecordtype_ref"] = type,
+                ["sprk_name"] = "The Name Of A Record",
+            });
+            if (on == "sprk_event")
+                email["sprk_associationprovenance"] = Trail(candidates: ("sprk_regardingevent", on, row));
+            else
+                email["sprk_communicationthread"] = new EntityReference(on, row);
+        };
+
+        await ShouldStartNothingAndTellAPersonAsync(world, world.Mail.DeliverAsync());
+
+        var body = world.Mail.All("appnotification").Last().GetAttributeValue<string>("body");
+        body.Should().Contain($"{on} {row:D} has a record type but no record").And.EndWith(world.Mail.Communication.Id.ToString("D"));
+        body.Should().NotContain("Name").And.NotContain(type.Id.ToString("D"));
+        string.Join("\n", world.Mail.Log).Should().Contain($"does not take it ({nameof(IntakeMailOutcome.RegardingWithoutRecord)}: {on} {row:D})");
+    }
+
+    [Fact(DisplayName = "The record to repair is told once per sender and day, apart from the sender's other emails, and always without a sender; the text is never cut")]
+    public async Task TheRecordToRepair_IsToldOnceADay()
+    {
+        var world = new DoorWorld();
+        (string, Guid) first = ("sprk_communicationthread", Guid.NewGuid()), second = ("sprk_servicerequest", Guid.NewGuid());
+        Task Tell(string id, Guid email, string? sender, (string, Guid)? record, int missing = 0, Guid? left = null) =>
+            world.Mail.Processor.AlertIntakeRefusedAsync(id, email, sender, missing, CancellationToken.None, left, record);
+        int Told() => world.Mail.All("appnotification").Count;
+
+        await Tell("a", Guid.NewGuid(), "sender", null);
+        var each = Told();
+        await Tell("b", Guid.NewGuid(), "sender", first);
+        Told().Should().Be(2 * each, "this sender was announced today, this record was not");
+        await Tell("c", Guid.NewGuid(), "sender", first);
+        Told().Should().Be(2 * each, "the same sender and record");
+        await Tell("d", Guid.NewGuid(), "another", first);
+        Told().Should().Be(3 * each, "another sender's email is told too");
+        await Tell("e", Guid.NewGuid(), "sender", second);
+        Told().Should().Be(4 * each, "another record");
+        await Tell("f", Guid.NewGuid(), null, first);
+        await Tell("g", Guid.NewGuid(), null, first);
+        Told().Should().Be(6 * each, "an email without a sender is always told");
+        await Tell("h", Guid.NewGuid(), "another", null);
+        Told().Should().Be(7 * each, "a told record does not announce its sender");
+
+        var (email, left) = (Guid.NewGuid(), Guid.NewGuid());
+        await Tell("i", email, "sender", first, missing: 12, left);
+        Told().Should().Be(8 * each);
+        world.Mail.All("appnotification").Last().GetAttributeValue<string>("body")
+            .Should().Contain(left.ToString("D")).And.Contain(first.Item2.ToString("D"))
+            .And.Contain("Further ones of this sender are told again only after a day.").And.EndWith(email.ToString("D"), "a longer text is cut at its end");
+    }
+
+    public enum Beside
+    {
+        ARestrictedMatter,
+        AnUnreadName,
+        ABrokenEvent,
+    }
+
+    [Theory(DisplayName = "A Restricted record beside a regarding type without a record: the email is refused as Restricted, whichever is asked first")]
+    [InlineData("the thread is broken", Beside.ARestrictedMatter)]
+    [InlineData("the thread is broken, the email answers a Restricted email")]
+    [InlineData("nothing else is broken", Beside.ABrokenEvent, Beside.ARestrictedMatter)]
+    [InlineData("nothing else is broken", Beside.ARestrictedMatter, Beside.ABrokenEvent)]
+    [InlineData("the thread is broken", Beside.ABrokenEvent, Beside.ARestrictedMatter)]
+    public async Task ARestrictedRecordBesideARecordToRepair(string shape, params Beside[] candidates)
+    {
+        var world = new DoorWorld();
+        if (shape.EndsWith("a Restricted email", StringComparison.Ordinal))
+        {
+            SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime - TimeSpan.FromHours(1));
+            var earlier = world.Mail.All("sprk_communication").Single();
+            earlier["sprk_accesspermission"] = new OptionSetValue(100000002);
+            world.Mail.Seed(earlier);
+            world.Mail.InternetMessageId = "<reply-1@firm.example>";
+            world.Mail.Headers.Add(("In-Reply-To", "<earlier@firm.example>"));
+        }
+
+        FileBeside(world, shape.StartsWith("the thread is broken", StringComparison.Ordinal), candidates);
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.Requests.Should().BeEmpty();
+        world.Intake.Uploads.Should().BeEmpty();
+        string.Join("\n", world.Mail.Log).Should().Contain($"does not take it ({nameof(IntakeMailOutcome.ContainerRefused)})")
+            .And.NotContain(nameof(IntakeMailOutcome.RegardingWithoutRecord));
+        world.Mail.All("appnotification").Last().GetAttributeValue<string>("body").Should().NotContain("record type");
+    }
+
+    [Theory(DisplayName = "An unread name beside a regarding type without a record: the email is retried, whichever is asked first")]
+    [InlineData(Beside.ABrokenEvent, Beside.AnUnreadName)]
+    [InlineData(Beside.AnUnreadName, Beside.ABrokenEvent)]
+    public async Task AnUnreadNameBesideARecordToRepair(params Beside[] candidates)
+    {
+        var world = new DoorWorld();
+        FileBeside(world, isThreadBroken: false, candidates);
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Requests.Should().BeEmpty();
+        world.Intake.Uploads.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "An email that answers one whose regarding type has no record: a person is told which record to repair")]
+    public async Task AnAnsweredEmailWithARegardingTypeWithoutARecord()
+    {
+        var world = new DoorWorld();
+        SeedReceived(world, world.Intake.Bed.Time.GetUtcNow().UtcDateTime - TimeSpan.FromHours(1));
+        var earlier = world.Mail.All("sprk_communication").Single();
+        earlier["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", Guid.NewGuid());
+        world.Mail.Seed(earlier);
+        world.Mail.InternetMessageId = "<reply-1@firm.example>";
+        world.Mail.Headers.Add(("In-Reply-To", "<earlier@firm.example>"));
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.Requests.Should().BeEmpty();
+        world.Mail.All("appnotification").Last().GetAttributeValue<string>("body")
+            .Should().Contain($"sprk_communication {earlier.Id:D} has a record type but no record");
+    }
+
+    /// <summary>Files the email on a thread, broken or not, with these records as its candidates, in this order.</summary>
+    private static void FileBeside(DoorWorld world, bool isThreadBroken, IReadOnlyList<Beside> candidates) => world.Filed = email =>
+    {
+        var rows = world.Intake.Bed.Dataverse;
+        var type = new EntityReference("sprk_recordtype_ref", Guid.NewGuid());
+        if (isThreadBroken)
+        {
+            var thread = new Entity("sprk_communicationthread", Guid.NewGuid()) { ["sprk_regardingrecordtype_ref"] = type };
+            rows.Seed(thread);
+            email["sprk_communicationthread"] = thread.ToEntityReference();
+        }
+
+        email["sprk_associationprovenance"] = Trail(candidates: [.. candidates.Select(candidate =>
+        {
+            var row = candidate switch
+            {
+                Beside.ARestrictedMatter => new Entity("sprk_matter", Guid.NewGuid()) { ["sprk_issecure"] = false, ["sprk_accesspermission"] = new OptionSetValue(100000002) },
+                Beside.ABrokenEvent => new Entity("sprk_event", Guid.NewGuid()) { ["sprk_regardingrecordtype"] = type },
+                _ => new Entity("sprk_event", Guid.NewGuid()) { ["sprk_regardingrecordid"] = Guid.NewGuid().ToString("D") },
+            };
+            rows.Seed(row);
+            return (row.LogicalName == "sprk_matter" ? "sprk_regardingmatter" : "sprk_regardingevent", row.LogicalName, row.Id);
+        })]);
+    };
 
     [Fact]
     public async Task ASenderIsNotCountedAsAnnounced_WhenNobodyCouldBeTold()
@@ -1432,6 +1655,127 @@ public sealed class IntakeMailboxStepTests
 
         during.Should().HaveCount(3).And.OnlyContain(name => name == IntakeRequestSubmitService.NeutralMailRequestName);
         world.Requests.Single().GetAttributeValue<string>("sprk_name").Should().Contain("brief");
+    }
+
+    // ── The copies take over the email's Access Permission ──────────────────────────────────────────────────────
+
+    private static void HaveLevel(DoorWorld world, int? level) =>
+        world.Filed = email =>
+        {
+            if (level is { } value)
+                email["sprk_accesspermission"] = new OptionSetValue(value);
+        };
+
+    private static void ShouldBeAt(Spaarke.Dataverse.CreateDocumentRequest copy, int? level)
+    {
+        copy.AccessPermission.Should().Be(level);
+        copy.AccessInheritanceRecord.Should().Be(
+            level is { } own ? Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(own).Serialize() : null, "the level goes with its record");
+    }
+
+    private static string NameOf(Entity request) => request.GetAttributeValue<string>("sprk_name");
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(InheritedAccessPermission.Standard, null)]
+    [InlineData(InheritedAccessPermission.Limited, InheritedAccessPermission.Limited)]
+    public async Task EveryCopy_StartsWithTheEmailsLevel(int? emailLevel, int? copyLevel)
+    {
+        var world = new DoorWorld();
+        HaveLevel(world, emailLevel);
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.DocumentCreates.Should().HaveCount(3);
+        foreach (var copy in world.Intake.DocumentCreates)
+            ShouldBeAt(copy, copyLevel);
+        world.Intake.RunJobsSent.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(Nda, "NDA Assessment request")]
+    [InlineData(null, "Email request")]
+    public async Task ARequestWithLimitedCopies_IsNamedByItsTypeAndDay_NotAfterAFile(int? type, string expected)
+    {
+        var world = new DoorWorld();
+        world.SetMailbox(InboundMailWorld.MailboxId, intake: true, type);
+        HaveLevel(world, InheritedAccessPermission.Limited);
+
+        await world.Mail.DeliverAsync();
+
+        var request = world.Requests.Should().ContainSingle().Subject;
+        NameOf(request).Should().Be($"{expected} {request.GetAttributeValue<DateTime>("createdon"):yyyy-MM-dd}");
+    }
+
+    [Theory]
+    [InlineData("a fault")]
+    [InlineData("restricted")]
+    [InlineData("no known level")]
+    public async Task AnEmailWhoseLevelCannotBeToldWhenItIsCopied_CopiesNothing_AndIsRetried(string shape)
+    {
+        var world = new DoorWorld();
+        var isDown = true;
+        world.Intake.Bed.Dataverse.Mock.Setup(d => d.RetrieveAsync("sprk_communication", It.IsAny<Guid>(),
+                It.Is<string[]>(columns => isDown && columns.SequenceEqual(new[] { InheritedAccessPermission.Column })), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] _, CancellationToken _) => shape == "a fault"
+                ? Task.FromException<Entity>(new TimeoutException("down"))
+                : Task.FromResult(new Entity(table, id)
+                {
+                    [InheritedAccessPermission.Column] = new OptionSetValue(shape == "restricted" ? InheritedAccessPermission.Restricted : 42),
+                }));
+
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        world.Intake.Uploads.Should().BeEmpty();
+        world.Intake.DocumentCreates.Should().BeEmpty();
+        world.Runs.Should().BeEmpty();
+
+        isDown = false;
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+        world.Intake.DocumentCreates.Should().HaveCount(3);
+        world.Runs.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(null, InheritedAccessPermission.Limited)]
+    [InlineData(InheritedAccessPermission.Limited, null)]
+    public async Task ACopyOfAReply_StartsWithTheReplysLevel_NotWithTheAnsweredEmails(int? firstLevel, int? replyLevel)
+    {
+        var world = new DoorWorld();
+        HaveLevel(world, firstLevel);
+        await world.Mail.DeliverAsync();
+        if (firstLevel is { } stored)
+            world.Mail.Communication["sprk_accesspermission"] = new OptionSetValue(stored);
+        world.EndRun(world.Runs.Single().Id);
+        var name = NameOf(world.Requests.Single());
+        world.Intake.DocumentCreates.Clear();
+        HaveLevel(world, replyLevel);
+
+        (await world.DeliverNextAsync("reply-1", InboundMailWorld.Thread, reply: true)).Status.Should().Be(JobStatus.Completed);
+
+        world.Runs.Should().HaveCount(2);
+        world.Intake.DocumentCreates.Should().NotBeEmpty();
+        foreach (var copy in world.Intake.DocumentCreates)
+            ShouldBeAt(copy, replyLevel);
+        NameOf(world.Requests.Single()).Should().Be(name, "a reply never names the request");
+    }
+
+    [Fact]
+    public async Task ARetryAfterTheEmailWasLoosened_StillNamesTheRequestNeutrally_WhenAnEarlierCopyIsLimited()
+    {
+        var world = new DoorWorld();
+        HaveLevel(world, InheritedAccessPermission.Limited);
+        var uploads = 0;
+        world.Intake.UploadFault = _ => ++uploads == 2 ? new InvalidOperationException("storage is down") : null;
+        (await world.Mail.DeliverAsync()).Status.Should().Be(JobStatus.Failed);
+
+        HaveLevel(world, null);
+        world.Mail.Restart();
+        (await world.Mail.DeliverAsync(delivery: 2)).Status.Should().Be(JobStatus.Completed);
+
+        world.Intake.DocumentCreates.Select(c => c.AccessPermission).Should().Equal(InheritedAccessPermission.Limited, null, null);
+        NameOf(world.Requests.Single()).Should().StartWith("NDA Assessment request ");
     }
 
     // ── Attachments, replies and our own mail ─────────────────────────────────────────────────────────────────────────

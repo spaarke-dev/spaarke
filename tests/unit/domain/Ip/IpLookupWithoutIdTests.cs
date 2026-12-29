@@ -70,7 +70,7 @@ public class IpLookupWithoutIdTests
         Row(IpStatus.ClosedReasonTable, ClosedReason, ("sprk_code", "EXPIRED"), ("sprk_nonroutine", false),
             (IpStatus.St27StateColumn, new OptionSetValue(2))),
         Row(IpNumbering.FilingTypeTable, FilingType, ("sprk_code", "US-PAT-APP"), ("sprk_iptype", new OptionSetValue((int)Patent)),
-            ("sprk_officecodes", "US"), ("sprk_treatygroup", new OptionSetValue((int)IpTreatyGroup.None)),
+            ("sprk_officecodes", "US"), ("sprk_treatygroup", new OptionSetValue((int)IpTreatyGroup.None)), ("sprk_route", new OptionSetValue(659490000)),
             ("sprk_parentrule", new OptionSetValue((int)IpParentRule.None)), (IpBaseDateMap.CreatingActionCodeColumn, IpBaseDateMap.FilingCode)),
         Row(IpFilingTypeReader.OfficeTable, Office, ("sprk_st3code", "US"), ("sprk_officekind", new OptionSetValue(659490000))),
         Row(IpNumbering.RightTable, PatentRight, (IpNumbering.IpTypeColumn, new OptionSetValue((int)Patent))),

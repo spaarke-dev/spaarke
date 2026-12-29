@@ -13,7 +13,17 @@ namespace Sprk.Onboarding.Job.Tests.Staging;
 /// <summary>The contract suite against the in-memory reference store (always runs).</summary>
 public class InMemoryStagingStoreTests : StagingStoreContractTests
 {
-    protected override IStagingStore Store { get; } = new InMemoryStagingStore();
+    private readonly InMemoryStagingStore _store = new();
+
+    protected override IStagingStore Store => _store;
+
+    protected override Task<byte[]?> StoredAsync(string name) => Task.FromResult(_store.Stored(name));
+
+    protected override Task PlantAsync(string name, byte[] content)
+    {
+        _store.Plant(name, content);
+        return Task.CompletedTask;
+    }
 
     protected override TestLogs Logs { get; } = new();
 }
@@ -158,6 +168,14 @@ public class BlobStagingStoreTests : StagingStoreContractTests, IAsyncLifetime
     protected override IStagingStore Store => _store ?? throw new InvalidOperationException("Not initialised.");
 
     protected override TestLogs Logs => _logs;
+
+    protected override async Task<byte[]?> StoredAsync(string name)
+    {
+        var blob = _container!.GetBlobClient(name);
+        return (await blob.ExistsAsync()).Value ? (await blob.DownloadContentAsync()).Value.Content.ToArray() : null;
+    }
+
+    protected override Task PlantAsync(string name, byte[] content) => _container!.GetBlobClient(name).UploadAsync(BinaryData.FromBytes(content));
 
     public async Task InitializeAsync()
     {
@@ -410,10 +428,14 @@ public class BlobStagingStoreArgumentTests
         var store = UnreachableStore();
 
         var emptyBatch = () => store.ListTablesAsync(Guid.Empty, StagingArea.Raw);
+        var validation = () => store.PutValidationReportAsync(Guid.Empty, BinaryData.FromString("{}"));
+        var textFile = () => store.PutTextFileAsync(Guid.Empty, (_, _) => Task.CompletedTask);
         var report = () => store.PutReportAsync(Batch, (StagingReportName)42, BinaryData.FromString("{}"));
         var chunk = () => store.AppendLedgerEntryAsync(Batch, "t", "../x", BinaryData.FromString("{}"));
 
         await emptyBatch.Should().ThrowAsync<ArgumentException>();
+        await validation.Should().ThrowAsync<ArgumentException>();
+        await textFile.Should().ThrowAsync<ArgumentException>();
         await report.Should().ThrowAsync<ArgumentException>();
         await chunk.Should().ThrowAsync<ArgumentException>();
     }

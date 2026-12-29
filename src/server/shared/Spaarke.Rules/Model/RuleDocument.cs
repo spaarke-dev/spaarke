@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Spaarke.Rules.Model;
 
 /// <summary>
@@ -9,7 +11,7 @@ namespace Spaarke.Rules.Model;
 /// <para>Load with <see cref="RuleJson.Parse(string)"/> (strict: an unknown property, an unknown closed-set value, a missing
 /// required property or an explicit null fails) and hash with <c>Spaarke.Rules.Canonical.ContentHash</c>.</para>
 /// <para>There are no defaults. An optional property that is absent means "not declared"; an optional flag
-/// (<see cref="RuleTaskMember.Terminal"/>, <see cref="RuleClosureGroup.Inferred"/>) is present as <c>true</c> or absent.</para>
+/// (<see cref="ClosedRight"/>, <see cref="RuleTaskMember.Terminal"/>, <see cref="RuleClosureGroup.Inferred"/>) is present as <c>true</c> or absent.</para>
 /// <para>Only the shape and the closed vocabularies are checked while loading. The conditional rules (a Priority rule needs a
 /// priority, one roll per formula, a Watch carries only a watch, a pattern on every code) are the validator's, task 105.</para>
 /// </remarks>
@@ -73,6 +75,14 @@ public sealed record RuleDocument
     /// <summary>Required for the Priority hit policy, forbidden otherwise (validator rule). Higher wins.</summary>
     public int? Priority { get; init; }
 
+    /// <summary>
+    /// The rule is for a closed right, one that has lapsed or was given up (task 405ah). A flag: present means true, absent means an
+    /// ordinary rule. What such a rule may be and which Actions may trigger it are validator rules (RV08x).
+    /// </summary>
+    [JsonConverter(typeof(RuleConstTrueConverter))]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClosedRight { get; init; }
+
     /// <summary>DeadlineFamily only: the task block. Each member is one Task of the block.</summary>
     public IReadOnlyList<RuleTaskMember>? Members { get; init; }
 
@@ -96,4 +106,26 @@ public sealed record RuleDocument
 
     /// <summary>Authority citations (design 7.2). May be empty only on migrated or Helios drafts.</summary>
     public required IReadOnlyList<RuleSourceCitation> Sources { get; init; }
+}
+
+/// <summary>
+/// The system Action type codes of a right's closing that a rule may name as its trigger (task 405ah, rule E1.3): a closed list. A rule
+/// triggered by one of them is marked <see cref="RuleDocument.ClosedRight"/>, and a marked rule is triggered by no other code.
+/// </summary>
+public static class ClosedRightTriggers
+{
+    /// <summary>The start of every closing code. No unmarked rule is triggered by a code that starts so, also one not in <see cref="All"/>.</summary>
+    public const string CodePrefix = "SYS.RIGHT.";
+
+    /// <summary>The right lapsed because a fee was not paid in time.</summary>
+    public const string LapsedFee = CodePrefix + "LAPSED_FEE";
+
+    /// <summary>The right lapsed because an answer to the office was not filed in time.</summary>
+    public const string LapsedAnswer = CodePrefix + "LAPSED_ANSWER";
+
+    /// <summary>The right was given up.</summary>
+    public const string GivenUp = CodePrefix + "GIVEN_UP";
+
+    /// <summary>The codes a marked rule may be triggered by.</summary>
+    public static IReadOnlyList<string> All { get; } = [LapsedFee, LapsedAnswer, GivenUp];
 }

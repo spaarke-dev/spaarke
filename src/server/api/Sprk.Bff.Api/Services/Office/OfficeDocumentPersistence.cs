@@ -1555,8 +1555,8 @@ internal sealed record EmailFilingAtCreate(
                     new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, carried.AccessPermission, carried.AccessRecord, null));
 
             case Workers.Office.Messages.EmailFilingDecisionOutcome.Pick:
-                // Task 155e (F3): an attachments add's Pick names the .eml's own filing lookups (CopyOfEmlFiling); a first save's
-                // names none, and its documents stay on the pick.
+                // Task 155e (F3): an attachments add's Pick names the .eml's own filing lookups (CopyOfEmlFiling), and so
+                // does a first save's retry (AsTheEmlIsNowAsync); a first save's names none, and its documents stay on the pick.
                 foreach (var link in carried.Targets ?? Array.Empty<Workers.Office.Messages.RecordLinkPayload>())
                     targets[link.Column] = new XrmEntityReference(link.LogicalName, link.Id);
 

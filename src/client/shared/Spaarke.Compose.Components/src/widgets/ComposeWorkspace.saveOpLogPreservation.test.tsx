@@ -144,6 +144,7 @@ jest.mock('@spaarke/auth', () => {
 // build (the same pre-existing condition that stops the other ComposeWorkspace.*.test suites from running
 // here). Mock it to the tiny surface ComposeWorkspace actually consumes so this test is self-contained.
 jest.mock('@spaarke/ui-components', () => ({
+  personalStorage: () => null,
   useDocumentActions: () => ({ openInWeb: jest.fn(), openInDesktop: jest.fn(), isActing: false }),
   // r8 task 052 (FR-C05) — ComposeWorkspace also mounts <ConfirmModal/> unconditionally for the
   // stale-target "apply anyway?" question (controlled via its own `open` prop, same pattern as

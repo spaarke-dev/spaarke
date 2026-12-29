@@ -17,6 +17,8 @@ BeforeDiscovery {
                 'sprk_ipright.sprk_renewalinstruction', 'sprk_ipright.sprk_renewalinstructionfromperiod', 'sprk_ipright.sprk_renewalinstructionsetby'
                 'sprk_ipright.sprk_renewalinstructionseton', 'sprk_ipright.sprk_renewalscope', 'sprk_ipright.sprk_renewalservicestartdate') }
         @{ Name = 'IpRightStatus'; Switch = 'BffStageChangeWritesAsApp'; Writer = $true; Columns = @('sprk_ipright.sprk_closedreasonid', 'sprk_ipright.sprk_lifecycle', 'sprk_ipright.sprk_stageid') }
+        @{ Name = 'IpRightBaseDates'; Switch = 'BffWritesBaseDatesAsApp'; Writer = $false; Columns = @('sprk_ipright.sprk_filingdate', 'sprk_ipright.sprk_nationalphaseentrydate') }
+        @{ Name = 'IpRightTypeAndParent'; Switch = 'BffWritesTypeAndParentAsApp'; Writer = $false; Columns = @('sprk_ipright.sprk_filingtypeid', 'sprk_ipright.sprk_parentrightid') }
         @{ Name = 'IpRightLastChangedBy'; Switch = 'BffWritesKeyChangePersonAsApp'; Writer = $true; Columns = @('sprk_ipright.sprk_keychangebyid') }
     )
 }
@@ -26,7 +28,7 @@ BeforeAll {
     $script:EntryPoint = Join-Path $script:RepoRoot 'scripts' 'Set-IpFieldSecurity.ps1'
     if (-not (Get-Command az -ErrorAction SilentlyContinue)) { function global:az { throw 'Test: az is never called unmocked.' } }
     $script:List = Import-PowerShellDataFile -LiteralPath (Join-Path $script:RepoRoot 'scripts' 'common' 'IpRenewalExpectedSecuredColumns.psd1')
-    $script:Switches = @{ IpRenewalRow = 'BffWritesRenewalRowAsApp'; IpRenewalInstruction = 'BffRefusesGenericInstructionWrites'; IpRightStatus = 'BffStageChangeWritesAsApp'; IpRightLastChangedBy = 'BffWritesKeyChangePersonAsApp' }
+    $script:Switches = @{ IpRenewalRow = 'BffWritesRenewalRowAsApp'; IpRenewalInstruction = 'BffRefusesGenericInstructionWrites'; IpRightStatus = 'BffStageChangeWritesAsApp'; IpRightBaseDates = 'BffWritesBaseDatesAsApp'; IpRightTypeAndParent = 'BffWritesTypeAndParentAsApp'; IpRightLastChangedBy = 'BffWritesKeyChangePersonAsApp' }
     $script:BffAppId = 'aaaaaaaa-0000-4000-8000-000000000001'
     $script:OntologyAppId = 'aaaaaaaa-0000-4000-8000-000000000002'
     $script:OntologyProfileId = '7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f'
@@ -62,8 +64,25 @@ BeforeAll {
             IpAdminTeams = @('ops'); IpUserTeams = @(); RolesMissing = @()
             # Reads (patterns of the path) that fault, and that answer without a list. Asked: whose rights the script asked the platform for.
             FailRead = $null; NoList = $null; Asked = [System.Collections.Generic.List[string]]::new()
+            # The Read privilege as the table's metadata names it, and what the platform answers for a user who has it.
+            Privileges = @(@{ Name = 'prvCreatesprk_IPRight'; PrivilegeType = 'Create' }, @{ Name = 'prvReadsprk_IPRight'; PrivilegeType = 'Read' }); Held = @(@{ PrivilegeName = 'prvReadsprk_IPRight'; Depth = 'Basic' })
+            ExternalUnit = $false
+            # The right's lookups, with the table each one names; what the script sent for a column, whole; the filing types and the rights.
+            Lookups = @{ 'sprk_ipright.sprk_filingtypeid' = 'sprk_ipfilingtype_ref'; 'sprk_ipright.sprk_parentrightid' = 'sprk_ipright' }; Bodies = @{}
+            FilingTypes = @(
+                @{ sprk_ipfilingtype_refid = 'type-pct'; sprk_code = 'WO-PAT-PCT'; sprk_route = 659490003 }, @{ sprk_ipfilingtype_refid = 'type-national'; sprk_code = 'XX-PAT-NAT'; sprk_route = 659490002 }
+                @{ sprk_ipfilingtype_refid = 'type-ep'; sprk_code = 'EP-PAT-APP'; sprk_route = 659490001 }, @{ sprk_ipfilingtype_refid = 'type-validation'; sprk_code = 'XX-PAT-VAL'; sprk_route = 659490006 })
+            Rights = [System.Collections.Generic.List[object]]::new()
+            # The filing types' own privileges as the metadata names them; what the platform answers for a user who holds one of them.
+            TypePrivileges = @('Create', 'Read', 'Write', 'Delete' | ForEach-Object { @{ Name = "prv$($_)sprk_ipfilingtype_ref"; PrivilegeType = $_ } }); TypeHeld = $null
         }
+        # Every user of the environment: the unit, whether disabled, whether any role gives Read on the right, and what any role gives on the filing types.
+        $w.People = [System.Collections.Generic.List[object]]@(
+            @{ Id = $w.Bff; Unit = 'unit-root'; Read = $true; App = 'x'; Types = @('Write') }, @{ Id = $w.Ontology; Unit = 'unit-reserved'; Read = $true }, @{ Id = $w.User; Unit = 'unit-one'; Read = $true }
+            @{ Id = $w.Admin; Unit = 'unit-root'; Read = $true; Types = @('Create', 'Write', 'Delete') }, @{ Id = $w.IpAdmin; Unit = 'unit-one'; Read = $true }, @{ Id = $w.Stranger; Unit = 'unit-one'; Read = $false })
         $w.OntologyUsers = @($w.Ontology)
+        # The application users that answer to the Ontology writer's application id.
+        $w.OntologyAccounts = @(@{ systemuserid = $w.Ontology; fullname = 'Ontology App'; isdisabled = $false })
         $w.ReaderTeams = [System.Collections.Generic.List[string]]@($w.RootTeam, $w.UnitTeam)
         $w.WriterUsers = [System.Collections.Generic.List[string]]@($w.Bff)
         $w.WriterTeams = @()
@@ -82,7 +101,7 @@ BeforeAll {
 
     function script:Invoke-Script([string]$Target, [hashtable]$Extra = @{}, [switch]$NoOntologyWriter) {
         $arguments = @{ EnvironmentUrl = 'https://example.crm.dynamics.com'; BffApplicationIds = @($script:BffAppId); Target = $Target }
-        if ($Target -in 'IpRightStatus', 'IpRightLastChangedBy' -and -not $NoOntologyWriter) { $arguments.OntologyWriterApplicationId = $script:OntologyAppId }
+        if ($Target -in 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightLastChangedBy' -and -not $NoOntologyWriter) { $arguments.OntologyWriterApplicationId = $script:OntologyAppId }
         foreach ($k in $Extra.Keys) { $arguments[$k] = $Extra[$k] }
         $global:LASTEXITCODE = 0
         $stream = [System.Collections.Generic.List[object]]::new()
@@ -127,7 +146,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                     $key = "$($Matches[1]).$($Matches[2])"; $mode = $w.Put["$key|$([bool]$b.IsSecured)"]
                     if ($mode -eq 'Refused') { throw 'write refused' }
                     if ($mode -eq 'Ignored') { return }
-                    $w.Secured[$key] = [bool]$b.IsSecured
+                    $w.Secured[$key] = [bool]$b.IsSecured; $w.Bodies[$key] = $b
                     if (-not $b.IsSecured -and $w.RowsGoWithTheSecurity) { foreach ($k in @($w.Perms.Keys | Where-Object { $_ -like "*|$key" })) { $w.Perms.Remove($k) } }
                     if ($mode -eq 'LostAnswer') { throw 'the answer was lost' }
                     return
@@ -170,11 +189,24 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                                 & $row @{ teamid = $w.ReservedTeam; name = 'Team Reserved'; _businessunitid_value = 'unit-reserved'; businessunitid = (& $row @{ name = 'Unit Reserved' }) }) }
                     }
                     "^businessunits\?.*name eq 'Spaarke Ontology Writer'" { return @{ value = @(& $row @{ businessunitid = 'unit-reserved'; name = 'Unit Reserved' }) } }
+                    "^businessunits\?.*name eq 'External Collaborators'" { return @{ value = @(if ($w.ExternalUnit) { & $row @{ businessunitid = 'unit-external'; name = 'Unit Reserved' } }) } }
                     '^businessunits\?' { return @{ value = @() } }
                     '^systemusers\?.*applicationid eq ([0-9a-f-]+)' {
-                        $found = switch ($Matches[1]) { $w.BffAppId { $w.Bff } $w.OntologyAppId { $w.Ontology } }
+                        if ($Matches[1] -eq $w.OntologyAppId) { return @{ value = @($w.OntologyAccounts | ForEach-Object { & $row $_ }) } }
+                        $found = switch ($Matches[1]) { $w.BffAppId { $w.Bff } }
                         return @{ value = @(if ($found) { & $row @{ systemuserid = $found; fullname = (& $userName $found) } }) }
                     }
+                    '^systemusers\?.*filter=isdisabled eq false$' { return @{ value = @($w.People | Where-Object { -not $_.Disabled } | ForEach-Object { & $row @{ systemuserid = $_.Id; applicationid = $_.App; _businessunitid_value = $_.Unit } }) } }
+                    '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrieveUserSetOfPrivilegesByNames\(PrivilegeNames=@p1\)\?@p1=\["prvReadsprk_IPRight"\]$' {
+                        $who = $Matches[1]
+                        return & $row @{ RolePrivileges = @(if (@($w.People | Where-Object { $_.Id -eq $who }).Read) { $w.Held | ForEach-Object { & $row $_ } }) }
+                    }
+                    '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrieveUserSetOfPrivilegesByNames\(PrivilegeNames=@p1\)\?@p1=\["prvCreatesprk_ipfilingtype_ref","prvWritesprk_ipfilingtype_ref","prvDeletesprk_ipfilingtype_ref"\]$' {
+                        $who = $Matches[1]; $types = @(($w.People | Where-Object { $_.Id -eq $who }).Types | Where-Object { $_ })
+                        return & $row @{ RolePrivileges = @(if ($types -and $w.TypeHeld) { $w.TypeHeld | ForEach-Object { & $row $_ } } else { $types | ForEach-Object { & $row @{ PrivilegeName = "prv$($_)sprk_ipfilingtype_ref"; Depth = 'Global' } } }) }
+                    }
+                    "^EntityDefinitions\(LogicalName='sprk_ipfilingtype_ref'\)\?.*Privileges" { return & $row @{ LogicalName = 'sprk_ipfilingtype_ref'; Privileges = @($w.TypePrivileges | ForEach-Object { & $row $_ }) } }
+                    "^EntityDefinitions\(LogicalName='sprk_ipright'\)\?.*Privileges" { return & $row @{ LogicalName = 'sprk_ipright'; Privileges = @($w.Privileges | ForEach-Object { & $row $_ }) } }
                     "^roles\?.*name eq '([^']+)'" { return @{ value = @(if ($Matches[1] -notin $w.RolesMissing) { & $row @{ roleid = $Matches[1] } }) } }
                     '^roles\(System Administrator\)/systemuserroles_association' {
                         return @{ value = @(& $row @{ systemuserid = $w.Admin; fullname = 'Alice Admin'; applicationid = $null; isdisabled = $false }
@@ -182,7 +214,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                     }
                     '^systemusers\(([0-9a-f-]+)\)/systemuserroles_association' {
                         return @{ value = @(& $row @{ name = 'Another role'; _roletemplateid_value = $null }
-                                if ($Matches[1] -eq $w.Bff -and $w.BffAdmin -eq 'Direct') { & $row @{ name = 'System Administrator'; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201' } }) }
+                                if ($Matches[1] -eq $w.Admin -or ($Matches[1] -eq $w.Bff -and $w.BffAdmin -eq 'Direct')) { & $row @{ name = 'System Administrator'; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201' } }) }
                     }
                     '^systemusers\(([0-9a-f-]+)\)/teammembership_association' {
                         return @{ value = @(if ($Matches[1] -eq $w.Bff -and $w.BffAdmin -eq 'Team') { & $row @{ teamid = 'ops'; teamroles_association = @(& $row @{ name = 'System Administrator'; _roletemplateid_value = $null }) } }) }
@@ -199,6 +231,10 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         $w.Asked.Add($who)
                         return & $row @{ AttributePrivileges = @($w.Pairs | ForEach-Object { & $row @{ AttributeId = "id-$_"; CanRead = $(if ($w.Masked[$who] -eq $_) { 0 } else { 4 }) } }) }
                     }
+                    '^sprk_ipfilingtype_refs\?\$select=sprk_ipfilingtype_refid,sprk_code,sprk_route$' { return @{ value = @($w.FilingTypes | ForEach-Object { & $row $_ }) } }
+                    '^sprk_iprights\?\$select=sprk_iprightid,sprk_filingdate,_sprk_filingtypeid_value,_sprk_parentrightid_value$' {
+                        return @{ value = @($w.Rights | ForEach-Object { & $row @{ sprk_iprightid = $_.Id; _sprk_filingtypeid_value = $_.Type; _sprk_parentrightid_value = $_.Parent; sprk_filingdate = $_.Date } }) }
+                    }
                     '^sprk_recordtype_refs\?' { return @{ value = @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily', 'sprk_event' | ForEach-Object { & $row @{ sprk_recordtype_refid = "type-$_"; sprk_recordlogicalname = $_ } }) } }
                     '^sprk_fieldmappingprofiles\?' { return @{ value = @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily', 'sprk_event' | ForEach-Object { & $row @{ sprk_fieldmappingprofileid = "profile-$_"; _sprk_targetrecordtype_value = "type-$_" } }) } }
                     "^(sprk_fieldmappingrules|sprk_emailupdatefields|sprk_aitopicregistries)\?.*eq '([^']+)'" { return @{ value = @($w.Config["$($Matches[1])|$($Matches[2])"] | Where-Object { $_ } | ForEach-Object { & $row $_ }) } }
@@ -212,6 +248,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         $column = $Matches[2]
                         if ($key -in $w.Missing) { throw '404 no such column' }
                         $answer = @{ '@odata.type' = '#Microsoft.Dynamics.CRM.PicklistAttributeMetadata'; LogicalName = $Matches[2]; MetadataId = "id-$key"; IsSecured = [bool]$w.Secured[$key] }
+                        if ($w.Lookups[$key]) { $answer['@odata.type'] = '#Microsoft.Dynamics.CRM.LookupAttributeMetadata'; $answer.Targets = @($w.Lookups[$key]); $answer.Format = 'None' }
                         if ($path -match 'select=.*IsSecured') {
                             if ($key -in $w.Unreadable) { throw 'read refused' }
                             if ($key -in $w.Empty -or ($key -in $w.EmptyAfterWrite -and @($w.Writes | Where-Object { $_ -like "Put *'$column')" }).Count -gt 0)) { $answer.Remove('IsSecured') }
@@ -387,7 +424,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-Script $Name @{ Verify = $true }
             $r.Output | Should -Match ('NOT SECURED: ' + [regex]::Escape($w.Pairs[0]) + '\.')
             $r.Output | Should -Match 'a SpaarkeMaster import can have removed the security'
-            $who = if ($Writer) { ' -OntologyWriterApplicationId <id>' } else { '' }
+            $who = if ($Writer -or $Name -in 'IpRightBaseDates', 'IpRightTypeAndParent') { ' -OntologyWriterApplicationId <id>' } else { '' }
             $command = [regex]::Escape("Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target $Name -BffApplicationIds <ids>$who -$Switch -Apply")
             $r.Output | Should -Match $command
             $r.Output | Should -Not -Match 'SECURED WITHOUT PERMISSIONS'
@@ -475,7 +512,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
         It 'refuses one identity named as both the BFF and the Ontology writer, and an Ontology writer for a target it does not write' {
             [void](Reset-World 'IpRightStatus' 'Before')
             (Invoke-Script 'IpRightStatus' @{ OntologyWriterApplicationId = "{$($script:BffAppId.ToUpperInvariant())}" }).Error | Should -Match 'also one of the -BffApplicationIds'
-            foreach ($t in 'IpRenewalRow', 'IpRenewalInstruction') { (Invoke-Script $t @{ OntologyWriterApplicationId = $script:OntologyAppId }).Error | Should -Match 'applies to -Target IpRightStatus and IpRightLastChangedBy only' }
+            foreach ($t in 'IpRenewalRow', 'IpRenewalInstruction') { (Invoke-Script $t @{ OntologyWriterApplicationId = $script:OntologyAppId }).Error | Should -Match 'applies to -Target IpRightStatus, IpRightBaseDates, IpRightTypeAndParent and IpRightLastChangedBy only' }
         }
         It 'the BFF''s writer profile refuses <Case>, in -Apply and in -Verify (must fire)' -ForEach @(
             @{ Case = 'another user or an unknown application user'; Change = { param($w) $w.WriterUsers.Add($w.Stranger) }; Pattern = 'FAIL\s+\(p3\) 1 other user\(s\) and 0 team\(s\) hold the writer profile' }
@@ -623,7 +660,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_stageid read by \d of \d Spaarke IP \w+ holders without System Administrator: no'
         }
         It '-Verify names a secured column that is compared on the caller''s own read: <_> (must fire)' -ForEach @(
-            'sprk_st27state', 'sprk_st27stage', 'sprk_approvedbyuserid', 'sprk_approvedbycontactid', 'sprk_approvedtofileon', 'sprk_filingdate', 'sprk_nationalphaseentrydate') {
+            'sprk_st27state', 'sprk_st27stage', 'sprk_approvedbyuserid', 'sprk_approvedbycontactid', 'sprk_approvedtofileon') {
             $w = Reset-World 'IpRightStatus' 'Locked'; $w.Secured["sprk_ipright.$_"] = $true
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.ExitCode | Should -Be 1
@@ -631,11 +668,449 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'FAIL \(1\):'
         }
         It '-Verify fails on a compared column whose security cannot be read: <_> (must fire)' -ForEach 'Unreadable', 'Empty' {
-            $w = Reset-World 'IpRightStatus' 'Locked'; $w[$_] = @('sprk_ipright.sprk_filingdate')
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w[$_] = @('sprk_ipright.sprk_st27state')
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.ExitCode | Should -Be 1
-            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_filingdate could not be read'
+            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_st27state could not be read'
             $r.Output | Should -Match 'FAIL \(1\):'
+        }
+    }
+
+    Context '<T>: -Verify asks about every enabled user' -ForEach @(
+        @{ T = 'IpRightBaseDates'; A = 'sprk_filingdate'; B = 'sprk_nationalphaseentrydate' }
+        # More: this target asks a third question about every enabled user, and the same unread answer fails it, too.
+        @{ T = 'IpRightTypeAndParent'; More = 1; A = 'sprk_filingtypeid'; B = 'sprk_parentrightid' }
+    ) {
+        BeforeAll {
+            $script:Asked = "sprk_ipright.$A", "sprk_ipright.$B"; $script:AskedTarget = $T
+            $script:ReadersLine = { param($pair, $result, $of, $answer) "$result\s+$([regex]::Escape($pair)) read by \d+ of $of enabled user\(s\) with Read on sprk_ipright by any role: $answer" }
+            $script:ReservedLine = { param($result, $count, $units = 1) "$result\s+$count enabled user\(s\) of the $units reserved business unit\(s\) in this environment have Read on sprk_ipright" }
+            function script:Invoke-Verify {
+                $r = Invoke-Script $script:AskedTarget @{ Verify = $true }
+                $r.Error | Should -BeNullOrEmpty
+                $r.Output | Should -Not -Match '00000000-0000-4000-8000-0000000000(2|1)\d|prvRead' -Because 'the output holds counts, never the id of a person or a team'
+                $global:IpFieldSecurityTestWorld.Writes.Count | Should -Be 0
+                $r
+            }
+            function script:Assert-Fails($Result, [string]$Pattern, [int]$Gaps = 1) {
+                $Result.Output | Should -Match $Pattern
+                $Result.Output | Should -Match "FAIL \($Gaps\):"
+                $Result.Output | Should -Not -Match 'PASS: '
+                $Result.ExitCode | Should -Be 1
+            }
+        }
+        It 'passes when everyone with Read on the right reads both columns and nobody of a reserved unit has it (must not fire)' {
+            $w = Reset-World $T 'Locked'
+            $r = Invoke-Verify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'PASS: .* only the BFF \(and System Administrator\) can write them'
+            # Four: the BFF, two people and the System Administrator. Not the user without Read, and not the Ontology writer.
+            foreach ($p in $script:Asked) { $r.Output | Should -Match (& $script:ReadersLine $p 'OK' 4 'yes') }
+            $r.Output | Should -Match (& $script:ReservedLine 'OK' 0)
+            foreach ($p in $script:Asked) { $r.Output | Should -Match ('OK\s+' + [regex]::Escape($p) + ' read by 1 of 1 writer application users: yes') }
+            foreach ($id in $w.Stranger, $w.Ontology, $w.Admin) { $w.Asked.Contains($id) | Should -BeFalse }
+            # One account is left out, and the output says so and why, without a name.
+            $r.Output | Should -Match "INFO\s+1 account was left out of both questions: the Ontology writer, named by -OntologyWriterApplicationId\. It does not use sprk_ipright\.$A or sprk_ipright\.$($B): its code neither reads nor writes them"
+        }
+        It 'the Ontology writer''s id must name one enabled application user: <Case> (must fire)' -ForEach @(
+            @{ Case = 'none'; Change = { param($w) $w.OntologyAccounts = @() }; Pattern = 'no application user for -OntologyWriterApplicationId' }
+            @{ Case = 'two'; Change = { param($w) $w.OntologyAccounts += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $false } }; Pattern = '2 application users for -OntologyWriterApplicationId in this environment; exactly one is required' }
+            @{ Case = 'two, one of them disabled'; Change = { param($w) $w.OntologyAccounts += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $true } }; Pattern = '2 application users for -OntologyWriterApplicationId' }
+            @{ Case = 'a disabled one'; Change = { param($w) $w.OntologyAccounts[0].isdisabled = $true }; Pattern = 'the application user for -OntologyWriterApplicationId is disabled' }
+            @{ Case = 'one that does not say whether it is enabled'; Change = { param($w) $w.OntologyAccounts[0].Remove('isdisabled') }; Pattern = 'whether the application user for -OntologyWriterApplicationId is enabled could not be read' }
+        ) {
+            $w = Reset-World $T 'Locked'; & $Change $w
+            $r = Invoke-Verify
+            # Nobody is left out then: the account in the reserved unit counts.
+            Assert-Fails $r "FAIL\s+\(p3\) $Pattern" 2
+            $r.Output | Should -Match (& $script:ReservedLine 'FAIL' 1)
+            $r.Output | Should -Not -Match 'left out of both questions'
+        }
+        It 'the Ontology writer''s id is none of the BFF''s: refused before anything is read (must fire)' {
+            [void](Reset-World $T 'Locked')
+            $r = Invoke-Script $T @{ Verify = $true; OntologyWriterApplicationId = $script:BffAppId }
+            $r.Error | Should -Match 'also one of the -BffApplicationIds'
+            $r.Output | Should -Not -Match 'PASS: |every user'
+        }
+        It 'fails when the Ontology writer is not once among the enabled users that were read: <Case> (must fire)' -ForEach @(
+            @{ Case = 'missing'; Change = { param($w) $w.People.RemoveAt(1) }; Times = 0 }
+            @{ Case = 'twice'; Change = { param($w) $w.People.Add($w.People[1]) }; Times = 2 }
+        ) {
+            $w = Reset-World $T 'Locked'; & $Change $w
+            $r = Invoke-Verify
+            Assert-Fails $r "FAIL\s+the Ontology writer is $Times time\(s\) among the enabled users that were read, not once"
+            $r.Output | Should -Not -Match 'by any role: yes'
+        }
+        It 'the Ontology writer''s own profile with a write on a column fails: <Case> (must fire)' -ForEach @(
+            @{ Case = 'Update on the first column'; Column = 'A'; Create = 0; Update = 4 }
+            @{ Case = 'Create on the first column'; Column = 'A'; Create = 4; Update = 0 }
+            @{ Case = 'Update on the second column'; Column = 'B'; Create = 0; Update = 4 }
+            @{ Case = 'Create on the second column'; Column = 'B'; Create = 4; Update = 0 }
+        ) {
+            $w = Reset-World $T 'Locked'; $name = if ($Column -eq 'A') { $A } else { $B }; $w.Perms["$($script:OntologyProfileId)|sprk_ipright.$name"] = @{ canread = 4; cancreate = $Create; canupdate = $Update }
+            Assert-Fails (Invoke-Verify) "FAIL\s+profile 'Spaarke Ontology Writer IP Right Writers' can also write sprk_ipright\.$name"
+        }
+        It 'the Ontology writer''s own profile with Read alone on a column is no write (must not fire)' {
+            $w = Reset-World $T 'Locked'; $w.Perms["$($script:OntologyProfileId)|sprk_ipright.$A"] = @{ canread = 4; cancreate = 0; canupdate = 0 }
+            (Invoke-Verify).ExitCode | Should -Be 0
+        }
+        It 'Read on the right counts at every depth: <_> (must fire)' -ForEach 'Basic', 'Local', 'Deep', 'Global' {
+            $w = Reset-World $T 'Locked'; $w.Held = @(@{ PrivilegeName = 'prvReadsprk_IPRight'; Depth = $_ })
+            $r = Invoke-Verify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match (& $script:ReadersLine "sprk_ipright.$A" 'OK' 4 'yes')
+            $w.People[5].Read = $true; $w.People[5].Unit = 'unit-reserved'; $w.Masked = @{ $w.Stranger = "sprk_ipright.$A" }
+            $r = Invoke-Verify
+            Assert-Fails $r (& $script:ReadersLine "sprk_ipright.$A" 'FAIL' 5 'no') 2
+            $r.Output | Should -Match (& $script:ReservedLine 'FAIL' 1)
+        }
+        It 'the platform''s answer per user decides, not a team: <Case>' -ForEach @(
+            @{ Case = 'a user of a unit whose team holds the reader profile, and the platform says no (must fire)'; Unit = 'unit-one'; Reads = $false }
+            @{ Case = 'a user of a unit without such a team, and the platform says yes (must not fire)'; Unit = 'unit-two'; Reads = $true }
+        ) {
+            $w = Reset-World $T 'Locked'; $w.People[5].Read = $true; $w.People[5].Unit = $Unit
+            $w.FailRead = "^systemusers\($($w.Stranger)\)/team"   # their teams are not read
+            if (-not $Reads) { $w.Masked = @{ $w.Stranger = "sprk_ipright.$A" } }
+            $r = Invoke-Verify
+            foreach ($id in $w.Bff, $w.User, $w.IpAdmin, $w.Stranger) { $w.Asked.Contains($id) | Should -BeTrue }
+            if ($Reads) { $r.ExitCode | Should -Be 0; $r.Output | Should -Match (& $script:ReadersLine "sprk_ipright.$A" 'OK' 5 'yes') }
+            else { Assert-Fails $r (& $script:ReadersLine "sprk_ipright.$A" 'FAIL' 5 'no') }
+        }
+        It 'fails for a user with Read by another role who cannot read one of the columns: <_> (must fire)' -ForEach 'the first', 'the second' {
+            $pair = "sprk_ipright.$(if ($_ -eq 'the first') { $A } else { $B })"; $w = Reset-World $T 'Locked'; $w.People[5].Read = $true
+            (Invoke-Verify).ExitCode | Should -Be 0
+            $w.Masked = @{ $w.Stranger = $pair }
+            $r = Invoke-Verify
+            Assert-Fails $r (& $script:ReadersLine $pair 'FAIL' 5 'no')
+            $r.Output | Should -Match "$([regex]::Escape($pair)) read by 4 of 5"
+            $r.Output | Should -Match (& $script:ReadersLine @($script:Asked | Where-Object { $_ -ne @($w.Masked.Values)[0] })[0] 'OK' 5 'yes')
+        }
+        It 'the same user without Read on the right, or disabled, does not count (must not fire): <Case>' -ForEach @(
+            @{ Case = 'without Read'; Change = { param($w) $w.People[5].Read = $false } }
+            @{ Case = 'disabled'; Change = { param($w) $w.People[5].Read = $true; $w.People[5].Disabled = $true } }
+        ) {
+            $w = Reset-World $T 'Locked'; & $Change $w; $w.Masked = @{ $w.Stranger = "sprk_ipright.$A" }
+            (Invoke-Verify).ExitCode | Should -Be 0
+        }
+        It 'fails for a user of a reserved unit with Read on the right, who can read the columns: <Case> (must fire)' -ForEach @(
+            @{ Case = 'another identity beside the Ontology writer'; Change = { param($w) $w.People[5].Unit = 'unit-reserved' }; Units = 1 }
+            @{ Case = 'a user of the External Collaborators unit'; Change = { param($w) $w.ExternalUnit = $true; $w.People[5].Unit = 'unit-external' }; Units = 2 }
+            @{ Case = 'the unit''s id in capitals'; Change = { param($w) $w.People[5].Unit = 'UNIT-RESERVED' }; Units = 1 }
+        ) {
+            $w = Reset-World $T 'Locked'; & $Change $w
+            $r = Invoke-Verify
+            $r.ExitCode | Should -Be 0 -Because 'a user of the unit without Read on the right does not count'
+            $r.Output | Should -Match (& $script:ReservedLine 'OK' 0 $Units)
+            $w.People[5].Read = $true
+            Assert-Fails (Invoke-Verify) (& $script:ReservedLine 'FAIL' 1 $Units)
+        }
+        It 'a System Administrator of a reserved unit counts for the second question, too (must fire)' {
+            $w = Reset-World $T 'Locked'; $w.People[3].Unit = 'unit-reserved'
+            Assert-Fails (Invoke-Verify) (& $script:ReservedLine 'FAIL' 1)
+        }
+        It 'the Ontology writer is left out by its id: inside the reserved unit and outside it, whether or not it reads the columns' {
+            foreach ($unit in 'unit-reserved', 'unit-one') {
+                $w = Reset-World $T 'Locked'; $w.People[1].Unit = $unit; $w.Masked = @{ $w.Ontology = "sprk_ipright.$A" }
+                $r = Invoke-Verify
+                $r.ExitCode | Should -Be 0
+                $r.Output | Should -Match (& $script:ReservedLine 'OK' 0)
+                $r.Output | Should -Match (& $script:ReadersLine "sprk_ipright.$A" 'OK' 4 'yes')
+            }
+        }
+        It 'another identity in the Ontology writer''s unit is not left out, also while the Ontology writer itself is outside it (must fire)' {
+            $w = Reset-World $T 'Locked'; $w.People[1].Unit = 'unit-one'; $w.People[5].Unit = 'unit-reserved'; $w.People[5].Read = $true
+            Assert-Fails (Invoke-Verify) (& $script:ReservedLine 'FAIL' 1)
+        }
+        It 'an answer that cannot be read is a FAIL, never a pass: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the table''s privileges'; Change = { param($w) $w.FailRead = "^EntityDefinitions\(LogicalName='sprk_ipright'\)\?.*Privileges" }; Pattern = 'could not be read, so neither question' }
+            @{ Case = 'privileges without a list'; Change = { param($w) $w.NoList = "^EntityDefinitions\(LogicalName='sprk_ipright'\)\?.*Privileges" }; Pattern = 'could not be read, so neither question' }
+            @{ Case = 'no Read privilege among them'; Change = { param($w) $w.Privileges = @($w.Privileges[0]) }; Pattern = 'could not be read, so neither question' }
+            @{ Case = 'the users'; Change = { param($w) $w.FailRead = '^systemusers\?.*isdisabled eq false' }; Pattern = 'could not be read, so neither question'; Everyone = $true }
+            @{ Case = 'users without a list'; Change = { param($w) $w.NoList = '^systemusers\?.*isdisabled eq false' }; Pattern = 'could not be read, so neither question'; Everyone = $true }
+            @{ Case = 'no user at all'; Change = { param($w) $w.People.Clear() }; Pattern = 'could not be read, so neither question'; Everyone = $true }
+            @{ Case = 'the second page of the users'; Change = { param($w) $w.Paged = '^systemusers\?.*isdisabled eq false'; $w.FailRead = '^systemusers\?.*isdisabled eq false.*&page=2$' }; Pattern = 'could not be read, so neither question'; Everyone = $true }
+            @{ Case = 'a user without a business unit'; Change = { param($w) $w.People[5].Unit = $null }; Pattern = 'could not be read, so neither question'; Everyone = $true }
+            @{ Case = 'one user''s privileges'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Stranger)\)/Microsoft" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read, so neither question'; Everyone = $true }
+            @{ Case = 'one user''s privileges without a list'; Change = { param($w) $w.NoList = "^systemusers\($($w.Stranger)\)/Microsoft" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read'; Everyone = $true }
+            @{ Case = 'a privilege without its name'; Change = { param($w) $w.Held = @(@{ Depth = 'Basic' }) }; Pattern = '4 of 6 enabled user\(s\) gave no answer that could be read'; Gaps = 2 }
+            @{ Case = 'nobody has Read, not even the BFF'; Change = { param($w) $w.People | ForEach-Object { $_.Read = $false } }; Pattern = 'no enabled user has Read on sprk_ipright by any role, so neither question' }
+        ) {
+            $w = Reset-World $T 'Locked'; & $Change $w
+            $r = Invoke-Verify
+            Assert-Fails $r "FAIL\s+[^\r\n]*$Pattern" ($(if ($Gaps) { $Gaps } else { 1 }) + $(if ($Everyone) { [int]$More } else { 0 }))
+            $r.Output | Should -Not -Match 'OK\s+[^\r\n]*(by any role: yes|reserved business unit\(s\) in this environment have Read)' -Because 'neither question passes while an answer is missing'
+        }
+        It 'one user''s column rights that cannot be read are a FAIL: <_> (must fire)' -ForEach 'FailRead', 'NoList' {
+            $w = Reset-World $T 'Locked'; $w.People[5].Read = $true; $w[$_] = "^systemusers\($($w.Stranger)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipal"
+            Assert-Fails (Invoke-Verify) 'FAIL\s+1 of 6 enabled user\(s\) gave no answer that could be read' 3
+        }
+        It 'reads every page of the users: <Case> on the second page (must fire)' -ForEach @(
+            @{ Case = 'a user who cannot read a column'; Change = { param($w) $w.Masked = @{ $w.Stranger = "sprk_ipright.$A" } }; Pattern = ' read by 4 of 5 enabled user' }
+            @{ Case = 'a user of a reserved unit'; Change = { param($w) $w.People[5].Unit = 'unit-reserved' }; Pattern = '1 enabled user\(s\) of the 1 reserved' }
+        ) {
+            $w = Reset-World $T 'Locked'; $w.People[5].Read = $true; $w.Paged = '^systemusers\?.*isdisabled eq false'
+            (Invoke-Verify).Output | Should -Match (& $script:ReadersLine "sprk_ipright.$A" 'OK' 5 'yes')
+            & $Change $w
+            Assert-Fails (Invoke-Verify) "FAIL\s+[^\r\n]*$Pattern"
+        }
+        It 'counts every one of 600 users, and finds the one among them' {
+            $w = Reset-World $T 'Locked'
+            foreach ($n in 1000..1599) { $w.People.Add(@{ Id = '00000000-0000-4000-8000-{0:d12}' -f $n; Unit = 'unit-one'; Read = $true }) }
+            (Invoke-Verify).Output | Should -Match (& $script:ReadersLine "sprk_ipright.$A" 'OK' 604 'yes')
+            $w.Masked = @{ $w.People[300].Id = "sprk_ipright.$A" }
+            Assert-Fails (Invoke-Verify) "FAIL\s+sprk_ipright\.$A read by 603 of 604 enabled user"
+        }
+    }
+
+    Context 'the base dates and the filing type: who is asked, and when' {
+        It 'needs the Ontology writer''s id with -Verify, and not with -Apply: the base dates' {
+            [void](Reset-World 'IpRightBaseDates' 'Locked')
+            $r = Invoke-Script 'IpRightBaseDates' @{ Verify = $true } -NoOntologyWriter
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+\(p3\) -OntologyWriterApplicationId is required for -Verify'
+            $r.Output | Should -Match 'FAIL\s+1 enabled user\(s\) of the 1 reserved business unit\(s\) in this environment have Read on sprk_ipright'
+            $w = Reset-World 'IpRightBaseDates' 'Before'; $w.AllowWrites = $true
+            (Invoke-Script 'IpRightBaseDates' @{ Apply = $true; BffWritesBaseDatesAsApp = $true } -NoOntologyWriter).ExitCode | Should -Be 0
+        }
+        It 'needs the Ontology writer''s id with -Apply and with -Verify: the filing type and the parent (must fire)' {
+            [void](Reset-World 'IpRightTypeAndParent' 'Locked')
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Verify = $true } -NoOntologyWriter
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+\(p3\) -OntologyWriterApplicationId is required for -Apply and -Verify'
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.AllowWrites = $true
+            Assert-Refused (Invoke-Script 'IpRightTypeAndParent' @{ Apply = $true; BffWritesTypeAndParentAsApp = $true } -NoOntologyWriter) 'FAIL\s+\(p3\) -OntologyWriterApplicationId is required for -Apply and -Verify'
+            (Invoke-Script 'IpRightTypeAndParent' @{} -NoOntologyWriter).ExitCode | Should -Be 0
+        }
+        It '-Apply of the filing type and the parent refuses unless the id names one enabled application user: <Case> (must fire)' -ForEach @(
+            @{ Case = 'none'; Change = { param($w) $w.OntologyAccounts = @() }; Pattern = 'no application user for' }
+            @{ Case = 'two'; Change = { param($w) $w.OntologyAccounts += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $false } }; Pattern = '2 application users for' }
+            @{ Case = 'a disabled one'; Change = { param($w) $w.OntologyAccounts[0].isdisabled = $true }; Pattern = 'the application user for' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; & $Change $w
+            Assert-Refused (Invoke-Apply 'IpRightTypeAndParent') "FAIL\s+\(p3\) $Pattern -OntologyWriterApplicationId"
+        }
+        It 'no other target and no other mode asks about every user' {
+            foreach ($case in @(@{ T = 'IpRightStatus'; State = 'Locked'; Extra = @{ Verify = $true } }, @{ T = 'IpRightBaseDates'; State = 'Before'; Extra = @{} })) {
+                $w = Reset-World $case.T $case.State; $w.FailRead = '^systemusers\?.*isdisabled eq false|SetOfPrivilegesByNames'
+                $r = Invoke-Script $case.T $case.Extra
+                $r.ExitCode | Should -Be 0
+                $r.Output | Should -Not -Match 'every user|by any role|every BFF|\(p12\)|filing dates? '
+            }
+        }
+    }
+
+    Context 'the filing type and the parent: before the first write' {
+        BeforeAll { $script:TypePairs = 'sprk_ipright.sprk_filingtypeid', 'sprk_ipright.sprk_parentrightid' }
+        It '(p12) -Apply proves per column that the BFF''s application reads it, before anything is written (must not fire): <_>' -ForEach 'Direct', 'Team' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.BffAdmin = $_
+            $r = Invoke-Apply 'IpRightTypeAndParent'
+            $r.ExitCode | Should -Be 0
+            foreach ($p in $script:TypePairs) { $r.Output | Should -Match "OK\s+\(p12\) $([regex]::Escape($p)): each of the 1 BFF application user\(s\) reads it once it is secured" }
+        }
+        It '(p12) -Apply writes nothing without that proof: <Case> (must fire)' -ForEach @(
+            @{ Case = 'no System Administrator, and the BFF is not stopped'; Stopped = $false; Change = { }; Why = 'the BFF is not stated to be stopped' }
+            @{ Case = 'the BFF is stopped, and its user is no member of the writer profile'; Stopped = $true; Change = { param($w) $w.WriterUsers.Clear() }; Why = "one is neither a System Administrator nor a member of 'Spaarke BFF-Managed Field Writers'" }
+            @{ Case = 'the BFF is stopped, and the writer profile is not there'; Stopped = $true; Change = { param($w) $w.ProfileCount.Writer = 0 }; Why = 'one is neither a System Administrator nor a member' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.BffAdmin = ''; $w.AllowWrites = $true; & $Change $w
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Apply = $true; BffWritesTypeAndParentAsApp = $true; BffStoppedDuringApply = $Stopped }
+            foreach ($p in $script:TypePairs) { Assert-Refused $r "FAIL\s+\(p12\) $([regex]::Escape($p)): it is not proved that the BFF's application reads it once it is secured \(0 of 1 application user\(s\)\): [^\r\n]*$([regex]::Escape($Why))[^\r\n]*\. -Apply writes nothing without that proof" }
+            # The dry run says the same and goes on.
+            $r = Invoke-Script 'IpRightTypeAndParent'
+            $r.Output | Should -Match 'INFO\s+\(p12\) sprk_ipright\.sprk_filingtypeid: it is not proved'
+            $r.Output | Should -Not -Match 'FAIL\s+\(p12\)'
+        }
+        It '(p12) one column without the proof is enough: <Case> (must fire)' -ForEach @(
+            @{ Case = 'a row of the writer profile without Read'; Change = { param($w) $w.Perms["$($w.Writer)|sprk_ipright.sprk_parentrightid"] = @{ canread = 0; cancreate = 4; canupdate = 4 } }; Why = 'has a row on it without Read' }
+            @{ Case = 'a row that cannot be read'; Change = { param($w) $w.FailRead = "^fieldpermissions\?.*_fieldsecurityprofileid_value eq $($w.Writer) and .*sprk_parentrightid" }; Why = 'has a row on it could not be read' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.BffAdmin = ''; $w.AllowWrites = $true; & $Change $w
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Apply = $true; BffWritesTypeAndParentAsApp = $true; BffStoppedDuringApply = $true }
+            Assert-Refused $r "FAIL\s+\(p12\) sprk_ipright\.sprk_parentrightid: it is not proved [^\r\n]*$Why"
+            $r.Output | Should -Match 'OK\s+\(p12\) sprk_ipright\.sprk_filingtypeid'
+            $r.Output | Should -Not -Match 'read refused'
+        }
+        It 'with the BFF stopped, the platform''s answer that its user reads the column comes before the next column is secured (must fire)' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.BffAdmin = ''; $w.AllowWrites = $true
+            $stopped = @{ Apply = $true; BffWritesTypeAndParentAsApp = $true; BffStoppedDuringApply = $true }
+            (Invoke-Script 'IpRightTypeAndParent' $stopped).ExitCode | Should -Be 0
+            $w.Asked.Contains($w.Bff) | Should -BeTrue
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.BffAdmin = ''; $w.AllowWrites = $true; $w.Masked = @{ $w.Bff = 'sprk_ipright.sprk_filingtypeid' }
+            $r = Invoke-Script 'IpRightTypeAndParent' $stopped
+            $r.Error | Should -Match 'sprk_ipright\.sprk_filingtypeid was secured and granted, but the platform says that a BFF application user does not read it'
+            foreach ($p in $script:TypePairs) { $w.Secured[$p] | Should -BeFalse }
+            @($w.Writes | Where-Object { $_ -like "Put *sprk_parentrightid*" }).Count | Should -Be 0
+        }
+        It 'the platform''s answer is asked of already secured columns too, and a yes changes nothing (must not fire)' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.BffAdmin = ''; $w.AllowWrites = $true
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Apply = $true; BffWritesTypeAndParentAsApp = $true; BffStoppedDuringApply = $true }
+            $r.ExitCode | Should -Be 0
+            $w.Asked.Contains($w.Bff) | Should -BeTrue
+            $r.Output | Should -Not -Match 'FAIL'
+        }
+        It 'an already secured column without that proof stops the run before the next column and stays secured: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the platform says no'; Change = { param($w) $w.Masked = @{ $w.Bff = 'sprk_ipright.sprk_filingtypeid' } }; Why = 'the platform says that a BFF application user does not read it' }
+            @{ Case = 'the question fails'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Bff)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipalAttributePrivileges" }; Why = 'the platform could not be asked whether the BFF application users read it' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; $w.BffAdmin = ''; $w.AllowWrites = $true
+            $w.Secured['sprk_ipright.sprk_filingtypeid'] = $true; & $Change $w
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Apply = $true; BffWritesTypeAndParentAsApp = $true; BffStoppedDuringApply = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "FAIL\s+sprk_ipright\.sprk_filingtypeid is field-secured and granted, but $Why\. This run did not secure it and leaves it secured"
+            $r.Output | Should -Match 'STOPPED\.'
+            $r.Output | Should -Not -Match ([regex]::Escape($w.Bff))
+            $w.Secured['sprk_ipright.sprk_filingtypeid'] | Should -BeTrue
+            $w.Secured['sprk_ipright.sprk_parentrightid'] | Should -BeFalse
+            @($w.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be 0
+            @($w.Perms.Keys | Where-Object { $_ -like '*sprk_parentrightid' }).Count | Should -Be 0
+        }
+        It 'each column is granted to both profiles before the next one is secured' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'
+            (Invoke-Apply 'IpRightTypeAndParent').ExitCode | Should -Be 0
+            @($w.Writes | ForEach-Object { ($_ -split ' ')[0] }) | Should -Be @('Put', 'Post', 'Post', 'Put', 'Post', 'Post', 'Post')
+        }
+        It 'a lookup is sent back whole, with its type and the table it names, when it is secured and when it is taken back' {
+            foreach ($case in @(@{ State = 'Before'; Extra = @{ Apply = $true; BffWritesTypeAndParentAsApp = $true }; Secured = $true }, @{ State = 'Locked'; Extra = @{ Revert = $true; Apply = $true }; Secured = $false })) {
+                $w = Reset-World 'IpRightTypeAndParent' $case.State; $w.AllowWrites = $true
+                (Invoke-Script 'IpRightTypeAndParent' $case.Extra).ExitCode | Should -Be 0
+                foreach ($p in $script:TypePairs) {
+                    $w.Bodies[$p].IsSecured | Should -Be $case.Secured
+                    $w.Bodies[$p]['@odata.type'] | Should -Be '#Microsoft.Dynamics.CRM.LookupAttributeMetadata'
+                    @($w.Bodies[$p].Targets) | Should -Be @($w.Lookups[$p])
+                    $w.Bodies[$p].Format | Should -Be 'None'
+                }
+            }
+        }
+    }
+
+    Context 'the filing types: only System Administrators and the named application users create, change or delete one' {
+        BeforeAll {
+            function script:Invoke-TypeRun([hashtable]$Extra = @{ Verify = $true }) {
+                $r = Invoke-Script 'IpRightTypeAndParent' $Extra
+                $r.Error | Should -BeNullOrEmpty
+                $r.Output | Should -Not -Match '00000000-0000-4000-8000-0000000000(2|1)\d|prv(Create|Write|Delete)' -Because 'the output holds counts, never the id of a person or a team'
+                $global:IpFieldSecurityTestWorld.Writes.Count | Should -Be 0
+                $r
+            }
+            $script:TypeOk = 'OK\s+0 enabled users hold Create, Write or Delete on sprk_ipfilingtype_ref, except System Administrators and the application users that this run names'
+        }
+        It '-Verify passes while only a System Administrator and the BFF hold one (must not fire); the Ontology writer is named, too' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match $script:TypeOk
+            $w.People[1].Types = @('Write')
+            (Invoke-TypeRun).ExitCode | Should -Be 0
+        }
+        It '-Verify fails on <Case> (must fire)' -ForEach @(
+            @{ Case = 'a person with Create'; Change = { param($w) $w.People[2].Types = @('Create') }; People = 1; Apps = 0 }
+            @{ Case = 'a person with Write'; Change = { param($w) $w.People[2].Types = @('Write') }; People = 1; Apps = 0 }
+            @{ Case = 'a person with Delete'; Change = { param($w) $w.People[2].Types = @('Delete') }; People = 1; Apps = 0 }
+            @{ Case = 'a person without Read on a right'; Change = { param($w) $w.People[5].Types = @('Write') }; People = 1; Apps = 0 }
+            @{ Case = 'an application user that the run does not name'; Change = { param($w) $w.People[5].Types = @('Write'); $w.People[5].App = 'x' }; People = 1; Apps = 1 }
+            @{ Case = 'two people and an unnamed application user'; Change = { param($w) foreach ($i in 2, 4, 5) { $w.People[$i].Types = @('Write', 'Delete') }; $w.People[5].App = 'x' }; People = 3; Apps = 1 }
+            @{ Case = 'the last user, on the second page'; Change = { param($w) $w.People[5].Types = @('Write'); $w.Paged = '^systemusers\?.*isdisabled eq false' }; People = 1; Apps = 0 }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; & $Change $w
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "FAIL\s+$People enabled user\(s\), $Apps of them application user\(s\), hold Create, Write or Delete on sprk_ipfilingtype_ref; only System Administrators and the application users that this run names may"
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match $script:TypeOk
+        }
+        It 'the same person disabled does not count (must not fire)' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.People[5].Types = @('Write'); $w.People[5].Disabled = $true
+            (Invoke-TypeRun).ExitCode | Should -Be 0
+        }
+        It 'an answer that cannot be read is a FAIL of -Verify, never a pass: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the table''s privileges'; Change = { param($w) $w.FailRead = "^EntityDefinitions\(LogicalName='sprk_ipfilingtype_ref'\)\?.*Privileges" }; Pattern = 'could not be read' }
+            @{ Case = 'privileges without a list'; Change = { param($w) $w.NoList = "^EntityDefinitions\(LogicalName='sprk_ipfilingtype_ref'\)\?.*Privileges" }; Pattern = 'could not be read' }
+            @{ Case = 'no Delete among the privileges'; Change = { param($w) $w.TypePrivileges = @($w.TypePrivileges | Where-Object { $_.PrivilegeType -ne 'Delete' }) }; Pattern = 'could not be read' }
+            @{ Case = 'one user''s privileges'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Stranger)\)/.*ipfilingtype" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read' }
+            @{ Case = 'one user''s privileges without a list'; Change = { param($w) $w.NoList = "^systemusers\($($w.Stranger)\)/.*ipfilingtype" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read' }
+            @{ Case = 'a privilege without its name'; Change = { param($w) $w.TypeHeld = @(@{ Depth = 'Global' }) }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read' }
+            @{ Case = 'whether a holder is a System Administrator'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Admin)\)/systemuserroles" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read' }
+            @{ Case = 'nobody holds one, not even a System Administrator'; Change = { param($w) $w.People[3].Types = @() }; Pattern = 'not even a System Administrator was answered to hold' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; & $Change $w
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "FAIL\s+[^\r\n]*$Pattern[^\r\n]*, so it is not proved who can create, change or delete a row of sprk_ipfilingtype_ref"
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match $script:TypeOk
+        }
+        It 'the dry run shows it as not yet met and goes on: <Case>' -ForEach @(
+            @{ Case = 'a person with Write'; Change = { param($w) $w.People[2].Types = @('Write') }; Pattern = '1 enabled user\(s\), 0 of them application user\(s\), hold' }
+            @{ Case = 'an answer that cannot be read'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Stranger)\)/.*ipfilingtype" }; Pattern = '1 of 6 enabled user\(s\) gave no answer' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'; & $Change $w
+            $r = Invoke-TypeRun @{}
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match "INFO\s+$Pattern[^\r\n]*\(not yet met: -Verify requires it\)"
+            $r.Output | Should -Match 'DRY RUN complete'
+            $r.Output | Should -Not -Match '(?m)^\s+FAIL\s'
+        }
+        It 'no other target asks it' {
+            $w = Reset-World 'IpRightBaseDates' 'Locked'; $w.People[2].Types = @('Write'); $w.FailRead = 'ipfilingtype_ref'
+            $r = Invoke-Script 'IpRightBaseDates' @{ Verify = $true }
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Not -Match 'sprk_ipfilingtype_ref'
+        }
+    }
+
+    Context 'the filing type and the parent: the rights with another filing date than the right it comes from are counted' {
+        BeforeAll {
+            $script:Count = { param($n) "INFO\s+$n right\(s\) hold another filing date than the PCT application or European patent above them, or none while that one has a date" }
+            $script:AddRights = { param($w)
+                foreach ($r in @(
+                        @{ Id = 'r-pct'; Type = 'type-pct'; Date = '2024-03-01' }, @{ Id = 'r-ep'; Type = 'type-ep'; Date = '2023-05-02' }, @{ Id = 'r-bare'; Type = 'type-pct'; Date = $null }
+                        @{ Id = 'r-same'; Type = 'type-national'; Parent = 'r-pct'; Date = '2024-03-01' }, @{ Id = 'r-other'; Type = 'type-national'; Parent = 'r-pct'; Date = '2024-03-02' }
+                        @{ Id = 'r-none'; Type = 'type-validation'; Parent = 'r-ep'; Date = $null }, @{ Id = 'r-undated'; Type = 'type-national'; Parent = 'r-bare'; Date = '2024-01-01' }
+                        @{ Id = 'r-wrongparent'; Type = 'type-validation'; Parent = 'r-pct'; Date = '2024-07-07' }, @{ Id = 'r-ownroute'; Type = 'type-ep'; Parent = 'r-pct'; Date = '2024-08-08' }
+                        @{ Id = 'r-notype'; Type = $null; Parent = 'r-pct'; Date = '2024-09-09' })) { $w.Rights.Add($r) }
+            }
+        }
+        It 'the dry run and -Verify say the number, and neither fails on it: <State>' -ForEach @(@{ State = 'Before'; Extra = @{} }, @{ State = 'Locked'; Extra = @{ Verify = $true } }) {
+            $w = Reset-World 'IpRightTypeAndParent' $State
+            (Invoke-Script 'IpRightTypeAndParent' $Extra).Output | Should -Match (& $script:Count 0)
+            & $script:AddRights $w
+            $r = Invoke-Script 'IpRightTypeAndParent' $Extra
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match (& $script:Count 2)
+            $r.Output | Should -Not -Match 'r-(other|none|pct|ep)|2024-|type-' -Because 'a number, and nothing about a right'
+            $w.Writes.Count | Should -Be 0
+        }
+        It 'reads every page of the rights (must fire)' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; & $script:AddRights $w; $w.Rights.Add(@{ Id = 'r-last'; Type = 'type-national'; Parent = 'r-pct'; Date = '2020-01-01' }); $w.Paged = '^sprk_iprights\?'
+            (Invoke-Script 'IpRightTypeAndParent' @{ Verify = $true }).Output | Should -Match (& $script:Count 3)
+        }
+        It 'an answer that cannot be read is said, never 0: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the rights'; Change = { param($w) $w.FailRead = '^sprk_iprights\?' } }
+            @{ Case = 'the rights without a list'; Change = { param($w) $w.NoList = '^sprk_iprights\?' } }
+            @{ Case = 'the second page of the rights'; Change = { param($w) $w.Paged = '^sprk_iprights\?'; $w.FailRead = '^sprk_iprights\?.*&page=2$' } }
+            @{ Case = 'the filing types'; Change = { param($w) $w.FailRead = '^sprk_ipfilingtype_refs\?' } }
+            @{ Case = 'a filing type that a right names'; Change = { param($w) $w.FilingTypes = @($w.FilingTypes | Where-Object { $_.sprk_ipfilingtype_refid -ne 'type-national' }) } }
+            @{ Case = 'the filing type of a parent'; Change = { param($w) $w.FilingTypes = @($w.FilingTypes | Where-Object { $_.sprk_ipfilingtype_refid -ne 'type-pct' }) } }
+            @{ Case = 'a parent that a right names'; Change = { param($w) $w.Rights.RemoveAt(0) } }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; & $script:AddRights $w; & $Change $w
+            $r = Invoke-Script 'IpRightTypeAndParent' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+NOT COUNTED: [^\r\n]* could not be read\. That is not 0'
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match '\d+ right\(s\) hold another filing date'
+            $w.BffAdmin = 'Direct'
+            $r = Invoke-Script 'IpRightTypeAndParent'
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'INFO\s+NOT COUNTED: '
+        }
+        It 'no other target counts' {
+            foreach ($t in 'IpRightBaseDates', 'IpRightStatus') {
+                $w = Reset-World $t 'Locked'; $w.FailRead = '^sprk_iprights\?|^sprk_ipfilingtype_refs\?'
+                $r = Invoke-Script $t @{ Verify = $true }
+                $r.ExitCode | Should -Be 0
+                $r.Output | Should -Not -Match 'NOT COUNTED|another filing date'
+            }
         }
     }
 
@@ -683,7 +1158,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @($w.Secured.Values | Where-Object { $_ }).Count | Should -Be 0
         }
     }
-    It 'the Ontology writer''s profile is no accepted writer of the other two targets: <_> (must fire)' -ForEach 'IpRenewalRow', 'IpRenewalInstruction' {
+    It 'the Ontology writer''s profile is no accepted writer of the other four targets: <_> (must fire)' -ForEach 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightBaseDates', 'IpRightTypeAndParent' {
         $w = Reset-World $_ 'Before'; $w.ProfileCount.Ontology = 0
         (Invoke-Apply $_).ExitCode | Should -Be 0
         $w = Reset-World $_ 'Before'; $w.Perms["$($script:OntologyProfileId)|$($w.Pairs[-1])"] = @{ canread = 4; cancreate = 0; canupdate = 4 }
@@ -706,7 +1181,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $w = Reset-World 'IpRightStatus' 'Before'; & $Change $w
             Assert-Refused (Invoke-Apply 'IpRightStatus') $Pattern
         }
-        It '(p10) for every target: refused without the role or the switch, accepted with the switch, or with the role through a team; <_>' -ForEach 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightLastChangedBy' {
+        It '(p10) for every target: refused without the role or the switch, accepted with the switch, or with the role through a team; <_>' -ForEach 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightLastChangedBy' {
             $w = Reset-World $_ 'Before'; $w.BffAdmin = ''
             Assert-Refused (Invoke-Apply $_) 'FAIL\s+\(p10\)'
             (Invoke-Script $_).Output | Should -Match 'INFO\s+\(p10\) 0 of 1'

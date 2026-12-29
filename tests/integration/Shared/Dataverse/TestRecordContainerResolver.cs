@@ -235,7 +235,7 @@ internal static class TestRecordContainerResolver
         public Func<string, IReadOnlySet<string>>? ColumnsOf { get; set; }
 
         /// <summary>Task 172: rows are answered with only the columns the read asks for, as Dataverse does.</summary>
-        public bool OnlyRequestedColumns { get; init; }
+        public bool OnlyRequestedColumns { get; set; }
 
         private Entity Answer(Entity row, IEnumerable<string> columns)
         {

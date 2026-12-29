@@ -79,7 +79,7 @@ A fee that is or may be owed is named, whenever it is not planned. The dates abo
 
 - The timeline has a kind and a title for each: "First application of a type the rule does not count from" and "Renewal period without a record". `TimelineProjector.DiagnosticKinds` names every kind of plan diagnostic, and tests hold it, and the widget's titles, against the enums. A client that does not know a kind yet shows the title "Note" with the server's text.
 - The text of a plan lists the passed-over periods under "Renewal periods without a record, for review", not under "Reasons nothing was decided". `PlanDiagnostic.IsAboutTheOutcome` tells them apart, for the daily check, that text and the held items: an earlier period without a record does not make a held item "not updated".
-- The daily check says `period_passed_over` until IP records the period or a later one.
+- The daily check says `period_passed_over` until a row covers the period. Since task 405am it names consecutive years as one range, also below the last recorded one (`task-405am-s8.md`).
 
 Planner 5: its own line, hash and pin changed again. Two of its earlier cases say more (the PCT application not recorded; the reinstated part); the plans of all other cases are the same text, and lines 1 to 4 are as they were. Three cases were added after that (the first application not known, with the scope off, the right lapsed, or its last period abandoned), so line 5 has the hash `cf6b4d2a...` and the pin `c58e795c...`; without them the hash is the one before. The two kinds have stored-plan fixtures. Only draft rules can give them, so the build that reads them ships before any release that writes them.
 
@@ -87,7 +87,7 @@ An Action that records the grant brings the grant date itself, so an empty one i
 
 **Known limits**
 
-1. Once a later year is recorded for the right itself, the earlier ones are not named any more, also when the grant date is corrected afterwards: the facts hold only the highest recorded year.
+1. Once a later year is recorded for the right itself, the earlier ones are not named any more, also when the grant date is corrected afterwards: the facts hold only the highest recorded year. This is so for the plan and the timeline; the daily check reads the rows and names those years since task 405am.
 2. A PCT entry that claims no priority asks for the missing priority date. No fact says "no priority claimed", so nobody can tell it from a date that was not entered. Follow-up: 405am.
-3. A right that was granted long ago and is imported without its renewal history names one entry for each year since the grant.
+3. A right that was granted long ago and is imported without its renewal history names one entry for each year since the grant. The daily check gives one range since task 405am.
 4. A right dated before the drafts are in force, with every test met and the filing date missing: the evaluation says "not matched" and the daily check names the date, as before.

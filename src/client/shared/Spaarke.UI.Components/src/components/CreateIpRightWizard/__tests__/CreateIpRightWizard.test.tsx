@@ -9,6 +9,7 @@
  *   3. Negative: a BFF refusal is shown with its message, the wizard stays open on the form, and the fetch saw exactly
  *      the one create call (nothing else was written).
  *   4. Negative: nothing is written through the data service (`Xrm.WebApi`) at any point.
+ *   5. A right on a PCT phase route shows its PCT application's filing date and sends none, or asks for it (optional).
  *
  * ADR-038 class: MAINTAIN - the user-visible create flow of the IP module.
  */
@@ -487,7 +488,11 @@ describe('CreateIpRightWizard', () => {
       await openAndTitle(bff, dataService);
       choose(/^Stage/, G(21));
       await screen.findByLabelText(/^Filing Date/);
-      expect(retrieveRecord).toHaveBeenCalledWith('sprk_ipfilingtype_ref', G(10), '?$select=sprk_creatingactioncode');
+      expect(retrieveRecord).toHaveBeenCalledWith(
+        'sprk_ipfilingtype_ref',
+        G(10),
+        '?$select=sprk_creatingactioncode,sprk_route'
+      );
       expect(write).not.toHaveBeenCalled();
     });
 
@@ -517,6 +522,299 @@ describe('CreateIpRightWizard', () => {
       await screen.findByText(detail);
       expect(screen.queryByText('IP right created!')).not.toBeInTheDocument();
       expect(screen.getByLabelText(/^Filing Date/)).toHaveValue('2026-03-04');
+    });
+  });
+
+  describe('a filing type on a PCT phase route', () => {
+    const NOT_ENTERED = "Without this date, deadlines and renewals that depend on it can't be calculated.";
+    const PHASE_TYPES = [
+      { id: G(10), code: 'UTILITY', name: 'Utility', parentRule: 'none', parentSameOffice: false },
+      { id: G(13), code: 'US-PAT-NS', name: 'National stage', parentRule: 'optional', parentSameOffice: false },
+    ];
+
+    /**
+     * The wizard on the national stage type, titled, in an active stage unless `planned`. `parent` is what a read of the parent (P-0001)
+     * gives the person: its filing type's code and its filing date, or a refusal.
+     */
+    async function openPhase(
+      parent: { code: string; date: string | null } | 'unreadable',
+      over: { createAnswer?: () => Promise<Response>; planned?: boolean } = {}
+    ) {
+      const bff = fakeBff(over.createAnswer);
+      const lookups = bff.fetch.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+      bff.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+        url.includes('/api/ip/lookups/filing-types') ? response({ items: PHASE_TYPES }) : lookups(url, init)
+      );
+      const { dataService, write } = fakeDataService();
+      (dataService.retrieveMultipleRecords as jest.Mock).mockResolvedValue({
+        entities: [
+          { sprk_ipstage_refid: G(20), sprk_name: 'Draft', sprk_lifecycle: 659490000, sprk_order: 10 },
+          { sprk_ipstage_refid: G(21), sprk_name: 'Filed', sprk_lifecycle: 659490001, sprk_order: 20 },
+        ],
+      });
+      (dataService.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) => {
+        if (table === 'sprk_ipfilingtype_ref') {
+          if (id === G(99)) return { sprk_code: parent === 'unreadable' ? '' : parent.code };
+          return id === G(13)
+            ? { sprk_creatingactioncode: 'ASSET.NATIONAL_PHASE_ENTRY.RECORDED', sprk_route: 659490002 }
+            : { sprk_creatingactioncode: 'ASSET.FILING.RECORDED', sprk_route: 659490000 };
+        }
+        if (table === 'sprk_ipright' && id === G(30)) {
+          if (parent === 'unreadable') throw new Error('You are not allowed to read right P-SECRET.');
+          return { sprk_filingdate: parent.date, _sprk_filingtypeid_value: G(99) };
+        }
+        return { sprk_referencenumber: 'PAT-0001' };
+      });
+      renderWithProviders(
+        <CreateIpRightWizard
+          open
+          onClose={jest.fn()}
+          dataService={dataService}
+          authenticatedFetch={bff.fetch}
+          bffBaseUrl="https://bff.test"
+          seed={{ ipType: PATENT, family: { id: G(5), name: 'Family F' } }}
+        />
+      );
+      await screen.findByRole('option', { name: /US · United States/ });
+      choose(/^Office/, 'US');
+      await screen.findByRole('option', { name: 'National stage' });
+      choose(/^Filing type/, 'US-PAT-NS');
+      fireEvent.change(await screen.findByRole('textbox', { name: /^Title/ }), { target: { value: 'Widget' } });
+      await screen.findByRole('option', { name: 'Filed' });
+      await screen.findByRole('option', { name: /P-0001/ });
+      if (!over.planned) choose(/^Stage/, G(21));
+      return { bff, write };
+    }
+    const international = () => screen.findByLabelText(/^International Filing Date/);
+    const enterEntryDate = async (value = '2026-03-04') =>
+      fireEvent.change(await screen.findByLabelText(/^National Phase Entry Date/), { target: { value } });
+    const createButton = () => screen.getByRole('button', { name: /Finish|Create/ });
+    async function create(bff: IFakeBff) {
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      fireEvent.click(createButton());
+      await screen.findByText('IP right created!');
+      const posts = bff.calls.filter(c => c.method === 'POST');
+      expect(posts).toHaveLength(1);
+      return posts[0].body as Record<string, unknown>;
+    }
+
+    test('the parent is a PCT application with a date: it is shown as text and no filing date is sent', async () => {
+      const { bff, write } = await openPhase({ code: 'WO-PAT-PCT', date: '2024-05-06' });
+      choose(/^Parent right/, G(30));
+      await enterEntryDate();
+      expect(await screen.findByRole('group', { name: 'International Filing Date' })).toHaveTextContent('6 May 2024');
+      expect(screen.getByText('From the PCT application')).toBeInTheDocument();
+      expect(screen.queryByText(NOT_ENTERED)).not.toBeInTheDocument();
+      expect(screen.queryAllByLabelText(/Date/).filter(e => e.tagName === 'INPUT')).toHaveLength(1);
+
+      const body = await create(bff);
+      expect(body).toMatchObject({
+        sprk_nationalphaseentrydate: '2026-03-04',
+        'sprk_ParentRightId@odata.bind': `/sprk_iprights(${G(30)})`,
+      });
+      expect(body).not.toHaveProperty('sprk_filingdate');
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    test('no parent: the date is asked for beside the entry date and is sent', async () => {
+      const { bff } = await openPhase({ code: 'WO-PAT-PCT', date: '2024-05-06' });
+      await enterEntryDate();
+      const field = await international();
+      expect(field).not.toBeRequired();
+      expect(screen.getByText(NOT_ENTERED)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Filing Date/)).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: '2024-05-06' } });
+      expect(screen.queryByText(NOT_ENTERED)).not.toBeInTheDocument();
+      expect(await create(bff)).toMatchObject({
+        sprk_nationalphaseentrydate: '2026-03-04',
+        sprk_filingdate: '2024-05-06',
+      });
+    });
+
+    test('left empty: the form says what depends on it, and the right is created without it', async () => {
+      const { bff } = await openPhase({ code: 'WO-PAT-PCT', date: null });
+      choose(/^Parent right/, G(30));
+      await enterEntryDate();
+      await international();
+      expect(screen.getByText(NOT_ENTERED)).toBeInTheDocument();
+      expect(await create(bff)).not.toHaveProperty('sprk_filingdate');
+    });
+
+    test('the entry date as the filing date: said before anything is sent', async () => {
+      const { bff } = await openPhase({ code: 'WO-PAT-PCT', date: null });
+      await enterEntryDate();
+      fireEvent.change(await international(), { target: { value: '2026-03-04' } });
+      await screen.findByText('This is the entry date. Enter the filing date of the PCT application.');
+      expect(createButton()).toBeDisabled();
+      expect(bff.calls.filter(c => c.method === 'POST')).toHaveLength(0);
+      fireEvent.change(await international(), { target: { value: '2024-05-06' } });
+      expect(await create(bff)).toMatchObject({ sprk_filingdate: '2024-05-06' });
+    });
+
+    test('a parent the person cannot read looks like none: the date is asked for and nothing is said about the parent', async () => {
+      const said = (['log', 'warn', 'error', 'info'] as const).map(name =>
+        jest.spyOn(console, name).mockImplementation(() => undefined)
+      );
+      await openPhase('unreadable');
+      choose(/^Parent right/, G(30));
+      await enterEntryDate();
+      await international();
+      expect(screen.getByText(NOT_ENTERED)).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/could not be read|P-SECRET|From the PCT application/)).not.toBeInTheDocument();
+      expect(JSON.stringify(said.map(spy => spy.mock.calls.map(String)))).not.toContain('P-SECRET');
+      said.forEach(spy => spy.mockRestore());
+    });
+
+    test('a parent that is no PCT application gives no date', async () => {
+      await openPhase({ code: 'US-PAT-UTL', date: '2024-05-06' });
+      choose(/^Parent right/, G(30));
+      await international();
+      expect(screen.queryByText('From the PCT application')).not.toBeInTheDocument();
+    });
+
+    test('Planned: the date can be given although no entry date is asked for', async () => {
+      const { bff } = await openPhase({ code: 'WO-PAT-PCT', date: null }, { planned: true });
+      fireEvent.change(await international(), { target: { value: '2024-05-06' } });
+      expect(screen.queryByLabelText(/^National Phase Entry Date/)).not.toBeInTheDocument();
+      const body = await create(bff);
+      expect(body).toMatchObject({ sprk_filingdate: '2024-05-06' });
+      expect(body).not.toHaveProperty('sprk_nationalphaseentrydate');
+    });
+
+    test('another filing type asks for the Filing Date again, and a date typed for the phase type is not sent', async () => {
+      const { bff } = await openPhase({ code: 'WO-PAT-PCT', date: null });
+      fireEvent.change(await international(), { target: { value: '2024-05-06' } });
+      choose(/^Filing type/, 'UTILITY');
+      const field = await screen.findByLabelText(/^Filing Date/);
+      expect(screen.queryByLabelText(/^International Filing Date/)).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: '2026-01-02' } });
+      expect(await create(bff)).toMatchObject({ sprk_filingdate: '2026-01-02' });
+    });
+
+    test("the server's refusal of the date is shown verbatim and the form stays open", async () => {
+      const detail =
+        'The filing date is after the national-phase entry date. Give the filing date of the PCT application. Nothing was created.';
+      const { bff } = await openPhase(
+        { code: 'WO-PAT-PCT', date: null },
+        { createAnswer: async () => response({ detail, reasonCode: 'ip_filing_date_after_entry' }, 400) }
+      );
+      await enterEntryDate();
+      fireEvent.change(await international(), { target: { value: '2026-04-01' } });
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      fireEvent.click(createButton());
+      await screen.findByText(detail);
+      expect(bff.calls.filter(c => c.method === 'POST')).toHaveLength(1);
+      expect(await international()).toHaveValue('2026-04-01');
+    });
+  });
+
+  describe('a validation and a unitary patent (the date of their European patent)', () => {
+    const NOT_ENTERED = "Without this date, deadlines and renewals that depend on it can't be calculated.";
+    const EUROPEAN_TYPES = [
+      { id: G(14), code: 'XX-PAT-VAL', name: 'Validation', parentRule: 'optional', parentSameOffice: false },
+      { id: G(15), code: 'EP-PAT-UP', name: 'Unitary patent', parentRule: 'optional', parentSameOffice: false },
+    ];
+
+    /** The wizard on a validation or a unitary patent, titled, in an active stage unless `planned`; `parent` as in `openPhase`. */
+    async function openEuropean(
+      parent: { code: string; date: string | null } | 'unreadable',
+      over: { type?: 'XX-PAT-VAL' | 'EP-PAT-UP'; planned?: boolean } = {}
+    ) {
+      const type = over.type ?? 'XX-PAT-VAL';
+      const bff = fakeBff();
+      const lookups = bff.fetch.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+      bff.fetch.mockImplementation(async (url: string, init?: RequestInit) =>
+        url.includes('/api/ip/lookups/filing-types') ? response({ items: EUROPEAN_TYPES }) : lookups(url, init)
+      );
+      const { dataService } = fakeDataService();
+      (dataService.retrieveMultipleRecords as jest.Mock).mockResolvedValue({
+        entities: [
+          { sprk_ipstage_refid: G(20), sprk_name: 'Draft', sprk_lifecycle: 659490000, sprk_order: 10 },
+          { sprk_ipstage_refid: G(21), sprk_name: 'Filed', sprk_lifecycle: 659490001, sprk_order: 20 },
+        ],
+      });
+      (dataService.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) => {
+        if (table === 'sprk_ipfilingtype_ref') {
+          if (id === G(99)) return { sprk_code: parent === 'unreadable' ? '' : parent.code };
+          return id === G(14)
+            ? { sprk_creatingactioncode: 'ASSET.FILING.RECORDED', sprk_route: 659490006 }
+            : { sprk_creatingactioncode: 'NONE', sprk_route: 659490005 };
+        }
+        if (table === 'sprk_ipright' && id === G(30)) {
+          if (parent === 'unreadable') throw new Error('You are not allowed to read right P-SECRET.');
+          return { sprk_filingdate: parent.date, _sprk_filingtypeid_value: G(99) };
+        }
+        return { sprk_referencenumber: 'PAT-0001' };
+      });
+      renderWithProviders(
+        <CreateIpRightWizard
+          open
+          onClose={jest.fn()}
+          dataService={dataService}
+          authenticatedFetch={bff.fetch}
+          bffBaseUrl="https://bff.test"
+          seed={{ ipType: PATENT, family: { id: G(5), name: 'Family F' } }}
+        />
+      );
+      await screen.findByRole('option', { name: /US · United States/ });
+      choose(/^Office/, 'US');
+      await screen.findByRole('option', { name: 'Validation' });
+      choose(/^Filing type/, type);
+      fireEvent.change(await screen.findByRole('textbox', { name: /^Title/ }), { target: { value: 'Widget' } });
+      await screen.findByRole('option', { name: 'Filed' });
+      await screen.findByRole('option', { name: /P-0001/ });
+      if (!over.planned) choose(/^Stage/, G(21));
+      return { bff };
+    }
+    const filingDate = () => screen.findByLabelText(/^Filing Date/);
+    const createButton = () => screen.getByRole('button', { name: /Finish|Create/ });
+    async function create(bff: IFakeBff) {
+      await waitFor(() => expect(createButton()).toBeEnabled());
+      fireEvent.click(createButton());
+      await screen.findByText('IP right created!');
+      return bff.calls.filter(c => c.method === 'POST')[0].body as Record<string, unknown>;
+    }
+
+    test.each<['XX-PAT-VAL' | 'EP-PAT-UP']>([['XX-PAT-VAL'], ['EP-PAT-UP']])(
+      '%s: the date of the European patent is shown as text and no filing date is sent',
+      async type => {
+        const { bff } = await openEuropean({ code: 'EP-PAT-EPCT', date: '2019-03-04' }, { type });
+        choose(/^Parent right/, G(30));
+        expect(await screen.findByRole('group', { name: 'Filing Date' })).toHaveTextContent('4 March 2019');
+        expect(screen.getByText('From the European patent')).toBeInTheDocument();
+        expect(screen.queryByText(/PCT application|International Filing Date/)).not.toBeInTheDocument();
+        expect(screen.queryAllByLabelText(/Date/).filter(e => e.tagName === 'INPUT')).toHaveLength(0);
+        expect(await create(bff)).not.toHaveProperty('sprk_filingdate');
+      }
+    );
+
+    test('a European patent with no recorded date: an active validation requires the date, and sends it', async () => {
+      const { bff } = await openEuropean({ code: 'EP-PAT-APP', date: null });
+      choose(/^Parent right/, G(30));
+      const field = await filingDate();
+      expect(field).toBeRequired();
+      expect(createButton()).toBeDisabled();
+      expect(screen.queryByText(NOT_ENTERED)).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/^National Phase Entry Date/)).not.toBeInTheDocument();
+      fireEvent.change(field, { target: { value: '2019-03-04' } });
+      expect(await create(bff)).toMatchObject({ sprk_filingdate: '2019-03-04' });
+    });
+
+    test('Planned: the date is optional and the form says what depends on it', async () => {
+      const { bff } = await openEuropean({ code: 'EP-PAT-APP', date: null }, { planned: true });
+      choose(/^Parent right/, G(30));
+      expect(await filingDate()).not.toBeRequired();
+      expect(screen.getByText(NOT_ENTERED)).toBeInTheDocument();
+      expect(await create(bff)).not.toHaveProperty('sprk_filingdate');
+    });
+
+    test('a European patent the person cannot read: the date is a field and nothing is said about the parent', async () => {
+      await openEuropean('unreadable');
+      choose(/^Parent right/, G(30));
+      expect(await filingDate()).toBeRequired();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/could not be read|P-SECRET|From the European patent/)).not.toBeInTheDocument();
     });
   });
 });

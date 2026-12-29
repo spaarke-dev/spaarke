@@ -27,10 +27,11 @@ namespace Spaarke.ArchTests;
 public class OnboardingJobMessageGuardTests
 {
     /// <summary>
-    /// The members ("Type.Method") of the agreed owner route in the job, which may assign. EMPTY: the job has no owner route yet. A member
-    /// is added with the code that uac-r2 agreed to; it allows an assign only, never a delete or a share.
+    /// The members ("Type.Method") of the agreed owner route in the job, which may assign. A member is added with the code that uac-r2 agreed
+    /// to; it allows an assign only, never a delete or a share. The two here (task 034 slice 8b) name the owner on a row that the record rules
+    /// judge and that is never sent: one sets it, one compares the column of a refusal. The job has no route that writes an owner yet.
     /// </summary>
-    private static readonly string[] OwnerRoute = [];
+    private static readonly string[] OwnerRoute = ["InvariantCheck.BindOwnerToJudge", "InvariantCheck.IsOwnerUndecided"];
 
     private static readonly Regex BarredMethod = new(
         "^(?:(?<assign>Assign|Reassign)|Delete|BulkDelete|Share(?!d)|Unshare|GrantAccess|ModifyAccess|RevokeAccess)", RegexOptions.CultureInvariant);

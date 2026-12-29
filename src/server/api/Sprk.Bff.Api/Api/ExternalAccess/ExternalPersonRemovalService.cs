@@ -249,14 +249,35 @@ internal sealed class ExternalPersonRemovalService
         steps.Add(await EvictCachesAsync(contactId, correlationId).ConfigureAwait(false));
 
         // ── 4. The invite state and the access permission baseline ───────────────────────────────────────────────────
-        var cleared = await _identityStore.ClearRemovedPersonAccessStateAsync(contactId, afterMarker).ConfigureAwait(false);
+        StoreWriteResult cleared;
+        try
+        {
+            cleared = await _identityStore.ClearRemovedPersonAccessStateAsync(contactId, afterMarker).ConfigureAwait(false);
+        }
+        finally
+        {
+            // #4817: this write clears the standing grant's baseline, so the request forgets the standing grant it may have read
+            // (RequestAccessMemo), whatever the write's status and also when it threw, since it may still have landed.
+            _participations.ForgetRequestAccessReads();
+        }
+
         steps.Add(cleared.Status == StoreWriteStatus.Written
             ? new ExternalPersonStepResult(InviteStateStep, true)
             : new ExternalPersonStepResult(InviteStateStep, false,
                 "The person's invite and access permission could not be cleared. They stay removed; retry the removal."));
 
         // ── 5. The standing grant, in a write of its own ────────────────────────────────────────────────────────────
-        var standing = await _identityStore.ClearStandingGrantAsync(contactId, afterMarker).ConfigureAwait(false);
+        StoreWriteResult standing;
+        try
+        {
+            standing = await _identityStore.ClearStandingGrantAsync(contactId, afterMarker).ConfigureAwait(false);
+        }
+        finally
+        {
+            // #4817: the request forgets the standing grant it may have read, as after the write above.
+            _participations.ForgetRequestAccessReads();
+        }
+
         steps.Add(standing.Status switch
         {
             StoreWriteStatus.Written => new ExternalPersonStepResult(StandingGrantStep, true),

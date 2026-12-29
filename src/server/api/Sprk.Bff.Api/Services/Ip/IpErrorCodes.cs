@@ -138,6 +138,18 @@ public static class IpErrorCodes
     /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
     public const string CheckFailed = IpRefusalCodes.CheckFailed;
 
+    /// <summary>A change was sent and its outcome is not known: it MAY already be saved. Reload the record to see it before trying again. The status is the
+    /// route's own (500 or 503). An answer that says nothing was changed never carries this code.</summary>
+    public const string SaveNotConfirmed = IpRefusalCodes.SaveNotConfirmed;
+
+    /// <summary>A change of a right's filing date, parent or filing type can't be recorded for the follow-up, because the application's own records have
+    /// no owner team here, or more than one. Nothing was written. 503.</summary>
+    public const string ChangeNotAvailable = IpRefusalCodes.ChangeNotAvailable;
+
+    /// <summary>A stored filing date of a PCT application or a European patent can't be replaced or cleared in this environment now; a first date can be set.
+    /// Nothing was written. 503.</summary>
+    public const string PctFilingDateNotAvailable = IpRefusalCodes.PctFilingDateNotAvailable;
+
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
     public const string KeyChangeInvalid = IpRefusalCodes.KeyChangeInvalid;
 
@@ -150,6 +162,34 @@ public static class IpErrorCodes
     /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned, or a create straight into an active stage
     /// (<see cref="IpBaseDateRule"/>), for a right without the base date its filing type's creating Action code names. Nothing was written. 400.</summary>
     public const string BaseDateRequired = IpRefusalCodes.BaseDateRequired;
+
+    /// <summary>The filing date of a right on a phase route is not the one recorded on its PCT application. Nothing was written. 400.</summary>
+    public const string FilingDateNotPct = IpRefusalCodes.FilingDateNotPct;
+
+    /// <summary>The filing date of a validation or a unitary patent is not the one recorded on its European patent. Nothing was written. 400.</summary>
+    public const string FilingDateNotEuropean = IpRefusalCodes.FilingDateNotEuropean;
+
+    /// <summary>The filing date given is the national-phase entry date. Nothing was written. 400.</summary>
+    public const string FilingDateIsEntryDate = IpRefusalCodes.FilingDateIsEntryDate;
+
+    /// <summary>The filing date given is after the national-phase entry date. Nothing was written. 400.</summary>
+    public const string FilingDateAfterEntry = IpRefusalCodes.FilingDateAfterEntry;
+
+    /// <summary>The filing date comes from a PCT application the person can't open. Nothing was written. 400.</summary>
+    public const string FilingDateFromPct = IpRefusalCodes.FilingDateFromPct;
+
+    /// <summary>The filing date comes from a European patent the person can't open. Nothing was written. 400.</summary>
+    public const string FilingDateFromEuropean = IpRefusalCodes.FilingDateFromEuropean;
+
+    /// <summary>A filing type change after which the filing date comes from elsewhere does not name the filing date. Nothing was written. 400.</summary>
+    public const string FilingDateRequiredWithType = IpRefusalCodes.FilingDateRequiredWithType;
+
+    /// <summary>A filing type or parent change would change the filing date the right's creating Action runs from. Nothing was written. 400.</summary>
+    public const string FilingDateHasAction = IpRefusalCodes.FilingDateHasAction;
+
+    /// <summary>A filing type change to a type with another creating Action code, on a right that has the Action of the earlier type. Nothing was
+    /// written. 409.</summary>
+    public const string FilingTypeHasAction = IpRefusalCodes.FilingTypeHasAction;
 
     /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned, or a create straight into an active stage, for a right with no filing
     /// type, which decides the base date it needs. Nothing was written. 400.</summary>
@@ -205,6 +245,66 @@ public static class IpErrorCodes
     /// <summary>Task 064: the reinstatement was sent and its outcome is not known: the right MAY already be reinstated. Send the identical request
     /// again (the same row version and answers): it is never recorded twice. 500.</summary>
     public const string ReinstatementNotConfirmed = IpRefusalCodes.ReinstatementNotConfirmed;
+
+    // Closing a renewal period by hand.
+
+    /// <summary>The request to close a renewal period is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCloseInvalid = IpRefusalCodes.RenewalCloseInvalid;
+
+    /// <summary>The reason is empty or too long, for a close, a stated mistake or a true outcome. Nothing was written. 400.</summary>
+    public const string RenewalCloseReasonRequired = IpRefusalCodes.RenewalCloseReasonRequired;
+
+    /// <summary>Closing a period by hand, or this answer, is not available in this environment. Nothing was written. 503.</summary>
+    public const string RenewalCloseNotAvailable = IpRefusalCodes.RenewalCloseNotAvailable;
+
+    /// <summary>Whether the caller may use the right could not be checked. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalAccessNotChecked = IpRefusalCodes.RenewalAccessNotChecked;
+
+    /// <summary>The renewal is of a design item, which is not closed by hand. Nothing was written. 409.</summary>
+    public const string RenewalCloseDesignItem = IpRefusalCodes.RenewalCloseDesignItem;
+
+    /// <summary>The renewal has no due date. Nothing was written. 409.</summary>
+    public const string RenewalCloseNoDueDate = IpRefusalCodes.RenewalCloseNoDueDate;
+
+    /// <summary>Somebody is closing a Task of the period, and that close is not finished. Nothing was written. 409.</summary>
+    public const string RenewalTaskCloseInProgress = IpRefusalCodes.RenewalTaskCloseInProgress;
+
+    /// <summary>Whether a Task of the period is being closed could not be read. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalTasksUnreadable = IpRefusalCodes.RenewalTasksUnreadable;
+
+    /// <summary>The period is already closed: by another person, with another reason, or with another answer. Nothing was written. 409.</summary>
+    public const string RenewalAlreadyClosed = IpRefusalCodes.RenewalAlreadyClosed;
+
+    /// <summary>The change was sent and its outcome is not known: the period MAY already be changed. Send the identical request again: it is never recorded
+    /// twice. 500.</summary>
+    public const string RenewalCloseNotConfirmed = IpRefusalCodes.RenewalCloseNotConfirmed;
+
+    /// <summary>The statement of a mistake, or the true outcome, is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCorrectionInvalid = IpRefusalCodes.RenewalCorrectionInvalid;
+
+    /// <summary>The period is not one that a person closed, so no mistake can be stated about it. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotApplicable = IpRefusalCodes.RenewalMistakeNotApplicable;
+
+    /// <summary>The mistake is already stated: by another person, or with another reason. Nothing was written. 409.</summary>
+    public const string RenewalMistakeAlreadyStated = IpRefusalCodes.RenewalMistakeAlreadyStated;
+
+    /// <summary>No statement <c>closed by mistake</c> is in force for the period, so there is no true outcome to record. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotStated = IpRefusalCodes.RenewalMistakeNotStated;
+
+    /// <summary>The Decision Record of the statement cannot be used. The period counts as not settled until an administrator records its true outcome. 500.</summary>
+    public const string RenewalMistakeNotTrusted = IpRefusalCodes.RenewalMistakeNotTrusted;
+
+    /// <summary>The administrator's way was asked for a statement whose record is in order. Nothing was written. 409.</summary>
+    public const string RenewalMistakeTrusted = IpRefusalCodes.RenewalMistakeTrusted;
+
+    /// <summary>Whether the period is stated as closed by mistake could not be read. A retry may succeed. 503.</summary>
+    public const string RenewalMistakeUnreadable = IpRefusalCodes.RenewalMistakeUnreadable;
+
+    /// <summary>The period cannot become Abandoned while the right has a later period. Nothing was written. 409.</summary>
+    public const string RenewalAbandonLaterPeriod = IpRefusalCodes.RenewalAbandonLaterPeriod;
+
+    /// <summary>The true outcome of the period is already recorded. Nothing was written. 409.</summary>
+    public const string RenewalTrueOutcomeRecorded = IpRefusalCodes.RenewalTrueOutcomeRecorded;
 
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => IpRefusalCodes.IsIpCode(code);

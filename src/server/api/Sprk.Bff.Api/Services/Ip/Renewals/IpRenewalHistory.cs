@@ -255,6 +255,17 @@ internal static class IpRenewalHistory
             .Max();
     }
 
+    /// <summary>The last period of a series that is not payable (contract 1.10.0): the highest last period a row with that outcome covers, or null. Rows that a
+    /// reinstatement left behind count too: the outcome was decided, whatever the right did since.</summary>
+    internal static int? LastNotPayablePeriod<T>(IpRenewalJudgedHistory<T>.Readable history, Guid? designItemId)
+        where T : IIpRenewalHistoryRow
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        return history.Series(designItemId).Where(t => t.Row.Outcome == IpFactCodes.OutcomeNotPayable)
+            .Select(t => (int?)IpFactCodes.LastPeriodCovered(t.Period, t.Row.PeriodsCovered))
+            .Max();
+    }
+
     /// <summary>
     /// The paid row of a series that pays furthest, and the last period it covers (uac-r2 pass 1 F1: a paid block is paid through its last
     /// period, the same count as <see cref="LastRecordedPeriod{T}"/>); ties go to the later paid date (<paramref name="paidOn"/>). Null when

@@ -15,13 +15,13 @@ public sealed partial class CandidateRegisterTests
     private const string Moved = "moved";
     private const string NotAsConfirmed = "not_as_confirmed";
 
-    private static Guid ActionOf(DocketCandidate candidate) => CandidateActionRecorder.ActionIdOf(candidate.Id);
+    private static Guid ActionOf(DocketCandidate candidate) => CandidateActionRecorder.ActionIdOf(candidate.Id, candidate.ActionEntry);
 
     /// <summary>A finished candidate a person confirmed, its closed entry, and its Action as it was recorded, a day later. Both people may read the right.</summary>
-    private async Task<DocketCandidate> AConfirmedOneAsync(Action<Entity>? change = null, Func<RunCandidate, RunCandidate>? entry = null, bool aDayLater = true)
+    private async Task<DocketCandidate> AConfirmedOneAsync(Action<Entity>? change = null, Func<RunCandidate, RunCandidate>? entry = null, bool aDayLater = true, int actionEntry = 1)
     {
         _access.ReadableUsers.UnionWith([Cand.Person, Cand.Reviewer]);
-        var candidate = Cand.Candidate();
+        var candidate = Cand.Candidate() with { ActionEntry = actionEntry };
         candidate = await SeedAsync(candidate with
         {
             State = CandidateState.Confirmed,
@@ -272,6 +272,51 @@ public sealed partial class CandidateRegisterTests
 
         (await _world.Store().CasesAsync(default)).Cases.Select(c => c.Kind).Should().BeEquivalentTo("rowRefused", "actionNotAsConfirmed");
         _world.EntryOf(candidate.Id)!.ActionMismatch.Should().Be(NotAsConfirmed, "a refused row does not say which right was confirmed");
+    }
+
+    [Theory(DisplayName = "500b must-fire: the Action of a later entry is compared like the first one, also when the row that names it is refused")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheActionOfALaterEntry_IsCompared(bool refused)
+    {
+        var candidate = await AConfirmedOneAsync(actionEntry: 3);
+        await CheckAsync();
+        await CasesAre();
+        _world.EntryOf(candidate.Id)!.ActionCheckedAt.Should().NotBeNull();
+
+        _world.Change(ActionOf(candidate), MoveIt);
+        if (refused)
+            _world.Change(candidate.Id, row => (row["sprk_engineseal"], row["modifiedon"]) = ("v1:sha256:" + new string('0', 64), DateTime.UtcNow));
+        ADayLater();
+        await CheckAsync();
+
+        _world.EntryOf(candidate.Id)!.ActionMismatch.Should().Be(refused ? NotAsConfirmed : Moved);
+
+        // Once it is gone, at every id it could have, the case ends.
+        _world.Remove(ActionOf(candidate));
+        await CheckAsync();
+        _world.EntryOf(candidate.Id)!.ActionMismatch.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "500b must-fire: however many refused rows wait, half of a run's turns are the other finished candidates'")]
+    public async Task RefusedRows_DoNotTakeEveryTurn()
+    {
+        for (var i = 0; i < CandidateRegisterCheck.EntriesPerRun + 5; i++)
+        {
+            var refused = await AConfirmedOneAsync(aDayLater: false);
+            _world.Change(refused.Id, row => (row["sprk_engineseal"], row["modifiedon"]) = ("v1:sha256:" + new string('0', 64), DateTime.UtcNow));
+        }
+
+        await CheckAsync();
+        await CheckAsync(); // a run records a limited number of refusals
+        var others = new List<DocketCandidate>();
+        for (var i = 0; i < 5; i++)
+            others.Add(await AConfirmedOneAsync(MoveIt, aDayLater: false));
+        ADayLater();
+
+        await CheckAsync();
+
+        others.Should().OnlyContain(c => _world.EntryOf(c.Id)!.ActionMismatch == Moved);
     }
 
     [Fact(DisplayName = "500b must-fire: a notice that faults makes the run not successful, and a later run sends it")]

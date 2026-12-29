@@ -1085,10 +1085,13 @@ public class ComposeService : IComposeService
         // unified-access-control-r2 task 164 (owner round 16 item 2): a Path B session's DocumentId is the SPE drive-item
         // id, and its chat turns are authorized by the caller's own SPE read of that item — which needs the drive too.
         // Recorded on EVERY load (new or resumed), so a session that pre-dates the field gains it on the next open.
+        var documentDriveId = request.DocumentRecordId.HasValue ? null : request.DriveId;
         session = session with
         {
             ReferenceMap = referenceMap,
-            DocumentDriveId = request.DocumentRecordId.HasValue ? null : request.DriveId,
+            DocumentDriveId = documentDriveId,
+            // The outputs of this file that were written before its drive was recorded name the drive from here on.
+            Outputs = SessionLedger.WithDriveOf(session.Outputs, session.DocumentId, documentDriveId),
         };
         await _sessions.UpdateSessionCacheAsync(session, cancellationToken).ConfigureAwait(false);
 

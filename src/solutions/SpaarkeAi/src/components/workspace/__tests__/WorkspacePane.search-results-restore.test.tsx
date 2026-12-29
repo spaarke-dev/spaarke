@@ -1,11 +1,10 @@
 /**
  * WorkspacePane — a RESTORED Search Results tab still opens a hit's document record (#4237).
  *
- * `openDocument` is a function, so persistence (JSON) drops it. The Console adds it where every tab is rendered
- * (WorkspaceTabManagerComponent), so a tab restored from the saved snapshot has a clickable title too.
+ * A saved Search Results tab holds only its query; the search runs again when the tab is shown. The Console adds
+ * `openDocument` where every tab is rendered (WorkspaceTabManagerComponent), so those results have a clickable title too.
  *
- * This suite restores from a snapshot that went through JSON.stringify/parse (no `openDocument`), with the real SearchResults
- * widget, and clicks a title: Xrm.Navigation.navigateTo must get the sprk_document record shape (Layout 1 modal).
+ * This suite restores such a tab with the real SearchResults widget and clicks a title: Xrm.Navigation.navigateTo must get the sprk_document record shape (Layout 1 modal).
  *
  * Test category per ADR-038: unit (front-end wiring; no I/O). Titles are synthetic.
  */
@@ -17,27 +16,24 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
 
-const savedSnapshot = JSON.parse(
-  JSON.stringify({
-    tabs: [
-      {
-        id: 'wstab-2-SearchResults',
-        widgetType: 'SearchResults',
-        displayName: 'Search Results',
-        widgetData: {
-          query: 'indemnity',
-          // A live tab held a function here; JSON drops it, exactly as the persisted snapshot does.
-          openDocument: () => undefined,
-          results: [
-            { id: 'doc-a', title: 'Synthetic document doc-a', excerpt: 'x', score: 0.9, documentId: 'doc-a' },
-            { id: 'doc-b', title: 'Synthetic document doc-b', excerpt: 'y', score: 0.8, documentId: 'doc-b' },
-          ],
-        },
-      },
-    ],
-    activeTabId: 'wstab-2-SearchResults',
-  })
-);
+const savedSnapshot = {
+  tabs: [
+    {
+      id: 'wstab-2-SearchResults',
+      widgetType: 'SearchResults',
+      displayName: 'Search Results',
+      widgetData: { query: 'indemnity' },
+    },
+  ],
+  activeTabId: 'wstab-2-SearchResults',
+};
+
+const searchAnswer = {
+  results: [
+    { documentId: 'doc-a', name: 'Synthetic document doc-a', combinedScore: 0.9, summary: 'x' },
+    { documentId: 'doc-b', name: 'Synthetic document doc-b', combinedScore: 0.8, summary: 'y' },
+  ],
+};
 
 const authenticatedFetchMock = jest.fn(async (url: string, init?: RequestInit): Promise<Response> => {
   const method = init?.method ?? 'GET';
@@ -46,6 +42,9 @@ const authenticatedFetchMock = jest.fn(async (url: string, init?: RequestInit): 
   }
   if (method === 'PATCH' && url.includes('/tabs')) {
     return { ok: true, status: 204, json: async () => ({}) } as Partial<Response> as Response;
+  }
+  if (method === 'POST' && url.endsWith('/ai/search')) {
+    return { ok: true, status: 200, json: async () => searchAnswer } as Partial<Response> as Response;
   }
   throw httpError(404);
 });
@@ -141,11 +140,7 @@ afterEach(() => {
 });
 
 describe('WorkspacePane — a restored Search Results tab (#4237)', () => {
-  it('the persisted snapshot carries no openDocument (the premise of the test)', () => {
-    expect(savedSnapshot.tabs[0].widgetData.openDocument).toBeUndefined();
-  });
-
-  it('a tab restored from persisted JSON renders a clickable title that opens the sprk_document record', async () => {
+  it('a restored tab renders a clickable title that opens the sprk_document record', async () => {
     const navigateTo = jest.fn().mockResolvedValue(undefined);
     (window as unknown as { Xrm?: unknown }).Xrm = {
       WebApi: {},

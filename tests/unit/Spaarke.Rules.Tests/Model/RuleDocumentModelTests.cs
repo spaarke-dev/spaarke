@@ -280,6 +280,21 @@ public class RuleDocumentModelTests
         Assert.Equal(CanonicalJson.CanonicalizeToString(json), System.Text.Encoding.UTF8.GetString(CanonicalJson.Serialize(RuleJson.Parse(json))));
     }
 
+    [Theory(DisplayName = "405am: the payment after the grant round-trips to the bytes it was read from, with each optional member, with both and with none")]
+    [InlineData("")]
+    [InlineData(",\"through\":\"grant\"")]
+    [InlineData(",\"through\":\"dueDay\"")]
+    [InlineData(",\"endOfMonth\":true")]
+    [InlineData(",\"through\":\"dueDay\",\"endOfMonth\":true")]
+    public void PaymentAfterTheGrantRoundTrips(string members)
+    {
+        var node = RuleTestContent.LoadNode(Cycle);
+        node["cycle"]!["accumulatedAtGrant"] = JsonNode.Parse("{\"mode\":\"toGrantDate\",\"dueOffset\":\"P3M\"" + members + "}");
+        var json = RuleTestContent.Text(node);
+
+        Assert.Equal(CanonicalJson.CanonicalizeToString(json), System.Text.Encoding.UTF8.GetString(CanonicalJson.Serialize(RuleJson.Parse(json))));
+    }
+
     [Fact(DisplayName = "CycleSchedule: an optional flag or list that is absent stays absent, and endOfMonth false is written")]
     public void AbsentCycleMembersStayAbsent()
     {

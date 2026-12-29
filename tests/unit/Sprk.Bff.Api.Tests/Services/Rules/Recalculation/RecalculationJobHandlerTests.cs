@@ -29,6 +29,7 @@ using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
 
@@ -149,6 +150,154 @@ public class RecalculationJobHandlerTests
         rig.World.Updates.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405ad must-fire: through the job, the engine Actions that are not evaluated are counted by their own codes, in the log and in the set, never as nothing to change")]
+    public async Task ThroughTheJob_EachReasonOfAnEngineActionHasItsOwnCount()
+    {
+        var rig = await JobRig.CreateAsync();
+        var third = Guid.Parse("413a4000-0000-4000-8000-0000000000a3");
+        var fourth = Guid.Parse("413a4000-0000-4000-8000-0000000000a4");
+        rig.Affected = [W.Action, W.OtherAction, third, fourth];
+        rig.World.IpRights[OtherRight] = new Entity("sprk_ipright", OtherRight) { ["owningteam"] = new EntityReference("team", W.OrdinaryTeam) };
+        foreach (var id in rig.Affected)
+        {
+            var stored = Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.EngineRow(id,
+                ("sprk_eventtypecode", "US.PAT.OA.NONFINAL.MAILED"), ("sprk_basedate", new DateTime(2026, 12, 1)), ("createdby", new EntityReference("systemuser", RunRowsFake.AppIdentity)));
+            if (id != W.OtherAction)
+                stored[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, id == fourth ? OtherRight : Right);
+            stored.Sealed();
+            rig.Runs.Rows[id] = stored;
+            await rig.EvaluatedForAsync(id, Right);
+            stored.Attributes.Remove(EngineEventRegardingLock.RightColumn);
+            if (id == third)
+                stored["createdby"] = new EntityReference("systemuser", Guid.NewGuid());
+            else if (id == W.Action)
+                stored[EngineEventColumns.RuleVersion] = "9";
+            // The set's own reads: the same rows, by the world's application.
+            var row = rig.World.Rows[id] = new Entity(stored.LogicalName, id) { Attributes = [.. stored.Attributes], RowVersion = "1" };
+            if (id != third)
+                row["createdby"] = new EntityReference("systemuser", W.App);
+        }
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.World.Log.Text.Should().Contain($"{Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused}=1")
+            .And.Contain($"{EvaluateActionJobHandler.EngineRightMissingCode}=1")
+            .And.Contain($"{EvaluateActionJobHandler.EngineActionUntrustedCode}=1")
+            .And.Contain($"{ActionEvaluationCodes.RightLinkMismatch}=1");
+        var set = (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!;
+        (set.UnchangedCount, set.Items.Count).Should().Be((0, 0));
+        set.NotCalculated.Select(n => n.Code).Should().BeEquivalentTo(Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused,
+            EvaluateActionJobHandler.EngineRightMissingCode, EvaluateActionJobHandler.EngineActionUntrustedCode, ActionEvaluationCodes.RightLinkMismatch);
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(0);
+    }
+
+    // ── Task 405ad: corrected completion Actions ──
+
+    private const string Next = "period:4/due";
+    private const string PaidAction = Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip.RenewalReleaseTestData.PaidAction;
+    private const string NotPayableAction = Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip.RenewalReleaseTestData.NotPayableAction;
+
+    /// <summary>Period 3 has two completion Actions, Paid and Not payable; the first made period 4's Task.</summary>
+    private static async Task<JobRig> TwoOutcomesAsync()
+    {
+        var rig = await JobRig.CreateAsync();
+        rig.World.AddCompletion(W.Action, PaidAction, 3);
+        rig.World.AddCompletion(W.OtherAction, NotPayableAction, 3);
+        (await rig.World.EvaluateAsync(W.Plan(W.Release1, W.TaskIntent(Next, 1, Due, Final)), Guid.Parse("413a4000-0000-4000-8000-0000000e0005"), W.Release1))
+            .State.Should().Be(Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionState.Executed);
+        rig.Plans = id => W.PlanFor(id, RulesReleaseFiles.ReleaseId, W.TaskIntent(Next, 1, NewDue, NewFinal, action: id));
+        return rig;
+    }
+
+    [Fact(DisplayName = "405ad: the job evaluates the Action that answers, also when it has no Task of its own, and not the corrected one; the stored set names both")]
+    public async Task ACorrectedAction_IsNotEvaluated_TheAnsweringOneIs()
+    {
+        var rig = await TwoOutcomesAsync();
+        rig.World.Mistakes.Settle(W.Right, 3, "PAID", "NOT_PAYABLE");
+
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+
+        rig.Evaluated.Should().Equal(W.OtherAction);
+        var set = (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!;
+        set.Items.Should().HaveCount(2).And.OnlyContain(i => i.Kind == ChangeSetItemKind.Changed && i.Key.SourceActionId == W.Action && i.AnsweringActionId == W.OtherAction);
+        set.RenewalOf(set.Items[0])!.ActionId.Should().Be(W.OtherAction);
+        string.Join("|", rig.Store.BlobTexts()).Should().Contain("\"answeringAction\":").And.NotContain("\"omitted\"");
+    }
+
+    [Fact(DisplayName = "405ad: without a correction the stored report has neither new member, so an earlier build reads it")]
+    public async Task WithoutACorrection_TheReportHasNoNewMember()
+    {
+        var rig = await TwoOutcomesAsync();
+
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+
+        rig.Evaluated.Should().Equal(W.Action);
+        string.Join("|", rig.Store.BlobTexts()).Should().Contain("\"changed\"").And.NotContain("answeringAction").And.NotContain("omitted");
+    }
+
+    [Fact(DisplayName = "405ad: a read that faults is tried again; the last delivery fails too and nothing is stored; once it can be read, the set is stored")]
+    public async Task Recalculation_CannotTell_IsTriedAgain()
+    {
+        var rig = await TwoOutcomesAsync();
+        rig.World.Mistakes.Fault = new InvalidOperationException("ip_mistake_read.query_failed");
+
+        for (var delivery = 1; delivery <= JobContract.MaxDeliveryCount; delivery++)
+        {
+            var job = RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr-405ad");
+            job.DeliveryCount = delivery;
+            var outcome = await rig.Handler().ProcessAsync(job, CancellationToken.None);
+            (outcome.Status, outcome.ErrorMessage).Should().Be((JobStatus.Failed, "rules.corrected_action.not_read"));
+            rig.Store.NothingStored.Should().BeTrue();
+        }
+
+        rig.Evaluated.Should().BeEmpty();
+        rig.World.Mistakes.Fault = null;
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+    }
+
+    [Theory(DisplayName = "405ad must-fire: IP cannot say whether a record has no period, or cannot be read for some of the rights: the job fails with the code, stores nothing, and a later delivery stores the set")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACalculationThatCannotAskIp_IsTriedAgain(bool noCompletion)
+    {
+        var rig = await TwoOutcomesAsync();
+        if (noCompletion)
+            rig.World.Rows[W.Action] = new Entity(EngineEventColumns.Table, W.Action) { RowVersion = "1", [EventStateColumns.StateCode] = new OptionSetValue(0) };
+        rig.World.Mistakes.Refuses = _ => true;
+
+        var failed = await rig.RunAsync();
+
+        (failed.Status, failed.ErrorMessage).Should().Be((JobStatus.Failed, "rules.corrected_action.not_read"));
+        rig.Store.NothingStored.Should().BeTrue();
+        rig.World.Mistakes.Refuses = null;
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+        rig.Store.NothingStored.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "405ad: what cannot be told is left out at the first delivery, for both Actions, with id and code; one that is held as secure is counted as waiting only")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALastingCause_IsStoredAsAnOmission(bool secure)
+    {
+        var rig = await TwoOutcomesAsync();
+        rig.Affected = [W.Action, W.OtherAction];
+        rig.World.Mistakes.Settle(W.Right, 3, "PAID", null);
+        if (secure)
+            rig.World.Rows[W.OtherAction]["sprk_regardingmatter"] = new EntityReference("sprk_matter", W.SecureMatter);
+
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+
+        rig.Evaluated.Should().BeEmpty();
+        var set = (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!;
+        set.Items.Should().BeEmpty("neither Action says anything about the period");
+        Guid[] named = secure ? [W.Action] : [W.Action, W.OtherAction];
+        set.Omitted.Should().Equal(named.Select(id => new OmittedAction(id, "rules.corrected_action.answers_differ")));
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(named.Length);
+        if (secure)
+            (string.Join("|", rig.Store.BlobTexts()) + rig.World.Log.Text).Should().NotContain(W.OtherAction.ToString("D"));
+    }
+
     // ── uac-r2 pass 1 F1-1 / F1-3: a passing fault stores nothing ──
 
     [Fact(DisplayName = "F1-1 (must-fire, seeding proof): settings that cannot be read end the delivery as Failure settings_unavailable, with nothing stored")]
@@ -201,8 +350,51 @@ public class RecalculationJobHandlerTests
         rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
     }
 
+    [Theory(DisplayName = "500b must-fire: through the job, a docket candidate's Action whose candidate is gone is one error of the set, not one of the Actions that need a look at their right; when the candidates cannot be read, nothing is stored")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThroughTheJob_ACandidatesActionIsCompared(bool down)
+    {
+        var candidate = Guid.NewGuid();
+        var action = Sprk.Bff.Api.Services.Rules.Execution.Intake.CandidateActionRecorder.ActionIdOf(candidate, 1);
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        rig.Affected = [action];
+        rig.World.Rows[action] = new Entity(EngineEventColumns.Table, action) { [EventStateColumns.StateCode] = new OptionSetValue(0), RowVersion = "1" };
+        rig.Runs.Identity = W.App;
+        var row = rig.Runs.AddAction(action, "US.PAT.OA.NONFINAL.MAILED", new DateTime(2026, 12, 1));
+        row["createdby"] = new EntityReference("systemuser", W.App);
+        row["sprk_source"] = new OptionSetValue(EngineEventRegardingLock.SystemSourceValue);
+        row["sprk_intentkey"] = $"cand-action:{candidate:N}";
+        await rig.EvaluatedForAsync(action, Right);
+        var asked = 0;
+        rig.Selection.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_intentkey")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection([row]));
+        rig.Selection.Setup(d => d.GetColumnMetadataAsync("sprk_event", It.IsAny<CancellationToken>())).ReturnsAsync(Execution.Intake.CandidateWorld.Column(true));
+        rig.Selection.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.ColumnSet.Columns.Contains("sprk_candidatepayload")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++asked > 0 && down ? throw new TimeoutException("down") : new EntityCollection());
+
+        var outcome = await rig.RunAsync(production: true);
+
+        asked.Should().Be(1, "the job reads the candidates once");
+        rig.World.Updates.Should().BeEmpty();
+        if (down)
+        {
+            outcome.Status.Should().Be(JobStatus.Failed);
+            outcome.ErrorMessage.Should().Contain(ActionEvaluationCodes.CandidateUnavailable);
+            rig.Store.NothingStored.Should().BeTrue();
+            return;
+        }
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
+        rig.World.Log.Text.Should().Contain($"{ActionEvaluationCodes.CandidateMismatch}=1");
+        (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!.NotCalculated.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "F1-1 (must-fire): a passing code from the evaluator is a Failure, never a stored count (task 405n: renewal inputs that cannot be read now among them)")]
     [InlineData(ActionEvaluationCodes.ReleaseUnavailable)]
+    [InlineData(ActionEvaluationCodes.CandidateUnavailable)]
     [InlineData(Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.RenewalInputsUnavailable)]
     public async Task APassingCodeFromTheEvaluator_IsAFailure(string code)
     {
@@ -520,6 +712,9 @@ public class RecalculationJobHandlerTests
             Selection.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .Returns<QueryExpression, CancellationToken>((query, _) =>
                 {
+                    // Task 405ad: the Actions themselves, for whether they were corrected.
+                    if (query.Criteria.Conditions.Any(c => c.AttributeName == "sprk_eventid"))
+                        return World.Dataverse.RetrieveMultipleAsync(query, CancellationToken.None);
                     Queries.Add(query);
                     return Task.FromResult(new EntityCollection(Affected
                         .Select(id => new Entity(EngineEventColumns.Table, Guid.NewGuid()) { [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, id) })
@@ -614,6 +809,7 @@ public class RecalculationJobHandlerTests
                 .AddSingleton(Selection.Object)
                 .AddSingleton(Store.Store)
                 .AddSingleton(World.Service())
+                .AddSingleton(World.Judge())
                 .AddSingleton(Rules.Store)
                 .AddSingleton(new ActionPlanEvaluator(Runs.Service, Recorder, Rules.Store, Rules.Time, new RenewalInputsDouble(Runs.Service), NullLogger<ActionPlanEvaluator>.Instance, Settings))
                 .AddScoped(_ => Facts())

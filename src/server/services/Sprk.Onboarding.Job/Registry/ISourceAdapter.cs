@@ -29,7 +29,11 @@ public sealed record SourceReference(string Location, IReadOnlyDictionary<string
 public sealed record SourceSchema(IReadOnlyList<SourceSet> Sets);
 
 /// <summary>One table-like part of a source (a file, a sheet, a database table) and its columns, in source order.</summary>
-public sealed record SourceSet(string Name, IReadOnlyList<string> Columns);
+/// <param name="Name">Its name.</param>
+/// <param name="Columns">Its columns.</param>
+/// <param name="ColumnsFromData">Whether <paramref name="Columns"/> are only those its rows show, because nothing else in the source names
+/// them. A column that is not among them then has no value on any row. False: a column that is not among them does not exist.</param>
+public sealed record SourceSet(string Name, IReadOnlyList<string> Columns, bool ColumnsFromData = false);
 
 /// <summary>One row as read: its values, or why it could not be read.</summary>
 /// <param name="RowNumber">The row's 1-based number in its source set, which every message about the row states.</param>
