@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-ANNUITY-DIV-PASSED",
+  "version": 1,
+  "title": "EP renewal fees already due when a divisional application is filed",
+  "description": "Draft - not counsel-verified. Pay the renewal fees that were already due for the earlier application when the divisional was filed, if any. For the divisional they fall due on the day it is filed. They may be paid without the additional fee within four months of that day (Rule 51(3) EPC, first and second sentence), and with it within six months of that day (Rule 51(3), third sentence, and Rule 51(2); Guidelines A-IV, 1.4.3). Both days count from the day the divisional was really filed, never from the date of the earlier application. A fee that falls due inside the four months keeps its own due day, which EP-PAT-ANNUITY-PENDING-DIV plans, and is free of the additional fee until the four months end. The rule does not tell whether a fee was already due: its Tasks are made for every European divisional, and when there was none a person sets both to not applicable. No Task is made when the renewal scope is off or unknown; with monitor only the Tasks are made, and a scope with no value is read as engine managed. It writes no renewal period. Dates are shown without a move for closed days. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["AN-01", "AN-29", "AN-30", "AN-31"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["EP-PAT-DIV"] },
+      { "attr": "asset.renewalScope.code", "test": "notIn", "values": ["OFF", "UNKNOWN"], "matchesNull": true }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-ANNUITY-DIV-PASSED",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+      "class": "Mandatory",
+      "closureGroup": "PASSED_FEES",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P4M" },
+        { "op": "roll", "mode": "none" }
+      ],
+      "finalDueMember": "late"
+    },
+    {
+      "key": "late",
+      "taskType": "TASK.PAY_ACCRUED_ANNUITIES",
+      "class": "Mandatory",
+      "closureGroup": "PASSED_FEES",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P6M" },
+        { "op": "roll", "mode": "none" }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    { "code": "PASSED_FEES", "policy": "firstCompletes", "closeGate": "Confirm" }
+  ],
+  "sources": [
+    { "authorityCode": "EPC-R51", "part": "trigger", "locator": "Rule 51(3) EPC, first sentence", "url": "https://www.epo.org/en/legal/epc/2020/r51.html" },
+    { "authorityCode": "EPC-R51", "part": "offset", "member": "due", "locator": "Rule 51(3) EPC, second sentence", "url": "https://www.epo.org/en/legal/epc/2020/r51.html" },
+    { "authorityCode": "EPC-R51", "part": "extension", "member": "late", "locator": "Rule 51(3) EPC, third sentence, with Rule 51(2) EPC", "url": "https://www.epo.org/en/legal/epc/2020/r51.html" },
+    {
+      "authorityCode": "EPO-GL-A-IV-1.4.3",
+      "part": "general",
+      "locator": "Guidelines for Examination in the EPO, A-IV, 1.4.3",
+      "url": "https://www.epo.org/en/legal/guidelines-epc/2026/a_iv_1_4_3.html"
+    }
+  ]
+}

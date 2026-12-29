@@ -194,8 +194,8 @@ public sealed partial class DoNotRenewExecutionTests
         log.Entries.Should().ContainSingle().Which.Should().Be((RulesExecutionEvents.RenewalPeriodAlternative.Id, code, answer == "StandingAbandoned" ? LogLevel.Information : LogLevel.Warning));
     }
 
-    [Fact(DisplayName = "405h must-fire: an open Task that is not verified does not decide the period's side: the confirmed record is created, and the Task is left as it is")]
-    public async Task AnOpenTaskThatIsNotVerified_DoesNotKeepTheOpenSide()
+    [Fact(DisplayName = "405h must-fire: an open Task that is not verified, under the plan's own key, gives neither side of the period: it is shown to a person and left as it is (405ap)")]
+    public async Task AnOpenTaskThatIsNotVerified_GivesNeitherSide()
     {
         var plan = WithGrace(Plan(await ContentAsync()));
         await SeedAsync(plan, DueMember);
@@ -205,9 +205,48 @@ public sealed partial class DoNotRenewExecutionTests
 
         var result = await ExecuteAsync(plan, LaterRun, new AnsweringRenewal(_world, IpRenewalPeriodStanding.StandingAbandoned));
 
-        Members().Should().BeEquivalentTo([DueMember, RecordMember]);
-        result.Intents!.Skip(2).Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodAbandoned);
+        result.State.Should().Be(PlanExecutionState.Executed);
+        Members().Should().Equal(DueMember);
+        result.Intents!.Skip(1).Should().HaveCount(3).And.OnlyContain(i =>
+            i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodTaskUnproven && i.EventId == null && i.LookalikeEventId == task.Id);
+        result.Reviews!.Select(r => (r.Code, r.RowIds!.Single())).Should().Equal((ExecutorCodes.PeriodTaskUnproven, task.Id));
         task.Attributes.Should().BeEquivalentTo(before);
+    }
+
+    [Theory(DisplayName = "405ap must-fire: an open row under the key of the plan's due Task that names another right, or none, and is not verified is never taken for the period's Task: neither side, and it is shown")]
+    [InlineData("another right")]
+    [InlineData("no right")]
+    public async Task AnUnverifiedRowFoundByItsKeyAlone_GivesNeitherSide(string names)
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        await SeedAsync(plan, DueMember);
+        var task = _world.Row(DueMember);
+        task[EngineEventColumns.EngineRight] = names == "no right" ? null : new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+        EngineRowSeal.Verify(task, App).Verified.Should().BeNull("the test's premise");
+
+        var result = await ExecuteAsync(plan, LaterRun, Confirming());
+
+        Members().Should().Equal(DueMember);
+        result.Intents!.Skip(1).Should().HaveCount(3).And.OnlyContain(i =>
+            i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodTaskUnproven && i.LookalikeEventId == task.Id);
+        result.Reviews!.Select(r => (r.Code, r.RowIds!.Single())).Should().Equal((ExecutorCodes.PeriodTaskUnproven, task.Id));
+    }
+
+    [Fact(DisplayName = "405ap: a do-not-pay record under the plan's own key that is open and not verified gives neither side, and is shown")]
+    public async Task AnOpenRecordThatIsNotVerified_GivesNeitherSide()
+    {
+        var plan = Plan(await ContentAsync());
+        await SeedAsync(plan, RecordMember);
+        var record = _world.Record();
+        _world.PersonReopens(record);
+        record[EngineEventColumns.BlockId] = "another-block";
+
+        var result = await ExecuteAsync(plan, LaterRun, Confirming());
+
+        Members().Should().Equal(RecordMember);
+        result.Intents!.Skip(1).Should().HaveCount(2).And.OnlyContain(i =>
+            i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodTaskUnproven && i.LookalikeEventId == record.Id);
+        result.Reviews!.Select(r => (r.Code, r.RowIds!.Single())).Should().Equal((ExecutorCodes.PeriodTaskUnproven, record.Id));
     }
 
     [Theory(DisplayName = "405ag must-fire: the open side's Tasks were made by the same Action for another right, and the Action is about the run's right now: IP confirms, the do-not-pay record is made for the run's right, and the other right's Tasks are as they were")]
@@ -861,7 +900,14 @@ public sealed partial class DoNotRenewExecutionTests
                         RightReads++;
                     if (RecordReadsFault && q.EntityName == IpRenewalDecisionWriter.RecordTable)
                         throw new TimeoutException("dataverse");
-                    return Shared.Ip.QueriedColumns.Of(q, new EntityCollection(Table(q.EntityName).Where(r => Matches(r, q.Criteria)).Select(Copy).ToList()));
+                    var answer = Shared.Ip.QueriedColumns.Of(q, new EntityCollection(Table(q.EntityName).Where(r => Matches(r, q.Criteria)).Select(Copy).ToList()));
+                    if (q.EntityName == EngineEventColumns.Table && AfterEngineRowsRead is { } happens)
+                    {
+                        AfterEngineRowsRead = null;
+                        happens();
+                    }
+
+                    return answer;
                 });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
@@ -936,6 +982,9 @@ public sealed partial class DoNotRenewExecutionTests
 
         /// <summary>What happens while the row of this member key is created, once.</summary>
         public (string Member, Action Happens)? WhileCreating { get; set; }
+
+        /// <summary>What happens after the next read of the right's engine rows, once.</summary>
+        public Action? AfterEngineRowsRead { get; set; }
 
         /// <summary>The intent key whose claim lookup faults.</summary>
         public string? FaultFindOf { get; set; }

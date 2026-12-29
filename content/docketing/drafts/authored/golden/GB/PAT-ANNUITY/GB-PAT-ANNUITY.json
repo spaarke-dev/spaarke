@@ -47,7 +47,7 @@
     },
     {
       "key": "late-grant-one-year",
-      "title": "Filed 2020-04-20, granted 2024-11-16: year 5 is due three months after the grant, 2025-02-16 (payable to the end of that month), late period to 2025-08-31",
+      "title": "Filed 2020-04-20, granted 2024-11-16: year 5 is payable to the end of the month three months after the grant, 2025-02-28, late period to 2025-08-31; year 6, due 2025-04-30, is planned after it",
       "source": "Patents Rules 2007, rule 37(3); Manual of Patent Practice 25.07 (same case as its example, 18 years later)",
       "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-11-16" },
       "asOf": "2024-11-16",
@@ -66,8 +66,8 @@
             "member": "period:5/due",
             "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
             "class": "Mandatory",
-            "computed": "2025-02-16",
-            "due": "2025-02-16",
+            "computed": "2025-02-28",
+            "due": "2025-02-28",
             "finalDue": "2025-08-31"
           }
         ],
@@ -78,17 +78,17 @@
             "periodKind": "ANNUITY",
             "basisDate": "2020-04-20",
             "basisDateKind": "FILING",
-            "due": "2025-02-16",
+            "due": "2025-02-28",
             "graceEnd": "2025-08-31",
-            "nextRenewal": "2025-02-16"
+            "nextRenewal": "2025-02-28"
           }
         ]
       }
     },
     {
-      "key": "late-grant-two-years-together",
-      "title": "Filed 2019-04-20, granted 2024-11-16: years 5 and 6 are due together",
-      "source": "Patents Rules 2007, rule 37(3)",
+      "key": "next-year-inside-the-late-period",
+      "title": "Filed 2019-04-20, granted 2024-11-16: years 5 and 6 are one payment, last day 2025-02-28; year 7, due 2025-04-30 and so before the payment's late end, is planned after it",
+      "source": "Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4); Patents Act 1977, section 25(4)",
       "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-11-16" },
       "asOf": "2024-11-16",
       "facts": {
@@ -106,8 +106,8 @@
             "member": "period:5/due",
             "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
             "class": "Mandatory",
-            "computed": "2025-02-16",
-            "due": "2025-02-16",
+            "computed": "2025-02-28",
+            "due": "2025-02-28",
             "finalDue": "2025-08-31"
           }
         ],
@@ -119,9 +119,9 @@
             "periodKind": "ANNUITY",
             "basisDate": "2019-04-20",
             "basisDateKind": "FILING",
-            "due": "2025-02-16",
+            "due": "2025-02-28",
             "graceEnd": "2025-08-31",
-            "nextRenewal": "2025-02-16"
+            "nextRenewal": "2025-02-28"
           }
         ]
       }
@@ -142,6 +142,211 @@
         "asset.renewal": null
       },
       "expect": { "tasks": [], "renewals": [], "notStarted": true }
+    },
+    {
+      "key": "three-years-together",
+      "title": "Counted from 2018-09-20, granted 2024-07-01: years 5 to 7 are one payment; the anniversary 2024-09-20 is within the three months after the grant",
+      "source": "Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4); Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-07-01" },
+      "asOf": "2024-07-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.grant": "2024-07-01",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-10-31",
+            "due": "2024-10-31",
+            "finalDue": "2025-04-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "throughPeriod": 7,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "basisDateKind": "FILING",
+            "due": "2024-10-31",
+            "graceEnd": "2025-04-30",
+            "nextRenewal": "2024-10-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "grant-between-anniversary-and-month-end",
+      "title": "Filed 2018-03-15, granted 2023-03-28, after the fifth anniversary and before the end of its month: years 5 and 6 are one payment",
+      "source": "Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4); Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2023-03-28" },
+      "asOf": "2023-03-28",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2018-03-15",
+        "asset.dates.grant": "2023-03-28",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2023-06-30",
+            "due": "2023-06-30",
+            "finalDue": "2023-12-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "throughPeriod": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-03-15",
+            "basisDateKind": "FILING",
+            "due": "2023-06-30",
+            "graceEnd": "2023-12-31",
+            "nextRenewal": "2023-06-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "one-year-inside",
+      "title": "Filed 2020-03-15, granted 2024-01-10, less than three months before the fourth anniversary: year 5 is payable to the end of the month three months after the grant, 2024-04-30",
+      "source": "Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4); Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-01-10" },
+      "asOf": "2024-01-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.grant": "2024-01-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-04-30",
+            "due": "2024-04-30",
+            "finalDue": "2024-10-31"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "basisDateKind": "FILING",
+            "due": "2024-04-30",
+            "graceEnd": "2024-10-31",
+            "nextRenewal": "2024-04-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "same-month-after-the-three-months",
+      "title": "Filed 2018-10-15, granted 2024-07-01: years 5 and 6 are one payment; year 7, whose anniversary 2024-10-15 is after the three months, is a fee of its own, due the same day and planned after the payment",
+      "source": "Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4); Patents Act 1977, section 25(4); Patents Rules 2007, rule 38(3)(a)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-07-01" },
+      "asOf": "2024-07-01",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2018-10-15",
+        "asset.dates.grant": "2024-07-01",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-10-31",
+            "due": "2024-10-31",
+            "finalDue": "2025-04-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "throughPeriod": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-10-15",
+            "basisDateKind": "FILING",
+            "due": "2024-10-31",
+            "graceEnd": "2025-04-30",
+            "nextRenewal": "2024-10-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "last-of-three-years-together",
+      "title": "Granted 2024-07-01, years 5 to 7 are one payment and years 5 and 6 are recorded: year 7, with the last day of that payment, 2024-10-31",
+      "source": "Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4); Patents Act 1977, section 25(4)",
+      "action": { "typeCode": "ASSET.GRANT.RECORDED", "baseDate": "2024-07-01" },
+      "asOf": "2024-10-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "GB",
+        "asset.filingType.code": "XX-PAT-APP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.dates.filing": "2018-09-20",
+        "asset.dates.grant": "2024-07-01",
+        "asset.renewal.lastRecordedPeriod": 6,
+        "asset.renewal.lastPaidPeriod": 6,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:7/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-10-31",
+            "due": "2024-10-31",
+            "finalDue": "2025-04-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:7",
+            "period": 7,
+            "periodKind": "ANNUITY",
+            "basisDate": "2018-09-20",
+            "basisDateKind": "FILING",
+            "due": "2024-10-31",
+            "graceEnd": "2025-04-30",
+            "nextRenewal": "2024-10-31"
+          }
+        ]
+      }
     }
   ]
 }

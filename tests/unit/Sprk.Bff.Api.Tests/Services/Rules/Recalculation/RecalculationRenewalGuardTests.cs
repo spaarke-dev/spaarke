@@ -416,7 +416,7 @@ public class RecalculationRenewalGuardTests
     {
         "this" => set,
         "none recorded" => set with { Renewals = [] },
-        _ => set with { Renewals = set.Renewals.Select(r => r with { Inputs = r.Inputs with { PlannerNumber = planner == "planner 5" ? 5 : r.Inputs.PlannerNumber + (planner == "a later one" ? 1 : -1) } }).ToList() },
+        _ => set with { Renewals = set.Renewals.Select(r => r with { Inputs = r.Inputs with { PlannerNumber = planner switch { "planner 5" => 5, "planner 6" => 6, _ => r.Inputs.PlannerNumber + (planner == "a later one" ? 1 : -1) } } }).ToList() },
     };
 
     /// <summary>Gives the right a reinstatement that leaves the periods to <paramref name="limit"/> behind. The Task's own period is 4.</summary>
@@ -546,12 +546,21 @@ public class RecalculationRenewalGuardTests
     [InlineData("apply", false)]
     [InlineData("rollback", true)]
     [InlineData("rollback", false)]
-    public async Task DatesOfPlanner5_AreAnotherPlanners(string kind, bool switchedOn)
+    public Task DatesOfPlanner5_AreAnotherPlanners(string kind, bool switchedOn) => DatesOfPlanner_AreLeft("planner 5", kind, switchedOn);
+
+    [Theory(DisplayName = "405am must-fire: a change set stored under planner 6 is another planner's: of a right that was reinstated before its dates were planned they are left, where this planner's are written, in both positions")]
+    [InlineData("apply", true)]
+    [InlineData("apply", false)]
+    [InlineData("rollback", true)]
+    [InlineData("rollback", false)]
+    public Task DatesOfPlanner6_AreAnotherPlanners(string kind, bool switchedOn) => DatesOfPlanner_AreLeft("planner 6", kind, switchedOn);
+
+    private async Task DatesOfPlanner_AreLeft(string planner, string kind, bool switchedOn)
     {
         var (world, set) = await ReadyAsync(kind, switchedOn, w => Reinstate(w));
         var now = DatesOf(world, Member);
 
-        var result = await WriteAsync(world, MadeBy(set, "planner 5"), kind);
+        var result = await WriteAsync(world, MadeBy(set, planner), kind);
 
         Of(result, world, Member).Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == ExecutorCodes.RenewalSuperseded);
         DatesOf(world, Member).Should().Equal(now);

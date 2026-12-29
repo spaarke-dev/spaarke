@@ -224,6 +224,13 @@ internal sealed class CyclePlan
     /// </summary>
     internal IReadOnlyList<PassedOver> PassedOver { get; init; } = [];
 
+    /// <summary>
+    /// The periods of a series whose first term a date decides (<c>firstTermOnOrAfter</c>), recorded or not, each with its last payable day (task 405am): from the first
+    /// one to the planned one, or to the last one when the series is complete; for OutsideRuleRange those before the period another rule covers. Only an answer beside
+    /// the plan: it decides nothing. Empty for every other cycle and every other kind of plan.
+    /// </summary>
+    internal IReadOnlyList<PassedOver> Series { get; init; } = [];
+
     /// <summary>The cycle date: the selected period's computed due date (the <c>cycleDate</c> governing date); null when none.</summary>
     internal LocalDate? CycleDateValue => Period?.Due;
 }
@@ -255,6 +262,9 @@ internal sealed class CyclePlan
 /// <item>Otherwise the first period after the highest of the last recorded one, with parameter 14a the parent's last paid one, and the last one that is not
 /// payable (<c>lastNotPayablePeriod</c>, contract 1.10.0; task 405ad). A document that leaves that fact out has none. It is no record of the right: it does not
 /// say whether the right was abandoned, and one of the parent does not count.</item>
+/// <item>When what counts as done ends inside the payment after the grant (parameter 11), the next period is the rest of that payment: its later terms, with the same
+/// due date and grace end (task 405am). An open term after what is done is in that rest; one that is not after it gives the whole payment. The limit of a reinstatement
+/// counts as done here too. A block of terms (parameter 12) is one fee: a record of any of its terms is one of all.</item>
 /// <item>A cycle whose first term a date decides (<c>firstTermOnOrAfter</c>, task 405al) has no earlier term: such a one is neither planned, nor passed over,
 /// nor counted from another right's payments. Each term it has before the planned one that no record covers is returned (<see cref="CyclePlan.PassedOver"/>): one that
 /// can no longer be paid, and before an open period also one that still can. The planned period is the same as without them.</item>
@@ -519,6 +529,7 @@ internal static class CyclePlanner
 
         // What the plan starts after. The limit of a reinstatement comes on top, below.
         var done = Max(Max(lastRecorded, parentPaid), lastNotPayable);
+        periods = WithRest(periods, Max(done, limit), open);
         var view = View(ctx, cycle.Roll);
         var passedOver = new List<PassedOver>();
         CyclePeriod? selected;
@@ -549,15 +560,16 @@ internal static class CyclePlanner
             selected = Current(ctx, cycle, periods, view, firstOn is not null ? passedOver : null);
         }
 
+        var series = firstOn is null ? [] : Listed(ctx.AsOf, cycle, periods.TakeWhile(p => selected is null || p.FirstTerm <= selected.FirstTerm), view);
         if (selected is null)
         {
-            return new CyclePlan { Kind = CyclePlanKind.SeriesComplete, PassedOver = passedOver };
+            return new CyclePlan { Kind = CyclePlanKind.SeriesComplete, PassedOver = passedOver, Series = series };
         }
 
         if (cycle.AppliesWhenCycleDate is { } range
             && ((range.From is { } from && selected.Due < from) || (range.To is { } to && selected.Due > to)))
         {
-            return new CyclePlan { Kind = CyclePlanKind.OutsideRuleRange, PassedOver = passedOver }; // another rule (regime) covers this cycle date (legacy G8)
+            return new CyclePlan { Kind = CyclePlanKind.OutsideRuleRange, PassedOver = passedOver, Series = series.SkipLast(1).ToList() }; // another rule (regime) covers this cycle date (legacy G8)
         }
 
         if (selected.FirstTerm < 1)
@@ -623,10 +635,21 @@ internal static class CyclePlanner
             PaidOtherChannel = paidOtherChannel,
             Calendar = view?.Name,
             PassedOver = passedOver,
+            Series = series,
         };
         TraceInstruction(plan, standing, cycle, facts);
         return plan;
     }
+
+    /// <summary>
+    /// The series in which the payment after the grant (parameter 11) holds only its terms after <paramref name="done"/>, when that ends inside it (task 405am): the
+    /// terms are fees of their own that share one day, so those with no record are still owed. A block (parameter 12) is one fee and stays whole. So does
+    /// every period while the <paramref name="open"/> one is not after <paramref name="done"/>: that period is planned again as it was.
+    /// </summary>
+    private static IReadOnlyList<CyclePeriod> WithRest(IReadOnlyList<CyclePeriod> periods, long? done, long? open) =>
+        done is not { } last || open <= last
+            ? periods
+            : periods.Select(p => p.Accumulated && p.FirstTerm <= last && last < p.LastTerm ? p.From((int)last + 1) : p).ToList();
 
     /// <summary>The facts that say what the state of the right is: with one of them missing, nobody can say whether the state decides anything.</summary>
     private static bool IsOfTheState(string fact) =>
@@ -715,13 +738,15 @@ internal static class CyclePlanner
     /// is listed too, because the open period hides it (task 405al).
     /// </summary>
     private static List<PassedOver> Beside(
-        CyclePeriod open, LocalDate day, long? done, ParametersCycleSchedule cycle, IReadOnlyList<CyclePeriod> periods, Roller? view, bool all)
-    {
-        var grace = GracePeriod(cycle);
-        return periods.Where(p => !(p.FirstTerm <= done) && p.FirstTerm < open.FirstTerm)
-            .Select(period => Listed(day, cycle, period, grace, view))
+        CyclePeriod open, LocalDate day, long? done, ParametersCycleSchedule cycle, IReadOnlyList<CyclePeriod> periods, Roller? view, bool all) =>
+        Listed(day, cycle, periods.Where(p => !(p.FirstTerm <= done) && p.FirstTerm < open.FirstTerm), view)
             .Where(listed => all || listed.LastPayableDay is not { } last || last < day)
             .ToList();
+
+    private static List<PassedOver> Listed(LocalDate day, ParametersCycleSchedule cycle, IEnumerable<CyclePeriod> periods, Roller? view)
+    {
+        var grace = GracePeriod(cycle);
+        return periods.Select(period => Listed(day, cycle, period, grace, view)).ToList();
     }
 
     /// <summary><see cref="WithLastDay"/> for a period that decides nothing about the plan: without a day where nobody can say it.</summary>

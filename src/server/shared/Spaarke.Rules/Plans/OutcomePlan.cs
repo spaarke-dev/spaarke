@@ -165,6 +165,8 @@ public sealed record PlanDiagnostic
 /// <para><b>The day the plan judges by</b>, for a reinstated right, is the day of the reinstatement; with no open period and nothing of the right recorded above the limit it is the
 /// plan's as-of date when that is later. So a period passed over could not be paid any more on that day, which need not mean that it had passed when the right was
 /// reinstated. Two rules of one slot can each name the same period: the caller counts a period of a slot once.</para>
+/// <para><b>In a series</b> (<c>ExpectedRenewalResult.Series</c>, task 405am) the same type only describes a period: it can have a record, be the expected one or still
+/// be payable, and it has no diagnostic. Only the stored rows tell whether it has a record.</para>
 /// </remarks>
 public sealed class RenewalPeriodPassedOver
 {
@@ -240,6 +242,13 @@ public sealed record OutcomePlan
     /// </summary>
     [JsonIgnore]
     public IReadOnlyList<RenewalPeriodPassedOver> PassedOver { get; init; } = [];
+
+    /// <summary>
+    /// The periods of each renewal series whose first period a date decides, recorded or not (task 405am), for <see cref="Evaluation.Cycles.ExpectedRenewalResult.Series"/>
+    /// alone. As <see cref="PassedOver"/> it stands beside the plan and is not in its JSON.
+    /// </summary>
+    [JsonIgnore]
+    internal IReadOnlyList<RenewalPeriodPassedOver> Series { get; init; } = [];
 
     /// <summary>
     /// Checks the invariants a plan must keep, so a plan that is written or read is one the executor can claim: every intent id is

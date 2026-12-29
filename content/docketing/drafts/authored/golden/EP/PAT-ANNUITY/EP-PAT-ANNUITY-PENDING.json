@@ -86,15 +86,15 @@
       }
     },
     {
-      "key": "neg-divisional",
-      "title": "A divisional application is not planned: the passed fees are due on its own filing",
-      "source": "Rule 51(3) EPC; Guidelines A-IV 1.4.3",
+      "key": "neg-from-the-pct",
+      "title": "An application from the PCT is not planned by this rule: EP-PAT-ANNUITY-PENDING-PCT starts with its entry (a divisional has EP-PAT-ANNUITY-PENDING-DIV)",
+      "source": "Rule 51(1) EPC; Guidelines A-X 5.2.4",
       "action": { "typeCode": "ASSET.FILING.RECORDED", "baseDate": "2023-05-02" },
       "asOf": "2023-05-02",
       "facts": {
         "asset.ipType": "PATENT",
         "asset.office.st3Code": "EP",
-        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.filingType.code": "EP-PAT-EPCT",
         "asset.status.stageCode": "FILED",
         "asset.dates.filing": "2023-05-02",
         "asset.renewal": null

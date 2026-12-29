@@ -1,0 +1,188 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EP-PAT-ANNUITY-PENDING-DIV-NEXT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-five",
+      "title": "Year 5 after year 4 is recorded: due 2024-03-31, late period to 2024-09-30",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2023-03-20" },
+      "asOf": "2023-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "EXAMINATION",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-03-31",
+            "due": "2024-03-31",
+            "finalDue": "2024-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2024-03-31",
+            "graceEnd": "2024-09-30",
+            "windowOpen": "2023-12-31",
+            "nextRenewal": "2024-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-six",
+      "title": "Year 6 after year 5 is recorded: due 2025-03-31, late period to 2025-09-30",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2024-03-20" },
+      "asOf": "2024-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "EXAMINATION",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal.lastRecordedPeriod": 5,
+        "asset.renewal.lastPaidPeriod": 5,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:6/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2025-03-31",
+            "due": "2025-03-31",
+            "finalDue": "2025-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:6",
+            "period": 6,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2025-03-31",
+            "graceEnd": "2025-09-30",
+            "windowOpen": "2024-12-31",
+            "nextRenewal": "2025-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "year-five-divisional-of-a-divisional",
+      "title": "A divisional of a divisional: year 5 after year 4 is recorded, the same days as one level",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2023-03-20" },
+      "asOf": "2023-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "EXAMINATION",
+        "asset.parent.filingTypeCode": "EP-PAT-DIV",
+        "asset.parent.dates.filing": "2022-05-10",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:5/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2024-03-31",
+            "due": "2024-03-31",
+            "finalDue": "2024-09-30"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:5",
+            "period": 5,
+            "periodKind": "ANNUITY",
+            "basisDate": "2020-03-15",
+            "due": "2024-03-31",
+            "graceEnd": "2024-09-30",
+            "windowOpen": "2023-12-31",
+            "nextRenewal": "2024-03-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-after-grant",
+      "title": "Year 4 is paid late, after the grant: the EPO collects no later year",
+      "source": "Article 86(2) EPC",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2023-07-03" },
+      "asOf": "2023-07-03",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "EP-PAT-APP",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-APP",
+        "asset.parentChain.firstApplication.filingDate": "2020-03-15",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "notStarted": true }
+    },
+    {
+      "key": "neg-first-application-not-recorded",
+      "title": "The chain ends at a divisional: nothing",
+      "source": "Article 86(1) and Rule 51(1), (2) EPC; Guidelines A-IV 1.4.3",
+      "action": { "typeCode": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE", "baseDate": "2023-03-20" },
+      "asOf": "2023-03-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "EP",
+        "asset.filingType.code": "EP-PAT-DIV",
+        "asset.status.stageCode": "EXAMINATION",
+        "asset.parent.filingTypeCode": "EP-PAT-DIV",
+        "asset.parent.dates.filing": "2022-05-10",
+        "asset.parentChain.firstApplication.filingTypeCode": "EP-PAT-DIV",
+        "asset.parentChain.firstApplication.filingDate": "2022-05-10",
+        "asset.dates.filing": "2023-02-01",
+        "asset.renewal.lastRecordedPeriod": 4,
+        "asset.renewal.lastPaidPeriod": 4,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "FirstApplicationTypeNotCounted" }
+    }
+  ]
+}
