@@ -1003,6 +1003,23 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
         $r.ExitCode | Should -Be 1
     }
 
+    It '-MaskCheck: a read of the other user that returns <Case> is a FAIL' -ForEach @(
+        @{ Case = 'no row'; Body = @{} }
+        @{ Case = 'another row'; Body = @{ sprk_ipinventorid = 'row-2' } }
+    ) {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } (@(New-Answer $script:RowReadAsNon $Body) + $script:MaskAnswers)
+        $r.Output | Should -Match 'FAIL  the read of the test row as non-member Non Member did not return that row'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: without an enabled other user the check is a FAIL' {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } (@(New-Answer '^GET systemusers\?' @{ value = @() }) + $script:MaskAnswers)
+        $r.Output | Should -Match 'FAIL  no enabled user .*the non-member read was not run'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+        $r.ExitCode | Should -Be 1
+    }
+
     It '-MaskCheck: a refused read of the other user, and a test row that cannot be deleted' {
         $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @((New-Fail $script:RowReadAsNon 403), (New-Fail '^DELETE ' 409))
         $r.Output | Should -Match 'PASS  non-member Non Member \(roles: ; no IP role, not in the team\) cannot read the row at all: HTTP 403'

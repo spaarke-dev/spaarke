@@ -1192,7 +1192,7 @@ function Invoke-MaskCheck {
         else { $failed = $true; $results.Add("FAIL  the signed-in user (in team: $meInTeam) reads $(@($vals | Where-Object { $_ }).Count) of 4 secured values") }
         if ($meRoles -contains 'System Administrator') { $results.Add('NOTE  the signed-in user is a System Administrator, who reads every column by platform rule: the member read proves the team and profile wiring (checked by -Verify), not the masking itself') }
         # 2. A non-member (an existing non-admin user; none is created).
-        if (-not $non) { $results.Add("NOTE  no enabled user $NonMemberUserEmail in this environment: the non-member read was not run") }
+        if (-not $non) { $failed = $true; $results.Add("FAIL  no enabled user $NonMemberUserEmail in this environment: the non-member read was not run; name another with -NonMemberUserEmail") }
         else {
             $script:Step = "-MaskCheck: reading the non-member's roles and team membership"
             $nonRoles = @((Invoke-Dv "systemusers($($non.systemuserid))/systemuserroles_association?`$select=name").value | ForEach-Object { $_.name })
@@ -1208,6 +1208,7 @@ function Invoke-MaskCheck {
             try { $row = Invoke-Dv -Path "$set($id)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid" -ExtraHeaders @{ MSCRMCallerID = "$($non.systemuserid)" } -NoRetry }
             catch { if ($_.Exception.Data['Status'] -ne 403) { throw }; $denied = Get-DvFailure $_ }
             if ($denied) { $results.Add("PASS  non-member $($non.fullname) (roles: $($nonRoles -join ', '); no IP role, not in the team) cannot read the row at all: $denied") }
+            elseif ([string]$row.sprk_ipinventorid -ne [string]$id) { $failed = $true; $results.Add("FAIL  the read of the test row as non-member $($non.fullname) did not return that row") }
             elseif (@($row.sprk_nationality, $row.sprk_residence, $row.sprk_mailingaddress, $row.sprk_employeeid | Where-Object { $_ }).Count -eq 0) { $results.Add("PASS  non-member $($non.fullname) reads the four secured columns as empty") }
             else { $failed = $true; $results.Add("FAIL  non-member $($non.fullname) read a secured value") }
             $results.Add("NOTE  a non-member holding the IP User role directly (table read without the profile, which would read EMPTY, not 403) cannot be tested without assigning a role to a test user, which this task does not do")
