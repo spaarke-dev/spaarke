@@ -42,10 +42,24 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// (<see cref="SecuredColumnReadProof"/>): the level may be set and hidden. <see cref="Baseline"/> is then <c>null</c> and the
 /// standing term contributes nothing — an unreadable level is never replaced by a default, lower or higher.
 /// </param>
-public readonly record struct StandingGrantState(bool Held, ExternalAccessLevel? Baseline, bool BaselineUnreadable = false)
+/// <param name="NotRead">
+/// #4817: <c>true</c> when the grant was not read: the read faulted, returned no row, or returned the row without the
+/// field-secured flag. <see cref="Held"/> is then <c>false</c> (fail closed), exactly as for a grant read as not held.
+/// </param>
+public readonly record struct StandingGrantState(
+    bool Held, ExternalAccessLevel? Baseline, bool BaselineUnreadable = false, bool NotRead = false)
 {
-    /// <summary>The fail-closed value: no standing grant, no baseline.</summary>
+    /// <summary>A grant that was read and is not held: no standing grant, no baseline.</summary>
     public static StandingGrantState NotHeld => new(false, null);
+
+    /// <summary>#4817: the fail-closed value of a grant that was not read. It confers what <see cref="NotHeld"/> confers.</summary>
+    public static StandingGrantState Unread => new(false, null, NotRead: true);
+
+    /// <summary>
+    /// #4817: whether this is a proven answer. Only a proven answer may be shared inside a request
+    /// (<see cref="RequestAccessMemo"/> rule 2); a grant or a baseline that was not read is asked again.
+    /// </summary>
+    public bool IsProven => !NotRead && !BaselineUnreadable;
 
     /// <summary>
     /// What this standing grant contributes to the evaluator — <see cref="AccessRights.None"/> unless
@@ -85,8 +99,8 @@ public interface ISubjectStandingGrantReader
 {
     /// <summary>
     /// Reads a CONTACT's standing-grant state. Fail-closed: any read fault (contact missing,
-    /// field-level-security denial, transport error) returns <see cref="StandingGrantState.NotHeld"/>
-    /// — a contact NEVER receives automatic (standing) membership on an ambiguous or failed read.
+    /// field-level-security denial, transport error) returns <see cref="StandingGrantState.Unread"/>
+    /// (not held) — a contact NEVER receives automatic (standing) membership on an ambiguous or failed read.
     /// Over-granting here would be an over-exposure defect; under-granting on a fault is the safe
     /// direction for a security gate.
     /// </summary>
@@ -206,7 +220,12 @@ public sealed class SubjectStandingGrantReader : ISubjectStandingGrantReader
             {
                 _logger.LogDebug(
                     "[WF-STANDING] {Entity} {SubjectId} standing-grant flag = false", entityName, subjectId);
-                return StandingGrantState.NotHeld;
+
+                // #4817: "not held" is an answer only when the flag was read. No row, or a secured flag without a value, was not
+                // read; an organization's flag is not secured, so its absence means "not set".
+                var flagRead = entity is not null
+                    && (!isFlsSecured || (entity.Contains(StandingGrantAttribute) && entity[StandingGrantAttribute] is not null));
+                return flagRead ? StandingGrantState.NotHeld : StandingGrantState.Unread;
             }
 
             var baseline = ReadBaseline(entity);
@@ -265,7 +284,7 @@ public sealed class SubjectStandingGrantReader : ISubjectStandingGrantReader
             _logger.LogWarning(ex,
                 "[WF-STANDING] Failed to read the standing-grant state for {Entity} {SubjectId}; " +
                 "treating as NO standing grant (fail-closed).", entityName, subjectId);
-            return StandingGrantState.NotHeld;
+            return StandingGrantState.Unread;
         }
     }
 
