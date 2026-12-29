@@ -13,7 +13,7 @@
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
-**Build 109 answers:** word-add-in AGREE (back to 108 safe while `FiledEmailContainerSince` is unset; send it every OFFICE_012 with job id and time; one is no reason to go back, many at once are; #4859 goes into 110).
+**Build 109 answers (02:00Z):** AGREE and back to 108 safe: word-add-in (while `FiledEmailContainerSince` is unset; every OFFICE_012 to it with job id and time, many at once are a reason to go back; #4859 into 110), data-onboarding (while the three batch columns and any batch are missing on dev), rules-engine with rre-414 and rre-408b (no `HighThresholds` name may exist on dev, or the app does not start), ai-consolidation (watch 503 on `sessions/by-analysis`, 404 on one's own running playbook; tell it LIVE, it does two browser checks), mcp-r3, admin monitoring (new job `system-alert-sweep` every 15 minutes, idle). MISSING: uac-r2, intake, ontology. mcp-r3's pages: Console, matter, project, summarize files needed; also cheap: work assignment, invoice, IP right (only with IP's agreement), report card, event, todo, document upload; later: FormWizardHost PCF.
 
 ## Queue, in this order
 
