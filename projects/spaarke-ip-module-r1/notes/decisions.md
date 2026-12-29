@@ -113,3 +113,6 @@
 ## 2026-12-29: when the IP branch goes to master (owner)
 
 - **Decided ("After filing type and patent protection"):** `work/spaarke-ip-module-r1` goes to master once, after the lock target `IpRightTypeAndParent` is on it. It covers master only: a dev deploy and every live step need a go of their own.
+
+Later the same day, on pull request #4888: "merge when completed and then continue with next work items". It is merged when every check on its head is green and uac-r2 agrees to that head; after that the next IP work items go on. This covers master only: a dev deploy and every live step need their own go.
+
