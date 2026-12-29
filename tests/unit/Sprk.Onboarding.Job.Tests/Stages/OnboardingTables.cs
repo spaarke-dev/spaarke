@@ -3,6 +3,7 @@ using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
 
 namespace Sprk.Onboarding.Job.Tests.Stages;
 
@@ -20,7 +21,8 @@ internal sealed class OnboardingTables : IGenericEntityService
     private readonly Dictionary<(string Table, Guid Id), Entity> _rows = [];
 
     /// <summary>The batch columns a field security profile lets this identity read.</summary>
-    public HashSet<string> Granted { get; } = ["sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash"];
+    public HashSet<string> Granted { get; } =
+        ["sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash", "sprk_approvedfallbackteam"];
 
     /// <summary>Secured columns this identity may not read: they come back absent, as empty ones do.</summary>
     public HashSet<string> Hidden { get; } = [];
@@ -37,7 +39,15 @@ internal sealed class OnboardingTables : IGenericEntityService
     /// <summary>What the question about field permissions fails with.</summary>
     public Exception? PermissionFault { get; set; }
 
+    /// <summary>The tables of which a row may be updated.</summary>
+    public HashSet<string> Writable { get; } = [Batches, Runs];
+
+    /// <summary>The columns and rows of the tables that are neither batch nor run; without it a read of them fails.</summary>
+    public ReadOnlyDataverse? Reference { get; set; }
+
     public Entity this[string table, Guid id] => _rows[(table, id)];
+
+    public bool Holds(string table, Guid id) => _rows.ContainsKey((table, id));
 
     public void Add(Entity row)
     {
@@ -79,6 +89,11 @@ internal sealed class OnboardingTables : IGenericEntityService
     public Task UpdateIfRowVersionMatchesAsync(string entityLogicalName, Guid id, string rowVersion, Dictionary<string, object> fields, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (!Writable.Contains(entityLogicalName))
+        {
+            throw NoOtherWrite();
+        }
+
         Updates.Add((entityLogicalName, id, fields));
         if (fields.Any(field => field.Key.EndsWith("by", StringComparison.Ordinal) || field.Key.EndsWith("person", StringComparison.Ordinal) || field.Value is EntityReference))
         {
@@ -119,13 +134,29 @@ internal sealed class OnboardingTables : IGenericEntityService
             found.Entities.AddRange(asked.Where(column => own && Granted.Contains(column))
                 .Select(column => new Entity("fieldpermission", Guid.NewGuid()) { ["entityname"] = Batches, ["attributelogicalname"] = column }));
         }
+        else if (query.EntityName == Runs)
+        {
+            found.Entities.AddRange(_rows.Values.Where(row => row.LogicalName == Runs && query.Criteria.Conditions.All(condition => Meets(row, condition))));
+        }
         else
         {
-            throw new NotSupportedException(query.EntityName);
+            return Reference?.RetrieveMultipleAsync(query, ct) ?? throw new NotSupportedException(query.EntityName);
         }
 
         return Task.FromResult(found);
     }
+
+    public Task<IReadOnlyDictionary<string, ColumnMetadata>> GetColumnMetadataAsync(string entityLogicalName, CancellationToken ct = default) =>
+        Reference?.GetColumnMetadataAsync(entityLogicalName, ct) ?? throw new NotSupportedException(entityLogicalName);
+
+    private static bool Meets(Entity row, ConditionExpression condition) =>
+        condition.Operator != ConditionOperator.Equal ? throw new NotSupportedException(condition.Operator.ToString())
+            : condition.Values.Single().Equals(row.GetAttributeValue<object>(condition.AttributeName) switch
+            {
+                EntityReference lookup => lookup.Id,
+                OptionSetValue option => option.Value,
+                var value => value,
+            });
 
     private static InvalidOperationException NoOtherWrite() => new("The stages send no other write.");
 

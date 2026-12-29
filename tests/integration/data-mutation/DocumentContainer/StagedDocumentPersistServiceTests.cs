@@ -292,6 +292,25 @@ public class StagedDocumentPersistServiceTests
     }
 
     [Fact]
+    public async Task SaveAsync_WhenTheClientHangsUpAfterTheRowIsCreated_StillAttaches()
+    {
+        // Seen live with a 30 MB create: Copilot ends the request at about 30 s while the last file is being attached. The tool passes
+        // CancellationToken.None, but the attach's document check ran under the request's RequestAborted, so the file was removed again.
+        using var hangUp = new CancellationTokenSource();
+        var rig = new StagedSaveRig { OnDocumentCreated = hangUp.Cancel };
+        var http = rig.Http();
+        http.RequestAborted = hangUp.Token;
+
+        var result = await rig.SaveAsync(rig.Request(), http, CancellationToken.None);
+
+        result.Should().Be(new StagedDocumentSaveResult(result.DocumentId, null));
+        result.Saved.Should().BeTrue();
+        rig.World.Updates.Should().ContainSingle(u => u.Id == result.DocumentId);
+        rig.Deletes.Should().BeEmpty();
+        rig.FileDeletes.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task SaveAsync_CancelledBeforeAnything_IsCancelled_AndNothingIsWritten()
     {
         using var cancel = new CancellationTokenSource();

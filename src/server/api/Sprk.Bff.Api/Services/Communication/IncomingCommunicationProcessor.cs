@@ -2472,9 +2472,12 @@ public sealed class IncomingCommunicationProcessor
     /// <para><c>container_ancestor_stale</c> (task 156) is TRANSIENT and deliberately absent: the row's copy of the
     /// root of the record it is filed under is out of date, the resolver has enqueued its re-stamp, and a retry
     /// succeeds once that lands (the reconciliation job repairs it within one cycle otherwise).</para>
+    ///
+    /// <para><c>container_ancestor_unverifiable</c> that carries a failed read (task 172) is TRANSIENT too: nothing was decided.</para>
     /// </remarks>
     internal static bool IsPermanentContainerRefusal(Infrastructure.Exceptions.SdapProblemException ex)
-        => ex.Code is "secure_record_container_missing"
+        => !Infrastructure.Dataverse.RecordContainerResolver.IsReadFault(ex)
+           && (ex.Code is "secure_record_container_missing"
                or "communication_secure_container_ambiguous"
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorAmbiguousCode
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorUnverifiableCode
@@ -2483,7 +2486,7 @@ public sealed class IncomingCommunicationProcessor
                // container_ancestor_unresolved at 409, below.)
                or Infrastructure.Dataverse.RecordContainerResolver.IpSecureFamilyNotSupportedCode
            || (ex.Code == Infrastructure.Dataverse.RecordContainerResolver.AncestorUnresolvedCode
-               && ex.StatusCode == 409);
+               && ex.StatusCode == 409));
 
     /// <summary>
     /// Archives the incoming email as a .eml file in SPE and creates a sprk_document record.
@@ -2854,8 +2857,9 @@ public sealed class IncomingCommunicationProcessor
             {
                 // Final: the job completes, so this line is the floor when no administrator can be told.
                 _logger.LogError("Inbound email {CommunicationId} is filed, but the email door does not take it ({Outcome}); a person must act",
-                    communicationId, outcome.Outcome);
-                await AlertIntakeRefusedAsync(run.GraphMessageId, communicationId, sender, missingFiles, ct, outcome.LeftRequestId);
+                    communicationId, outcome.RecordToRepair is { } record ? $"{outcome.Outcome}: {record.Table} {record.Id:D}" : outcome.Outcome);
+                await AlertIntakeRefusedAsync(
+                    run.GraphMessageId, communicationId, sender, missingFiles, ct, outcome.LeftRequestId, outcome.RecordToRepair);
             }
         }
         catch (Exception ex) when (!IsStopping(ex, ct))
@@ -2954,21 +2958,24 @@ public sealed class IncomingCommunicationProcessor
     /// <summary>
     /// Tells the administrators that the door does not take an email: once per sender and day, because anyone can send such emails without
     /// end. The email's own Error log line is written every time, and an email with files missing, or of which a part
-    /// may be on a request already, or that has no sender, is always told: this can be the only word about it.
+    /// may be on a request already, or that has no sender, is always told: this can be the only word about it. A record to repair
+    /// (<paramref name="recordToRepair"/>) counts apart, once per sender, record and day: another alert about the sender does not name it.
     /// </summary>
     internal async Task AlertIntakeRefusedAsync(
-        string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct, Guid? leftRequestId = null)
+        string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct, Guid? leftRequestId = null,
+        (string Table, Guid Id)? recordToRepair = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var idempotency = scope.ServiceProvider.GetService<IIdempotencyService>();
-        var told = $"comm-intake:refused:{senderHash}";
-        if (senderHash is not null && missingFiles == 0 && leftRequestId is null && idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
+        var told = senderHash is null ? null
+            : recordToRepair is { } record ? $"comm-intake:refused:record:{record.Id:N}:{senderHash}" : $"comm-intake:refused:{senderHash}";
+        if (told is not null && missingFiles == 0 && leftRequestId is null && idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
         {
             return;
         }
 
-        if (await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct, leftRequestId)
-            && senderHash is not null && idempotency is not null)
+        if (await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct, leftRequestId, recordToRepair)
+            && told is not null && idempotency is not null)
         {
             await idempotency.MarkEventAsProcessedAsync(told, TimeSpan.FromDays(1), CancellationToken.None);
         }
@@ -3150,7 +3157,8 @@ public sealed class IncomingCommunicationProcessor
     /// </summary>
     /// <returns>Whether at least one administrator was told now.</returns>
     internal async Task<bool> AlertAdministratorsAsync(
-        InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct, Guid? leftRequestId = null)
+        InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct, Guid? leftRequestId = null,
+        (string Table, Guid Id)? recordToRepair = null)
     {
         var recipients = AlertedAdministrators;
         if (recipients.Count == 0)
@@ -3211,9 +3219,12 @@ public sealed class IncomingCommunicationProcessor
                 // At most 500 characters with the line that names the email (NotificationService.MaxBodyLength): the request first, it must not be cut.
                 (leftRequestId is { } left ? $"Part of it may be on request {left:D}: withdraw what does not belong there. " : string.Empty)
                 + (missingFiles > 0 ? $"Up to {missingFiles} file(s) of it are not stored. " : string.Empty)
-                + "The email is filed, but starts no review by itself: it may belong to a protected record, has too many files or an attachment that "
-                + "is no file, or its reply could not be accepted. Create its request by hand if it needs one. Further ones of this sender "
-                + "are told again only after a day."),
+                + (recordToRepair is { } record
+                    ? $"The email is filed, but starts no review: the regarding of {record.Table} {record.Id:D} has a record type but no record. "
+                    + "Complete or clear it, then create the email's request by hand if it needs one. "
+                    : "The email is filed, but starts no review by itself: it may belong to a protected record, has too many files or an attachment that "
+                    + "is no file, or its reply could not be accepted. Create its request by hand if it needs one. ")
+                + "Further ones of this sender are told again only after a day."),
             InboundAlert.MessageGone => (
                 "Inbound email not finished",
                 "An inbound email is in Spaarke, but its processing did not finish: its message left the mailbox before that. Its files, "

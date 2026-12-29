@@ -41,7 +41,7 @@ This directory contains practical guides for deploying, configuring, administeri
 | Document | Description | Last Updated | Last Reviewed | Status |
 |----------|-------------|--------------|---------------|--------|
 | [CUSTOMER-ONBOARDING-RUNBOOK.md](CUSTOMER-ONBOARDING-RUNBOOK.md) | End-to-end customer onboarding runbook | 2026-03-20 | — | — |
-| [CUSTOMER-QUICK-START-CHECKLIST.md](CUSTOMER-QUICK-START-CHECKLIST.md) | Quick start checklist for new customers | 2026-03-20 | — | — |
+| [CUSTOMER-QUICK-START-CHECKLIST.md](CUSTOMER-QUICK-START-CHECKLIST.md) | Quick start checklist for new customers | 2026-12-28 | — | — |
 | [COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md) | (Retired 2026-11-25) Note for the customer's IT: install the per-customer Spaarke AI Copilot agent in their own tenant (T257) | 2026-10-09 | 2026-10-09 | New |
 
 ### AI — Deployment & Configuration
@@ -141,8 +141,8 @@ This directory contains practical guides for deploying, configuring, administeri
 
 | Document | Description | Last Updated | Last Reviewed | Status |
 |----------|-------------|--------------|---------------|--------|
-| [MONITORING-AND-ALERTING-GUIDE.md](MONITORING-AND-ALERTING-GUIDE.md) | Monitoring and alerting setup | 2026-04-05 | — | — |
-| [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md) | Incident response procedures | 2026-03-13 | — | — |
+| [MONITORING-AND-ALERTING-GUIDE.md](MONITORING-AND-ALERTING-GUIDE.md) | Monitoring and alerting setup | 2026-12-28 | — | — |
+| [INCIDENT-RESPONSE.md](INCIDENT-RESPONSE.md) | Incident response procedures | 2026-12-28 | — | — |
 
 ### Code Quality & Refactoring
 

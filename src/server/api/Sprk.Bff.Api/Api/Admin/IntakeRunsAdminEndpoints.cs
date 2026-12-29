@@ -43,14 +43,23 @@ public sealed record IntakeRunSummaryDto(
 /// <summary>Why a run needs an administrator: a closed code and the text the orchestrator wrote (ids and codes, never content).</summary>
 public sealed record IntakeAttentionDto(string? Code, string? Message);
 
-/// <summary>The 200 body of the run list.</summary>
-public sealed record IntakeRunListDto(IReadOnlyList<IntakeRunSummaryDto> Runs, int Page, int Top, bool HasMore);
+/// <summary>
+/// The 200 body of the run list. <see cref="RequestsWithoutRun"/>, whatever the filters and the page are: the requests a person started from an
+/// email whose submit stopped before its run (task 041), oldest first, at most 50; null when they could not be read. Accept the email's
+/// suggestion again, or deactivate the request: the suggestion can then be dismissed. Files that were already copied stay on the request.
+/// </summary>
+public sealed record IntakeRunListDto(
+    IReadOnlyList<IntakeRunSummaryDto> Runs, int Page, int Top, bool HasMore, IReadOnlyList<IntakeRequestWithoutRun>? RequestsWithoutRun = null);
 
 /// <summary>One of the ten stages of a run: completed when its result is stored, current when it is the stage the run shows.</summary>
 public sealed record IntakeStageDto(string Name, bool Completed, bool Current);
 
-/// <summary>A run held for an administrator: the stage, the closed code and when.</summary>
-public sealed record IntakeHoldDto(string Stage, string Code, DateTimeOffset At);
+/// <summary>A run held for an administrator: the stage, the closed code and when. <see cref="AwaitsDecision"/>: the Access Permission of the
+/// documents is the reason, and only for such a hold may the run be finished without documents.</summary>
+public sealed record IntakeHoldDto(string Stage, string Code, DateTimeOffset At, bool AwaitsDecision = false);
+
+/// <summary>An administrator's decision to finish the run without documents: the Entra object id and when.</summary>
+public sealed record IntakeWithoutDocumentsDto(string DecidedBy, DateTimeOffset DecidedOn);
 
 /// <summary>The external step a run waits on.</summary>
 public sealed record IntakeAwaitingDto(string Step, DateTimeOffset Since, bool Dispatched);
@@ -77,7 +86,8 @@ public sealed record IntakeRunDetailDto(
     IReadOnlyList<Guid> ContentDocumentIds,
     Guid? OutputDocumentId,
     IReadOnlyList<string> StoredSteps,
-    IReadOnlyList<IntakeStatusEmailFailureDto> StatusEmailFailures);
+    IReadOnlyList<IntakeStatusEmailFailureDto> StatusEmailFailures,
+    IntakeWithoutDocumentsDto? WithoutDocuments = null);
 
 /// <summary>One dead-lettered intake message. Ids, the closed reason and counts only: never the body, its properties or its error text.</summary>
 public sealed record IntakeDlqMessageDto(
@@ -140,6 +150,10 @@ public sealed record IntakeRunRedriveResultDto(Guid RunId, int RedriveCount, str
 /// is dispatched again under the next attempt (<see cref="IntakeRunState.BeginExternalStep"/>), so a late completion of the old attempt
 /// still changes nothing. Two re-drives of the same hold at once can both send a job: the claim lets one delivery work, and the other
 /// finds the run running or waiting and does nothing.</para>
+/// <para><b>A decision at Return.</b> A run whose documents' Access Permission keeps the result from being returned waits for an
+/// administrator (<see cref="IntakeHoldDto.AwaitsDecision"/>): the re-drive returns it again on the levels as they are then, or, with
+/// <c>withoutDocuments=true</c>, finishes it without documents. The first decision stands (another one: <c>INTAKE_RUN_NOT_HELD</c>), and the
+/// run keeps who made it and when.</para>
 /// <para><b>Data (ADR-015).</b> Responses and logs carry ids, stage and status names, closed codes, admin-attention text, times and counts. Never
 /// <see cref="DlqMessage.RawBody"/>, a message's properties or error description, or document text.</para>
 /// <para><b>ProblemDetails (ADR-019).</b> Every non-2xx carries a stable <c>errorCode</c> and the request's <c>correlationId</c>.</para>
@@ -169,6 +183,12 @@ public static class IntakeRunsAdminEndpoints
     /// <summary>The run is not held for an administrator (it is running, waiting or was resumed): nothing was marked or sent.</summary>
     public const string RunNotHeldCode = "INTAKE_RUN_NOT_HELD";
 
+    /// <summary>The run was to finish without documents, but its hold does not wait for that decision: nothing was marked or sent.</summary>
+    public const string RunNotAwaitingDecisionCode = "INTAKE_RUN_NOT_AWAITING_DECISION";
+
+    /// <summary>The caller has no Entra object id, so the decision could not be recorded: nothing was marked or sent.</summary>
+    public const string CallerUnknownCode = "INTAKE_CALLER_UNKNOWN";
+
     /// <summary>The run is a reply that waits for its request's open review, and that review has not ended: nothing was marked or sent.</summary>
     public const string RunReviewOpenCode = "INTAKE_RUN_REVIEW_OPEN";
 
@@ -190,6 +210,7 @@ public static class IntakeRunsAdminEndpoints
     internal const int DefaultDlqTop = 50;
     internal const int MaxDlqTop = 100;
     internal const int MaxRedriveBatch = 50;
+    internal const int MaxRequestsWithoutRun = 50;
 
     private const int DlqScanPageSize = 50;
     private const int DlqMaxScanPages = 10;
@@ -222,8 +243,9 @@ public static class IntakeRunsAdminEndpoints
         group.MapPost("/runs/{runId:guid}/redrive", RedriveRunAsync)
             .WithName("AdminIntakeRunRedrive")
             .WithSummary("Resume a held intake run that has no dead-lettered message")
-            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). A run that was never sent (a reply held behind an open review, a failed send, an email that was not taken) is re-driven only while its request is not closed, returned or inactive (409 INTAKE_REQUEST_ENDED), its email may still be used for the request (409 INTAKE_RUN_EMAIL_REFUSED) and no other review of the request is open (409 INTAKE_RUN_REVIEW_OPEN). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
+            .WithDescription("For a run held for an administrator (for example an engine timeout or a failed output check), whose message was completed rather than dead-lettered. The run must exist (404 INTAKE_RUN_NOT_FOUND), not be Completed, Failed or Cancelled (409 INTAKE_RUN_TERMINAL) and be held (409 INTAKE_RUN_NOT_HELD). A run that was never sent (a reply held behind an open review, a failed send, an email that was not taken) is re-driven only while its request is not closed, returned or inactive (409 INTAKE_REQUEST_ENDED), its email may still be used for the request (409 INTAKE_RUN_EMAIL_REFUSED) and no other review of the request is open (409 INTAKE_RUN_REVIEW_OPEN). The re-drive marker is written on the run, then one IntakeRun job is sent; the run resumes from its stored state and an engine step is dispatched again under a new attempt. A run held at Return because the Access Permission of its documents keeps the result from being returned (held.awaitsDecision) is returned again on the levels as they are now, or, with `withoutDocuments=true`, finished without documents: nothing is released and the requester is told once. That flag is refused for every other run (409 INTAKE_RUN_NOT_AWAITING_DECISION; a value that is not true or false: 400 INTAKE_INVALID_REQUEST), the first decision stands (409 INTAKE_RUN_NOT_HELD), and the run records who decided and when. 202 with the run id, the re-drive count and the hold; 409 INTAKE_RUN_CHANGED when other writers kept changing the run; 503 INTAKE_RUN_REDRIVE_UNAVAILABLE when the job could not be sent (the marker stays; try again).")
             .Produces<IntakeRunRedriveResultDto>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -263,6 +285,7 @@ public static class IntakeRunsAdminEndpoints
         [FromQuery] string? status,
         [FromQuery] string? top,
         [FromQuery] string? page,
+        ILogger<Program> logger,
         CancellationToken cancellationToken)
     {
         if (!TryParseStatus(status, out var statusValue))
@@ -284,7 +307,23 @@ public static class IntakeRunsAdminEndpoints
         }
 
         var result = await store.ListRunsAsync(statusValue, stageName, pageSize, pageNumber, cancellationToken).ConfigureAwait(false);
-        return Results.Ok(new IntakeRunListDto(result.Runs.Select(ToSummary).ToList(), pageNumber, pageSize, result.HasMore));
+        return Results.Ok(new IntakeRunListDto(
+            result.Runs.Select(ToSummary).ToList(), pageNumber, pageSize, result.HasMore,
+            await RequestsWithoutRunAsync(store, logger, cancellationToken).ConfigureAwait(false)));
+    }
+
+    /// <summary>Beside the runs: a fault here is told by null and never costs the run list.</summary>
+    private static async Task<IReadOnlyList<IntakeRequestWithoutRun>?> RequestsWithoutRunAsync(IntakeRunStore store, ILogger logger, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await store.ListAcceptedWithoutRunAsync(MaxRequestsWithoutRun, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning("Intake run list: the requests without a run could not be read ({ExceptionType})", ex.GetType().Name);
+            return null;
+        }
     }
 
     private static async Task<IResult> GetRunAsync(
@@ -332,7 +371,7 @@ public static class IntakeRunsAdminEndpoints
             run.EngineExecutionId,
             StateReadable: !run.StateUnreadable,
             stages,
-            state?.Held is { } held ? new IntakeHoldDto(held.Stage, held.Code, held.At) : null,
+            state?.Held is { } held ? new IntakeHoldDto(held.Stage, held.Code, held.At, held.AwaitsDecision) : null,
             state?.Awaiting is { } awaiting ? new IntakeAwaitingDto(awaiting.Step, awaiting.Since, awaiting.Dispatched) : null,
             state?.Claim?.At,
             state?.ApprovedOn,
@@ -341,7 +380,8 @@ public static class IntakeRunsAdminEndpoints
             state?.ContentDocumentIds ?? [],
             state?.Outputs?.OutputDocumentId,
             state?.Steps.Keys.Order(StringComparer.Ordinal).ToList() ?? [],
-            state?.StatusEmailFailures?.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => new IntakeStatusEmailFailureDto(f.Key, f.Value)).ToList() ?? []);
+            state?.StatusEmailFailures?.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => new IntakeStatusEmailFailureDto(f.Key, f.Value)).ToList() ?? [],
+            state?.WithoutDocuments is { } decision ? new IntakeWithoutDocumentsDto(decision.By, decision.At) : null);
     }
 
     // ── Runs: re-drive a held run (#3353) ───────────────────────────────────────────────────────────────────────
@@ -352,9 +392,22 @@ public static class IntakeRunsAdminEndpoints
         System.Security.Claims.ClaimsPrincipal user,
         IntakeRunStore store,
         JobSubmissionService jobs,
+        [FromQuery] string? withoutDocuments,
         ILogger<Program> logger,
         CancellationToken cancellationToken)
     {
+        var finishWithout = false;
+        if (withoutDocuments is not null && !bool.TryParse(withoutDocuments, out finishWithout))
+        {
+            return Problem(http, StatusCodes.Status400BadRequest, "Invalid Request", InvalidRequestCode, "withoutDocuments must be true or false.");
+        }
+
+        var caller = CallerResolution.ResolveObjectId(user);
+        if (finishWithout && caller is null)
+        {
+            return Problem(http, StatusCodes.Status401Unauthorized, "Unauthorized", CallerUnknownCode, "Your user could not be identified, so nothing was re-driven.");
+        }
+
         var run = await store.ReadRunAdminAsync(runId, cancellationToken).ConfigureAwait(false);
         if (run is null)
         {
@@ -370,6 +423,11 @@ public static class IntakeRunsAdminEndpoints
         {
             return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunNotHeldCode,
                 "The run is not held for an administrator, so nothing was re-driven.");
+        }
+
+        if (finishWithout && !held.AwaitsDecision)
+        {
+            return NotAwaitingDecision(http);
         }
 
         // A run that was never sent: what its door asked is asked again (task 040).
@@ -398,7 +456,7 @@ public static class IntakeRunsAdminEndpoints
             }
         }
 
-        var mark = await store.RecordRedriveAsync(runId, cancellationToken, requireHeld: true).ConfigureAwait(false);
+        var mark = await store.RecordRedriveAsync(runId, cancellationToken, requireHeld: true, caller, finishWithout).ConfigureAwait(false);
         switch (mark.Outcome)
         {
             case IntakeRedriveMarkOutcome.Marked:
@@ -410,6 +468,8 @@ public static class IntakeRunsAdminEndpoints
             case IntakeRedriveMarkOutcome.NotHeld:
                 return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunNotHeldCode,
                     "The run is not held for an administrator, so nothing was re-driven.");
+            case IntakeRedriveMarkOutcome.NotAwaitingDecision:
+                return NotAwaitingDecision(http);
             default:
                 return Problem(http, StatusCodes.Status409Conflict, "Conflict", RunChangedCode,
                     "The run kept changing, so nothing was re-driven. Try again.");
@@ -429,10 +489,14 @@ public static class IntakeRunsAdminEndpoints
         }
 
         logger.LogInformation(
-            "Intake run {RunId} re-driven by oid={Oid}: held at {Stage} ({Code}), re-drive {RedriveCount}, job {JobId}",
-            runId, CallerResolution.ResolveObjectId(user) ?? "(unknown)", held.Stage, held.Code, mark.RedriveCount, job.JobId);
+            "Intake run {RunId} re-driven by oid={Oid}: held at {Stage} ({Code}), without documents {WithoutDocuments}, re-drive {RedriveCount}, job {JobId}",
+            runId, caller ?? "(unknown)", held.Stage, held.Code, finishWithout, mark.RedriveCount, job.JobId);
         return Results.Accepted(value: new IntakeRunRedriveResultDto(runId, mark.RedriveCount, held.Stage, held.Code));
     }
+
+    private static IResult NotAwaitingDecision(HttpContext http) =>
+        Problem(http, StatusCodes.Status409Conflict, "Conflict", RunNotAwaitingDecisionCode,
+            "The run does not wait for the decision to finish without documents, so nothing was re-driven.");
 
     private static string StatusName(int? status) =>
         status is { } value && Enum.IsDefined(typeof(ProcessingJobStatus), value)

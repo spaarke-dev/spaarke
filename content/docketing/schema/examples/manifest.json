@@ -412,6 +412,22 @@
       "failingKeyword": "minimum",
       "failingPath": "/highThresholds/US.PAT.OA.FINAL.MAILED",
       "reason": "the high threshold is never below 0.999 (U-11)"
+    },
+    {
+      "file": "interpreter-thresholds.invalid.threshold-model-unknown.json",
+      "schema": "interpreter-thresholds",
+      "expect": "invalid",
+      "failingKeyword": "type",
+      "failingPath": "/answeringModel",
+      "reason": "no threshold without the model that answered (task 509)"
+    },
+    {
+      "file": "interpreter-thresholds.invalid.threshold-action-unknown.json",
+      "schema": "interpreter-thresholds",
+      "expect": "invalid",
+      "failingKeyword": "type",
+      "failingPath": "/actionVersion",
+      "reason": "no threshold without the version of the Action (task 509)"
     }
   ]
 }

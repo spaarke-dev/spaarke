@@ -26,6 +26,7 @@ import {
 // communication-arrived awareness via THIS one shared client — the host wires the register-only seam
 // so the widget never constructs its own client (one-connection invariant, ADR-047).
 import { setCommunicationArrivalsSubscribe } from "@spaarke/communication-components";
+import { announceNoticesArrived } from "@spaarke/ai-widgets";
 
 /**
  * Minimal structural shape of the fields these log-only handlers read. Declared inline (not imported
@@ -77,6 +78,9 @@ export async function initNotificationsClient(): Promise<void> {
   client.registerHandler("suggestion", (event: NotificationEventLite) => {
     console.info("[SpaarkeAi] suggestion:", event.outboxRowId, `(source=${event.source})`);
   });
+  // rules-engine task 609: an open Docketing workspace reads the person's notices again. The event itself says
+  // nothing about the notice; what is shown comes from the pending list.
+  client.registerHandler("rules-notice", () => announceNoticesArrived());
 
   // FR-22 (task 045): hand the CommunicationsWorkspaceWidget a register-only subscription bound to THIS
   // shared client, so its unread badge + toast ride the SAME connection + negotiate as every other consumer

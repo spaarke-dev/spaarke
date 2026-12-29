@@ -347,7 +347,8 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
     // ── Whose values may be copied ────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The team or user the row will belong to, once the owner answer covers the source; or the refusal.</summary>
+    /// <summary>Who the row will belong to, once the owner answer covers the source: the answered team for a new row, its stored owner for a
+    /// stored one; or the refusal.</summary>
     private FilingParentFill? OwnerOf(
         InvariantRow row, MappingSourceRecord source, IReferenceSnapshot refs, out EntityReference? owner)
     {

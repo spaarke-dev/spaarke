@@ -231,6 +231,7 @@
       <RootComponent type="1" schemaName="sprk_spendsignal" behavior="0" />
       <RootComponent type="1" schemaName="sprk_spendsnapshot" behavior="0" />
       <RootComponent type="1" schemaName="sprk_storedfile" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_systemalert" behavior="0" />
       <RootComponent type="1" schemaName="sprk_timekeeper" behavior="0" />
       <RootComponent type="1" schemaName="sprk_todo" behavior="0" />
       <RootComponent type="1" schemaName="sprk_triagecategory" behavior="0" />
@@ -251,6 +252,7 @@
       <RootComponent type="20" id="{3e54918e-e32d-f111-88b5-7c1e525abd8b}" behavior="0" />
       <RootComponent type="20" id="{49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa}" behavior="0" />
       <RootComponent type="20" id="{51c924e2-bdbe-f111-a05b-3833c5e9614d}" behavior="0" />
+      <RootComponent type="20" id="{615fe5ba-9ce5-48d9-a460-1c28f54c11d0}" behavior="0" />
       <RootComponent type="20" id="{75e1b627-2ab6-f111-aaad-0022482913fc}" behavior="0" />
       <RootComponent type="20" id="{7862ada0-e32d-f111-88b5-7c1e525abd8b}" behavior="0" />
       <RootComponent type="20" id="{810926e0-a97c-44ea-9891-e80dadef73f0}" behavior="0" />
@@ -540,8 +542,10 @@
       <RootComponent type="66" schemaName="sprk_Spaarke.Controls.TrackingFieldTrio" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Pcf.RelatedDocumentCount.RelatedDocumentCount" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Records.RecordHeader" behavior="0" />
+      <RootComponent type="66" schemaName="sprk_Spaarke.Records.RecordSection" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.SpeDocumentViewer" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Spaarke.Visuals.VisualHost" behavior="0" />
+      <RootComponent type="66" schemaName="sprk_Spaarke.Wizards.FormWizardHost" behavior="0" />
       <RootComponent type="66" schemaName="sprk_Sprk.SemanticSearchControl" behavior="0" />
       <RootComponent type="70" id="{42e542c8-47bf-f111-aaaf-0022482913fc}" behavior="0" />
       <RootComponent type="70" id="{5d02ed7f-89be-f111-aaaf-0022482913fc}" behavior="0" />

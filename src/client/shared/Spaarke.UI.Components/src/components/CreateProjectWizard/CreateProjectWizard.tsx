@@ -32,6 +32,7 @@ import { CreateRecordWizard, type ICreateRecordWizardConfig, type IFinishContext
 import type { IWizardSuccessConfig } from '../Wizard/wizardShellTypes';
 
 import { CreateProjectStep } from './CreateProjectStep';
+import { createAiPrefillSession } from '../../hooks/useAiPrefill';
 import { ProjectService } from './projectService';
 import { searchOrganizationsAsLookup } from '../CreateMatterWizard/matterService';
 import { EMPTY_PROJECT_FORM } from './projectFormTypes';
@@ -362,15 +363,12 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
     }
   }, [open, seededFormState]);
 
-  // Host mode (task 030 fix 1): true once the host pre-fill was applied, so Back-then-Next (the info step remounts)
-  // does not re-run it over the user's edits. Reset each time the wizard opens.
-  const hostPrefillDoneRef = React.useRef(false);
+  // #4272: what the AI pre-fill remembers across Back-then-Next (the info step remounts): the files already applied and
+  // the fields the user changed. A new one each time the wizard opens.
+  const prefillSessionRef = React.useRef(createAiPrefillSession());
   React.useEffect(() => {
-    if (open) hostPrefillDoneRef.current = false;
+    if (open) prefillSessionRef.current = createAiPrefillSession();
   }, [open]);
-  const handleHostPrefillApplied = React.useCallback(() => {
-    hostPrefillDoneRef.current = true;
-  }, []);
 
   // ── Secure parent (preview only) ────────────────────────────────────────
   // A project under a secure matter is secure too: when the Matter chosen in "Associate To" is secure, the Secure
@@ -489,8 +487,7 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
             onFormValues={setFormValues}
             uploadedFiles={wizardFiles}
             hostStagedFiles={hostStagedFiles}
-            hostPrefillDone={hostPrefillDoneRef.current}
-            onHostPrefillApplied={handleHostPrefillApplied}
+            prefillSession={prefillSessionRef.current}
             initialFormValues={formValues}
             authenticatedFetch={authFetch}
             bffBaseUrl={bffBaseUrl}
@@ -785,9 +782,22 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
             }
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
+            // #4588: with no link the matter filing above never ran. A secure-requested project says so in the
+            // held-back warning; otherwise it is said here.
+            let notFiled = '';
+            if (association.entityType === 'sprk_matter') {
+              if (secureBlocked) {
+                skippedForSecure.push('filing it under the matter');
+              } else {
+                notFiled =
+                  ' The project is also not filed under this matter. ' +
+                  'Its access does not follow the matter until it is filed.';
+              }
+            }
             warnings.push(
               `Association with "${association.recordName}" could not be created: ${message} — ` +
-                'You can link the record manually from the project form.'
+                'You can link the record manually from the project form.' +
+                notFiled
             );
           }
         }
@@ -1002,7 +1012,6 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
       hideNextSteps,
       hostStagedFiles,
       navPropFetch,
-      handleHostPrefillApplied,
       handleAssociationChange,
       parentSecure,
     ]

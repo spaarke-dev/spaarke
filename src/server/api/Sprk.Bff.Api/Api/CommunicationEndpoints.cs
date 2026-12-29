@@ -425,19 +425,20 @@ public static class CommunicationEndpoints
             .WithDescription("FR-A4 affinity learning: record that a human confirmed this communication is regarding {targetEntityType}:{targetRecordId}, incrementing the per-(signal, target) confirmation frequency the deterministic AffinityRung reads. Signals are computed with the SAME AffinityRung.ExtractSignals the read path uses (read/write canonicalization parity). Best-effort — never fails the confirmation; disabled-tenant / unmapped-target / store-failure / a caller who cannot see or write the communication, or whose communication does not name the target, are no-ops.")
             .Produces<RecordAffinityConfirmationResult>(StatusCodes.Status200OK);
 
-        // GET /api/communications/queue-feed?regarding=&top= — the FR-17 ranked-exceptions queue-feed (task 032).
+        // GET /api/communications/queue-feed?regarding=&top=&communicationId= — the FR-17 ranked-exceptions queue-feed (task 032).
         // Surface-agnostic: r1 supplies the feed ONLY, r5 builds the Exceptions Queue surface on top of it (C-3).
         // Composes unresolved/Suggested/Ambiguous association exceptions + OPEN pending Job B proposals (task 030)
         // into ONE dual-use QueueFeedItem shape both r5 surfaces (Code Page + SpaarkeAi widget) render without a
         // fork (D-10), ranked by the EXISTING sprk_triagepriority + sprk_riconfidence (tasks 022-025) — no second
         // scoring scheme (D-08). Optional ?regarding={entityType}:{guid} narrows to one record's communications
-        // (any ADR-024 regarding family); omitted, the scope is every communication the caller may see. Same
+        // (any ADR-024 regarding family); optional ?communicationId= narrows to one communication (intake-pipeline-r1
+        // task 041); omitted, the scope is every communication the caller may see. Same
         // access posture as every other communication read (impersonated + the shared CommunicationAccessFilter) —
         // a communication (or proposal on it) the caller may not see is absent, never redacted. READ-ONLY.
         group.MapGet("/queue-feed", GetQueueFeedAsync)
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .WithName("GetCommunicationQueueFeed")
-            .WithDescription("FR-17 ranked-exceptions queue-feed: unresolved/Suggested/Ambiguous associations + open pending Job B proposals, ranked by the existing triage priority + RI-confidence. Optional ?regarding={entityType}:{guid} scope; ?top= page size. Surface-agnostic (r5 builds the Exceptions Queue surface); read-only.")
+            .WithDescription("FR-17 ranked-exceptions queue-feed: unresolved/Suggested/Ambiguous associations + open pending Job B proposals, ranked by the existing triage priority + RI-confidence. Optional ?regarding={entityType}:{guid} scope; ?communicationId={guid} for one communication; ?top= page size. Surface-agnostic (r5 builds the Exceptions Queue surface); read-only.")
             .Produces<QueueFeedResult>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden);
@@ -459,7 +460,9 @@ public static class CommunicationEndpoints
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
             .Produces<ProblemDetails>(StatusCodes.Status409Conflict)
-            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)
+            .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError)
+            .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
         // POST /api/communications/proposals/{reviewLogId}/dismiss — Job B REJECT (task 055b / FR-E4). The Fields
         // reconcile tab (task 055) POSTs a proposal's ReviewLogId here on Reject. The service resolves the rejecting
@@ -477,7 +480,8 @@ public static class CommunicationEndpoints
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
             .Produces<ProblemDetails>(StatusCodes.Status409Conflict)
-            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)
+            .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
         // POST /api/communications/proposals/{reviewLogId}/create-task/apply — Job C APPLY (task 034 / FR-D5, backs
         // FR-E5). Sibling of the Job B apply above. r5's Tasks reconcile tab (task 056) POSTs a confirmed create-task
@@ -1282,9 +1286,10 @@ public static class CommunicationEndpoints
         HttpContext context,
         [FromQuery] string? regarding,
         [FromQuery] int? top,
+        [FromQuery] Guid? communicationId,
         CancellationToken ct)
     {
-        var result = await feedService.GetQueueFeedAsync(regarding, top, context.User, ct);
+        var result = await feedService.GetQueueFeedAsync(regarding, top, context.User, ct, communicationId);
         return TypedResults.Ok(result);
     }
 

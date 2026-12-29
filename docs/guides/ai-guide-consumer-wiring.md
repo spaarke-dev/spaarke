@@ -2,7 +2,7 @@
 
 > **Audience**: Makers + AI engineers shipping a new AI capability onto the Spaarke platform.
 > **Author**: spaarke-ai-architecture-redesign-r1 task 052 (FR-P4-03)
-> **Last Updated**: 2026-07-07
+> **Last Updated**: 2026-12-24
 > **Status**: Current — the canonical capability-wiring tutorial for the Action + Binding catalog model (ADR-039).
 >
 > ⚠️ **Supersedes the R7 "Wiring a New Consumer" content** that previously lived at this path. That guide taught the `ConsumerTypes` + `ResolveAsync` + `IInvokePlaybookAi` triangle for wiring a code surface to a playbook. Under the redesigned architecture, most capabilities ship as **catalog data with ZERO new code**: an Action row + a Binding row. Even the R7 worked example (chat-summarize) is now just another catalog capability — Action `SUM-CHAT@v1` behind the `chat-summarize` Binding, dispatched like everything else. The `ConsumerTypes` constants + `IConsumerRoutingService.ResolveAsync` still exist for code-side consumers (Matter pre-fill, Document Profile, Insights) and for the FR-P0-04 constants↔rows boot parity check, but they are no longer how you add a chat/loop capability.
@@ -33,7 +33,20 @@ What this guide does **not** cover:
 | **Action** (execution unit) | `sprk_analysisaction` | `sprk_kind` (`prompted` \| `coded`), the system prompt / JPS, the output schema, `sprk_inputschema` (typed argument contract), default model tier | "the function body" |
 | **Binding** (invocation unit) | `sprk_playbookconsumer` | consumer type, `sprk_action` lookup → the Action, tool description, disposition, chips, risk, capture mode, event memberships, surfaces | "where the function is callable from, and what happens to its return value" |
 
-**The Binding table is THE only routing surface on the platform** (ADR-039). Every entry path resolves through it; there is no second routing contract, no tool-name allow-lists, no config-file playbook maps. The full typed contract is [`Services/Ai/PublicContracts/Binding.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/Binding.cs) — read it once; every column you author below maps to a property there.
+**The Binding table is the routing surface for the Console and chat** (ADR-039). The Event, Click and Text paths (§4) all resolve through it; there is no second routing contract there, no tool-name allow-lists, no config-file playbook maps. The full typed contract is [`Services/Ai/PublicContracts/Binding.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/Binding.cs) — read it once; every column you author below maps to a property there.
+
+Other callers reach AI work without that lookup, or use it only for some calls. A new Binding row does not change what they run:
+
+| Entry path | How it picks what to run | Source |
+|---|---|---|
+| Copilot MCP `spaarke_run_playbook` | Playbook id from the caller, through `IPlaybookRunAi` | [`RunPlaybookTool.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Playbooks/RunPlaybookTool.cs) |
+| Copilot MCP `spaarke_start_analysis`, `spaarke_get_analysis` | Creates an analysis record (optional playbook id) without running it; reads it back | [`StartAnalysisTool.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Analysis/StartAnalysisTool.cs), [`GetAnalysisTool.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Analysis/GetAnalysisTool.cs) |
+| Copilot MCP contract review and redline tools | Direct call to `IContractReviewAi` | [`ReviewAgreementTool.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/ReviewAgreementTool.cs), [`SummarizeRedlineTool.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Agreements/SummarizeRedlineTool.cs) |
+| Copilot MCP matter summary and briefing tools | Read through a service; a new matter-summary run and the briefing render **do** resolve a Binding | [`GetMatterSummaryTool.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/MatterSummary/GetMatterSummaryTool.cs), [`GetBriefingTool.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Briefing/GetBriefingTool.cs) |
+| Other Copilot MCP tools (documents, records, tasks, search and so on) | Direct service call; see each tool | [`McpToolCatalog.cs`](../../src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs) |
+| `POST /api/ai/playbooks/{id}/execute` | Playbook id in the route | [`PlaybookRunEndpoints.cs`](../../src/server/api/Sprk.Bff.Api/Api/Ai/PlaybookRunEndpoints.cs) |
+| `POST /api/ai/analysis/execute` | Playbook id in the request (compared with the `document-profile` Binding to pick its path) | [`AnalysisEndpoints.cs`](../../src/server/api/Sprk.Bff.Api/Api/Ai/AnalysisEndpoints.cs) |
+| Scheduled playbooks | Each due playbook row, by id | [`PlaybookSchedulerJob.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookSchedulerJob.cs) |
 
 One Action can be targeted by several Bindings (e.g. an "informational render" Binding and an "email disposition" Binding for the same Action — Daily Briefing does exactly this).
 

@@ -66,6 +66,20 @@ public sealed class OnboardingApprovalServiceTests
         public int MaxReportBytes { get; set; } = OnboardingAdminOptions.DefaultMaxReportBytes;
         public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 12, 9, 9, 0, 0, TimeSpan.Zero));
         public CapturingLogger Log { get; } = new();
+
+        /// <summary>False: the environment has none of the three fallback team columns, so a read naming one faults.</summary>
+        public bool FallbackTeamsExist { get; set; } = true;
+
+        public Exception? BatchReadFault { get; set; }
+
+        /// <summary>The batch columns a field security profile of the BFF's user grants Read on.</summary>
+        public HashSet<string> ReadGrants { get; } = [.. ImportBatchSecuredColumns.FallbackTeam];
+
+        /// <summary>Thrown by the first read of the secured-column proof, when set.</summary>
+        public Exception? ProofFault { get; set; }
+
+        private Guid? _reportedTeam;
+        private long? _reportedPeople;
         private int _version = 7001;
 
         public World(ImportBatchStatus status = ImportBatchStatus.Validated, Guid? stagedBy = null, bool noStager = false,
@@ -90,9 +104,14 @@ public sealed class OnboardingApprovalServiceTests
             Probe.Grant(StoredFileSchema.ImportBatchEntitySet, Batch, AccessRights.Read);
 
             Entities.Setup(e => e.RetrieveAsync("sprk_importbatch", Batch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .Returns(() => BatchExists
-                    ? Task.FromResult(BatchRow)
-                    : Task.FromException<Entity>(NotFound()));
+                .Returns((string _, Guid _, string[] columns, CancellationToken _) =>
+                    BatchReadFault is { } fault ? Task.FromException<Entity>(fault)
+                    : !BatchExists ? Task.FromException<Entity>(NotFound())
+                    : !FallbackTeamsExist && columns.Intersect(ImportBatchSecuredColumns.FallbackTeam).Any()
+                        ? Task.FromException<Entity>(Fault(unchecked((int)0x80041103), "no such column"))
+                    : Task.FromResult(BatchRow));
+            Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName != "sprk_processingjob"), It.IsAny<CancellationToken>()))
+                .Returns((QueryExpression query, CancellationToken _) => ReadPermissionAnswer(query));
             Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
                     "sprk_importbatch", Batch, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
@@ -140,11 +159,47 @@ public sealed class OnboardingApprovalServiceTests
                 });
         }
 
+        /// <summary>The reads of the secured-column proof: the BFF's own user, their System Administrator role (none), their grants.</summary>
+        private Task<EntityCollection> ReadPermissionAnswer(QueryExpression query)
+        {
+            if (ProofFault is { } fault)
+            {
+                return Task.FromException<EntityCollection>(fault);
+            }
+
+            var user = Guid.Parse("0036c000-0000-4000-8000-0000000000f1");
+            return Task.FromResult(query.EntityName switch
+            {
+                "systemuser" => new EntityCollection([new Entity("systemuser", user) { ["systemuserid"] = user }]),
+                "role" => new EntityCollection(),
+                "fieldpermission" => new EntityCollection(ReadGrants
+                    .Select(c => new Entity("fieldpermission", Guid.NewGuid()) { ["entityname"] = "sprk_importbatch", ["attributelogicalname"] = c })
+                    .ToList()),
+                _ => throw new InvalidOperationException($"unexpected query of {query.EntityName}"),
+            });
+        }
+
+        /// <summary>The batch's fallback team and who chose or cleared it, and a staged report that states the team.</summary>
+        public void ChooseTeam(Guid? team, Guid? by, long? people = 2)
+        {
+            if (team is { } id) BatchRow[ImportBatchStore.FallbackTeamColumn] = new EntityReference("team", id);
+            if (by is { } person) BatchRow[ImportBatchStore.FallbackTeamByColumn] = new EntityReference("systemuser", person);
+            _reportedTeam = team;
+            _reportedPeople = team is null ? null : people;
+            SetReport(PolicyHash);
+        }
+
         public void SetReport(string statedPolicyHash, string? text = null)
         {
-            Report = Encoding.UTF8.GetBytes(text ?? JsonSerializer.Serialize(new { triggerPolicyHash = statedPolicyHash, rows = 12 }));
+            Report = Encoding.UTF8.GetBytes(text ?? JsonSerializer.Serialize(new
+            {
+                triggerPolicyHash = statedPolicyHash,
+                fallbackTeam = _reportedTeam,
+                fallbackTeamPeople = _reportedPeople,
+                rows = 12,
+            }));
             ReportHash = Convert.ToHexStringLower(SHA256.HashData(Report));
-            Staging.Seed(StagingContainer, OnboardingStagedReportReader.PathOf(Batch), Report);
+            Staging.Seed(StagingContainer, OnboardingStagedReportReader.PathOf(Batch, ReportHash), Report);
             if (BatchRow is not null)
             {
                 BatchRow["sprk_reporthash"] = ReportHash;
@@ -227,8 +282,10 @@ public sealed class OnboardingApprovalServiceTests
             Updates.Should().BeEmpty("the batch is not updated");
         }
 
-        private static FaultException<OrganizationServiceFault> NotFound() => new(
-            new OrganizationServiceFault { ErrorCode = -2147220969, Message = "does not exist" }, new FaultReason("does not exist"));
+        private static FaultException<OrganizationServiceFault> NotFound() => Fault(-2147220969, "does not exist");
+
+        private static FaultException<OrganizationServiceFault> Fault(int code, string reason) =>
+            new(new OrganizationServiceFault { ErrorCode = code, Message = reason }, new FaultReason(reason));
     }
 
     // ── Success ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -719,13 +776,235 @@ public sealed class OnboardingApprovalServiceTests
     [Fact(DisplayName = "036c: four-eyes is on unless configured off")]
     public void FourEyes_DefaultsOn() => new OnboardingAdminOptions().RequireFourEyes.Should().BeTrue();
 
+    // ── The fallback team (035) ───────────────────────────────────────────────────────────────────────────────────────
+
+    private static readonly Guid Team = Guid.Parse("03500000-0000-4000-8000-0000000000a1");
+    private static readonly Guid OtherTeam = Guid.Parse("03500000-0000-4000-8000-0000000000b1");
+    private static readonly Guid Chooser = Guid.Parse("03500000-0000-4000-8000-0000000000c1");
+
+    [Theory(DisplayName = "035: the record states who chose the team or cleared it; null when nobody is recorded")]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task WhoChoseTheTeam_IsStatedByTheRecord(bool team, bool recorded)
+    {
+        var world = new World();
+        world.ChooseTeam(team ? Team : null, recorded ? Chooser : null);
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+        TeamStatedByTheRecord(world, "fallbackTeamBy").Should().Be(recorded ? Chooser.ToString() : null);
+    }
+
+    /// <summary>The team, or who chose it, as the approval's Decision Record states it; the member must be there, also for none.</summary>
+    private static string? TeamStatedByTheRecord(World world, string fact = "fallbackTeam")
+    {
+        using var snapshot = JsonDocument.Parse(world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot"));
+        return snapshot.RootElement.GetProperty("facts").GetProperty(fact).GetString();
+    }
+
+    [Fact(DisplayName = "035: a chosen team is approved: the record states its id and the batch gets it in the approval's own update")]
+    public async Task AChosenTeam_IsApproved_AndStated()
+    {
+        var world = new World();
+        world.ChooseTeam(Team, Chooser);
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+        TeamStatedByTheRecord(world).Should().Be("03500000-0000-4000-8000-0000000000a1");
+        world.Updates.Should().ContainSingle().Which.Fields["sprk_approvedfallbackteam"].Should().BeEquivalentTo(new EntityReference("team", Team));
+    }
+
+    [Fact(DisplayName = "035: no team and nobody who ever chose is approved: the record states none, and the batch's approved team is written empty")]
+    public async Task NoTeam_IsApproved_AndStatedAsNone()
+    {
+        var world = new World();
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+        TeamStatedByTheRecord(world).Should().BeNull();
+        world.Updates.Should().ContainSingle().Which.Fields["sprk_approvedfallbackteam"].Should().Be(DBNull.Value);
+    }
+
+    [Fact(DisplayName = "035: a repeat of an approval with a team answers Already approved and writes nothing more")]
+    public async Task ARepeat_WithATeam_WritesNothingMore()
+    {
+        var world = new World();
+        world.ChooseTeam(Team, Chooser);
+        var first = await world.ApproveAsync();
+
+        var again = await world.ApproveAsync();
+
+        again.Outcome.Should().Be(OnboardingApprovalOutcome.AlreadyApproved, again.Detail);
+        again.DecisionRecordId.Should().Be(first.DecisionRecordId);
+        world.Decisions.Created.Should().ContainSingle();
+        world.Updates.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "035: where the fallback team cannot be known the approval is unavailable and nothing is written")]
+    [InlineData("the columns do not exist")]
+    [InlineData("the batch read fails")]
+    [InlineData("no read of the chosen team")]
+    [InlineData("no read of the person")]
+    [InlineData("no read of the approved team")]
+    [InlineData("the proof fails")]
+    [InlineData("the chosen team is a person")]
+    [InlineData("the approved team is text")]
+    [InlineData("the person is a team")]
+    public async Task AFallbackTeamThatIsNotKnown_IsUnavailable(string why)
+    {
+        var world = new World();
+        switch (why)
+        {
+            case "the columns do not exist": world.FallbackTeamsExist = false; break;
+            case "the batch read fails": world.BatchReadFault = new TimeoutException(); break;
+            case "no read of the chosen team": world.ReadGrants.Remove(ImportBatchStore.FallbackTeamColumn); break;
+            case "no read of the person": world.ReadGrants.Remove(ImportBatchStore.FallbackTeamByColumn); break;
+            case "no read of the approved team": world.ReadGrants.Remove(ImportBatchStore.ApprovedFallbackTeamColumn); break;
+            case "the proof fails": world.ProofFault = new TimeoutException(); break;
+            case "the chosen team is a person": world.BatchRow[ImportBatchStore.FallbackTeamColumn] = new EntityReference("systemuser", Team); break;
+            case "the approved team is text": world.BatchRow[ImportBatchStore.ApprovedFallbackTeamColumn] = Team.ToString("D"); break;
+            default: world.BatchRow[ImportBatchStore.FallbackTeamByColumn] = new EntityReference("team", Chooser); break;
+        }
+
+        foreach (var fourEyes in new[] { true, false })
+        {
+            world.Options.RequireFourEyes = fourEyes;
+
+            var result = await world.ApproveAsync();
+
+            result.Outcome.Should().Be(OnboardingApprovalOutcome.Unavailable);
+            result.Code.Should().Be(OnboardingApprovalService.UnavailableCode);
+            world.NothingWritten();
+        }
+    }
+
+    [Fact(DisplayName = "035: a chosen team is not enough: the approved team that reads empty needs the proof too")]
+    public async Task AChosenTeam_WithoutAProvenRead_IsUnavailable()
+    {
+        var world = new World();
+        world.ChooseTeam(Team, Chooser);
+        world.ReadGrants.Clear();
+
+        (await world.ApproveAsync()).Code.Should().Be(OnboardingApprovalService.UnavailableCode);
+        world.NothingWritten();
+    }
+
+    [Theory(DisplayName = "035: a report that does not state the batch's fallback team is CHANGED; nothing is written")]
+    [InlineData(true, "{}")]
+    [InlineData(false, "{}")]
+    [InlineData(true, "{\"fallbackTeam\":null,\"fallbackTeamPeople\":null}")]
+    [InlineData(true, "{\"fallbackTeam\":\"03500000-0000-4000-8000-0000000000b1\",\"fallbackTeamPeople\":2}")]
+    [InlineData(true, "{\"fallbackTeam\":7,\"fallbackTeamPeople\":2}")]
+    [InlineData(true, "{\"fallbackTeam\":\"\",\"fallbackTeamPeople\":2}")]
+    [InlineData(false, "{\"fallbackTeam\":\"03500000-0000-4000-8000-0000000000a1\",\"fallbackTeamPeople\":2}")]
+    [InlineData(false, "{\"fallbackTeam\":\"\"}")]
+    [InlineData(false, "{\"fallbackTeam\":\"00000000-0000-0000-0000-000000000000\"}")]
+    public async Task AReportThatStatesAnotherTeam_IsChanged(bool chosen, string members)
+    {
+        var world = new World();
+        if (chosen) world.ChooseTeam(Team, Chooser);
+        world.SetReport(PolicyHash, $"{{\"triggerPolicyHash\":\"{PolicyHash}\",{members.TrimStart('{')}".Replace(",}", "}", StringComparison.Ordinal));
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Changed);
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        result.Detail.Should().Contain("fallback team");
+        world.NothingWritten();
+    }
+
+    [Theory(DisplayName = "035: a team without a stated enabled person is refused with its own code; nothing is written")]
+    [InlineData("")]
+    [InlineData(",\"fallbackTeamPeople\":null")]
+    [InlineData(",\"fallbackTeamPeople\":0")]
+    [InlineData(",\"fallbackTeamPeople\":-1")]
+    [InlineData(",\"fallbackTeamPeople\":1.5")]
+    [InlineData(",\"fallbackTeamPeople\":\"3\"")]
+    public async Task ATeamWithoutPeople_IsRefused(string people)
+    {
+        var world = new World();
+        world.ChooseTeam(Team, Chooser);
+        world.SetReport(PolicyHash, $"{{\"triggerPolicyHash\":\"{PolicyHash}\",\"fallbackTeam\":\"{Team:D}\"{people}}}");
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.FallbackTeamWithoutPeople);
+        result.Code.Should().Be("ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE");
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "035 must-not-fire: a team with one person is approved")]
+    public async Task ATeamWithOnePerson_IsApproved()
+    {
+        var world = new World();
+        world.ChooseTeam(Team, Chooser, people: 1);
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+    }
+
+    [Theory(DisplayName = "035: with four-eyes on, the person who chose or cleared the team cannot approve; with it off they can")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePersonWhoChoseOrClearedTheTeam_IsBarred_WithFourEyesOn(bool cleared)
+    {
+        var world = new World();
+        world.ChooseTeam(cleared ? null : Team, Approver);
+
+        var refused = await world.ApproveAsync();
+
+        refused.Outcome.Should().Be(OnboardingApprovalOutcome.FourEyesRequired);
+        refused.Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode);
+        world.NothingWritten();
+
+        world.Options.RequireFourEyes = false;
+        var allowed = await world.ApproveAsync();
+        allowed.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, allowed.Detail);
+    }
+
+    [Fact(DisplayName = "035: a team that one person chose and another cleared bars the one who cleared it")]
+    public async Task ATeamClearedByAnotherPerson_BarsThatPerson()
+    {
+        var world = new World(status: ImportBatchStatus.Staged);
+        var store = world.Store();
+        foreach (var (team, person) in new[] { ((Guid?)Team, Chooser), (null, Bob) })
+        {
+            var snapshot = await store.ReadAsync(Batch, [ImportBatchStore.FallbackTeamColumn], CancellationToken.None);
+            (await store.SetFallbackTeamAsync(snapshot!, team, person, CancellationToken.None)).Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        }
+
+        world.BatchRow["sprk_batchstatus"] = new OptionSetValue((int)ImportBatchStatus.Validated);
+
+        (await world.ApproveAsync(approver: Bob)).Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode);
+        var chooser = await world.ApproveAsync(approver: Chooser);
+        chooser.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, chooser.Detail);
+    }
+
+    [Fact(DisplayName = "035: with four-eyes on, a chosen team without a recorded person is STAGER_UNKNOWN; nothing is written")]
+    public async Task AChosenTeamWithoutAPerson_IsStagerUnknown()
+    {
+        var world = new World();
+        world.ChooseTeam(Team, null);
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.StagerUnknown);
+        result.Code.Should().Be(OnboardingApprovalService.StagerUnknownCode);
+        world.NothingWritten();
+    }
+
     // ── The staged report ─────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "036c must-fire: a staged report whose SHA-256 differs from the batch's is CHANGED and nothing is copied")]
     public async Task AReportThatDiffers_IsChanged_AndNothingIsCopied()
     {
         var world = new World();
-        world.Staging.Overwrite(StagingContainer, OnboardingStagedReportReader.PathOf(Batch), Encoding.UTF8.GetBytes("{\"tampered\":true}"),
+        world.Staging.Overwrite(StagingContainer, OnboardingStagedReportReader.PathOf(Batch, world.ReportHash), Encoding.UTF8.GetBytes("{\"tampered\":true}"),
             DateTimeOffset.UtcNow);
 
         var result = await world.ApproveAsync();
@@ -738,7 +1017,7 @@ public sealed class OnboardingApprovalServiceTests
     public async Task AMissingReport_IsChanged()
     {
         var world = new World();
-        world.Staging.Remove(StagingContainer, OnboardingStagedReportReader.PathOf(Batch));
+        world.Staging.Remove(StagingContainer, OnboardingStagedReportReader.PathOf(Batch, world.ReportHash));
 
         var result = await world.ApproveAsync();
 
@@ -770,6 +1049,18 @@ public sealed class OnboardingApprovalServiceTests
         world.NothingWritten();
     }
 
+    [Fact(DisplayName = "034 must-fire: a report that states no trigger policy is CHANGED; nothing is written")]
+    public async Task AReportStatingNoPolicy_IsChanged()
+    {
+        var world = new World();
+        world.SetReport(PolicyHash, "{\"fallbackTeam\":null,\"fallbackTeamPeople\":null}");
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.NothingWritten();
+    }
+
     [Fact(DisplayName = "036c: with no staging store configured the approval is unavailable; nothing is written")]
     public async Task NoStaging_IsUnavailable()
     {
@@ -781,15 +1072,37 @@ public sealed class OnboardingApprovalServiceTests
         world.NothingWritten();
     }
 
-    [Fact(DisplayName = "036c: the BFF reads exactly one staging blob, at the path built from the batch id")]
+    [Fact(DisplayName = "036c: the BFF reads exactly one staging blob, at the path built from the batch id and its report hash")]
     public async Task OnlyTheReportBlob_IsRead()
     {
         var world = new World();
 
         await world.ApproveAsync();
 
-        world.Staging.Calls.Should().OnlyContain(c => c.EndsWith($"{StagingContainer}/{Batch:D}/reports/validation.json", StringComparison.Ordinal));
-        OnboardingStagedReportReader.PathOf(Batch).Should().Be($"{Batch:D}/reports/validation.json");
+        world.Staging.Calls.Should().NotBeEmpty().And.OnlyContain(
+            c => c.EndsWith($"{StagingContainer}/{Batch:D}/reports/validation-{world.ReportHash}.json", StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "034 must-fire: a batch whose own report hash is no hash is CHANGED, whatever the request states; storage is not asked")]
+    [InlineData("upper case")]
+    [InlineData("short")]
+    [InlineData("a path")]
+    public async Task ABatchWhoseReportHashIsNoHash_IsChanged_WithoutAReadOfStorage(string what)
+    {
+        var world = new World();
+        var hash = what switch
+        {
+            "upper case" => world.ReportHash.ToUpperInvariant(),
+            "short" => world.ReportHash[..63],
+            _ => $"{world.ReportHash}/../x",
+        };
+        world.BatchRow["sprk_reporthash"] = hash;
+
+        var result = await world.ApproveAsync(input: world.Input(reportHash: hash));
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.Staging.Calls.Should().BeEmpty();
+        world.NothingWritten();
     }
 
     // ── Review pass 1, F1: one approval attempt within one validation cycle ─────────────────────────────────────────────

@@ -240,6 +240,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The Action's own type code.</summary>
+    internal const string TypeCodeColumn = "sprk_eventtypecode";
+
     /// <summary>
     /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.With"/>), which holds its type
     /// code, its base date and its right links.
@@ -289,8 +292,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         };
     }
 
-    /// <inheritdoc />
-    public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
+    /// <summary>One delivery. The end of the run is reported by its caller, <see cref="ProcessAsync"/> (EvaluateActionJobHandler.RunEnded.cs).</summary>
+    private async Task<JobOutcome> ProcessDeliveryAsync(JobContract job, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         var stopwatch = Stopwatch.StartNew();
@@ -530,7 +533,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 ActionColumns, Execution.Intake.CandidateActionCheck.ReaderOver(entities, _logger))
             .ConfigureAwait(false);
         if (baseDateCheck.Candidate is not null)
-            return await CandidateActionRefusedAsync(job, recorder, state, baseDateCheck, stopwatch, ct).ConfigureAwait(false);
+            return await CandidateActionRefusedAsync(job, recorder, state, action.Row, baseDateCheck, stopwatch, ct).ConfigureAwait(false);
 
         if (baseDateCheck.Check == IpBaseDateCheck.Mismatch)
         {
@@ -1051,12 +1054,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
         }
 
-        if (terminal)
+        if (!terminal)
         {
-            _logger.LogError(RulesEvaluationEvents.RunFailed, "[RULES-EVAL] run {RunId} failed ({Code}); no retry will be made.", state.RunId, code);
-        }
-        else
-        {
+            // A run that ended is logged by ProcessAsync.
             _logger.LogWarning(RulesEvaluationEvents.RunRetry, "[RULES-EVAL] run {RunId} did not finish ({Code}); the delivery will be retried.", state.RunId, code);
         }
 
@@ -1080,7 +1080,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     private async Task<JobOutcome> ActionGoneAsync(
         JobContract job, RunRecorder recorder, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, Stopwatch stopwatch, CancellationToken ct)
     {
-        const string Code = "rules.action.not_found";
+        const string Code = ActionNotFoundCode;
         if (await FailOpenRunAsync(job, recorder, payload, passKey, asOfDate, runId, Code, stopwatch, ct).ConfigureAwait(false) is { } done)
             return done;
 
@@ -1306,7 +1306,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // A date-only column: its calendar date as stored, never converted through a time zone.
         var date = row.GetAttributeValue<DateTime?>("sprk_basedate");
         return new ActionRow(
-            row.GetAttributeValue<string>("sprk_eventtypecode")?.Trim(),
+            row.GetAttributeValue<string>(TypeCodeColumn)?.Trim(),
             date is { } d ? new LocalDate(d.Year, d.Month, d.Day) : null,
             row);
     }

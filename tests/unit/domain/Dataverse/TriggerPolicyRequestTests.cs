@@ -67,12 +67,13 @@ public class TriggerPolicyRequestTests
         parsed.InvalidField.Should().Be("request");
     }
 
-    [Theory(DisplayName = "048 must-fire: a date before Dataverse's 1753-01-01 floor is refused; the floor itself is accepted")]
+    [Theory(DisplayName = "048 must-fire: a date outside Dataverse's range 1753-01-01 to 9999-12-30 is refused; both ends are accepted")]
     [InlineData("1753-01-01", true)]
     [InlineData("1752-12-31", false)]
     [InlineData("0001-01-01", false)]
-    [InlineData("9999-12-31", true)]
-    public void TheDateFloor(string text, bool accepted)
+    [InlineData("9999-12-30", true)]
+    [InlineData("9999-12-31", false)]
+    public void TheDateRange(string text, bool accepted)
     {
         TriggerPolicyRequest.TryParseDate(text, out _).Should().Be(accepted);
     }

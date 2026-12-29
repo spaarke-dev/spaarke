@@ -325,6 +325,49 @@ public class RecordOwnershipResolverTests
         resolution.OwningTeamId.Should().BeNull();
     }
 
+    // data-onboarding task 035: the mark of the one refusal that says "no parent and no acting user".
+
+    [Fact]
+    public async Task ResolveOwner_WithNoParentAndNoActingUser_CarriesTheMark()
+    {
+        var resolution = await Build(Directory()).ResolveOwnerAsync(new RecordOwnershipContext(), CancellationToken.None);
+
+        resolution.RefusalCode.Should().Be(RecordOwnerRefusal.NoOwnerSource);
+        resolution.NoParentAndNoActingUser.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("an owned record")]
+    [InlineData("an acting user who is disabled")]
+    [InlineData("an acting user nobody knows")]
+    [InlineData("an acting user whose unit has no default team")]
+    [InlineData("a target that is not there")]
+    [InlineData("a target whose unit has no default team")]
+    [InlineData("a default answer")]
+    public async Task ResolveOwner_OnEveryOtherAnswer_CarriesNoMark(string answer)
+    {
+        var disabledOid = Guid.Parse("03500000-0000-4000-8000-0000000000d1");
+        var directory = FakeDirectory.Standard(withDefaultTeams: !answer.EndsWith("no default team", StringComparison.Ordinal))
+            .WithDisabledUser(Guid.Parse("03500000-0000-4000-8000-0000000000d2"), disabledOid, GeneralBu)
+            .WithRecord("sprk_matter", MatterId, ChildBu);
+        var context = answer switch
+        {
+            "an owned record" or "a target whose unit has no default team" =>
+                new RecordOwnershipContext { TargetEntityLogicalName = "sprk_matter", TargetRecordId = MatterId },
+            "a target that is not there" => new RecordOwnershipContext { TargetEntityLogicalName = "sprk_matter", TargetRecordId = Guid.NewGuid() },
+            "an acting user who is disabled" => new RecordOwnershipContext { CallerObjectId = disabledOid },
+            "an acting user nobody knows" => new RecordOwnershipContext { CallerObjectId = Guid.NewGuid() },
+            _ => new RecordOwnershipContext { CallerSystemUserId = CallerUserId },
+        };
+
+        var resolution = answer == "a default answer"
+            ? RecordOwnerResolution.Refused(RecordOwnerRefusal.NoOwnerSource, "another refusal with this code")
+            : await Build(directory).ResolveOwnerAsync(context, CancellationToken.None);
+
+        resolution.IsOwned.Should().Be(answer == "an owned record", resolution.Reason);
+        resolution.NoParentAndNoActingUser.Should().BeFalse(resolution.Reason);
+    }
+
     // uac-r2 task 191c (#2179 §3.5): a user flagged external (stored sprk_isexternal = true) whom 191e has placed in the External
     // Collaborators unit, whose default team every external user is a member of — an unfiled record of theirs is owned in the
     // CUSTOMER's unit. A flagged user not (yet) in that unit keeps today's rule (#2723 review F2: ships before 191i safely).

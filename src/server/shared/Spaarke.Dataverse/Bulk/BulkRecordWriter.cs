@@ -700,10 +700,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// (contract §2.7 landing-key ownership).
     /// </summary>
     private static bool IsThisBatchRow(RunContext run, PreparedRow row, Entity stored) =>
-        stored.GetAttributeValue<EntityReference>(LandingColumns.ImportBatch) is { } batch
-        && batch.Id == run.Request.BatchId
-        && string.Equals(stored.GetAttributeValue<string>(LandingColumns.SourceSystem), run.Request.SourceSystem, StringComparison.Ordinal)
-        && SourceKey.Comparer.Equals(stored.GetAttributeValue<string>(LandingColumns.SourceId) ?? string.Empty, row.SourceId);
+        LandedRecord.IsOfBatch(stored, run.Request.BatchId, run.Request.SourceSystem, row.SourceId);
 
     /// <summary>
     /// Classifies <paramref name="row"/> from the keyed read: Create (no stored row), Update(storedRow) (one stored row of this
@@ -739,11 +736,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return;
         }
 
-        var rowVersion = existing.RowVersion
-            ?? (existing.Attributes.TryGetValue("versionnumber", out var version) && version is not null
-                ? Convert.ToString(version, CultureInfo.InvariantCulture)
-                : null);
-        if (existing.Id == Guid.Empty || string.IsNullOrWhiteSpace(rowVersion))
+        if (existing.Id == Guid.Empty || LandedRecord.RowVersionOf(existing) is not { } rowVersion)
         {
             run.Outcomes[row.Index] = Rejected(row, BulkWriteCodes.OperationUndecided, LandingColumns.SourceId);
             return;
@@ -818,12 +811,12 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     }
 
     /// <summary>
-    /// Pure: <see cref="BulkWriteCodes.OwnerUnbound"/> unless <paramref name="captured"/> is a team or user with an id; then null,
+    /// Pure: <see cref="BulkWriteCodes.OwnerUnbound"/> unless <paramref name="captured"/> is a team with an id; then null,
     /// with a NEW reference to that owner in <paramref name="owner"/> (never a shared object).
     /// </summary>
     private static string? RequireOwner(CapturedOwner? captured, out EntityReference owner)
     {
-        if (captured is { Table: "team" or "systemuser" } bound && bound.Id != Guid.Empty)
+        if (captured is { Table: "team" } bound && bound.Id != Guid.Empty)
         {
             owner = new EntityReference(bound.Table, bound.Id);
             return null;

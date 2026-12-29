@@ -94,7 +94,7 @@ public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests
     }
 
     [Fact]
-    public async Task M6d_CFiledToAStandardMatter_AndSetRestrictedByHand_TheEmlTakesTheMattersValue_AndIsHidden_WhileCStillReadsRestricted()
+    public async Task M6d_CFiledToAStandardMatter_AndSetRestrictedByHand_TheEmlTakesCsOwnLevel_AndIsHidden_WhileCStillReadsRestricted()
     {
         var matter = Guid.NewGuid();
         using var host = new EmailFilingSaveHost(Fixture, existing: true);
@@ -105,15 +105,14 @@ public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests
         var created = await SavedEmlAsync(host);
 
         created.Association!.RecordId.Should().Be(matter, "filed like C");
-        created.AccessPermission.Should().Be(Standard, "the matter's value: C's own narrowing is C's, not its documents'");
+        created.AccessPermission.Should().Be(Restricted, "the own level of every record on the way counts: C's own over the matter's Standard");
         created.RelatedCommunicationId.Should().Be(host.CommunicationId);
         host.CommunicationWrites.Should().BeEmpty("C still reads Restricted");
         host.World.EmailFiling.CommunicationRow(host.CommunicationId)
             .GetAttributeValue<OptionSetValue>("sprk_accesspermission").Value.Should().Be(Restricted);
         var (eml, _) = Export(created, host.CommunicationId, Restricted);
-        // Decision B (uac-r2, 2026-12-09, master 66afbee208): a document hidden because its communication's own Access Permission
-        // reads Restricted says CommunicationRestricted (it hides exactly as CommunicationHidden did).
-        (await NarrowAsync(eml)).ReasonFor(Guid.Parse(eml)).Should().Be(DocumentNarrowingReason.CommunicationRestricted);
+        // The document holds C's level itself, and its own value is read first.
+        (await NarrowAsync(eml)).ReasonFor(Guid.Parse(eml)).Should().Be(DocumentNarrowingReason.OwnRestricted);
     }
 
     private static async Task<CreateDocumentRequest> SavedEmlAsync(EmailFilingSaveHost host)

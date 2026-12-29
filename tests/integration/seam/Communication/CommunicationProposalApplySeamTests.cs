@@ -106,6 +106,7 @@ public sealed class CommunicationProposalApplySeamTests
         return new CommunicationProposalApplyService(
             _callerResolver.Object, _generic.Object, _actionSeam.Object, _envelopeReader.Object,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
+            new Sprk.Bff.Api.Tests.Services.Communication.SubmitAsRequestWorld(on: false).Accept(),
             NullLogger<CommunicationProposalApplyService>.Instance);
     }
 
@@ -184,6 +185,39 @@ public sealed class CommunicationProposalApplySeamTests
         result.AuditLogId.Should().Be(AuditLogId);
         result.TargetEntity.Should().Be(TargetEntity);
         result.TargetField.Should().Be(TargetField);
+    }
+
+    // intake-pipeline-r1 task 041: a "Submit as request" suggestion is never a field update; what accepting it does is in SubmitAsRequestProposalTests.
+    [Fact]
+    public async Task ApplyAsync_WhenTheRowIsASubmitAsRequestSuggestion_NeverUpdatesARecord()
+    {
+        var sut = BuildSut();
+        var row = ProposedRow();
+        row["sprk_targetentity"] = "sprk_servicerequest";
+        row["sprk_targetfield"] = "__submit_request__:email";
+        row["sprk_targetrecordid"] = string.Empty;
+        row["sprk_aisuggestion"] = """{"kind":"submit-as-request","requireConfirm":true}""";
+        row.Attributes.Remove("sprk_confidence");
+        _generic
+            .Setup(g => g.RetrieveAsync("sprk_emailreviewlog", ReviewLogId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+
+        // A value supplied by the caller does not make the suggestion a field update; without one, the submit door is off here.
+        foreach (var (request, status, code) in new[]
+        {
+            (null, 503, "INTAKE_DISABLED"),
+            (new ApplyProposalRequest("2026-09-20"), 422, "OVERRIDE_NOT_SUPPORTED"),
+        })
+        {
+            var act = () => sut.ApplyAsync(ReviewLogId, request, new ClaimsPrincipal(), CancellationToken.None);
+
+            var refusal = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+            refusal.StatusCode.Should().Be(status);
+            refusal.Code.Should().Be(code);
+        }
+
+        _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        _generic.Verify(g => g.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // (b) NEGATIVE — allow-list: a non-allow-listed / disabled field is refused at apply time even if requested.
@@ -366,6 +400,35 @@ public sealed class CommunicationProposalApplySeamTests
         result.AuditLogId.Should().Be(AuditLogId);
         result.TargetEntity.Should().Be(TargetEntity);
         result.TargetField.Should().Be(TargetField);
+    }
+
+    // intake-pipeline-r1 task 041: a "Submit as request" suggestion names no record; a person can still dismiss it.
+    [Fact]
+    public async Task DismissAsync_WhenTheRowIsASubmitAsRequestSuggestion_WritesOneDismissedRowForTheSameKey()
+    {
+        var sut = BuildSut();
+        var row = ProposedRow();
+        row["sprk_targetentity"] = "sprk_servicerequest";
+        row["sprk_targetfield"] = "__submit_request__:email";
+        row["sprk_targetrecordid"] = string.Empty;
+        row["sprk_aisuggestion"] = """{"kind":"submit-as-request","requireConfirm":true}""";
+        row.Attributes.Remove("sprk_confidence");
+        _generic
+            .Setup(g => g.RetrieveAsync("sprk_emailreviewlog", ReviewLogId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+
+        await sut.DismissAsync(ReviewLogId, new ClaimsPrincipal(), CancellationToken.None);
+
+        _generic.Verify(g => g.CreateAsync(
+            It.Is<Entity>(e =>
+                e.LogicalName == "sprk_emailreviewlog"
+                && ((OptionSetValue)e["sprk_action"]).Value == ActionDismissed
+                && (string)e["sprk_targetentity"] == "sprk_servicerequest"
+                && (string)e["sprk_targetfield"] == "__submit_request__:email"),
+            It.IsAny<CancellationToken>()),
+            Times.Once);
+        _generic.Verify(g => g.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);
+        _actionSeam.Verify(s => s.UpdateRecordAsync(It.IsAny<UpdateRecordRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // FR-E4 (task 055b) — the correctness property that distinguishes dismiss from apply: a dismiss does NOT re-gate on

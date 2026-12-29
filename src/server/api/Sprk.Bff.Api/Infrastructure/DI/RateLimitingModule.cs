@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
@@ -15,6 +16,12 @@ public static class RateLimitingModule
 
     /// <summary>The "mcp" policy's permits per caller per minute.</summary>
     internal const int McpPermitLimit = 60;
+
+    /// <summary>The import application's calls of the answer routes per minute, all of them together ("job-submission").</summary>
+    internal const int ImportAnswersPermitLimit = 60;
+
+    /// <summary>The import application's calls of the answer routes at one time.</summary>
+    internal const int ImportAnswersConcurrencyLimit = 4;
 
     /// <summary>
     /// Adds rate limiting services with the named policies below and a ProblemDetails rejection handler.
@@ -86,9 +93,15 @@ public static class RateLimitingModule
                 });
             });
 
-            // 5. Job Submission - Rate-sensitive, fixed window
+            // 5. Job Submission - Rate-sensitive, fixed window. The import application's calls of its answer routes have a
+            //    window of their own, per application id; every other call has the caller's.
             options.AddPolicy("job-submission", context =>
             {
+                if (OwnerAnswersAuthorizationFilter.ImportApplicationOf(context) is { } applicationId)
+                {
+                    return RateLimitPartition.Get($"import-answers:{applicationId}", _ => ImportAnswersLimiter());
+                }
+
                 var userId = GetUserId(context);
                 return RateLimitPartition.GetFixedWindowLimiter(userId, _ => new FixedWindowRateLimiterOptions
                 {
@@ -114,11 +127,11 @@ public static class RateLimitingModule
             //     unified-access-control-r2 task 167). They stay rate limited per client IP (round 12 item 1:
             //     an anonymous route's compensating control is mandatory), but on a budget no legitimate
             //     poller reaches: the App Service health check (1/min/instance), the slot-swap warm-up ping
-            //     (a 429 there STOPS the swap), and the pollers at a 5-second cadence (deploy-bff-api.yml
-            //     12 x 5 s; Deploy-BffApi.ps1, the control plane's H9 probe and Rotate-RedisKey.ps1 24 x 5 s
-            //     = 12/min). Under "anonymous" (10/min fixed window) a 5-second poller lost its 11th and 12th
-            //     polls of a window, so a production verify could roll back a good deploy (or a Redis key
-            //     rotation roll itself back) when the app turned healthy in the poller's last ~10 s.
+            //     (a 429 there STOPS the swap), and the pollers at a 5-second cadence (Deploy-BffApi.ps1,
+            //     the control plane's H9 probe and Rotate-RedisKey.ps1, 24 x 5 s = 12/min). Under "anonymous"
+            //     (10/min fixed window) a 5-second poller lost its 11th and 12th polls of a window, so a
+            //     production verify could roll back a good deploy (or a Redis key rotation roll itself back)
+            //     when the app turned healthy in the poller's last ~10 s.
             //     Sliding window, no queue: a probe is answered or refused at once, never
             //     held. Every other anonymous route keeps the strict "anonymous" policy above — the guard
             //     (RouteAuthorizationGuardTests) pins this policy to exactly these three routes.
@@ -338,6 +351,16 @@ public static class RateLimitingModule
 
         return services;
     }
+
+    /// <summary>A call that finds no free place is refused before it counts in the window.</summary>
+    private static RateLimiter ImportAnswersLimiter() => RateLimiter.CreateChained(
+        new ConcurrencyLimiter(new ConcurrencyLimiterOptions { PermitLimit = ImportAnswersConcurrencyLimit, QueueLimit = 0 }),
+        new FixedWindowRateLimiter(new FixedWindowRateLimiterOptions
+        {
+            Window = TimeSpan.FromMinutes(1),
+            PermitLimit = ImportAnswersPermitLimit,
+            QueueLimit = 0
+        }));
 
     private static string GetUserId(HttpContext context)
     {

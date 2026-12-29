@@ -21,6 +21,11 @@ public static class QueueFeedItemKinds
     /// name/description/due-date; base-date/final-due-date/assigned-to/status/completed-date are null in the feed and
     /// supplied by the human at apply time.</summary>
     public const string CreateTask = "create-task";
+
+    /// <summary>An open "Submit as request" suggestion (spaarke-intake-pipeline-r1 task 041, FR-18): the email asks for a legal review and
+    /// came to an ordinary mailbox. At most one per email. Also a dismissed one, while Accept can still finish its email's request. The item
+    /// carries no field, value or citation: only the email, the <see cref="QueueFeedItem.ReviewLogId"/> and <see cref="QueueFeedItem.TargetEntity"/> (<c>sprk_servicerequest</c>, no record yet).</summary>
+    public const string SubmitAsRequest = "submit-as-request";
 }
 
 /// <summary>
@@ -34,6 +39,8 @@ public static class QueueFeedItemKinds
 ///   <item><b><c>pending-proposal</c></b> — the proposal fields (target entity/field, old→new value, citation,
 ///   confidence, allow-list confirm flag) are populated from task 030's stored <c>sprk_emailreviewlog</c>
 ///   <c>Proposed</c> row; <see cref="AssociationStatus"/> is null.</item>
+///   <item><b><c>submit-as-request</c></b> — <see cref="ReviewLogId"/>, <see cref="TargetEntity"/> and <see cref="RequireConfirm"/> are
+///   populated; every other proposal field is null.</item>
 /// </list>
 /// <para>
 /// <b>Ranking (D-08 — no second scoring scheme):</b> <see cref="TriagePriority"/> and <see cref="RiConfidence"/>
@@ -66,7 +73,7 @@ public static class QueueFeedItemKinds
 /// <param name="TargetRecordId">Proposal target record id (<c>sprk_targetrecordid</c>); null for an
 /// association-exception item.</param>
 /// <param name="TargetField">Proposal target field logical name (<c>sprk_targetfield</c>, allow-listed per
-/// <c>sprk_emailupdatefield</c>); null for an association-exception item.</param>
+/// <c>sprk_emailupdatefield</c>); null for an association-exception, create-task or submit-as-request item.</param>
 /// <param name="FieldType">Proposal field type hint (e.g. DateTime/Text/Number) from the stored suggestion JSON;
 /// null otherwise.</param>
 /// <param name="OldValue">Proposal current (old) value at proposal time; null otherwise.</param>
@@ -99,6 +106,16 @@ public static class QueueFeedItemKinds
 /// <param name="TaskStatus">Create-task FR-E5 field (<c>sprk_event.statuscode</c> value, e.g. Completed=659490002 for the
 /// create-and-complete case). NOT extracted — null in the feed; human-supplied at apply.</param>
 /// <param name="TaskCompletedDate">Create-task FR-E5 field. NOT extracted — null in the feed; human-supplied at apply.</param>
+/// <param name="AttachmentNames">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — the file names of the email's stored
+/// attachments (those that would be copied), read as the caller; empty when none is stored. Null when not known, and for other kinds.</param>
+/// <param name="AttachmentCount">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — the number of attachments the email came
+/// with (<c>sprk_attachmentcount</c>; 0 when it came with none). Null when not known, and for other kinds.</param>
+/// <param name="RequestExists">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether the email already has a request.
+/// Null when not known, and for other kinds. A dismissed suggestion is returned only while Accept can still finish its email's request, and
+/// then with true. An open one whose email's request Accept did not make is not returned.</param>
+/// <param name="HasUnstoredAttachment">Populated for <see cref="QueueFeedItemKinds.SubmitAsRequest"/> — whether an attachment row of the
+/// email names no stored document (Accept is refused while one does). Read with <paramref name="AttachmentNames"/>; null when not known, and
+/// for other kinds.</param>
 public sealed record QueueFeedItem(
     Guid CommunicationId,
     string Kind,
@@ -130,7 +147,12 @@ public sealed record QueueFeedItem(
     DateOnly? TaskFinalDueDate = null,
     Guid? TaskAssignedTo = null,
     int? TaskStatus = null,
-    DateOnly? TaskCompletedDate = null);
+    DateOnly? TaskCompletedDate = null,
+    // ── "Submit as request" (spaarke-intake-pipeline-r1 task 041) group — populated only for QueueFeedItemKinds.SubmitAsRequest ──
+    IReadOnlyList<string>? AttachmentNames = null,
+    int? AttachmentCount = null,
+    bool? RequestExists = null,
+    bool? HasUnstoredAttachment = null);
 
 /// <summary>
 /// FR-17 queue-feed result (task 032): the caller's ranked exceptions for the requested scope, already ranked by

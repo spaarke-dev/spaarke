@@ -532,11 +532,11 @@ internal sealed class OwnershipDirectory
 
     /// <summary>413a-2b (uac-r2 K1): the stored <c>applicationid</c> / <c>accessmode</c> of seeded systemusers (absent: a person, as
     /// Dataverse answers for one: no application id, access mode Read-Write).</summary>
-    private readonly Dictionary<Guid, (Guid? ApplicationId, int AccessMode)> _principalKinds = new();
+    private readonly Dictionary<Guid, (Guid? ApplicationId, int? AccessMode)> _principalKinds = new();
 
     /// <summary>413a-2b (uac-r2 K1): store <c>applicationid</c> and <c>accessmode</c> on a seeded systemuser (an application user has
-    /// an application id and access mode Non-interactive, 4).</summary>
-    public OwnershipDirectory WithPrincipalKind(Guid systemUserId, Guid? applicationId, int accessMode)
+    /// an application id and access mode Non-interactive, 4); an access mode of null is left out of the row.</summary>
+    public OwnershipDirectory WithPrincipalKind(Guid systemUserId, Guid? applicationId, int? accessMode)
     {
         _principalKinds[systemUserId] = (applicationId, accessMode);
         return this;
@@ -595,6 +595,29 @@ internal sealed class OwnershipDirectory
         return this;
     }
 
+    /// <summary>data-onboarding task 035: the units whose <c>isdisabled</c> is not false; null: Dataverse returns no value.</summary>
+    private readonly Dictionary<Guid, bool?> _businessUnitStates = new();
+
+    /// <summary>data-onboarding task 035: store <c>isdisabled</c> on a seeded business unit; null leaves it out of the row.</summary>
+    public OwnershipDirectory WithBusinessUnitState(Guid businessUnitId, bool? disabled)
+    {
+        _businessUnitStates[businessUnitId] = disabled;
+        return this;
+    }
+
+    /// <summary>data-onboarding task 035: the users whose <c>isdisabled</c> Dataverse returns otherwise than seeded; null: no value.</summary>
+    private readonly Dictionary<Guid, bool?> _userStates = new();
+
+    /// <summary>data-onboarding task 035: store <c>isdisabled</c> on a seeded user as it is read back; null leaves it out of the row.</summary>
+    public OwnershipDirectory WithUserState(Guid systemUserId, bool? disabled)
+    {
+        _userStates[systemUserId] = disabled;
+        return this;
+    }
+
+    /// <summary>data-onboarding task 035: the most rows one answer holds, as a page; a read that asks for no page gets the first. Every row by default.</summary>
+    public int RowsPerPage { get; set; } = int.MaxValue;
+
     /// <summary>uac-r2 191e: <paramref name="teamId"/> holds the security role <paramref name="roleId"/>.</summary>
     public OwnershipDirectory WithTeamRole(Guid teamId, Guid roleId)
     {
@@ -649,6 +672,9 @@ internal sealed class OwnershipDirectory
 
         IEnumerable<Entity> rows = query.EntityName switch
         {
+            // data-onboarding task 035: the members of a team, read as users linked to teammembership.
+            "systemuser" when query.LinkEntities is [{ LinkToEntityName: "teammembership" } link] => MembersOf(
+                (Guid)link.LinkCriteria.Conditions.Single(c => c.AttributeName == "teamid").Values.Single(), query.ColumnSet),
             "systemuser" => UsersMatching(conditions, query.ColumnSet),
             "team" => _teams
                 .Where(t => Matches(conditions, "teamid", t.TeamId)
@@ -656,24 +682,13 @@ internal sealed class OwnershipDirectory
                             && Matches(conditions, "isdefault", t.IsDefault)
                             && Matches(conditions, "teamtype", t.TeamType)
                             && MatchesName(conditions, t.Name))
-                .Select(t => new Entity("team", t.TeamId)
-                {
-                    // Task 148 r2: a planned owner's business unit is read from its team row.
-                    ["businessunitid"] = new EntityReference("businessunit", t.BusinessUnit),
-                    // fm task 054 (F1): the shared Direct-team check reads a team's own kind first.
-                    ["isdefault"] = t.IsDefault,
-                    ["teamtype"] = new OptionSetValue(t.TeamType),
-                    // fm task 052g: the repair guard reads the answer team's name (the restricted-content owner team check).
-                    ["name"] = t.Name,
-                }),
+                .Select(t => TeamRow(t, query.ColumnSet)),
             // R4b-2c: by id too (the walk to the customer's top unit), with its parent.
             "businessunit" => _businessUnits
                 .Where(b => MatchesName(conditions, b.Name) && Matches(conditions, "businessunitid", b.BusinessUnitId)
                             && (!rootOnly || b.Parent is null))
                 // uac-r2 191c: with its name, as Dataverse returns it (191e's unit lookup re-checks the name).
-                .Select(b => b.Parent is { } parent
-                    ? new Entity("businessunit", b.BusinessUnitId) { ["name"] = b.Name, ["parentbusinessunitid"] = new EntityReference("businessunit", parent) }
-                    : new Entity("businessunit", b.BusinessUnitId) { ["name"] = b.Name }),
+                .Select(b => BusinessUnitRow(b, query.ColumnSet)),
             "teamroles" => _teamRoles
                 .Where(r => Matches(conditions, "teamid", r.TeamId))
                 .Select(r => new Entity("teamroles", Guid.NewGuid()) { ["teamid"] = r.TeamId, ["roleid"] = r.RoleId }),
@@ -684,6 +699,16 @@ internal sealed class OwnershipDirectory
         };
 
         var list = rows.ToList();
+        if (query.TopCount is null && RowsPerPage < int.MaxValue)
+        {
+            var skipped = (Math.Max(query.PageInfo?.PageNumber ?? 1, 1) - 1) * RowsPerPage;
+            return new EntityCollection(list.Skip(skipped).Take(RowsPerPage).ToList())
+            {
+                MoreRecords = list.Count > skipped + RowsPerPage,
+                PagingCookie = "next",
+            };
+        }
+
         if (query.TopCount is { } top)
         {
             list = list.Take(top).ToList();
@@ -691,6 +716,38 @@ internal sealed class OwnershipDirectory
 
         return new EntityCollection(list);
     }
+
+    private static Entity TeamRow((Guid TeamId, Guid BusinessUnit, bool IsDefault, int TeamType, string Name) team, ColumnSet columns)
+    {
+        var row = new Entity("team", team.TeamId)
+        {
+            // Task 148 r2: a planned owner's business unit is read from its team row.
+            ["businessunitid"] = new EntityReference("businessunit", team.BusinessUnit),
+            // fm task 054 (F1): the shared Direct-team check reads a team's own kind first.
+            ["isdefault"] = team.IsDefault,
+            ["teamtype"] = new OptionSetValue(team.TeamType),
+        };
+        // Only when asked for, as Dataverse answers it. fm task 052g: the repair guard reads the answer team's name.
+        if (columns.AllColumns || columns.Columns.Contains("name", StringComparer.OrdinalIgnoreCase))
+            row["name"] = team.Name;
+        return row;
+    }
+
+    private Entity BusinessUnitRow((Guid BusinessUnitId, string Name, Guid? Parent) unit, ColumnSet columns)
+    {
+        var row = new Entity("businessunit", unit.BusinessUnitId) { ["name"] = unit.Name };
+        if (unit.Parent is { } parent)
+            row["parentbusinessunitid"] = new EntityReference("businessunit", parent);
+        // Only when asked for, as Dataverse answers it.
+        if ((columns.AllColumns || columns.Columns.Contains("isdisabled", StringComparer.OrdinalIgnoreCase))
+            && (_businessUnitStates.TryGetValue(unit.BusinessUnitId, out var state) ? state : false) is { } disabled)
+            row["isdisabled"] = disabled;
+        return row;
+    }
+
+    private IEnumerable<Entity> MembersOf(Guid teamId, ColumnSet columns) =>
+        _memberships.Where(m => m.TeamId == teamId)
+            .Join(_users, m => m.SystemUserId, u => u.SystemUserId, (_, user) => UserRow(user, columns));
 
     private IEnumerable<Entity> RecordQuery(QueryExpression query, IReadOnlyDictionary<string, object> conditions)
     {
@@ -707,27 +764,30 @@ internal sealed class OwnershipDirectory
         return _users
             .Where(u => column == "systemuserid" ? u.SystemUserId.Equals(key) : u.ObjectId.Equals(key))
             .Where(u => Matches(conditions, "isdisabled", u.Disabled))
-            .Select(u =>
-            {
-                var row = new Entity("systemuser", u.SystemUserId)
-                {
-                    ["businessunitid"] = new EntityReference("businessunit", u.BusinessUnit),
-                };
-                // Only when asked for, as Dataverse answers it (data-onboarding slice 4e-2: a caller that decides on the column itself).
-                if (columns.AllColumns || columns.Columns.Contains("isdisabled", StringComparer.OrdinalIgnoreCase))
-                    row["isdisabled"] = u.Disabled;
-                // Only when asked for, as Dataverse answers: a resolver that forgot the column reads it blank (not flagged).
-                if ((columns.AllColumns || columns.Columns.Contains("sprk_isexternal", StringComparer.OrdinalIgnoreCase))
-                    && _externalFlags.TryGetValue(u.SystemUserId, out var flagged))
-                    row["sprk_isexternal"] = flagged;
-                // 413a-2b (uac-r2 K1): only when asked for; a person has no application id and access mode Read-Write (0).
-                var kind = _principalKinds.TryGetValue(u.SystemUserId, out var seeded) ? seeded : (null, 0);
-                if ((columns.AllColumns || columns.Columns.Contains("applicationid", StringComparer.OrdinalIgnoreCase)) && kind.ApplicationId is { } app)
-                    row["applicationid"] = app;
-                if (columns.AllColumns || columns.Columns.Contains("accessmode", StringComparer.OrdinalIgnoreCase))
-                    row["accessmode"] = new OptionSetValue(kind.AccessMode);
-                return row;
-            });
+            .Select(u => UserRow(u, columns));
+    }
+
+    private Entity UserRow((Guid SystemUserId, Guid ObjectId, Guid BusinessUnit, bool Disabled) u, ColumnSet columns)
+    {
+        var row = new Entity("systemuser", u.SystemUserId)
+        {
+            ["businessunitid"] = new EntityReference("businessunit", u.BusinessUnit),
+        };
+        // Only when asked for, as Dataverse answers it (data-onboarding slice 4e-2: a caller that decides on the column itself).
+        if ((columns.AllColumns || columns.Columns.Contains("isdisabled", StringComparer.OrdinalIgnoreCase))
+            && (_userStates.TryGetValue(u.SystemUserId, out var state) ? state : u.Disabled) is { } disabled)
+            row["isdisabled"] = disabled;
+        // Only when asked for, as Dataverse answers: a resolver that forgot the column reads it blank (not flagged).
+        if ((columns.AllColumns || columns.Columns.Contains("sprk_isexternal", StringComparer.OrdinalIgnoreCase))
+            && _externalFlags.TryGetValue(u.SystemUserId, out var flagged))
+            row["sprk_isexternal"] = flagged;
+        // 413a-2b (uac-r2 K1): only when asked for; a person has no application id and access mode Read-Write (0).
+        var kind = _principalKinds.TryGetValue(u.SystemUserId, out var seeded) ? seeded : (null, 0);
+        if ((columns.AllColumns || columns.Columns.Contains("applicationid", StringComparer.OrdinalIgnoreCase)) && kind.ApplicationId is { } app)
+            row["applicationid"] = app;
+        if ((columns.AllColumns || columns.Columns.Contains("accessmode", StringComparer.OrdinalIgnoreCase)) && kind.AccessMode is { } mode)
+            row["accessmode"] = new OptionSetValue(mode);
+        return row;
     }
 
     private IEnumerable<Entity> RecordsMatching(string entity, IReadOnlyDictionary<string, object> conditions)

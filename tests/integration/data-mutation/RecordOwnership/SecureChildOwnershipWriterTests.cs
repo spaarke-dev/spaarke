@@ -554,6 +554,7 @@ public class SecureChildOwnershipWriterTests
             TestRoutingGate.Disabled(),
             ownership,
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
         return (service, created);
     }
@@ -606,6 +607,7 @@ public class SecureChildOwnershipWriterTests
 
             Service = new CommunicationProposalApplyService(
                 callers.Object, generic.Object, actions.Object, envelopes.Object, ownership,
+                new Sprk.Bff.Api.Tests.Services.Communication.SubmitAsRequestWorld(on: false).Accept(),
                 NullLogger<CommunicationProposalApplyService>.Instance);
         }
 

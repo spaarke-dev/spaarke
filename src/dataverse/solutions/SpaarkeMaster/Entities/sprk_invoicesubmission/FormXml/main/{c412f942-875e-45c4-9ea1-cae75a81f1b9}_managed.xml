@@ -96,14 +96,20 @@
                         </labels>
                         <control id="sprk_outcomereasoncode" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_outcomereasoncode" disabled="true" />
                       </cell>
+                      <cell id="{9F685565-6571-8478-62EB-EA4319AAF5C4}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_adminattention" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_adminattention" />
+                      </cell>
+                    </row>
+                    <row>
                       <cell id="{D3F0C9EE-F204-4193-DA3C-7A8345ED4B19}">
                         <labels>
                           <label description="" languagecode="1033" />
                         </labels>
                         <control id="sprk_correlationid" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_correlationid" />
                       </cell>
-                    </row>
-                    <row>
                       <cell id="{C74FC244-AF2D-95D8-0465-79E4F60038C4}">
                         <labels>
                           <label description="" languagecode="1033" />
