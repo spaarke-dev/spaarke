@@ -10,9 +10,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Live retest of #4850 and #4851 on DEV build 109, and a wording follow-up for #4850. PR #4855 is merged (`edbca08cb3`), server LIVE since 02:19Z 2026-12-29; the Console and wizard pages get their own LIVE from the release coordinator. |
-| **Step** | Live in Cowork on build 109: #4851 PASS in the create form (Enter twice on Next creates nothing; Tab goes to the first field). #4850: Copilot knows about Save (PRJ-000054), Cancel (PRJ-000055) and create (PRJ-000057), but after Save it searched, read the old text from the lagging index and doubted the save. Wording fix on branch `task/mcp-r3-outcome-wording`: PR opened 2026-12-28. |
-| **Next Action** | (1) Merge the wording PR when all checks and the unit-test verdict pass; SHA to the release coordinator; after its LIVE ask "Is that change saved?" again. (2) After the page LIVE of build 109: focus after Next in the Console, Create Matter, Create Project, Summarize Files. (3) Then 049, 080, 090. Still open live: 30 MB files (agree a time with the coordinator first), high contrast, 20-page pre-fill timing, routing eval with the owner. |
+| **Task** | Close-out: 049 (live checks), then 080 and 090. Build 109 (`edbca08cb3`) is LIVE on DEV, server and pages. |
+| **Step** | Branch `task/mcp-r3-closeout` from master. #4851 PASS live: create form in Cowork, Create Matter, Create Project, Summarize Files, Create Invoice in the Console. #4850 PASS except that Copilot doubted a confirmed save after searching the lagging index; PR #4863 fixes the wording, merged as `cb3b9d1ca5`, waits for build 110. Filed #4867 (Summarize Files text says Finish, button says Done). |
+| **Next Action** | (1) After the coordinator's LIVE of build 110: in Cowork save a change on an own test record, then ask "Is that change saved?". (2) Routing eval with the owner; 30 MB files (agree a time with the coordinator first); high contrast; 20-page pre-fill timing. (3) Then write up 049, mark 080 done, run 090. |
 
 DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055, PRJ-000057.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
