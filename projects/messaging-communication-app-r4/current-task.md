@@ -12,6 +12,7 @@
 | **Next action** | When the coordinator reports the build: note it here, open the small follow-up PR (order of one guard entry, these notes), tell the owner |
 
 ## Open
+- #4898 (D34): sent messages lack the related record type and number. Cause known; the owner is asked whether to fix it here.
 - Told provisioning-r1 what ACME needs (2026-12-27); it reports back when ACME has the new BFF.
 - #4678 (D27), for a customer environment with a staging slot: no slot may keep running the previous BFF build on the same queue; it would enrich these posts. Before a rollback, let the CommunicationPostSend jobs run empty.
 - #3902: closes once ACME has a BFF deploy (owner's go; customer environment; Direct message setup complete there first). Ask the owner at the end.
