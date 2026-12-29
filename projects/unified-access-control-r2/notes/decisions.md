@@ -3837,3 +3837,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 ip-module-r1, PR 4888: AGREE at a3cd7f1458cca4cf8f56eb1e7eb5cc2ab4d21ec9 (one test line changed since ab80db0172). Merges when every check on that head is green; landed SHA to come.
 - 2026-12-29 ip-module-r1, PR 4888: AGREE at cf444d0e1119009c7ae97476328b384bee673532, replaces a3cd7f1458 (one folder added to a check's checkout). Landed SHA to come.
 - 2026-12-29 messaging-r4, PR 4887: LANDED a8c6a2a4927c437d3b1103babf5d5d74808765b4, the merged result equals the agreed head. A small follow-up only moves the list entry (order).
+- 2026-12-29 relayed by rules 408b (owner): the USPTO pollers may ask about every active right. The change is its own PR (two passes, full SHA to uac-r2); both pollers stay off until the owner's go per environment.

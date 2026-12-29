@@ -19,7 +19,7 @@
 1. **Onboarding** (local_88c89de6): 035 merged (4750, 4809); 034 design AGREED; slice 8 answered (N/uac-r2-onboarding-034-slice8-2026-12-29.md), 8c SHA to come; 033, 037, 042 (second pass, with 047's role), 062, 063; live steps on DEV need the owner's go here.
 2. **IP** (local_81160a7a): design of the list of unfinished raises before code; slice "routine close + reopening" to me first; contract change for lapse slice A before code; DEF-61 design; PCT slice 3: both owner lines AGREED 43a9db36e3, rest of the slice open (10-minute rule with a test).
 3. **Rules** (local_4d54f7e0): task 600 review screen: AGREE 41b6025b69; neutral text of rows 107-133; 405aj; solution source for the five 405h slice 6 columns, then its live step (`-WhatIf` list, owner's go); 405ah slices; lapse slices A to H.
-4. **Rules 408b** (local_864c1c8b): row 130 AGREED a36d7ecfe3; 511; 408b-2, 417.
+4. **Rules 408b** (local_864c1c8b): 511; 408b-2, 417; USPTO pollers PR (N/uac-r2-uspto-protected-rights-2026-12-29.md).
 5. **Rules 414** (local_40bb426b): 4737 merge check; 414c to f (two passes for c, e, f).
 6. **Word add-in** (local_d857e298): slice 0 and 1 merged; slice 2 with the unconfirmed-email rule: SHA after its Opus pass.
 7. **System alerts** (local_734d80f5): shape of 023c before code (private note in N). **Messaging** (local_200a8a1d): live look; #4678 later. **Provisioning** (local_c07833dc): ACME run order and BFF SHA (nobody gets an IP role at a customer on SpaarkeMaster 1.6.0.0 alone).
