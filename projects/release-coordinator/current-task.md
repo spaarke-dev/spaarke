@@ -83,8 +83,9 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
 20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "You take it" (15:55Z), paused. Here: sign in to the browser pane for the look at the PCFs. One ordinary email with an attachment to the dev mailbox.
-Nudged 03:50Z: word-add-in (two older save defects, #4858 first: its own decision by root CLAUDE.md 6 and 8.5; if it asks again, owner's list), mcp-r3 (30 MB file test: window open from 03:50Z until I name build 110; it writes START and DONE). Nudged 01:54Z: admin monitoring, which went on. mcp-r3 also needs the owner for a routing test done together.
+Nudged 03:50Z: mcp-r3 (30 MB file test: window open from 03:50Z until I name build 110; it writes START and DONE). Nudged 01:54Z: admin monitoring, which went on. mcp-r3 also needs the owner for a routing test done together.
 
+23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
 ## Pull request
