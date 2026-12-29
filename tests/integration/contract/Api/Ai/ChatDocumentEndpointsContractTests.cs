@@ -278,6 +278,24 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileThatWouldExceedTheLimit_WhenOthersWereAddedWhileItWasRead_Is400_AndIsNotAdded(bool archive)
+    {
+        ChatSessionFile[] Files(int count) =>
+            [.. Enumerable.Range(1, count).Select(i => new ChatSessionFile($"file-{i}", $"{i}.pdf", "application/pdf", 1, "", DateTimeOffset.UtcNow))];
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, Files(ChatSession.MaxUploadedFiles - 1));
+
+        var response = await AddFileAsync(archive, whileItIsRead: () =>
+            _fx.Sessions.Session = _fx.Sessions.Session! with { UploadedFiles = Files(ChatSession.MaxUploadedFiles) });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("summarize.too-many-files");
+        _fx.Sessions.PersistedSession.Should().BeNull();
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

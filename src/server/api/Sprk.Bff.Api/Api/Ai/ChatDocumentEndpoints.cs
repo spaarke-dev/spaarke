@@ -126,6 +126,13 @@ public static class ChatDocumentEndpoints
     // SummarizeSessionEndpoint.cs:215-216 as "the shape to converge on"; that shape is now
     // Infrastructure/Authentication/TenantResolution, and every endpoint uses it.
 
+    /// <summary>The 400 of a file that would exceed <see cref="ChatSession.MaxUploadedFiles"/> (ADR-019 stable errorCode).</summary>
+    private static IResult TooManyFiles(int fileCount) => Results.Problem(
+        statusCode: 400,
+        title: "Bad Request",
+        detail: $"This chat session already has {fileCount} uploaded files. The per-session cap is {ChatSession.MaxUploadedFiles}.",
+        extensions: new Dictionary<string, object?> { ["errorCode"] = "summarize.too-many-files" });
+
     private static string DocCacheId(string sessionId, string documentId)
         => SessionUploadCacheKeys.CacheId(sessionId, documentId);
 
@@ -351,14 +358,7 @@ public static class ChatDocumentEndpoints
                 "Document upload rejected: session {SessionId} already has {ExistingFileCount} files (cap={MaxFiles}) — NFR-02 defense-in-depth",
                 sessionId, existingFileCount, ChatSession.MaxUploadedFiles);
 
-            return Results.Problem(
-                statusCode: 400,
-                title: "Bad Request",
-                detail: $"This chat session already has {existingFileCount} uploaded files. The per-session cap is {ChatSession.MaxUploadedFiles}.",
-                extensions: new Dictionary<string, object?>
-                {
-                    ["errorCode"] = "summarize.too-many-files"
-                });
+            return TooManyFiles(existingFileCount);
         }
 
         // 3. Read multipart form data
@@ -800,6 +800,14 @@ public static class ChatDocumentEndpoints
                 // The file is added to the session as it is stored now, with everything that was saved to it while the file was
                 // read and indexed. A document that was opened, or a file whose upload started, after this one stays the active document.
                 var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
+                if (storedSession.UploadedFiles is { Count: >= ChatSession.MaxUploadedFiles } files)
+                {
+                    logger.LogInformation(
+                        "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, FileCount={FileCount}",
+                        sessionId, documentId, files.Count);
+                    return TooManyFiles(files.Count);
+                }
+
                 var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>())
                     .Append(newFile)
                     .ToList();
@@ -1027,11 +1035,7 @@ public static class ChatDocumentEndpoints
         var existingFileCount = session.UploadedFiles?.Count ?? 0;
         if (existingFileCount >= ChatSession.MaxUploadedFiles)
         {
-            return Results.Problem(
-                statusCode: 400,
-                title: "Bad Request",
-                detail: $"This chat session already has {existingFileCount} uploaded files. The per-session cap is {ChatSession.MaxUploadedFiles}.",
-                extensions: new Dictionary<string, object?> { ["errorCode"] = "summarize.too-many-files" });
+            return TooManyFiles(existingFileCount);
         }
 
         // 3. Resolve the archived .eml sprk_document → SPE pointers.
@@ -1226,6 +1230,14 @@ public static class ChatDocumentEndpoints
 
             // Added to the session as it is stored now, with everything that was saved to it while the file was read.
             var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, ct);
+            if (storedSession.UploadedFiles is { Count: >= ChatSession.MaxUploadedFiles } files)
+            {
+                logger.LogInformation(
+                    "Ingested archive not added to its session: SessionId={SessionId}, FileId={FileId}, FileCount={FileCount}",
+                    sessionId, fileId, files.Count);
+                return TooManyFiles(files.Count);
+            }
+
             var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>()).Append(newFile).ToList();
             await sessionManager.UpdateSessionCacheAsync(storedSession with { UploadedFiles = updatedFiles }, ct);
         }
