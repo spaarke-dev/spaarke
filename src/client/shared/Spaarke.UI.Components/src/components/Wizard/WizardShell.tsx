@@ -145,7 +145,7 @@ const useStyles = makeStyles({
     // step's heading). Everything else keeps the default shrink behaviour.
     [`& > .${messageBarClassNames.root}`]: { flexShrink: 0 },
   },
-  // Added only with `resetKey` (task 165): the content area is a programmatic focus target, not a tab stop, so no ring.
+  // Added only with `resetKey` (task 165) or after a step move (#4851): the content area is a programmatic focus target, not a tab stop, so no ring.
   contentFocusTarget: { outlineStyle: 'none' },
   // Footer (embedded mode — in modal mode SprkModal renders the footer from the same slot content).
   footer: {
@@ -219,6 +219,19 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
     buildInitialShellState(arg.stepConfigs, arg.initialStepId)
   );
 
+  // ── Moving between steps ───────────────────────────────────────────────
+  // Every Next, Back and Skip goes through here. Next keeps its DOM node and becomes Finish on the last step, so focus left on it means a
+  // second Enter submits a step the user has not seen, and a screen reader hears nothing of the new step (#4851). `leftFromRef` holds what had
+  // focus at the press; the effect below hands that focus to the new step's content.
+  const leftFromRef = React.useRef<Element | null>(null);
+  const embeddedRootRef = React.useRef<HTMLDivElement>(null);
+  const [stepMoved, setStepMoved] = React.useState(false);
+  const moveStep = React.useCallback((action: { type: 'NEXT_STEP' | 'PREV_STEP' | 'SKIP_STEP' }) => {
+    leftFromRef.current = document.activeElement;
+    setStepMoved(true);
+    dispatch(action);
+  }, []);
+
   // ── Step config lookup map ─────────────────────────────────────────────
   const configMapRef = React.useRef<Map<string, IWizardStepConfig>>(new Map());
 
@@ -291,14 +304,14 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
       },
 
       nextStep() {
-        dispatch({ type: 'NEXT_STEP' });
+        moveStep({ type: 'NEXT_STEP' });
       },
 
       get state() {
         return shellState;
       },
     }),
-    [shellState, forceRender]
+    [shellState, forceRender, moveStep]
   );
 
   // ── Reset in place when `resetKey` changes (task 165) ──────────────────
@@ -336,6 +349,22 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
     const active = document.activeElement;
     if (!active || active === document.body) content.focus();
   }, [appliedResetKey]);
+
+  // After a step move (#4851): put focus on the new step's content when it is still on the pressed button or was lost with a removed one. A
+  // control the new step focused itself, or a dialog opened above, keeps it.
+  const currentStepId = shellState.steps[shellState.currentStepIndex]?.id;
+  React.useEffect(() => {
+    const leftFrom = leftFromRef.current;
+    leftFromRef.current = null;
+    const content = contentRef.current;
+    if (!leftFrom || !content) return;
+    const active = document.activeElement;
+    // Only from this shell's own chrome: a host may move the step late (after a server check), when the user is already in a confirm above it.
+    const shell = embeddedRootRef.current ?? content.closest('[role="dialog"]');
+    const onChrome = active === leftFrom && !!shell?.contains(active) && !content.contains(active);
+    // The content area is a scroller of its own: focusing it must not scroll the page around the wizard (an inline Copilot card).
+    if (!active || active === document.body || onChrome) content.focus({ preventScroll: true });
+  }, [currentStepId]);
 
   // ── Reset on open (false -> true) ──────────────────────────────────────
   const prevOpenRef = React.useRef(open);
@@ -440,21 +469,21 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
     if (showFinish) {
       void handleFinish();
     } else {
-      dispatch({ type: 'NEXT_STEP' });
+      moveStep({ type: 'NEXT_STEP' });
     }
-  }, [showFinish, handleFinish]);
+  }, [showFinish, handleFinish, moveStep]);
 
   // ── Back button click ─────────────────────────────────────────────────
   const handleBack = React.useCallback(() => {
-    dispatch({ type: 'PREV_STEP' });
-  }, []);
+    moveStep({ type: 'PREV_STEP' });
+  }, [moveStep]);
 
   // ── Skip button click (advances without canAdvance check) ──
   // Default (master behaviour): the skipped step is ticked like any completed step. With
   // `showSkippedSteps` (opt-in, D-69) it is marked 'skipped' and shows the dashed ring instead.
   const handleSkip = React.useCallback(() => {
-    dispatch({ type: showSkippedSteps ? 'SKIP_STEP' : 'NEXT_STEP' });
-  }, [showSkippedSteps]);
+    moveStep({ type: showSkippedSteps ? 'SKIP_STEP' : 'NEXT_STEP' });
+  }, [showSkippedSteps, moveStep]);
 
   // ── Build the imperative handle for renderContent ─────────────────────
   // We need a stable-ish reference to pass into renderContent. Since
@@ -480,27 +509,29 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
         forceRender();
       },
       nextStep() {
-        dispatch({ type: 'NEXT_STEP' });
+        moveStep({ type: 'NEXT_STEP' });
       },
       get state() {
         return shellState;
       },
     }),
-    [shellState, forceRender]
+    [shellState, forceRender, moveStep]
   );
 
   // ── Body: sidebar + content area (shared by both modes) ───────────────
+  const isFocusTarget = resetKey !== undefined || stepMoved;
   const renderMainArea = (className: string) => (
     <div className={className}>
       <WizardStepper steps={shellState.steps} />
 
-      {/* tabIndex only with `resetKey` (task 165), so the reset can park focus here; other wizards render as before. */}
+      {/* A programmatic focus target only with `resetKey` (task 165) or once a step was left (#4851), and then named after the step so a
+          screen reader says where it is; before that the wizard renders as before. */}
       <div
-        className={
-          resetKey !== undefined ? mergeClasses(styles.contentArea, styles.contentFocusTarget) : styles.contentArea
-        }
+        className={isFocusTarget ? mergeClasses(styles.contentArea, styles.contentFocusTarget) : styles.contentArea}
         ref={contentRef}
-        tabIndex={resetKey !== undefined ? -1 : undefined}
+        tabIndex={isFocusTarget ? -1 : undefined}
+        role={stepMoved ? 'group' : undefined}
+        aria-label={stepMoved ? (shownSuccess ? (ariaLabel ?? title) : currentStepDef?.label) : undefined}
       >
         {/* Keyed by `resetKey` (task 165): a reset remounts the content, never the dialog. No key: a plain fragment. */}
         <React.Fragment key={resetKey}>
@@ -586,8 +617,8 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
       isLastStep,
       isFinishing,
       canAdvance,
-      goBack: () => dispatch({ type: 'PREV_STEP' }),
-      goNext: () => dispatch({ type: 'NEXT_STEP' }),
+      goBack: () => moveStep({ type: 'PREV_STEP' }),
+      goNext: () => moveStep({ type: 'NEXT_STEP' }),
       close: guardedClose,
     };
     const slots = footerOverride(context);
@@ -604,7 +635,7 @@ export const WizardShell = React.forwardRef<IWizardShellHandle, IWizardShellProp
   if (embedded) {
     if (!open) return null;
     return (
-      <div className={styles.embeddedRoot} aria-label={ariaLabel ?? title}>
+      <div className={styles.embeddedRoot} aria-label={ariaLabel ?? title} ref={embeddedRootRef}>
         {/* Custom title bar with close button (hidden when host provides its own chrome) */}
         {!hideTitle && (
           <div className={styles.titleBar}>
