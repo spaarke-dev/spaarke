@@ -81,3 +81,22 @@ At every BFF gate, any environment: if `Rules:Interpreter:HighThresholds` has a 
 - **Known in every dev watch (uac-r2, 2026-12-28):** HTTP 400 on a read of `sprk_externalrecordaccesses`, 14 to 32 a day: a lookup column is not on dev yet (issue #4183; its script needs the owner's go, uac-r2 asks). Handled by the code; not a fault of a build.
 - **Onboarding job, every environment (data-onboarding, 2026-12-28):** before the job is deployed anywhere, a server build containing #4852 (`0a8d645cbe`) must be live there: the server reads the validation report under a new blob name. The job is off everywhere today; `deployOnboardingJob` stays false.
 - **`sprk_event` export from dev is free again** (2026-12-29 ~00:30Z): uac-r2 corrected the description of `sprk_candidatepayload` on dev on the owner's yes and published the table; I compared it with master's `Entity.xml`: equal. This replaces the "no export" wording above.
+
+## Docketing as a workspace (rre-601's hand-over, 2026-12-29)
+
+Publish `ae92ff8e48` or later. No server, schema or settings change.
+
+1. Console: `Deploy-SpaarkeAi.ps1`, as usual.
+2. Only with the owner's yes, directly after 1: `scripts/Deploy-SystemWorkspaceLayouts.ps1 -WhatIf` must show one new row, "Docketing", and skip the rest. Anything else (another row, a new column): stop, tell rre-601. Then the same without `-WhatIf`. Never `-Force` (it overwrites existing system rows).
+
+The look, in a real Console on dev, light and dark; look only (no confirm, correct, dismiss or change) except item 7:
+
+1. No Docketing button in the workspace header.
+2. "Docketing" is in the workspace list, opens as an ordinary tab, one scroll bar, no empty strip, also in a low window.
+3. Notices opens first; a number only when the list was read; a failed read shows a message and no number.
+4. Suggested Actions shows the queue, or says plainly that it is switched off.
+5. Keyboard alone: open the workspace, change between the views, open a notice's target, open a suggestion, go Back; focus always visible and back on the row.
+6. No record name where the target can't be opened, only a plain sentence. "Date passed", never "Missed".
+7. Only with Suggested Actions on, and only on a suggestion the tester made and marked as a test: type a correction, change tab, come back (card open with the text), save, recorded once.
+
+uac-r2's condition before `Rules:DocketCandidates:Enabled` goes on anywhere. With the switch off on dev, item 7 cannot be done and stays open.
