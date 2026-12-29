@@ -1,16 +1,16 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-29 (base date lock landed as 3783b8d92d; 064c-4 waits for the join).
+> **Last Updated**: 2026-12-29 (base date lock landed; `IpRightTypeAndParent` agreed and being built; 064c-4 at rules-engine-r1 for the join).
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | 064c-4 (numbered levels and withdrawal), then the lock target `IpRightTypeAndParent` |
-| **Step** | Base date lock LANDED: 3783b8d92d2d4b9587818648ffe3fe8db657d5b3 on origin (not on master, nothing on DEV). 064c-4: our part is 4143fa7912f9ba37d1e8f1c07d2c09cdb53285bf on `ip-r1/064c4-numbered-levels` (`C:\wt\ipeurev`, LOCAL ONLY), agreed by rules-engine-r1; its ArchTests filter writes to `C:\wt\ipw-arch.log` |
-| **Next Action** | (1) rules-engine-r1 joins (3783b8d92d + 4143fa7912 + its 5676ead920) and adds the joint test; then two Opus passes, one complete run, full SHA to uac-r2, land. (2) Meanwhile: next slice `IpRightTypeAndParent` (sections p, r, t; settle slice 4f with data-onboarding-r1) on a branch from the work branch. (3) Ask the owner when this branch goes to master: the lock on DEV needs a build with this code; merge origin/master first. Remove `C:\wt\ippct3` with the safe script |
-| **Plan** | Shared notes, both PRIVATE, later sections win: `ip-base-date-columns-lock-2026-12-28.md` (a to t), `064c4-smaller-first-version-2026-12-28.md` |
+| **Task** | (1) Lock target `IpRightTypeAndParent`; (2) 064c-4 beside it |
+| **Step** | (1) Design agreed by uac-r2, field-mapping-r1 and data-onboarding-r1. Two build agents run: server `C:\wt\iptype` (`ip-r1/type-and-parent-lock`), script and role files `C:\wt\iptypes` (`ip-r1/type-and-parent-lock-script`); both from f9013abbe1, local. (2) Our part is 4143fa7912f9ba37d1e8f1c07d2c09cdb53285bf on `ip-r1/064c4-numbered-levels` (`C:\wt\ipeurev`, LOCAL ONLY); its ArchTests filter writes to `C:\wt\ipw-arch.log`. rules-engine-r1 makes the join on 3783b8d92d with the joint test, the complete run and both Opus passes |
+| **Next Action** | (1) Both agents done: read the diffs against the private note, merge the script branch into the server branch, two Opus passes (auth), one complete run with size, full SHA to uac-r2, the mapping commit to field-mapping-r1. (2) Take the joined SHA from rules-engine-r1, look at its findings in our files, land after uac-r2 agrees. Tell rules-engine-r1 BEFORE anything else lands on the work branch. Nothing on DEV |
+| **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 10), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t), `064c4-smaller-first-version-2026-12-28.md` |
 | **Work branch** | `work/spaarke-ip-module-r1`: aa6224cca5 holds the European filing date (contract 1.12.0) and the joined head of rules-engine-r1 (405ap S1, 405am, planner 7; complete run clean, uac-r2 agreed, master up to ea08a26ec2). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
