@@ -79,7 +79,7 @@ public enum IntakeStatusEmailOutcome
 /// else the first status email, both regarding the request and held by the sending mailbox), so every status email of a request lands in
 /// one thread; with no usable parent it is sent unthreaded. A reply that provably did not go out (Graph refused or failed before the send,
 /// or the mailbox no longer holds the parent) is sent once more as a new message, stored in the parent's Spaarke thread as the reply would
-/// have been: the requester is told either way. A reply whose outcome is unknown is never followed by a second email.</para>
+/// have been, after the opt-in and the address were read again. A reply whose outcome is unknown is never followed by a second email.</para>
 /// <para><b>Content (ADR-015).</b> The subject and body are built only from fixed text per stage change, the request number and a link. No
 /// request, run or document text can reach them: the builder takes no free text. Logs carry ids and codes only.</para>
 /// <para>§11: <i>Existing</i> - <see cref="CommunicationService"/> (the send) and <see cref="IScheduledJobLease"/> (the atomic claim).
@@ -258,6 +258,20 @@ public class IntakeStatusNotifier
             }
             catch (SdapProblemException problem) when (parent is not null && EmailReturn.SendProvablyDidNotGoOut(problem))
             {
+                // The failed reply can take half a minute, so the opt-in and the address are read again: no email when updates were turned off
+                // meanwhile, and none to an address that is no longer the one read before.
+                var now = await _entities.RetrieveAsync(
+                    IntakeRunStore.RequestEntity, change.RequestId, [RequestSendEmailUpdates, RequestRequestedBy], ct).ConfigureAwait(false);
+                if (now.GetAttributeValue<bool?>(RequestSendEmailUpdates) != true)
+                {
+                    return (IntakeStatusEmailOutcome.NotSent, null);
+                }
+
+                if (!string.Equals(recipient, await IntakeRequesterThread.ResolveRecipientAsync(_entities, now, ct).ConfigureAwait(false), StringComparison.OrdinalIgnoreCase))
+                {
+                    return Fail(change, Codes.SendFailed, "the reply was not sent and the requester's address changed meanwhile", null);
+                }
+
                 // Nothing went out, so the marker's one email is still owed: sent once, as a new message with the same content. It names the
                 // parent's thread, so its row takes that thread and the thread's rules, as the reply's row would have.
                 _logger.LogWarning(

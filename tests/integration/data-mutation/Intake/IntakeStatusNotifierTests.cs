@@ -334,6 +334,49 @@ public class IntakeStatusNotifierTests
     }
 
     /// <summary>
+    /// The address and the opt-in are read again before the resend: a change made while the reply was failing means no second email.
+    /// MUTATION: without that read, the old address gets an email in both cases.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeWhileTheReplyFails_MeansNoResend(bool addressChanged)
+    {
+        var bed = OptedIn();
+        FailReplies(bed, "GRAPH_SEND_FAILED", EmailChannelSender.SendOutcomeNotSent);
+        var fail = bed.Status.Channel.ReplyFault!;
+        bed.Status.Channel.ReplyFault = request =>
+        {
+            var row = bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
+            if (addressChanged)
+            {
+                row = bed.Dataverse.Get("contact", row.GetAttributeValue<EntityReference>("sprk_requestedby").Id);
+                row["emailaddress1"] = "someone-new@example.test";
+            }
+            else
+            {
+                row["sprk_sendemailupdates"] = false;
+            }
+
+            bed.Dataverse.Seed(row);
+            return fail(request);
+        };
+
+        var runId = await RunAsync(bed);
+
+        Texts(bed).Should().Equal([InReviewText], "only the first email, sent before the change");
+        if (addressChanged)
+        {
+            Failures(bed, runId).Should().Contain(
+                IntakeRunStore.StatusEmailFailureKey(IntakeRequestStages.AwaitingApproval), IntakeStatusNotifier.Codes.SendFailed);
+        }
+        else
+        {
+            Failures(bed, runId).Should().BeEmpty();
+        }
+    }
+
+    /// <summary>
     /// The resent email is stored in the parent's thread and follows that thread's rules, as the reply would have been.
     /// MUTATION: without the thread on the resend, the row of a Private thread is not internal-only.
     /// </summary>
