@@ -7,8 +7,11 @@ using Spaarke.Rules.Plans;
 namespace Spaarke.Rules.Evaluation;
 
 /// <summary>The known dates of a block member, for <c>memberDate</c> references.</summary>
-internal sealed class MemberDates(LocalDate? computedDue, LocalDate? dueDate, LocalDate? completionDate)
+internal sealed class MemberDates(LocalDate? computedDue, LocalDate? dueDate, LocalDate? completionDate, string? leftOutOfBlock = null)
 {
+    /// <summary>The block id when the member is a Task a person left out: a date read from it is traced as such. Null for a member of the docket.</summary>
+    internal string? LeftOutOfBlock { get; } = leftOutOfBlock;
+
     internal LocalDate? ComputedDue { get; } = computedDue;
 
     internal LocalDate? DueDate { get; } = dueDate;
@@ -478,10 +481,15 @@ internal static class FormulaEvaluator
         }
 
         var name = "member." + member + "." + which;
-        var date = scope.Member(member) is { } dates ? pick(dates) : null;
+        var dates = scope.Member(member);
+        var date = dates is null ? null : pick(dates);
         if (date is { } known)
         {
             scope.Facts.Record(name, Diagnostics.Iso(known));
+            if (dates!.LeftOutOfBlock is { } blockId)
+            {
+                scope.Facts.RecordLeftOut(blockId, member);
+            }
         }
 
         return new Reference(date, name, [name]);

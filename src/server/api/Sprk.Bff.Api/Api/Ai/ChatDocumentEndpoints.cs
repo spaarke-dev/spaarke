@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Errors;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
@@ -124,6 +125,13 @@ public static class ChatDocumentEndpoints
     // top of both handlers and the warning could never fire again. Its own remark named
     // SummarizeSessionEndpoint.cs:215-216 as "the shape to converge on"; that shape is now
     // Infrastructure/Authentication/TenantResolution, and every endpoint uses it.
+
+    /// <summary>The 400 of a file that would exceed <see cref="ChatSession.MaxUploadedFiles"/> (ADR-019 stable errorCode).</summary>
+    private static IResult TooManyFiles(int fileCount) => Results.Problem(
+        statusCode: 400,
+        title: "Bad Request",
+        detail: $"This chat session already has {fileCount} uploaded files. The per-session cap is {ChatSession.MaxUploadedFiles}.",
+        extensions: new Dictionary<string, object?> { ["errorCode"] = "summarize.too-many-files" });
 
     private static string DocCacheId(string sessionId, string documentId)
         => SessionUploadCacheKeys.CacheId(sessionId, documentId);
@@ -328,6 +336,7 @@ public static class ChatDocumentEndpoints
         }
 
         // 2. Verify session exists
+        var startedAt = DateTimeOffset.UtcNow;
         var session = await sessionManager.GetSessionAsync(tenantId, sessionId, httpContext.RequestAborted);
         if (session == null)
         {
@@ -349,14 +358,7 @@ public static class ChatDocumentEndpoints
                 "Document upload rejected: session {SessionId} already has {ExistingFileCount} files (cap={MaxFiles}) — NFR-02 defense-in-depth",
                 sessionId, existingFileCount, ChatSession.MaxUploadedFiles);
 
-            return Results.Problem(
-                statusCode: 400,
-                title: "Bad Request",
-                detail: $"This chat session already has {existingFileCount} uploaded files. The per-session cap is {ChatSession.MaxUploadedFiles}.",
-                extensions: new Dictionary<string, object?>
-                {
-                    ["errorCode"] = "summarize.too-many-files"
-                });
+            return TooManyFiles(existingFileCount);
         }
 
         // 3. Read multipart form data
@@ -781,11 +783,6 @@ public static class ChatDocumentEndpoints
                     ExtractedText = extractionResult.Text,
                 };
 
-                // Append to UploadedFiles (immutable record — use `with` expression).
-                var updatedFiles = (session.UploadedFiles ?? Array.Empty<ChatSessionFile>())
-                    .Append(newFile)
-                    .ToList();
-
                 // Wave 2 (UAT-R3 Test #2 fix): a chat upload also becomes the session's ACTIVE
                 // document — most-recent-upload-wins. This is the "which document is the user acting
                 // on?" fact SendWorkspaceArtifactHandler.ResolveActiveDocumentAsync reads when the LLM
@@ -798,12 +795,26 @@ public static class ChatDocumentEndpoints
                     Source: ActiveDocumentIdentity.SourceSessionUpload,
                     SessionFileId: documentId,
                     FileName: filename,
-                    RegisteredAt: DateTimeOffset.UtcNow);
+                    RegisteredAt: startedAt);
 
-                var updatedSession = session with
+                // The file is added to the session as it is stored now, with everything that was saved to it while the file was
+                // read and indexed. A document that was opened, or a file whose upload started, after this one stays the active document.
+                var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
+                if (storedSession.UploadedFiles is { Count: >= ChatSession.MaxUploadedFiles } files)
+                {
+                    logger.LogInformation(
+                        "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, FileCount={FileCount}",
+                        sessionId, documentId, files.Count);
+                    return TooManyFiles(files.Count);
+                }
+
+                var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>())
+                    .Append(newFile)
+                    .ToList();
+                var updatedSession = storedSession with
                 {
                     UploadedFiles = updatedFiles,
-                    ActiveDocument = activeDocument,
+                    ActiveDocument = storedSession.ActiveDocument?.RegisteredAt > startedAt ? storedSession.ActiveDocument : activeDocument,
                 };
 
                 // Persist via UpdateSessionCacheAsync (decision D-06: Redis hot tier +
@@ -836,6 +847,16 @@ public static class ChatDocumentEndpoints
                     sessionId, documentId, DeletedSessionMarker.SessionDeletedCode);
                 await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, documentId);
                 return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
+            catch (SdapProblemException ex) when (ex.Code == SessionPersistenceService.StoreUnavailableCode)
+            {
+                // The session could not be read, so it does not hold the file: the upload is not reported as done.
+                logger.LogWarning(
+                    "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, Code={Code}",
+                    sessionId, documentId, ex.Code);
+                return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId)
+                    ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
+                    : SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
             }
             catch (Exception ex)
             {
@@ -1014,11 +1035,7 @@ public static class ChatDocumentEndpoints
         var existingFileCount = session.UploadedFiles?.Count ?? 0;
         if (existingFileCount >= ChatSession.MaxUploadedFiles)
         {
-            return Results.Problem(
-                statusCode: 400,
-                title: "Bad Request",
-                detail: $"This chat session already has {existingFileCount} uploaded files. The per-session cap is {ChatSession.MaxUploadedFiles}.",
-                extensions: new Dictionary<string, object?> { ["errorCode"] = "summarize.too-many-files" });
+            return TooManyFiles(existingFileCount);
         }
 
         // 3. Resolve the archived .eml sprk_document → SPE pointers.
@@ -1211,9 +1228,18 @@ public static class ChatDocumentEndpoints
                 SearchDocumentIdsCsv: string.Empty,
                 UploadedAt: DateTimeOffset.UtcNow);
 
-            var updatedFiles = (session.UploadedFiles ?? Array.Empty<ChatSessionFile>()).Append(newFile).ToList();
-            var updatedSession = session with { UploadedFiles = updatedFiles };
-            await sessionManager.UpdateSessionCacheAsync(updatedSession, ct);
+            // Added to the session as it is stored now, with everything that was saved to it while the file was read.
+            var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, ct);
+            if (storedSession.UploadedFiles is { Count: >= ChatSession.MaxUploadedFiles } files)
+            {
+                logger.LogInformation(
+                    "Ingested archive not added to its session: SessionId={SessionId}, FileId={FileId}, FileCount={FileCount}",
+                    sessionId, fileId, files.Count);
+                return TooManyFiles(files.Count);
+            }
+
+            var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>()).Append(newFile).ToList();
+            await sessionManager.UpdateSessionCacheAsync(storedSession with { UploadedFiles = updatedFiles }, ct);
         }
         catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
         {
@@ -1222,6 +1248,16 @@ public static class ChatDocumentEndpoints
                 sessionId, fileId, DeletedSessionMarker.SessionDeletedCode);
             await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, fileId);
             return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+        }
+        catch (SdapProblemException ex) when (ex.Code == SessionPersistenceService.StoreUnavailableCode)
+        {
+            // The session could not be read, so it does not hold the file: the ingest is not reported as done.
+            logger.LogWarning(
+                "Ingested archive not added to its session: SessionId={SessionId}, FileId={FileId}, Code={Code}",
+                sessionId, fileId, ex.Code);
+            return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId)
+                ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
+                : SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
         }
         catch (Exception ex)
         {
@@ -1587,6 +1623,12 @@ public static class ChatDocumentEndpoints
                     await WriteEventProblemAsync(response, 404, "Not Found",
                         "The chat session was not found.", "event-rules.session-not-found",
                         correlationId, cancellationToken);
+                    return;
+                case SdapProblemException { Code: SessionPersistenceService.StoreUnavailableCode } unavailable:
+                    logger.LogWarning(
+                        "[EVENT-RULES] Session store unavailable. errorCode={ErrorCode} tenant={TenantId} session={SessionId}",
+                        unavailable.Code, tenantId, sessionId);
+                    await SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext).ExecuteAsync(httpContext);
                     return;
                 case ArgumentException:
                     logger.LogWarning(earlyFailure.SourceException,

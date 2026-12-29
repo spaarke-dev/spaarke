@@ -219,6 +219,30 @@ public sealed class RenewalGuardTests
             RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
     }
 
+    [Fact(DisplayName = "405ah: a plan of planner 5 is another planner's to this one, whether or not its inputs are as they were")]
+    public void APlanOfPlanner5_IsAnotherPlanners()
+    {
+        var now = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        var stored = RenewalInputsDouble.InputsOf(_world.Make().Plan, RenewalWorld.RightId)! with { PlannerNumber = 5 };
+
+        Ask(now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Earlier));
+        Ask(now with { ReleaseContentHash = "sha256:" + new string('8', 64) }).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Earlier));
+
+        RenewalPlanComparison Ask(RenewalInputsRead read) => RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, read);
+    }
+
+    [Fact(DisplayName = "405am: a plan of planner 6 is another planner's to this one, whether or not its inputs are as they were")]
+    public void APlanOfPlanner6_IsAnotherPlanners()
+    {
+        var now = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        var stored = RenewalInputsDouble.InputsOf(_world.Make().Plan, RenewalWorld.RightId)! with { PlannerNumber = 6 };
+
+        Ask(now).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, RenewalPlannerAnswer.Earlier));
+        Ask(now with { ReleaseContentHash = "sha256:" + new string('8', 64) }).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Earlier));
+
+        RenewalPlanComparison Ask(RenewalInputsRead read) => RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, read);
+    }
+
     [Fact(DisplayName = "405ad: a not payable period beside the planned one counts for a plan of this planner; a plan of planner 3, which was made without it, is not told as a right that changed but as an earlier planner's")]
     public void ANotPayableNeighbour_IsComparedAsThePlannerCountedIt()
     {
@@ -237,6 +261,28 @@ public sealed class RenewalGuardTests
 
         static RenewalPlanComparison Ask(RenewalInputs stored, RenewalInputsRead now) =>
             RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
+    }
+
+    [Fact(DisplayName = "405ah: a not paid period beside the planned one counts as recorded without a payment, never as an outcome this build does not know; on the planned period's own row the period is finished and the inputs changed")]
+    public void ANotPaidNeighbour_CountsAsRecorded()
+    {
+        var plan = _world.Make();
+        var none = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        RenewalInputsRead With(int period, long? outcome) => none with { Rows = [(period, new IpRenewalDecisionRow { Id = Guid.NewGuid(), RightId = RenewalWorld.RightId, PeriodNumber = period, Outcome = outcome })] };
+        var (beside, own) = (With(RenewalWorld.Period - 1, IpFactCodes.OutcomeNotPaid), With(RenewalWorld.Period, IpFactCodes.OutcomeNotPaid));
+        RenewalInputs PlannedFrom(RenewalInputsRead read) => RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId, _ => read)!;
+
+        Ask(PlannedFrom(none), beside).Should().Be(RenewalInputsAnswer.Changed);
+        Ask(PlannedFrom(beside), beside).Should().Be(RenewalInputsAnswer.Equal);
+        Ask(PlannedFrom(beside), With(RenewalWorld.Period - 1, IpFactCodes.OutcomeAbandoned)).Should().Be(RenewalInputsAnswer.Equal, "on another period only that it is recorded and not paid counts");
+        Ask(PlannedFrom(beside), With(RenewalWorld.Period - 1, IpFactCodes.OutcomePaid)).Should().Be(RenewalInputsAnswer.Changed);
+        Ask(PlannedFrom(none), own).Should().Be(RenewalInputsAnswer.Changed);
+
+        // Must not fire: a value this build does not know is no recorded period.
+        Ask(PlannedFrom(none), With(RenewalWorld.Period - 1, 100000009)).Should().Be(RenewalInputsAnswer.NeighbourUnknown);
+
+        static RenewalInputsAnswer Ask(RenewalInputs stored, RenewalInputsRead now) =>
+            RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now).Inputs;
     }
 
     [Theory(DisplayName = "405ak: another filing date of the parent or of the first application makes a stored plan out of date; a plan of planner 4, which no rule could make from them, is told as an earlier planner's")]
@@ -477,7 +523,7 @@ public sealed class RenewalGuardTests
         (await CountedAsync()).Should().Equal(row);
     }
 
-    [Fact(DisplayName = "500b must-not-fire: the look-up reads the seal check's columns only, so it does not need the candidate's own columns to exist")]
+    [Fact(DisplayName = "500b must-not-fire: the look-up reads the seal check's columns and the row's state only, so it does not need the candidate's own columns to exist")]
     public async Task TheLookUp_ReadsNoColumnOfTheCandidate()
     {
         Microsoft.Xrm.Sdk.Query.QueryExpression? asked = null;
@@ -489,8 +535,8 @@ public sealed class RenewalGuardTests
         await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance)
             .FindAsync(_world.RequestOf(_world.Make(), NewRun), TaskOf("due", version: 4), null, CancellationToken.None);
 
-        asked!.ColumnSet.Columns.Should().BeEquivalentTo(EngineRowSeal.ReadColumns);
-        EngineRowSeal.ReadColumns.Should().NotContain(["sprk_candidatepayload", "sprk_candidatefinished"]);
+        asked!.ColumnSet.Columns.Should().BeEquivalentTo(EngineRowSeal.With(EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode));
+        asked.ColumnSet.Columns.Should().NotContain(["sprk_candidatepayload", "sprk_candidatefinished"]);
     }
 
     /// <summary>The rows a run's result would count as refused.</summary>

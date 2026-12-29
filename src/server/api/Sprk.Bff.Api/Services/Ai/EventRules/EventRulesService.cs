@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Services.Ai.EventRules;
 
@@ -77,6 +78,7 @@ public sealed class EventRulesService : IEventRulesService
     private readonly EventRulesOptions _options;
     private readonly ILogger<EventRulesService> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly IHttpContextAccessor? _httpContextAccessor;
 
     public EventRulesService(
         ChatSessionManager sessionManager,
@@ -90,7 +92,8 @@ public sealed class EventRulesService : IEventRulesService
         Sprk.Bff.Api.Telemetry.AiTelemetry aiTelemetry,
         IOptions<EventRulesOptions> options,
         ILogger<EventRulesService> logger,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IHttpContextAccessor? httpContextAccessor = null)
     {
         _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
         _consumerRouting = consumerRouting ?? throw new ArgumentNullException(nameof(consumerRouting));
@@ -107,6 +110,8 @@ public sealed class EventRulesService : IEventRulesService
         // Task.Delay — optional, defaults to TimeProvider.System (production/DI); tests
         // inject a FakeTimeProvider for deterministic probe-delay assertions.
         _timeProvider = timeProvider ?? TimeProvider.System;
+        // The request that fires the rule: its results also belong to what that request used (SessionContentRestore.UseSources).
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <inheritdoc />
@@ -150,8 +155,7 @@ public sealed class EventRulesService : IEventRulesService
             .ConfigureAwait(false);
         if (session is null)
         {
-            throw new InvalidOperationException(
-                $"Chat session '{request.SessionId}' not found for tenant '{request.TenantId}'.");
+            throw SessionNotFound(request);
         }
 
         // ── Precondition: empty attachments (task 025 r7 guard re-home). Resolve the
@@ -168,6 +172,8 @@ public sealed class EventRulesService : IEventRulesService
         var batchFiles = ResolveBatchFiles(request.FileIds, session.UploadedFiles);
         if (request.FileIds is { Count: > 0 } && batchFiles.Count < request.FileIds.Count)
         {
+            // The results belong to the session the event was fired in, and to the one the files are read from.
+            SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [SessionLedger.DocumentRefOf(session)]);
             for (var attempt = 1; attempt <= _options.ReadinessProbeAttempts; attempt++)
             {
                 // Track-B hygiene sweep (R9, task 073): TimeProvider-driven delay (per
@@ -284,7 +290,6 @@ public sealed class EventRulesService : IEventRulesService
         // it — ADR-040). A per-file failure yields an error event for THAT file and
         // continues with the rest of the batch (G-P1 Defect 2/3 resilience); catalog
         // integrity failures remain batch-fatal (operator-actionable, loud).
-        var currentSession = session;
         Binding? lastCompleted = null;
         foreach (var targetFile in batchFiles)
         {
@@ -401,24 +406,29 @@ public sealed class EventRulesService : IEventRulesService
 
                 // M4 classification shape detection: docType + confidence on the member output.
                 var classification = TryReadClassification(output);
-                if (classification is { } cls)
-                {
-                    // Layer-0 wiring: persist onto the pre-existing ChatSessionFile confidence
-                    // fields BEFORE routing, so the OutputRouter's single session write carries
-                    // the manifest enrichment together with the ledger entry.
-                    currentSession = WithClassifiedFile(currentSession, targetFile.FileId, cls.DocType, cls.Confidence);
-                }
 
-                // ── ADR-040 SEAM: universal ledger write BEFORE the rendering event below.
-                var routed = await _outputRouter
-                    .RouteAsync(
-                        currentSession,
-                        member,
-                        output,
-                        sourceRefs: new[] { targetFile.FileId },
-                        cancellationToken: cancellationToken)
-                    .ConfigureAwait(false);
-                currentSession = routed.Session;
+                // ── ADR-040 SEAM: universal ledger write BEFORE the rendering event below. The classification goes onto the
+                // file's manifest entry in the same session write. The entry belongs to what the session was about when the
+                // rule started.
+                RoutedOutput routed;
+                try
+                {
+                    routed = await _outputRouter
+                        .RouteToStoredSessionAsync(
+                            session,
+                            member,
+                            output,
+                            sourceRefs: new[] { targetFile.FileId },
+                            change: classification is { } cls
+                                ? stored => WithClassifiedFile(stored, targetFile.FileId, cls.DocType, cls.Confidence)
+                                : null,
+                            cancellationToken: cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+                {
+                    throw SessionNotFound(request, ex);
+                }
 
                 if (classification is { } c)
                 {
@@ -594,6 +604,10 @@ public sealed class EventRulesService : IEventRulesService
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The session is not there, at the start or when a result is saved: the endpoint answers it with 404.</summary>
+    private static InvalidOperationException SessionNotFound(SurfaceEventRequest request, Exception? inner = null) =>
+        new($"Chat session '{request.SessionId}' not found for tenant '{request.TenantId}'.", inner);
 
     /// <summary>
     /// Resolves the uploaded batch against the session manifest, preserving the

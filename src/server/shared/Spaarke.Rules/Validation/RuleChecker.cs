@@ -5,7 +5,7 @@ namespace Spaarke.Rules.Validation;
 
 /// <summary>
 /// One validation run over one loaded <see cref="RuleDocument"/>. The passes are in the partial files (header, formula, match,
-/// blocks, outcomes); this file holds the shared state and the helpers every pass uses. Internal: callers use <see cref="RuleValidator"/>.
+/// closed right, blocks, outcomes); this file holds the shared state and the helpers every pass uses. Internal: callers use <see cref="RuleValidator"/>.
 /// </summary>
 internal sealed partial class RuleChecker
 {
@@ -39,6 +39,7 @@ internal sealed partial class RuleChecker
         CheckHeader();
         CheckRuleTypeParts();
         CheckMatch();
+        CheckClosedRight();
         if (_doc.RuleType == RuleType.DeadlineFamily)
         {
             CheckMembersAndGroups();

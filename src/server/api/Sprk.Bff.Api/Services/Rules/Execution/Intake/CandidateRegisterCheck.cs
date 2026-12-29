@@ -214,16 +214,5 @@ internal sealed partial class CandidateRegisterCheck
     }
 
     /// <summary>Whether a read by id says that the row does not exist. Any other failure is thrown.</summary>
-    private async Task<bool> IsGoneAsync(Guid candidateId, CancellationToken ct)
-    {
-        try
-        {
-            await _dataverse.RetrieveAsync(EngineEventColumns.Table, candidateId, [EngineEventColumns.Table + "id"], ct).ConfigureAwait(false);
-            return false;
-        }
-        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
-        {
-            return true;
-        }
-    }
+    private Task<bool> IsGoneAsync(Guid id, CancellationToken ct) => CandidateActionRecorder.IsGoneAsync(_dataverse, id, ct);
 }

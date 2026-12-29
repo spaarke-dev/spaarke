@@ -104,6 +104,56 @@ public sealed partial class IpRenewalPeriodWriterTests
     }
 
     [Fact]
+    public async Task AFamilyThatIsNotFound_WritesNothing_AndTheSameDeliveryWritesOneRow_OnceItIsFound()
+    {
+        var family = _families[Family];
+        _families.Remove(Family);
+
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Should().Be(
+            new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodStanding.Open));
+        _transactions.Should().BeEmpty();
+        _renewals.Should().BeEmpty();
+        _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(OldNextRenewal);
+
+        _families[Family] = family;
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        _renewals.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)] // a scope of the right's own: the family is not asked
+    [InlineData(false)] // the family is read, a parent is not: W3 takes no scope from a parent
+    public async Task ALevelThatDoesNotGiveTheScope_MayBeMissing(bool ownScope)
+    {
+        if (ownScope)
+        {
+            SetScope(IpFactCodes.RenewalScopeEngineManaged, null);
+            _families.Remove(Family);
+        }
+        else
+        {
+            _rights[Right][IpRenewalDecisionWriter.ParentColumn] = new EntityReference(IpRenewalPeriodWriter.RightTable, Guid.NewGuid());
+        }
+
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        _renewals.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AnOpenPeriod_ReSentWhileTheFamilyIsNotFound_IsNotUpdated()
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _families.Remove(Family);
+        _transactions.Clear();
+
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
+
+        (result.Outcome, result.Code).Should().Be((IpRenewalWriteOutcome.Unavailable, IpRenewalPeriodRules.UnavailableCode));
+        _transactions.Should().BeEmpty();
+        _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1));
+    }
+
+    [Fact]
     public async Task AnOpenPeriod_ReSentAfterTheScopeTurnsOff_IsRefused_AndNotUpdated()
     {
         await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);

@@ -15,6 +15,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Intake;
 /// was changed after its Tasks were made.</para>
 /// <para><b>What ends a case.</b> The Action is as confirmed again (<see cref="RunCandidate.ActionRestored"/> counts it, so a later difference is told anew), or it is
 /// gone. A deleted Action is neither a case nor a notice here.</para>
+/// <para><b>Which row.</b> The Action the candidate names; while it cannot be read or names none, whichever of the ids a candidate's Action can have
+/// (<see cref="CandidateActionRecorder.ActionIdsOf"/>).</para>
 /// <para><b>Not known.</b> A read that faults, or a row that a query does not find and a read by id does not call missing, changes nothing and ends nothing.</para>
 /// <para><b>The run's report</b> is one log line: how many were compared, how many differ, and how long ago the oldest of them was compared before. Finished candidates
 /// only become more; when that age grows, <see cref="EntriesPerRun"/> is too small.</para>
@@ -24,19 +26,22 @@ internal sealed partial class CandidateRegisterCheck
     /// <summary>How long after its last write the entry of a finished candidate is due.</summary>
     internal static readonly TimeSpan ActionCheckedEvery = TimeSpan.FromHours(24);
 
+    /// <summary>How many ids one query of the Actions names.</summary>
+    private const int ActionIdsPerQuery = 500;
+
     /// <summary>One pass over the Actions. False when an entry could not be written or a fault kept somebody from being told; what was not known has its next turn.</summary>
     private async Task<bool> CheckActionsAsync(CancellationToken ct)
     {
         var now = _time.GetUtcNow();
-        var (changed, due) = await _register.ActionsToCheckAsync(EntriesRead, (now - ActionCheckedEvery).UtcDateTime, ct).ConfigureAwait(false);
+        var (changed, due) = await _register.ActionsToCheckAsync(EntriesRead, EntriesPerRun / 2, (now - ActionCheckedEvery).UtcDateTime, ct).ConfigureAwait(false);
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var (compared, differ, unknown, faulted, notTold) = (0, 0, 0, 0, 0);
         TimeSpan? oldest = null;
         foreach (var group in new[] { changed, due })
         {
-            var actions = await ActionsOfAsync(group, ct).ConfigureAwait(false);
-            var candidates = await _store.LookAsync(
-                [.. group.Select(e => e.Candidate.CandidateId).Where(id => actions.ContainsKey(CandidateActionRecorder.ActionIdOf(id)))], ct).ConfigureAwait(false);
+            var candidates = await _store.LookAsync([.. group.Select(e => e.Candidate.CandidateId)], ct).ConfigureAwait(false);
+            var ids = group.ToDictionary(e => e.Candidate.CandidateId, e => ActionIdsOf(e.Candidate.CandidateId, candidates));
+            var actions = await ActionsOfAsync(ids, ct).ConfigureAwait(false);
             var done = 0;
             foreach (var entry in group)
             {
@@ -44,7 +49,7 @@ internal sealed partial class CandidateRegisterCheck
                     break;
                 var age = now - LastCompared(entry);
                 oldest = oldest > age ? oldest : age;
-                var look = await LookAtActionAsync(entry, actions, candidates, app, ct).ConfigureAwait(false);
+                var look = await LookAtActionAsync(entry, ids[entry.Candidate.CandidateId], actions, candidates, app, ct).ConfigureAwait(false);
                 var next = look.Known ? Noted(entry.Candidate, look.Difference, look.IsThere, now) : entry.Candidate;
                 var written = await WriteAsync(entry, next, entry.IsOpen, ct).ConfigureAwait(false);
                 done += written is null ? 0 : 1;
@@ -82,7 +87,8 @@ internal sealed partial class CandidateRegisterCheck
     private readonly record struct ActionLook(bool Known, bool IsThere = false, string? Difference = null, DocketCandidate? Confirmed = null);
 
     private async Task<ActionLook> LookAtActionAsync(
-        CandidateEntry entry, IReadOnlyDictionary<Guid, Entity> actions, IReadOnlyDictionary<Guid, CandidateRowVerdict> candidates, Guid app, CancellationToken ct)
+        CandidateEntry entry, IReadOnlyList<Guid> ids, IReadOnlyDictionary<Guid, Entity> actions, IReadOnlyDictionary<Guid, CandidateRowVerdict> candidates, Guid app,
+        CancellationToken ct)
     {
         var id = entry.Candidate.CandidateId;
         try
@@ -90,9 +96,9 @@ internal sealed partial class CandidateRegisterCheck
             if (app == Guid.Empty)
                 return new ActionLook(Known: false);
 
-            // Only a case can end here, so only then the read by id is needed.
-            if (!actions.TryGetValue(CandidateActionRecorder.ActionIdOf(id), out var action))
-                return new ActionLook(entry.Candidate.ActionMismatch is null || await IsGoneAsync(CandidateActionRecorder.ActionIdOf(id), ct).ConfigureAwait(false));
+            // Only a case can end here, so only then the reads by id are needed.
+            if (!actions.TryGetValue(id, out var action))
+                return new ActionLook(entry.Candidate.ActionMismatch is null || await AreGoneAsync(ids, ct).ConfigureAwait(false));
 
             var found = candidates.TryGetValue(id, out var row);
             if (!found && !await IsGoneAsync(id, ct).ConfigureAwait(false))
@@ -115,14 +121,47 @@ internal sealed partial class CandidateRegisterCheck
         }
     }
 
-    /// <summary>The Actions of the entries' candidates, by id, read as the application. One that is not in the answer was not found by this read.</summary>
-    private async Task<IReadOnlyDictionary<Guid, Entity>> ActionsOfAsync(IReadOnlyList<CandidateEntry> entries, CancellationToken ct)
+    private async Task<bool> AreGoneAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
     {
-        if (entries.Count == 0)
-            return new Dictionary<Guid, Entity>();
-        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(CandidateActionCheck.ActionColumns), TopCount = entries.Count };
-        query.Criteria.AddCondition(
-            EngineEventColumns.Table + "id", ConditionOperator.In, entries.Select(e => (object)CandidateActionRecorder.ActionIdOf(e.Candidate.CandidateId)).ToArray());
-        return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.ToDictionary(e => e.Id);
+        foreach (var id in ids)
+        {
+            if (!await IsGoneAsync(id, ct).ConfigureAwait(false))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>The ids the Action of <paramref name="candidateId"/> is looked for at: the one its row names, when that is one an Action of it can have; otherwise all.</summary>
+    private static IReadOnlyList<Guid> ActionIdsOf(Guid candidateId, IReadOnlyDictionary<Guid, CandidateRowVerdict> candidates)
+    {
+        var all = CandidateActionRecorder.ActionIdsOf(candidateId);
+        return candidates.TryGetValue(candidateId, out var row) && row.Row?.Candidate.ActionEventId is { } named && all.Contains(named) ? [named] : all;
+    }
+
+    /// <summary>
+    /// The Actions at <paramref name="ids"/>, by candidate, read as the application; of several the one that holds the claim. A candidate that is not in the answer has none
+    /// that this read found.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, Entity>> ActionsOfAsync(IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> ids, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, Entity>();
+        foreach (var some in ids.Values.SelectMany(i => i).Chunk(ActionIdsPerQuery))
+        {
+            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(CandidateActionCheck.ActionColumns), TopCount = some.Length };
+            query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.In, some.Select(id => (object)id).ToArray());
+            foreach (var row in (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities)
+                found[row.Id] = row;
+        }
+
+        var actions = new Dictionary<Guid, Entity>();
+        foreach (var (candidateId, own) in ids)
+        {
+            if (own.Where(found.ContainsKey).Select(id => found[id])
+                    .MaxBy(row => row.GetAttributeValue<string>(EngineEventColumns.IntentKey) == CandidateActionRecorder.ClaimOf(candidateId)) is { } action)
+                actions[candidateId] = action;
+        }
+
+        return actions;
     }
 }

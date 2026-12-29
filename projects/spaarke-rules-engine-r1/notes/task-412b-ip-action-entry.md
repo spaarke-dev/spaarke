@@ -63,7 +63,7 @@ No BFF method outside `AllowedCallers` references `IpActionEntry.RaiseAsync` (IL
 - K: a crash between the commit and the raise loses the raise until the re-raise sweep exists.
 
 **uac-r2's amended sweep criterion (pass 1, 2026-12-16).** Before any sweep gets an `AllowedCallers` entry, the sweep path must also require, in addition to the above:
-- (a) a positive IP marker: recompute IP's deterministic creating-Action id from (right, trigger) and require a match, or a field-secured IP marker;
+- (a) a positive IP marker: recompute IP's deterministic creating-Action id from (right, trigger, Action type code) and require a match, or a field-secured IP marker;
 - (b) `modifiedby` the application and `modifiedonbehalfby` empty;
 - (c) an active right and an active filing type (the entry point does not check their state: K10).
 

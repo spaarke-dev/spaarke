@@ -151,7 +151,16 @@ public enum ProcessingJobType
     /// no initiator, so the Office ownership proof never passes for it. The option value 9 ("Rules evaluation"; 8 is "Onboarding stage", spaarke-data-onboarding-r1, already on DEV) must exist on
     /// <c>sprk_jobtype</c> before the first run is written (task 700 carries it).
     /// </summary>
-    RulesEvaluation = 9
+    RulesEvaluation = 9,
+
+    /// <summary>
+    /// One change of an IP right's filing date, national-phase entry date, parent or filing type, or of the base date of its creating Action alone
+    /// (spaarke-ip-module-r1; <c>IpFactsChangeKind</c>): what the follow-up of that change starts from.
+    /// Written and read only by <c>IpProcessingJobStore</c>. Not an Office job and not a run: every reader of the other kinds leaves it out. The
+    /// option value 10 ("IP facts changed", <c>scripts/Set-IpFactsChangedJobType.ps1</c>) must exist on <c>sprk_jobtype</c> before the
+    /// first such change.
+    /// </summary>
+    IpFactsChanged = 10
 }
 
 /// <summary>

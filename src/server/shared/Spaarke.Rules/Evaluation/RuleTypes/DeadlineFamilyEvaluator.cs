@@ -21,6 +21,10 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// exists in the block is not planned again. A remedy's member key is <c>{blockId}/{memberKey}</c> (<see cref="BlockKeys.Remedy"/>): an
 /// <c>on: action</c> remedy fires in every open block of its rule version, and each block's intent needs its own id (review R3b-1). A
 /// block's members are matched by the bare key or that form.</para>
+/// <para><b>Tasks a person left out</b> (<see cref="EvaluationContext.LeftOut"/>). In an open block a left-out member is read like a member with a due
+/// date and no other date, so a later Task that needs that date is planned as if nothing had been left out, and its trace names the source. Its own
+/// miss or outcome cannot happen. When the block is not open, nobody can say whether it still runs: nothing is planned from it, and each member the
+/// Action would have activated is named (<see cref="PlanDiagnosticKind.LeftOutByPerson"/>). Closes do not read them.</para>
 /// <para><b>Fail closed.</b> Trigger members are dated in memberDate dependency order (<see cref="MemberDateOrder"/>); members that
 /// read each other's dates plan no block. Two closing entries for one Action type in a group, or two block-closing entries, close
 /// nothing; both are content defects, reported (RV065, RV066).</para>
@@ -171,16 +175,11 @@ internal static class DeadlineFamilyEvaluator
                 continue; // reported once by Closes
             }
 
+            var regarding = RegardingIn(action, block.BlockId);
+            var leftOut = ctx.LeftOut.Where(l => string.Equals(l.BlockId, block.BlockId, StringComparison.Ordinal)).SelectMany(l => l.Members).ToList();
             foreach (var member in rule.Document.Members ?? [])
             {
-                var regarding = action.Regarding is { } r && string.Equals(r.BlockId, block.BlockId, StringComparison.Ordinal) ? r : null;
-                var (fires, fromAction) = member.Activation switch
-                {
-                    ActionActivation on => (string.Equals(on.ActionTypeCode, action.TypeCode, StringComparison.Ordinal), true),
-                    MissedActivation on => (regarding is not null && BlockKeys.IsMember(block.BlockId, regarding.MemberKey, on.Member) && regarding.Outcome == ContentCompletionOutcome.Missed, false),
-                    OutcomeActivation on => (regarding is not null && BlockKeys.IsMember(block.BlockId, regarding.MemberKey, on.Member) && regarding.Outcome == on.Outcome, false),
-                    _ => (false, false),
-                };
+                var (fires, fromAction) = Activates(member, action, regarding, block.BlockId, key => LeftOutOf(block, leftOut, key) is not null);
                 if (!fires || block.Members.Any(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, member.Key)))
                 {
                     continue;
@@ -199,7 +198,7 @@ internal static class DeadlineFamilyEvaluator
                     // creating Action (the communication date the tiers count from, design 6.2).
                     BaseDate = fromAction ? action.BaseDate : block.BaseDate,
                     BaseDateName = fromAction ? FactReader.ActionBaseDate : "block.baseDate",
-                    Member = key => BlockMember(block, key, regarding, action.BaseDate),
+                    Member = key => BlockMember(block, leftOut, key, regarding, action.BaseDate),
                 };
                 var result = FormulaEvaluator.Evaluate(member.Formula, scope);
                 if (result.Diagnostic(rule.Document.RuleKey, member.Key) is { } diagnostic)
@@ -211,12 +210,63 @@ internal static class DeadlineFamilyEvaluator
                 var finalDue = member.FinalDueMember is { } finalKey
                     ? block.Members.FirstOrDefault(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, finalKey))?.DueDate
                     : null;
+                if (member.FinalDueMember is { } leftOutKey && LeftOutOf(block, leftOut, leftOutKey) is { DueDate: { } leftOutDue })
+                {
+                    finalDue = leftOutDue;
+                    facts.RecordLeftOut(block.BlockId, leftOutKey);
+                }
 
                 // Keyed by block: an on-action remedy fires in every open block of its rule version (review R3b-1).
                 plan.Add(TaskIntent(run, member, BlockKeys.Remedy(block.BlockId, member.Key), result, facts, block.BlockId, action.BaseDate, finalDue));
                 plan.UsedCalendar(result.Calendar);
             }
         }
+
+        LeftOutOfClosedBlocks(ctx, plan);
+    }
+
+    /// <summary>
+    /// A block that is not open and has a left-out member: nothing is planned, and each member the Action would have activated is named. Block id order,
+    /// members in declared order. A rule version that is not in the release says nothing: which members it has is not known.
+    /// </summary>
+    private static void LeftOutOfClosedBlocks(EvaluationContext ctx, PlanBuilder plan)
+    {
+        var open = ctx.OpenBlocks.Select(block => block.BlockId).ToHashSet(StringComparer.Ordinal);
+        foreach (var block in ctx.LeftOut.Where(l => l.Members.Count > 0 && !open.Contains(l.BlockId)).OrderBy(l => l.BlockId, StringComparer.Ordinal))
+        {
+            var rule = ctx.Rules.FirstOrDefault(r => string.Equals(r.Document.RuleKey, block.RuleKey, StringComparison.Ordinal) && r.Document.Version == block.RuleVersion);
+            if (rule is null || rule.Document.RuleType != RuleType.DeadlineFamily)
+            {
+                continue;
+            }
+
+            var regarding = RegardingIn(ctx.Action, block.BlockId);
+            foreach (var member in rule.Document.Members ?? [])
+            {
+                if (Activates(member, ctx.Action, regarding, block.BlockId, key => block.Members.Any(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, key))).Fires)
+                {
+                    plan.Add(Diagnostics.LeftOutByPerson(rule.Document.RuleKey, member.Key));
+                }
+            }
+        }
+    }
+
+    private static ActionRegarding? RegardingIn(EvaluationAction action, string blockId) =>
+        action.Regarding is { } regarding && string.Equals(regarding.BlockId, blockId, StringComparison.Ordinal) ? regarding : null;
+
+    /// <summary>Whether the Action activates a member of the block, and whether by its own type. A left-out member has no Task, so no miss and no outcome.</summary>
+    private static (bool Fires, bool FromAction) Activates(RuleTaskMember member, EvaluationAction action, ActionRegarding? regarding, string blockId, Func<string, bool> isLeftOut)
+    {
+        return member.Activation switch
+        {
+            ActionActivation on => (string.Equals(on.ActionTypeCode, action.TypeCode, StringComparison.Ordinal), true),
+            MissedActivation on => (Records(on.Member, ContentCompletionOutcome.Missed), false),
+            OutcomeActivation on => (Records(on.Member, on.Outcome), false),
+            _ => (false, false),
+        };
+
+        bool Records(string key, ContentCompletionOutcome outcome) =>
+            regarding is not null && BlockKeys.IsMember(blockId, regarding.MemberKey, key) && regarding.Outcome == outcome && !isLeftOut(key);
     }
 
     private static IEnumerable<OpenBlock> OrderedBlocks(EvaluationContext ctx) =>
@@ -248,12 +298,16 @@ internal static class DeadlineFamilyEvaluator
         return new RuleRun(ctx, rule, ctx.Action.BaseDate, facts);
     }
 
-    private static MemberDates? BlockMember(OpenBlock block, string key, ActionRegarding? regarding, LocalDate actionBaseDate)
+    /// <summary>The left-out member <paramref name="key"/> of an open block; null when none was left out, or when the block holds the member after all.</summary>
+    private static LeftOutMember? LeftOutOf(OpenBlock block, IReadOnlyList<LeftOutMember> leftOut, string key) =>
+        block.Members.Any(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, key)) ? null : leftOut.FirstOrDefault(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, key));
+
+    private static MemberDates? BlockMember(OpenBlock block, IReadOnlyList<LeftOutMember> leftOut, string key, ActionRegarding? regarding, LocalDate actionBaseDate)
     {
         var member = block.Members.FirstOrDefault(m => BlockKeys.IsMember(block.BlockId, m.MemberKey, key));
         if (member is null)
         {
-            return null;
+            return LeftOutOf(block, leftOut, key) is { } absent ? new MemberDates(null, absent.DueDate, null, block.BlockId) : null;
         }
 
         // The completion Action about the member records its completion date: the Action's base date (design 6.2, closedByAction).

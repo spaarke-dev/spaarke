@@ -5,6 +5,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
@@ -249,6 +250,27 @@ public sealed class ClosureServiceTests
         result.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletionRefused, "closing again would not help");
         result.Refusal.ReasonCode.Should().Be(CompletionCodes.StampMismatch);
         _rig.WriteChecks.Should().NotContain(other, "the caller was never asked about the Action the Task was moved to");
+        _rig.Claims.Rows.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405an must-fire: the same close again after a person deleted the Action it recorded is refused with a reason of its own and a text that says what to do; nothing is recorded or evaluated")]
+    public async Task SameCloseAgain_ItsActionWasDeleted_IsRefusedWithItsOwnText()
+    {
+        (await CloseAsync(ClosureTestRig.TaskA)).Value.Should().NotBeNull();
+        var (key, claim) = _rig.Claims.Rows.Should().ContainSingle().Subject;
+        _rig.Claims.Rows.Clear();
+        _rig.Submitted.Clear();
+        var outcome = new ActionDeletionOutcome(key, claim.Create.SourceActionId, RunId: null);
+        var mark = RunRecorder.DeletionMarkRequest(new ActionDeletionMark(claim.Id, ClosureTestRig.Right, null, [], null, NodaTime.Instant.FromUtc(2027, 1, 16, 9, 0)) { Outcome = outcome },
+            ofPeriod: false, Guid.NewGuid()).Target;
+        mark["createdby"] = mark["modifiedby"] = new EntityReference("systemuser", ClosureTestRig.Engine);
+        _rig.ConfirmRuns[mark.Id] = mark;
+
+        var refusal = (await CloseAsync(ClosureTestRig.TaskA)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((422, ClosureCodes.CompletionRefused, "rules.completion.deleted_by_person"));
+        refusal.Detail.Should().Be(CompletionCodes.DeletedByPersonDetail);
         _rig.Claims.Rows.Should().BeEmpty();
         _rig.Submitted.Should().BeEmpty();
     }
@@ -645,6 +667,7 @@ public sealed class ClosureServiceTests
     [Theory(DisplayName = "405b must-fire: a Task whose source Action is empty and whose other stamps are the engine's is 422 source_action_deleted, from its own row alone; nothing written")]
     [InlineData("open")]
     [InlineData("filed under another Action since")]
+    [InlineData("filed under its own right since")]
     [InlineData("already closed")]
     public async Task EmptySourceAction_OnTheEnginesOwnTask_IsDeleted(string how)
     {
@@ -652,6 +675,12 @@ public sealed class ClosureServiceTests
             (await CloseAsync(ClosureTestRig.TaskA)).Refusal.Should().BeNull();
         if (how == "filed under another Action since")
             _rig.Rows[ClosureTestRig.TaskA][EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, _rig.AddOtherAction());
+        if (how == "filed under its own right since")
+        {
+            var task = _rig.Rows[ClosureTestRig.TaskA];
+            task[EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", task.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id);
+        }
+
         EmptyTheSourceAction();
         var (writes, submitted, asked) = (_rig.Writes.Count, _rig.Submitted.Count, 0);
         _rig.WriteChecks.Clear();

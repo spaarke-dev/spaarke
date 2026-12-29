@@ -28,7 +28,7 @@ internal static class CycleDateParameters
         ("grace", cycle.Grace?.Period.Text ?? string.Empty),
         ("endOfMonth", cycle.EndOfMonth ? "true" : "false"),
         ("roll", cycle.Roll.Mode + "|" + cycle.Roll.Calendar),
-        ("accumulatedAtGrant", cycle.AccumulatedAtGrant is { } accumulated ? accumulated.Mode + "|" + accumulated.DueOffset.Text + "|" + Number(accumulated.TermCount) : string.Empty),
+        ("accumulatedAtGrant", cycle.AccumulatedAtGrant is { } accumulated ? Accumulated(accumulated) : string.Empty),
         ("termsPerBlock", Number(cycle.TermsPerBlock)),
         ("inheritPaidTermsFromParent", cycle.InheritPaidTermsFromParent ? "true" : "false"),
     ];
@@ -54,6 +54,12 @@ internal static class CycleDateParameters
 
         return null;
     }
+
+    /// <summary>The payment after the grant. Its two optional members are in the text only when they move a date, so a stated <c>through: grant</c> is no difference.</summary>
+    private static string Accumulated(ParametersCycleAccumulatedAtGrant accumulated) =>
+        accumulated.Mode + "|" + accumulated.DueOffset.Text + "|" + Number(accumulated.TermCount)
+        + (accumulated.Through == ParametersCycleAccumulatedThrough.DueDay ? "|dueDay" : string.Empty)
+        + (accumulated.EndOfMonth ? "|endOfMonth" : string.Empty);
 
     private static string Number(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
 }

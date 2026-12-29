@@ -130,7 +130,11 @@ public sealed partial class EvaluateActionJobHandler
     /// <see cref="RulesRunState.MaxDiagnostics"/> (the stored ones are review-first, so the last one dropped is the least important), so a
     /// resumed run that stopped always says why.
     /// </summary>
-    internal static IReadOnlyList<RunDiagnostic> WithSubjectInactive(IReadOnlyList<RunDiagnostic>? stored, RulesRunState state)
+    internal static IReadOnlyList<RunDiagnostic> WithSubjectInactive(IReadOnlyList<RunDiagnostic>? stored, RulesRunState state) =>
+        WithLast(stored, RunDiagnostics.SubjectInactive(), state);
+
+    /// <summary><see cref="WithSubjectInactive"/> for any diagnostic that says why a run ended (task 405an).</summary>
+    private static IReadOnlyList<RunDiagnostic> WithLast(IReadOnlyList<RunDiagnostic>? stored, RunDiagnostic last, RulesRunState state)
     {
         var kept = RunDiagnostics.ReviewFirst(stored ?? []);
         if (kept.Count >= RulesRunState.MaxDiagnostics)
@@ -139,6 +143,6 @@ public sealed partial class EvaluateActionJobHandler
             state.DiagnosticsTruncated = true;
         }
 
-        return [.. kept, RunDiagnostics.SubjectInactive()];
+        return [.. kept, last];
     }
 }

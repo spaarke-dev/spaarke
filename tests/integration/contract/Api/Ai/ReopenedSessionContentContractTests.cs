@@ -623,6 +623,7 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
         {
             services.AddSingleton<SprkChatAgentFactory>(_agents);
             services.AddHttpContextAccessor();
+            services.AddScoped(Dispatcher);
         });
         _session = Guid.NewGuid().ToString("N");
         WarmStoreAnswers(host, null);
@@ -1144,19 +1145,73 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ASessionThatIsGoneAtTheEndOfATurn_IsNotCreatedAgain()
+    public async Task WhatIsSavedToTheSessionWhileTheMessagesOfATurnAreRecorded_StaysTogetherWithThem()
     {
-        _agents.DuringTurn = () =>
+        await LedgerAsync(session => session with { DocumentId = Document().ToString("D") });
+        var next = Document();
+        _host.Repo.Setup(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()))
+            .Returns((ChatMessage message, CancellationToken _) => _host.ChangeSessionAsync(_session, session => message.Role == ChatMessageRole.User
+                ? session with { UploadedFiles = [new ChatSessionFile("file-1", "Acme.docx", "text/plain", 1, "", DateTimeOffset.UnixEpoch)] }
+                : session with
+                {
+                    DocumentId = next.ToString("D"),
+                    Outputs = [Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument }],
+                }));
+
+        await SendMessageAsync();
+
+        var stored = (await _host.ReadSessionAsync(_session))!;
+        stored.UploadedFiles.Should().ContainSingle(file => file.FileId == "file-1");
+        stored.DocumentId.Should().Be(next.ToString("D"));
+        stored.Outputs.Should().ContainSingle(output => output.Key == "sum@t1");
+        stored.Title.Should().Be("Shorter, please.");
+        stored.Messages.Select(message => (message.SequenceNumber, message.Role, message.Content)).Should().Equal(
+            (1, ChatMessageRole.User, "Shorter, please."), (2, ChatMessageRole.Assistant, ChatAgentRouteProofFixture.AgentAnswer));
+    }
+
+    [Fact]
+    public async Task ATurn_RunsOnTheDocumentItStartedWith_WhenTheSessionIsSwitchedWhileItsMatterIsRecorded()
+    {
+        var (before, after) = (Document(), Document());
+        await LedgerAsync(session => session with
+        {
+            DocumentId = before.ToString("D"),
+            HostContext = new ChatHostContext("matter", _host.Readable(MatterSet).ToString("D")),
+        });
+        _host.Repo.Setup(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()))
+            .Returns((ChatMessage message, CancellationToken _) => message.Role == ChatMessageRole.System
+                ? _host.ChangeSessionAsync(_session, session => session with { DocumentId = after.ToString("D") })
+                : Task.CompletedTask);
+
+        await SendMessageAsync();
+
+        _agents.CreatedFor.Should().Equal(before.ToString("D"));
+        var stored = (await _host.ReadSessionAsync(_session))!;
+        stored.DocumentId.Should().Be(after.ToString("D"));
+        stored.Messages.Select(message => (message.SequenceNumber, message.Role)).Should().Equal(
+            (1, ChatMessageRole.System), (2, ChatMessageRole.User), (3, ChatMessageRole.Assistant));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASessionThatIsGoneAtTheEndOfATurn_IsNotCreatedAgain_AndIsReportedAsDeletedOnlyWhenMarked(bool markedDeleted)
+    {
+        _agents.DuringTurn = async () =>
         {
             _host.Repo.Setup(r => r.GetSessionAsync(Tenant, _session, It.IsAny<CancellationToken>())).ReturnsAsync((ChatSession?)null);
-            return new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ITenantCache>().RemoveAsync(Tenant, "session", _session, 1);
+            var redis = new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ITenantCache>();
+            await redis.RemoveAsync(Tenant, "session", _session, 1);
+            await redis.SetAsync(Tenant, "deleted-session", _session, 1, markedDeleted, TimeSpan.FromMinutes(5));
         };
         var message = Request(HttpMethod.Post, "messages");
         message.Content = JsonContent.Create(new { message = "Shorter, please." });
 
         var response = await _host.SendAsync(message);
 
-        (await response.Content.ReadAsStringAsync()).Should().Contain("[session.deleted]");
+        var stream = await response.Content.ReadAsStringAsync();
+        stream.Should().Contain("\"type\":\"error\"");
+        stream.Contains("[session.deleted]", StringComparison.Ordinal).Should().Be(markedDeleted);
         (await _host.ReadSessionAsync(_session)).Should().BeNull();
         _host.Repo.Verify(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()), Times.Never());
     }
@@ -1333,7 +1388,145 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
         _host.Access.Calls.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task WhatIsSavedToTheSessionWhileAnActionRuns_StaysWhenItsResultIsSaved()
+    {
+        await LedgerAsync(session => session with { Title = "New chat" }, Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument });
+        var next = Document();
+        _duringAction = async () =>
+        {
+            var rename = Request(HttpMethod.Patch, "");
+            rename.Content = JsonContent.Create(new { title = "Acme lease" });
+            (await _host.SendAsync(rename)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            await SwitchAsync(new { documentId = next.ToString("D") });
+            await _host.ChangeSessionAsync(_session, session => session with
+            {
+                UploadedFiles = [new ChatSessionFile("file-1", "Acme.docx", "text/plain", 1, "", DateTimeOffset.UnixEpoch)],
+                Messages = [new ChatMessage("m1", _session, ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+            });
+        };
+
+        await DispatchAsync("sum@t1");
+
+        var stored = (await _host.ReadSessionAsync(_session))!;
+        stored.Outputs!.Select(output => output.Key).Should().Equal("sum@t1", $"{ActionBinding}@t2");
+        stored.Messages.Should().ContainSingle(message => message.Content == "And the deposit?");
+        stored.Title.Should().Be("Acme lease");
+        stored.DocumentId.Should().Be(next.ToString("D"));
+        stored.UploadedFiles.Should().ContainSingle(file => file.FileId == "file-1");
+        stored.ContextFingerprints.Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task AnActionThatEndsWhileAnotherRuns_KeepsItsResult()
+    {
+        await LedgerAsync(session => session, Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument });
+        _duringAction = async () =>
+        {
+            _duringAction = () => Task.CompletedTask;
+            await DispatchAsync("sum@t1");
+        };
+
+        await DispatchAsync("sum@t1");
+
+        (await OutputKeysAsync()).Should().Equal("sum@t1", $"{ActionBinding}@t2", $"{ActionBinding}@t3");
+    }
+
+    [Theory]
+    [InlineData("document")]
+    [InlineData("additional document")]
+    [InlineData("host record")]
+    [InlineData("analysis")]
+    public async Task TheResultOfAnAction_BelongsToWhatTheSessionWasAboutWhenTheActionStarted(string about)
+    {
+        var (before, after) = (Document(), Document());
+        await LedgerAsync(session => about switch
+        {
+            "document" => session with { DocumentId = before.ToString("D") },
+            "additional document" => session with { AdditionalDocumentIds = [before.ToString("D")] },
+            "host record" => session with { HostContext = new ChatHostContext("sprk_matter", _host.Readable(MatterSet).ToString("D")) },
+            _ => session with
+            {
+                HostContext = new ChatHostContext("sprk_analysis", _host.Analysis(("sprk_regardingmatter", _host.Readable(MatterSet))).ToString("D")),
+            },
+        }, Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument });
+        var started = SessionLedger.DocumentRefOf((await _host.ReadSessionAsync(_session))!);
+        _duringAction = () => _host.ChangeSessionAsync(_session, session => session with
+        {
+            DocumentId = after.ToString("D"),
+            AdditionalDocumentIds = null,
+            HostContext = null,
+        });
+
+        await DispatchAsync("sum@t1");
+
+        started.Should().NotBe(SessionLedger.NoDocument);
+        (await RowsAsync()).Should().HaveCount(2).And.Subject.Last().DocumentRef.Should().Be(started);
+    }
+
+    [Fact]
+    public async Task ASessionDeletedWhileAnActionRuns_StaysDeleted_AndTheActionAnswers404()
+    {
+        await using var host = await StartWithAStoredSessionAsync();
+        await host.ChangeSessionAsync(_session, session => session with { Outputs = [Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument }] });
+        _duringAction = async () =>
+        {
+            (await host.SendAsync(Request(HttpMethod.Delete, ""))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            host.SessionStore.Invocations.Clear();
+        };
+
+        var response = await host.SendAsync(ActionOver("sum@t1"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        VerifyNothingSaved(host);
+        (await host.SendAsync(Request(HttpMethod.Get, "tabs"))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("answers 503")]
+    [InlineData("times out")]
+    [InlineData("cancels the read itself")]
+    public async Task AStoreThatCannotBeReadWhenAnActionEnds_FailsTheAction_AndIsNotReportedAsAMissingSession(string store)
+    {
+        await using var host = await StartWithAStoredSessionAsync();
+        await host.ChangeSessionAsync(_session, session => session with { Outputs = [Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument }] });
+        _duringAction = async () =>
+        {
+            await StoreFailsAsync(host, store);
+            host.SessionStore.Invocations.Clear();
+        };
+
+        var response = await host.SendAsync(ActionOver("sum@t1"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeAsync(response)).Should().Be("session.store-unavailable");
+        VerifyNothingSaved(host);
+    }
+
+    private static void VerifyNothingSaved(ChatAuthHost host) => host.SessionStore.Verify(c => c.UpsertItemAsync(
+        It.IsAny<StoredSession>(), It.IsAny<PartitionKey?>(), It.IsAny<ItemRequestOptions>(), It.IsAny<CancellationToken>()), Times.Never());
+
+    /// <summary>The session is in neither Redis entry any more and the warm store fails as <paramref name="store"/> says.</summary>
+    private async Task StoreFailsAsync(ChatAuthHost host, string store)
+    {
+        WarmStoreAnswers(host, store switch
+        {
+            "times out" => new TaskCanceledException("test", new TimeoutException()),
+            "cancels the read itself" => new OperationCanceledException("test"),
+            _ => new CosmosException("test", HttpStatusCode.ServiceUnavailable, 0, "", 0)
+        });
+        await host.WithServicesAsync(async services =>
+        {
+            var redis = services.GetRequiredService<ITenantCache>();
+            await redis.RemoveAsync(Tenant, "session", _session, 1);
+            await redis.RemoveAsync(Tenant, "stored-session", _session, 1);
+        });
+    }
+
     // ── helpers ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>What happens to the session while the model of an action works.</summary>
+    private Func<Task> _duringAction = () => Task.CompletedTask;
 
     private static readonly Guid ActionBinding = Guid.Parse("5d0c1a52-0000-4000-8000-000000004636");
 
@@ -1365,7 +1558,11 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
                 It.IsAny<AnalysisAction>(), It.IsAny<BoundInputs>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
             .Callback((AnalysisAction _, BoundInputs inputs, LinearRunContext _, CancellationToken _) =>
                 _operands.Add(TextIn(inputs.Operand.Input!.Value)))
-            .ReturnsAsync(Element(new { summary = "Shorter." }));
+            .Returns(async () =>
+            {
+                await _duringAction();
+                return Element(new { summary = "Shorter." });
+            });
         var runRows = new Mock<IGenericEntityService>();
         runRows.Setup(d => d.UpsertAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Callback((Entity row, CancellationToken _) => _runRows.Add(row))
@@ -1410,11 +1607,18 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
     /// <summary>Runs the action over the ledger row <paramref name="key"/> through the route and returns the stream.</summary>
     private Task<string> DispatchAsync(string key) => DispatchAsync(new { ledger_resolution = new { key } });
 
-    private async Task<string> DispatchAsync(object args)
+    private HttpRequestMessage ActionOver(string key) => Action(new { ledger_resolution = new { key } });
+
+    private HttpRequestMessage Action(object args)
     {
         var request = Request(HttpMethod.Post, "dispatch");
         request.Content = JsonContent.Create(new { bindingId = ActionBinding, args });
-        var response = await _host.SendAsync(request);
+        return request;
+    }
+
+    private async Task<string> DispatchAsync(object args)
+    {
+        var response = await _host.SendAsync(Action(args));
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         return await response.Content.ReadAsStringAsync();
     }

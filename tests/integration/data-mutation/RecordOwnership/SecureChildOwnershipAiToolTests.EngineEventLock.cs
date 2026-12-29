@@ -242,7 +242,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
             .And.NotContain("owner could not be decided");
     }
 
-    [Fact(DisplayName = "405b switch off: the chat update tool completes a renewal Task as before, and its stamps are never read")]
+    [Fact(DisplayName = "405b switch off: the chat update tool completes a renewal Task as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]
     public async Task UpdateTool_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
     {
         AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
@@ -253,7 +253,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
         result.Success.Should().BeTrue(result.ErrorMessage);
         _user.Patches.Should().ContainSingle();
-        _renewalTasks.Asked.Should().BeEmpty();
+        _renewalTasks.Asked.Should().ContainSingle();
     }
 
     [Theory(DisplayName = "405h: the chat update tool cannot change the base date of an engine event, and says so; a person's and a System event's it changes")]

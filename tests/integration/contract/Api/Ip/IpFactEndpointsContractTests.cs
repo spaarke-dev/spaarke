@@ -181,7 +181,7 @@ public class IpFactEndpointsContractTests
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var document = body.RootElement;
-        document.GetProperty("contractVersion").GetString().Should().Be("1.9.0");
+        document.GetProperty("contractVersion").GetString().Should().Be("1.13.0");
         document.GetProperty("rightId").GetString().Should().Be(IpFactsScenario.Open.ToString("D"));
         document.GetProperty("ipType").GetString().Should().Be("PATENT");
         document.GetProperty("filingType").GetProperty("routeCode").GetString().Should().Be("PCT_NATIONAL_PHASE");
@@ -323,6 +323,33 @@ public class IpFactEndpointsContractTests
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("server_error").And.NotContain(Message).And.NotContain(nameof(TimeoutException)).And.NotContain(new IpFamilyUnreadException().Message);
         body.Should().NotContainEquivalentOf(IpFactsScenario.FamilyId.ToString("D")).And.NotContainEquivalentOf(IpFactsScenario.FamilyId.ToString("N"));
+    }
+
+    /// <summary>
+    /// Contract 1.11.0: a fault while a filing date's parent is read answers as the same fault of any other read of the document, body and all: nothing says which row, or that there is one.
+    /// </summary>
+    [Fact]
+    public async Task GetFacts_WhenAFilingDatesParentCannotBeReadNow_AnswersAsAnyFailedRead_AndSaysNothingOfThatParent()
+    {
+        var other = new IpFactsScenario();
+        other.World.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ipownership"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("the ownership rows"));
+        var expected = await GetAsync(other, other.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read), IpFactsScenario.Open);
+
+        var pct = Guid.NewGuid();
+        var scenario = new IpFactsScenario();
+        scenario.World.Row("sprk_ipright", IpFactsScenario.ReadableTarget)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", pct);
+        scenario.World.Entities.Setup(e => e.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_ipright" && q.Criteria.Conditions.Any(c => c.Values.Contains(pct))), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException($"the PCT application {pct:D}"));
+        var probe = scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read).AnswerAppOnly(IpFactsScenario.CallerSystemUser, Set, pct, AccessRights.Read);
+
+        var answer = await GetAsync(scenario, probe, IpFactsScenario.Open);
+
+        expected.Status.Should().Be(HttpStatusCode.InternalServerError, "the test's premise");
+        (answer.Status, answer.ContentType, WithoutItsId(answer.Body)).Should().Be((expected.Status, expected.ContentType, WithoutItsId(expected.Body)));
+        answer.Body.Should().NotContain(pct.ToString("D")).And.NotContain("PCT");
+        static string WithoutItsId(string body) => System.Text.RegularExpressions.Regex.Replace(body, "\"correlationId\":\"[^\"]*\"", "");
     }
 
     // =====================================================================================

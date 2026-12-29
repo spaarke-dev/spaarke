@@ -215,6 +215,42 @@ describe('DocketTimelineWidgetView - right', () => {
     expect(proj).toHaveTextContent('Rule US-PAT-MAINT v4 (sha256:bbbbbbbbbbbb');
   });
 
+  it('a corrected Action says so in words, and one that could not be checked says that; no other row does', async () => {
+    const corrected = 'Corrected: the outcome of this renewal period was changed afterwards.';
+    const notChecked = 'It could not be checked whether this Action was corrected. Try again.';
+    const base = fakeService();
+    const read = await base.getRightTimeline(RIGHT, true);
+    if (!read.ok) throw new Error('the fixture is a successful read');
+    const service = fakeService({
+      getRightTimeline: jest.fn().mockResolvedValue({
+        ok: true,
+        value: {
+          ...read.value,
+          entries: [
+            actualTask({
+              eventId: 'a-1',
+              kind: 'Action',
+              memberKey: null,
+              correction: { code: 'rules.timeline.action_corrected', message: corrected },
+            }),
+            actualTask({
+              eventId: 'a-2',
+              kind: 'Action',
+              memberKey: null,
+              correction: { code: 'rules.timeline.correction_not_read', message: notChecked },
+            }),
+            actualTask({ eventId: 'a-3', kind: 'Action', memberKey: null }),
+          ],
+        },
+      }),
+    });
+    renderView(service);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(rows()[0]).toHaveTextContent(corrected);
+    expect(rows()[1]).toHaveTextContent(notChecked);
+    expect(screen.getAllByTestId('docket-timeline-correction')).toHaveLength(2);
+  });
+
   it('real wins: a projected item of the same rule key and member key as a real engine Task is not shown', async () => {
     const service = fakeService({
       getRightTimeline: jest.fn().mockResolvedValue({
@@ -413,6 +449,7 @@ describe('DocketTimelineWidgetModel', () => {
       'ExpectedMilestoneRecorded',
       'FirstApplicationTypeNotCounted',
       'RenewalPeriodPassedOver',
+      'NoRenewalRule',
       'NotStarted',
     ];
     const titles = kinds.map(diagnosticTitle);
@@ -469,6 +506,21 @@ describe('DocketTimelineWidgetModel', () => {
       ['Note', 'Text of a later server.'],
     ]);
     expect(notes.map(n => n.title).join(' ')).not.toMatch(/missed/i);
+  });
+
+  it('405am: a right no renewal rule applies to says so, with the server text', () => {
+    const message =
+      'No renewal rule was found for this right (IT, XX-PAT-VAL), so no renewal dates are projected. Please check with the office whether a renewal fee is due.';
+    const notes = buildNotes(
+      [],
+      [
+        {
+          rightId: RIGHT,
+          projection: { ...rightTimeline([]).projection!, diagnostics: [{ kind: 'NoRenewalRule', message }] },
+        },
+      ]
+    );
+    expect(notes.map(n => [n.title, n.message])).toEqual([['No renewal rule found', message]]);
   });
 
   it('projected items are left out when not asked for', () => {

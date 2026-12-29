@@ -27,6 +27,7 @@ public class IpRenewalActionCodeGuardTests
     {
         $"{Key}::EngineActionCodeOf",
         $"{Key}::StandingActionCodeOf",
+        $"{Key}::WithdrawalActionCode",
     };
 
     private static readonly HashSet<string> PeriodCloseCodes = new(
@@ -39,7 +40,7 @@ public class IpRenewalActionCodeGuardTests
         $"{Key}::TrueOutcomeActionCode",
     };
 
-    /// <summary>"File Type::Method" of every load of a renewal code outside the catalog and the two mapping methods.</summary>
+    /// <summary>"File Type::Method" of every load of a renewal code outside the catalog and the three mapping methods.</summary>
     internal static List<string> Problems(IEnumerable<IlCallScan.FileLoad> loads) => Problems(loads, Codes, AllowedMethods);
 
     private static List<string> Problems(IEnumerable<IlCallScan.FileLoad> loads, HashSet<string> codes, HashSet<string> allowedMethods) =>
@@ -57,10 +58,10 @@ public class IpRenewalActionCodeGuardTests
         return nested < 0 ? type : type[..nested];
     }
 
-    [Fact(DisplayName = "Task 064a: only the catalog and the key helper's two mapping methods load a renewal decision code")]
+    [Fact(DisplayName = "Task 064a: only the catalog and the key helper's three mapping methods load a renewal decision code")]
     public void OnlyTheCatalogAndTheKeyHelperLoadARenewalCode()
     {
-        Assert.Equal(new[] { "ip-renewal-abandon", "ip-renewal-do-not-renew", "ip-renewal-hold", "ip-renewal-pay" }, Codes.Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "ip-renewal-abandon", "ip-renewal-do-not-renew", "ip-renewal-hold", "ip-renewal-pay", "ip-renewal-standing-withdrawn" }, Codes.Order(StringComparer.Ordinal));
 
         var loads = IlCallScan.FileLoads(typeof(Program).Assembly.Location);
 
@@ -68,6 +69,7 @@ public class IpRenewalActionCodeGuardTests
         // Must-not-fire on the real allowed sites: the helper's mapping methods do load the codes.
         Assert.Contains(loads, l => l.Method == $"{Key}::StandingActionCodeOf" && l.Value == DecisionActionCatalog.IpRenewalDoNotRenewCode);
         Assert.Contains(loads, l => l.Method == $"{Key}::EngineActionCodeOf" && l.Value == DecisionActionCatalog.IpRenewalHoldCode);
+        Assert.Contains(loads, l => l.Method == $"{Key}::WithdrawalActionCode" && l.Value == DecisionActionCatalog.IpRenewalStandingWithdrawnCode);
     }
 
     [Fact(DisplayName = "Close a period by hand: only the catalog and the key helper's three mapping methods load one of its codes; controls fire and pass")]

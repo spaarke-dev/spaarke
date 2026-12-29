@@ -1,7 +1,9 @@
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Sessions;
@@ -222,7 +224,9 @@ internal static class ComposeActiveDocumentEndpoints
                     DocumentSessionId: identity.DocumentSessionId));
             }
 
-            var updated = session with { ActiveDocument = identity };
+            // Added to the session as it is stored now: reading the document takes time.
+            var stored = await sessionManager.GetSessionToSaveAsync(tenantId, sessionKey!, ct).ConfigureAwait(false);
+            var updated = stored with { ActiveDocument = identity };
             await sessionManager.UpdateSessionCacheAsync(updated, ct).ConfigureAwait(false);
 
             // DEF-11 doc-session dispatch fix (spaarkeai-compose-r2): the Compose "document session"
@@ -257,6 +261,13 @@ internal static class ComposeActiveDocumentEndpoints
                 "Compose active-document not recorded: session={SessionId}, code={Code} TraceId={TraceId}",
                 body.SessionId, DeletedSessionMarker.SessionDeletedCode, httpContext.TraceIdentifier);
             return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+        }
+        catch (SdapProblemException ex) when (ex.Code == SessionPersistenceService.StoreUnavailableCode)
+        {
+            logger.LogWarning(
+                "Compose active-document not recorded: session={SessionId}, code={Code} TraceId={TraceId}",
+                body.SessionId, ex.Code, httpContext.TraceIdentifier);
+            return SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
         }
         catch (Exception ex)
         {

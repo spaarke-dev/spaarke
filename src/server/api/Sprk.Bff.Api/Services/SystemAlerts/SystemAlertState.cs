@@ -167,7 +167,7 @@ public static class SystemAlertState
     private static object OrClear(object? value) => value ?? DBNull.Value;
 
     /// <summary>The id when it has the shape of one (letters, digits and <c>- _ . : |</c>, no spaces) and fits the column; else null.</summary>
-    private static string? TechnicalIdOrNull(string? value) =>
+    internal static string? TechnicalIdOrNull(string? value) =>
         value?.Trim() is { Length: > 0 and <= MaxCorrelationIdLength } id
         && id.All(character => char.IsAsciiLetterOrDigit(character) || "-_.:|".Contains(character))
             ? id

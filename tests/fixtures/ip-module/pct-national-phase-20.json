@@ -70,7 +70,8 @@
         "normalised": "USNP2026001"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -91,7 +92,8 @@
         "normalised": "EPNP2026002"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -110,7 +112,8 @@
         "normalised": "CNNP2026003"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -129,7 +132,8 @@
         "normalised": "JPNP2026004"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -148,7 +152,8 @@
         "normalised": "KRNP2026005"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -167,7 +172,8 @@
         "normalised": "CANP2026006"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -186,7 +192,8 @@
         "normalised": "AUNP2026007"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -205,7 +212,8 @@
         "normalised": "INNP2026008"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -224,7 +232,8 @@
         "normalised": "BRNP2026009"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -243,7 +252,8 @@
         "normalised": "MXNP2026010"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -262,7 +272,8 @@
         "normalised": "ILNP2026011"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -281,7 +292,8 @@
         "normalised": "SGNP2026012"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -300,7 +312,8 @@
         "normalised": "ZANP2026013"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -319,7 +332,8 @@
         "normalised": "NZNP2026014"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -338,7 +352,8 @@
         "normalised": "TRNP2026015"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -357,7 +372,8 @@
         "normalised": "IDNP2026016"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -376,7 +392,8 @@
         "normalised": "VNNP2026017"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -395,7 +412,8 @@
         "normalised": "SANP2026018"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -414,7 +432,8 @@
         "normalised": "UANP2026019"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",
@@ -433,7 +452,8 @@
         "normalised": "EGNP2026020"
       },
       "internationalNumber": null,
-      "filingDate": "2027-07-15",
+      "filingDate": "2026-01-10",
+      "nationalPhaseEntryDate": "2027-07-15",
       "priorityDate": "2025-01-15",
       "stage": "Draft",
       "expectedLifecycle": "Planned",

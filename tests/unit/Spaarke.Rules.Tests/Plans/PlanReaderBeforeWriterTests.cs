@@ -25,7 +25,7 @@ public sealed class PlanReaderBeforeWriterTests
     private static readonly string[] FirstFixtures =
     [
         "CreateTaskIntent.alternative", "CreateTaskIntent.closedOutcome", "PlanAlternative=DoNotPayRecord", "PlanAlternative=OpenTasks",
-        "PlanDiagnosticKind=Abandoned", "PlanDiagnosticKind=FirstApplicationTypeNotCounted", "PlanDiagnosticKind=OutsideRuleRange", "PlanDiagnosticKind=ReinstatementDesignItems",
+        "PlanDiagnosticKind=Abandoned", "PlanDiagnosticKind=FirstApplicationTypeNotCounted", "PlanDiagnosticKind=LeftOutByPerson", "PlanDiagnosticKind=OutsideRuleRange", "PlanDiagnosticKind=ReinstatementDesignItems",
         "PlanDiagnosticKind=ReinstatementNotTrusted", "PlanDiagnosticKind=RenewalPeriodPassedOver", "PlanDiagnosticKind=RuleNotMatched", "PlanDiagnosticKind=ScopeOff",
         "PlanDiagnosticKind=SeriesComplete", "RaiseRenewalIntent.standingDecision",
     ];

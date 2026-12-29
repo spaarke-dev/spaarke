@@ -22,7 +22,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// does not exist and a right they cannot read all answer the one 404 (<see cref="IpErrorCodes.RecordNotFound"/>); their own Dataverse
 /// failure keeps its status (403 for a denied delete). The check reads the filing type and the stage as the caller too
 /// (<see cref="OwnedChildWrite.CallerDisplayRecords"/>), and fails closed: a read that fails is never taken as "no required link"
-/// (500 <see cref="IpErrorCodes.CheckFailed"/> or the caller's failure), and nothing is deleted.</para>
+/// (500 <see cref="IpErrorCodes.CheckFailed"/> or the caller's failure), and nothing is deleted. After the caller's read of the right, its filing type must
+/// be what the application reads: a difference, or a read of the application that fails, is that same 500. A stage the caller's read does not show counts as not Planned.</para>
 /// <para><b>Component justification (CLAUDE.md §10, §11).</b> <i>Existing:</i> the generic delete paths (the chat delete tool and the
 /// playbook compensations), which cannot run an IP rule. <i>Extension:</i> the IP routes file (<c>IpEndpoints</c>, the typed key-field
 /// change's group) takes one more typed operation; no new service or DI registration, this is a static class like
@@ -77,6 +78,26 @@ internal static class IpLinkChange
             [IpIdentity.FilingTypeColumn] = GuidOf(rightRow, IpFilingTypeReader.LookupSelect(IpIdentity.FilingTypeColumn)),
             [IpClassificationRules.StageColumn] = GuidOf(rightRow, IpFilingTypeReader.LookupSelect(IpClassificationRules.StageColumn)),
         };
+
+        // ── The filing type as the application reads it: the rule goes by it, so a difference, or no answer, decides nothing ─────────────
+        bool? same = null;
+        var fault = "none";
+        try
+        {
+            if (await entities.RetrieveAsync(IpFamilyInvariant.RightTable, rightId, [IpIdentity.FilingTypeColumn], ct).ConfigureAwait(false) is { } stored)
+                same = values[IpIdentity.FilingTypeColumn] as Guid? == IpFilingTypeReader.LookupOf(stored, IpIdentity.FilingTypeColumn);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        if (same is not true)
+        {
+            logger.LogError("[IP-LINK-DELETE] link {Id}: the caller's read of its right could not be confirmed as the application's; nothing was deleted | Column: {Column} | Answered: {Answered} | Fault: {Fault} (traceId={TraceId})",
+                id, IpIdentity.FilingTypeColumn, same is not null, fault, traceId);
+            return Unreadable("A check could not be completed, so nothing was deleted.", traceId);
+        }
 
         // ── The right's links (all of them: a second link of the required type keeps the right valid) ────────────────
         var links = await user.GetAsync(

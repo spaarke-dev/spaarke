@@ -142,6 +142,16 @@ internal sealed record ChangeSetItem
     /// </summary>
     public Guid? ActionRightId { get; private init; }
 
+    /// <summary>
+    /// Task 405ad (rule 22a): the Action whose plan gives this date, when the Task's source Action (<see cref="Key"/>) was corrected and another completion Action of
+    /// the same period answers. <see langword="null"/>: the source Action's own plan. The Task keeps its source Action, its key and its seal's right and period. A
+    /// build that does not know the member refuses the stored set. An id only.
+    /// </summary>
+    public Guid? AnsweringActionId { get; private init; }
+
+    /// <summary>The Action whose plan, recorded inputs and facts the date goes by.</summary>
+    internal Guid PlannedByActionId => AnsweringActionId ?? Key.SourceActionId;
+
     /// <summary>A date change of <paramref name="column"/> on the matched Task <paramref name="taskId"/>.</summary>
     internal static ChangeSetItem Changed(
         Guid taskId, string column, DateOnly? before, DateOnly after, ChangeSetMatchKey key, string newIntentId,
@@ -226,6 +236,9 @@ internal sealed record ChangeSetItem
     /// <summary>The same item, naming <paramref name="actionRightId"/> as its source Action's right (a test of a set that carries another).</summary>
     internal ChangeSetItem WithActionRight(Guid? actionRightId) => this with { ActionRightId = actionRightId };
 
+    /// <summary>The same item with <paramref name="answeringActionId"/> as the Action whose plan gives its date (null: the source Action's own).</summary>
+    internal ChangeSetItem AnsweredBy(Guid? answeringActionId) => this with { AnsweringActionId = answeringActionId };
+
     /// <summary>Why the item cannot be stored or applied, or <see langword="null"/> when it can.</summary>
     internal string? Problem()
     {
@@ -233,6 +246,9 @@ internal sealed record ChangeSetItem
             return "the matching key is required";
         if (Key.Problem() is { } keyProblem)
             return keyProblem;
+        if (AnsweringActionId is { } answering
+            && (answering == Guid.Empty || answering == Key.SourceActionId || Kind is not (ChangeSetItemKind.Changed or ChangeSetItemKind.Unchanged) || !IsGuardedPeriodTask()))
+            return "only a date of a renewal period's Task names another Action that answers";
 
         switch (Kind)
         {
@@ -375,13 +391,28 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     public IReadOnlyList<ActionRenewalInputs> Renewals { get; init; } = [];
 
     /// <summary>
-    /// What the date of <paramref name="item"/> (its Task, column and <see cref="ChangeSetItem.After"/>) was made from: the entry of its source Action, or
-    /// <see langword="null"/> when none was recorded.
+    /// Task 405ad: the Actions the set leaves out because it could not be told whether they were corrected, each once, none of them held as secure. Part of
+    /// <see cref="ErrorCount"/>. With any, the set is incomplete (<see cref="RecalculationCodes.IncompleteText"/>), and applying it does not settle them.
+    /// </summary>
+    public IReadOnlyList<OmittedAction> Omitted { get; init; } = [];
+
+    /// <summary>
+    /// Task 405ad: the Actions the set does not calculate because it cannot be told which right they are about, or because their source Action was deleted, counted by reason, in the order of the codes. Not part of
+    /// <see cref="ErrorCount"/> and not in <see cref="SecureWaiting"/>. The report carries it; a set stored before it did has none.
+    /// </summary>
+    public IReadOnlyList<NotCalculatedActions> NotCalculated { get; init; } = [];
+
+    /// <summary>The text a person reads for <see cref="NotCalculated"/>; null when there are none.</summary>
+    internal string? NotCalculatedText => NotCalculatedActions.TextOf(NotCalculated);
+
+    /// <summary>
+    /// What the date of <paramref name="item"/> (its Task, column and <see cref="ChangeSetItem.After"/>) was made from: the entry of the Action whose plan gives it
+    /// (<see cref="ChangeSetItem.PlannedByActionId"/>), or <see langword="null"/> when none was recorded.
     /// </summary>
     internal ActionRenewalInputs? RenewalOf(ChangeSetItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return Renewals.FirstOrDefault(r => r.ActionId == item.Key.SourceActionId);
+        return Renewals.FirstOrDefault(r => r.ActionId == item.PlannedByActionId);
     }
 
     /// <summary>
@@ -427,6 +458,13 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
         if (Renewals.Select(r => r.Problem()).FirstOrDefault(p => p is not null) is { } renewalProblem)
             return renewalProblem;
 
+        if (Omitted is null || Omitted.Any(o => o is null || o.Problem() is not null) || Omitted.DistinctBy(o => o.ActionId).Count() != Omitted.Count)
+            return "a change set names each omitted Action once, with its code";
+        if (NotCalculated is null || NotCalculated.Any(n => n is null || n.Problem() is not null) || NotCalculated.DistinctBy(n => n.Code).Count() != NotCalculated.Count)
+            return "a change set counts the Actions it does not calculate once per known reason";
+        if (NotSelectedCount + Omitted.Count > ErrorCount)
+            return "the omitted Actions are part of the error count";
+
         for (var i = 0; i < Items.Count; i++)
         {
             if (Items[i] is null)
@@ -439,7 +477,7 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
         if (Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.Unchanged).GroupBy(i => (i.TaskId, i.Column)).Any(g => g.Count() > 1))
             return "a Task's column appears in more than one changed or unchanged item";
         if (Items.Where(i => i.Kind is ChangeSetItemKind.Changed or ChangeSetItemKind.Unchanged).GroupBy(i => i.TaskId)
-            .Any(g => g.Select(i => (i.Key, i.NewRuleVersion, i.NewContentHash)).Distinct().Count() > 1))
+            .Any(g => g.Select(i => (i.Key, i.AnsweringActionId, i.NewRuleVersion, i.NewContentHash)).Distinct().Count() > 1))
             return "the changed and unchanged items of one Task disagree on its key or stamp";
 
         // D8: one row has one stamp, so every changed item of a Task carries the same key, intent, new stamp and earlier stamp.

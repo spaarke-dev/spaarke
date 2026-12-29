@@ -78,6 +78,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     /// <summary>The app-only reads of the raiser and writer: the right as the create wrote it, the filing type's code, and no Action yet.</summary>
     private EntityCollection RaiseRead(QueryExpression q)
     {
+        if (q.EntityName == IpCreatingActionWriter.Table)
+            return new EntityCollection(); // no Action at the right's ids yet
         var id = (Guid)q.Criteria.Conditions.Single().Values.Single();
         switch (q.EntityName)
         {
@@ -99,7 +101,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             case IpCreatingActionRaiser.FilingTypeTable:
                 return new EntityCollection([new Entity(q.EntityName, id) { [IpCreatingActionRaiser.CreatingActionCodeColumn] = IpCreatingActionRaiser.FilingCode }]);
             default:
-                return new EntityCollection(); // sprk_event: no Action at the id yet
+                throw new InvalidOperationException($"Unexpected read of {q.EntityName}");
         }
     }
 
@@ -129,8 +131,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         var rightId = outcome.CreatedId!.Value;
         _engineCalls.Should().ContainSingle("the service's tail raises CREATED once for the created right")
-            .Which.Should().Be((IpCreatingActionWriter.ActionIdOf(rightId, IpCreatingTrigger.Created), rightId, IpCreatingTrigger.Created));
-        _raiserRightReads.Should().Equal([rightId], "the family a one-member create makes first is not a right and raises nothing");
+            .Which.Should().Be((IpCreatingActionWriter.ActionIdOf(rightId, IpCreatingTrigger.Created, IpCreatingActionRaiser.FilingCode), rightId, IpCreatingTrigger.Created));
+        _raiserRightReads.Should().Equal([rightId, rightId], "the one raise reads its right before the Action is written and once after; the family a one-member "
+            + "create makes first is not a right and raises nothing");
     }
 
     [Fact]
@@ -149,7 +152,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         var rightId = _creates.Single(c => c.Table == IpFamilyInvariant.RightTable).Id;
         _engineCalls.Should().ContainSingle("the route no longer raises; the service's tail does, once")
             .Which.RightId.Should().Be(rightId);
-        _raiserRightReads.Should().ContainSingle();
+        _raiserRightReads.Should().HaveCount(2, "one raise reads its right before the Action is written and once after");
     }
 
     [Theory]

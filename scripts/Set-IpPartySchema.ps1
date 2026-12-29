@@ -45,8 +45,9 @@
                          sprk_ipclosedreason_ref (closing a right names one; DEF-42). Never Delete, Assign or Share.
                          sprk_iprenewal is the exception to Create: Read, Write, Append, AppendTo at Deep and NO Create, NO Delete (task 063; the BFF's
                          app-only writers create the rows; see $EngineCreatedTables). -Verify and -ApplyRoles FAIL on a held Create; apply never removes it.
-      IP Administrator   everything IP User holds, plus Write at Global on sprk_ipfilingtype_ref (a marker; the BFF enforces what an
-                         administrator may change, task 027).
+      IP Administrator   exactly the privileges IP User holds. The role itself opens the IP administration routes, and the BFF enforces what an
+                         administrator may change (task 027). Neither role holds Create, Write or Delete on sprk_ipfilingtype_ref: the BFF writes
+                         the filing type names as the application. -Verify and -ApplyRoles FAIL on a held one; apply never removes it.
       Tables not created yet (013, 050, 060) are reported as NOT YET and picked up by the next -ApplyRoles / -Verify run.
       IP Administrator goes to USERS DIRECTLY (uac-r2 K-1); IP User goes to the owner team above only. Neither goes to a default
       team, and -Verify fails if one does. This script assigns IP Administrator to nobody.
@@ -174,6 +175,9 @@ $EngineCreatedTables = @('sprk_iprenewal')
 # on them (each is asserted absent), so the stored inputs and member lists are never readable in Dataverse outside the BFF; family readers get a
 # run's status from a BFF read that rebuilds it from rows they can read (tracked on #4128).
 $ServerWrittenTables = @('sprk_ipwizardrun')
+# No IP role holds Create, Write or Delete on a reference table; each is asserted absent. A role that holds Write on sprk_ipfilingtype_ref from before
+# FAILs here until the operator removes prvWritesprk_ipfilingtype_ref from IP Administrator and from each business-unit copy, in the way described above
+# for prvCreatesprk_iprenewal. Order: projects/spaarke-ip-module-r1/notes/release-order.md.
 $RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
 # The Create IP Right wizard binds the office, filing type and stage lookups, and Dataverse needs AppendTo on each bound target (0x80040220 without it).
 # Both IP roles hold Read (Global) and AppendTo (Global) on these themselves, so they do not depend on Spaarke Core User being assigned.
@@ -300,6 +304,20 @@ function Report([string]$Kind, [string]$What) {
     if ($Kind -eq 'PENDING') { $script:Pending.Add($What) }
 }
 
+# What is printed of a failed call: the step, its table or column, and the HTTP status code; nothing else of the error. A text that this
+# script throws itself is kept whole. A failed Invoke-Dv call carries its status in Data.
+function Get-DvFailure($Failure, [string]$Step) {
+    $x = $Failure.Exception
+    $fromInvokeDv = $x.Data.Contains('Status')
+    if (-not $fromInvokeDv -and ($x -is [EscalationException] -or $x.WasThrownFromThrowStatement)) {
+        # Two texts of the shared module quote another error; the quotation is left out.
+        return $x.Message -replace '(?s)^(Could not get a Dataverse token from Azure CLI) \(.*\)(\. Run ''az login''\.)$', '$1$2' `
+            -replace '(?s)^(\S+ create was refused as a duplicate) \(.*\)( but the column is not readable after 60 s\.)$', '$1$2'
+    }
+    $code = if ($fromInvokeDv) { $x.Data['Status'] } else { $x.Response.StatusCode }
+    "$(if ($Step) { "$Step failed: " })$(if ($code) { "HTTP $([int]$code)" } else { 'no HTTP status' })"
+}
+
 # ── Apply helpers ────────────────────────────────────────────────────────────────────────────────────────────────
 function Set-TableAudit([string]$Table) {
     $path = "EntityDefinitions(LogicalName='$Table')"
@@ -312,8 +330,8 @@ function Set-TableAudit([string]$Table) {
         Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $e -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
         $State.Changed.Add("$Table audit"); Write-Host "  CHANGED  audit enabled on $Table" -ForegroundColor Green
     } catch {
-        $State.Deferred.Add("$Table audit (could not enable: $($_.Exception.Message))")
-        Write-Host "  WARNING: could not enable audit on $Table ($($_.Exception.Message)); reported as deferred" -ForegroundColor DarkYellow
+        $State.Deferred.Add("$Table audit (could not enable: $(Get-DvFailure $_))")
+        Write-Host "  WARNING: could not enable audit on $Table ($(Get-DvFailure $_)); reported as deferred" -ForegroundColor DarkYellow
     }
 }
 
@@ -356,6 +374,7 @@ function Test-ColumnSecured([string]$Table, [string]$Column) {
 
 function Add-FieldSecurity {
     Write-Host '  -- profile' -ForegroundColor White
+    $script:Step = "the profile '$ProfileName'"
     $prof = Get-DvOrNull "fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$ProfileName'" -Retries 2
     $found = @($prof.value)
     if ($found.Count -gt 1) { throw [EscalationException]::new("$($found.Count) field security profiles are named '$ProfileName'; exactly one is allowed. Owner decision needed.") }
@@ -368,6 +387,7 @@ function Add-FieldSecurity {
     }
     Write-Host '  -- secured columns' -ForegroundColor White
     foreach ($s in $SecuredColumns) {
+        $script:Step = "column security of $($s.Table).$($s.Column)"
         $a = Test-ColumnSecured $s.Table $s.Column
         if (-not $a) { if ($DryRun) { Write-Host "  WOULD SECURE $($s.Table).$($s.Column) (column not created yet in this dry run)" -ForegroundColor Cyan; continue } else { throw "$($s.Table).$($s.Column) does not exist; run the column step first." } }
         if (-not ($a.CanBeSecuredForRead -and $a.CanBeSecuredForCreate -and $a.CanBeSecuredForUpdate)) { throw "$($s.Table).$($s.Column) cannot be secured for read, create and update." }
@@ -377,6 +397,7 @@ function Add-FieldSecurity {
     }
     Write-Host '  -- field permissions' -ForegroundColor White
     foreach ($s in $SecuredColumns) {
+        $script:Step = "the permission on $($s.Table).$($s.Column)"
         if ($DryRun -and -not (Get-DvOrNull "fieldsecurityprofiles($ProfileId)?`$select=name" -Retries 0)) { Write-Host "  WOULD GRANT read/create/update on $($s.Table).$($s.Column)" -ForegroundColor Cyan; continue }
         $p = Get-FieldPermission $ProfileId $s.Table $s.Column
         if ($p -and $p.canread -eq 4 -and $p.cancreate -eq 4 -and $p.canupdate -eq 4) { $State.Skipped.Add("permission $($s.Table).$($s.Column)"); Write-Host "  skipped  permission on $($s.Table).$($s.Column)" -ForegroundColor Yellow; continue }
@@ -398,6 +419,7 @@ function Add-FieldSecurity {
         $State.Created.Add("permission $($s.Table).$($s.Column)"); Write-Host "  CREATED  permission read/create/update on $($s.Table).$($s.Column)" -ForegroundColor Green
     }
     # Solution membership of the profile (type 70).
+    $script:Step = "the solution membership of the profile '$ProfileName'"
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
     if (-not $DryRun) {
         $api = "$EnvironmentUrl/api/data/v9.2"
@@ -446,8 +468,8 @@ function Get-TablePrivileges([string]$Table) {
     }
     return [pscustomobject]@{ Table = $Table; Ownership = [string]$e.OwnershipType; Privs = $map }
 }
-# The wanted privileges (name, id, depth) of one role over the tables that exist now; the second list names tables not created yet.
-function Get-WantedPrivileges([bool]$IsAdmin) {
+# The wanted privileges (name, id, depth) of an IP role, the same for both, over the tables that exist now; the second list names tables not created yet.
+function Get-WantedPrivileges {
     $wanted = [System.Collections.Generic.List[object]]::new(); $notYet = [System.Collections.Generic.List[string]]::new(); $forbidden = [System.Collections.Generic.List[object]]::new()
     foreach ($t in @($CoreTables) + @($EngineCreatedTables) + @($ServerWrittenTables) + @($RefTables)) {
         $tp = Get-TablePrivileges $t
@@ -464,7 +486,6 @@ function Get-WantedPrivileges([bool]$IsAdmin) {
             elseif ($isEngineCreated -and $v -in $EngineCreatedVerbs) { $want = 'Deep' }
             elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'Read' -and $t -in $RefTables) { $want = 'Global' }
             elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'AppendTo' -and $t -in $BindAppendToTables) { $want = 'Global' }
-            elseif (-not $isCore -and -not $isEngineCreated -and $v -eq 'Write' -and $IsAdmin -and $t -eq 'sprk_ipfilingtype_ref') { $want = 'Global' }
             if ($want) {
                 if (-not $p.$want) { throw [EscalationException]::new("$($p.Name) cannot be held at $want. Owner decision needed.") }
                 $wanted.Add([pscustomobject]@{ Name = $p.Name; Id = $p.Id; Depth = $want })
@@ -475,17 +496,46 @@ function Get-WantedPrivileges([bool]$IsAdmin) {
     return [pscustomobject]@{ Wanted = @($wanted); NotYet = @($notYet); Forbidden = @($forbidden) }
 }
 
-function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams = @()) {
+# What a role, the root one or a business unit's copy of it, holds beyond what it may. $Unsecured names the close columns that are not
+# column-secured: until they are, the AppendTo on the closed reason is held too early.
+function Get-RoleExcess($Have, $Set, [string[]]$Unsecured = @()) {
+    $allowedIds = @($Set.Wanted.Id) + @($Set.Forbidden.Id)
+    $extras = @($Have.Keys | Where-Object { $allowedIds -notcontains $_ -and $PlatformDefaults -notcontains $Have[$_].Name } | ForEach-Object { "$($Have[$_].Name) ($($Have[$_].Depth))" } | Sort-Object)
+    [pscustomobject]@{
+        Early  = @($Set.Wanted | Where-Object { $Unsecured.Count -gt 0 -and $_.Name -eq "prvAppendTo$CloseReasonTable" -and $Have.ContainsKey($_.Id) })
+        Deeper = @($Set.Wanted | Where-Object { $Have.ContainsKey($_.Id) -and $Rank[$Have[$_.Id].Depth] -gt $Rank[$_.Depth] })
+        Over   = @($Set.Forbidden | Where-Object { $Have.ContainsKey($_.Id) })
+        # Privileges on tables not yet created are not "extras" either; only report names that are not IP tables at all.
+        Extras = @($extras | Where-Object { $_ -notmatch 'sprk_ip(rightlink|linktype_ref|trademarkclass|designitem|renewal)' })
+    }
+}
+
+function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams = @(), $Set, [string[]]$Unsecured = @()) {
     $copies = @((Invoke-Dv "roles?`$select=roleid,_businessunitid_value&`$filter=_parentrootroleid_value eq $RoleId and roleid ne $RoleId").value)
     $bad = @()
+    $earlyCopies = @()
+    $deeperCopies = @()
+    $overCopies = @()
+    $extraCopies = @()
     foreach ($c in $copies) {
         $cid = ([string]$c.roleid).ToLower()
         $read = { Get-RolePrivilegeMap $cid }
-        $cm = if ($DryRun) { & $read } else { Wait-Settled $read { param($m) @($Wanted | Where-Object { -not $m.ContainsKey($_.Id) -or $m[$_.Id].Depth -ne $_.Depth }).Count -eq 0 } 8 4 }
-        $m = @($Wanted | Where-Object { -not $cm.ContainsKey($_.Id) -or $cm[$_.Id].Depth -ne $_.Depth })
-        if ($m.Count) { $bad += "$cid (business unit $($c._businessunitid_value)): $($m.Count) missing" }
+        $lacks = { param($m) @($Wanted | Where-Object { -not $m.ContainsKey($_.Id) -or $Rank[$m[$_.Id].Depth] -lt $Rank[$_.Depth] }) }
+        $cm = if ($DryRun) { & $read } else { Wait-Settled $read { param($m) @(& $lacks $m).Count -eq 0 } 8 4 }
+        $copy = "$cid (business unit $($c._businessunitid_value))"
+        $m = @(& $lacks $cm)
+        if ($m.Count) { $bad += "${copy}: $($m.Count) missing" }
+        $excess = Get-RoleExcess $cm $Set $Unsecured
+        if ($excess.Early.Count) { $earlyCopies += "${copy}: $($excess.Early.Name -join ', ')" }
+        if ($excess.Deeper.Count) { $deeperCopies += "${copy}: $(($excess.Deeper | ForEach-Object { "$($_.Name) at $($cm[$_.Id].Depth), wanted $($_.Depth)" }) -join ', ')" }
+        if ($excess.Over.Count) { $overCopies += "${copy}: $(($excess.Over | ForEach-Object { "$($_.Name) ($($cm[$_.Id].Depth))" }) -join ', ')" }
+        if ($excess.Extras.Count) { $extraCopies += "${copy}: $($excess.Extras -join ', ')" }
     }
-    if ($bad.Count) { Report 'FAIL' "$RoleLabel business-unit copies without the set: $($bad -join '; ')" } else { Report 'OK' "$RoleLabel business-unit copies ($($copies.Count)) hold the set" }
+    if ($bad.Count) { Report 'FAIL' "$RoleLabel business-unit copies without the set: $($bad -join '; ')" } elseif (-not $deeperCopies.Count) { Report 'OK' "$RoleLabel business-unit copies ($($copies.Count)) hold the set" }
+    if ($earlyCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold a grant before its columns are secured (secure $($Unsecured -join ' and ') first): $($earlyCopies -join '; ')" }
+    if ($deeperCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold privileges deeper than wanted (never lowered by this script): $($deeperCopies -join '; ')" }
+    if ($overCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold privileges this role never holds (apply never removes one: the operator removes it, then runs -Verify again): $($overCopies -join '; ')" }
+    if ($extraCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold privileges outside its set: $($extraCopies -join '; ')" }
     # uac-r2 K-1: a role goes to users directly, never to a business unit's default team. The one exception the owner decided
     # (2026-12-08, DEF-3) is the owner team $IpTeamName holding the IP User role; any other team holding either role is a gap.
     $teams = @()
@@ -520,25 +570,24 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
         if (-not $byId) { throw "Role '$RoleName' was created but is not readable after 36 s." }
         $exists = $true; $State.Created.Add("role $RoleName"); Report 'OK' "CREATED role '$RoleName' ($RoleId)"
     }
-    $set = Get-WantedPrivileges $IsAdmin
+    $set = Get-WantedPrivileges
     foreach ($n in $set.NotYet) { Report 'NOT YET' "table $n does not exist; its privileges are added by the next -ApplyRoles run" }
     if (-not $exists) { return }
     $have = Get-RolePrivilegeMap $RoleId
     # DEF-42: AppendTo on the closed reason comes after the column security of $CloseColumns. A role that already holds it is not changed.
     $wanted = @($set.Wanted)
     $unsecured = @(Get-UnsecuredCloseColumns)
+    $excess = Get-RoleExcess $have $set $unsecured
     if ($unsecured.Count -gt 0) {
         $step = "secure $($unsecured -join ' and ') first (the stage and closed reason step of the IP column security, DEF-40), then run -ApplyRoles again"
         foreach ($g in @($wanted | Where-Object { $_.Name -eq "prvAppendTo$CloseReasonTable" })) {
-            if ($have.ContainsKey($g.Id)) { Report 'FAIL' "'$RoleName' holds $($g.Name) before its columns are secured: $step" }
+            if ($excess.Early.Id -contains $g.Id) { Report 'FAIL' "'$RoleName' holds $($g.Name) before its columns are secured: $step" }
             else { Report 'FAIL' "'$RoleName' is not given $($g.Name): $step" }
             $wanted = @($wanted | Where-Object { $_.Id -ne $g.Id })
         }
     }
-    $deeper = @($set.Wanted | Where-Object { $have.ContainsKey($_.Id) -and $Rank[$have[$_.Id].Depth] -gt $Rank[$_.Depth] })
-    foreach ($d in $deeper) { Report 'FAIL' "'$RoleName' holds $($d.Name) at $($have[$d.Id].Depth), wanted $($d.Depth) (never lowered by this script)" }
-    $over = @($set.Forbidden | Where-Object { $have.ContainsKey($_.Id) })
-    foreach ($o in $over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Write on reference tables except the filing type for the administrator)" }
+    foreach ($d in $excess.Deeper) { Report 'FAIL' "'$RoleName' holds $($d.Name) at $($have[$d.Id].Depth), wanted $($d.Depth) (never lowered by this script)" }
+    foreach ($o in $excess.Over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Create, Write or Delete on reference tables). Apply never removes a privilege: the operator removes it from the role and from each business-unit copy, then runs -Verify again" }
     $toAdd = @($wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $Rank[$have[$_.Id].Depth] -lt $Rank[$_.Depth] })
     foreach ($a in $toAdd) {
         if ($Write) { continue }
@@ -554,12 +603,8 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
     }
     $stillMissing = @($wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $have[$_.Id].Depth -ne $_.Depth })
     if ($stillMissing.Count -eq 0 -and $set.Wanted.Count -gt 0 -and $wanted.Count -eq $set.Wanted.Count) { Report 'OK' "'$RoleName' holds all $($set.Wanted.Count) wanted privileges on the existing IP tables" }
-    $allowedIds = @($set.Wanted.Id) + @($set.Forbidden.Id)
-    $extras = @($have.Keys | Where-Object { $allowedIds -notcontains $_ -and $PlatformDefaults -notcontains $have[$_].Name } | ForEach-Object { "$($have[$_].Name) ($($have[$_].Depth))" } | Sort-Object)
-    # Privileges on tables not yet created are not "extras" either; only report names that are not IP tables at all.
-    $extras = @($extras | Where-Object { $_ -notmatch 'sprk_ip(rightlink|linktype_ref|trademarkclass|designitem|renewal)' })
-    if ($extras.Count) { Report 'FAIL' "'$RoleName' holds privileges outside its set: $($extras -join ', ')" }
-    Test-RoleCopies $RoleId $wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) })
+    if ($excess.Extras.Count) { Report 'FAIL' "'$RoleName' holds privileges outside its set: $($excess.Extras -join ', ')" }
+    Test-RoleCopies $RoleId $wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) }) -Set $set -Unsecured $unsecured
 }
 
 # ── Team and profile membership (owner decision 2026-12-08, DEF-3) ──────────────────────────────────────────────
@@ -849,6 +894,7 @@ function Test-IpRowOwnerCensus {
     $filter = if ($allowed.Count) { '&$filter=' + (($allowed | ForEach-Object { "_ownerid_value ne $_" }) -join ' and ') } else { '' }
     $total = 0
     foreach ($t in $IpOwnerTables) {
+        $script:Step = "reading the row owners of $t"
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName,PrimaryIdAttribute"
         if (-not $e) { Report 'NOT YET' "IP row census: $t does not exist in this environment"; continue }
         $rows = @(Get-DvCollection "$($e.EntitySetName)?`$select=$($e.PrimaryIdAttribute),_ownerid_value$filter")
@@ -863,6 +909,7 @@ function Test-IpRowOwnerCensus {
 
 function Test-IpOwnerAccess {
     Write-Host '  -- IP owner team, members and role holders (task 038)' -ForegroundColor White
+    $script:Step = 'checking the IP owner team, members and role holders'
     $found = @(Get-IpTeams)
     if ($found.Count -ne 1) { Report 'FAIL' "IP owner team placement, member homes and administrator membership cannot be checked: $($found.Count) team(s) named '$IpTeamName' (exactly one decides the IP top unit)" }
     else {
@@ -882,10 +929,12 @@ $AttrType = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'Dat
 function Read-TableChecks($t) {
     $table = $t.Name
     Write-Host "  -- $table" -ForegroundColor White
+    $script:Step = "checking table $table"
     $ent = Get-DvOrNull "EntityDefinitions(LogicalName='$table')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled" -Retries 2
     if (-not $ent) { Report 'MISSING' "table $table"; return $null }
     if ($ent.OwnershipType -ne 'UserOwned') { Report 'FAIL' "$table is $($ent.OwnershipType), expected UserOwned" } else { Report 'OK' "table $table (UserOwned, primary name $($ent.PrimaryNameAttribute))" }
     foreach ($c in $t.Columns) {
+        $script:Step = "checking $table.$($c.N)"
         $a = Get-Attr $table $c.N 'LogicalName,AttributeType,MetadataId,RequiredLevel'
         if (-not $a) { Report 'MISSING' "$table.$($c.N) ($($c.K))"; continue }
         if ("$($a.AttributeType)" -ne $AttrType[$c.K]) { Report 'FAIL' "$table.$($c.N) is $($a.AttributeType), expected $($AttrType[$c.K])"; continue }
@@ -916,6 +965,7 @@ function Read-Checks {
     Write-Host '  -- relationships' -ForegroundColor White
     foreach ($t in $Tables) {
         foreach ($c in @($t.Columns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'Restrict' })) {
+            $script:Step = "checking the delete behaviour of $($t.Name).$($c.N)"
             $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$($t.Name)')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
             $r = @($rels.value) | Select-Object -First 1
             if ($r -and $r.CascadeConfiguration.Delete -ne 'Restrict') { Report 'FAIL' "$($t.Name).$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected Restrict" }
@@ -925,6 +975,7 @@ function Read-Checks {
 
     Write-Host '  -- alternate keys' -ForegroundColor White
     foreach ($t in $Tables) {
+        $script:Step = "checking the alternate keys of $($t.Name)"
         $keys = Get-Keys $t.Name
         foreach ($want in $t.Keys) {
             $k = $keys | Where-Object { $_.SchemaName -eq $want.Schema } | Select-Object -First 1
@@ -943,11 +994,13 @@ function Read-Checks {
     }
     foreach ($n in $Link, $Ownership) {
         foreach ($col in 'sprk_inheritedfromfamily', 'sprk_regardingipfamily') {
+            $script:Step = "checking $n.$col"
             if (Get-Attr $n $col) { Report 'OK' "$n carries $col (inherited-from-family flag / family stamp)" } else { Report 'MISSING' "$n.$col" }
         }
     }
 
     Write-Host '  -- column security (NFR-04)' -ForegroundColor White
+    $script:Step = "checking the profile '$ProfileName'"
     $prof = Get-DvOrNull "fieldsecurityprofiles($ProfileId)?`$select=fieldsecurityprofileid,name" -Retries 1
     if (-not $prof) { Report 'MISSING' "field security profile '$ProfileName' ($ProfileId)" }
     elseif ($prof.name -ne $ProfileName) { Report 'FAIL' "profile $ProfileId is named '$($prof.name)', expected '$ProfileName'" }
@@ -956,6 +1009,7 @@ function Read-Checks {
     $wantSecured = @($SecuredColumns | ForEach-Object { "$($_.Table).$($_.Column)" })
     if ((@($specSecured | Sort-Object) -join ',') -ne (@($wantSecured | Sort-Object) -join ',')) { Report 'FAIL' "the column specification marks [$($specSecured -join ', ')] as secured; the secured list is [$($wantSecured -join ', ')]" }
     foreach ($s in $SecuredColumns) {
+        $script:Step = "checking the column security of $($s.Table).$($s.Column)"
         $a = Test-ColumnSecured $s.Table $s.Column
         if (-not $a) { continue }
         if ($a.IsSecured -ne $true) { Report 'FAIL' "$($s.Table).$($s.Column) is NOT column-secured" ; continue }
@@ -971,20 +1025,24 @@ function Read-Checks {
         foreach ($o in $others) { Report 'FAIL' "profile '$($o.fieldsecurityprofileid.name)' also grants $($s.Table).$($s.Column); only '$ProfileName' (and System Administrator) may" }
     }
     if ($prof) {
+        $script:Step = "checking the members of the profile '$ProfileName'"
         $stray = @((Invoke-Dv "fieldpermissions?`$select=entityname,attributelogicalname&`$filter=_fieldsecurityprofileid_value eq $ProfileId").value | Where-Object { "$($_.entityname).$($_.attributelogicalname)" -notin $wantSecured })
         foreach ($r in $stray) { Report 'FAIL' "'$ProfileName' also grants $($r.entityname).$($r.attributelogicalname); it may hold the six inventor columns only" }
         $users = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/systemuserprofiles_association?`$select=fullname,applicationid").value)
         $teams = @((Invoke-Dv "fieldsecurityprofiles($ProfileId)/teamprofiles_association?`$select=name").value)
         Report 'INFO' "'$ProfileName' members: $($users.Count) user(s), $($teams.Count) team(s)"
     }
+    $script:Step = "checking the team '$IpTeamName' and the profile members"
     Test-IpTeamAndProfile
     Test-IpOwnerAccess
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
+    $script:Step = "checking table $ImportBatchTable"
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: sprk_importbatchid not added (notes/defer-issues.md; later column-only change)" }
     else {
         foreach ($t in $Tables) {
+            $script:Step = "checking $($t.Name).sprk_importbatchid"
             if (-not (Get-Attr $t.Name 'sprk_importbatchid')) { Report 'MISSING' "$($t.Name).sprk_importbatchid (onboarding's $ImportBatchTable exists)"; continue }
             $gap = Get-LookupDeleteGap $t.Name 'sprk_importbatchid' 'Restrict'
             if ($gap) { Report 'FAIL' $gap } else { Report 'OK' "$($t.Name).sprk_importbatchid (delete Restrict)" }
@@ -993,11 +1051,15 @@ function Read-Checks {
 
     Write-Host '  -- negative checks (no plugin)' -ForegroundColor White
     foreach ($t in $Tables) {
+        $script:Step = "checking the plugin steps of $($t.Name)"
+        $query = "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'"
         try {
-            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'" -Retries 1
+            # One re-read. Only a list that was returned can say that no step is registered.
+            try { $steps = Invoke-Dv $query } catch { Start-Sleep -Seconds 3; $steps = Invoke-Dv $query }
+            if ($null -eq $steps.value) { Report 'FAIL' "$($t.Name): the plugin-step query returned no list"; continue }
             $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
             if ($custom.Count -gt 0) { Report 'FAIL' "$($t.Name) has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$($t.Name): no plugin step registered" }
-        } catch { Report 'INFO' "$($t.Name): plugin-step query not available ($($_.Exception.Message))" }
+        } catch { Report 'FAIL' (Get-DvFailure $_ $script:Step) }
     }
 
     Write-Host '  -- roles' -ForegroundColor White
@@ -1005,11 +1067,14 @@ function Read-Checks {
         Report 'PENDING' 'IP User and IP Administrator roles: the role names are an owner decision (spec says "IP User" / "IP Administrator"; every other Spaarke role is named "Spaarke ..."). Pass -IpUserRoleName and -IpAdministratorRoleName to check them'
     }
     else {
+        $script:Step = "checking the role '$IpUserRoleName'"
         Sync-Role $IpUserRoleId $IpUserRoleName $false '' $false
+        $script:Step = "checking the role '$IpAdministratorRoleName'"
         Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true '' $false
     }
 
     Write-Host '  -- solution membership' -ForegroundColor White
+    $script:Step = 'checking the solution membership'
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
     $api = "$EnvironmentUrl/api/data/v9.2"
     $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -1017,6 +1082,7 @@ function Read-Checks {
     if (@($sol.value).Count -eq 0) { Report 'FAIL' "solution $SolutionUniqueName not found"; return }
     $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol.value[0].solutionid
     foreach ($t in $Tables) {
+        $script:Step = "checking the solution membership of $($t.Name)"
         $e = $ents[$t.Name]
         if (-not (Test-DvInSolution -Membership $membership -ComponentId $e.MetadataId)) { Report 'FAIL' "table $($t.Name) is not in $SolutionUniqueName"; continue }
         $outside = @()
@@ -1038,47 +1104,58 @@ function Read-Checks {
 function Invoke-Probe {
     $sets = @{}
     foreach ($t in @($Family, $Inventor, $Link, $Ownership)) {
+        $script:Step = "-Probe: reading $t"
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName" -Retries 2
         if (-not $e) { throw "$t does not exist yet; run -Apply first." }
         $sets[$t] = $e.EntitySetName
         if ((Invoke-Dv "$($e.EntitySetName)?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$($e.EntitySetName) already holds rows; -Probe only runs on an empty table so it can delete what it wrote." }
     }
+    $script:Step = '-Probe: reading the option set sprk_iptype'
     $patent = (Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Patent' } | Select-Object -First 1
     $created = [System.Collections.Generic.List[string]]::new()
     $results = [System.Collections.Generic.List[string]]::new()
     $failed = $false
     function Add-Row([string]$Table, $Body) {
+        $script:Step = "-Probe: writing a test row in $Table"
         $r = Invoke-Dv -Path $sets[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)"); return $id
     }
-    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { return $_.Exception.Message } }
+    # Returns the refusal's own message, which the checks read; $script:Refusal is what is printed of it, $script:RefusalStatus its HTTP status.
+    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:Refusal = Get-DvFailure $_; $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
+    # An alternate key refuses a duplicate with HTTP 412 or platform code 0x80060892.
+    function Test-KeyRefusal([string]$Message) { $Message -and ($script:RefusalStatus -eq 412 -or $Message -match '0x80060892') }
     try {
         $fam = Add-Row $Family @{ sprk_name = 'IP014 PROBE family'; sprk_iptype = $patent.Value }
         $inv = Add-Row $Inventor @{ sprk_name = 'IP014 PROBE inventor'; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'probe address'; sprk_employeeid = 'PROBE-1'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'inv-1' }
+        $script:Step = "-Probe: reading back the test row of $Inventor"
         $back = Invoke-Dv "$($sets[$Inventor])($inv)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid"
         if ($back.sprk_nationality -eq 'ZZ' -and $back.sprk_employeeid -eq 'PROBE-1') { $results.Add('PASS  an administrator wrote and read the four secured inventor columns') } else { $failed = $true; $results.Add('FAIL  the administrator did not read the secured inventor columns back') }
         $dup = Test-Refused { Add-Row $Inventor @{ sprk_name = 'IP014 PROBE inventor dup'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'inv-1' } }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add('PASS  a second inventor with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate inventor source key was not refused (message: $dup)") }
+        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second inventor with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate inventor source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $lnk = Add-Row $Link @{ sprk_name = 'IP014 PROBE link'; 'sprk_InventorId@odata.bind' = "/$($sets[$Inventor])($inv)"; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)"
             'sprk_RegardingIPFamily@odata.bind' = "/$($sets[$Family])($fam)"; sprk_sortorder = 1; sprk_asfiledaddress = 'probe'; sprk_asfilednationality = 'ZZ'; sprk_inheritedfromfamily = $true; sprk_sharepercent = 50; sprk_sourcesystem = 'probe'; sprk_sourceid = 'lnk-1' }
         $results.Add('PASS  an inventor link on a family with order, share, as-filed values and the inherited flag was written')
         $dup = Test-Refused { Add-Row $Link @{ sprk_name = 'IP014 PROBE link dup'; 'sprk_InventorId@odata.bind' = "/$($sets[$Inventor])($inv)"; sprk_sourcesystem = 'probe'; sprk_sourceid = 'lnk-1' } }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add('PASS  a second inventor link with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate link source key was not refused (message: $dup)") }
+        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second inventor link with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate link source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $own = Add-Row $Ownership @{ sprk_name = 'IP014 PROBE ownership'; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)"; 'sprk_RegardingIPFamily@odata.bind' = "/$($sets[$Family])($fam)"; sprk_fromdate = '2026-01-01'; sprk_inheritedfromfamily = $false; sprk_sourcesystem = 'probe'; sprk_sourceid = 'own-1' }
         $results.Add('PASS  an ownership row on a family with a from date was written (organisation and contact are both optional columns; the BFF enforces exactly one)')
         $dup = Test-Refused { Add-Row $Ownership @{ sprk_name = 'IP014 PROBE ownership dup'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'own-1' } }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add('PASS  a second ownership row with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate ownership source key was not refused (message: $dup)") }
+        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second ownership row with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate ownership source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $noInv = Test-Refused { Add-Row $Link @{ sprk_name = 'IP014 PROBE link no inventor'; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)" } }
-        if ($noInv) { $results.Add('PASS  an inventor link without an inventor was refused (SystemRequired)') } else { $failed = $true; $results.Add('FAIL  an inventor link without an inventor was accepted') }
+        # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
+        if ($noInv -and $script:RefusalStatus -eq 400) { $results.Add('PASS  an inventor link without an inventor was refused (SystemRequired)') }
+        elseif ($noInv) { $failed = $true; $results.Add("FAIL  an inventor link without an inventor was not shown to be refused (message: $script:Refusal)") }
+        else { $failed = $true; $results.Add('FAIL  an inventor link without an inventor was accepted') }
     }
-    catch { $failed = $true; $results.Add("FAIL  probe stopped: $($_.Exception.Message)") }
+    catch { $failed = $true; $results.Add("FAIL  probe stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
         # Children first (Restrict), then inventors, then the family.
         $order = @{ $Link = 0; $Ownership = 0; $Inventor = 1; $Family = 2 }
         foreach ($ref in @($created | Sort-Object { $order[($_ -split '\|')[0]] })) {
-            try { Invoke-Dv -Path (($ref -split '\|')[1]) -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $($_.Exception.Message)") }
+            try { Invoke-Dv -Path (($ref -split '\|')[1]) -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $(Get-DvFailure $_)") }
         }
         foreach ($t in @($Family, $Inventor, $Link, $Ownership)) {
+            $script:Step = "-Probe: counting the rows left in $t"
             $left = (Invoke-Dv "$($sets[$t])?`$select=createdon&`$top=1&`$count=true").'@odata.count'
             if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $($sets[$t]) still holds $left row(s) after cleanup") } else { $results.Add("PASS  $($sets[$t]) is empty again (every test row deleted)") }
         }
@@ -1091,9 +1168,11 @@ function Invoke-Probe {
 
 # ── Mask check (NFR-04: a member reads the secured columns, a non-member does not) ───────────────────────────────
 function Invoke-MaskCheck {
+    $script:Step = "-MaskCheck: reading $Inventor"
     $set = (Get-DvOrNull "EntityDefinitions(LogicalName='$Inventor')?`$select=EntitySetName" -Retries 2).EntitySetName
     if (-not $set) { throw "$Inventor does not exist yet; run -Apply first." }
     if ((Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count' -gt 0) { throw "$set already holds rows; -MaskCheck only runs on an empty table so it can delete what it wrote." }
+    $script:Step = "-MaskCheck: reading the team '$IpTeamName' and the users"
     $teams = @(Get-IpTeams)
     if ($teams.Count -ne 1) { throw "Team '$IpTeamName' not found; run -ApplyRoles first." }
     $me = ([string](Invoke-Dv 'WhoAmI').UserId).ToLower()
@@ -1102,31 +1181,43 @@ function Invoke-MaskCheck {
     $non = @((Invoke-Dv "systemusers?`$select=systemuserid,fullname&`$filter=internalemailaddress eq '$NonMemberUserEmail' and isdisabled eq false").value) | Select-Object -First 1
     $results = [System.Collections.Generic.List[string]]::new(); $failed = $false; $id = $null
     try {
+        $script:Step = "-MaskCheck: writing the test row in $Inventor"
         $r = Invoke-Dv -Path $set -Method POST -Body @{ sprk_name = 'IP014 MASK CHECK'; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'mask check'; sprk_employeeid = 'MASK-1' } -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r.sprk_ipinventorid
         # 1. A team member (the signed-in operator).
+        $script:Step = "-MaskCheck: reading the test row of $Inventor"
         $m = Invoke-Dv "$set($id)?`$select=sprk_name,sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid"
         $vals = @($m.sprk_nationality, $m.sprk_residence, $m.sprk_mailingaddress, $m.sprk_employeeid)
         if (@($vals | Where-Object { $_ }).Count -eq 4 -and $meInTeam) { $results.Add("PASS  the signed-in user (member of '$IpTeamName') reads all four secured inventor columns") }
         else { $failed = $true; $results.Add("FAIL  the signed-in user (in team: $meInTeam) reads $(@($vals | Where-Object { $_ }).Count) of 4 secured values") }
         if ($meRoles -contains 'System Administrator') { $results.Add('NOTE  the signed-in user is a System Administrator, who reads every column by platform rule: the member read proves the team and profile wiring (checked by -Verify), not the masking itself') }
         # 2. A non-member (an existing non-admin user; none is created).
-        if (-not $non) { $results.Add("NOTE  no enabled user $NonMemberUserEmail in this environment: the non-member read was not run") }
+        if (-not $non) { $failed = $true; $results.Add("FAIL  no enabled user $NonMemberUserEmail in this environment: the non-member read was not run; name another with -NonMemberUserEmail") }
         else {
+            $script:Step = "-MaskCheck: reading the non-member's roles and team membership"
             $nonRoles = @((Invoke-Dv "systemusers($($non.systemuserid))/systemuserroles_association?`$select=name").value | ForEach-Object { $_.name })
             $nonInTeam = @((Invoke-Dv "teams($($teams[0].teamid))/teammembership_association?`$select=systemuserid").value | Where-Object { $_.systemuserid -eq $non.systemuserid }).Count -gt 0
             if ($nonInTeam -or $nonRoles -contains 'System Administrator') { throw "$NonMemberUserEmail is a team member or a System Administrator; pick another non-member with -NonMemberUserEmail." }
+            # A refused or an empty read counts only when the same header is shown to act as the non-member.
+            $script:Step = '-MaskCheck: the control read (WhoAmI) as the non-member'
+            $who = Invoke-Dv -Path 'WhoAmI' -ExtraHeaders @{ MSCRMCallerID = "$($non.systemuserid)" } -NoRetry
+            if ([string]$who.UserId -ne [string]$non.systemuserid) { throw "The control read (WhoAmI) as the non-member did not return the non-member's id; the read of the test row is not judged." }
             $denied = $null; $row = $null
-            try { $row = Invoke-Dv -Path "$set($id)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid" -ExtraHeaders @{ MSCRMCallerID = "$($non.systemuserid)" } -NoRetry } catch { $denied = $_.Exception.Message }
-            if ($denied) { $results.Add("PASS  non-member $($non.fullname) (roles: $($nonRoles -join ', '); no IP role, not in the team) cannot read the row at all: $($denied.Substring(0, [Math]::Min(110, $denied.Length)))") }
+            $script:Step = "-MaskCheck: reading the test row of $Inventor as the non-member"
+            # Only a refusal (403) says that the row can't be read; any other failure stops the check.
+            try { $row = Invoke-Dv -Path "$set($id)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid" -ExtraHeaders @{ MSCRMCallerID = "$($non.systemuserid)" } -NoRetry }
+            catch { if ($_.Exception.Data['Status'] -ne 403) { throw }; $denied = Get-DvFailure $_ }
+            if ($denied) { $results.Add("PASS  non-member $($non.fullname) (roles: $($nonRoles -join ', '); no IP role, not in the team) cannot read the row at all: $denied") }
+            elseif ([string]$row.sprk_ipinventorid -ne [string]$id) { $failed = $true; $results.Add("FAIL  the read of the test row as non-member $($non.fullname) did not return that row") }
             elseif (@($row.sprk_nationality, $row.sprk_residence, $row.sprk_mailingaddress, $row.sprk_employeeid | Where-Object { $_ }).Count -eq 0) { $results.Add("PASS  non-member $($non.fullname) reads the four secured columns as empty") }
             else { $failed = $true; $results.Add("FAIL  non-member $($non.fullname) read a secured value") }
             $results.Add("NOTE  a non-member holding the IP User role directly (table read without the profile, which would read EMPTY, not 403) cannot be tested without assigning a role to a test user, which this task does not do")
         }
     }
-    catch { $failed = $true; $results.Add("FAIL  mask check stopped: $($_.Exception.Message)") }
+    catch { $failed = $true; $results.Add("FAIL  mask check stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
-        if ($id) { try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row: $($_.Exception.Message)") } }
+        if ($id) { try { Invoke-Dv -Path "$set($id)" -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete the test row of ${Inventor}: $(Get-DvFailure $_)") } }
+        $script:Step = "-MaskCheck: counting the rows left in $Inventor"
         $left = (Invoke-Dv "${set}?`$select=createdon&`$top=1&`$count=true").'@odata.count'
         if ($left -ne 0) { $failed = $true; $results.Add("FAIL  $set still holds $left row(s)") } else { $results.Add("PASS  $set is empty again (test row deleted)") }
     }
@@ -1137,17 +1228,23 @@ function Invoke-MaskCheck {
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Where the run is, for the message of a failed call.
+$Step = 'reading Dataverse'
 try {
     if ($Probe) { Invoke-Probe; exit 0 }
     if ($MaskCheck) { Invoke-MaskCheck; exit 0 }
 
     if ($ApplyRoles) {
         Write-Host ''; Write-Host 'Roles' -ForegroundColor Cyan
+        $Step = "the role '$IpUserRoleName'"
         Sync-Role $IpUserRoleId $IpUserRoleName $false 'IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter; no create on sprk_iprenewal, task 063), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.' $true
-        Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true 'IP Administrator (spaarke-ip-module-r1 task 014, FR-27): everything IP User holds, plus write on filing types; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team, and add each holder to the team Spaarke IP Users.' $true
+        $Step = "the role '$IpAdministratorRoleName'"
+        Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true 'IP Administrator (spaarke-ip-module-r1 task 014, FR-27): the privileges IP User holds; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team, and add each holder to the team Spaarke IP Users.' $true
         Write-Host ''; Write-Host 'Team and profile membership' -ForegroundColor Cyan
+        $Step = "the team '$IpTeamName' and the members of the profile '$ProfileName'"
         Sync-IpTeam $true
         # Solution membership of the roles (type 20).
+        $Step = 'the solution membership of the roles'
         . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
         $api = "$EnvironmentUrl/api/data/v9.2"
         $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -1163,6 +1260,7 @@ try {
     elseif (-not $Verify) {
         Write-Host ''; Write-Host '1. Tables' -ForegroundColor Cyan
         foreach ($t in $Tables) {
+            $Step = "table $($t.Name)"
             Add-Table -Table $t.Name -Display $t.Display -Plural $t.Plural -Description $t.Desc -PrimaryColumn 'sprk_name' -PrimaryDisplay $t.PrimaryDisplay `
                 -PrimaryDescription $t.Primary -PrimaryLength 400 -Ownership UserOwned -PrimarySchema 'sprk_name'
             Set-PrimaryNameLength -Table $t.Name -Column 'sprk_name' -Wanted 400
@@ -1175,7 +1273,8 @@ try {
         foreach ($t in $Tables) {
             Write-Host "  -- $($t.Name)" -ForegroundColor White
             Set-EbEntity $t.Name
-            foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
+            foreach ($c in $t.Columns) { $Step = "column $($t.Name).$($c.N)"; Add-SpecColumn $t.Name $c }
+            $Step = "column $($t.Name).sprk_importbatchid"
             if (Test-TableKnown $ImportBatchTable) {
                 Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
                     -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
@@ -1186,7 +1285,7 @@ try {
         Write-Host ''; Write-Host '3. Alternate keys' -ForegroundColor Cyan
         foreach ($t in $Tables) {
             Write-Host "  -- $($t.Name)" -ForegroundColor White
-            foreach ($k in $t.Keys) { Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
+            foreach ($k in $t.Keys) { $Step = "alternate key $($k.Schema) of $($t.Name)"; Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
         }
 
         Write-Host ''; Write-Host '4. Column security and the profile' -ForegroundColor Cyan
@@ -1196,6 +1295,7 @@ try {
         if ($DryRun) { Write-Host '  dry run: publish skipped' -ForegroundColor Cyan }
         elseif (($State.Created.Count + $State.Changed.Count) -eq 0) { Write-Host '  nothing changed - no publish' -ForegroundColor Yellow }
         else {
+            $Step = "publishing $(($Tables | ForEach-Object { $_.Name }) -join ', ')"
             $entities = ($Tables | ForEach-Object { "<entity>$($_.Name)</entity>" }) -join ''
             Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null
             Write-Host '  customizations published' -ForegroundColor Green
@@ -1216,10 +1316,10 @@ try {
     }
 }
 catch [EscalationException] {
-    Write-Host ''; Write-Host "ESCALATION - STOPPED, nothing further was changed: $($_.Exception.Message)" -ForegroundColor Red; exit 2
+    Write-Host ''; Write-Host "ESCALATION - STOPPED, nothing further was changed: $(Get-DvFailure $_)" -ForegroundColor Red; exit 2
 }
 catch {
-    Write-Host ''; Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host ''; Write-Host "ERROR: $(Get-DvFailure $_ $Step)" -ForegroundColor Red
     if ($Apply) {
         if ($_.Exception.Message -match '(?i)alternate key|EntityKey|/Keys') { Write-Host 'ESCALATION: Dataverse refused or failed a key; do not change the key design. Report to the owner.' -ForegroundColor Red; exit 2 }
         Write-Host 'Items already created stay (the script is re-runnable).' -ForegroundColor Red

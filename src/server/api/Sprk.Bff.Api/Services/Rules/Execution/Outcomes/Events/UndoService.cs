@@ -165,7 +165,7 @@ internal sealed class UndoService
         // create a duplicate). A touched one stays in and is refused below as touched (fail closed). Task 405h: so does a row that is not verified, whatever
         // it says it is.
         var rows = await ReadAsync(EngineEventColumns.SourceAction, completionActionId, MaxRows + 1, ct).ConfigureAwait(false);
-        var created = rows.Where(r => r.Id != completionActionId && !IsUntouchedClaimOnlyRow(r, app) && !IsTaskMissedRecord(r, app)).ToList();
+        var created = rows.Where(r => r.Id != completionActionId && !IsUntouchedClaimOnlyRow(r, app) && !IsTaskMissedRecord(r, app) && !IsRightNotice(r, app)).ToList();
         foreach (var row in created)
             EngineRowSeal.VerifyAndLog(row, app, _logger, "undo, a row the completion created");
         var touched = created.Count > MaxRows ? created.Select(r => r.Id).ToList() : created.Where(r => !IsUntouched(r, app)).Select(r => r.Id).ToList();
@@ -206,6 +206,13 @@ internal sealed class UndoService
     /// </summary>
     internal static bool IsTaskMissedRecord(Entity row, Guid app) =>
         EngineRowSeal.Verify(row, app).Verified is { } verified && string.Equals(verified.TypeCode, TaskMissedAction.TypeCode, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Task 405d: a notice on a right (<see cref="RightNoticeKinds.IsNotice(VerifiedEngineRow)"/>), touched or not: its own caller made it and ends it, so an undo
+    /// neither lists it nor is refused because of it. Only a verified row says so.
+    /// </summary>
+    internal static bool IsRightNotice(Entity row, Guid app) =>
+        EngineRowSeal.Verify(row, app).Verified is { } verified && RightNoticeKinds.IsNotice(verified);
 
     private async Task<IReadOnlyList<Entity>> ReadAsync(string column, Guid value, int top, CancellationToken ct)
     {

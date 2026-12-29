@@ -390,10 +390,12 @@ public sealed class EmailChannelSender : ICommunicationChannelSender
 
             _logger.LogError(
                 ex,
-                "Graph reply send failed | CorrelationId: {CorrelationId}, StatusCode: {StatusCode}, ErrorCode: {ErrorCode}, UserMode: {UserMode}, SendOutcome: {SendOutcome}",
+                "Graph reply send failed | CorrelationId: {CorrelationId}, StatusCode: {StatusCode}, ErrorCode: {ErrorCode}, GraphRequestId: {GraphRequestId}, DraftCreated: {DraftCreated}, UserMode: {UserMode}, SendOutcome: {SendOutcome}",
                 request.CorrelationId,
                 (ex as ApiException)?.ResponseStatusCode,
                 (ex as ODataError)?.Error?.Code,
+                (ex as ODataError)?.Error?.InnerError?.RequestId,
+                draftId is not null,
                 request.UserMode,
                 outcome);
             throw MapGraphFailure(request, ex, outcome);

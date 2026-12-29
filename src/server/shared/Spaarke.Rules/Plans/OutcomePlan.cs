@@ -63,7 +63,7 @@ public enum PlanDiagnosticKind
     ScopeOff,
 
     /// <summary>
-    /// Informational, not for review and not blocking: the latest renewal period of the right was abandoned (or the Action reports the
+    /// Informational, not for review and not blocking: the latest renewal period of the right was abandoned or not paid (or the Action reports the
     /// abandonment), so a CycleSchedule rule plans no next period (contract 1.3.0 section 3.4 step 7; task 405k). Carries the rule.
     /// </summary>
     Abandoned,
@@ -111,6 +111,13 @@ public enum PlanDiagnosticKind
     /// (<c>firstTermOnOrAfter</c>). It stands beside a planned period, a complete series or a period outside the rule's range, and is never the reason nothing is planned.
     /// </summary>
     RenewalPeriodPassedOver,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the Action would have added a Task to a block, but the block is not open and a person left out a
+    /// Task of it when recording an earlier Action (<see cref="Evaluation.EvaluationContext.LeftOut"/>), so nobody can say whether the block still runs. One for
+    /// each such Task, with its rule and member key and with no message. It stands beside the plan and is never the reason a rule planned nothing.
+    /// </summary>
+    LeftOutByPerson,
 }
 
 /// <summary>
@@ -122,7 +129,7 @@ public sealed record PlanDiagnostic
     /// <summary>What happened.</summary>
     public required PlanDiagnosticKind Kind { get; init; }
 
-    /// <summary>A short explanation, in English, for a log or a preview.</summary>
+    /// <summary>A short explanation, in English, for a log or a preview. Empty for <see cref="PlanDiagnosticKind.LeftOutByPerson"/>, and for no other kind.</summary>
     public required string Message { get; init; }
 
     /// <summary>The rule concerned, when one is.</summary>
@@ -147,10 +154,10 @@ public sealed record PlanDiagnostic
     public IReadOnlyList<string>? StartStageCodes { get; init; }
 
     /// <summary>
-    /// False for a kind that only stands beside the plan (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>): never read it as the reason a rule planned nothing, or
+    /// False for a kind that only stands beside the plan (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>, <see cref="PlanDiagnosticKind.LeftOutByPerson"/>): never read it as the reason a rule planned nothing, or
     /// as a rule that did not finish planning. A method, so that it is no part of the stored plan.
     /// </summary>
-    public bool IsAboutTheOutcome() => Kind != PlanDiagnosticKind.RenewalPeriodPassedOver;
+    public bool IsAboutTheOutcome() => Kind is not (PlanDiagnosticKind.RenewalPeriodPassedOver or PlanDiagnosticKind.LeftOutByPerson);
 }
 
 /// <summary>
@@ -165,6 +172,8 @@ public sealed record PlanDiagnostic
 /// <para><b>The day the plan judges by</b>, for a reinstated right, is the day of the reinstatement; with no open period and nothing of the right recorded above the limit it is the
 /// plan's as-of date when that is later. So a period passed over could not be paid any more on that day, which need not mean that it had passed when the right was
 /// reinstated. Two rules of one slot can each name the same period: the caller counts a period of a slot once.</para>
+/// <para><b>In a series</b> (<c>ExpectedRenewalResult.Series</c>, task 405am) the same type only describes a period: it can have a record, be the expected one or still
+/// be payable, and it has no diagnostic. Only the stored rows tell whether it has a record.</para>
 /// </remarks>
 public sealed class RenewalPeriodPassedOver
 {
@@ -242,6 +251,13 @@ public sealed record OutcomePlan
     public IReadOnlyList<RenewalPeriodPassedOver> PassedOver { get; init; } = [];
 
     /// <summary>
+    /// The periods of each renewal series whose first period a date decides, recorded or not (task 405am), for <see cref="Evaluation.Cycles.ExpectedRenewalResult.Series"/>
+    /// alone. As <see cref="PassedOver"/> it stands beside the plan and is not in its JSON.
+    /// </summary>
+    [JsonIgnore]
+    internal IReadOnlyList<RenewalPeriodPassedOver> Series { get; init; } = [];
+
+    /// <summary>
     /// Checks the invariants a plan must keep, so a plan that is written or read is one the executor can claim: every intent id is
     /// the id <see cref="IntentId.Compute(string, PlanRuleReference, IntentKind, string)"/> gives for its fields, no id repeats, each
     /// rule reference has a well-formed content hash, the gates and field combinations of each kind are consistent, and every
@@ -281,7 +297,15 @@ public sealed record OutcomePlan
         {
             var pointer = "/diagnostics/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var diagnostic = Diagnostics[i];
-            RequireText(diagnostic.Message, pointer + "/message");
+            if (diagnostic.Kind != PlanDiagnosticKind.LeftOutByPerson)
+            {
+                RequireText(diagnostic.Message, pointer + "/message");
+            }
+            else if (diagnostic.Message is not "")
+            {
+                throw new PlanModelException(pointer + "/message", "A LeftOutByPerson diagnostic has an empty message.");
+            }
+
             if (diagnostic.Kind == PlanDiagnosticKind.MissingFact && diagnostic.MissingFacts.Count == 0)
             {
                 throw new PlanModelException(pointer + "/missingFacts", "A missing-fact diagnostic names at least one fact.");
@@ -292,10 +316,10 @@ public sealed record OutcomePlan
             if (diagnostic.Kind is PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned or PlanDiagnosticKind.SeriesComplete
                 or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched
                 or PlanDiagnosticKind.ReinstatementNotTrusted or PlanDiagnosticKind.ReinstatementDesignItems
-                or PlanDiagnosticKind.FirstApplicationTypeNotCounted or PlanDiagnosticKind.RenewalPeriodPassedOver)
+                or PlanDiagnosticKind.FirstApplicationTypeNotCounted or PlanDiagnosticKind.RenewalPeriodPassedOver or PlanDiagnosticKind.LeftOutByPerson)
             {
                 RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
-                if (diagnostic.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver)
+                if (diagnostic.Kind is PlanDiagnosticKind.RenewalPeriodPassedOver or PlanDiagnosticKind.LeftOutByPerson)
                 {
                     RequireText(diagnostic.MemberKey, pointer + "/memberKey");
                 }

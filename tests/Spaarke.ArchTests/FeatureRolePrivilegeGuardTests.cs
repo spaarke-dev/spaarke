@@ -638,7 +638,7 @@ public class FeatureRolePrivilegeGuardTests
         new("Spaarke IP Administrator", RoleKind.AddOn, [], [],
             NoBffFeature + "the IP administration routes admit a caller by holding this role itself "
             + "(src/server/api/Sprk.Bff.Api/Api/Filters/IpAdministratorAuthorizationFilter.cs), not by a privilege asked of the caller; "
-            + "its rights are the IP User set plus Write at Global on sprk_ipfilingtype_ref."),
+            + "its rights are the IP User set."),
     ];
 
     private const string ReportingByRole =

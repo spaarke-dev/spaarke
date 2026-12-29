@@ -18,6 +18,9 @@ internal sealed class FactReader
     /// <summary>The built-in Action fact: the Action type code.</summary>
     internal const string ActionTypeCode = "action.typeCode";
 
+    /// <summary>The start of the trace fact of <see cref="RecordLeftOut"/> (<c>block.leftOut.bar</c>).</summary>
+    internal const string LeftOutPrefix = "block.leftOut.";
+
     private readonly EvaluationContext _ctx;
     private readonly List<TraceFact> _read;
     private readonly HashSet<string> _seen;
@@ -60,6 +63,9 @@ internal sealed class FactReader
             _read.Add(new TraceFact { Name = name, Value = value });
         }
     }
+
+    /// <summary>Records that a date came from a member a person left out: the fact names the member, its value is the block id.</summary>
+    internal void RecordLeftOut(string blockId, string memberKey) => Record(LeftOutPrefix + memberKey, blockId);
 
     private bool Lookup(string name, out FactValue value)
     {
@@ -136,6 +142,7 @@ internal sealed class PlanBuilder
     private readonly List<PlanIntent> _intents = [];
     private readonly List<PlanDiagnostic> _diagnostics = [];
     private readonly List<RenewalPeriodPassedOver> _passedOver = [];
+    private readonly List<RenewalPeriodPassedOver> _series = [];
     private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
 
     internal IReadOnlyList<PlanIntent> Intents => _intents;
@@ -145,6 +152,10 @@ internal sealed class PlanBuilder
     internal IReadOnlyList<RenewalPeriodPassedOver> PassedOver => _passedOver;
 
     internal void AddAll(IEnumerable<RenewalPeriodPassedOver> periods) => _passedOver.AddRange(periods);
+
+    internal IReadOnlyList<RenewalPeriodPassedOver> Series => _series;
+
+    internal void AddSeries(IEnumerable<RenewalPeriodPassedOver> periods) => _series.AddRange(periods);
 
     internal void Add(PlanIntent intent) => _intents.Add(intent);
 
@@ -251,7 +262,7 @@ internal static class Diagnostics
 
     /// <summary>No next period after an abandoned one (task 405k): information only.</summary>
     internal static PlanDiagnostic Abandoned(string ruleKey) => Decided(
-        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned, so no later period is planned; information only.");
+        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned or not paid, so no later period is planned; information only.");
 
     /// <summary>No period left (task 405k): information only.</summary>
     internal static PlanDiagnostic SeriesComplete(string ruleKey) => Decided(
@@ -288,7 +299,7 @@ internal static class Diagnostics
             Message = "Renewal period " + Number(passed.Period) + (passed.ThroughPeriod == passed.Period ? string.Empty : "-" + Number(passed.ThroughPeriod))
                 + " of the right has no record, and nothing is planned for it. " + until + ". Check whether it was paid.",
             RuleKey = passed.RuleKey,
-            MemberKey = Cycles.CycleMemberKeys.PeriodPrefix + Number(passed.Period),
+            MemberKey = Cycles.CycleMemberKeys.Of(passed.Period),
             MissingFacts = [],
         };
     }
@@ -300,6 +311,19 @@ internal static class Diagnostics
     /// <summary>A reinstated right with renewal rows of a design item (task 405d): for review.</summary>
     internal static PlanDiagnostic ReinstatementDesignItems(string ruleKey) => Decided(
         PlanDiagnosticKind.ReinstatementDesignItems, ruleKey, "The right was reinstated and has renewal periods of design items. The engine plans one series per right, so the rule plans nothing for it.");
+
+    /// <summary>
+    /// A later Task that is not planned, because its block is not open and a person left out a Task of it: information only. The kind says all there is
+    /// to say, so there is no message.
+    /// </summary>
+    internal static PlanDiagnostic LeftOutByPerson(string ruleKey, string memberKey) => new()
+    {
+        Kind = PlanDiagnosticKind.LeftOutByPerson,
+        Message = string.Empty,
+        RuleKey = ruleKey,
+        MemberKey = memberKey,
+        MissingFacts = [],
+    };
 
     private static PlanDiagnostic Decided(PlanDiagnosticKind kind, string ruleKey, string message) => new()
     {
