@@ -3863,3 +3863,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 IP: the follow-up job may also run for the renewals setting; copying dates stays behind its own setting. YES with seven conditions (N, private); part of the family change slice or right after it, full SHA. IP reports master's run on 973580ff5c green.
 - 2026-12-29 onboarding 034 slice 8c, PR 4896: AGREE at 8f3acf18353b496abff63cf007117ff065146e39 by reading. Before 037 writes: slice 9 checks the job's read on the mapping tables (full SHA to me), a load refuses without that answer, and the rules hash is compared before the first write. Landed SHA to come.
 - 2026-12-29 IP PR 4900 landed f3f7cdefc1240427d69e1bd5f80a347c6b1c3478 with 596d4b05d9; not in build 111.
+- 2026-12-29 mine: PR 4902 landed 784e87d74ea02e2041db58f110e144bdcd3a56f4 with exactly 2358c46ee8; 47 checks passed, 8 skipped, 0 failed; #4893 closed. Goes to dev with the first build after 111.
