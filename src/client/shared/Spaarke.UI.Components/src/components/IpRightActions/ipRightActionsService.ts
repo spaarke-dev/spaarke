@@ -631,9 +631,14 @@ export async function sendIpRequest(
   return response;
 }
 
+/** Whether an answer without a code of ours leaves open if the request landed: a time-out or a server error, also one of a gateway. */
+export function isUncodedServerFailure(problem: IIpActionProblem): boolean {
+  return problem.code === undefined && (problem.status === 408 || problem.status >= 500);
+}
+
 /**
- * One change of the right: the successful response, or an {@link IpRightActionError}. One that got no answer, or that the server could not
- * confirm, says that it may have been saved.
+ * One change of the right: the successful response, or an {@link IpRightActionError}. One that got no answer of ours, or that the server
+ * could not confirm, says that it may have been saved.
  */
 async function patch(
   authenticatedFetch: ResponseFetchFn,
@@ -646,6 +651,8 @@ async function patch(
   } catch (err) {
     if (!(err instanceof IpRightActionError)) throw err;
     if (err.problem.status === 0 && !wasNotCarriedOut(err.thrown)) throw new IpRightActionError(NO_ANSWER, err.thrown);
+    if (isUncodedServerFailure(err.problem))
+      throw new IpRightActionError({ ...NO_ANSWER, status: err.problem.status }, err.thrown);
     if (err.problem.code === IP_SAVE_NOT_CONFIRMED)
       throw new IpRightActionError({ ...err.problem, mayBeSaved: true }, err.thrown);
     throw err;

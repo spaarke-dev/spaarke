@@ -28,6 +28,7 @@ import { EARLIEST_DATAVERSE_DATE, IP_LIFECYCLE, isActiveIpLifecycle } from '../C
 import {
   IP_SAVE_NOT_CONFIRMED,
   IpRightActionError,
+  isUncodedServerFailure,
   problemOfThrown,
   rightPathId,
   sendIpRequest,
@@ -313,7 +314,7 @@ function isLostAnswer(err: unknown, problem: IIpActionProblem): boolean {
   if (problem.code !== undefined) return false;
   // A request without a sign-in was never carried out.
   if (err instanceof IpRightActionError && isAuthFailure(err.thrown)) return false;
-  return problem.status === 0 || problem.status === 408 || problem.status >= 500;
+  return problem.status === 0 || isUncodedServerFailure(problem);
 }
 
 /** `POST /api/ip/rights/{id}/reinstate`. Never rejects for a failed request. */
