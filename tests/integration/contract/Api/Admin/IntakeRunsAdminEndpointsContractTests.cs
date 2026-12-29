@@ -5,7 +5,6 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Azure.Messaging.ServiceBus;
 using FluentAssertions;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -450,9 +449,7 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
     {
         // The door over the in-memory rows: the host's own one reads the tables' columns from Dataverse.
         var world = new Sprk.Bff.Api.Tests.Services.Communication.SubmitAsRequestWorld();
-        var bed = _fixture.Arrange(world.Intake.Bed);
-        using var host = _fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.AddScoped(_ => Sprk.Bff.Api.Tests.Services.Communication.IntakeMailboxStepFiledLevelTests.Door(world))));
+        var bed = _fixture.Arrange(world.Intake.Bed, Sprk.Bff.Api.Tests.Services.Communication.IntakeMailboxStepFiledLevelTests.Door(world));
         var email = Guid.Parse("04000000-0000-4000-8000-0000000000ca");
         var requestRef = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId);
         bed.Dataverse.Seed(new Entity("sprk_communication", email)
@@ -471,9 +468,7 @@ public sealed class IntakeRunsAdminEndpointsContractTests : IClassFixture<Intake
         var run = await bed.Store.CreateRunAsync(IntakeRunTestBed.RequestId, IntakeMailboxStep.PassFor(email).PassKey,
             [IntakeRunTestBed.DocumentId], email.ToString("D"), initiatedBy: null, CancellationToken.None);
         await HoldAsync(bed, run, IntakeRunCodes.EmailNotTaken);
-        using var client = host.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Test-Role", "admin");
-        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "admin-token");
+        using var client = _fixture.CreateAdminClient();
 
         var (status, body, _) = await PostAsync(client, $"{Base}/runs/{run}/redrive", new { });
 
