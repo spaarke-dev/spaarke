@@ -113,7 +113,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - Rate policy U4: inside `job-submission` in `RateLimitingModule`.
 
 **Known limits of slice 5:** a matched row that another check rejects still holds the batch; the fold drops non-spacing marks, so some names in other scripts that differ only in such marks share a key; time and memory of the full read are not measured; a table's descriptor holds no Access Permission or Secure column today, so that comparison is tested at check level only.
-**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2.
+**For task 037 and the load:** find the parent of a skipped row's children through `recordId` of its `skip` line; read `$parentby.*`; a `match` of kind `key` follows O2. The filing of the second pass is judged again there (`OwnerCheck`), and a row whose owner it would change is refused; the owner preview shows only the number of such rows (`filedInSecondPass`).
 
 ### Slice 6: quality rules and plausibility
 **Delivers:** the `range`, `oneOf` and `dateOrder` rules in `JOB/Registry/QualityRules/`, `Checks/PlausibilityCheck.cs`, and the counts of rows that later passes load (documents that come from an email, documents under a document: staging plan B8 and B9).
@@ -131,19 +131,19 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 *Both checks*
 - They judge every row that is loaded: a dropped or skipped row is not asked about and not counted. A row that another check rejects is still counted, because the rejection of children comes after every check; the section says so (`countsRejectedRows: true`).
 - Two passes over a table: the first collects the distinct questions, the second counts and reports. Rows are never held.
-- More calls than `Validation:MaxAnswerCalls` (200, for each check) stop the run before the first call: `ONBOARDING_TOO_MANY_QUESTIONS`; the log has the number.
+- More distinct questions than `Validation:MaxAnswerCalls` calls hold (200 calls, for each check) stop the run before the first call: `ONBOARDING_TOO_MANY_QUESTIONS`. The collecting stops there, and the log says more than which numbers.
 - Every owner-answers response of the run is compared with the first call's: status, team, count of people, columns. A difference ends the run with `ONBOARDING_BATCH_CHANGED`.
 
 *Owners*
-- The parents of a row are its lookups in `OwnershipLookups`. A parent that has a record in Dataverse (found there, or a batch row tied to a record) is asked with that record's id. One without is a batch parent, and the row is not asked about.
+- The parents of a row are its lookups in `OwnershipLookups` that its create fills. A lookup that the descriptor marks `Deferred` is left out: the row is asked as the create asks it, also when that parent has a record, and the rows that fill such a lookup are counted besides in `filedInSecondPass`. Of the others, a parent that has a record in Dataverse (found there, or a batch row tied to a record) is asked with that record's id. One without is a batch parent, and the row is not asked about. A lookup of which only the Secure decision is taken makes no batch parent: a row with no other one stands under `decidedAtLoad`, and so does a row under a table that is not asked about.
 - A row that itself takes a record found by a dedupe key is not asked about: an update never writes the owner. It has a line of its own (`existingRecord`).
 - A parent that is not exactly one: the row is rejected by `referential`; here it stands under `parentUnknown` and is not asked about. An ownership column with a value that no descriptor makes a parent, or a regarding pair the job cannot read as ids, is never read as "names no parent": the row is rejected with `ONBOARDING_OWNER_UNDECIDED`.
 - `Owned`: counted by team, or by the reason of the fallback team. `Secure`: a line of its own; slice 8 judges it. `Refused`: the row is rejected with `ONBOARDING_OWNER_REFUSED`, the route's code in the reason. `Undecided`: the section blocks with `ONBOARDING_OWNER_UNDECIDED` and the number of rows.
-- Rows under a batch parent are counted by the outcome of the top row they hang from. A row whose parents lead to more than one top, or to a record and a batch row, stands under `severalParents`; a circle under `circle`. The section does not say who owns them: that is decided at the load.
+- Rows under a batch parent are counted by the outcome of the top row they hang from. A row whose parents lead to more than one top, or to a record and a batch row, stands under `severalParents`. No circle can form: the descriptor set refuses a cycle among the lookups that order the load. The section does not say who owns these rows: that is decided at the load.
 - Rows without an acting user are counted by the staged creator code, only where the acting user would decide.
 
 *People*
-- Judged are the columns of `ConferringColumns` that the table's rows fill. For each: rows that name a user's contact, rows that name another contact, rows that name a record of another table.
+- Judged are the columns of `ConferringColumns` that the table's rows fill. For each: rows that name a user's contact (an id that the users map gave), rows that name another contact (a key, also one that `user_ref` gave), rows that name a record of another table.
 - Each contact is asked about by the question that names it: a users-map entry as the map stage asked it, a parent key by source key (that of the row that stands for a dropped one). A users-map answer that names another person than the staged value blocks: `ONBOARDING_PERSON_CHANGED`, map again.
 - A contact that is found neither by the route nor in the batch, though `referential` found a record, is undecided.
 - A contact row of the batch that a dedupe key ties to a record is not "created by this batch"; it has a line of its own, and `dedupe` holds the batch.
@@ -153,7 +153,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 **As built.** `Checks/OwnerPreviewCheck.cs` and `Checks/PeopleCheck.cs`.
 
-*Section `owners`:* `countsRejectedRows`, `codes`, `undecided` (rows), `tables`. A table that is a key of `OwnershipLookups.ByTable` has `rows`, `rejected`, `findings`, then `teams` (team id: rows), `fallback` (reason: rows), `refused` (route code: rows), `secure`, `undecided`, `existingRecord`, `parentUnknown`, `decidedAtLoad`, `unreadable`, `underBatchParent` (the same nine members, for rows under a row of the batch), `severalParents`, `circle`, `noActingUser` (creator code, or `creator-not-mapped`: rows). Another table has `{"state":"not asked"}`.
+*Section `owners`:* `countsRejectedRows`, `codes`, `undecided` (rows), `tables`. A table that is a key of `OwnershipLookups.ByTable` has `rows`, `rejected`, `findings`, then `teams` (team id: rows), `fallback` (reason: rows), `refused` (route code: rows), `secure`, `undecided`, `existingRecord`, `parentUnknown`, `decidedAtLoad`, `unreadable`, `underBatchParent` (the same nine members, for rows under a row of the batch), `severalParents`, `filedInSecondPass` (own rows and rows under a batch row), `noActingUser` (creator code, or `creator-not-mapped`: rows). Another table has `{"state":"not asked"}`.
 
 *Section `people`:* `countsRejectedRows`, `codes`, `causes` (cause: undecided contacts named), `tables`. A table has `rows`, `rejected`, `findings`, `columns`, or reads `"not known"` or `{"state":"not asked"}`. A column is listed when a row fills it or the mapping fills it by `matchOn`: `rows`, `users`, `otherContacts`, `otherTables`, `createdByBatch`, `tiedByKey`, `externalAccessRemoved`, `externalAccessNotKnown`, `parentUnknown`, `refused` (route code: rows), `changed`, `undecided`, `matched`, `unreadable`.
 
@@ -165,8 +165,8 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 *Known limits:*
 - A response of a call that gave none is compared with nothing; its questions are undecided, which blocks.
-- The distinct questions are held in memory before the number of calls is checked.
-- No descriptor of today stages a regarding pair or a thread, so those rules are met only by the tests.
+- A row whose record is found by its source key is asked about as a create; task 037 decides when it lifts that hold.
+- No descriptor of today stages a regarding pair or a thread, loads an ownership parent that is not asked about, or makes a batch parent of a Secure-only lookup: those rules are met only by the tests.
 
 ### Slice 8: the record rules
 **Delivers:** `Checks/InvariantCheck.cs`, `JOB/Stages/Rows/RowBinder.cs` (staged row to SDK values; the load uses it too), the job's fact loaders, and the field-mapping part of the report (`FilingParentFillSummary`).

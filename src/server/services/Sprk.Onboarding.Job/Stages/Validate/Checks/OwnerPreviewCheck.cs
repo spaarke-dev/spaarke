@@ -19,8 +19,10 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// not asked about and not counted.
 /// </summary>
 /// <remarks>
-/// <para><b>Who is asked.</b> A row whose parents all have a record in Dataverse, or that names none. A row under a row of the batch is
-/// counted by the outcome of the top row it hangs from; its own owner is decided at the load. So is that of a message in a thread.</para>
+/// <para><b>Who is asked.</b> A row as it is created, so without the lookups of the second pass; a row that fills one that files it is counted
+/// in <c>filedInSecondPass</c> besides. Asked are the rows whose parents all have a record in Dataverse, or that name none. A row under a row
+/// of the batch is counted by the outcome of the top row it hangs from; its own owner is decided at the load. So is that of a message in a
+/// thread, and that of a row whose parents in the batch give it no team.</para>
 /// <para>Two passes over a table, after one over all of them for the questions. Held are the distinct questions, their answers, 4 bytes per
 /// row of the batch, and 8 bytes for each batch parent of a row that has more than one.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="OwnerStep"/>, which asks about rows that name nothing.
@@ -36,12 +38,11 @@ internal sealed class OwnerPreviewCheck(
     // What the one number per row holds: the number of its batch parent, or one of these. FirstAnswer and below name a question.
     private const int ParentUnknown = -1;
     private const int ExistingRecord = -2;
-    private const int InThread = -3;
+    private const int DecidedAtLoad = -3;
     private const int Unreadable = -4;
     private const int SeveralParents = -5;
-    private const int Circle = -6;
-    private const int ManyParents = -7;
-    private const int FirstAnswer = -8;
+    private const int ManyParents = -6;
+    private const int FirstAnswer = -7;
 
     public string SectionName => RequiredChecks.Owners;
 
@@ -53,6 +54,8 @@ internal sealed class OwnerPreviewCheck(
         var decided = await decisions.OfAsync(context, ct).ConfigureAwait(false);
         var keys = new ParentKeys(context, descriptors);
         var links = new int[index.Rows];
+        Array.Fill(links, DecidedAtLoad); // what a row of a table that is not asked about gives the rows under it
+        var most = options.Value.MaxAnswerCalls * OwnerAnswersContract.MaxQuestions;
         var parents = new List<(int Row, int Parent)>(); // in row order
         var questions = new Dictionary<OwnerQuestion, int>();
         foreach (var table in context.Tables.Where(OwnershipLookups.ByTable.ContainsKey))
@@ -71,6 +74,11 @@ internal sealed class OwnerPreviewCheck(
                 {
                     if (!questions.TryGetValue(question, out var asked))
                     {
+                        if (questions.Count == most)
+                        {
+                            throw TooMany(context, most);
+                        }
+
                         questions[question] = asked = questions.Count;
                     }
 
@@ -105,7 +113,11 @@ internal sealed class OwnerPreviewCheck(
             var counts = new FindingCounts(index.RowsOf(table));
             var own = new Tally();
             var under = new Tally();
-            long several = 0, circle = 0;
+            long several = 0, filedLater = 0;
+            var secondPass = descriptors.Find(table)!.ParentLookups
+                .Where(lookup => lookup.Deferred && OwnershipLookups.ByTable[table].Contains((lookup.Column, lookup.TargetTable)))
+                .Select(lookup => lookup.Column)
+                .ToList();
             var noActingUser = new SortedDictionary<string, long>(StringComparer.Ordinal);
             var number = index.FirstOf(table);
             await foreach (var row in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
@@ -117,18 +129,13 @@ internal sealed class OwnerPreviewCheck(
                     continue;
                 }
 
-                var isUnder = IsChild(links[at]);
-                if (isUnder)
+                filedLater += secondPass.Exists(column => TransformValues.Trimmed(row.Values.GetValueOrDefault(column)) is not null) ? 1 : 0;
+                var top = TopOf(links, parents, at);
+                var isUnder = top != at;
+                var outcome = links[top];
+                if (outcome == SeveralParents)
                 {
-                    Resolve(links, parents, at);
-                    isUnder = IsChild(links[at]);
-                }
-
-                var outcome = isUnder ? links[links[at]] : links[at];
-                if (outcome is SeveralParents or Circle)
-                {
-                    several += outcome == SeveralParents ? 1 : 0;
-                    circle += outcome == Circle ? 1 : 0;
+                    several++;
                     continue;
                 }
 
@@ -168,7 +175,7 @@ internal sealed class OwnerPreviewCheck(
             under.AddTo(underParent);
             content["underBatchParent"] = underParent;
             content["severalParents"] = several;
-            content["circle"] = circle;
+            content["filedInSecondPass"] = filedLater;
             content["noActingUser"] = Members(noActingUser);
             tables[table] = content;
         }
@@ -191,6 +198,7 @@ internal sealed class OwnerPreviewCheck(
         var recorded = new List<OwnerQuestionParent>();
         var batch = new SortedSet<int>();
         var isUnknown = false;
+        var isSecureOnlyAbove = false;
         var named = keys.Of(table, row).ToList();
         foreach (var (column, target) in OwnershipLookups.ByTable[table])
         {
@@ -206,6 +214,11 @@ internal sealed class OwnerPreviewCheck(
             }
 
             var parent = named[found];
+            if (parent.Lookup.Deferred)
+            {
+                continue; // the create leaves it out
+            }
+
             var parentRow = records.RowOf(index, decided, parent);
             if (parent.Column.IsSourceId && index.Find(parent.Column, parent.Key).Count > 1)
             {
@@ -216,6 +229,10 @@ internal sealed class OwnerPreviewCheck(
                 if (decided.Records.TryGetValue(parentRow, out var record))
                 {
                     recorded.Add(new(column, target, record.Id));
+                }
+                else if (OwnershipLookups.IsSecureOnly(table, column))
+                {
+                    isSecureOnlyAbove = true; // such a parent lends no team
                 }
                 else
                 {
@@ -252,7 +269,7 @@ internal sealed class OwnerPreviewCheck(
             && filing.Any(lookup => lookup.Target == RecordFilingLookups.ThreadTable
                 && TransformValues.Trimmed(row.GetValueOrDefault(lookup.Column)) is not null))
         {
-            return new(InThread);
+            return new(DecidedAtLoad);
         }
 
         if (isUnknown)
@@ -263,6 +280,11 @@ internal sealed class OwnerPreviewCheck(
         if (batch.Count > 0)
         {
             return recorded.Count > 0 || pair is not null ? new(SeveralParents) : new(0, BatchParents: batch);
+        }
+
+        if (isSecureOnlyAbove)
+        {
+            return new(DecidedAtLoad);
         }
 
         // As the load asks: the acting user only when no parent decides, and never for a person's row.
@@ -281,14 +303,6 @@ internal sealed class OwnerPreviewCheck(
     /// <summary>The answer to each question, at the number the question has.</summary>
     private async Task<OwnerAnswer[]> AskAsync(ValidationContext context, Dictionary<OwnerQuestion, int> questions, CancellationToken ct)
     {
-        var calls = (questions.Count + OwnerAnswersContract.MaxQuestions - 1) / OwnerAnswersContract.MaxQuestions;
-        if (calls > options.Value.MaxAnswerCalls)
-        {
-            logger.LogError("Too many questions. BatchId={BatchId} Section={Section} Questions={Questions} Calls={Calls} Limit={Limit}",
-                context.BatchId, SectionName, questions.Count, calls, options.Value.MaxAnswerCalls);
-            throw new StageRefusedException(StageCodes.TooManyQuestions);
-        }
-
         var answers = new OwnerAnswer[questions.Count];
         foreach (var chunk in questions.Keys.Chunk(OwnerAnswersContract.MaxQuestions)) // one call each, so each response is compared
         {
@@ -301,6 +315,14 @@ internal sealed class OwnerPreviewCheck(
         }
 
         return answers;
+    }
+
+    /// <summary>Said as soon as there are more than <paramref name="most"/> distinct questions: no call is made.</summary>
+    private StageRefusedException TooMany(ValidationContext context, int most)
+    {
+        logger.LogError("Too many questions. BatchId={BatchId} Section={Section} Questions={Questions} Calls={Calls} Limit={Limit}",
+            context.BatchId, SectionName, $"more than {most}", $"more than {options.Value.MaxAnswerCalls}", options.Value.MaxAnswerCalls);
+        return new StageRefusedException(StageCodes.TooManyQuestions);
     }
 
     /// <summary>A call without a response is compared with nothing: its questions are undecided, and that blocks.</summary>
@@ -340,50 +362,26 @@ internal sealed class OwnerPreviewCheck(
     }
 
     /// <summary>
-    /// Replaces the link of <paramref name="start"/>, and of each row above it, by the number of the one top row it hangs from, or by
-    /// <see cref="SeveralParents"/> or <see cref="Circle"/>. No recursion: a chain can be as long as a table.
+    /// The row whose link is the outcome of <paramref name="row"/>: itself, or the one top row it hangs from, which then stands as its link.
+    /// A batch parent is named by a lookup that orders the load, and those form no circle (<see cref="TableDescriptorRegistry"/> refuses
+    /// one), so this goes no deeper than there are tables.
     /// </summary>
-    private static void Resolve(int[] links, List<(int Row, int Parent)> parents, int start)
+    private static int TopOf(int[] links, List<(int Row, int Parent)> parents, int row)
     {
-        var open = new HashSet<int>();
-        var stack = new Stack<int>([start]);
-        while (stack.TryPeek(out var row))
+        if (!IsChild(links[row]))
         {
-            if (!IsChild(links[row]))
-            {
-                stack.Pop();
-                continue;
-            }
-
-            if (open.Add(row))
-            {
-                foreach (var parent in ParentsOf(links, parents, row).Where(parent => IsChild(links[parent]) && !open.Contains(parent)))
-                {
-                    stack.Push(parent);
-                }
-
-                continue;
-            }
-
-            var tops = new HashSet<int>();
-            var isCircle = false;
-            foreach (var parent in ParentsOf(links, parents, row))
-            {
-                if (IsChild(links[parent]) && open.Contains(parent))
-                {
-                    isCircle = true; // a parent that is still open is below this row too
-                    continue;
-                }
-
-                var top = IsChild(links[parent]) ? links[parent] : parent;
-                isCircle |= links[top] == Circle;
-                tops.Add(top);
-            }
-
-            links[row] = isCircle ? Circle : tops.Count > 1 ? SeveralParents : tops.Single();
-            open.Remove(row);
-            stack.Pop();
+            return row;
         }
+
+        var tops = ParentsOf(links, parents, row).Select(parent => TopOf(links, parents, parent)).Distinct().Take(2).ToList();
+        if (tops.Count > 1)
+        {
+            links[row] = SeveralParents;
+            return row;
+        }
+
+        links[row] = tops[0];
+        return tops[0];
     }
 
     private static JsonObject Members(SortedDictionary<string, long> counts) =>
@@ -406,7 +404,7 @@ internal sealed class OwnerPreviewCheck(
             {
                 case ParentUnknown: _parentUnknown++; break;
                 case ExistingRecord: _existingRecord++; break;
-                case InThread: _decidedAtLoad++; break;
+                case DecidedAtLoad: _decidedAtLoad++; break;
                 case Unreadable: _unreadable++; break;
                 default:
                     switch (answer.State)

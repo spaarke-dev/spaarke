@@ -55,6 +55,14 @@ internal sealed class ParentScene
     private readonly List<(string Table, Dictionary<string, object?>[] Rows)> _tables = [];
     private readonly TestLogs _logs = new();
 
+    /// <summary>The job's table descriptors, or those of a test that adds some.</summary>
+    public TableDescriptorRegistry Tables { get; init; } = Descriptors;
+
+    /// <summary>Entities and relationships that a test adds to the mapping.</summary>
+    public List<MappingEntity> MoreEntities { get; } = [];
+
+    public List<MappingRelationship> MoreRelationships { get; } = [];
+
     /// <summary>The records that are asked for parents.</summary>
     public StoredParents Records { get; init; } = new();
 
@@ -153,7 +161,7 @@ internal sealed class ParentScene
 
         var context = new ValidationContext(
             MappedRowsFixture.Batch,
-            Mapping with { Users = Users, QualityRules = Dedupe.ToDictionary(rules => rules.Key, rules => new EntityQuality(false, [], rules.Value)) },
+            Mapping with { Entities = [.. Mapping.Entities, .. MoreEntities], Relationships = [.. Mapping.Relationships, .. MoreRelationships], Users = Users, QualityRules = Dedupe.ToDictionary(rules => rules.Key, rules => new EntityQuality(false, [], rules.Value)) },
             new MappingSummary
             {
                 MapRunId = MappedRowsFixture.MapRun,
@@ -175,8 +183,8 @@ internal sealed class ParentScene
         Findings = new ValidationFindings(csv, context.Tables, AllOrNothing);
         List<IValidationCheck> checks =
         [
-            new ReferentialCheck(indexes, decisions, records, reader, Descriptors), new SourceKeyCheck(indexes, decisions, reader),
-            new DedupeCheck(indexes, decisions, records, reader, Descriptors),
+            new ReferentialCheck(indexes, decisions, records, reader, Tables), new SourceKeyCheck(indexes, decisions, reader),
+            new DedupeCheck(indexes, decisions, records, reader, Tables),
         ];
         if (Routes is not null)
         {
@@ -184,11 +192,11 @@ internal sealed class ParentScene
                 new OnboardingBffOptions { BaseUrl = "https://bff.example.test", Scope = "api://sample/.default" });
             var limits = Microsoft.Extensions.Options.Options.Create(Options);
             checks.Add(new OwnerPreviewCheck(
-                indexes, decisions, records, reader, Descriptors,
+                indexes, decisions, records, reader, Tables,
                 new OwnerAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<OwnerAnswersClient>()),
                 limits, _logs.For<OwnerPreviewCheck>()));
             checks.Add(new PeopleCheck(
-                indexes, decisions, records, reader, Descriptors,
+                indexes, decisions, records, reader, Tables,
                 new PersonAnswersClient(Routes, new FakeCredential(), bff, TimeProvider.System, _logs.For<PersonAnswersClient>()),
                 limits, _logs.For<PeopleCheck>()));
         }
@@ -214,7 +222,7 @@ internal sealed class ParentScene
         }
 
         Decided = await decisions.OfAsync(context, default);
-        var repointed = await new ParentCascade(indexes, decisions, records, reader, Descriptors, _logs.For<ParentCascade>())
+        var repointed = await new ParentCascade(indexes, decisions, records, reader, Tables, _logs.For<ParentCascade>())
             .RejectChildrenAsync(Guid.Empty, context, Findings, default);
         Repointed = [.. repointed.SelectMany(table => table.Value.Select(line => $"{table.Key}:{line.Column}:{line.From}:{line.To}{(line.By is null ? null : $":{line.By}")}")).Order(StringComparer.Ordinal)];
         var stored = Staging.Inner.Stored($"{MappedRowsFixture.Batch:D}/reports/{(await csv.WriteAsync(default)).File.Name}")!;
@@ -229,6 +237,6 @@ internal sealed class ParentScene
     public IEnumerable<string> Rejected => _tables.SelectMany(table => Findings.Rejected(table.Table)
         .Select(position => (position.Part * (long)RowsPerPart) + position.RowNumber).Order().Select(row => $"{table.Table}:{row}"));
 
-    private static MappingRelationship Parent(string entity, string lookup, string parent, string? matchOn = null) =>
+    public static MappingRelationship Parent(string entity, string lookup, string parent, string? matchOn = null) =>
         new(entity, lookup, parent, matchOn, new TransformRule(matchOn is null ? "parent_key" : "trim", []));
 }

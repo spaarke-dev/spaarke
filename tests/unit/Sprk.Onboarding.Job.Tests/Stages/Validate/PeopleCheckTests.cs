@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
+using Sprk.Onboarding.Job.Mapping.Users;
 using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Tests.Staging;
 using Xunit;
@@ -204,7 +205,7 @@ public class PeopleCheckTests
             .CheckAsync();
 
         Column(scene, Attorney).ToJsonString().Should().Be(
-            """{"rows":4,"users":2,"otherContacts":2,"otherTables":0,"createdByBatch":1,"tiedByKey":0,"externalAccessRemoved":1,"externalAccessNotKnown":1,"parentUnknown":0,"refused":{},"changed":0,"undecided":0,"matched":0,"unreadable":0}""");
+            """{"rows":4,"users":1,"otherContacts":3,"otherTables":0,"createdByBatch":1,"tiedByKey":0,"externalAccessRemoved":1,"externalAccessNotKnown":1,"parentUnknown":0,"refused":{},"changed":0,"undecided":0,"matched":0,"unreadable":0}""");
         (Count(scene, Firm, "otherTables"), Count(scene, External, "createdByBatch")).Should().Be(("1", "1"));
         (Codes(scene), PeopleLines(scene).Any(), Section(scene)["countsRejectedRows"]!.GetValue<bool>()).Should().Be(("[]", false, true));
     }
@@ -271,20 +272,89 @@ public class PeopleCheckTests
         scene.Blocking.Should().NotContain("people");
     }
 
-    [Fact]
-    public async Task MoreQuestionsThanTheCallsAllow_StopTheRunBeforeTheFirstCall()
+    [Theory]
+    [InlineData(200, false)]
+    [InlineData(201, true)]
+    public async Task MoreQuestionsThanTheCallsAllow_StopTheRunBeforeTheFirstCall(int questions, bool isStopped)
     {
         using var routes = Routes();
         var scene = Scene(routes);
         scene.Options.MaxAnswerCalls = 1;
         scene.RowsPerPart = 1000;
-        scene.With(Matters, [.. Enumerable.Range(1, 201).Select(number => Matter($"{number}", (Attorney, $"k{number}")))]);
+        scene.With(Matters, [.. Enumerable.Range(1, questions).Select(number => Matter($"{number}", (Attorney, $"k{number}")))]);
 
         var check = () => scene.CheckAsync();
 
+        if (!isStopped)
+        {
+            await check.Should().NotThrowAsync();
+            routes.People.Calls.Should().ContainSingle();
+            return;
+        }
+
         (await check.Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be("ONBOARDING_TOO_MANY_QUESTIONS");
         routes.People.Calls.Should().BeEmpty();
-        scene.Logs.Should().Contain(line => line.Contains("Section=people", StringComparison.Ordinal) && line.Contains("Questions=201", StringComparison.Ordinal));
+        scene.Logs.Should().Contain(line => line.Contains("Section=people", StringComparison.Ordinal)
+            && line.Contains("Questions=more than 200", StringComparison.Ordinal) && line.Contains("Calls=more than 1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AUsersMapEntryThatTheRouteRefusesNow_RejectsItsRows()
+    {
+        using var routes = Routes();
+        routes.People.Refused(Upn, PersonAnswersContract.UserDisabled);
+        var scene = Scene(routes);
+        scene.Users = Users(null, ("Yak", new MappedUser(MappedUserKind.SystemUser, Upn)));
+
+        await scene.With(Matters, ByUser("1", "Yak", Yak)).CheckAsync();
+
+        PeopleLines(scene).Should().Equal(
+            $"sprk_matter 0 1 1 people rejected {StageCodes.PersonRefused} {Attorney}: {UserCodes.Reason(PersonAnswersContract.UserDisabled)} (user-disabled)");
+        Count(scene, Attorney, "refused").Should().Be("""{"user-disabled":1}""");
+        Count(scene, Attorney, "users").Should().Be("1");
+    }
+
+    [Fact]
+    public async Task AnUndecidedUsersMapEntry_Blocks_WithItsCause()
+    {
+        using var routes = Routes();
+        routes.People.Undecided(Upn, "read-failed");
+        var scene = Scene(routes);
+        scene.Users = Users(null, ("Yak", new MappedUser(MappedUserKind.SystemUser, Upn)));
+
+        await scene.With(Matters, ByUser("1", "Yak", Yak)).CheckAsync();
+
+        Codes(scene).Should().Be($$"""["{{StageCodes.PersonUndecided}}"]""");
+        Section(scene)["causes"]!.ToJsonString().Should().Be("""{"read-failed":1}""");
+        (Count(scene, Attorney, "undecided"), Count(scene, Attorney, "changed")).Should().Be(("1", "0"));
+        scene.Blocking.Should().Contain("people");
+    }
+
+    [Fact]
+    public async Task AContactKeyThatTwoRowsHave_IsUnknown_AndNotAsked()
+    {
+        using var routes = Routes();
+
+        var scene = await Scene(routes, Attorney)
+            .With(People, Row("people", "31"), Row("people", "31"))
+            .With(Matters, Matter("1", (Attorney, "31")))
+            .CheckAsync();
+
+        (Count(scene, Attorney, "parentUnknown"), Count(scene, Attorney, "otherContacts")).Should().Be(("1", "1"));
+        routes.People.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AColumnThatTheRouteNamesInAnotherCase_IsJudged()
+    {
+        using var routes = Routes();
+        routes.People.Refused("L", PersonAnswersContract.ContactLinked);
+        var scene = Scene(routes, "SPRK_AssignedAttorney1");
+        scene.Records.Add(People, "L");
+
+        await scene.With(Matters, Matter("1", (Attorney, "L"))).CheckAsync();
+
+        Count(scene, Attorney, "refused").Should().Be("""{"contact-linked":1}""");
     }
 
     [Fact]

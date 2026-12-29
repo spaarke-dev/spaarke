@@ -43,6 +43,7 @@ internal sealed class PeopleCheck(
             .ToDictionary(table => table, table => ColumnsOf(context, table), StringComparer.Ordinal);
 
         var questions = new HashSet<PersonQuestion>();
+        var most = options.Value.MaxAnswerCalls * PersonAnswersContract.MaxEntries;
         foreach (var (table, columns) in judged.Where(table => table.Value.Count > 0))
         {
             var number = index.FirstOf(table);
@@ -59,6 +60,11 @@ internal sealed class PeopleCheck(
                     {
                         questions.UnionWith(new[] { named.Question, named.EntryQuestion }.OfType<PersonQuestion>());
                     }
+                }
+
+                if (questions.Count > most)
+                {
+                    throw TooMany(context, most);
                 }
             }
         }
@@ -189,8 +195,8 @@ internal sealed class PeopleCheck(
             return new(NamedKind.OtherTable);
         }
 
-        var userKind = row.GetValueOrDefault(MappedRowMembers.UserKind(column)) as string;
-        if (userKind == MappedRowMembers.ContactKind)
+        // Only an id that the users map gave is a user; a key that user_ref gave names a contact as any parent key does.
+        if (row.GetValueOrDefault(MappedRowMembers.UserKind(column)) as string == MappedRowMembers.ContactKind)
         {
             // The id of a contact, which the users map gave: ask what gave it.
             return users.Entry(TransformValues.Trimmed(row.GetValueOrDefault(MappedRowMembers.User(column)))) is { } entry
@@ -199,16 +205,15 @@ internal sealed class PeopleCheck(
                 : new(NamedKind.Changed, IsUser: true);
         }
 
-        var isUser = userKind is not null;
         var parent = keys.Of(table, row).First(parent => parent.Lookup.Column == column);
         var (named, count) = index.Find(parent.Column, parent.Key);
         var key = count == 1 && decided.Survivors.TryGetValue(named, out var survivor) ? survivor.SourceId : parent.Key;
         if (count > 1 || SourceKey.ValidateSourceId(key) is not null)
         {
-            return new(NamedKind.Unknown, isUser);
+            return new(NamedKind.Unknown);
         }
 
-        return new(NamedKind.Contact, isUser, PersonQuestion.Contact(key),
+        return new(NamedKind.Contact, Question: PersonQuestion.Contact(key),
             BatchRow: count == 1 ? decided.StandingFor(named) : -1,
             HasNoRecord: records.Find(parent.Column, parent.Key) is { Count: not 1 });
     }
@@ -306,19 +311,17 @@ internal sealed class PeopleCheck(
     }
 
     private async Task<IReadOnlyDictionary<PersonQuestion, PersonAnswer>> AskAsync(
-        ValidationContext context, HashSet<PersonQuestion> questions, CancellationToken ct)
-    {
-        var calls = (questions.Count + PersonAnswersContract.MaxEntries - 1) / PersonAnswersContract.MaxEntries;
-        if (calls > options.Value.MaxAnswerCalls)
-        {
-            logger.LogError("Too many questions. BatchId={BatchId} Section={Section} Questions={Questions} Calls={Calls} Limit={Limit}",
-                context.BatchId, SectionName, questions.Count, calls, options.Value.MaxAnswerCalls);
-            throw new StageRefusedException(StageCodes.TooManyQuestions);
-        }
-
-        return questions.Count == 0
+        ValidationContext context, HashSet<PersonQuestion> questions, CancellationToken ct) =>
+        questions.Count == 0
             ? new Dictionary<PersonQuestion, PersonAnswer>()
             : await people.AskAsync(context.BatchId, questions, OwnerAnswerUse.Preview, ct).ConfigureAwait(false);
+
+    /// <summary>Said as soon as there are more than <paramref name="most"/> distinct questions: no call is made.</summary>
+    private StageRefusedException TooMany(ValidationContext context, int most)
+    {
+        logger.LogError("Too many questions. BatchId={BatchId} Section={Section} Questions={Questions} Calls={Calls} Limit={Limit}",
+            context.BatchId, SectionName, $"more than {most}", $"more than {options.Value.MaxAnswerCalls}", options.Value.MaxAnswerCalls);
+        return new StageRefusedException(StageCodes.TooManyQuestions);
     }
 
     private static JsonObject Members(SortedDictionary<string, long> counts) =>
@@ -335,7 +338,7 @@ internal sealed class PeopleCheck(
     }
 
     /// <param name="Kind">What the value is.</param>
-    /// <param name="IsUser">Whether <c>user_ref</c> gave it.</param>
+    /// <param name="IsUser">Whether it is the contact of a user of the users map: its id is staged.</param>
     /// <param name="Question">What names the contact.</param>
     /// <param name="EntryQuestion">What the map stage asked besides, about the entry of a person who left.</param>
     /// <param name="Staged">The contact's id that the map stage staged, or null when it staged a key.</param>
