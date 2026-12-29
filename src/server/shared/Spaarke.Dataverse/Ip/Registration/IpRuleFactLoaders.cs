@@ -33,6 +33,7 @@ public sealed class IpRuleFactLoaders
     private readonly IpRecordLookup? _read;
     private readonly IpFilingTypeReader.FilingTypeSiblings? _siblings;
     private readonly IpClassDesignSiblings? _classRows;
+    private readonly IpFilingTypeReader.StoredFilingType? _storedType;
     // The loaders read through the reader they are given (the caller's on the BFF write path); the registry contract asks for a
     // context, which none of them reads. LoadAsync and RunAsync hand the one they were built with to each loader; a registry host
     // passes its own to every loader it calls, so it builds none here (task 029f: nothing in Spaarke.Dataverse.Ip builds a principal).
@@ -47,14 +48,17 @@ public sealed class IpRuleFactLoaders
     /// <param name="classRows">The class-row (design-item) list reader, for the one-class and one-design rule.</param>
     /// <param name="context">The context <see cref="LoadAsync"/> and <see cref="RunAsync"/> call the loaders with; none of them reads it.
     /// A host that only takes <see cref="Loaders"/> (<see cref="IpInvariantRegistration.Loaders"/>) needs none.</param>
+    /// <param name="storedType">Whether a parent that <paramref name="read"/> shows without a filing type has one stored
+    /// (<see cref="IpFilingTypeReader.ReadParentRightAsync"/>). <c>null</c> only where <paramref name="read"/> is the application's.</param>
     public IpRuleFactLoaders(
         IpRecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings,
-        IpClassDesignSiblings? classRows = null, InvariantWriteContext? context = null)
+        IpClassDesignSiblings? classRows = null, InvariantWriteContext? context = null, IpFilingTypeReader.StoredFilingType? storedType = null)
     {
         _read = read;
         _siblings = siblings;
         _classRows = classRows;
         _context = context;
+        _storedType = storedType;
         IReferenceFactLoader[] loaders =
         [
             new FilingTypeLoader(this), new DiscriminatorLoader(this), new OfficeLoader(this), new ParentLoader(this),
@@ -211,7 +215,7 @@ public sealed class IpRuleFactLoaders
 
         protected override async Task<IpCallerRead<IpParentFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
         {
-            var parent = await IpFilingTypeReader.ReadParentRightAsync(Owner._read, id, ct).ConfigureAwait(false);
+            var parent = await IpFilingTypeReader.ReadParentRightAsync(Owner._read, id, Owner._storedType, ct).ConfigureAwait(false);
             if (parent.State != IpRecordReadState.Read)
                 return parent.State == IpRecordReadState.Missing ? null : IpCallerRead<IpParentFacts>.Unreadable;
 
@@ -219,7 +223,7 @@ public sealed class IpRuleFactLoaders
             var code = parent.Value!.FilingTypeId is { } filingType
                 ? CodeOf(await IpFilingTypeReader.ReadFilingTypeCodeAsync(Owner._read, filingType, ct).ConfigureAwait(false))
                 : IpCallerRead<string>.Of(null);
-            return IpCallerRead<IpParentFacts>.Of(new IpParentFacts(parent.Value.FilingTypeId, parent.Value.OfficeId, code));
+            return IpCallerRead<IpParentFacts>.Of(new IpParentFacts(parent.Value.FilingTypeId, parent.Value.OfficeId, code, parent.Value.FilingDate));
         }
     }
 

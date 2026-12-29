@@ -20,16 +20,27 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <see cref="IpKeyFieldChange"/>). <c>PATCH /api/ip/rights/{id}/stage</c>: the typed stage change (task 023, FR-14;
 /// <see cref="IpStageChange"/>). <c>PATCH /api/ip/rights/{id}/base-date</c>: the typed base-date change (B4;
 /// <see cref="IpBaseDateChange"/>). <c>GET /api/ip/rights/{id}/reinstatement</c> and <c>POST /api/ip/rights/{id}/reinstate</c>: the reinstatement of a
-/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). Later IP tasks add their routes to this group.</para>
+/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). <c>GET</c> and <c>POST /api/ip/renewals/{id}/close-period</c>: a person closes a renewal
+/// period, and what the form shows before that (<see cref="IpRenewalByHand"/>). <c>GET</c> and <c>POST /api/ip/renewals/{id}/closed-by-mistake</c> and
+/// <c>POST /api/ip/renewals/{id}/true-outcome</c>: a person states that such a period was closed by mistake, and records its true outcome. Later IP tasks add their routes to this group.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
 /// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
 /// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
 /// changes a right's office, number or family after create. The reinstatement pair (task 064): existing, the stage route; extension, its body and its
 /// write have no place for the office's date, the fee and the Decision Record they need; cost of doing nothing, a lapsed right goes back to an active
-/// stage with no record of the fee.</para>
+/// stage with no record of the fee. The close of a renewal period: existing, the engine's close of a Task and the generic update; extension, the first knows no
+/// period that is closed without its Task, and the second refuses the outcome columns; cost of doing nothing, a fee that another channel paid stays an open
+/// period for good.</para>
 /// </remarks>
 public static class IpEndpoints
 {
+    /// <summary>What each of the three routes that change a renewal period says of its answer's followUp.</summary>
+    private const string FollowUpDescription =
+        " In the 200, followUp says what the change left to do in the Tasks: null when nothing is left to say, never_planned (the period had no Task), ended_not_paid (the " +
+        "period ended without payment), not_taken (the Tasks were not updated yet; send the same request again), not_confirmed (whether they were updated is not known; send " +
+        "the same request again), switched_off (renewals are switched off, so no Task or next period was planned), task_closed (the Task for it has already been closed) or " +
+        "unassigned (the Task was created for nobody). A word that is not known here means that something is left to do.";
+
     public static void MapIpEndpoints(this WebApplication app)
     {
         // Task 028: the read lookups the wizards fill their pickers from (their own group, /api/ip/lookups).
@@ -46,18 +57,47 @@ public static class IpEndpoints
             .WithSummary("Change the key fields of an IP right or family")
             .WithDescription("Changes a right's office, IP type, filing type, application or international number, or family, or " +
                 "a family's IP type: the fields every generic update refuses. Body: a JSON object of logical names (a lookup as a bare " +
-                "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller; for a right, " +
-                "the caller's Write on it is confirmed first (403 record_creation.denied when denied or not confirmed), then its stored status " +
+                "GUID or null, the IP type as its choice value, a number as printed text or null). Read and written as the caller, but a change that gives a right another " +
+                "parent, filing type or filing date is written by the application, in one transaction and on the version read, after the caller's own rights on the right and on each new " +
+                "record it names (403 record_creation.denied; 503 when a question gets no answer; nothing is written; 500 ip_check_failed when Dataverse refuses " +
+                "the transaction, or when the route of a filing type or the filing date of a parent cannot be determined; nothing is written). A parent that is the right itself or is filed below it is " +
+                "400 ip_parent_not_possible; a parent whose own parents can't be followed to the top, or are more than 20 with it, is 500 ip_check_failed; nothing is written. With another parent the right's owner is " +
+                "settled in the same request: 403 record_creation.denied when the caller may not make the change, 409 with reasonCode record_owner_unsettled when it was not settled after the write " +
+                "(the change may or may not be saved; reload the record). For a right, " +
+                "the caller's Write on it is confirmed first (403 record_creation.denied; 503 when a question gets no answer), then its stored status " +
                 "(500 ip_check_failed when it cannot be confirmed; 409 ip_change_conflict when the right changed); " +
                 "every IP check runs on the row as it will be and the identity number is derived again. A duplicate identity is 409 " +
                 "ip_identity_duplicate. A new filing type on a right in an active stage needs the base date its creating Action code names, " +
-                "already on the right (400 ip_base_date_required; set it first through PATCH /api/ip/rights/{id}/base-date).")
+                "already on the right (400 ip_base_date_required; set it first through PATCH /api/ip/rights/{id}/base-date). A right on a phase " +
+                "route takes the filing date recorded on its PCT application, in the same write (400 ip_filing_date_not_pct for another one named here), and a " +
+                "validation or a unitary patent the one recorded on its European patent (400 ip_filing_date_not_european); " +
+                "with none recorded, sprk_filingdate (yyyy-MM-dd or null) is sent beside a filing type that enters or leaves those routes (400 " +
+                "ip_filing_date_required_with_type), and on a phase route is before the national-phase entry date (400 ip_filing_date_is_entry_date, " +
+                "ip_filing_date_after_entry). sprk_filingdate is taken only with a filing type or parent change. Changing the parent or filing type " +
+                "of a right on a phase route needs its PCT application to be open to the caller (400 ip_filing_date_from_pct), and of a validation or a unitary " +
+                "patent its European patent (400 ip_filing_date_from_european). A right whose creating " +
+                "Action runs from the filing date gets no other one here (400 ip_filing_date_has_action), unless the new filing type's creating Action " +
+                "code is another one, or a validation gets another European patent and nothing else changes: then its Action takes the new date in the same transaction. " +
+                "503 ip_save_not_confirmed: the change may be saved; reload the record. Answers 204, or 200 with notices (a code and a sentence each) when the change is saved and there is something to " +
+                "check: ip_filing_type.action_left (the Action and Tasks of the earlier filing type stay and aren't recalculated), " +
+                "ip_filing_type.action_deleted_earlier (the Action for this filing type was deleted earlier and is recorded by hand), " +
+                "ip_filing_type.action_not_created (no Action was created for the new filing type) and " +
+                "ip_filing_type.action_other_date (the Action of this filing type runs from another date than the right has; the date is set again on " +
+                "the base-date route), and, when a right that is a PCT application or a European patent afterwards gets another filing date, " +
+                "ip_filing_date.others_follow and ip_filing_date.tasks_keep_dates. While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a right " +
+                "that is a PCT application or a European patent before or after the change is 503 ip_pct_filing_date_not_available; the first filing date of a right that holds none is saved, without these two notices. " +
+                "409 ip_filing_type_has_action, when that rule is on: the Action of the earlier filing type is deleted first; nothing is saved. " +
+                "Another parent, filing type or filing date of a right is recorded for the follow-up before it is saved; when that can't be done nothing is " +
+                "saved (503 ip_change_not_available, 500 ip_check_failed).")
             .Produces(StatusCodes.Status204NoContent)
+            .Produces<IpKeyFieldChange.KeyChangeNotices>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // Task 035 (DEF-6): the typed party change; the columns the party rules decide on are fixed after create on the generic paths.
         group.MapPatch("/{table}/{id:guid}/party", ChangePartyAsync)
@@ -107,7 +147,7 @@ public static class IpEndpoints
                 "the stage, the closed reason and the approver is confirmed as the caller. A permission that is denied or cannot be confirmed is 403 " +
                 "record_creation.denied, one answer for both; an approver who is not found or not available to the caller is 404 " +
                 "ip_record_not_found. The change is written by the application, conditional on the version read (409 ip_change_conflict when the " +
-                "right changed in between); 500 ip_check_failed when it could not be confirmed: reload before trying again.")
+                "right changed in between); 500 ip_save_not_confirmed when it could not be confirmed: reload before trying again.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -164,22 +204,122 @@ public static class IpEndpoints
             .WithName("ChangeIpRightBaseDate")
             .WithSummary("Set, correct or clear an IP right's base dates")
             .WithDescription("Changes a right's filing date and/or national-phase entry date: the base dates every generic update refuses. Body: " +
-                "sprk_filingdate and/or sprk_nationalphaseentrydate, each a date as yyyy-MM-dd (1753-01-01 or later) or null to clear it. Setting or correcting a date is " +
-                "always allowed. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
+                "sprk_filingdate and/or sprk_nationalphaseentrydate, each a date as yyyy-MM-dd (1753-01-01 or later) or null to clear it. The filing " +
+                "date of a right on a phase route is the one recorded on its PCT application (400 ip_filing_date_not_pct; 400 ip_filing_date_from_pct " +
+                "for a caller who can't open it), or with none recorded a day before the entry date (400 ip_filing_date_is_entry_date, " +
+                "ip_filing_date_after_entry). That of a validation or a unitary patent is the one recorded on its European patent (400 " +
+                "ip_filing_date_not_european; 400 ip_filing_date_from_european for a caller who can't open it), or with none recorded any date. Any other date may be set or corrected. Clearing the date the right's filing type's creating Action code needs while the right is in an active stage " +
                 "(neither Planned nor Closed) is 400 ip_base_date_required and nothing is written; clearing the other date is allowed; a right with " +
                 "no filing type is 400 ip_filing_type_required; a code that cannot be read or names no known date is 500 ip_check_failed. The right " +
                 "is read and the code read as the caller, Write on the right is checked as the caller (403 when denied), its stored status is confirmed (500 ip_check_failed when it cannot be), and the dates are written " +
                 "by the application, conditional on the version read (409 ip_change_conflict when the right changed in between). When the change sets " +
                 "the date the filing type's code names and the right has a creating Action, that Action's base date is set to the same date in " +
                 "the same transaction (both or neither; an Action the application did not write for this right is 500 ip_check_failed, nothing " +
-                "written). The rules engine is not yet told of a changed date.")
+                "written). Another filing date or entry date, or another base date of that Action while both dates stay, is recorded for the follow-up in that same transaction; when that can't be done nothing is written (503 " +
+                "ip_change_not_available, 500 ip_check_failed). While the setting Ip:PctFilingDateCorrection:Enabled is off, replacing or clearing the filing date of a PCT application or a European patent is 503 " +
+                "ip_pct_filing_date_not_available; the first filing date of one that holds none is saved and answers 204, and no other right is changed. On, the rights directly below that take their filing date from it (of a PCT application the national and regional " +
+                "phase rights, of a European patent the validations and the unitary patent), that the caller can read and that hold the earlier date or none, get the " +
+                "new one, a validation together with its creating Action's base date, and the answer is 200: rights (id, and outcome FOLLOWED, OTHER_DATE for a right that holds another date and is " +
+                "not changed, or NOT_YET for one the follow-up still comes to) and notices (a code and a sentence each), always ip_filing_date.others_follow and " +
+                "ip_filing_date.tasks_keep_dates. An Action that was created while the date was being changed is given the new date after it; when that can't be done the " +
+                "answer is 200 too, with the notice ip_filing_type.action_other_date. ip_save_not_confirmed: the change may be saved; reload the record. Every other change answers 204.")
             .Produces(StatusCodes.Status204NoContent)
+            .Produces<IpPctFilingDateCorrection.CorrectionAnswer>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // Close a renewal period by hand, slice S5. The route names the renewal; the caller's rights are asked on the renewal's right.
+        group.MapGet("/renewals/{id:guid}/close-period", PreviewClosePeriodAsync)
+            .WithName("PreviewIpRenewalClosePeriod")
+            .WithSummary("What closing a renewal period by hand would do")
+            .WithDescription("Internal users only, with Read on the renewal's right (404 ip_record_not_found when the renewal is not there or the caller may not " +
+                "read its right; 503 ip_renewal_access_not_checked when that could not be checked). 503 ip_renewal_close_not_available when no period is closed by hand here " +
+                "now. Answers the period, its due date, the last day the fee can be paid, the current outcome, the row version, each answer with whether it can be " +
+                "given now, and what stands in the way (a code and a text; null when the period can be closed). The period's open Tasks are closed with it. " +
+                "Writes nothing. 503 ip_renewal_tasks_unreadable when it cannot be told whether a Task of the period is being closed.")
+            .Produces<IpRenewalByHand.PeriodClosePreview>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/close-period", ClosePeriodAsync)
+            .WithName("CloseIpRenewalPeriod")
+            .WithSummary("Close a renewal period by hand")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise, one answer for a renewal that is not there " +
+                "and one the caller may not change). Body: outcome (PAID_OTHER_CHANNEL or NOT_PAYABLE), reason (1 to 2000 characters) and rowVersion (the version the " +
+                "preview answered). 400 ip_renewal_close_invalid or ip_renewal_close_reason_required. 503 ip_renewal_close_not_available when this answer cannot be given " +
+                "here now. 409 ip_renewal_close_design_item, ip_renewal_close_no_due_date, ip_renewal_period_not_open, ip_renewal_already_closed or " +
+                "ip_change_conflict. 409 ip_renewal_task_close_in_progress when somebody is closing a Task of the period. The decision is recorded first, then the period " +
+                "is closed. The same request sent again by the same person answers 200 and records nothing. 500 ip_renewal_close_not_confirmed: the period may already be " +
+                "closed; send the same request again." + FollowUpDescription)
+            .Produces<IpRenewalByHand.PeriodClosed>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // Slice S6: a period closed by mistake, and its true outcome.
+        group.MapGet("/renewals/{id:guid}/closed-by-mistake", PreviewMistakeAsync)
+            .WithName("PreviewIpRenewalClosedByMistake")
+            .WithSummary("How a renewal period is closed, and what can be corrected")
+            .WithDescription("Internal users only, with Read on the renewal's right (404 ip_record_not_found when the renewal is not there or the caller may not " +
+                "read its right). 503 ip_renewal_close_not_available when nothing can be corrected here now. Answers the period, its dates, the outcome and the date it " +
+                "was paid, the row version, the mistake that is stated (its id, when, and whether its record can be used; null for none), why a mistake cannot be stated " +
+                "now (null when it can), and each true outcome with why it cannot be recorded now (null when it can). 503 ip_renewal_mistake_unreadable when the " +
+                "statements cannot be read. Writes nothing.")
+            .Produces<IpRenewalByHand.MistakePreview>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/closed-by-mistake", StateMistakeAsync)
+            .WithName("StateIpRenewalClosedByMistake")
+            .WithSummary("State that a renewal period was closed by mistake")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise). Body: reason (1 to 2000 characters) and " +
+                "rowVersion. Only a period closed by hand takes a statement (409 ip_renewal_mistake_not_applicable). From then on the period counts as not settled, until its " +
+                "true outcome is recorded. 409 ip_renewal_mistake_already_stated, ip_renewal_period_not_open (the right is closed) or ip_change_conflict. The same request " +
+                "sent again by the same person answers 200 and records nothing. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the record of " +
+                "the mistake. 503 ip_renewal_mistake_unreadable and 500 ip_renewal_close_not_confirmed: send the same request again." + FollowUpDescription)
+            .Produces<IpRenewalByHand.MistakeStated>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/renewals/{id:guid}/true-outcome", RecordTrueOutcomeAsync)
+            .WithName("RecordIpRenewalTrueOutcome")
+            .WithSummary("Record the true outcome of a period closed by mistake")
+            .WithDescription("Internal users only, with Read and Write on the renewal's right (404 ip_record_not_found otherwise). Body: statementId (the mistake that was " +
+                "shown), outcome (PAID, PAID_OTHER_CHANNEL, NOT_PAYABLE or ABANDONED), paidOn (yyyy-MM-dd, 1900-01-01 or later and not in the future) and reference (1 to 100 characters), both " +
+                "required for PAID and refused otherwise, reason and rowVersion. 400 ip_renewal_correction_invalid or ip_renewal_close_reason_required. 409 " +
+                "ip_renewal_mistake_not_stated, ip_renewal_true_outcome_recorded, ip_renewal_abandon_later_period (the right has a later period, so the Task stays open), " +
+                "ip_renewal_period_not_open (the right is closed) or ip_change_conflict. 500 ip_renewal_mistake_not_trusted: an IP administrator has to look at the " +
+                "record of the mistake. The same request sent again by the same person answers 200 and records nothing." + FollowUpDescription)
+            .Produces<IpRenewalByHand.TrueOutcomeRecorded>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // Task 027 (FR-04, FR-15, FR-27): the IP administrator routes, /api/ip/admin, behind the IP Administrator role. They declare their
         // own group (Api/Ip/IpAdminEndpoints.cs), so the route guard reads them in that file and no group is passed across files.
@@ -237,12 +377,13 @@ public static class IpEndpoints
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] IpClosedByMistakeReader mistakes,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpStageChange.PreviewReinstatementAsync(id, reinstatedOn, user, entities,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            logger, httpContext.TraceIdentifier, ct,
+            mistakes, logger, httpContext.TraceIdentifier, ct,
             resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>());
 
     internal static Task<IResult> ReinstateAsync(
@@ -252,13 +393,14 @@ public static class IpEndpoints
         [FromServices] IGenericEntityService entities,
         [FromServices] Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
+        [FromServices] IpClosedByMistakeReader mistakes,
         [FromServices] IConfiguration configuration,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
         IpStageChange.ReinstateAsync(id, body, user, entities,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
-            logger, httpContext.TraceIdentifier, ct, clock: null, records: records,
+            mistakes, logger, httpContext.TraceIdentifier, ct, clock: null, records: records,
             confirmed: new IpStageChange.ConfirmedRaise(
                 // Both resolved lazily, inside their hooks' try, as for the stage change: a fault building one must not change the answer.
                 () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
@@ -266,16 +408,55 @@ public static class IpEndpoints
             resolveGateway: () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>(),
             bffApplicationIds: Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.BffApplicationIdsFrom(configuration));
 
+    internal static Task<IResult> PreviewClosePeriodAsync(
+        Guid id,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.PreviewCloseAsync(id, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> ClosePeriodAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.CloseAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> PreviewMistakeAsync(
+        Guid id,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.PreviewMistakeAsync(id, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> StateMistakeAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.StateMistakeAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> RecordTrueOutcomeAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IpRenewalByHand renewals,
+        HttpContext httpContext,
+        CancellationToken ct) =>
+        renewals.RecordTrueOutcomeAsync(id, body, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext.TraceIdentifier, ct);
+
     internal static Task<IResult> ChangeBaseDateAsync(
         Guid id,
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
+        [FromServices] IConfiguration configuration,
         [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpBaseDateChange.ApplyAsync(id, body, user, entities,
+        IpBaseDateChange.ApplyAsync(id, body, user, entities, configuration,
             new IpBaseDateChange.WriteAccess(callerAccess, Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)),
             logger, httpContext.TraceIdentifier, ct);
 
@@ -285,6 +466,7 @@ public static class IpEndpoints
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
+        [FromServices] IConfiguration configuration,
         [FromServices] IRecordOwnershipResolver ownership,
         [FromServices] CoreAncestorRestamper restamper,
         [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
@@ -292,8 +474,12 @@ public static class IpEndpoints
         ILogger<Program> logger,
         CancellationToken ct) =>
         // Task 030: a family move re-derives the owner and re-stamps the rows filed under the right.
-        IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, logger, httpContext.TraceIdentifier, ct,
-            new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)));
+        IpKeyFieldChange.ApplyAsync(table, id, body, user, entities, configuration, logger, httpContext.TraceIdentifier, ct,
+            new IpKeyFieldChange.FamilyMove(ownership, restamper, children, CallerObjectId(httpContext)),
+            // The raise after a filing type change: resolved after the commit, as the stage change does.
+            new IpKeyFieldChange.CreatingActionStep(new IpStageChange.ConfirmedRaise(
+                () => httpContext.RequestServices.GetService<Sprk.Bff.Api.Services.Ip.Engine.IpCreatingActionRaiser>(),
+                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext))));
 
     /// <summary>The caller's Entra object id (the <c>oid</c> claim), for the reparent of a family move.</summary>
     private static Guid? CallerObjectId(HttpContext httpContext) =>

@@ -233,6 +233,12 @@ module.exports = async (env, options) => {
     resolve: {
       extensions: ['.ts', '.tsx', '.js', '.jsx'],
       alias: {
+        // #3891: the bundle takes MSAL from THIS package (pinned in package.json), not from @spaarke/auth's own copy.
+        // `@spaarke/auth` is a `file:` link and webpack resolves a link to its real path, so without this alias the
+        // library's `import('@azure/msal-browser')` binds to src/client/shared/Spaarke.Auth/node_modules: a version
+        // bump in the library would silently ship a new MSAL major to the add-ins, whose redirect page
+        // (public/auth-callback.html) works with msal-browser 3.x and 4.x only. Exact ($) match for the main entry.
+        '@azure/msal-browser$': path.resolve(__dirname, 'node_modules/@azure/msal-browser'),
         '@shared': path.resolve(__dirname, 'shared'),
         '@outlook': path.resolve(__dirname, 'outlook'),
         '@word': path.resolve(__dirname, 'word'),

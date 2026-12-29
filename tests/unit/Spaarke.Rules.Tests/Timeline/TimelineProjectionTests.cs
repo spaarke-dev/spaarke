@@ -1,7 +1,9 @@
 using NodaTime;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Spaarke.Rules.Tests.Evaluation.Fixtures;
 using Spaarke.Rules.Timeline;
 using Xunit;
 using Fixtures = Spaarke.Rules.Tests.Evaluation.Fixtures.EvaluationFixtures;
@@ -401,8 +403,9 @@ public sealed class TimelineProjectionTests
     // ── task 405c: the projection agrees with the plan on scope and do not renew ─────────────────────────────────────
 
     private static FactSnapshot Instructed(FactSnapshot facts, string scope, string instruction, long? from = null) =>
-        With(With(With(facts, "asset.renewalScope.code", FactValue.OfText(scope)), "asset.renewalInstruction.code", FactValue.OfText(instruction)),
-            "asset.renewalInstruction.fromPeriod", from is { } period ? FactValue.OfInteger(period) : FactValue.Null);
+        With(With(With(With(facts, "asset.renewalScope.code", FactValue.OfText(scope)), "asset.renewalInstruction.code", FactValue.OfText(instruction)),
+            "asset.renewalInstruction.fromPeriod", from is { } period ? FactValue.OfInteger(period) : FactValue.Null),
+            "asset.renewalInstruction.source", FactValue.OfText(instruction == "ASK" && from is null ? "DEFAULT" : "RIGHT"));
 
     private static CompiledRule InstructedMaintenance() => Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", rule =>
     {
@@ -467,6 +470,109 @@ public sealed class TimelineProjectionTests
         Assert.Equal((ProjectionDiagnosticKind.ContentDefect, "period:3"), (diagnostic.Kind, diagnostic.MemberKey));
     }
 
+    // ── no renewal rule (task 405am) ────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A patent right in force, over the curated and the authored renewal rules, with no recorded Action.</summary>
+    private static Dictionary<string, FactValue> PatentRight(string office, string filingType) => RenewalFixtures.Patent("2023-08-15")
+        .With("asset.office.st3Code", office).With("asset.filingType.code", filingType).With("asset.dates.filing", RenewalFixtures.Day("2020-03-15"));
+
+    private static TimelineProjection OfRight(Dictionary<string, FactValue> facts, IReadOnlyList<CompiledRule>? rules = null, params EvaluationAction[] recorded) =>
+        TimelineProjector.Project(RenewalRight(facts, rules, recorded), Settings("P10Y", 20));
+
+    private static ProjectionContext RenewalRight(Dictionary<string, FactValue> facts, IReadOnlyList<CompiledRule>? rules = null, params EvaluationAction[] recorded)
+    {
+        var right = RenewalFixtures.Right(facts, []);
+        return new ProjectionContext
+        {
+            Facts = right.Facts,
+            Rules = rules ?? RenewalRulesInUse.Value,
+            Calendars = right.Calendars,
+            Settings = right.Settings,
+            AsOf = right.AsOf,
+            CalendarKnownAt = right.CalendarKnownAt,
+            Catalog = right.Catalog,
+            RecordedActions = recorded,
+        };
+    }
+
+    private static readonly Lazy<IReadOnlyList<CompiledRule>> RenewalRulesInUse = new(() =>
+        RenewalFixtures.EveryRenewalRule().Where(r => r.Where.Contains("authored", StringComparison.Ordinal)).Select(r => r.Rule).Concat(RenewalFixtures.RenewalRules()).Select(Fixtures.Compile).ToList());
+
+    [Theory(DisplayName = "405am: a patent right no renewal rule applies to says so once, with its office and filing type, in force, pending or with no known lifecycle")]
+    [InlineData("IT", "XX-PAT-VAL", "IN_FORCE")]
+    [InlineData("CN", "XX-PAT-APP", "IN_FORCE")]
+    [InlineData("DE", "XX-PAT-DIV", "IN_FORCE")]
+    [InlineData("CN", "XX-PAT-APP", "PENDING")]
+    [InlineData("CN", "XX-PAT-APP", null)]
+    public void NoRenewalRule_IsSaidOnce(string office, string filingType, string? lifecycle)
+    {
+        var projection = OfRight(PatentRight(office, filingType).With("asset.status.lifecycle", lifecycle is null ? FactValue.Null : FactValue.OfText(lifecycle)));
+
+        var said = Assert.Single(projection.Diagnostics);
+        Assert.Equal(ProjectionDiagnosticKind.NoRenewalRule, said.Kind);
+        Assert.Equal(
+            "No renewal rule was found for this right (" + office + ", " + filingType + "), so no renewal dates are projected. Please check with the office whether a renewal fee is due.",
+            said.Message);
+        Assert.Empty(projection.Items);
+    }
+
+    [Fact(DisplayName = "405am: nothing is said of a missing rule where a rule applies, where nothing can be known, or where no fee is owed")]
+    public void NoRenewalRule_IsNotSaid()
+    {
+        const string Lifecycle = "asset.status.lifecycle";
+        const string FirstType = "asset.parentChain.firstApplication.filingTypeCode";
+        var italian = PatentRight("IT", "XX-PAT-VAL");
+        var german = PatentRight("DE", "XX-PAT-VAL").Without("asset.parent").With("asset.parent.filingTypeCode", "EP-PAT-APP").With("asset.parent.dates.filing", RenewalFixtures.Day("2020-03-15"))
+            .With(FirstType, "EP-PAT-APP").With("asset.parentChain.firstApplication.filingDate", RenewalFixtures.Day("2020-03-15"));
+        foreach (var (name, code, facts) in new (string, string?, Dictionary<string, FactValue>)[]
+        {
+            ("a US utility patent: one slot plans it, the reissue slot does not match", "planned", PatentRight("US", "US-PAT-UTIL")),
+            ("a period planned for a national part", "planned", german),
+            ("every period paid", "series_complete", PatentRight("US", "US-PAT-UTIL").Recorded(3, 3)),
+            ("not started: a UK application has no fee before its grant", "not_started", PatentRight("GB", "XX-PAT-APP").With("asset.dates.grant", FactValue.Null).With(Lifecycle, "PENDING").With(StageFact, "FILED")),
+            ("a missing fact", "missing_fact", german.With(StageFact, FactValue.Null)),
+            ("a first application that is not counted", "first_application_type_not_counted", german.With(FirstType, "EP-PAT-EPCT")),
+            ("a trademark", null, italian.With("asset.ipType", "TRADEMARK").With("asset.filingType.code", "XX-TM-APP")),
+            ("the IP type not known", null, italian.With("asset.ipType", FactValue.Null)),
+            ("the scope off", null, italian.With("asset.renewalScope.code", "OFF")),
+            ("a scope that is not known", null, italian.With("asset.renewalScope.code", "ANOTHER")),
+            ("a lapsed right", null, italian.With(Lifecycle, "CLOSED")),
+            ("a planned right", null, italian.With(Lifecycle, "PLANNED")),
+            ("the office not known", null, italian.With("asset.office.st3Code", FactValue.Null)),
+            ("the filing type not known", null, italian.With("asset.filingType.code", FactValue.Null)),
+            ("the filing type not served", null, italian.Without("asset.filingType.code")),
+            ("a US plant patent", null, PatentRight("US", "US-PAT-PLANT")),
+            ("a US provisional application", null, PatentRight("US", "US-PAT-PROV").With("asset.dates.grant", FactValue.Null).With(Lifecycle, "PENDING").With(StageFact, "FILED")),
+            ("a PCT application", null, PatentRight("WO", "WO-PAT-PCT").With("asset.dates.grant", FactValue.Null).With(Lifecycle, "PENDING").With(StageFact, "FILED")),
+        })
+        {
+            Assert.False(OfRight(facts).Diagnostics.Any(d => d.Kind == ProjectionDiagnosticKind.NoRenewalRule), name);
+            if (code is not null) // the right is in the state its name says
+            {
+                Assert.Contains(code, ExpectedRenewal.For(RenewalRight(facts)).Select(result => result.Code));
+            }
+        }
+
+        // The type and the office are asked of the right, not of the rules: with no rule at all an unknown one is still not "no renewal rule".
+        Assert.Empty(OfRight(italian.With("asset.office.st3Code", FactValue.Null), []).Diagnostics);
+        Assert.Single(OfRight(italian, []).Diagnostics);
+    }
+
+    [Fact(DisplayName = "405am: nothing is said of a missing rule beside a renewal period the timeline shows")]
+    public void NoRenewalRule_IsNotSaidBesideAPeriod()
+    {
+        // Only the rule for later fees, which no milestone of the right starts; the recorded payment does.
+        CompiledRule[] next = [Fixtures.Compile(RenewalFixtures.ContentRule("US-PAT-MAINT-FEE-NEXT"))];
+        var facts = PatentRight("US", "US-PAT-UTIL").Recorded(1, 1);
+        var paid = Fixtures.Action(((ActionTypeTrigger)next[0].Document.Match.Trigger).Codes[0], Fixtures.Date("2026-12-01"), "action-paid-1");
+
+        var projection = OfRight(facts, next, paid);
+
+        Assert.Contains(projection.Items, item => item.Kind == ProjectedItemKind.RenewalPeriod);
+        Assert.Empty(projection.Diagnostics);
+        Assert.Equal(ProjectionDiagnosticKind.NoRenewalRule, Assert.Single(OfRight(facts, next).Diagnostics).Kind); // control: without the payment no period is shown
+    }
+
     [Fact(DisplayName = "405al: every kind of plan diagnostic is named in the timeline's table; the ones it does not show are the informational ones")]
     public void EveryPlanDiagnosticKind_HasItsAnswer()
     {
@@ -474,7 +580,7 @@ public sealed class TimelineProjectionTests
         Assert.Equal(
             [
                 PlanDiagnosticKind.NotStarted, PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned,
-                PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched,
+                PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched, PlanDiagnosticKind.LeftOutByPerson,
             ],
             TimelineProjector.DiagnosticKinds.Where(entry => entry.Value is null).Select(entry => entry.Key).Order());
 

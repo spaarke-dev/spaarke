@@ -2,9 +2,11 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Sessions;
+using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
@@ -783,6 +785,65 @@ public class ChatSessionManagerTests
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
             It.IsAny<ChatSession>(), It.IsAny<TimeSpan>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("deleted")]
+    [InlineData("unreadable")]
+    [InlineData("missing")]
+    public async Task PromoteSessionToAnalysisAsync_AddsTheAnalysisToTheSessionAsItIsStoredWhenTheBindEnds(string meanwhile)
+    {
+        var cache = new TrackingTenantCache();
+        var sut = new ChatSessionManager(cache, _repoMock.Object, _loggerMock.Object, _persistenceMock.Object);
+        await sut.UpdateSessionCacheAsync(CreateTestSession("session-promote"));
+        _repoMock
+            .Setup(r => r.BindSessionToAnalysisAsync(TenantId, "session-promote", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                if (meanwhile == "deleted")
+                {
+                    await sut.DeleteSessionAsync(TenantId, "session-promote");
+                }
+                else if (meanwhile == "unreadable")
+                {
+                    await cache.RemoveAsync(TenantId, CacheResource, "session-promote", CacheVersion);
+                    _persistenceMock
+                        .Setup(p => p.LoadSessionReportingFaultsAsync(TenantId, "session-promote", It.IsAny<CancellationToken>()))
+                        .ThrowsAsync(new TimeoutException());
+                }
+                else if (meanwhile == "missing")
+                {
+                    await cache.RemoveAsync(TenantId, CacheResource, "session-promote", CacheVersion);
+                }
+                else
+                {
+                    var current = (await sut.GetSessionAsync(TenantId, "session-promote"))!;
+                    await sut.UpdateSessionCacheAsync(current with
+                    {
+                        Title = "Acme lease",
+                        Messages = [new ChatMessage("m1", "session-promote", ChatMessageRole.User, "And the deposit?", 1, DateTimeOffset.UnixEpoch, 1)],
+                    });
+                }
+
+                return true;
+            });
+
+        var promote = () => sut.PromoteSessionToAnalysisAsync(TenantId, "session-promote", Guid.NewGuid(), "My Analysis");
+
+        if (meanwhile != "changed")
+        {
+            (await promote.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(
+                meanwhile == "deleted" ? DeletedSessionMarker.SessionDeletedCode : SessionPersistenceService.StoreUnavailableCode);
+            (await cache.GetAsync<ChatSession>(TenantId, CacheResource, "session-promote", CacheVersion)).Should().BeNull();
+            return;
+        }
+
+        await promote();
+        var stored = (await sut.GetSessionAsync(TenantId, "session-promote"))!;
+        stored.HostContext!.EntityName.Should().Be("My Analysis");
+        stored.Title.Should().Be("Acme lease");
+        stored.Messages.Should().ContainSingle();
     }
 
     // =========================================================================

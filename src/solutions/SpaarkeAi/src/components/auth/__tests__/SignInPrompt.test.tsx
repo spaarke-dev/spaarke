@@ -8,30 +8,43 @@
  * that says why. The prompt is announced and takes keyboard focus when it appears.
  */
 import * as React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 
 jest.mock("@spaarke/auth", () => ({
   getAuthProvider: jest.fn(),
 }));
+jest.mock("../../../utils/reloadPage", () => ({ reloadPage: jest.fn() }));
 
 import { getAuthProvider } from "@spaarke/auth";
+import { reloadPage } from "../../../utils/reloadPage";
 import {
   SignInPrompt,
+  SIGNING_IN_STATUS,
+  SIGN_IN_AGAIN_AFTER_MS,
   SIGN_IN_BUSY_MESSAGE,
   SIGN_IN_FAILED_MESSAGE,
   SIGN_IN_MISMATCH_MESSAGE,
+  SIGN_IN_NOT_READY_MESSAGE,
   SIGN_IN_UNVERIFIED_MESSAGE,
+  SIGN_IN_WAITING_STATUS,
+  SIGN_IN_WINDOW_OPEN_STATUS,
 } from "../SignInPrompt";
 
 const mockedGetAuthProvider = getAuthProvider as jest.Mock;
+const mockedReload = reloadPage as jest.Mock;
+/** The rest of the provider: `releaseHold` ends the hold on automatic popups. */
+const releaseHold = jest.fn();
+const provider = { holdAutomaticPopups: jest.fn(() => releaseHold), popupInProgress: jest.fn() };
+
+const prompt = (onSignedIn: () => void, ready: boolean) => (
+  <FluentProvider theme={webLightTheme}>
+    <SignInPrompt ready={ready} onSignedIn={onSignedIn} />
+  </FluentProvider>
+);
 
 function renderPrompt(onSignedIn: () => void = jest.fn()) {
-  render(
-    <FluentProvider theme={webLightTheme}>
-      <SignInPrompt onSignedIn={onSignedIn} />
-    </FluentProvider>
-  );
+  render(prompt(onSignedIn, true));
   return onSignedIn;
 }
 
@@ -52,6 +65,10 @@ describe("SignInPrompt", () => {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = ResizeObserverStub;
     }
     mockedGetAuthProvider.mockReset();
+    mockedReload.mockReset();
+    releaseHold.mockReset();
+    provider.holdAutomaticPopups.mockClear();
+    provider.popupInProgress.mockReset().mockReturnValue(null);
     warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
   });
 
@@ -60,7 +77,7 @@ describe("SignInPrompt", () => {
   });
 
   it("asks the user to sign in, with a Sign in button", () => {
-    mockedGetAuthProvider.mockReturnValue({ signInInteractive: jest.fn() });
+    mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive: jest.fn() });
     renderPrompt();
 
     expect(screen.getByText("Sign in to Spaarke to use the Console")).toBeTruthy();
@@ -70,6 +87,7 @@ describe("SignInPrompt", () => {
 
   it("moves keyboard focus to the Sign in button and announces progress in a polite live region", async () => {
     mockedGetAuthProvider.mockReturnValue({
+      ...provider,
       signInInteractive: jest.fn(() => new Promise<{ ok: boolean }>(() => undefined)),
     });
     renderPrompt();
@@ -86,7 +104,7 @@ describe("SignInPrompt", () => {
 
   it("calls signInInteractive() synchronously inside the click handler (the popup needs the click's user activation)", () => {
     const signInInteractive = jest.fn(() => new Promise<{ ok: boolean }>(() => undefined));
-    mockedGetAuthProvider.mockReturnValue({ signInInteractive });
+    mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive });
     renderPrompt();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -98,7 +116,7 @@ describe("SignInPrompt", () => {
   it("disables the button (still focusable) while signing in, then hands off to onSignedIn on success and stays disabled", async () => {
     let finish!: (r: { ok: boolean }) => void;
     const signInInteractive = jest.fn(() => new Promise<{ ok: boolean }>(resolve => (finish = resolve)));
-    mockedGetAuthProvider.mockReturnValue({ signInInteractive });
+    mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive });
     const onSignedIn = renderPrompt();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -125,7 +143,7 @@ describe("SignInPrompt", () => {
       .fn()
       .mockResolvedValueOnce({ ok: false, failure: "failed" })
       .mockResolvedValueOnce({ ok: true });
-    mockedGetAuthProvider.mockReturnValue({ signInInteractive });
+    mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive });
     const onSignedIn = renderPrompt();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -149,7 +167,7 @@ describe("SignInPrompt", () => {
     ["busy", SIGN_IN_BUSY_MESSAGE, /busy/],
     ["unsupported", SIGN_IN_FAILED_MESSAGE, /did not complete/],
   ])("a '%s' failure shows its own message", async (failure, message, pattern) => {
-    mockedGetAuthProvider.mockReturnValue({ signInInteractive: jest.fn().mockResolvedValue({ ok: false, failure }) });
+    mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive: jest.fn().mockResolvedValue({ ok: false, failure }) });
     const onSignedIn = renderPrompt();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -161,9 +179,46 @@ describe("SignInPrompt", () => {
     expect(isDisabled(screen.getByRole("button", { name: "Sign in" }))).toBe(false);
   });
 
-  it("shows the failure message (and does not throw) when the auth provider is not initialised", async () => {
+  it("lets background sign-in open one window by itself at most, for as long as the prompt shows", () => {
+    mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive: jest.fn() });
+    const { unmount } = render(prompt(jest.fn(), true));
+    expect(provider.holdAutomaticPopups).toHaveBeenCalledTimes(1);
+    expect(provider.holdAutomaticPopups).toHaveBeenCalledWith({ allowFirst: true });
+    expect(releaseHold).not.toHaveBeenCalled();
+
+    unmount();
+
+    expect(releaseHold).toHaveBeenCalledTimes(1);
+  });
+
+  it("without an auth provider it says so and offers Reload; it turns into Sign in when the provider appears", () => {
     mockedGetAuthProvider.mockImplementation(() => {
       throw new Error("Auth not initialized");
+    });
+    const { rerender } = render(prompt(jest.fn(), false));
+    expect(screen.getByText(SIGN_IN_NOT_READY_MESSAGE)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(mockedReload).toHaveBeenCalledTimes(1);
+
+    const signInInteractive = jest.fn(() => new Promise<{ ok: boolean }>(() => undefined));
+    mockedGetAuthProvider.mockReset().mockReturnValue({ ...provider, signInInteractive });
+    rerender(prompt(jest.fn(), true));
+
+    expect(screen.queryByText(SIGN_IN_NOT_READY_MESSAGE)).toBeNull();
+    const button = screen.getByRole("button", { name: "Sign in" });
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    expect(signInInteractive).toHaveBeenCalledTimes(1);
+    expect(mockedReload).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the failure message (and does not throw) when the sign-in cannot even start", async () => {
+    mockedGetAuthProvider.mockReturnValue({
+      ...provider,
+      signInInteractive: () => {
+        throw new Error("Auth not initialized");
+      },
     });
     const onSignedIn = renderPrompt();
 
@@ -172,5 +227,121 @@ describe("SignInPrompt", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(SIGN_IN_FAILED_MESSAGE);
     expect(onSignedIn).not.toHaveBeenCalled();
+  });
+
+  describe("starting again while a sign-in is pending (the user closed or lost the Microsoft window, #3891)", () => {
+    type Result = { ok: boolean; failure?: string };
+    let attempts: ((r: Result) => void)[];
+    let signInInteractive: jest.Mock;
+
+    const button = () => screen.getByRole("button");
+    const status = () => screen.getByTestId("sign-in-status").textContent;
+    const click = () => fireEvent.click(button());
+    const pass = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+    const answer = (attempt: number, result: Result) =>
+      act(async () => {
+        attempts[attempt - 1](result);
+      });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      attempts = [];
+      signInInteractive = jest.fn(() => new Promise<Result>(resolve => attempts.push(resolve)));
+      mockedGetAuthProvider.mockReturnValue({ ...provider, signInInteractive });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it("the button is usable again a few seconds after the click, and the status says what to do", async () => {
+      renderPrompt();
+      click();
+      expect(status()).toBe(SIGNING_IN_STATUS);
+      await pass(SIGN_IN_AGAIN_AFTER_MS - 1);
+      expect(isDisabled(button())).toBe(true);
+
+      await pass(1);
+
+      expect(isDisabled(button())).toBe(false);
+      expect(button().textContent).toBe("Sign in");
+      expect(status()).toBe(SIGN_IN_WAITING_STATUS);
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      click();
+      expect(signInInteractive).toHaveBeenCalledTimes(2);
+      expect(isDisabled(button())).toBe(true); // guarded again: a double click must not open two windows
+      expect(status()).toBe(SIGNING_IN_STATUS);
+    });
+
+    it("while the window is certainly still open (msal-browser 3/4), the status never offers to open a new one", async () => {
+      provider.popupInProgress.mockReturnValue("blocking");
+      renderPrompt();
+      click();
+
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+
+      expect(status()).toBe(SIGN_IN_WINDOW_OPEN_STATUS);
+      expect(status()).not.toMatch(/open a new one/);
+      expect(isDisabled(button())).toBe(false);
+    });
+
+    it("the replaced attempt's late failure shows no error; the newer attempt signs in once", async () => {
+      const onSignedIn = renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+
+      await answer(1, { ok: false, failure: "failed" });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(status()).toBe(SIGNING_IN_STATUS);
+      await answer(2, { ok: true });
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["ok", { ok: true }],
+      ["failed", { ok: false, failure: "failed" }],
+    ])("an attempt that answers '%s' after another signed the user in changes nothing", async (_name, late) => {
+      const onSignedIn = renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+      await answer(2, { ok: true });
+
+      await answer(1, late);
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(isDisabled(button())).toBe(true);
+    });
+
+    it("the first window is still open (msal-browser 3/4 answer 'busy'): no error, and the first attempt still counts", async () => {
+      const onSignedIn = renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+
+      await answer(2, { ok: false, failure: "busy" });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(status()).toBe(SIGN_IN_WINDOW_OPEN_STATUS);
+      expect(isDisabled(button())).toBe(false);
+      await answer(1, { ok: true });
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+    });
+
+    it("...and when that first window is then closed, its failure is shown", async () => {
+      renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+      await answer(2, { ok: false, failure: "busy" });
+
+      await answer(1, { ok: false, failure: "failed" });
+
+      expect(screen.getByRole("alert").textContent).toContain(SIGN_IN_FAILED_MESSAGE);
+      expect(status()).toBe("");
+      expect(isDisabled(button())).toBe(false);
+    });
   });
 });

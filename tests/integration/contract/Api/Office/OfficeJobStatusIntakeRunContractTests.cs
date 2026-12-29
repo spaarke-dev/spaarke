@@ -44,4 +44,30 @@ public class OfficeJobStatusIntakeRunContractTests
         intake.StatusCode.Should().Be(HttpStatusCode.NotFound,
             "an intake run is not an Office job, whoever created it (FR-06b)");
     }
+
+    [Fact(DisplayName = "405an (uac-r2 2026-12-26): the job status and its stream never show a mark of the rules engine, not even to the person it names")]
+    public async Task JobStatus_ForADeletionMark_IsRefused()
+    {
+        var world = new OfficeVersionSaveWorld();
+        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var client = factory.CreateClient();
+        var saved = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Docx));
+        var saveResponse = (await saved.Content.ReadFromJsonAsync<SaveResponse>())!;
+        var mark = Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.DeletionMarkRequest(
+            new Sprk.Bff.Api.Services.Rules.Evaluation.ActionDeletionMark(Guid.NewGuid(), Guid.NewGuid(), 1, [], Guid.NewGuid(), NodaTime.Instant.FromUtc(2026, 12, 26, 9, 0)),
+            ofPeriod: false, Guid.NewGuid()).Target;
+        var id = world.CloneJobRowAsAnotherProcessWouldSeeIt(saveResponse.JobId!.Value);
+        var row = world.JobRows[id];
+        row["JobType"] = (int)ProcessingJobType.RulesEvaluation;
+        row["Result"] = mark["sprk_result"]; // the mark's own document names no Office creator, and the row has no sprk_initiatedby
+        row.Remove("InitiatedBy");
+        row.Remove("InitiatedByOid");
+
+        foreach (var route in new[] { $"/api/office/jobs/{id}", $"/api/office/jobs/{id}/stream" })
+        {
+            var answer = await client.GetAsync(route);
+            answer.StatusCode.Should().Be(HttpStatusCode.Forbidden, "no creator is recorded on it, so it is nobody's Office job");
+            (await answer.Content.ReadAsStringAsync()).Should().NotContain("deletedBy").And.NotContain("sprk_").And.NotContain("rules.action");
+        }
+    }
 }

@@ -76,6 +76,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             ["sprk_iptype"] = Patent,
             ["sprk_officecodes"] = null,
             ["sprk_treatygroup"] = 659490005,
+            ["sprk_route"] = 659490000,
             ["sprk_parentrule"] = 659490000,
             ["sprk_parentsameoffice"] = false,
             [IpIdentity.FilingTypeDiscriminatorColumn] = "UP",

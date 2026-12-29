@@ -58,6 +58,10 @@ public interface IPlanExecutor
 /// other one ends as "not in this pass" with nothing read or written for it. It alone shows held items whose Task it did not plan. Null: the whole plan, as for any
 /// evaluation.
 /// </param>
+/// <param name="EarlierIntents">
+/// Task 405ap: how an earlier delivery of this run left each intent, as the run stored it; null when there was none or it is not known. It says whether the raise of a
+/// plan that no renewal is raised from any more was applied before.
+/// </param>
 public sealed record PlanExecutionRequest(
     Guid RunId,
     Guid ActionEventId,
@@ -71,7 +75,8 @@ public sealed record PlanExecutionRequest(
     IReadOnlyDictionary<string, string>? OfficeZones = null,
     RenewalInputs? RenewalInputs = null,
     Sprk.Bff.Api.Services.Rules.Facts.FactCaller? Caller = null,
-    RenewalCheckPeriod? CheckPeriod = null)
+    RenewalCheckPeriod? CheckPeriod = null,
+    IReadOnlyList<IntentOutcome>? EarlierIntents = null)
 {
     /// <summary>
     /// Task 411-pre: calendar id to IANA zone id for every calendar of a release (<see cref="OfficeCalendar.TimeZone"/>, which the content loader
@@ -143,6 +148,7 @@ public sealed record PlanExecutionResult(
 /// <param name="LookalikeEventId">Task 405n: a row that looks like the renewal period's Task and is not the engine's own, shown beside the Task that was
 /// created; or, when nothing was created, an engine Task that cannot be verified as the period's, or that is the same rule's for the member with another Task
 /// type (<see cref="Execution.Core.ExecutorCodes.PeriodTaskOtherType"/>), or whose Action has no right any more
-/// (<see cref="Execution.Core.ExecutorCodes.ActionWithoutRight"/>). <paramref name="Code"/> says which.</param>
+/// (<see cref="Execution.Core.ExecutorCodes.ActionWithoutRight"/>), or (task 405ap) the open work, or the closed held item, of a period that stands abandoned and gets neither side
+/// (<see cref="Execution.Core.ExecutorCodes.PeriodOpenSideKept"/>). <paramref name="Code"/> says which.</param>
 public sealed record IntentOutcome(
     string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null, Guid? LookalikeEventId = null);

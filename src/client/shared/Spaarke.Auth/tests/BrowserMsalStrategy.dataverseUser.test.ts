@@ -8,6 +8,7 @@
  * MSAL, Xrm and fetch are mocked. Applies to every @spaarke/auth consumer (PCFs, code pages,
  * the form scripts' Spaarke.BffAuth).
  */
+import { LOOKUP_FAILURE_BACKOFF_MS } from '../src/bffClientConfig';
 import type { IAuthConfig } from '../src/types';
 
 const TENANT = '11111111-2222-3333-4444-555555555555';
@@ -73,13 +74,13 @@ const win = window as Win;
 let fetchMock: jest.Mock;
 let systemUser: { azureactivedirectoryobjectid: string } | number;
 
-function load() {
+function load(overrides: Partial<IAuthConfig> = {}) {
   let Strategy: any;
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     Strategy = require('../src/strategies/BrowserMsalStrategy').BrowserMsalStrategy;
   });
-  return new Strategy(config);
+  return new Strategy({ ...config, ...overrides });
 }
 
 const silentAccounts = () => mockMsal.acquireTokenSilent.mock.calls.map(c => (c[0] as { account: unknown }).account);
@@ -204,6 +205,53 @@ describe('BrowserMsalStrategy — the signed-in Dataverse user (#1656)', () => {
 
     expect(mockMsal.acquireTokenSilent).not.toHaveBeenCalled();
     expect(hints()).toEqual([undefined]);
+  });
+
+  it.each([
+    ['answers 403', () => (systemUser = 403)],
+    ['has no Entra object id', () => (systemUser = { azureactivedirectoryobjectid: '' })],
+    [
+      'throws (network)',
+      () =>
+        fetchMock.mockImplementation(async () => {
+          throw new TypeError('Failed to fetch');
+        }),
+    ],
+  ])(
+    'the systemuser read %s and silent sign-in fails: no popup, whose account could not be checked',
+    async (_l, arrange) => {
+      arrange();
+      mockMsal.ssoSilent.mockRejectedValue(new Error('login_required'));
+      mockMsal.acquireTokenPopup.mockResolvedValue(ok(jwt(OID_A), A));
+
+      const result = await load({ requireSilentOnly: false }).acquire();
+
+      expect(result.accessToken).toBe('');
+      expect(mockMsal.acquireTokenPopup).not.toHaveBeenCalled();
+    }
+  );
+
+  it('once a failed read succeeds, the popup opens again, and only for the Dataverse user', async () => {
+    systemUser = 403;
+    mockMsal.ssoSilent.mockRejectedValue(new Error('login_required'));
+    mockMsal.acquireTokenPopup.mockResolvedValueOnce(ok(jwt(OID_A), A)).mockResolvedValueOnce(ok(jwt(OID_B), B));
+    const strategy = load({ requireSilentOnly: false });
+    const start = Date.now();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+
+    await strategy.acquire();
+    const popupsWhileUnreadable = mockMsal.acquireTokenPopup.mock.calls.length;
+    systemUser = { azureactivedirectoryobjectid: OID_B };
+    now.mockReturnValue(start + LOOKUP_FAILURE_BACKOFF_MS + 1);
+    const wrongAccount = await strategy.acquire();
+    const rightAccount = await strategy.acquire();
+    const popups = mockMsal.acquireTokenPopup.mock.calls.length;
+    mockMsal.acquireTokenPopup.mockClear(); // expected here; afterEach asserts none for the rest of the file
+
+    expect(popupsWhileUnreadable).toBe(0);
+    expect(popups).toBe(2);
+    expect(wrongAccount.accessToken).toBe('');
+    expect(rightAccount.accessToken).toBe(jwt(OID_B));
   });
 
   it('the systemuser read fails and Xrm exposes a userPrincipalName: still NO hint (ADR-028 A7 falls closed)', async () => {

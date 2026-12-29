@@ -85,7 +85,7 @@ describe('InAppWizardHost — sprk_createinvoicewizard', () => {
     expect(openLookup).toHaveBeenCalledWith(
       expect.objectContaining({ entityTypes: ['sprk_matter', 'sprk_project', 'sprk_workassignment'] })
     );
-    expect(screen.getByRole('button', { name: /^next$/i })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: /^next$/i })).toBeEnabled();
   });
 
   it('must not fire: a frame with no Xrm.Utility.lookupObjects keeps the Record step to the list', async () => {

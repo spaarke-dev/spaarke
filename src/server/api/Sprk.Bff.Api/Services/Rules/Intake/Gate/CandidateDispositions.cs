@@ -76,6 +76,13 @@ internal sealed record CandidateCorrectionRequest(
 /// is not mentioned, named or not. A confirmation that is stored is finished without asking again.</para>
 /// <para><b>A date of the right (task 500b).</b> The filing and the national phase entry are recorded by entering the date on the right. A waiting candidate of such a
 /// type is not confirmed, and none is corrected to one: nothing is written (<see cref="GateCodes.DateOnRight"/>). It can be dismissed, or corrected to another type.</para>
+/// <para><b>A closed right (task 500b).</b> Confirm and correct ask, after the caller's own checks and before their first write, whether the right takes an Action
+/// (<see cref="ICandidateActionRecorder.RightRefusalAsync"/>): <see cref="GateCodes.RightClosed"/> otherwise, and nothing is written. The recorder asks again before it
+/// creates. Reassign and dismiss do not ask, and a finished candidate keeps its answer.</para>
+/// <para><b>An Action that is gone (task 500b).</b> A recorder that finds the confirmation's Action deleted, or not there after its create had begun, stops the
+/// confirmation (<see cref="CandidateStop"/>): this call answers <see cref="DispositionOutcome.Conflict"/>, so the person reads the card again and sees why. A confirm or
+/// a correct on that card records the next one: the write that marks the candidate raises <see cref="DocketCandidate.ActionEntry"/> when the stored reason, at the
+/// version it is conditional on, says so. No number comes from the caller, and <see cref="FinishAsync"/> never makes that write.</para>
 /// <para><b>Confirm executes once.</b> Three steps. (1) The conditional write that marks the candidate Confirmed is the exactly-once gate: it
 /// succeeds for one caller only, and a dismissal that lands first wins, so nothing is recorded for a dismissed candidate. (2) The candidate's Action
 /// is recorded and its evaluation enqueued through <see cref="ICandidateActionRecorder"/> (its claim is the candidate id). (3) The Action's id is kept
@@ -142,7 +149,7 @@ internal sealed class CandidateDispositions
             : RunAsync(candidateId, caller, ct, async candidate =>
             {
                 if ((ChangedSinceChecked(candidate, checkedVersion) ?? await NotPermittedAsync(candidate, caller, ct).ConfigureAwait(false)
-                        ?? DateOnRight(candidate, candidate)) is { } refused)
+                        ?? await RightClosedAsync(candidate, ct).ConfigureAwait(false) ?? DateOnRight(candidate, candidate)) is { } refused)
                     return refused;
                 var (exists, known) = await KnownActionsAsync(candidate, candidate, knownActionEventIds, caller, ct).ConfigureAwait(false);
                 return exists ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Confirmed, known, ct).ConfigureAwait(false);
@@ -158,7 +165,7 @@ internal sealed class CandidateDispositions
         ArgumentNullException.ThrowIfNull(candidate);
         if (!candidate.IsFinishing || candidate.DispositionedBy is not { } person || person == Guid.Empty)
             return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.CandidateInvalid);
-        return await GuardedAsync(candidate.Id, () => ConfirmCoreAsync(candidate, person, correlationId, candidate.State, null, ct)).ConfigureAwait(false);
+        return await GuardedAsync(candidate.Id, () => RecordAndKeepAsync(candidate, candidate, correlationId, ct)).ConfigureAwait(false);
     }
 
     /// <summary>Corrects the candidate (the original stays beside the correction) and confirms the corrected Action.</summary>
@@ -179,12 +186,12 @@ internal sealed class CandidateDispositions
             {
                 // A retry of a correct whose recording did not finish (or that already finished): resume it, or answer the one Action. The
                 // stored correction stands: values of this call that differ from it are not applied, and the answer says so.
-                var resumed = ChangedSinceChecked(candidate, checkedVersion) ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, ct).ConfigureAwait(false);
+                var resumed = ChangedSinceChecked(candidate, checkedVersion) ?? await RightClosedAsync(candidate, ct).ConfigureAwait(false) ?? await ConfirmCoreAsync(candidate, callerUserId, correlationId, CandidateState.Corrected, null, ct).ConfigureAwait(false);
                 return resumed with { EarlierCorrectionStands = !Holds(candidate, correction) };
             }
             if (candidate.IsTerminal)
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.AlreadyConfirmed);
-            if (ChangedSinceChecked(candidate, checkedVersion) is { } changed)
+            if ((ChangedSinceChecked(candidate, checkedVersion) ?? await RightClosedAsync(candidate, ct).ConfigureAwait(false)) is { } changed)
                 return changed;
             if (!CorrectionIsValid(correction))
                 return new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.CorrectionInvalid);
@@ -248,7 +255,14 @@ internal sealed class CandidateDispositions
             if (ChangedSinceChecked(candidate, checkedVersion) is { } changed)
                 return changed;
 
-            var dismissed = candidate with { State = CandidateState.Dismissed, DispositionedBy = callerUserId, DispositionedAt = _time.GetUtcNow() };
+            var dismissed = candidate with
+            {
+                State = CandidateState.Dismissed,
+                DispositionedBy = callerUserId,
+                DispositionedAt = _time.GetUtcNow(),
+                StopReason = null,
+                StoppedConfirmation = null,
+            };
             var stored = await _store.ReplaceAsync(dismissed, candidate.Version, ct).ConfigureAwait(false);
             return stored.Outcome == CandidateStoreOutcome.Replaced
                 ? Log(new DispositionResult(DispositionOutcome.Applied, stored.Candidate), "dismissed")
@@ -273,6 +287,9 @@ internal sealed class CandidateDispositions
         var marked = candidate;
         if (!candidate.IsTerminal || candidate.StopReason is not null)
         {
+            // The Action of the entry before is not there, and this person has read that on the card: they ask for the next one. At the last entry nothing is
+            // raised, so the recorder stops it again.
+            var next = CandidateStop.AsksForNextEntry(candidate.StopReason) && candidate.ActionEntry < DocketCandidate.MaxActionEntries;
             var mark = candidate with
             {
                 State = candidate.IsTerminal ? candidate.State : target,
@@ -281,6 +298,9 @@ internal sealed class CandidateDispositions
                 KnownActionEventIds = candidate.IsTerminal ? candidate.KnownActionEventIds : known,
                 FinishTries = 0,
                 StopReason = null,
+                StoppedConfirmation = null,
+                ActionEntry = next ? candidate.ActionEntry + 1 : candidate.ActionEntry,
+                ActionBegun = next ? null : candidate.ActionBegun,
             };
             var stored = await _store.ReplaceAsync(mark, candidate.Version, ct).ConfigureAwait(false);
             if (stored.Outcome == CandidateStoreOutcome.Replaced && stored.Candidate is not null)
@@ -301,9 +321,16 @@ internal sealed class CandidateDispositions
             }
         }
 
+        return await RecordAndKeepAsync(candidate, marked, correlationId, ct).ConfigureAwait(false);
+    }
+
+    // Steps 2 and 3, for a confirmation that is stored: "marked". "candidate" is what a refusal is answered with.
+    private async Task<DispositionResult> RecordAndKeepAsync(DocketCandidate candidate, DocketCandidate marked, string correlationId, CancellationToken ct)
+    {
         // Step 2: record the Action and enqueue its evaluation. The recorder's claim is the candidate id, so a resume, a retry and a
         // concurrent confirm all get the one Action.
         var record = await _recorder.RecordAsync(marked, correlationId, ct).ConfigureAwait(false);
+        marked = record.Stored ?? marked;
         switch (record.State)
         {
             case CandidateRecordState.Refused:
@@ -316,17 +343,25 @@ internal sealed class CandidateDispositions
                     RightDateColumn: record.Code == GateCodes.DateOnRight ? RightDateColumnOf(marked) : null);
             case CandidateRecordState.Unavailable:
                 return new DispositionResult(DispositionOutcome.Unavailable, marked, GateCodes.Unavailable);
+            case CandidateRecordState.Stopped:
+                return Log(record.Code switch
+                {
+                    CandidateStop.RightClosed => new DispositionResult(DispositionOutcome.Refused, marked, GateCodes.RightClosed),
+                    CandidateStop.RightGone => new DispositionResult(DispositionOutcome.NotFound, marked, GateCodes.NotFound),
+                    _ => new DispositionResult(DispositionOutcome.Conflict, marked, GateCodes.Conflict),
+                }, $"stopped: {record.Code}");
         }
 
         if (record.ActionEventId is not { } actionId || actionId == Guid.Empty)
             return new DispositionResult(DispositionOutcome.Unavailable, marked, GateCodes.Unavailable);
 
         // Step 3: keep the Action's id on the candidate. Losing this write means another call finished it first.
-        var finished = await _store.ReplaceAsync(marked with { ActionEventId = actionId }, marked.Version, ct).ConfigureAwait(false);
+        var kept = marked with { ActionEventId = actionId, ActionBegun = null, StopReason = null, StoppedConfirmation = null };
+        var finished = await _store.ReplaceAsync(kept, marked.Version, ct).ConfigureAwait(false);
         if (finished.Outcome == CandidateStoreOutcome.Replaced)
             return Log(new DispositionResult(DispositionOutcome.Applied, finished.Candidate, ActionEventId: actionId), marked.State.ToString());
 
-        var latest = await _store.FindAsync(candidate.Id, ct).ConfigureAwait(false);
+        var latest = await _store.FindAsync(marked.Id, ct).ConfigureAwait(false);
         return latest is { ActionEventId: not null }
             ? new DispositionResult(DispositionOutcome.AlreadyDone, latest, ActionEventId: latest.ActionEventId)
             : new DispositionResult(DispositionOutcome.Conflict, marked, GateCodes.Conflict);
@@ -337,6 +372,12 @@ internal sealed class CandidateDispositions
         candidate.IsFinished || await _access.CanCallerRecordAsync(candidate.RightId, caller, ct).ConfigureAwait(false)
             ? null
             : Log(new DispositionResult(DispositionOutcome.Refused, candidate, GateCodes.NotPermitted), "refused: the caller may not record on its right");
+
+    // Before the first write of a confirm or a correct, and after the caller's own checks: the answer says something about the right.
+    private async Task<DispositionResult?> RightClosedAsync(DocketCandidate candidate, CancellationToken ct) =>
+        candidate.IsFinished || await _recorder.RightRefusalAsync(candidate, ct).ConfigureAwait(false) is not { } code
+            ? null
+            : Log(new DispositionResult(code == GateCodes.NotFound ? DispositionOutcome.NotFound : DispositionOutcome.Refused, candidate, code), $"refused: {code}");
 
     // Asked for a waiting candidate only: the recorder asks it again of one that is confirmed. "next" is the candidate as it would be recorded.
     private DispositionResult? DateOnRight(DocketCandidate candidate, DocketCandidate next) =>
@@ -444,7 +485,8 @@ internal sealed class CandidateDispositions
     private DocketCandidate Apply(DocketCandidate candidate, CandidateCorrectionRequest correction, Guid correctedBy)
     {
         // The original is the candidate as the channels produced it: the first correction's input. A retry keeps it.
-        var original = candidate.Original ?? (candidate with { Plan = null, Original = null, Correction = null });
+        var original = candidate.Original
+            ?? (candidate with { Plan = null, Original = null, Correction = null, StopReason = null, StoppedConfirmation = null, ActionEntry = 1, ActionBegun = null });
         var facts = correction.Facts?.Select(named => Grounded(named, candidate.Facts)).ToList();
 
         // The facts a correction set stay recorded when the same person corrects again without naming facts.

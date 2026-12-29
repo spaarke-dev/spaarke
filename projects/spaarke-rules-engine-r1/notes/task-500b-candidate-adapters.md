@@ -59,7 +59,7 @@ The engine takes them as two Actions. A Task's key holds the id of its source Ac
 - The evaluate job takes an Action for a candidate's only when its id is the one derived from the candidate in its claim, its origin is System and this application created it on nobody's behalf, all from columns it read. Any other Action is checked as before, at no extra read.
 - It then reads the candidate as the application (the column metadata and one query) and compares: confirmed or corrected by a person in the payload, this Action's id or none yet, and the same type, date and right.
 - Different: `rules.evaluate.candidate_mismatch`, final, with a review item that says `moved` or `not_as_confirmed`; `EvaluateActionJobHandler.CandidateMismatchText` has the words of each. The candidate cannot be read: `rules.evaluate.candidate_unavailable`, retried. Nothing is planned, and the Tasks that are there stay. An Action that is put back is evaluated by its next job.
-- A recalculation does not read candidates yet: it answers `rules.recalc.base_date_mismatch` for a candidate's Action. The registration of slice 2b waits for that part, and for the screen that shows the review item.
+- A recalculation compares a candidate's Action with its candidate too, and reads the candidates of all its Actions once. Not as confirmed: `rules.recalc.candidate_mismatch`, counted as an error. Not readable: `rules.recalc.candidate_unavailable`, the job is tried again and stores nothing.
 
 ### Dates that are entered on the right
 
@@ -380,7 +380,7 @@ The engine's own row check refuses a candidate as "not an engine row", in every 
 
 `EventReaderInventoryGuardTests` lists every server file that names the table with what it does with a candidate. A new file fails until it is listed, and so does one more line that names the table in a listed file. Six readers leave the type out by its code and keep an event without a type code: the event list of the API, the timeline of a right, the external access reads, the matter summary, the To Do scan and the rules of the predicate compiler. The other lists ask for something a candidate does not have.
 
-`RenewalPeriodTaskGuard.FindAsync` reads all engine rows of a right. A row with a candidate's own stamps, unchanged (`CandidateRow.HasCandidateStamps`), that does not concern the period is no longer logged and counted as refused. The look-up reads the seal check's columns only, so it does not need `sprk_candidatepayload` or `sprk_candidatefinished` to exist. A row that may concern the period is handled first, as before.
+`RenewalPeriodTaskGuard.FindAsync` reads all engine rows of a right. A row with a candidate's own stamps, unchanged (`CandidateRow.HasCandidateStamps`), that does not concern the period is no longer logged and counted as refused. The look-up reads the seal check's columns and the row's state only (task 405ah), so it does not need `sprk_candidatepayload` or `sprk_candidatefinished` to exist. A row that may concern the period is handled first, as before.
 
 ### Engine route
 
@@ -399,7 +399,7 @@ The engine's own row check refuses a candidate as "not an engine row", in every 
 ## Left by slice 1
 
 - Done with the register: rows that the check refuses are cases on the attention list, by id and reason.
-- `EngineRunKind` 10 is used by a branch that is not merged. When both are in, `EngineEventWriter.UpdateAsync` refuses both kinds.
+- Done with the merge of the IP module's work branch: `EngineRunKind` 10 is `NoticeEnd`, and `EngineEventWriter.UpdateAsync` refuses it and `Intake`.
 
 ## Component justification (root CLAUDE.md section 11)
 

@@ -4,6 +4,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
@@ -62,6 +63,43 @@ public class ChangeSetNotSelectedCountTests
         await rig.SaveAsync(ChangeSets.Mixed());
         var text = rig.BlobTexts().Single().Replace("\"notSelectedCount\":0", $"\"notSelectedCount\":{count}", StringComparison.Ordinal);
         ReplaceReport(rig, Encoding.UTF8.GetBytes(text));
+
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.Invalid);
+    }
+
+    [Fact(DisplayName = "405ad must-not-fire: a report an earlier build wrote, without the counts of the Actions that are not calculated, is read, with none; a set without them writes the same report as before")]
+    public async Task AReportWithoutTheNotCalculatedCounts_IsRead()
+    {
+        // The whole report as the build before the counts wrote it, byte for byte.
+        var earlier = $"{{\"schema\":\"spaarke.rules.recalculation-report/2\",\"runId\":\"{ChangeSets.RunId:D}\",\"releaseId\":\"{ChangeSets.Release}\",\"claimOnlyCount\":0,\"items\":[],\"notSelectedCount\":0,\"origin\":\"release\"}}";
+        var set = ChangeSets.Of([]) with { ErrorCount = 1, Origin = ChangeSetOrigin.Release };
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(set);
+        rig.BlobTexts().Single().Should().Be(earlier);
+        ReplaceReport(rig, Encoding.UTF8.GetBytes(earlier));
+
+        var loaded = await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None);
+
+        loaded.Outcome.Should().Be(ChangeSetLoadOutcome.Found);
+        loaded.ChangeSet!.NotCalculated.Should().BeEmpty();
+        loaded.ChangeSet.NotCalculatedText.Should().BeNull();
+    }
+
+    [Theory(DisplayName = "405ad must-fire: a report with an unknown reason, no number or a missing entry is not read")]
+    [InlineData("{\"code\":\"another\",\"count\":1}")]
+    [InlineData("{\"code\":\"rules.recalc.right_link_mismatch\",\"count\":0}")]
+    [InlineData("{\"count\":1}")]
+    [InlineData("null")]
+    [InlineData("{\"code\":\"rules.recalc.right_link_mismatch\",\"count\":1},{\"code\":\"rules.recalc.right_link_mismatch\",\"count\":1}")]
+    public async Task AReportWithOtherCounts_IsInvalid(string entries)
+    {
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(ChangeSets.Mixed() with { NotCalculated = [new NotCalculatedActions(ActionEvaluationCodes.RightLinkMismatch, 3)] });
+        var text = rig.BlobTexts().Single();
+        const string Stored = "{\"code\":\"rules.recalc.right_link_mismatch\",\"count\":3}";
+        text.Should().Contain(Stored);
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).ChangeSet!.NotCalculated.Single().Count.Should().Be(3);
+        ReplaceReport(rig, Encoding.UTF8.GetBytes(text.Replace(Stored, entries, StringComparison.Ordinal)));
 
         (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.Invalid);
     }

@@ -273,6 +273,9 @@ public sealed class NoticeGroupSeamTests
             // Task 405d: the executor's renewal guard takes IP's reader of a right's reinstatement (IpModule in the host); no plan here asks it.
             services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.IpReinstatementReader)RuntimeHelpers.GetUninitializedObject(
                 typeof(Sprk.Bff.Api.Services.Ip.IpReinstatementReader)));
+            // Task 405ad: the RaiseRenewal handler also asks IP's reader of mistaken closes (IpModule in the host); no plan here has such an intent.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader)));
             // Tasks 405b and 405n: that handler also records a completion Action, and the executor's renewal guard takes the scheduling lease
             // (SchedulingModule in the host); no plan here uses either.
             services.AddScoped(_ => (Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionEnqueuer)RuntimeHelpers.GetUninitializedObject(

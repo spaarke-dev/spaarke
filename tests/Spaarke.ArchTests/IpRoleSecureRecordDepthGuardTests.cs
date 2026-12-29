@@ -94,6 +94,45 @@ public class IpRoleSecureRecordDepthGuardTests
             .Select(p => $"{p.Name} at {p.Level}")
             .ToList();
 
+    /// <summary>The filing types: only the BFF's application writes them, so no IP role holds one of <see cref="FilingTypeWriteVerbs"/> on them.</summary>
+    internal const string FilingTypeTable = "sprk_ipfilingtype_ref";
+
+    internal static readonly string[] FilingTypeWriteVerbs = ["Create", "Write", "Delete"];
+
+    /// <summary>Create, Write or Delete on the filing types, held at any depth.</summary>
+    internal static List<string> FilingTypeWrites(string roleXml) =>
+        Held(roleXml).Where(p => FilingTypeWriteVerbs.Contains(p.Verb) && p.Table == FilingTypeTable).Select(p => $"{p.Name} at {p.Level}").ToList();
+
+    /// <summary>The IP roles' Create, Write and Delete on the filing types that <paramref name="expectations"/> does not list as absent, or lists as held.</summary>
+    internal static List<string> FilingTypeWritesNotExpectedAbsent(IReadOnlyDictionary<string, FeatureRolePrivilegeGuardTests.RoleExpectation> expectations) =>
+        IpRoles.SelectMany(role => FilingTypeWriteVerbs.Select(verb => (Role: role, Privilege: $"prv{verb}{FilingTypeTable}")))
+            .Where(p => !expectations.TryGetValue(p.Role, out var e) || !e.Absent.Contains(p.Privilege) || e.Present.ContainsKey(p.Privilege))
+            .Select(p => $"{p.Role}: {p.Privilege}").ToList();
+
+    [Fact(DisplayName = "IP roles: no IP role holds Create, Write or Delete on the filing types, in the role files and in the newest expectations file")]
+    public void NoIpRoleWritesTheFilingTypes()
+    {
+        foreach (var role in IpRoles)
+            Assert.Empty(FilingTypeWrites(File.ReadAllText(RolePath(role))));
+
+        var directory = Path.Combine(SourceScan.RepoRoot, "scripts", "provisioning", "role-privilege-expectations");
+        var newest = FeatureRolePrivilegeGuardTests.NewestExpectationsFile(directory);
+        var problems = FilingTypeWritesNotExpectedAbsent(FeatureRolePrivilegeGuardTests.LoadExpectations(newest));
+        Assert.True(problems.Count == 0, $"{Path.GetFileName(newest)} must list these as absent:\n  " + string.Join("\n  ", problems));
+
+        // Must fire: each verb in the administrator's file, at any depth and in any case; the expectations of 1.6.0.0, which listed Write as held.
+        foreach (var verb in FilingTypeWriteVerbs)
+        {
+            var changed = XDocument.Parse(File.ReadAllText(RolePath("Spaarke IP Administrator")));
+            changed.Descendants().First(e => e.Name.LocalName == "RolePrivileges")
+                .Add(new XElement("RolePrivilege", new XAttribute("name", $"prv{verb}sprk_IpFilingType_Ref"), new XAttribute("level", "Basic")));
+            Assert.Equal([$"prv{verb}sprk_IpFilingType_Ref at Basic"], FilingTypeWrites(changed.ToString()));
+        }
+
+        Assert.Contains("Spaarke IP Administrator: prvWritesprk_ipfilingtype_ref",
+            FilingTypeWritesNotExpectedAbsent(FeatureRolePrivilegeGuardTests.LoadExpectations(Path.Combine(directory, "spaarkemaster-1.6.0.0.json"))));
+    }
+
     private static string SetIpPartySchemaScript() =>
         File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", "Set-IpPartySchema.ps1"));
 

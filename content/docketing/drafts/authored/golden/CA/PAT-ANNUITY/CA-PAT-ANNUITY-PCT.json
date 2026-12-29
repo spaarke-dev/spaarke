@@ -3,7 +3,7 @@
   "ruleKey": "CA-PAT-ANNUITY-PCT",
   "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
   "calendarKnownAt": "2026-12-09T00:00:00Z",
-  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.source": "DEFAULT", "asset.renewalInstruction.fromPeriod": null },
   "cases": [
     {
       "key": "anniversary-two-first-fee",
@@ -18,7 +18,8 @@
         "asset.status.stageCode": "FILED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": "2020-03-15",
-        "asset.dates.filing": "2021-10-12",
+        "asset.dates.filing": "2020-03-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
         "asset.dates.earliestPriority": "2019-03-20",
         "asset.renewal": null
       },
@@ -59,7 +60,8 @@
         "asset.status.stageCode": "GRANTED",
         "asset.parent.filingTypeCode": "WO-PAT-PCT",
         "asset.parent.dates.filing": "1989-09-15",
-        "asset.dates.filing": "2021-10-12",
+        "asset.dates.filing": "1989-09-15",
+        "asset.dates.nationalPhaseEntry": "2021-10-12",
         "asset.dates.earliestPriority": "2019-03-20",
         "asset.renewal": null
       },

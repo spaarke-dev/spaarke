@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": { "@azure/msal-browser": ["./node_modules/@azure/msal-browser-v5"] }
+  }
+}

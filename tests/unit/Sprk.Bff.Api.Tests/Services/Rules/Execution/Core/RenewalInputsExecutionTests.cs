@@ -13,7 +13,10 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Xunit;
@@ -205,6 +208,191 @@ public sealed class RenewalInputsExecutionTests
         _world.Members.Should().Equal(readFails ? [Instruction, Due, Grace, Reminder] : [Reminder]);
     }
 
+    // ── The plan of an earlier planner (task 405ap) ──
+
+    /// <summary>The plan as <paramref name="planner"/> recorded it: its number, and the fingerprint it gives the same inputs.</summary>
+    private RenewalWorld.MadePlan MadeBy(int planner, RenewalWorld.MadePlan plan)
+    {
+        var recorded = plan.Inputs!.Periods.Single();
+        recorded.Fingerprint.Should().Be(Under(RenewalInputsFingerprint.PlannerNumber), "the helper's premise: the inputs of the plan");
+        return plan with { Inputs = plan.Inputs with { PlannerNumber = planner, Periods = [recorded with { Fingerprint = Under(planner) }] } };
+
+        string? Under(int number) => RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+        {
+            Slot = recorded.Slot,
+            ReleaseContentHash = _world.ReleaseHash,
+            Facts = RenewalGuards.WithReinstatement(RenewalInputsDouble.Facts(("asset.dates.grant", FactValue.OfDate(RenewalWorld.OldGrant))), RenewalWorld.RightId, []),
+            RecordedDate = null,
+            Period = recorded.Period,
+            PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+            History = RenewalHistory.Of([]),
+            ParentHistoryUnreadable = false,
+            PlannerNumber = number,
+        }).Value;
+    }
+
+    /// <summary>The real RaiseRenewal handler over the real W3, counted.</summary>
+    private sealed class CountedRaise(RaiseRenewalHandler real) : IRenewalOutcomeHandler
+    {
+        public int Calls { get; private set; }
+
+        public IntentKind Kind => real.Kind;
+
+        public bool CanDraft => real.CanDraft;
+
+        public IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context) => real.ClaimColumns(context);
+
+        public Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct)
+        {
+            Calls++;
+            return real.ApplyAsync(context, mode, ct);
+        }
+
+        public Task<OutcomeApplyResult> RaiseAsync(OutcomeContext context, RenewalWriteProof proof, CancellationToken ct)
+        {
+            Calls++;
+            return real.RaiseAsync(context, proof, ct);
+        }
+
+        public Task CompensateAsync(OutcomeContext context, CancellationToken ct) => real.CompensateAsync(context, ct);
+    }
+
+    /// <summary>One delivery of <paramref name="plan"/>, with how the run's earlier one left its intents, and how often W3 was called.</summary>
+    private async Task<(PlanExecutionResult Result, int W3Calls)> DeliverAsync(RenewalWorld.MadePlan plan, IReadOnlyList<IntentOutcome>? earlier = null)
+    {
+        var raise = new CountedRaise(_world.Raise());
+        var result = await _world.Executor(_world.SwitchedOn ? [raise, new CreateTaskHandler()] : null).ExecuteAsync(_world.RequestOf(plan, NewRun) with { EarlierIntents = earlier }, CancellationToken.None);
+        return (result, raise.Calls);
+    }
+
+    private static void IsShownAsTooOld(PlanExecutionResult result, RenewalWorld.MadePlan plan)
+    {
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Take(4).Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.RenewalPlannerTooOld);
+        result.Reviews.Should().ContainSingle().Which.Should().Match<RunDiagnostic>(r => r.Kind == RunDiagnostics.RenewalPeriodReviewKind && r.Severity == RunDiagnosticSeverity.Review
+            && r.RuleKey == RenewalWorld.RuleKey && r.MemberKey == Raise && r.Code == "rules.exec.renewal_planner_too_old");
+        RunDiagnostics.StatusOf(RunDiagnostics.WithExecution([], result.Intents, plan.Inputs, result.Reviews, out _)).Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+    }
+
+    [Theory(DisplayName = "405ap must-fire: with the renewal switch on no renewal is raised from the plan of a planner before 8: W3 is not called, nothing of the period is written, the period is shown with a code of its own, and the rest of the plan runs")]
+    [InlineData(6, "")]
+    [InlineData(7, "")]
+    [InlineData(0, "")]
+    [InlineData(7, "changed")]
+    [InlineData(7, "not comparable")]
+    [InlineData(7, "a fact that is not counted")]
+    public async Task APlanOfAnEarlierPlanner_RaisesNothing(int planner, string answer)
+    {
+        var plan = answer.Length == 0 ? MadeBy(planner, _world.Make(other: true)) : await ArrangeAsync(answer);
+        plan = plan with { Inputs = plan.Inputs! with { PlannerNumber = planner } };
+
+        var (result, calls) = await DeliverAsync(plan);
+
+        IsShownAsTooOld(result, plan);
+        (calls, _world.Transactions, _world.Renewals.Count).Should().Be((0, 0, 0));
+        _world.Members.Should().Equal(Reminder);
+    }
+
+    [Theory(DisplayName = "405ap: a plan that recorded no inputs, and so no planner, keeps its answer and W3 is not called; the plan of planner 8 is raised")]
+    [InlineData("not recorded", 0)]
+    [InlineData("", 1)]
+    public async Task APlanWithoutAPlanner_AndOneOfPlanner8(string answer, int calls)
+    {
+        RenewalInputsFingerprint.PlannerNumber.Should().Be(8, "the test's premise");
+        var plan = await ArrangeAsync(answer);
+
+        var delivered = await DeliverAsync(plan);
+
+        delivered.W3Calls.Should().Be(calls);
+        delivered.Result.Reviews.Should().BeNull();
+        delivered.Result.Intents!.Take(4).Should().OnlyContain(i => calls == 1
+            ? i.State == nameof(IntentState.Applied) && i.Code == null
+            : i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.RenewalSuperseded);
+        _world.Members.Should().Equal(calls == 1 ? [Instruction, Due, Grace, Reminder] : [Reminder]);
+    }
+
+    [Theory(DisplayName = "405ap: the raise of an earlier planner's plan counts as applied from what the run stored of it, or from the period's row beside the run's own claim: the rest of the ordinary plan is made without a call to W3; from the claim alone, the row alone or a stored 'already applied' it does not, and nothing more of the period is written")]
+    [InlineData("stored as applied", true)]
+    [InlineData("stored as applied, no row", true)]
+    [InlineData("row and claim", true)]
+    [InlineData("claim, no row", false)]
+    [InlineData("row, no claim", false)]
+    [InlineData("row, and a person's row with the claim's key", false)]
+    [InlineData("claim, no row, stored as already applied", false)]
+    [InlineData("claim, no row, another intent stored as applied", false)]
+    public async Task ARaiseAppliedBefore(string left, bool applied)
+    {
+        var plan = _world.Make(other: true);
+        (await _world.RunAsync(plan.Only(Raise), Run)).State.Should().Be(PlanExecutionState.Executed);
+        var claim = _world.Events.Values.Single(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == plan.Plan.Intents[0].IntentId);
+        if (left.Contains("no row", StringComparison.Ordinal))
+            _world.Renewals.Clear();
+        if (left.Contains("no claim", StringComparison.Ordinal))
+            _world.Events.Remove(claim.Id);
+        if (left.Contains("a person's row", StringComparison.Ordinal))
+            claim["createdby"] = new EntityReference("systemuser", RenewalWorld.Person);
+        var (transactions, rows) = (_world.Transactions, _world.Renewals.Count);
+        IntentOutcome Stored(string member, IntentState state) =>
+            new(plan.Plan.Intents.Single(i => i.MemberKey == member).IntentId, "RaiseRenewal", "Auto", state.ToString(), null, claim.Id);
+        IReadOnlyList<IntentOutcome>? earlier = left switch
+        {
+            "stored as applied" or "stored as applied, no row" => [Stored(Raise, IntentState.Applied)],
+            "claim, no row, stored as already applied" => [Stored(Raise, IntentState.AlreadyApplied)],
+            "claim, no row, another intent stored as applied" => [Stored(Due, IntentState.Applied)],
+            _ => null,
+        };
+        var old = MadeBy(7, plan);
+
+        var (result, calls) = await DeliverAsync(old, earlier);
+
+        calls.Should().Be(0);
+        (_world.Transactions, _world.Renewals.Count).Should().Be((transactions, rows), "IP is not written");
+        if (!applied)
+        {
+            IsShownAsTooOld(result, old);
+            _world.Members.Should().Equal(Reminder);
+            return;
+        }
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Reviews.Should().BeNull();
+        result.Intents![0].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.AlreadyApplied) && i.Code == null && i.EventId == claim.Id);
+        result.Intents.Skip(1).Should().HaveCount(4).And.OnlyContain(i => i.State == nameof(IntentState.Applied));
+        _world.Members.Should().Equal(Instruction, Due, Grace, Reminder);
+    }
+
+    [Fact(DisplayName = "405ap negative: whether the raise was applied cannot be read now: nothing of the period is written and the run is retried; the retry finishes the plan")]
+    public async Task ARaiseWhoseClaimCannotBeRead_IsRetried()
+    {
+        var plan = _world.Make(other: true);
+        await _world.RunAsync(plan.Only(Raise), Run);
+        _world.BeforeClaimRead = _ => throw new TimeoutException("dataverse");
+
+        var (result, calls) = await DeliverAsync(MadeBy(7, plan));
+
+        (result.State, result.Code, calls).Should().Be((PlanExecutionState.Failed, ExecutorCodes.ClaimFault, 0));
+        _world.Members.Should().BeEmpty();
+
+        _world.BeforeClaimRead = null;
+        (await DeliverAsync(MadeBy(7, plan))).Result.State.Should().Be(PlanExecutionState.Executed);
+        _world.Members.Should().Equal(Instruction, Due, Grace, Reminder);
+    }
+
+    [Theory(DisplayName = "405ap must-not-fire: with the renewal switch off the Tasks of an earlier planner's plan are created as before, and nothing is shown")]
+    [InlineData(6)]
+    [InlineData(7)]
+    public async Task SwitchedOff_AnEarlierPlannersTasksAreCreated(int planner)
+    {
+        _world.SwitchedOn = false;
+
+        var (result, _) = await DeliverAsync(MadeBy(planner, _world.Make(other: true)));
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Reviews.Should().BeNull();
+        _world.Members.Should().Equal(Instruction, Due, Grace, Reminder);
+        (_world.Transactions, _world.Renewals.Count).Should().Be((0, 0));
+    }
+
     // ── Another period of the right ──
 
     [Fact(DisplayName = "405n: an outcome of another period this build does not know is no retry; a read that fails beside it still is; once the outcome is known the same run's period is planned again and written")]
@@ -230,6 +418,7 @@ public sealed class RenewalInputsExecutionTests
     [Theory(DisplayName = "405n must-fire: another period's row that changes after the plan was made supersedes it, whatever fact names it")]
     [InlineData("it is paid")]
     [InlineData("it is recorded with no payment")]
+    [InlineData("it was not paid")]
     [InlineData("it is new")]
     public async Task AnotherPeriodsRow_ThatChanges_SupersedesThePlan(string change)
     {
@@ -239,7 +428,7 @@ public sealed class RenewalInputsExecutionTests
         if (change == "it is new")
             await RaisePeriod3Async();
         else
-            SetOutcome(3, change == "it is paid" ? IpFactCodes.OutcomePaid : IpRenewalDecisionRules.OutcomeNotPayable);
+            SetOutcome(3, change == "it is paid" ? IpFactCodes.OutcomePaid : change == "it was not paid" ? IpFactCodes.OutcomeNotPaid : IpRenewalDecisionRules.OutcomeNotPayable);
 
         var result = await _world.RunAsync(plan, NewRun);
 
@@ -290,7 +479,7 @@ public sealed class RenewalInputsExecutionTests
     internal static FactSnapshot FilingFacts(LocalDate filing) => FactSnapshot.Create(RenewalInputsDouble.Facts(
             ("asset.ipType", FactValue.OfText("TRADEMARK")), ("asset.office.st3Code", FactValue.OfText("AE")), ("asset.filingType.code", FactValue.OfText("XX-TM-APP")),
             ("asset.filingType.routeCode", FactValue.OfText("NATIONAL")), ("asset.status.stageCode", FactValue.OfText("REGISTERED")),
-            ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")), ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
+            ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")), ("asset.renewalInstruction.code", FactValue.OfText("ASK")), ("asset.renewalInstruction.source", FactValue.OfText("DEFAULT")),
             ("asset.dates.filing", FactValue.OfDate(filing)), ("asset.dates.registration", FactValue.OfDate(new LocalDate(2026, 1, 1)))) is var counted
         ? counted.Names.Select(n => KeyValuePair.Create(n, counted.TryGet(n, out var value) ? value : FactValue.Null))
             .Append(KeyValuePair.Create("asset.renewal", FactValue.Null)).Append(KeyValuePair.Create(UncountedFact, FactValue.Null))

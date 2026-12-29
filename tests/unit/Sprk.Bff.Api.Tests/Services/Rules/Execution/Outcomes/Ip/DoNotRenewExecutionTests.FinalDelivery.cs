@@ -269,6 +269,9 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>Changes the facts from the given read on: 1 is the evaluation's own, the later ones are the guard's.</summary>
         public Action<int, Dictionary<string, FactValue>>? ChangeFacts { get; set; }
 
+        /// <summary>Whether the right's instruction is "do not renew"; else nobody instructed anything.</summary>
+        public bool DoNotRenew { get; private set; }
+
         public Guid RunId => EvaluationRig.RunId(_payload);
 
         public NoticeWorld Notices { get; } = new();
@@ -321,6 +324,7 @@ public sealed partial class DoNotRenewExecutionTests
                 test._world.SetInstruction(Ask);
             path = new JobPath(rig, test._world, facts, realInputs, switchedOn, source);
             path._payload = path._payload with { FamilyId = family };
+            path.DoNotRenew = doNotRenew;
             return path;
 
             Dictionary<string, FactValue> Changed(int read)
@@ -333,7 +337,7 @@ public sealed partial class DoNotRenewExecutionTests
             }
         }
 
-        private static List<KeyValuePair<string, FactValue>> FactsOf(bool doNotRenew) =>
+        public static List<KeyValuePair<string, FactValue>> FactsOf(bool doNotRenew) =>
         [
             new("asset.ipType", FactValue.OfText("PATENT")),
             new("asset.office.st3Code", FactValue.OfText("US")),
@@ -344,6 +348,7 @@ public sealed partial class DoNotRenewExecutionTests
             new("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
             new("asset.renewalInstruction.code", FactValue.OfText(doNotRenew ? "DO_NOT_RENEW" : "ASK")),
             new("asset.renewalInstruction.fromPeriod", FactValue.Null),
+            new("asset.renewalInstruction.source", FactValue.OfText(doNotRenew ? "RIGHT" : "DEFAULT")),
             new("asset.renewal", FactValue.Null),
         ];
 

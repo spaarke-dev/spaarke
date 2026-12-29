@@ -47,7 +47,12 @@ public class IpBaseDateRequiredCheckTests
 
     private static Entity FilingType(string? code, bool columnPresent = true)
     {
-        var row = new Entity(IpNumbering.FilingTypeTable, FilingTypeId) { ["sprk_ipfilingtype_refid"] = FilingTypeId, ["sprk_code"] = "EP-APP" };
+        var row = new Entity(IpNumbering.FilingTypeTable, FilingTypeId)
+        {
+            ["sprk_ipfilingtype_refid"] = FilingTypeId,
+            ["sprk_code"] = "EP-APP",
+            ["sprk_route"] = new OptionSetValue(659490000),
+        };
         if (columnPresent)
             row[IpBaseDateMap.CreatingActionCodeColumn] = code;
         return row;

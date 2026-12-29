@@ -161,7 +161,7 @@ public sealed class ClosureConfirmRenewalTests
     public static TheoryData<string, bool> Changes()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var change in new[] { "a fact", "the release", "the Action's date", "the Action is gone", "none recorded", "an earlier planner", "a later planner", "the period is paid" })
+        foreach (var change in new[] { "a fact", "the release", "the Action's date", "the Action is gone", "none recorded", "an earlier planner", "a later planner", "planner 5", "planner 6", "the period is paid" })
         {
             data.Add(change, true);
             data.Add(change, false);
@@ -178,10 +178,11 @@ public sealed class ClosureConfirmRenewalTests
         {
             if (change == "none recorded")
                 _rig.RecordsOfRenewals = _ => null;
-            else if (change.EndsWith("planner", StringComparison.Ordinal))
+            else if (change.Contains("planner", StringComparison.Ordinal))
             {
                 var recorded = _rig.RecordsOfRenewals;
-                _rig.RecordsOfRenewals = plan => recorded(plan)! with { PlannerNumber = RenewalInputsFingerprint.PlannerNumber + (change == "a later planner" ? 1 : -1) };
+                var planner = change switch { "planner 5" => 5, "planner 6" => 6, _ => RenewalInputsFingerprint.PlannerNumber + (change == "a later planner" ? 1 : -1) };
+                _rig.RecordsOfRenewals = plan => recorded(plan)! with { PlannerNumber = planner };
             }
             else if (change == "the period is paid")
                 _outcome = 100000001;
@@ -202,11 +203,13 @@ public sealed class ClosureConfirmRenewalTests
     }
 
     [Theory(DisplayName = "405n must-fire: the period has an outcome already: with the renewal switch on nothing is written; off, the item is confirmed, nothing is written to the renewal (no date, no outcome), and the note stays with the record of who confirmed")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task PeriodWithAnOutcome_IsRefused_OrTheNoteLasts(bool switchedOn)
+    [InlineData(true, 100000001)]
+    [InlineData(false, 100000001)]
+    [InlineData(true, 100000006)] // Not paid
+    [InlineData(false, 100000006)]
+    public async Task PeriodWithAnOutcome_IsRefused_OrTheNoteLasts(bool switchedOn, int outcome)
     {
-        var result = await ConfirmAsync(switchedOn, before: () => _outcome = 100000001);
+        var result = await ConfirmAsync(switchedOn, before: () => _outcome = outcome);
 
         OutOfDateOrNoted(result, switchedOn);
         _tables.Should().Contain(IpRenewalPeriodWriter.Table, "the period's row was read");

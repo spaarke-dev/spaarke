@@ -25,7 +25,7 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 
 | Brief | Code | Next |
 |---|---|---|
-| 1 | `equal` (reason `period_decided` when IP's own row is not payable or cancelled) | nothing |
+| 1 | `equal` (reason `period_decided` when IP's own row is not payable) | nothing |
 | 2 | `start`: no row, or the period was planned again and has no run yet | Start |
 | 3 | `run_not_applied`; the reason is the run's refusal code, or `run_not_finished` for a run in progress 90 minutes after its last write | ByRefusalCode (405o's table) |
 | 4 | `look_again` | LookAgain |
@@ -34,6 +34,7 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 | 6 | `needs_confirming` (with each Task's outcome in `TaskOutcomes`) | Show |
 | 7 | `close_refused_no_row` | Show, Start |
 | 8 | `other_due_date` (both dates) | Show |
+| 8, the periods | `other_periods_covered` (both last periods): the open row covers more or fewer periods than the rules give now; said instead of `other_due_date`, with the row's dates when they differ too (task 405am, `task-405am-s2b.md`) | Show |
 | 9 | `duplicate_task` (open Tasks only) | Show |
 | 10 | `row_id_taken` | Show |
 | 11 | `look_alike_task` (open Tasks only) | Show |
@@ -41,15 +42,15 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 | 13 | `task_made_before_seal` | Show |
 | 14 | `task_has_no_seal` | Show, CountAsFault |
 | 15 | `completed_natively` (with `needs_confirming` for a due or grace Task) | Show |
-| moved | `period_moved`, on every pass until the period has an outcome | Show |
-| settled, abandoned or no period, or a right closed or turned off with no period remembered: open Tasks | `open_tasks_left`, by slot and period | Show |
+| moved | `period_moved`, on every pass until the period has an outcome, with the period's open Tasks (task 405am); not for a period `period_passed_over` names | Show |
+| settled, abandoned or no period, or a right closed or turned off with no period remembered: open Tasks | `open_tasks_left`, by slot and period; not for a period `period_passed_over` or `period_moved` names, which carries them (task 405am) | Show |
 | could not plan | `could_not_plan` (reason: an `ExpectedRenewalCodes` code) | Show |
 | 16 | `history_unreadable` (the right's, or the parent's where the plan needs it), with the row ids the contract names; the only result for the right | Show |
 | 17 | `contradicts_payment` (with `TaskOutcomes`): IP's trusted row is paid and the period's due or grace Task was closed as NotApplicable, Extended, Waived or Abandoned, with none completed; or the row is Abandoned, NotPayable, Cancelled or Lapsed and one was closed as Completed or completed with no engine outcome (null in `TaskOutcomes`) | Show |
-| a period with no record that is not the expected one, of a rule that decides its first period by a date (task 405al) | `period_passed_over`, one for each, with the last day it could be paid, beside the other results or alone | Show |
+| periods with no record that are not the expected one, of a rule that decides its first period by a date (task 405al), also below the last recorded one | `period_passed_over`, one for each run of consecutive periods (`ThroughPeriod`), with their open Tasks and, for a single period, the last day it could be paid, beside the other results or alone (task 405am, `task-405am-s8.md`) | Show |
 | two open periods | `two_open_periods`: rows of this application with no outcome or on hold at more than one period; one result for the right with the open rows, beside the others, on every pass, also for a right that is closed or turned off (`right_not_planned` and `open_tasks_left` name Tasks, no result names its open rows) | Show |
 | closed or turned off, a period remembered | `right_not_planned` (reason `right_closed` or `scope_off`), once, with the open Tasks; after that `open_tasks_left` | Show |
-| none expected, and no open Task | `nothing_due` (reason) | nothing |
+| none expected, and no open Task | `nothing_due` (reason), or `no_renewal_rule` when no rule covers the right (task 405am) | nothing |
 
 The key is right + slot + period, never the rule. The caller stores `RenewalComparisonOutcome.Remember` only after it has recorded the results; until then "moved", "right not planned" and a person's date come back.
 
@@ -182,7 +183,8 @@ Each was put in, the tests run, and the file restored byte for byte.
 - **Rule window.** In an ordinary run a rule whose version window does not contain the date is `RuleNotMatched` even when a fact is missing too. `ExpectedRenewal` asks again without the window, so the check names the missing fact.
 - **A cycle counted from the Action's own date** has no stand-in. No content rule does this, and the pinning test fails if one starts to.
 - **A closed or turned-off right** gets only `right_not_planned`, `open_tasks_left`, `task_changed_outside` and `nothing_due`. A look-alike and a closed Task of it are not returned by this function.
-- **A period IP decided as not payable or cancelled** while the planner still expects it is `equal` with reason `period_decided`: the brief's set has no result for it.
+- **A period IP decided as not payable** while the planner still expects it is `equal` with reason `period_decided`: the brief's set has no result for it.
+- **A cancelled period** has no agreed meaning for the next one. The expected period's own cancelled row is `could_not_plan` with `period_outcome_unknown`; a cancelled period before it that nothing settles is `could_not_plan` with `neighbour_outcome_unknown` and the row's id, beside what else is found.
 - **A paid block** is compared with the Tasks of its first period only: a later period it covers has no row of its own, so `contradicts_payment` is not said for it.
 - **A payment made in grace.** `contradicts_payment` is not said when another due or grace Task of the period was completed: that one explains the payment.
 - **A due Task closed as Missed** gives no result while its grace Task is open: a date that passed is not a person's answer. Once the grace Task is closed too, the period is `needs_confirming`.
@@ -191,7 +193,7 @@ Each was put in, the tests run, and the file restored byte for byte.
 ## After the rebuild on 405c's landing branch (2026-12-22)
 
 - **Contract 1.6.0:** the instruction levels below the first (`renewalInstruction.belowFromPeriod`, two at most) count in the fingerprint now, because IP decides a period by them. The planner reads them with task 405f. The fixed value in the tests changed with it; no fingerprint had been stored, so the format number stays 1. Found by the guard in `IpFactReadModelTests`.
-- **An ordinary plan and a finished period (uac-r2):** an ordinary plan creates its Tasks although IP answers Settled. `AnOrdinaryPlan_StillCreatesItsTasks_WhenIpReadsSettled` pins it. The check returns `open_tasks_left` for every open Task of a finished period; 405m shows them, and 405n keeps an executor from adding new ones (row 6f of the switch-on list).
+- **An ordinary plan and a finished period (uac-r2):** an ordinary plan creates its Tasks although IP answers Settled. `AnOrdinaryPlan_StillCreatesItsTasks_WhenIpReadsSettled` pins it. The check returns `open_tasks_left` for every open Task of a finished period (`period_passed_over` with the Tasks when no row covers the period, task 405am); 405m shows them, and 405n keeps an executor from adding new ones (row 6f of the switch-on list).
 
 ## Fix round 1 (2026-12-23)
 
@@ -206,7 +208,9 @@ What `RenewalComparison` answers for the expected period N, and for the right:
 | State | Code (reason, member) | Next |
 |---|---|---|
 | Row open or on hold, every Task there, same dates | `equal` | nothing |
-| Row decided (paid, abandoned, not payable, cancelled, lapsed), Tasks closed and not contradicting | `equal` (`period_decided`) | nothing |
+| Row decided (paid, abandoned, not payable, lapsed), Tasks closed and not contradicting | `equal` (`period_decided`) | nothing |
+| The expected period's row cancelled | `could_not_plan` (`period_outcome_unknown`, the row's id) | Show |
+| A cancelled period before the expected one, nothing at or after it settled | `could_not_plan` (`neighbour_outcome_unknown`, the cancelled rows' ids), beside what else is found | Show |
 | Row open or on hold, **whatever later period is recorded** | never settled: compared like any open period | as below |
 | Row open, a Task gone, and the run recorded it as created | `deleted` (the member), one for each | Show |
 | Row open, a Task not there, and no run says it was created | `task_missing` (the member; none for do not renew), one for each | Show, Start |
@@ -223,18 +227,18 @@ What `RenewalComparison` answers for the expected period N, and for the right:
 | Row paid; Task closed as NotApplicable, Extended, Waived or Abandoned, none completed | `contradicts_payment`, one for the period | Show |
 | Row abandoned (either way), not payable, cancelled or lapsed; Task closed as Completed, or completed with no engine outcome | `contradicts_payment`, one for the period (null in `TaskOutcomes` for the second) | Show |
 | Row paid; Task completed with no engine outcome | `equal` (`period_decided`): it explains the payment | nothing |
-| Settled period (abandoned too) with an open engine Task, with a seal or without | `open_tasks_left` | Show |
+| Settled period (abandoned too) with an open engine Task, with a seal or without | `open_tasks_left`; `period_passed_over` with the Task when no row covers the period and the rule decides its first period by a date (task 405am) | Show |
 | Open engine Task with no seal, period not settled | `task_made_before_seal` or `task_has_no_seal`, the only result of the period | Show (the second a fault too) |
 | Engine Task with a seal that does not match, any period | `task_changed_outside` | Show |
 | Another application's or a person's row at the id, a refused close or not | `row_id_taken` | Show |
-| No rule covers the right (no slot), Tasks of any slot open | `open_tasks_left`, by slot and period | Show |
-| No rule covers the right, no open or closed Task to show | `nothing_due` (`no_rule`) | nothing |
+| No rule covers the right (no slot), Tasks of any slot open | `open_tasks_left`, by slot and period; `period_moved` with the Tasks for a period that moved (task 405am) | Show |
+| No rule covers the right, no open or closed Task to show | `no_renewal_rule` (`no_rule`) since task 405am; `nothing_due` before | nothing |
 | Right closed, or scope off whatever facts are missing; a period remembered | `right_not_planned` (`right_closed`, `scope_off`), once, with its open engine Tasks, with a seal or without | Show |
 | The same, no period remembered, engine Tasks open, with a seal or without | `open_tasks_left`, by slot and period, on every pass until they are closed | Show |
 | The same, no period remembered, no engine Task open | `nothing_due` (`right_closed`, `scope_off`) | nothing |
 | The same, an engine Task with a seal that does not match | `task_changed_outside`, beside the code for the other open Tasks and not among them | Show |
 | Scope with a code that is not OFF, MONITOR_ONLY or ENGINE_MANAGED | `could_not_plan` (`scope_not_known`) | Show |
-| An earlier period is expected again | `period_moved` for the later one, once | Show |
+| An earlier period is expected again | `period_moved` for the later one, once, with its open Tasks; after that `open_tasks_left` until they are closed | Show |
 
 Codes new in this round: `task_missing` (comparison) and `scope_not_known` (expected period). Changed in meaning: `start` (never for a period whose row is open and that has no newer attempt waiting), `contradicts_payment` (both directions), `needs_confirming` (also an early cancelled due Task), `open_tasks_left` (also Tasks with no seal, and all slots when there is none), `scope_off` (exactly OFF).
 
@@ -250,6 +254,8 @@ Codes new in this round: `task_missing` (comparison) and `scope_not_known` (expe
 - **A run whose Action is gone.** The run row has no lookup to its Action; its id and its payload keep the Action's id, so it stays. Read runs by the recorded run id, or by the Action id that is recorded elsewhere (the intent record, the check's own row), never through the Action row. When a period was seen before and no run can be read, pass what the check's own row recorded ("Task id last seen") as `Created` for that member, so that the answer is `deleted`. A read that faults is "could not check", not a null `Run`.
 - **A Task whose link to its Action was cleared.** The comparison reads no link: it uses the reader's `AppCreated`, and for a period planned again `RenewalAttempt.TaskIds`. The intent key is bound to the Action's id, so a reader that takes that id from the link alone reports the living Task as not created here. The answer is then `look_alike_task`, with `deleted`, `task_missing` or `start` for the member. In a period planned again a Task left out of `TaskIds` counts as an earlier attempt's: `duplicate_task`. So the reader takes the Action's id from the trusted run when the link is empty.
 - **Tasks of a slot the right's rules no longer cover** while another slot covers it (a corrected type or office): `ExpectedRenewal` names only the slots that cover the right. For each other slot the stored Tasks name, call `Compare` with that slot, `NothingDue` and `no_rule`.
+- **Rights without a renewal rule, counted per office (task 405am).** `no_renewal_rule` is given once per right, when no rule covers it. A right whose country has rules but none matches (a German divisional) comes back as `nothing_due` (`rule_not_matched`) per slot: ask `ExpectedRenewal.NoRuleApplies` over all results of the right to count it too. `ExpectedRenewal.FilingTypesWithoutRenewalFee` names the types that can be left out of the count.
+  Before `Rules:IpRenewals:Enabled` is switched on, 405l counts by `NoRuleApplies` over all results of a right and leaves out the listed types.
 
 ### Fingerprint
 

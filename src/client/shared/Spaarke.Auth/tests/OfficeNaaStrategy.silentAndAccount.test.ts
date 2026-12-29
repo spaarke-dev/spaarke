@@ -61,6 +61,7 @@ jest.mock('@azure/msal-browser', () => ({
 }));
 
 import { OfficeNaaStrategy } from '../src/strategies/OfficeNaaStrategy';
+import { serverError } from './fixtures/msalErrors';
 
 const realMsal = jest.requireActual<typeof import('@azure/msal-browser')>('@azure/msal-browser');
 
@@ -167,7 +168,7 @@ describe('OfficeNaaStrategy — silent only, the user gesture and the account ch
       installOffice('naa');
       naaInstance.getAllAccounts.mockReturnValue([account(T2, 'user@spaarke')]);
       naaInstance.acquireTokenSilent.mockRejectedValue(
-        new realMsal.ServerError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
+        serverError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
       );
 
       const s = strategy({ requireSilentOnly: true });
@@ -226,7 +227,7 @@ describe('OfficeNaaStrategy — silent only, the user gesture and the account ch
         new realMsal.InteractionRequiredAuthError('interaction_required')
       );
       naaInstance.acquireTokenPopup.mockRejectedValue(
-        new realMsal.ServerError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
+        serverError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
       );
       pcaInstance.getAllAccounts.mockReturnValue([account(T2, 'user@spaarke')]);
       pcaInstance.acquireTokenSilent.mockResolvedValue({ accessToken: freshJwt(), expiresOn: null });

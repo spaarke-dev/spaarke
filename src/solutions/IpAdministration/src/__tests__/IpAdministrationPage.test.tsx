@@ -36,7 +36,7 @@ describe('IpAdministrationPage gate', () => {
     expect(await screen.findByTestId('ipadmin-page')).toBeInTheDocument();
   });
 
-  it('an administrator gets the three tabs, filing types first, and the numbering the gate read', async () => {
+  it('an administrator gets the four tabs, filing types first, and the numbering the gate read', async () => {
     const { reads } = renderPage();
     expect(await screen.findByTestId('ipadmin-page')).toBeInTheDocument();
     expect(await screen.findByTestId('filing-types-panel')).toBeInTheDocument();
@@ -48,5 +48,8 @@ describe('IpAdministrationPage gate', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Renumber' }));
     await waitFor(() => expect(screen.getByTestId('renumber-panel')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Unfinished follow-ups' }));
+    expect(await screen.findByTestId('unfinished-nothing')).toHaveTextContent('Nothing is unfinished.');
   });
 });

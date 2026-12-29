@@ -60,6 +60,12 @@ public class TableDescriptorRegistryTests
     }
 
     [Fact]
+    public void Embedded_OnlyTheMainContactsOfAnOrganizationAreOptional() // owner decision D-ON-30
+        => Embedded.SelectMany(file => JsonNode.Parse(file.Json)!["parentLookups"]!.AsArray()
+                .Where(lookup => lookup!["optional"]?.GetValue<bool>() == true).Select(lookup => $"{file.Name} {lookup!["column"]}"))
+            .Should().Equal("sprk_organization.json sprk_primarycontact1", "sprk_organization.json sprk_primarycontact2");
+
+    [Fact]
     public void Embedded_FilesAreNamedAfterTheirTable() // a refusal takes the table of a file it cannot read from the file's name
     {
         Embedded.Select(file => Path.GetFileNameWithoutExtension(file.Name)).Should().BeEquivalentTo(Load().Tables);
@@ -73,13 +79,30 @@ public class TableDescriptorRegistryTests
     [InlineData("sprk_event", "sprk_regardingevent", "sprk_event")] // a lookup to its own table
     public void Embedded_WithOneOfItsDeferredLookupsInTheFirstPass_RefusesNamingTheCycle(string table, string column, string other)
     {
-        var files = Embedded.Select(file => file.Name == $"{table}.json" ? Changed(file, json => LookupOf(json, column).Remove("deferred")) : file);
+        var files = Embedded.Select(file => file.Name == $"{table}.json" ? Changed(file, json =>
+        {
+            LookupOf(json, column).Remove("deferred");
+            LookupOf(json, column).Remove("optional"); // it needs the second pass
+        }) : file);
 
         var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
 
         var failure = act.Should().Throw<TableDescriptorException>().Which.Failures.Should().ContainSingle().Which;
         failure.Split(':')[0].Split(", ").Should().BeEquivalentTo(new[] { table, other }.Distinct().Select(t => $"{t}.json"));
         failure.Should().Contain($"'{table}.{column}'").And.Contain($"'{table}'").And.Contain($"'{other}'");
+    }
+
+    [Theory]
+    [InlineData("sprk_regardingevent")]
+    [InlineData("sprk_regardingcommunication")]
+    public void Embedded_WithAFilingThatIsOptional_Refuses(string column)
+    {
+        var files = Embedded.Select(file => file.Name == "sprk_event.json" ? Changed(file, json => LookupOf(json, column)["optional"] = true) : file);
+
+        var act = () => new TableDescriptorRegistry(files, RecordInvariants.Entries);
+
+        act.Should().Throw<TableDescriptorException>().Which.Failures.Should()
+            .Equal($"sprk_event.json: the lookup '{column}' is optional and files the row; a row is not loaded without its filing.");
     }
 
     private static TableDescriptorFile Changed(TableDescriptorFile file, Action<JsonObject> change)
@@ -161,6 +184,7 @@ public class TableDescriptorRegistryTests
         { "calls 'sprk_matter' a reference table", json => json["parentLookups"]![0]!["reference"] = true },
         { "its descriptor says 'sprk_matters'", json => json["parentLookups"]![0]!["targetEntitySet"] = "sprk_matter" },
         { "'sprk_kind' to a reference table is deferred", json => json["parentLookups"]![1]!["deferred"] = true },
+        { "'sprk_matter' is optional and not deferred", json => json["parentLookups"]![0]!["optional"] = true },
         {
             "the lookups 'sprk_testtable.sprk_parent' form a cycle",
             json => json["parentLookups"]!.AsArray().Add(JsonNode.Parse(

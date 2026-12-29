@@ -49,6 +49,9 @@ public enum RenewalPeriodOutcome
 
     /// <summary>On hold.</summary>
     OnHold,
+
+    /// <summary>Not paid: the period was not paid in time. Recorded, as an abandoned one is, and no payment (task 405ah).</summary>
+    NotPaid,
 }
 
 /// <summary>One trusted renewal row of the right. A class: no culture-sensitive PrintMembers.</summary>
@@ -233,7 +236,8 @@ public sealed class RenewalFactNotCounted(string ruleKey, string fact)
 /// <para><b>What counts only when it is there.</b> <see cref="WhenPresent"/>: the facts of the right's reinstatement that decide its plan (contract 1.9.0; task
 /// 405d). The contract leaves them out for a right that was never reinstated; its text then has no line for them, so its value is the one it always was. The
 /// lowest open and the last not payable period of the other rows have a line only when there is one, and so have the facts that count since a later planner
-/// (<see cref="RenewalFactDecision.CountsFrom"/>): the parent's filing date, the entry date and the first application (task 405ak).</para>
+/// (<see cref="RenewalFactDecision.CountsFrom"/>): the parent's filing date, the entry date and the first application (task 405ak), and whose
+/// level each standing instruction is (task 405ap).</para>
 /// <para><b>What never counts.</b> Today's date, and a run's own effects. Raising a period opens its row, so "no row" equals "an open row with no
 /// outcome", and <c>asset.renewal.openPeriodNumber</c>, which would name that row, is replaced by the lowest open period of the other rows. The writer may record that period as paid by another channel, or as abandoned
 /// under the standing instruction, so both equal "no outcome", and the two history facts, which would include that row, are replaced by the
@@ -267,7 +271,7 @@ public static class RenewalInputsFingerprint
     /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
     /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
     /// </remarks>
-    public const int PlannerNumber = 5;
+    public const int PlannerNumber = 8;
 
     /// <summary>The first planner that plans after a not payable period, and the first whose fingerprints have a line for it (task 405ad).</summary>
     internal const int NotPayablePlanner = 4;
@@ -277,6 +281,13 @@ public static class RenewalInputsFingerprint
     /// and the date of the national phase entry (task 405ak). No plan of an earlier one that can be compared was made from any of them.
     /// </summary>
     internal const int FirstFilingPlanner = 5;
+
+    /// <summary>
+    /// The first planner that asks whose level each standing instruction is and ends the walk at a parent or family level that starts after period 1
+    /// (<see cref="InstructionWalk"/>), and the first whose fingerprints count the source of each level (task 405ap). A plan of an earlier one can rest on such a level, so no
+    /// period is raised from it.
+    /// </summary>
+    public const int InstructionSourcePlanner = 8;
 
     /// <summary>
     /// The number of the canonical text a fingerprint is made from; it heads the text. Raised when the text changes, which changes every fingerprint: two
@@ -486,21 +497,47 @@ public static class RenewalInputsFingerprint
         }
     }
 
+#pragma warning disable CS8524 // Unnamed enum values only: Compute refuses them. A new member does not build (CS8509) until each reader below names it (task 405ah).
     /// <summary>What the period's writer itself can record on the period it raises is no outcome; every other outcome is a value of its own.</summary>
-    private static RenewalPeriodOutcome WithoutOwnEffect(RenewalPeriodOutcome outcome) =>
-        outcome is RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.StandingAbandoned ? RenewalPeriodOutcome.NoOutcome : outcome;
+    private static RenewalPeriodOutcome WithoutOwnEffect(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.StandingAbandoned => RenewalPeriodOutcome.NoOutcome,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned
+            or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.NotPaid => outcome,
+    };
 
-    private static bool IsPaid(RenewalPeriodOutcome outcome) =>
-        outcome is RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation;
+    private static bool IsPaid(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned
+            or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.NotPaid => false,
+    };
 
-    // As the fact read model counts it: paid, or abandoned in any way. A not payable period is no record and has its own line; a cancelled one counts for nothing.
-    private static bool IsRecorded(RenewalPeriodOutcome outcome) =>
-        IsPaid(outcome) || outcome is RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed;
+    // As the fact read model counts it: paid, abandoned in any way, or not paid. A not payable period is no record and has its own line; a cancelled one counts for nothing.
+    private static bool IsRecorded(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation
+            or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.NotPaid => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.NotPayable or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.OnHold => false,
+    };
 
-    private static bool IsNotPayable(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NotPayable;
+    private static bool IsNotPayable(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.NotPayable => true,
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation
+            or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled
+            or RenewalPeriodOutcome.OnHold or RenewalPeriodOutcome.NotPaid => false,
+    };
 
     // As the fact read model counts it (asset.renewal.openPeriodNumber): no outcome yet, or on hold.
-    private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold;
+    private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome switch
+    {
+        RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold => true,
+        RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.NotPayable
+            or RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed or RenewalPeriodOutcome.Cancelled
+            or RenewalPeriodOutcome.NotPaid => false,
+    };
+#pragma warning restore CS8524
 
     private static int? Last(IEnumerable<RenewalHistoryEntry> rows, Func<RenewalPeriodOutcome, bool> counts) =>
         rows.Where(row => counts(row.Outcome!.Value)).Select(row => (int?)row.LastPeriodCovered).Max();
@@ -587,6 +624,7 @@ public static class RenewalInputsFingerprint
             ["asset.renewalInstruction.code"] = RenewalFactDecision.Input(FactKind.Text),
             ["asset.renewalInstruction.fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
             ["asset.renewalInstruction.serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
+            ["asset.renewalInstruction.source"] = RenewalFactDecision.Input(FactKind.Text, InstructionSourcePlanner),
 
             // The next levels up, for the periods before a level's own from-period (contract 1.6.0): right, parent, family, so two below the first.
             // The planner and IP decide a period by them (task 405f).
@@ -594,11 +632,14 @@ public static class RenewalInputsFingerprint
             [Below + ".code"] = RenewalFactDecision.Input(FactKind.Text),
             [Below + ".fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
             [Below + ".serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
+            [Below + ".source"] = RenewalFactDecision.Input(FactKind.Text, InstructionSourcePlanner),
             [BelowTwice] = RenewalFactDecision.NotAnInput(Holder, plannerMayRead: true),
             [BelowTwice + ".code"] = RenewalFactDecision.Input(FactKind.Text),
             [BelowTwice + ".fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
             [BelowTwice + ".serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
+            [BelowTwice + ".source"] = RenewalFactDecision.Input(FactKind.Text, InstructionSourcePlanner),
             [BelowTwice + ".belowFromPeriod"] = RenewalFactDecision.NotAnInput("the contract has three levels, so it is always null"),
+            ["asset.renewalInstruction.endedBy"] = RenewalFactDecision.NotAnInput("it follows from the source and the from-period of each level, which count"),
 
             // The trusted recorded history counts, but not from these three facts.
             ["asset.renewal.lastRecordedPeriod"] = RenewalFactDecision.NotAnInput(OwnHistory, plannerMayRead: true),
@@ -608,6 +649,7 @@ public static class RenewalInputsFingerprint
             // A run's own effects.
             ["asset.renewal.openPeriodNumber"] = RenewalFactDecision.NotAnInput("raising a period opens its row, so it is a run's own effect; the lowest open period of the other rows counts instead", plannerMayRead: true),
             ["asset.dates.nextRenewal"] = RenewalFactDecision.NotAnInput("raising a period sets it, so it is a run's own effect; this holds only while nothing plans from it"),
+            ["asset.dates.filingBasis"] = RenewalFactDecision.NotAnInput("Says where the filing date comes from; the date itself counts."),
 
             // The right's reinstatement (contract 1.9.0; task 405d): what decides the plan counts when it is there, the rest of the record does not.
             [CyclePlanner.SkippedThroughFact] = RenewalFactDecision.NotAnInput(OnlyWhenPresent, plannerMayRead: true),
@@ -684,9 +726,6 @@ public static class RenewalInputsFingerprint
             "asset.planning.filingBatchId",
             "asset.planning.targetFilingDate",
             "asset.renewal.lastPaidOn",
-            "asset.renewalInstruction.source",
-            Below + ".source",
-            BelowTwice + ".source",
             "asset.renewalScope.source",
             "asset.status.closedReasonCode",
             "asset.status.closedReasonContinued",

@@ -1,0 +1,27 @@
+Outcome plan for the Action US.PAT.INTERVIEW.HELD (Action id action-0010)
+As of: 8 Dec 2026
+Release: test-release.1
+Engine version: 1.0.0
+Calendars: none
+Warning: draft - not counsel-verified. Every outcome below comes from a draft rule that counsel has not reviewed: US-PAT-OA-NONFINAL version 1 (migrated-draft).
+
+Outcomes (1), in the order they are applied:
+  1. CreateTask (member sha256:a2fee83957e2ded88d58b37ca517cfd3c4e704e9598488036fb066063f94b8d1/report)
+    Create the Task PAT.REPORT.CLIENT for member sha256:a2fee83957e2ded88d58b37ca517cfd3c4e704e9598488036fb066063f94b8d1/report, Optional, closure group RESPONSE, block sha256:a2fee83957e2ded88d58b37ca517cfd3c4e704e9598488036fb066063f94b8d1
+      Close mode: quick (one-click close)
+      Due Tuesday 15 Jun 2027. Computed 15 Jun 2027, not rolled because the rule does not roll this date.
+    Gate: Auto (applied without a person)
+    Rule: US-PAT-OA-NONFINAL version 1
+    Release: test-release.1
+    Content hash: sha256:da4c7f3bfc53de4222e0675f68e778f28afa178a2214d5d4a2e388f6b2d84098
+    Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+    Effective date used: 12 Jan 2027
+    Derivation:
+      1. Start from member.bar.due.rolled: 1 Jun 2027
+      2. Add 14 days: 15 Jun 2027
+    Facts read:
+      - action.typeCode = US.PAT.INTERVIEW.HELD
+      - block.id = sha256:a2fee83957e2ded88d58b37ca517cfd3c4e704e9598488036fb066063f94b8d1
+      - member.bar.due.rolled = 2027-06-01
+      - block.leftOut.bar = sha256:a2fee83957e2ded88d58b37ca517cfd3c4e704e9598488036fb066063f94b8d1
+    Sources: none cited (this draft cites no authority)

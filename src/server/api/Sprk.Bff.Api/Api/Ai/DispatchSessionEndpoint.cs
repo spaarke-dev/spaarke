@@ -5,8 +5,10 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 
 namespace Sprk.Bff.Api.Api.Ai;
 
@@ -331,6 +333,14 @@ public static class DispatchSessionEndpoint
                         response, StatusCodes.Status404NotFound, "Not Found",
                         "The chat session was not found.",
                         ErrorCodeSessionNotFound, correlationId, cancellationToken);
+                    return;
+
+                // The session could not be read when the result was saved: nothing was stored, the client can retry.
+                case SdapProblemException { Code: SessionPersistenceService.StoreUnavailableCode } unavailable:
+                    logger.LogWarning(
+                        "[DISPATCH-SESSION] Session store unavailable. errorCode={ErrorCode} tenant={TenantId} session={SessionId} bindingId={BindingId}",
+                        unavailable.Code, tenantId, sessionId, bindingId);
+                    await SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext).ExecuteAsync(httpContext);
                     return;
 
                 // Orchestrator input validation (NFR-02 args cap, empty ids).

@@ -137,6 +137,32 @@ public class ValidateDedupeTests
     }
 
     [Fact]
+    public async Task Validate_AFirmWhoseMainContactIsRefusedOrMissing_IsAcceptedWithoutIt() // D-ON-30
+    {
+        var definition = Definition.ReplaceLineEndings("\n").Replace(
+            "relationships:\n", "relationships:\n    clients:\n      sprk_primarycontact1: { parent: people, fn: parent_key, args: [MAIN] }\n", StringComparison.Ordinal)
+            .Replace("allOrNothing: true", "allOrNothing: false", StringComparison.Ordinal);
+        using var sample = await ValidateSample.MappedAsync(
+            persons: "PERSON_ID,LAST_NAME\n21,Ibis-Name\n22,Vole-Name-That-Is-Too-Long\n", definition: definition, firms: "CLIENT_ID,MAIN\n10,21\n11,22\n12,29\n13,\n");
+        sample.Schema.Column(People, new ColumnMetadata("lastname", "String", true, false, 9, IsValidForCreate: true));
+        sample.Schema.Column(Clients, new ColumnMetadata("sprk_primarycontact1", "Lookup", true, false, null, Targets: [People], IsValidForCreate: true));
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        (await LinesAsync(sample, Clients)).Should().Equal("2 Without sprk_primarycontact122", "3 Without sprk_primarycontact129");
+        Counts(sample, Clients).Should().Equal(4, 0, 0, 0, 4, 4, 0);
+        Counts(sample, Matters).Should().Equal(3, 0, 0, 0, 3, 3, 0);
+        var report = sample.Report()!.Value.Json;
+        report["tables"]![Clients]!["warned"]!.GetValue<int>().Should().Be(2);
+        report["sections"]!["referential"]!["loadedWithout"]!.ToJsonString().Should().Be("""{"tables":{"sprk_organization":{"sprk_primarycontact1":2}}}""");
+        report["sections"]!["dedupe"]!["decided"]![Clients]!["repointed"]!.GetValue<int>().Should().Be(0);
+        var list = new StagedDecisionList(Clients, (string)report["tables"]![Clients]!["decisionsSha256"]!);
+        var rows = await new AcceptedRows(new(sample.Job.Staging.Inner), new(sample.Job.Staging.Inner))
+            .ReadAsync(StageFixture.BatchId, (await sample.MappingAsync())!, list, default).ToListAsync();
+        rows.Select(row => row.Values.ContainsKey("sprk_primarycontact1")).Should().Equal(true, false, false, true);
+    }
+
+    [Fact]
     public async Task Validate_AnotherVersionOfAMatchedRecord_ChangesTheHashOfItsTableAndOfTheReport()
     {
         using var sample = await MappedAsync();

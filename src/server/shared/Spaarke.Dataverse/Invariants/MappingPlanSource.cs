@@ -136,7 +136,7 @@ public sealed class MappingPlanSource
         if (plan.State == MappingPlanState.Found && !plan.Rules.IsEmpty && plan.ConferringColumns is null
             && await Told(() => _conferringColumns(pair.Target, ct), pair.Target, ct).ConfigureAwait(false) is { } conferring)
         {
-            plan = MappingPlan.Found(pair.Source, plan.Rules, plan.SourceColumns, plan.TargetColumns, conferring);
+            plan = MappingPlan.Found(pair.Source, plan.Rules, plan.SourceColumns, plan.TargetColumns, conferring, plan.ProfileId);
         }
 
         if (plan.State != MappingPlanState.Undetermined)
@@ -178,10 +178,10 @@ public sealed class MappingPlanSource
 
         var rules = held.Select(RuleOf).Where(rule => rule.IsActive).ToList();
         return rules.Count == 0
-            ? MappingPlan.Found(pair.Source, rules, NoColumns, NoColumns, null)
+            ? MappingPlan.Found(pair.Source, rules, NoColumns, NoColumns, null, profiles[0].Id)
             : MappingPlan.Found(
                 pair.Source, rules, await ColumnsAsync(pair.Source, ct).ConfigureAwait(false), await ColumnsAsync(pair.Target, ct).ConfigureAwait(false),
-                null);
+                null, profiles[0].Id);
     }
 
     /// <summary>The catalog. Throws when it was not read whole; every environment holds record types, so one without a row was not.</summary>

@@ -21,6 +21,11 @@ internal static class IntakeRequesterThread
     private const string CommunicationEntity = "sprk_communication";
     private const string CommunicationRegardingRequest = "sprk_regardingservicerequest";
 
+    private const string ThreadColumn = "sprk_communicationthread";
+
+    /// <summary>A reply parent: its Internet-Message-Id, and the Spaarke thread it is in (null when it is in none).</summary>
+    public sealed record Parent(string MessageId, Guid? ThreadId);
+
     /// <summary>The most communications of one request read to find its thread parent (a request has a handful).</summary>
     private const int MaxParentCandidates = 50;
 
@@ -58,7 +63,7 @@ internal static class IntakeRequesterThread
             : null;
 
     /// <summary>
-    /// The message an intake email replies to: the Internet-Message-Id of the earliest communication regarding the request that is a USABLE
+    /// The message an intake email replies to: the Internet-Message-Id (and the Spaarke thread) of the earliest communication regarding the request that is a USABLE
     /// parent, else null (the email is then sent unthreaded). Usable means all of: an Email; explicitly not internal-only (a reply quotes its
     /// parent to the requester, so a parent that is internal-only, or whose flag is unknown, is never one); sent or received by
     /// <paramref name="mailbox"/> (the shared mailbox the email goes out from, so the reply is a message that mailbox holds); the
@@ -69,14 +74,14 @@ internal static class IntakeRequesterThread
     /// With <paramref name="receivedOnly"/> (the email door's return) the parent is also a RECEIVED email: incoming, and not from
     /// <paramref name="mailbox"/> itself.
     /// </summary>
-    public static async Task<string?> ResolveThreadParentAsync(
+    public static async Task<Parent?> ResolveThreadParentAsync(
         IGenericEntityService entities, Guid requestId, Guid? cameInBy, string mailbox, string recipient, CancellationToken ct,
         bool receivedOnly = false)
     {
         string[] columns =
         [
             "sprk_internetmessageid", "sprk_communicationtype", "sprk_isinternalonly", "sprk_direction", "sprk_from", "sprk_to",
-            "sprk_cc", "sprk_deliveredmailboxes", "createdon",
+            "sprk_cc", "sprk_deliveredmailboxes", "createdon", ThreadColumn,
         ];
         var query = new QueryExpression(CommunicationEntity)
         {
@@ -106,7 +111,8 @@ internal static class IntakeRequesterThread
                 && InvolvesRequester(row, recipient)
                 && (!receivedOnly || IsReceived(row, mailbox)))
             {
-                return row.GetAttributeValue<string>("sprk_internetmessageid")!.Trim();
+                return new Parent(
+                    row.GetAttributeValue<string>("sprk_internetmessageid")!.Trim(), row.GetAttributeValue<EntityReference>(ThreadColumn)?.Id);
             }
         }
 

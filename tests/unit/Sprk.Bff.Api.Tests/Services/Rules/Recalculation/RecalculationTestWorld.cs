@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
 
@@ -85,6 +86,26 @@ internal sealed class RecalculationWorld
                 Steps.Add("version");
                 return Task.FromResult(new Entity(EngineEventColumns.Table, id) { ["versionnumber"] = long.Parse(Rows[id].RowVersion, CultureInfo.InvariantCulture) });
             });
+        // An Action by its id, with the check's columns: what the secure check of an Action reads (task 405ad).
+        _dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.Is<string[]>(c => c.Contains(EngineEventColumns.EngineSeal)), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string[] columns, CancellationToken _) =>
+            {
+                BeforeAction?.Invoke(id);
+                return Rows.TryGetValue(id, out var row)
+                    ? Task.FromResult(Copy(row, new ColumnSet(columns)))
+                    : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" }));
+            });
+        // Whether an Action exists: what the question about a deleted source Action reads.
+        _dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.Is<string[]>(c => c.SequenceEqual(new[] { "sprk_eventid" })), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string[] _, CancellationToken _) =>
+            {
+                BeforeSource?.Invoke();
+                return Rows.ContainsKey(id)
+                    ? Task.FromResult(new Entity(EngineEventColumns.Table, id))
+                    : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147220969 }, "Does Not Exist"));
+            });
         Lease.Renewed = _ => Steps.Add("lease renewed");
         _dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string>(),
                 It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -128,10 +149,39 @@ internal sealed class RecalculationWorld
     /// <summary>Runs inside the all-or-nothing update of several rows, before its version checks.</summary>
     public Action? BeforeBulkUpdate { get; set; }
 
-    public AcceptHeldChangeService Accept() => new(_dataverse.Object, Fields(), Guard(), ChangeSets.Store, Log.For<AcceptHeldChangeService>());
+    public AcceptHeldChangeService Accept() => new(_dataverse.Object, Fields(), Guard(), ChangeSets.Store, Judge(), Log.For<AcceptHeldChangeService>());
 
     /// <summary>Runs inside the conditional update, before its version check: a test changes the row there to force a conflict.</summary>
     public Action<Guid>? BeforeUpdate { get; set; }
+
+    // ── Corrected completion Actions (task 405ad) ──
+
+    /// <summary>The right's settled mistakes; none unless a test adds one.</summary>
+    public SettledMistakes Mistakes { get; } = new();
+
+    public CorrectedCompletionActions Judge() => Mistakes.Judge(Creator);
+
+    public IGenericEntityService Dataverse => _dataverse.Object;
+
+    /// <summary>The Actions the renewal guard's requests named, in order.</summary>
+    public List<Guid> Asked { get; } = [];
+
+    /// <summary>The Action <paramref name="id"/> as the engine's completion Action of <paramref name="period"/>, of the type <paramref name="typeCode"/>.</summary>
+    public Entity AddCompletion(Guid id, string typeCode, int period, Guid? right = null) => Rows[id] = new Entity(EngineEventColumns.Table, id)
+    {
+        RowVersion = "1",
+        [EventStateColumns.StateCode] = new OptionSetValue(0),
+        ["createdby"] = new EntityReference("systemuser", App),
+        ["modifiedby"] = new EntityReference("systemuser", App),
+        [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
+        [EngineEventColumns.RuleKey] = SettledMistakes.RuleKey,
+        [EngineEventColumns.RuleVersion] = SettledMistakes.RuleVersion.ToString(CultureInfo.InvariantCulture),
+        [EngineEventColumns.ReleaseId] = Release1,
+        [EngineEventColumns.ContentHash] = Hash1,
+        [EngineEventColumns.IntentKey] = CompletionActionKey.For(right ?? Right, typeCode, period),
+        [EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right),
+        ["sprk_eventtypecode"] = typeCode,
+    }.Sealed();
 
     // ── Renewals (task 405n) ──
 
@@ -152,6 +202,12 @@ internal sealed class RecalculationWorld
 
     /// <summary>Runs before a query of the table it is given answers: a fault, or another writer.</summary>
     public Action<string>? BeforeQuery { get; set; }
+
+    /// <summary>Runs before an Action is read by its id for the secure check: a fault.</summary>
+    public Action<Guid>? BeforeAction { get; set; }
+
+    /// <summary>Runs before it is read whether a source Action exists: a fault.</summary>
+    public Action? BeforeSource { get; set; }
 
     /// <summary>Runs before the facts are read: a fault.</summary>
     public Action? BeforeFacts { get; set; }
@@ -214,6 +270,7 @@ internal sealed class RecalculationWorld
         protected override Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, RunActionNow? action, CancellationToken ct)
         {
             world.Steps.Add("facts");
+            world.Asked.Add(request.ActionEventId);
             world.BeforeFacts?.Invoke();
             var read = world.InputsNow(RenewalInputsDouble.Now(request.RightId), HashOf(world.InForce ?? throw new InvalidOperationException("no release in force")));
             world.AfterFacts?.Invoke();
@@ -298,9 +355,9 @@ internal sealed class RecalculationWorld
     /// An ordinary <c>rules.evaluate</c> run of <paramref name="plan"/> with the real guards over the world's rows (task 405n), or a check pass of
     /// <paramref name="check"/>. <see cref="EvaluateAsync"/>'s guards see an empty environment.
     /// </summary>
-    public Task<PlanExecutionResult> RunAsync(OutcomePlan plan, Guid run, RenewalCheckPeriod? check = null) =>
+    public Task<PlanExecutionResult> RunAsync(OutcomePlan plan, Guid run, RenewalCheckPeriod? check = null, Guid? action = null) =>
         RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator, entities: _dataverse.Object, inputs: new WorldInputs(this), lease: Lease, tasks: _dataverse.Object, reinstatements: ReinstatementReader())
-            .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405n", plan,
+            .ExecuteAsync(new PlanExecutionRequest(run, action ?? Action, Right, Family, plan.Release!, "settings-1", "corr-405n", plan,
                 RenewalInputs: RenewalOf(plan)?.Inputs, Caller: FactCaller.ForBackgroundRun(), CheckPeriod: check), CancellationToken.None);
 
     public EngineEventWriter Writer() =>
@@ -314,10 +371,10 @@ internal sealed class RecalculationWorld
                 new ConfigurationBuilder().Build(), NullLogger<SecureChildShareSynchronizer>.Instance),
             NullLogger<UpdateFieldHandler>.Instance);
 
-    public RecalculationService Service() => new(_dataverse.Object, Fields(), Creator, Guard(), Log.For<RecalculationService>());
+    public RecalculationService Service() => new(_dataverse.Object, Fields(), Creator, Guard(), Judge(), Log.For<RecalculationService>());
 
     public RollbackService Rollback() => new(_dataverse.Object, Fields(), Guard(),
-        new Sprk.Bff.Api.Services.Rules.Store.RuleStore(_dataverse.Object, null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.RuleStore>.Instance), Log.For<RollbackService>());
+        new Sprk.Bff.Api.Services.Rules.Store.RuleStore(_dataverse.Object, null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.RuleStore>.Instance), Judge(), Log.For<RollbackService>());
 
     /// <summary>
     /// The real undo (task 403) of the Action as a completion Action, over this table (D9). The Action is made an engine row, and its
@@ -562,6 +619,12 @@ internal sealed class CapturedLog
             lock (_lines)
                 return string.Join("\n", _lines);
         }
+    }
+
+    public void Clear()
+    {
+        lock (_lines)
+            _lines.Clear();
     }
 
     public ILogger<T> For<T>() => new Logger<T>(this);

@@ -7,7 +7,7 @@
  *   npm run build:webresource -- --check  exit 1 when a committed copy differs from a fresh build
  *
  * Output: one IIFE, minified, no external loads. MSAL is bundled from this package's own
- * @azure/msal-browser (the library's peer range ^3, the same major as the PCFs on the same
+ * @azure/msal-browser (its devDependency, 3.30.x, the same major as the PCFs on the same
  * forms, so both read one localStorage cache format). Nothing is fetched from a CDN at runtime.
  *
  * The bundle is written to both places the web resource lives, kept identical:

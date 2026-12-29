@@ -9,6 +9,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -50,9 +51,25 @@ internal static class CompletionCodes
     /// <summary>Task 411c R3 (uac-r2 ruling C): the caller's right is not the completed Task's own engine right. Nothing recorded.</summary>
     internal const string RightMismatch = "rules.completion.right_mismatch";
 
+    /// <summary>
+    /// Task 405an: no Action holds the key, and a mark says that a person deleted the one that recorded this outcome under the same source Action. It is not recorded again: the same
+    /// close or raise gives the same answer. Never final for IP before the entry for people is written with it (as <c>IpRenewalCompletionCodes.DeletedByPerson</c>).
+    /// </summary>
+    internal const string DeletedByPerson = "rules.completion.deleted_by_person";
+
+    /// <summary>
+    /// What a person who closes the Task again is told for <see cref="DeletedByPerson"/>. Kept beside the code, as <c>SourceDeletedAction.SourceLinkEmptyDetail</c> is.
+    /// </summary>
+    internal const string DeletedByPersonDetail =
+        "The Task is closed. The Action that recorded its outcome was deleted by a person, so it is not recorded again and nothing further is planned from it. "
+        + "Closing the Task again does not change this. Create the Tasks that are still needed by hand.";
+
+    /// <summary>Task 405an: no Action holds the key, and whether a person deleted it could not be read, or the mark cannot be trusted. Nothing recorded; the caller retries.</summary>
+    internal const string DeletedUnreadable = "rules.completion.deleted_unreadable";
+
     /// <summary>Every code: the length test, and the close's refusals that closing again does not help (task 409c).</summary>
     internal static readonly IReadOnlyList<string> All =
-        [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch, EngineRightUntrusted, RightMismatch];
+        [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch, EngineRightUntrusted, RightMismatch, DeletedByPerson, DeletedUnreadable];
 }
 
 /// <summary>
@@ -65,19 +82,26 @@ internal static class CompletionActionKey
     /// <summary>The hashing scheme, part of the hashed text.</summary>
     internal const string Scheme = "spaarke.rules.completion-claim/1";
 
-    /// <summary><c>sha256:</c> and 64 lowercase hex digits over the canonical JSON of the scheme, the right, the code and the period.</summary>
-    internal static string For(Guid rightId, string actionTypeCode, int period)
+    /// <summary>
+    /// <c>sha256:</c> and 64 lowercase hex digits over the canonical JSON of the scheme, the right, the code and the period, and of the period's mark when it has
+    /// one (task 405ah, D3). Without a mark the text has no line for it, so the key is the one such rows were always stored under.
+    /// </summary>
+    internal static string For(Guid rightId, string actionTypeCode, int period, string? mark = null)
     {
         if (rightId == Guid.Empty)
             throw new ArgumentException("The right is required.", nameof(rightId));
         ArgumentException.ThrowIfNullOrWhiteSpace(actionTypeCode);
         ArgumentOutOfRangeException.ThrowIfLessThan(period, 1);
+        if (mark is not null && !CycleMemberKeys.IsMark(mark))
+            throw new ArgumentException("The mark of the period is not one.", nameof(mark));
 
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
             writer.WriteString("actionTypeCode", actionTypeCode);
+            if (mark is not null)
+                writer.WriteString("mark", mark);
             writer.WriteNumber("period", period);
             writer.WriteString("right", rightId.ToString("D", CultureInfo.InvariantCulture));
             writer.WriteString("scheme", Scheme);
@@ -515,11 +539,12 @@ internal static class CompletionRegarding
 
     /// <summary>
     /// Whether <paramref name="key"/> is <see cref="CompletionActionKey.For"/> of this right and type for a period IP can hold (1 to
-    /// <see cref="Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod"/>).
+    /// <see cref="Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod"/>): without a mark, or with one of <paramref name="marks"/>, the ids of the closings in this right's
+    /// chain (task 405ah, D7).
     /// </summary>
-    internal static bool IsPeriodKey(string key, Guid rightId, string typeCode) =>
-        Enumerable.Range(1, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod)
-            .Any(period => string.Equals(CompletionActionKey.For(rightId, typeCode, period), key, StringComparison.Ordinal));
+    internal static bool IsPeriodKey(string key, Guid rightId, string typeCode, IReadOnlyCollection<string>? marks = null) =>
+        new string?[] { null }.Concat(marks ?? []).Any(mark => Enumerable.Range(1, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod)
+            .Any(period => string.Equals(CompletionActionKey.For(rightId, typeCode, period, mark), key, StringComparison.Ordinal)));
 
     /// <summary>
     /// The Task <paramref name="action"/> (a completion Action of type <paramref name="typeCode"/>, read with its intent key, source Action, base
@@ -754,7 +779,19 @@ internal sealed record RecordedTaskOutcome(
 /// <param name="Stamp">The provenance of the rule that raised the period.</param>
 /// <param name="Recorder">Who records it, the same text on every delivery, so a repeat resumes its own claim.</param>
 internal sealed record RenewalPeriodCompletion(
-    Guid SourceActionId, Guid RightId, int Period, string ActionTypeCode, LocalDate BaseDate, EngineEventStamp Stamp, string Recorder);
+    Guid SourceActionId, Guid RightId, int Period, string ActionTypeCode, LocalDate BaseDate, EngineEventStamp Stamp, string Recorder)
+{
+    /// <summary>
+    /// Task 405ad: the outcome settles a statement that the period was closed by mistake. The Action of that type may be recorded already, by the close or by an
+    /// earlier outcome; its evaluation is submitted all the same (<see cref="CompletionActionEnqueuer.RecordPeriodAsync"/>).
+    /// </summary>
+    internal bool SettlesMistake { get; init; }
+
+    /// <summary>
+    /// Task 405an: with <see cref="SettlesMistake"/>, when the true outcome was decided: the proven time of its Decision Record, to the second. Null when it cannot be read.
+    /// </summary>
+    internal Instant? SettledAt { get; init; }
+}
 
 /// <summary>The completion Action type of a renewal period's outcome, or why there is none (<see cref="RenewalPeriodCodes"/>).</summary>
 internal sealed record RenewalPeriodAction(string? TypeCode, string? Code, bool Retry);
@@ -814,6 +851,9 @@ internal sealed record CompletionRecordResult(CompletionRecordState State, strin
 /// so the Action is evaluated once. Known limits (review K1): a recorder that dies between its create and its submit and is never retried
 /// leaves its Action unevaluated (another recorder of the key enqueues nothing: "records nothing new"); and the Action row's
 /// <c>sprk_runid</c> is the recorder's synthetic id (<see cref="CompletionActionKey.RunIdFor"/>), with no <c>sprk_processingjob</c> run behind it.</para>
+/// <para><b>Deleted by a person</b> (task 405an; uac-r2 2026-12-27). The claim, then the mark, then the create: when no row holds the key, the mark of a deleted outcome is asked
+/// (<see cref="DeletedOutcomeAsync"/>) and nothing is recorded again. Never the other way round: an outcome recorded again has a claim, whatever an older mark says. The mark holds the
+/// source Action, so a Task or a period under a new Action records its own. What a true outcome passes: <see cref="RecordPeriodAsync"/>.</para>
 /// <para><b>Rows and identity.</b> The Action is filed under the completed Task's source Action (uac-r2 condition C4: the one parent an engine
 /// row is filed under) and carries the completed Task's rule stamps (the rule whose Task recorded it). App-only, background (PersonLessWriters:
 /// no person is recorded; the person who closed the Task is the closing route's to record, task 409).</para>
@@ -960,6 +1000,15 @@ internal sealed class CompletionActionEnqueuer
     /// <remarks>
     /// The caller has verified the right, the period and the source Action: the completion intake from the period's own claim row, the RaiseRenewal
     /// handler from its run. Those two are its only callers, and each reads the renewals switch itself (ArchTest <c>EvaluateActionProducerGuardTests</c>).
+    /// <para>With <see cref="RenewalPeriodCompletion.SettlesMistake"/>, a verified holder of another recorder answers <see cref="CompletionRecordState.AlreadyRecorded"/>
+    /// only after its evaluation was submitted. The run id is the Action's and the right's, so an evaluation that is complete does not run again. A submit that fails is
+    /// thrown, as after a create, and the caller raises again.</para>
+    /// <para>It also passes the mark of an Action that was deleted before the true outcome was decided (<see cref="RenewalPeriodCompletion.SettledAt"/>; task 405an; uac-r2
+    /// 2026-12-27): that is the outcome it corrects. It does not pass the mark of an Action it recorded itself, nor that of an Action deleted later, which held this outcome whoever
+    /// recorded it. Both times are whole seconds, so equal ones do not say which came first: then it is recorded, because an Action that comes back is seen and an outcome that is
+    /// not recorded is not. A time that is needed and cannot be read is <see cref="CompletionRecordState.Unavailable"/>.</para>
+    /// <para>Known limit (accepted by uac-r2 2026-12-27): a mark is written once, so it keeps the first deletion's time. When the same type is deleted a second time, and others
+    /// recorded it both times, a true outcome decided between the two is recorded again.</para>
     /// </remarks>
     internal async Task<CompletionRecordResult> RecordPeriodAsync(RenewalPeriodCompletion completion, string correlationId, CancellationToken ct)
     {
@@ -971,7 +1020,7 @@ internal sealed class CompletionActionEnqueuer
         var key = CompletionActionKey.For(completion.RightId, completion.ActionTypeCode, completion.Period);
         return await ClaimAndEnqueueAsync(
                 key, completion.Recorder, completion.SourceActionId, completion.RightId, completion.ActionTypeCode, completion.BaseDate, completion.Stamp,
-                "Right " + completion.RightId.ToString("D"), correlationId, ct)
+                "Right " + completion.RightId.ToString("D"), correlationId, ct, submitsHeld: completion.SettlesMistake, settledAt: completion.SettledAt)
             .ConfigureAwait(false);
     }
 
@@ -1028,11 +1077,12 @@ internal sealed class CompletionActionEnqueuer
     /// says which refusals are final: only a claim holder that is not verified. A create the server refused is
     /// <see cref="CompletionRecordState.Unavailable"/> with the create's code, because it can succeed on a retry (uac-r2, 2026-12-23).
     /// Every completion Action also keeps its source Action's id in its provenance, in this create only (task 405h); an Action that is already recorded is left
-    /// as it is.
+    /// as it is. <paramref name="submitsHeld"/> (task 405ad): a true outcome, decided at <paramref name="settledAt"/>: the evaluation of a verified holder that is another recorder's is
+    /// submitted too, and the mark of an Action deleted before that time is passed.
     /// </summary>
     private async Task<CompletionRecordResult> ClaimAndEnqueueAsync(
         string key, string recorder, Guid parent, Guid rightId, string typeCode, LocalDate baseDate, EngineEventStamp stamp, string subject,
-        string correlationId, CancellationToken ct)
+        string correlationId, CancellationToken ct, bool submitsHeld = false, Instant? settledAt = null)
     {
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, recorder));
         var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
@@ -1046,8 +1096,24 @@ internal sealed class CompletionActionEnqueuer
             },
         };
 
-        var created = await _creator.CreateAsync(route, create, correlationId, ct).ConfigureAwait(false);
+        var claimed = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
+        if (claimed is null)
+        {
+            var anybodys = new ActionDeletionOutcome(key, parent, RunId: null);
+            var deleted = submitsHeld
+                ? await DeletedOutcomeAsync(anybodys with { RunId = route.RunId }, subject, ct).ConfigureAwait(false)
+                  ?? await DeletedOutcomeAsync(anybodys, subject, ct, onlyAfter: true, settledAt).ConfigureAwait(false)
+                : await DeletedOutcomeAsync(anybodys, subject, ct).ConfigureAwait(false);
+            if (deleted is not null)
+                return deleted;
+        }
+
+        // A key that was found held is never created under: its Action may go between the two reads, and the retry then finds the mark.
+        var created = claimed is null
+            ? await _creator.CreateAsync(route, create, correlationId, ct).ConfigureAwait(false)
+            : new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, claimed.EventId);
         Guid actionEventId;
+        var state = CompletionRecordState.Enqueued;
         switch (created.Outcome)
         {
             case EngineEventCreateOutcome.Created when created.EventId is { } id:
@@ -1078,7 +1144,9 @@ internal sealed class CompletionActionEnqueuer
                 {
                     _logger.LogInformation("[RULES-COMPLETION] {Subject}: its completion Action is already recorded ({ActionId}); nothing new.",
                         subject, holder.EventId);
-                    return new CompletionRecordResult(CompletionRecordState.AlreadyRecorded, null, holder.EventId);
+                    if (!submitsHeld)
+                        return new CompletionRecordResult(CompletionRecordState.AlreadyRecorded, null, holder.EventId);
+                    state = CompletionRecordState.AlreadyRecorded;
                 }
 
                 actionEventId = holder.EventId;
@@ -1092,7 +1160,39 @@ internal sealed class CompletionActionEnqueuer
             .ConfigureAwait(false);
         _logger.LogInformation("[RULES-COMPLETION] {Subject}: completion Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
             subject, actionEventId, rightId);
-        return new CompletionRecordResult(CompletionRecordState.Enqueued, null, actionEventId);
+        return new CompletionRecordResult(state, null, actionEventId);
+    }
+
+    /// <summary>
+    /// Task 405an: how a record ends when no Action holds its key and a person deleted the one that did, or when that cannot be told; null when no mark says so. Asked only after the
+    /// claim was found absent. An outcome without a run asks whether anybody's was deleted, one with it whether this recorder's own was. With <paramref name="onlyAfter"/> only a
+    /// deletion later than <paramref name="decidedAt"/> counts (<see cref="RecordPeriodAsync"/>); a mark that is there and no time to compare it with cannot be told.
+    /// </summary>
+    private async Task<CompletionRecordResult?> DeletedOutcomeAsync(
+        ActionDeletionOutcome outcome, string subject, CancellationToken ct, bool onlyAfter = false, Instant? decidedAt = null)
+    {
+        var answer = await RunRecorder.ReadDeletedOutcomeAsync(_dataverse, outcome, ct).ConfigureAwait(false);
+        if (onlyAfter && answer is { State: ActionDeletedState.Found, Mark: { } mark })
+        {
+            if (decidedAt is null)
+                answer = new ActionDeletedAnswer(ActionDeletedState.CannotTell, Reason: "no_decided_time");
+            else if (mark.DeletedAt <= decidedAt)
+                return null;
+        }
+
+        switch (answer.State)
+        {
+            case ActionDeletedState.NotFound:
+                return null;
+            case ActionDeletedState.Found:
+                _logger.LogWarning("[RULES-COMPLETION] {Subject}: a person deleted its Action {ActionId} ({Code}); not recorded again.",
+                    subject, answer.Mark!.ActionId, CompletionCodes.DeletedByPerson);
+                return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.DeletedByPerson);
+            default:
+                _logger.LogWarning("[RULES-COMPLETION] {Subject}: whether a person deleted its Action cannot be told ({Code}, {Reason}); nothing recorded; the caller retries.",
+                    subject, CompletionCodes.DeletedUnreadable, answer.Reason);
+                return new CompletionRecordResult(CompletionRecordState.Unavailable, CompletionCodes.DeletedUnreadable);
+        }
     }
 
     /// <summary>
@@ -1106,7 +1206,8 @@ internal sealed class CompletionActionEnqueuer
     /// (<see cref="EngineTaskOrigin.RefusalAsync"/>), which also gives the creating version. (5) The class, from the release
     /// (<see cref="TaskMissedAction.ClassOf"/>): a Watch records nothing; a rule the release cannot name is recorded anyway (toward alerting).
     /// (6) The claim; a held claim is resumed only when the holder is this miss's own Action, re-read and K3-checked; a holder that is gone when it is
-    /// read is a claim fault, retried. (7) The evaluation.</para>
+    /// read is a claim fault, retried. Before a create, and only when no row holds the key, the mark of a deleted Action is asked (task 405an): the Task stays open when its mark as missed
+    /// does not land, and a person can open it again, so the same miss can come back after its Action was deleted. (7) The evaluation.</para>
     /// <para><b>Once.</b> The run id is the miss's (<see cref="MissedTask.RunId"/>, deterministic over (Task, due date)), so a re-run resumes its own
     /// claim and enqueues again under one run id and idempotency key (the job evaluates it once). A holder that is anything else is never read as
     /// recorded and never evaluated (<see cref="TaskMissedCodes.ClaimUntrusted"/>, Warning, returned with the result): a forged row does not pass
@@ -1216,7 +1317,15 @@ internal sealed class CompletionActionEnqueuer
                 },
             };
 
-        var created = await _creator.CreateAsync(route, CreateUnder(key), correlationId, ct).ConfigureAwait(false);
+        var outcome = new ActionDeletionOutcome(key, parent, RunId: null);
+        var subject = "Task " + miss.TaskEventId.ToString("D");
+        var claimed = await _creator.FindClaimAsync(key, ct).ConfigureAwait(false);
+        if (claimed is null && await DeletedOutcomeAsync(outcome, subject, ct).ConfigureAwait(false) is { } deleted)
+            return deleted;
+
+        var created = claimed is null
+            ? await _creator.CreateAsync(route, CreateUnder(key), correlationId, ct).ConfigureAwait(false)
+            : new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, claimed.EventId);
         Guid actionEventId;
         string? code = null;
         switch (created.Outcome)
@@ -1271,6 +1380,10 @@ internal sealed class CompletionActionEnqueuer
                     break;
                 }
 
+                // Task 405an: the one recorded beside may have been deleted; its mark names the key it was recorded for (AskedKeyOf).
+                if (await DeletedOutcomeAsync(outcome, subject, ct).ConfigureAwait(false) is { } besideDeleted)
+                    return besideDeleted;
+
                 var retried = await _creator.CreateAsync(route, CreateUnder(SquattedKeyOf(key)), correlationId, ct).ConfigureAwait(false);
                 if (retried is { Outcome: EngineEventCreateOutcome.Created, EventId: { } besideId })
                 {
@@ -1299,6 +1412,14 @@ internal sealed class CompletionActionEnqueuer
 
     /// <summary>A fresh key beside a squatted <paramref name="key"/>: the key, <see cref="SquattedKeySeparator"/>, a random suffix (104 characters).</summary>
     internal static string SquattedKeyOf(string key) => $"{key}{SquattedKeySeparator}{Guid.NewGuid():N}";
+
+    /// <summary>The key a recorder asks for, of an Action's stored key: the same, or the part before the suffix when it was recorded beside a squatted one.</summary>
+    internal static string AskedKeyOf(string storedKey)
+    {
+        ArgumentNullException.ThrowIfNull(storedKey);
+        var suffix = storedKey.IndexOf(SquattedKeySeparator, StringComparison.Ordinal);
+        return suffix < 0 ? storedKey : storedKey[..suffix];
+    }
 
     /// <summary>
     /// This miss's own TaskMissed Action recorded beside a squatted key by an earlier run (<see cref="SquattedKeyOf"/>): a row of this run and
