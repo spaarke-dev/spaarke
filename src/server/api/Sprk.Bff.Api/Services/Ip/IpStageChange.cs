@@ -559,8 +559,8 @@ internal static partial class IpStageChange
     /// <summary>
     /// The ONE application write of a routine stage change: exactly the checked columns, in one update, conditional on the version read before the
     /// check. <c>null</c> when it committed; a version that moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>; any other failure (the right
-    /// deleted in between, Dataverse throttling) is 500 <see cref="IpErrorCodes.CheckFailed"/>, which cannot say whether it was saved
-    /// (<c>OutcomeUnknown</c>).
+    /// deleted in between, Dataverse throttling, no answer) is 500 <see cref="IpErrorCodes.SaveNotConfirmed"/>: this one update's fault does not say
+    /// whether it was saved (<c>OutcomeUnknown</c>).
     /// </summary>
     private static async Task<(IResult? NotWritten, bool OutcomeUnknown)> WriteStageAsync(
         CheckedWrite write, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
@@ -868,7 +868,8 @@ internal static partial class IpStageChange
                 DecisionRecordRefusalReason.IpCloseRightChanged or DecisionRecordRefusalReason.IpCloseAlreadyRecorded =>
                     IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
                         "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId),
-                DecisionRecordRefusalReason.CreateFailed =>
+                // The transaction was refused, so it was rolled back: the last answer below.
+                DecisionRecordRefusalReason.CreateFailed when !IpKeyFieldChange.TransactionRefused(ex.InnerException) =>
                     IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed,
                         "The close could not be confirmed. Reload the record to see whether it was closed before trying again.", traceId),
                 _ => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,

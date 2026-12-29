@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.ServiceModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Xrm.Sdk;
@@ -36,7 +37,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// fields, the derived columns, the date and the person (<see cref="IpKeyChangePerson"/>), a closed set of columns (<see cref="ApplicationColumns"/>), on the version
 /// read before the checks, in one transaction with its change request. What Dataverse would ask of the person is asked as the person directly before it
 /// (<see cref="CallerMayMakeChangeAsync"/>): a missing right is 403 <c>record_creation.denied</c>, a question without an answer 503, nothing written. A version that
-/// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, never sent again; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>.</para>
+/// moved is 409 <see cref="IpErrorCodes.ChangeConflict"/>, never sent again; a transaction Dataverse refused (<see cref="TransactionRefused"/>) is 500
+/// <see cref="IpErrorCodes.CheckFailed"/>, nothing changed; any other fault is 503 <see cref="IpErrorCodes.SaveNotConfirmed"/>.</para>
 /// <para><b>The stored base dates</b> are the application's read of them, after the person's own read of the right: for every comparison, for whether the right
 /// holds a filing date, and for the date a change request names as replaced. One that is stored and is no date is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
 /// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
@@ -656,6 +658,13 @@ internal static partial class IpKeyFieldChange
                 // The transaction names which of the two it was: the right or its Action changed since it was read, or the identity is taken.
                 return RefusedAtTheWrite(entity, id, identityTaken: ex is not DBConcurrencyException && !SignalWriter.IsConcurrencyVersionMismatch(ex), logger, traceId);
             }
+            catch (Exception ex) when (asApplication is not null && TransactionRefused(ex))
+            {
+                logger.LogError("[IP-KEY-CHANGE] {Table} {Id}: the write was refused ({ExceptionType}); nothing was changed (traceId={TraceId})",
+                    entity, id, ex.GetType().Name, traceId);
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "A check could not be completed, so nothing was changed.", traceId);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
             {
                 written = NoAnswer(ex, id, logger, traceId);
@@ -761,6 +770,24 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>Whether the write's own answer says it was refused, so wrote nothing: a 4xx that is not a timeout (408).</summary>
     private static bool WriteRefused(int status) => status is >= 400 and < 500 and not StatusCodes.Status408RequestTimeout;
+
+    /// <summary>
+    /// Whether <paramref name="failure"/> says that Dataverse refused one request of a transaction, so that all of it was rolled back and nothing was changed: the
+    /// fault names that request (<see cref="DataverseTransactionException.FailedRequestIndex"/>, or the SDK's own fault). Anything else, a fault that names none
+    /// included, is not known: the change may be saved. Shared with the base-date change and the close.
+    /// </summary>
+    internal static bool TransactionRefused(Exception? failure)
+    {
+        for (var current = failure; current is not null; current = current.InnerException)
+        {
+            if (current is DataverseTransactionException transaction)
+                return transaction is { OutcomeUnknown: false, FailedRequestIndex: not null };
+            if (current is FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault> { Detail: Microsoft.Xrm.Sdk.ExecuteTransactionFault { FaultedRequestIndex: >= 0 } })
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>A write that got no answer (a fault or a timeout the caller did not cause), as the answer without a status the caller's client gives for
     /// a failed transport, so it ends as <see cref="NotConfirmed"/>.</summary>

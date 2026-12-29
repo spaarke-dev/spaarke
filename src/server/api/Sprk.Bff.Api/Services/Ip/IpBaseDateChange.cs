@@ -296,6 +296,12 @@ internal static class IpBaseDateChange
             return IpKeyFieldChange.Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
                 "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
         }
+        catch (Exception ex) when (IpKeyFieldChange.TransactionRefused(ex))
+        {
+            logger.LogError("{Tag} {Id}: the write was refused ({ExceptionType}); nothing was changed (traceId={TraceId})", Tag, id, ex.GetType().Name, traceId);
+            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogError("{Tag} {Id}: the write faulted ({ExceptionType}) (traceId={TraceId})", Tag, id, ex.GetType().Name, traceId);
