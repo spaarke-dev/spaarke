@@ -18,8 +18,10 @@
 - **Live: build 109** = master `edbca08cb3` (since 2026-12-29 02:19Z; watch passed, reported by the release coordinator). Previous: build
   108 `7d5e4db55a`. No ontology-owned file changed in 109. The shared code we call was read; the intake, docketing, onboarding and
   Outlook changes themselves were not reviewed.
-- **Waiting:** the coordinator checks on 2026-12-29 that the nightly signal jobs recorded their runs (#4688 wraps that store). The new
-  15-minute job `system-alert-sweep` logged success at 02:30Z and 02:45Z; its rows in the job run table have not been read yet.
+- **First night on 109, from telemetry (coordinator):** `signal-reevaluation` ran once (02:30Z, success); `system-alert-sweep` 38 of 38;
+  `notification-playbook-scheduler` 9 of 9. Our 5-minute job `todo-assignee-owner-reconciliation` was not named; asked the coordinator.
+- **Job run history is in memory only** (`SchedulingModule`, checked in code): `sprk_backgroundjobrun` is empty by design and history is
+  lost on restart. Check job runs in telemetry, not in that table.
 - Builds 101 to 107: the smaller ontology changes were read, no problem found. The large IP and onboarding additions to
   `DecisionRecordWriter.cs` were not reviewed in full at the build check.
 - #4566 needs the BFF **before** the Console and the rebuilt Create Matter / Create Project wizards. A BFF rollback to 99 or older must take
