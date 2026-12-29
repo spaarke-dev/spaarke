@@ -478,17 +478,21 @@ function Get-WantedPrivileges {
     return [pscustomobject]@{ Wanted = @($wanted); NotYet = @($notYet); Forbidden = @($forbidden) }
 }
 
-function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams = @()) {
+function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams = @(), $Forbidden = @()) {
     $copies = @((Invoke-Dv "roles?`$select=roleid,_businessunitid_value&`$filter=_parentrootroleid_value eq $RoleId and roleid ne $RoleId").value)
     $bad = @()
+    $overCopies = @()
     foreach ($c in $copies) {
         $cid = ([string]$c.roleid).ToLower()
         $read = { Get-RolePrivilegeMap $cid }
         $cm = if ($DryRun) { & $read } else { Wait-Settled $read { param($m) @($Wanted | Where-Object { -not $m.ContainsKey($_.Id) -or $m[$_.Id].Depth -ne $_.Depth }).Count -eq 0 } 8 4 }
         $m = @($Wanted | Where-Object { -not $cm.ContainsKey($_.Id) -or $cm[$_.Id].Depth -ne $_.Depth })
         if ($m.Count) { $bad += "$cid (business unit $($c._businessunitid_value)): $($m.Count) missing" }
+        $over = @($Forbidden | Where-Object { $cm.ContainsKey($_.Id) })
+        if ($over.Count) { $overCopies += "$cid (business unit $($c._businessunitid_value)): $(($over | ForEach-Object { "$($_.Name) ($($cm[$_.Id].Depth))" }) -join ', ')" }
     }
     if ($bad.Count) { Report 'FAIL' "$RoleLabel business-unit copies without the set: $($bad -join '; ')" } else { Report 'OK' "$RoleLabel business-unit copies ($($copies.Count)) hold the set" }
+    if ($overCopies.Count) { Report 'FAIL' "$RoleLabel business-unit copies hold privileges this role never holds (apply never removes one: the operator removes it, then runs -Verify again): $($overCopies -join '; ')" }
     # uac-r2 K-1: a role goes to users directly, never to a business unit's default team. The one exception the owner decided
     # (2026-12-08, DEF-3) is the owner team $IpTeamName holding the IP User role; any other team holding either role is a gap.
     $teams = @()
@@ -562,7 +566,7 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
     # Privileges on tables not yet created are not "extras" either; only report names that are not IP tables at all.
     $extras = @($extras | Where-Object { $_ -notmatch 'sprk_ip(rightlink|linktype_ref|trademarkclass|designitem|renewal)' })
     if ($extras.Count) { Report 'FAIL' "'$RoleName' holds privileges outside its set: $($extras -join ', ')" }
-    Test-RoleCopies $RoleId $wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) })
+    Test-RoleCopies $RoleId $wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) }) -Forbidden $set.Forbidden
 }
 
 # ── Team and profile membership (owner decision 2026-12-08, DEF-3) ──────────────────────────────────────────────
