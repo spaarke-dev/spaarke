@@ -1,15 +1,15 @@
 # Current Task State - admin-monitoring-list-r1
 
-> **Last Updated**: 2026-12-28 (by context-handoff)
+> **Last Updated**: 2026-12-29 (by context-handoff)
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | none active. 17 of 30 done; step 1 is on master (PR 4688), the first part of step 2 is in its own pull request from `work/admin-monitoring-list-r1-step2` |
-| **Step** | - |
-| **Status** | uac-r2 reads task 021 (recipients, address rule); the owner decides on the merge |
-| **Next Action** | After the merge: 023 (row for held e-mail), 024 (agree with rules-engine-r1 first), 031 (Azure alerts) on a new branch |
+| **Task** | 023, then 031 and 024. 17 of 30 done; PR 4688 and PR 4838 are on master |
+| **Step** | 023: implementation |
+| **Status** | in progress on `work/admin-monitoring-list-r1-step2b`; one pull request for the three tasks |
+| **Next Action** | Finish 023; then 031; 024 when rules-engine-r1 has said who changes `EvaluateActionJobHandler`; then one review and the pull request |
 
 ## State
 
