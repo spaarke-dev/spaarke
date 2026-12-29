@@ -46,6 +46,7 @@ import {
   Button,
 } from '@fluentui/react-components';
 import { Dismiss16Regular, Info16Regular } from '@fluentui/react-icons';
+import { CONTENT_STATE_MESSAGES, type ContentState } from '@spaarke/ui-components';
 
 import type {
   ComposeCheckoutLockedByInfo,
@@ -158,6 +159,10 @@ export interface ComposeBannerStackProps {
    * task 016) — folded in from a stray MessageBar the host rendered in its own div. Null renders nothing.
    */
   composeDraftError?: string | null;
+  /** AI output for this document exists that the server returned without its content. Null renders nothing. */
+  heldBackOutput?: ContentState | null;
+  /** Reads the AI output again; offered for `try-again` only. */
+  onLoadHeldBackOutput?: () => void;
   /**
    * Banner consolidation (2026-08-19): "Create Summary Memo" negative-path notice (FR-14, task 051) —
    * the honest "no memo yet / generate failed" message, folded in from a stray host MessageBar. Null
@@ -471,6 +476,8 @@ export function ComposeBannerStack(props: ComposeBannerStackProps): React.JSX.El
     pendingRedlineError = null,
     onClearRedlineError,
     composeDraftError = null,
+    heldBackOutput = null,
+    onLoadHeldBackOutput,
     memoActionMessage = null,
     changeSummaryMessage = null,
     wordActionError = null,
@@ -638,6 +645,7 @@ export function ComposeBannerStack(props: ComposeBannerStackProps): React.JSX.El
     showUnsavedDocumentNotice ||
     !!pendingRedlineError ||
     !!composeDraftError ||
+    !!heldBackOutput ||
     !!memoActionMessage ||
     !!changeSummaryMessage ||
     showWordActionError ||
@@ -1073,6 +1081,22 @@ export function ComposeBannerStack(props: ComposeBannerStackProps): React.JSX.El
             <MessageBarTitle>Could not insert AI draft</MessageBarTitle>
             {composeDraftError}
           </MessageBarBody>
+        </MessageBar>
+      ) : null}
+
+      {heldBackOutput ? (
+        <MessageBar intent="info" data-testid="compose-workspace-held-back-output" aria-live="polite">
+          <MessageBarBody>
+            <MessageBarTitle>AI suggestions for this document</MessageBarTitle>
+            {CONTENT_STATE_MESSAGES[heldBackOutput]}
+          </MessageBarBody>
+          {heldBackOutput === 'try-again' && onLoadHeldBackOutput ? (
+            <MessageBarActions>
+              <Button size="small" onClick={onLoadHeldBackOutput}>
+                Try again
+              </Button>
+            </MessageBarActions>
+          ) : null}
         </MessageBar>
       ) : null}
 

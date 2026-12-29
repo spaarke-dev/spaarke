@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.Sessions;
 /// - Both failures: no exception is thrown; only Warning logs are emitted.
 /// - LoadSessionAsync: Redis HIT returns cached session, no Cosmos call.
 /// - LoadSessionAsync: Redis MISS falls back to Cosmos DB and re-warms Redis.
-/// - DeleteSessionAsync: removes from both stores; partial failures are non-fatal.
+/// - DeleteSessionAsync: removes from both stores, Redis first; a store that fails is reported.
 /// - Cosmos partition key is always /tenantId (ADR-015 Tier 3).
 /// </summary>
 public class SessionPersistenceServiceTests
@@ -118,9 +118,7 @@ public class SessionPersistenceServiceTests
 
         // Assert — Redis set was called
         _cache.SetCount.Should().Be(1, "tenant cache must be written exactly once");
-        _cache.LastTenantId.Should().Be(TenantId);
-        _cache.LastResource.Should().Be("stored-session");
-        _cache.LastId.Should().Be(SessionId);
+        (await _cache.GetAsync<StoredSession>(TenantId, "stored-session", SessionId, 1)).Should().NotBeNull();
 
         // Assert — Cosmos upsert was called with correct partition key
         cosmosWritten.Should().BeTrue("Cosmos DB write must happen in the happy path");
@@ -324,8 +322,7 @@ public class SessionPersistenceServiceTests
 
         // Redis was re-warmed (exactly one SetAsync to the cache after Cosmos fallback)
         _cache.SetCount.Should().Be(1, "Redis must be re-warmed after a Cosmos fallback load");
-        _cache.LastResource.Should().Be("stored-session");
-        _cache.LastId.Should().Be(SessionId);
+        (await _cache.GetAsync<StoredSession>(TenantId, "stored-session", SessionId, 1)).Should().NotBeNull();
     }
 
     [Fact]
@@ -399,31 +396,47 @@ public class SessionPersistenceServiceTests
     }
 
     [Fact]
-    public async Task DeleteSessionAsync_RedisThrows_CosmosStillCalled_NoExceptionThrown()
+    public async Task DeleteSessionAsync_RedisThrows_Answers503_AndLeavesTheCosmosDocument()
     {
-        // Arrange
         _cache.RemoveThrows = new InvalidOperationException("Redis unavailable");
 
+        var act = async () => await _sut.DeleteSessionAsync(TenantId, SessionId);
+
+        (await act.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>())
+            .Which.StatusCode.Should().Be(503);
+        VerifyCosmosDeletes(Times.Never());
+
+        _cache.RemoveThrows = null;
+        await act.Should().NotThrowAsync("deleting again completes it");
+        VerifyCosmosDeletes(Times.Once());
+    }
+
+    [Fact]
+    public async Task DeleteSessionAsync_CosmosFails_Answers503_AndDeletingAgainCompletesIt()
+    {
         _containerMock
-            .Setup(c => c.DeleteItemAsync<StoredSession>(
+            .SetupSequence(c => c.DeleteItemAsync<StoredSession>(
                 SessionId,
                 new PartitionKey(TenantId),
                 It.IsAny<ItemRequestOptions>(),
                 It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new CosmosException("Unavailable", HttpStatusCode.ServiceUnavailable, 0, "", 0))
             .ReturnsAsync(CreateFakeDeleteResponse());
 
-        // Act
         var act = async () => await _sut.DeleteSessionAsync(TenantId, SessionId);
-        await act.Should().NotThrowAsync();
 
-        // Assert — Cosmos delete was still attempted
-        _containerMock.Verify(c => c.DeleteItemAsync<StoredSession>(
-            SessionId,
-            new PartitionKey(TenantId),
-            It.IsAny<ItemRequestOptions>(),
-            It.IsAny<CancellationToken>()),
-            Times.Once);
+        (await act.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>())
+            .Which.StatusCode.Should().Be(503, "the session is still listed");
+        await act.Should().NotThrowAsync();
+        VerifyCosmosDeletes(Times.Exactly(2));
     }
+
+    private void VerifyCosmosDeletes(Times times) => _containerMock.Verify(c => c.DeleteItemAsync<StoredSession>(
+        SessionId,
+        new PartitionKey(TenantId),
+        It.IsAny<ItemRequestOptions>(),
+        It.IsAny<CancellationToken>()),
+        times);
 
     // =========================================================================
     // Redis TTL

@@ -36,7 +36,7 @@ import {
   useComposeActionBridge,
   useComposeToolbarActivation,
 } from "@spaarke/compose-components";
-import type { ComposeLaunchContextValue } from "@spaarke/compose-components";
+import type { ComposeLaunchContextValue, ComposeSavedDocument } from "@spaarke/compose-components";
 import { useAiSession } from "@spaarke/ai-widgets";
 import type { WorkspaceWidgetProps } from "@spaarke/ai-widgets";
 import { resolveTenantIdSync } from "@spaarke/auth";
@@ -164,12 +164,18 @@ interface ComposeDirectMountProps {
    * Absent for every pre-existing seed → `""` (the exact prior wire shape — server mints as before).
    */
   initialSessionId?: string;
+  /** Called with the file name of the document the editor has loaded. */
+  onDocumentLoaded?: (fileName: string) => void;
+  /** Called when the working draft has been saved as a new document. */
+  onDraftSaved?: (document: ComposeSavedDocument) => void;
 }
 
 const ComposeDirectMount: React.FC<ComposeDirectMountProps> = ({
   workspaceTabId,
   isActiveTab = true,
   initialSessionId,
+  onDocumentLoaded,
+  onDraftSaved,
 }) => {
   const { bffBaseUrl, authenticatedFetch } = useAiSession();
   const composeLaunch = useComposeLaunch();
@@ -252,6 +258,8 @@ const ComposeDirectMount: React.FC<ComposeDirectMountProps> = ({
     // ai-advanced-capabilities-analysis-hub-r1 task 041 (FR-13): forward the launch's active
     // work type so getToolsForSurface scopes the inline AI toolbar (e.g. Agreement Review).
     activeWorkType: composeLaunch?.activeWorkType,
+    onDocumentLoaded,
+    onDraftSaved,
   });
 };
 
@@ -270,18 +278,43 @@ export const ComposeDirectWidget: React.FC<WorkspaceWidgetProps<ComposeWidgetDat
   data,
   tabId,
   isActiveTab,
+  onDataChange,
+  onTitleChange,
 }) => {
   const styles = useStyles();
-  const launch = buildLaunchFromSeed(data?.compose);
+  const seed = data?.compose;
+  const ambientLaunch = useComposeLaunch();
+  const seedLaunch = buildLaunchFromSeed(seed);
+  // A tab opened blank keeps the host's follow-up of a first save after it has become the tab of the saved document.
+  const wasBlankRef = React.useRef(seedLaunch === null);
+  const launch =
+    seedLaunch && wasBlankRef.current
+      ? { ...seedLaunch, onCreateOnSaveComplete: ambientLaunch?.onCreateOnSaveComplete }
+      : (seedLaunch ?? ambientLaunch);
+  // What was saved as a new document is that document from here on: the tab holds its ids in place of the draft, the upload or
+  // nothing, so a reload opens the saved text. The session stays the one the document was worked on in.
+  const composeSessionId = seed?.composeSessionId ?? seed?.upload?.sessionId ?? seed?.draft?.sessionId;
+  const onDraftSaved = onDataChange
+    ? (saved: ComposeSavedDocument): void =>
+        onDataChange({
+          compose: {
+            ...saved,
+            ...(seed?.activeWorkType ? { activeWorkType: seed.activeWorkType } : {}),
+            ...(seed?.subDomain ? { subDomain: seed.subDomain } : {}),
+            ...(composeSessionId ? { composeSessionId } : {}),
+          },
+        })
+    : undefined;
   const mount = React.createElement(ComposeDirectMount, {
     workspaceTabId: tabId,
     isActiveTab,
     // task 033 (FR-17): the wizard hand-off's Analysis-owned session (absent on every other seed).
-    initialSessionId: data?.compose?.composeSessionId,
+    initialSessionId: seed?.composeSessionId,
+    onDocumentLoaded: onTitleChange,
+    onDraftSaved,
   });
-  const inner = launch
-    ? React.createElement(ComposeLaunchContext.Provider, { value: launch }, mount)
-    : mount;
+  // Always the same elements, so the editor stays mounted when a blank tab gets a document.
+  const inner = React.createElement(ComposeLaunchContext.Provider, { value: launch }, mount);
   // FIX #6 — wrap in the bounded flex-column host so the editor's scroll region resolves and the
   // sticky format toolbar stays pinned under the Direct mount (see the useStyles comment above).
   return React.createElement("div", { className: styles.host }, inner);

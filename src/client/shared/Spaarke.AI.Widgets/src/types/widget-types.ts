@@ -61,6 +61,11 @@ export interface WorkspaceWidgetProps<T = unknown> {
    * widgets that need edit-state durability beyond the read-only `data` prop.
    */
   onDataChange?: (patch: Partial<T>) => void;
+  /**
+   * Optional callback for a widget that knows the title of what it shows only after loading it, for example a document's file
+   * name. The host shows it on a tab that was opened with a general title. Present only for a workspace TAB (mirrors `tabId`).
+   */
+  onTitleChange?: (title: string) => void;
 }
 
 /**

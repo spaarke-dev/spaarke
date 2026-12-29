@@ -92,7 +92,7 @@ public class SessionPersistenceServiceTabsTests
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new CosmosException("Not found", HttpStatusCode.NotFound, 0, "", 0));
 
-        var tabs = new[] { BuildTab("tab-1", "wizard.create-matter") };
+        var tabs = new[] { BuildTab("tab-1", "create-matter-wizard") };
 
         // Act
         var result = await _sut.SaveTabsAsync(SessionId, TenantId, tabs, activeTabId: "tab-1");
@@ -112,7 +112,7 @@ public class SessionPersistenceServiceTabsTests
     public async Task SaveTabsAsync_WithEmptyList_SetsEmptyTabsField()
     {
         // Arrange — existing session loaded from Redis
-        var existing = BuildStoredSession(withTabs: BuildTab("old-tab", "wizard.old"));
+        var existing = BuildStoredSession(withTabs: BuildTab("old-tab", "worklist"));
         var bytes = JsonSerializer.SerializeToUtf8Bytes(existing);
         await SeedCacheFromBytes(bytes);
 
@@ -163,9 +163,9 @@ public class SessionPersistenceServiceTabsTests
 
         var tabs = new[]
         {
-            BuildTab("tab-a", "wizard.create-matter", "Create Matter"),
-            BuildTab("tab-b", "wizard.create-project", "Create Project"),
-            BuildTab("tab-c", "wizard.find-similar", "Find Similar")
+            BuildTab("tab-a", "create-matter-wizard", "Create Matter"),
+            BuildTab("tab-b", "create-project-wizard", "Create Project"),
+            BuildTab("tab-c", "find-similar-wizard", "Find Similar")
         };
 
         // Act
@@ -177,8 +177,8 @@ public class SessionPersistenceServiceTabsTests
         capturedSession.Should().NotBeNull();
         capturedSession!.Tabs.Should().HaveCount(3);
         capturedSession.Tabs[0].Id.Should().Be("tab-a");
-        capturedSession.Tabs[0].WidgetType.Should().Be("wizard.create-matter");
-        capturedSession.Tabs[0].DisplayName.Should().Be("Create Matter");
+        capturedSession.Tabs[0].WidgetType.Should().Be("create-matter-wizard");
+        capturedSession.Tabs[0].DisplayName.Should().Be("Create Matter Wizard", "a stored tab has the general title of its type");
         capturedSession.Tabs[1].Id.Should().Be("tab-b");
         capturedSession.Tabs[2].Id.Should().Be("tab-c");
         capturedSession.ActiveTabId.Should().Be("tab-b");
@@ -219,7 +219,7 @@ public class SessionPersistenceServiceTabsTests
         // Act — set to a new active tab id
         var result = await _sut.SaveTabsAsync(
             SessionId, TenantId,
-            new[] { BuildTab("new-active", "wizard.foo") },
+            new[] { BuildTab("new-active", "worklist") },
             activeTabId: "new-active");
         await CosmosUpsertedAsync();
 
@@ -271,7 +271,7 @@ public class SessionPersistenceServiceTabsTests
                 (s, _, _, _) => { capturedSession = s; _cosmosUpserted.TrySetResult(); })
             .ReturnsAsync(CreateFakeUpsertResponse());
 
-        var newTab = BuildTab("tab-1", "wizard.create-matter");
+        var newTab = BuildTab("tab-1", "create-matter-wizard");
 
         // Act — save tabs against the legacy document
         var result = await _sut.SaveTabsAsync(

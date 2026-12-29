@@ -69,6 +69,7 @@ public sealed class EventReaderInventoryGuardTests
         ["api/Sprk.Bff.Api/Services/Ai/Narrators/DailyBriefingCollector.cs"] = (EventReading.OwnCondition, 5, "the plain task type, or flagged events of a person; a candidate has another type, no flag and no person"),
         ["api/Sprk.Bff.Api/Services/Ai/Nodes/ActionCore/TaskActionCore.cs"] = (EventReading.NamesOnly, 3, "the table of a new task"),
         ["api/Sprk.Bff.Api/Services/Ai/PublicContracts/CommunicationClassificationAi.cs"] = (EventReading.NamesOnly, 1, "a value of a prompt's schema"),
+        ["api/Sprk.Bff.Api/Services/Ai/Sessions/SessionTabContentRules.cs"] = (EventReading.NamesOnly, 1, "an allowed value of a tab's record type"),
         ["api/Sprk.Bff.Api/Services/Ai/Workflows/MatterSummaryWorkflow.cs"] = (EventReading.LeavesTheTypeOut, 2, "a matter's latest events"),
         ["api/Sprk.Bff.Api/Services/Communication/CommunicationCreateTaskApplyService.cs"] = (EventReading.NamesOnly, 5, "the table of a new task"),
         ["api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs"] = (EventReading.NamesOnly, 1, "a communication's link to an event"),

@@ -112,12 +112,14 @@ public class AiAuthorizationService : IAiAuthorizationService
         var authorizedIds = new List<Guid>();
         var deniedIds = new List<Guid>();
         var denialReasons = new List<string>();
+        var answerIncomplete = false;
 
         // Check each document individually
         // Note: For better performance with many documents, consider Task.WhenAll with throttling
         foreach (var documentId in documentIds)
         {
-            var (isAuthorized, reason) = await CheckDocumentAccessAsync(userId, documentId, userAccessToken, cancellationToken);
+            var (isAuthorized, reason, answered) = await CheckDocumentAccessAsync(userId, documentId, userAccessToken, cancellationToken);
+            answerIncomplete |= !answered;
 
             if (isAuthorized)
             {
@@ -143,6 +145,7 @@ public class AiAuthorizationService : IAiAuthorizationService
             {
                 foreach (var hiddenId in authorizedIds.Where(id => !visibility.IsShown(id.ToString())).ToList())
                 {
+                    answerIncomplete |= visibility.Faulted || visibility.ExternalityUnknown;
                     authorizedIds.Remove(hiddenId);
                     deniedIds.Add(hiddenId);
                     denialReasons.Add($"{hiddenId}: {InsufficientReadReason}");
@@ -175,7 +178,7 @@ public class AiAuthorizationService : IAiAuthorizationService
                 deniedIds.Count,
                 reason);
 
-            return AuthorizationResult.Denied(reason);
+            return AuthorizationResult.Denied(reason) with { AnswerIncomplete = answerIncomplete };
         }
 
         // Partial authorization
@@ -189,13 +192,13 @@ public class AiAuthorizationService : IAiAuthorizationService
             deniedIds.Count,
             string.Join(", ", deniedIds.Take(3)) + (deniedIds.Count > 3 ? "..." : ""));
 
-        return AuthorizationResult.Partial(authorizedIds, partialReason);
+        return AuthorizationResult.Partial(authorizedIds, partialReason) with { AnswerIncomplete = answerIncomplete };
     }
 
     /// <summary>
-    /// Checks if the user has read access to a specific document.
+    /// Checks if the user has read access to a specific document. <c>Answered</c> is false when the access read failed.
     /// </summary>
-    private async Task<(bool IsAuthorized, string? Reason)> CheckDocumentAccessAsync(
+    private async Task<(bool IsAuthorized, string? Reason, bool Answered)> CheckDocumentAccessAsync(
         string userId,
         Guid documentId,
         string? userAccessToken,
@@ -226,7 +229,7 @@ public class AiAuthorizationService : IAiAuthorizationService
                     documentId,
                     accessSnapshot.AccessRights);
 
-                return (true, null);
+                return (true, null, true);
             }
             else
             {
@@ -237,7 +240,7 @@ public class AiAuthorizationService : IAiAuthorizationService
                     documentId,
                     accessSnapshot.AccessRights);
 
-                return (false, InsufficientReadReason);
+                return (false, InsufficientReadReason, !accessSnapshot.Faulted);
             }
         }
         catch (Exception ex)
@@ -250,7 +253,7 @@ public class AiAuthorizationService : IAiAuthorizationService
                 userId,
                 documentId);
 
-            return (false, "Authorization check failed");
+            return (false, "Authorization check failed", false);
         }
     }
 

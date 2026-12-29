@@ -222,6 +222,32 @@ public sealed class ChatMessageStreamingContractTests : IClassFixture<ChatMessag
             "a failed turn must not be stored as if the partial text were a complete answer");
     }
 
+    [Theory]
+    [InlineData("messages")]
+    [InlineData("refine")]
+    public async Task ATimeoutWhileTheClientIsConnected_EndsTheStreamWithAnError(string route)
+    {
+        var caller = NewCaller();
+        var sessionId = await _fixture.CreateSessionAsync(caller);
+        _fixture.ChatClient.ScriptTokensThenThrow(["Partial "], new TaskCanceledException("test", new TimeoutException()));
+
+        string body;
+        if (route == "messages")
+        {
+            (_, body) = await SendTurnAsync(sessionId, caller);
+        }
+        else
+        {
+            using var client = _fixture.CreateClientFor(caller);
+            using var response = await client.PostAsJsonAsync(
+                $"/api/ai/chat/sessions/{sessionId}/refine",
+                new { selectedText = "made-up text", instruction = "shorten" });
+            body = await response.Content.ReadAsStringAsync();
+        }
+
+        ParseFrames(body).Select(f => f.Type).Should().Equal("typing_start", "token", "typing_end", "error");
+    }
+
     // =========================================================================================
     // 3. ADR-014 — streaming tokens are never cached
     // =========================================================================================

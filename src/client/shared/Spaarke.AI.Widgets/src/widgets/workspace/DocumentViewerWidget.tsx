@@ -320,8 +320,13 @@ const DocumentViewerWidget: React.FC<WorkspaceWidgetProps<DocumentViewerWidgetDa
   isLoading,
   error,
   className,
+  onTitleChange,
 }) => {
   const styles = useStyles();
+  /** The document's name, once its preview was loaded: a restored tab holds only the document's id. */
+  const [loaded, setLoaded] = React.useState<{ documentId: string; name: string } | null>(null);
+  const onTitleChangeRef = React.useRef(onTitleChange);
+  onTitleChangeRef.current = onTitleChange;
 
   // Defensive narrowing at the widget boundary. When narrowing fails we
   // still mount the renderer with a synthesized "Unknown file" name + a
@@ -357,8 +362,12 @@ const DocumentViewerWidget: React.FC<WorkspaceWidgetProps<DocumentViewerWidgetDa
           `${bffBaseUrl}/api/documents/${encodeURIComponent(stableDocumentId)}/preview-url`,
           { method: 'GET' }
         );
-        const body = (await response.json()) as { previewUrl?: string | null };
+        const body = (await response.json()) as { previewUrl?: string | null; documentInfo?: { name?: string | null } };
         const fresh = body.previewUrl ?? null;
+        if (body.documentInfo?.name) {
+          setLoaded({ documentId: stableDocumentId, name: body.documentInfo.name });
+          onTitleChangeRef.current?.(body.documentInfo.name);
+        }
         // Defensive: never re-introduce the bug even if a server ever returned
         // an ephemeral URL.
         return fresh && !isEphemeralPreviewUrl(fresh) ? fresh : null;
@@ -401,13 +410,14 @@ const DocumentViewerWidget: React.FC<WorkspaceWidgetProps<DocumentViewerWidgetDa
     };
   }, [stableDocumentId, bffBaseUrl, authenticatedFetch, fileNameForDownload]);
 
+  const loadedName = loaded?.documentId === stableDocumentId ? loaded?.name : undefined;
   const rendererProps = React.useMemo<IRichFilePreviewProps>(() => {
     const base: IRichFilePreviewProps = isValid
       ? mapPayloadToRendererProps(data, reFetchFromDocumentId)
       : // Narrowing failed — still re-derive from a stable documentId when one rode
         // along on an off-contract payload (e.g. a restored persisted shape).
         {
-          documentName: 'Unknown file',
+          documentName: loadedName ?? 'Unknown file',
           documentId: 'document-viewer:unknown',
           fetchPreviewUrl: reFetchFromDocumentId ?? (async () => null),
           onOpenFile: () => undefined,
@@ -426,7 +436,7 @@ const DocumentViewerWidget: React.FC<WorkspaceWidgetProps<DocumentViewerWidgetDa
       'download',
     ];
     return { ...base, disabledActions: hidden };
-  }, [isValid, data, reFetchFromDocumentId, openFile]);
+  }, [isValid, data, reFetchFromDocumentId, openFile, loadedName]);
 
   return (
     <div

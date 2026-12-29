@@ -14,32 +14,15 @@
 //
 // KEY: the task-010 stable logical id (`getComposeLogicalIdentity` = first non-empty
 // of `sprkDocumentId ?? speDriveItemId ?? composeLogicalId`). This is the SAME key
-// the FR-07 client-dedup path and the `composeIdentity.ts` active-draft slot use —
+// the FR-07 client-dedup path and the `composeIdentity.ts` list of a tab's drafts use —
 // so a re-mount / reload rehydrates the correct draft rather than orphaning it. Do
 // NOT derive a second key here.
 //
-// STORAGE MODEL — ONE SLOT PER DOCUMENT (r8 task 016, FR-S09 item 8).
-//
-// This store used to write a SINGLE global slot, and its own comment described the
-// consequence as a feature: "the newest dirty draft overwrites the slot". It is not
-// a feature. With two Compose documents open, the second one's ~15s autosave tick
-// DESTROYS the first one's unsaved work, and the recovery read then reports "no
-// draft" — because the slot's `logicalId` no longer matches — for work that existed
-// thirty seconds earlier. Silent, total, and indistinguishable from never having
-// drafted at all. Drafts are now keyed `spaarke.compose.draftContent:{logicalId}`.
-//
-// The original design's real concern — unbounded growth across many never-saved
-// born-in-editor docs — is answered directly instead of by collision:
-// `MAX_RETAINED_DRAFTS` most-recent entries are kept and older ones are pruned on
-// every write. Bounded, and bounded by age rather than by whichever document the
-// user happened to touch last.
-//
-// MIGRATION of the legacy single slot: `COMPOSE_DRAFT_CONTENT_KEY` is still READ on
-// recovery (gated on its `logicalId` matching, exactly as before), so a draft written
-// by the previous build is recovered rather than discarded — the user does not lose
-// work to a deploy. It is never WRITTEN again, and it is removed once the document it
-// belongs to writes or clears its own slot. No migration sweep runs at load: a
-// best-effort store must not do bulk work on a path the user is waiting on.
+// STORAGE MODEL — ONE SLOT PER PERSON AND DOCUMENT: `spaarke.compose.draftContent:{logicalId}` in `personalStorage`, so
+// two open documents never overwrite each other's draft. Drafts are kept per person; while the person is not known, none is kept. The
+// `MAX_RETAINED_DRAFTS` most recent drafts of the person are kept, and every draft an editor of this window has noted, read or
+// written. Older ones are pruned after a write. When the storage is full, nothing is removed and the new text is not written.
+// A draft under a key that names no person is not shown to anyone, and is removed after `UNNAMED_DRAFT_TTL_MS`.
 //
 // localStorage (not sessionStorage) so recovery survives a tab CLOSE + reopen, not
 // only an in-tab reload — matching the owner's "never lose work on crash/close/nav"
@@ -50,27 +33,30 @@
 // comment/test flip are task 041, NOT here — this task is the store + recovery only.
 // -----------------------------------------------------------------------------
 
-/**
- * LEGACY localStorage key — the single global draft slot used before r8 task 016.
- *
- * Retained for READ-ONLY recovery of a draft written by an earlier build (and by the
- * tests that assert that recovery). Nothing writes it any more; prefer
- * {@link composeDraftKey}.
- */
-export const COMPOSE_DRAFT_CONTENT_KEY = 'spaarke.compose.draftContent';
+import { personalKey, personalStorage, type PersonalStorage } from '@spaarke/ui-components';
 
 /** Prefix for the per-document draft slots. The suffix is the task-010 logical id. */
 const DRAFT_KEY_PREFIX = 'spaarke.compose.draftContent:';
 
 /**
  * How many per-document drafts to retain. Older entries are pruned on write, oldest
- * first, so the store stays bounded without documents colliding with each other. Ten
- * covers "every Compose document a person has open or recently closed" with room to
- * spare; the tail is work already abandoned days ago.
+ * first, so the store stays bounded without documents colliding with each other.
  */
-const MAX_RETAINED_DRAFTS = 10;
+export const MAX_RETAINED_DRAFTS = 50;
 
-/** The per-document localStorage key for `logicalId`. */
+/** How long a draft that names no person stays, from its date or, without one, from when it was first seen here. */
+export const UNNAMED_DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The logical ids that editors of this window work with: these drafts stay, whatever their number. */
+const idsOfThisWindow = new Set<string>();
+
+export const isDraftOfThisWindow = (logicalId: string): boolean => idsOfThisWindow.has(logicalId);
+
+export function markDraftOfThisWindow(logicalId: string): void {
+  idsOfThisWindow.add(logicalId);
+}
+
+/** The per-document key for `logicalId` in the person's storage. */
 export function composeDraftKey(logicalId: string): string {
   return `${DRAFT_KEY_PREFIX}${logicalId}`;
 }
@@ -85,17 +71,6 @@ export interface ComposeDraftEntry {
   fileName?: string;
   /** ISO timestamp of when this draft was written (recency for the 041 recover-vs-server guard). */
   savedAt: string;
-}
-
-/** Best-effort localStorage handle — null on SSR / private-browsing / quota / disabled storage. */
-function storage(): Storage | null {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    return window.localStorage;
-  } catch {
-    // Accessing window.localStorage can THROW in some sandboxed/blocked contexts.
-    return null;
-  }
 }
 
 /** Parse + validate a stored slot. Returns null on anything unexpected — never throws. */
@@ -115,28 +90,24 @@ function parseEntry(raw: string | null, expectedLogicalId: string): ComposeDraft
   }
 }
 
-/** Every per-document draft key currently in storage. Never throws. */
-function draftKeys(s: Storage): string[] {
-  const keys: string[] = [];
+/** The person's draft keys. Never throws. */
+function draftKeys(s: PersonalStorage): string[] {
   try {
-    for (let i = 0; i < s.length; i += 1) {
-      const key = s.key(i);
-      if (key && key.startsWith(DRAFT_KEY_PREFIX)) keys.push(key);
-    }
+    return s.keys().filter(key => key.startsWith(DRAFT_KEY_PREFIX));
   } catch {
     // Enumeration can throw in blocked contexts — treat as "nothing to prune".
+    return [];
   }
-  return keys;
 }
 
 /**
- * Keep the {@link MAX_RETAINED_DRAFTS} most recently written drafts and drop the rest.
+ * Keep the {@link MAX_RETAINED_DRAFTS} most recently written drafts and those of this window, and drop the rest.
  *
  * Entries with an unparseable or missing `savedAt` sort oldest, so corrupt slots are the
  * first thing evicted. Best-effort throughout: a prune failure must never cost the caller
  * the draft it just wrote.
  */
-function pruneOldDrafts(s: Storage, keepKey: string): void {
+function pruneOldDrafts(s: PersonalStorage): void {
   try {
     const keys = draftKeys(s);
     if (keys.length <= MAX_RETAINED_DRAFTS) return;
@@ -157,8 +128,36 @@ function pruneOldDrafts(s: Storage, keepKey: string): void {
 
     scored.sort((a, b) => b.savedAt - a.savedAt);
     for (const { key } of scored.slice(MAX_RETAINED_DRAFTS)) {
-      // Never evict the draft this write just persisted, whatever its timestamp says.
-      if (key !== keepKey) s.removeItem(key);
+      if (!idsOfThisWindow.has(key.slice(DRAFT_KEY_PREFIX.length))) s.removeItem(key);
+    }
+  } catch {
+    // best-effort
+  }
+}
+
+/** The key of a draft that names no person: a slot per document, or the one slot for all of them. */
+const isUnnamedDraftKey = (key: string): boolean =>
+  key === DRAFT_KEY_PREFIX.slice(0, -1) || (key.startsWith(DRAFT_KEY_PREFIX) && !key.includes(personalKey('', '')));
+
+function parseObject(raw: string | null): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw ?? 'null') as unknown;
+    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Remove the drafts that name no person and are older than {@link UNNAMED_DRAFT_TTL_MS}. One without a date gets today's. */
+function pruneUnnamedDrafts(now: number): void {
+  try {
+    for (const key of Object.keys(window.localStorage).filter(isUnnamedDraftKey)) {
+      const raw = window.localStorage.getItem(key);
+      const entry = parseObject(raw) ?? { html: raw };
+      const savedAt = typeof entry.savedAt === 'string' ? Date.parse(entry.savedAt) : NaN;
+      if (Number.isNaN(savedAt)) {
+        window.localStorage.setItem(key, JSON.stringify({ ...entry, savedAt: new Date(now).toISOString() }));
+      } else if (now - savedAt > UNNAMED_DRAFT_TTL_MS) window.localStorage.removeItem(key);
     }
   } catch {
     // best-effort
@@ -170,12 +169,12 @@ function pruneOldDrafts(s: Storage, keepKey: string): void {
  * disabled storage degrade to "no draft found" on recovery).
  *
  * Writes this document's OWN slot — a concurrent Compose document's draft is untouched
- * (FR-S09 item 8). Also retires the legacy global slot when it belonged to this document,
- * so recovery can never read a stale copy of the same draft.
+ * (FR-S09 item 8).
  */
 export function saveComposeDraft(logicalId: string, html: string, fileName?: string): void {
-  const s = storage();
+  const s = personalStorage();
   if (!s || !logicalId) return;
+  markDraftOfThisWindow(logicalId);
   try {
     const entry: ComposeDraftEntry = {
       logicalId,
@@ -185,33 +184,31 @@ export function saveComposeDraft(logicalId: string, html: string, fileName?: str
     };
     s.setItem(composeDraftKey(logicalId), JSON.stringify(entry));
 
-    if (parseEntry(s.getItem(COMPOSE_DRAFT_CONTENT_KEY), logicalId)) {
-      s.removeItem(COMPOSE_DRAFT_CONTENT_KEY);
-    }
-
-    pruneOldDrafts(s, composeDraftKey(logicalId));
+    pruneOldDrafts(s);
+    pruneUnnamedDrafts(Date.now());
   } catch {
     // quota / disabled / serialization — best-effort only.
   }
 }
 
-/**
- * Read the persisted draft for `logicalId`. Returns null if none / mismatch / unparseable.
- *
- * Falls back to the LEGACY global slot (still gated on a `logicalId` match, so another
- * document's draft is never mis-recovered) so a draft written before r8 task 016 survives
- * the deploy that introduced per-document keys.
- */
+/** Read the signed-in person's draft for `logicalId`. Returns null if none / mismatch / unparseable. */
 export function getComposeDraft(logicalId: string): ComposeDraftEntry | null {
-  const s = storage();
+  const s = personalStorage();
   if (!s || !logicalId) return null;
+  markDraftOfThisWindow(logicalId);
   try {
-    return (
-      parseEntry(s.getItem(composeDraftKey(logicalId)), logicalId) ??
-      parseEntry(s.getItem(COMPOSE_DRAFT_CONTENT_KEY), logicalId)
-    );
+    return parseEntry(s.getItem(composeDraftKey(logicalId)), logicalId);
   } catch {
     return null;
+  }
+}
+
+/** The signed-in person has a stored draft for `logicalId`. */
+export function hasComposeDraft(logicalId: string): boolean {
+  try {
+    return !!personalStorage()?.getItem(composeDraftKey(logicalId));
+  } catch {
+    return false;
   }
 }
 
@@ -219,23 +216,18 @@ export function getComposeDraft(logicalId: string): ComposeDraftEntry | null {
  * Clear a draft. Called on explicit-Save success so a promoted document is never
  * mis-recovered as an unsaved blank draft.
  *
- * With `logicalId`: clears that document's slot, plus the legacy global slot when it
- * belongs to that document — an unrelated document's draft is left intact. With no id:
- * clears every draft slot (the deliberate "forget all local drafts" action). Never throws.
+ * With `logicalId`: clears that document's slot — an unrelated document's draft is left intact. With no id:
+ * clears every draft slot of the person (the deliberate "forget all local drafts" action). Never throws.
  */
 export function clearComposeDraft(logicalId?: string): void {
-  const s = storage();
+  const s = personalStorage();
   if (!s) return;
   try {
     if (logicalId) {
       s.removeItem(composeDraftKey(logicalId));
-      if (parseEntry(s.getItem(COMPOSE_DRAFT_CONTENT_KEY), logicalId)) {
-        s.removeItem(COMPOSE_DRAFT_CONTENT_KEY);
-      }
       return;
     }
     for (const key of draftKeys(s)) s.removeItem(key);
-    s.removeItem(COMPOSE_DRAFT_CONTENT_KEY);
   } catch {
     // best-effort
   }
