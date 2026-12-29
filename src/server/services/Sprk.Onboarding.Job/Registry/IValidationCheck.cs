@@ -46,6 +46,9 @@ public sealed record ValidationContext(
     /// <summary>What the first call of the owner-answers route in this run said, or null when none was made.</summary>
     public OwnerAnswersResult? FirstOwnerAnswers { get; init; }
 
+    /// <summary>Per table the rows that the schema check rejected; empty before that check has run.</summary>
+    public IReadOnlyDictionary<string, IReadOnlySet<StagedRowPosition>> RejectedBySchema { get; init; } = new Dictionary<string, IReadOnlySet<StagedRowPosition>>();
+
     /// <summary>The load plan's tables, each once, in load order. A check reads these, never the store's list of tables.</summary>
     public IReadOnlyList<string> Tables { get; } = [.. (Mapping.Tables ?? []).Select(table => table.Table)];
 }

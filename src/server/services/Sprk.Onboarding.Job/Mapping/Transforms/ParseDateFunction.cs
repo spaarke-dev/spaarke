@@ -7,7 +7,7 @@ namespace Sprk.Onboarding.Job.Mapping.Transforms;
 /// <summary>
 /// <c>parse_date(column, {const: format}, {const: time zone})</c>: the date and time the text states, as
 /// <c>yyyy-MM-ddTHH:mm:sszzz</c> with the offset the source's time zone had at that moment. The value so keeps both the day the source
-/// shows and the moment it means: a date-only column takes the date part as it stands, any other column takes the moment.
+/// shows and the moment it means. What a date column of each behaviour takes of it is <see cref="Stages.Rows.RowBinder"/>'s to say.
 /// </summary>
 /// <remarks>
 /// <para>The format is a .NET custom format, read by the invariant rules, so month names are English. A text whose format reads an offset

@@ -43,10 +43,14 @@ namespace Spaarke.ArchTests;
 public class RecordInvariantRegistrySourceGuardTests
 {
     /// <summary>
-    /// The types that may build the registry and its fact loaders, by full name, each with its reason. EMPTY: no host builds the registry.
-    /// The host that does is added in the same change, reviewed by uac-r2.
+    /// The types that may build the registry and its fact loaders, by full name, each with its reason.
+    /// Another host that builds the registry is added in the same change, reviewed by uac-r2.
     /// </summary>
-    private static readonly IReadOnlyDictionary<string, string> RegistryModules = new Dictionary<string, string>(StringComparer.Ordinal);
+    private static readonly IReadOnlyDictionary<string, string> RegistryModules = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["Sprk.Onboarding.Job.Stages.Rows.RecordRuleRegistries"] =
+            "The record rules of an onboarding run (data-onboarding task 034 slice 8b): the full registry and the one without the owner's two facts.",
+    };
 
     /// <summary>
     /// spaarke-ip-module-r1 task 029e: the IP module's own entry list. No registry takes it: a registry is built from

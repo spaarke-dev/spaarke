@@ -4,17 +4,14 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.Transforms;
+using Sprk.Onboarding.Job.Stages.Rows;
 
 namespace Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
 /// <summary>A column of a dedupe key.</summary>
 /// <param name="Column">The column.</param>
 /// <param name="DateTimeBehavior">How it stores a date, or null when it holds none.</param>
-internal readonly record struct DedupeKeyPart(string Column, string? DateTimeBehavior)
-{
-    /// <summary>The behaviour of a column that holds a day without a time.</summary>
-    public const string DateOnly = "DateOnly";
-}
+internal readonly record struct DedupeKeyPart(string Column, string? DateTimeBehavior);
 
 /// <summary>
 /// The key by which a <see cref="DedupeKey"/> finds duplicates, made in one way from a staged row and from a record of Dataverse.
@@ -25,7 +22,8 @@ internal readonly record struct DedupeKeyPart(string Column, string? DateTimeBeh
 /// <c>1-23</c> stay two keys. In a text without a space a full stop between two letters or digits stays, unless every part between full stops
 /// is one letter, as in initials. An address, a word with an at sign, keeps its punctuation, also among others; a space, a comma, a semicolon,
 /// a quotation mark or a bracket ends it.</para>
-/// <para><b>Dates.</b> A column of days takes the day that the staged date shows, any other date column its moment, as in the load.</para>
+/// <para><b>Dates.</b> A staged date counts as the value that <see cref="RowBinder.DateOf"/> gives the column: the day as written, the moment in
+/// UTC, or the time as written. A record's value counts as it is stored. A column without a known behaviour takes no date.</para>
 /// <para><b>Blank.</b> A row or record with a blank part has no key.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="RecordNumberCheck.FoldForCollation"/>, which it calls first.
 /// Extension: it folds one number and keeps punctuation, spaces and case. Cost of doing nothing: the same firm in two spellings loads
@@ -40,7 +38,7 @@ internal static class DedupeKeyBuilder
         foreach (var column in columns)
         {
             var value = valueOf(column.Column);
-            var part = column.DateTimeBehavior is { } behavior ? DateOf(value, behavior is DedupeKeyPart.DateOnly) : PartOf(value);
+            var part = column.DateTimeBehavior is { } behavior ? DateOf(value, behavior) : PartOf(value);
             if (part.Length == 0)
             {
                 return null;
@@ -52,12 +50,10 @@ internal static class DedupeKeyBuilder
         return key.ToString();
     }
 
-    private static string DateOf(object? value, bool isDay)
+    private static string DateOf(object? value, string behavior)
     {
-        var moment = value is DateTime stored ? new DateTimeOffset(DateTime.SpecifyKind(stored, DateTimeKind.Utc)) : TransformValues.Moment(value);
-        return moment is not { } date ? string.Empty
-            : isDay ? date.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
-            : date.UtcDateTime.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
+        var date = value is DateTime stored ? stored : TransformValues.Moment(value) is { } moment ? RowBinder.DateOf(moment, behavior) : null;
+        return date?.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
     private static string PartOf(object? value) => value switch

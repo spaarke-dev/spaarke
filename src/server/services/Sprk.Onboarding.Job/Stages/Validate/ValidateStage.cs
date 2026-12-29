@@ -9,6 +9,7 @@ using Sprk.Onboarding.Job.Mapping.Versioning;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Extract;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 using Sprk.Onboarding.Job.Staging;
 
@@ -113,7 +114,7 @@ public sealed class ValidateStage(
                 Tables = tables,
                 Sections = findings.Sections,
                 Profile = context.Profile.ToDictionary(section => section.Key, section => section.Value),
-                CheckedAtVerify = [], // the record rules name them, and their check is not built
+                CheckedAtVerify = InvariantCheck.CheckedAtVerify,
                 RowsCsv = await csv.WriteAsync(ct).ConfigureAwait(false),
             },
             runId,
@@ -297,6 +298,11 @@ public sealed class ValidateStage(
                 Take(findings, name, result.Content, result.Blocks && !RequiredChecks.NotBlocking.Contains(name));
                 logger.LogInformation("Checked. BatchId={BatchId} RunId={RunId} Section={Section} Blocks={Blocks}",
                     context.BatchId, runId, name, findings.Blocking.Contains(name));
+            }
+
+            if (name == RequiredChecks.Schema)
+            {
+                context = context with { RejectedBySchema = context.Tables.ToDictionary(table => table, table => (IReadOnlySet<StagedRowPosition>)findings.Rejected(table).ToHashSet()) };
             }
         }
 

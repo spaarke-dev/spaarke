@@ -10,6 +10,7 @@ using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Rows;
 
 namespace Sprk.Onboarding.Job.Stages.Validate.Dedupe;
 
@@ -95,7 +96,7 @@ public sealed class DedupeDecisions(
             // A secured column reads as empty for an identity that may not see it, so no record could be ruled out by it.
             List<string> unsupported = [.. rule.Columns.Where(column =>
                 columns.GetValueOrDefault(column) is not { IsSecured: false, AttributeType: { } type } known
-                || !(ComparedTypes.Contains(type) || (type == "DateTime" && known.DateTimeBehavior is not null)))];
+                || !(ComparedTypes.Contains(type) || (type == "DateTime" && RowBinder.TakesDates(known.DateTimeBehavior))))];
             result.Unsupported.AddRange(unsupported.Select(column => (table, rule.Name, column)));
             if (unsupported.Count > 0)
             {
