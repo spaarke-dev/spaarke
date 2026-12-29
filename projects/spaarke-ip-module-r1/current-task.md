@@ -1,15 +1,15 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-29 (base date lock agreed, last ArchTests run going; 064c-4 built, waits for the join).
+> **Last Updated**: 2026-12-29 (base date lock landed as 3783b8d92d; 064c-4 waits for the join).
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | (1) Lock of the base date columns of a right; (2) 064c-4 beside it, lands after (1) |
-| **Step** | (1) Head abb13f5df420969627cf34eebbec74d65aef470f (`ip-r1/base-date-lock`, `C:\wt\ipmerge`; the same commit in `C:\wt\ippct3`): uac-r2 AGREES, on condition that the run on this exact head is clean. Unit (9,447) and UI (479) repeats clean; the full ArchTests run goes to `C:\wt\iplock-arch3.log` (the run before it, on ae7504e202, had one failure, fixed since; every other project clean there, size 46.298 MB). (2) 7842de2b739ff71e68e8b904362f824c52f04dc6 on `ip-r1/064c4-numbered-levels` (`C:\wt\ipeurev`): complete on our side, sent to rules-engine-r1. All LOCAL ONLY |
-| **Next Action** | (1) ArchTests clean: merge abb13f5df4 into `work/spaarke-ip-module-r1`, push, check with `git ls-remote`. Then send the landed SHA to uac-r2 and rules-engine-r1; tell provisioning-r1 that `IpRightStatus -Verify` needs the Ontology writer's account present and enabled (exactly one). The two mapping files did not change after 9bf5c3054a, so nothing to field-mapping-r1. Then ask the owner when this branch goes to master: the lock on DEV needs a build with this code. (2) rules-engine-r1 joins (landed head + 7842de2b73 + its 5676ead920) and adds the joint test; then two Opus passes, one complete run, full SHA to uac-r2, land. Nothing on DEV: uac-r2 asks the owner |
+| **Task** | 064c-4 (numbered levels and withdrawal), then the lock target `IpRightTypeAndParent` |
+| **Step** | Base date lock LANDED: 3783b8d92d2d4b9587818648ffe3fe8db657d5b3 on origin (not on master, nothing on DEV). 064c-4: our part is 4143fa7912f9ba37d1e8f1c07d2c09cdb53285bf on `ip-r1/064c4-numbered-levels` (`C:\wt\ipeurev`, LOCAL ONLY), agreed by rules-engine-r1; its ArchTests filter writes to `C:\wt\ipw-arch.log` |
+| **Next Action** | (1) rules-engine-r1 joins (3783b8d92d + 4143fa7912 + its 5676ead920) and adds the joint test; then two Opus passes, one complete run, full SHA to uac-r2, land. (2) Meanwhile: next slice `IpRightTypeAndParent` (sections p, r, t; settle slice 4f with data-onboarding-r1) on a branch from the work branch. (3) Ask the owner when this branch goes to master: the lock on DEV needs a build with this code; merge origin/master first. Remove `C:\wt\ippct3` with the safe script |
 | **Plan** | Shared notes, both PRIVATE, later sections win: `ip-base-date-columns-lock-2026-12-28.md` (a to t), `064c4-smaller-first-version-2026-12-28.md` |
 | **Work branch** | `work/spaarke-ip-module-r1`: aa6224cca5 holds the European filing date (contract 1.12.0) and the joined head of rules-engine-r1 (405ap S1, 405am, planner 7; complete run clean, uac-r2 agreed, master up to ea08a26ec2). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
@@ -17,7 +17,7 @@
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The move of this branch to master, deploys and live steps each need a go |
 
 ## Order of the next items
-1. Lock of the base date columns (above), then as the next slice its second target `IpRightTypeAndParent` with the rests of sections r and t (section p; settle slice 4f with data-onboarding-r1).
+1. The second lock target `IpRightTypeAndParent` with the rests of sections r and t (section p; settle slice 4f with data-onboarding-r1).
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Design to rules-engine-r1 and uac-r2 together, before uac-r2's delete route.
 4. Registration, publication and design numbers together with the grant and registration dates and the priority statement (`asset.priorityClaim.code`): `ip-registration-number-task-2026-12-28.md` (PRIVATE until rre-408b says 511 is through; then file it). Tell rre-408b and data-onboarding-r1 when it has landed.
