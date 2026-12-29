@@ -406,7 +406,7 @@ public class InvariantCheckTests
 
         world.Lines.Should().BeEquivalentTo(
             $"sprk_event 0 1 1 invariants rejected {OwnerCheck.RefusedCode} ownerid: Spaarke gives this row no owner (sample.refused).",
-            $"sprk_event 1 1 3 invariants rejected {StageCodes.OwnerRefused} ownerid: Spaarke gives this row no owner (sample.refused).");
+            $"sprk_event 1 1 3 invariants rejected {StageCodes.OwnerRefused} owner: Spaarke gives this row no owner (sample.refused).");
         world.Count(Events, "ownerUndecided").Should().Be(2);
         world.Codes.Should().Equal(StageCodes.OwnerUndecided);
         world.Scene.Blocking.Should().Contain("invariants");

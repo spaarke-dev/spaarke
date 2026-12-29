@@ -57,7 +57,8 @@ internal sealed class InvariantCheck(
     };
 
     private const string AtTheLoad = "decided at the load";
-    private const string Owner = "ownerid";
+    private const string Owner = "owner"; // of the row, not of a column of the files
+    private const string OwnerColumn = "ownerid";
     private const string SecureFlag = RecordColumnSets.SecureFlagColumn;
 
     public string SectionName => RequiredChecks.Invariants;
@@ -141,7 +142,7 @@ internal sealed class InvariantCheck(
         var answers = await owners.AskAsync(run.Context, SectionName, [.. judged.SelectMany(row => row.Questions)], ct).ConfigureAwait(false);
         foreach (var row in judged.Where(row => row.Own is not null && answers[row.Own].State == OwnerAnswerState.Owned))
         {
-            row.Rule!.Row[Owner] = new EntityReference(BusinessUnitScopes.TeamTable, answers[row.Own!].TeamId); // as the load binds it
+            BindOwnerToJudge(row.Rule!.Row, answers[row.Own!].TeamId);
         }
 
         // The two kinds stand in chunks of their own, so that a chunk is one call of one registry.
@@ -189,6 +190,12 @@ internal sealed class InvariantCheck(
         }
     }
 
+    /// <summary>Gives the row that the rules judge the owner that the load would give it. This row is never sent.</summary>
+    private static void BindOwnerToJudge(Entity judged, Guid team) => judged[OwnerColumn] = new EntityReference(BusinessUnitScopes.TeamTable, team);
+
+    private static bool IsOwnerUndecided(InvariantRowDecision decision) =>
+        decision is { IsAccepted: false, Code: OwnerCheck.UndecidedCode, Column: OwnerColumn };
+
     /// <summary>Counts one row and hands over what was found about it.</summary>
     private async Task TakeAsync(Run run, TableRun table, ReadRow row, IReadOnlyDictionary<OwnerQuestion, OwnerAnswer> answers)
     {
@@ -233,7 +240,7 @@ internal sealed class InvariantCheck(
             return;
         }
 
-        var isOwnerOpen = decision is { IsAccepted: false, Code: OwnerCheck.UndecidedCode, Column: Owner };
+        var isOwnerOpen = IsOwnerUndecided(decision);
         if (decision.Code == SecureSinglePathCheck.SecureCode)
         {
             var isNamed = own.State == OwnerAnswerState.Secure;

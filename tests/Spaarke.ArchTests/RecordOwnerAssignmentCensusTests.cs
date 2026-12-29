@@ -702,6 +702,10 @@ public partial class RecordOwnerAssignmentCensusTests
         /// <summary>An owner set only on a row filed under NOTHING — asserted: the member checks the filing first.</summary>
         UnfiledOnly,
 
+        /// <summary>An owner on a row that rules judge and that is never sent — asserted: the file is in
+        /// <see cref="JudgedAndNeverSent"/>, so it calls nothing that writes.</summary>
+        JudgedOnly,
+
         /// <summary>
         /// Task 148 r1: puts a row back on the owner it had when the SAME pass began (read by that pass before its own
         /// write), as a compensation for a later step of the pass that failed — never an owner decided another way. Asserted:
@@ -788,6 +792,9 @@ public partial class RecordOwnerAssignmentCensusTests
 
     private static readonly IReadOnlyList<OwnerWriteEntry> OwnerWrites = new[]
     {
+        new OwnerWriteEntry("InvariantCheck.cs", "BindOwnerToJudge", 1, OwnerWriteKind.JudgedOnly,
+            "The validation of an onboarding batch gives the row that the record rules judge the owner that the load would give it "
+            + "(data-onboarding task 034 slice 8b). The row is not sent; the load asks for the owner anew."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "ApplyTo", 1, OwnerWriteKind.Resolver,
             "Writes the resolved team onto a row about to be created; refuses to apply a refusal."),
         new OwnerWriteEntry("RecordOwnershipResolver.cs", "SettleOwnerAsync", 2, OwnerWriteKind.Resolver,
@@ -2355,6 +2362,9 @@ public partial class RecordOwnerAssignmentCensusTests
             if (body is null || !UnfiledOnlyGateComesFirst(body, globalKeys))
                 problems.Add($"{entry.FileName}.{entry.Member}: UnfiledOnly, but it does not call {UnfiledGate} before its owner write");
         }
+
+        problems.AddRange(OwnerWrites.Where(e => e.Kind == OwnerWriteKind.JudgedOnly && !JudgedAndNeverSent.ContainsKey(e.FileName))
+            .Select(e => $"{e.FileName}.{e.Member}: JudgedOnly, but the file is not in {nameof(JudgedAndNeverSent)}"));
 
         Assert.True(problems.Count == 0, "Owner writes that no longer keep their kind:\n" + string.Join("\n", problems));
     }
