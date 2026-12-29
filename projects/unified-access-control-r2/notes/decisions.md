@@ -3880,3 +3880,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4907 (IP) landed e43d72e43f733e973512f5e2ec547baa4ea71022, verified.
 - 2026-12-29 PR 4911 (IP): AGREE at 2ba79062de3649afe14c738aaa58d7b39e424ff7 by reading: a right can't be filed under itself or under a right below it. Merge on green checks; landed SHA to come.
 - 2026-12-29 PR 4908: AGREE moved to 386a5e5f98168c0fa1758e395cecff857c9988a8 by reading (a replaced popup no longer ends another page's lock). Merge on green checks; landed SHA to come.
+- 2026-12-29 PR 4912 (IP, script reports): AGREE at aa6084f68858c377d53e192caa7cd3418c8626c7 by reading; merge on green checks, landed SHA to come. A second small change makes three checks of Set-IpPartySchema.ps1 stricter before that script is used outside dev.
