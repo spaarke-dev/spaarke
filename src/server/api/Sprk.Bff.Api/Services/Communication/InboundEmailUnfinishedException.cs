@@ -21,6 +21,10 @@ public enum InboundEmailUnfinishedReason
     /// <summary>The email has a row; whether its run finished, or what it had decided, could not be read, so nothing was done.</summary>
     StateUnknown,
 
+    /// <summary>The email has a row; its job was sent again after its markers expired, so whether it is complete is not known (#4825). No
+    /// retry can tell.</summary>
+    TooOldToResume,
+
     /// <summary>Another run works on the same email.</summary>
     LockNotAcquired,
 
@@ -77,6 +81,8 @@ public sealed class InboundEmailUnfinishedException : Exception
             InboundEmailUnfinishedReason.MessageGone => "The inbound email left the mailbox before it was processed.",
             InboundEmailUnfinishedReason.StateUnknown =>
                 "The inbound email is in Spaarke, but whether its processing finished could not be read.",
+            InboundEmailUnfinishedReason.TooOldToResume =>
+                "The inbound email is in Spaarke, but its job was sent again too late to finish it; it may be incomplete.",
             InboundEmailUnfinishedReason.IntakeIncomplete => "The inbound email is filed, but its intake request is not complete.",
             InboundEmailUnfinishedReason.IntakeRefused => "The inbound email is filed, but its files may not be copied to an intake request.",
             InboundEmailUnfinishedReason.LockNotAcquired => "Another run is working on the inbound email.",

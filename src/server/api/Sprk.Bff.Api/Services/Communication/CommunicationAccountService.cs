@@ -1,3 +1,5 @@
+using System.Data;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Xrm.Sdk;
@@ -205,28 +207,52 @@ public sealed class CommunicationAccountService
     /// Best-effort: callers should catch exceptions and not fail the send.
     /// Bypasses cache — writes directly to Dataverse, then invalidates the send-enabled cache.
     /// </summary>
+    /// <remarks>#4834: the write is conditional on the row version of the read, so two sends at the same moment count as two. When others
+    /// keep changing the row, the last <see cref="DBConcurrencyException"/> goes to the caller and this send is not counted.</remarks>
     public async Task IncrementSendCountAsync(Guid accountId, CancellationToken ct = default)
     {
-        // Read current value directly from Dataverse (bypass cache for accuracy)
-        var entity = await _genericEntityService.RetrieveAsync(
-            "sprk_communicationaccount", accountId, new[] { "sprk_sendstoday" }, ct);
+        for (var attempt = 1; ; attempt++)
+        {
+            // Read current value directly from Dataverse (bypass cache for accuracy)
+            var entity = await _genericEntityService.RetrieveAsync(
+                "sprk_communicationaccount", accountId, new[] { "sprk_sendstoday", "versionnumber" }, ct);
 
-        var currentCount = entity.GetAttributeValue<int>("sprk_sendstoday");
-        var newCount = currentCount + 1;
+            var currentCount = entity.GetAttributeValue<int>("sprk_sendstoday");
+            var newCount = currentCount + 1;
 
-        await _genericEntityService.UpdateAsync(
-            "sprk_communicationaccount",
-            accountId,
-            new Dictionary<string, object> { ["sprk_sendstoday"] = newCount },
-            ct);
+            try
+            {
+                await _genericEntityService.UpdateIfRowVersionMatchesAsync(
+                    "sprk_communicationaccount",
+                    accountId,
+                    RowVersionOf(entity),
+                    new Dictionary<string, object> { ["sprk_sendstoday"] = newCount },
+                    ct);
+            }
+            catch (DBConcurrencyException) when (attempt < MaxIncrementAttempts)
+            {
+                // Another send, or the reset at midnight, wrote the row since the read: count on from the new value.
+                continue;
+            }
 
-        _logger.LogDebug(
-            "Incremented send count for account {AccountId}: {OldCount} → {NewCount}",
-            accountId, currentCount, newCount);
+            _logger.LogDebug(
+                "Incremented send count for account {AccountId}: {OldCount} → {NewCount}",
+                accountId, currentCount, newCount);
 
-        // Invalidate cache so next query picks up updated count
-        await InvalidateSendEnabledCacheAsync(ct);
+            // Invalidate cache so next query picks up updated count
+            await InvalidateSendEnabledCacheAsync(ct);
+            return;
+        }
     }
+
+    /// <summary>One writer succeeds in every round, so this many sends at the same moment are all counted.</summary>
+    private const int MaxIncrementAttempts = 10;
+
+    /// <summary>Without a version there is no safe write, so this throws and the caller logs it.</summary>
+    private static string RowVersionOf(Entity account) =>
+        account.RowVersion
+        ?? (account.Contains("versionnumber") ? Convert.ToString(account["versionnumber"], CultureInfo.InvariantCulture) : null)
+        ?? throw new InvalidOperationException("The communication account was read without a row version.");
 
     /// <summary>
     /// Resets sprk_sendstoday to 0 for all active communication accounts.

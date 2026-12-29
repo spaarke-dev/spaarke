@@ -255,8 +255,9 @@ internal sealed class InboundMailWorld
     // ── Deliveries ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>One delivery of the message's job through the real handler.</summary>
+    /// <param name="createdAt">When the job was made: now, or for a job sent again its first day.</param>
     public async Task<JobOutcome> DeliverAsync(
-        int delivery = 1, Guid? jobId = null, string graphId = GraphId, string mailbox = Mailbox)
+        int delivery = 1, Guid? jobId = null, string graphId = GraphId, string mailbox = Mailbox, DateTimeOffset? createdAt = null)
     {
         var job = new JobContract
         {
@@ -265,6 +266,7 @@ internal sealed class InboundMailWorld
             Attempt = delivery,
             MaxAttempts = 5,
             DeliveryCount = delivery,
+            CreatedAt = createdAt ?? Clock.Now,
             Payload = JsonSerializer.SerializeToDocument(new { Resource = $"users/{mailbox}/messages/{graphId}", MessageId = graphId }),
         };
         return await Handler.ProcessAsync(job, _host.Token);
@@ -585,6 +587,7 @@ internal sealed class InboundMailWorld
         registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(roots);
 
         var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(Clock);
         services.AddScoped<IIdempotencyService>(_ => new IdempotencyService(Cache, NullLogger<IdempotencyService>.Instance, Clock));
         services.AddScoped(_ => Spe());
         services.AddScoped(_ => filter.Object);

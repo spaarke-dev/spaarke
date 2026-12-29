@@ -1606,7 +1606,17 @@ public static class CommunicationEndpoints
                     MaxAttempts = 3
                 };
 
-                await jobSubmissionService.SubmitCommunicationJobAsync(job, ct);
+                try
+                {
+                    await jobSubmissionService.SubmitCommunicationJobAsync(job, ct);
+                }
+                catch
+                {
+                    // #4824: nothing was queued, so Graph's retry of this notification is not a duplicate.
+                    _recentNotifications.TryRemove(dedupKey, out _);
+                    throw;
+                }
+
                 enqueued++;
 
                 logger.LogInformation(

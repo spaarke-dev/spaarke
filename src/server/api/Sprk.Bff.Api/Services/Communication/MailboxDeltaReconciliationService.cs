@@ -180,6 +180,7 @@ public class MailboxDeltaReconciliationService : BackgroundService
         }
 
         var enqueued = 0;
+        var failed = 0;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var message in result.Messages)
@@ -199,15 +200,25 @@ public class MailboxDeltaReconciliationService : BackgroundService
             catch (Exception ex)
             {
                 // Non-fatal (NFR-06): one message's enqueue failure must not abort the rest.
+                failed++;
                 _logger.LogWarning(ex,
                     "Failed to enqueue reconciled message {MessageId} for account {AccountId} ({Email}) (non-fatal)",
                     message.MessageId, account.Id, account.EmailAddress);
             }
         }
 
-        // Persist the advanced cursor so the next cycle only observes newer changes.
-        if (result.DeltaLink is not null)
+        // Persist the advanced cursor so the next cycle only observes newer changes. #4824: not past a message that was not enqueued.
+        // The next cycle then lists this batch again; a message of it that was enqueued already is a duplicate for its job.
+        if (failed > 0)
+        {
+            _logger.LogWarning(
+                "Delta cursor kept for account {AccountId}: {Failed} message(s) could not be enqueued and are listed again next cycle",
+                account.Id, failed);
+        }
+        else if (result.DeltaLink is not null)
+        {
             await TrySetCursorAsync(account.Id, result.DeltaLink, ct);
+        }
 
         if (enqueued > 0)
         {
