@@ -44,7 +44,7 @@ public class EmailAttachmentAddPlannerFinishedAddTests
             CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-5),
         };
 
-        var pending = await Planner(cache.Object).IsFinalizationPendingAsync(job, "idem-141", CancellationToken.None);
+        var pending = await Planner(cache.Object).IsFinalizationPendingAsync(job, Guid.NewGuid(), "idem-141", CancellationToken.None);
 
         pending.Should().BeFalse("the worker has recorded its outcome; the children are there to be counted");
     }
@@ -63,7 +63,7 @@ public class EmailAttachmentAddPlannerFinishedAddTests
             CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-5),
         };
 
-        (await Planner(Mock.Of<ITenantCache>()).IsFinalizationPendingAsync(job, "idem-141", CancellationToken.None))
+        (await Planner(Mock.Of<ITenantCache>()).IsFinalizationPendingAsync(job, Guid.NewGuid(), "idem-141", CancellationToken.None))
             .Should().BeTrue("unchanged: the worker has not finished");
     }
 
@@ -71,6 +71,7 @@ public class EmailAttachmentAddPlannerFinishedAddTests
     public async Task AFirstSaveThatEndedWithoutAllItsAttachments_IsNotPending()
     {
         const string key = "idem-4848";
+        var eml = Guid.NewGuid();
         var cache = new InMemoryTenantCache();
         var job = new JobStatusResponse
         {
@@ -81,16 +82,18 @@ public class EmailAttachmentAddPlannerFinishedAddTests
             CompletedPhases = new List<CompletedPhase>(),
             CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-40),
         };
-        (await Planner(cache).IsFinalizationPendingAsync(job, key, CancellationToken.None)).Should().BeTrue("no attempt has ended it yet");
+        (await Planner(cache).IsFinalizationPendingAsync(job, eml, key, CancellationToken.None)).Should().BeTrue("no attempt has ended it yet");
 
         // The mark the worker sets on its last attempt (UploadFinalizationAttachmentsNotSavedTests runs the worker's side).
         await cache.SetAsync(
             UploadFinalizationWorker.TenantIdForCache(new ConfigurationBuilder().Build()), UploadFinalizationWorker.ProcessedMarkResource,
-            UploadFinalizationWorker.EmailItselfDoneKey(key), UploadFinalizationWorker.ProcessedMarkVersion, Guid.NewGuid().ToString(),
+            UploadFinalizationWorker.EmailItselfDoneKey(key, eml), UploadFinalizationWorker.ProcessedMarkVersion, Guid.NewGuid().ToString(),
             TimeSpan.FromMinutes(1), ct: CancellationToken.None);
 
-        (await Planner(cache).IsFinalizationPendingAsync(job, key, CancellationToken.None))
+        (await Planner(cache).IsFinalizationPendingAsync(job, eml, key, CancellationToken.None))
             .Should().BeFalse("saving again may add the missing attachment at once");
+        (await Planner(cache).IsFinalizationPendingAsync(job, Guid.NewGuid(), key, CancellationToken.None))
+            .Should().BeTrue("another person's save of the same email has the same key and may still run");
     }
 
     private static EmailAttachmentAddPlanner Planner(ITenantCache cache)

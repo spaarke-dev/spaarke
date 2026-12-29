@@ -538,8 +538,10 @@ public class EmailAttachmentAddPlanner
     /// queued an attachments-only finalization (<see cref="AttachmentsQueuedPhase"/>). A read that faults throws: the caller
     /// answers the save as a duplicate.
     /// </remarks>
+    /// <param name="emlDocumentId">The <c>.eml</c> <paramref name="job"/> created.</param>
     public async Task<bool> IsFinalizationPendingAsync(
         JobStatusResponse job,
+        Guid emlDocumentId,
         string idempotencyKey,
         CancellationToken cancellationToken)
     {
@@ -565,7 +567,7 @@ public class EmailAttachmentAddPlanner
             mark = await _cache.GetAsync<string>(
                 UploadFinalizationWorker.TenantIdForCache(_configuration),
                 resource: UploadFinalizationWorker.ProcessedMarkResource,
-                id: UploadFinalizationWorker.EmailItselfDoneKey(messageKey),
+                id: UploadFinalizationWorker.EmailItselfDoneKey(messageKey, emlDocumentId),
                 version: UploadFinalizationWorker.ProcessedMarkVersion,
                 ct: cancellationToken);
         }
@@ -1296,12 +1298,22 @@ public class EmailAttachmentAddPlanner
         return targets;
     }
 
+    private static bool IsFilingColumn(DocumentLinkField field) =>
+        EmailDocumentFilingMap.OwnedColumns.Contains(field.LogicalName, StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsPickColumn(DocumentLinkField field) => string.Equals(
+        DocumentAssociationMap.AssociationFieldFor(field.TargetEntityLogicalName)?.LogicalName, field.LogicalName,
+        StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A record link (an IP right, an agreement) that is neither filing nor pick: it can narrow the email, and a child would lose
+    /// it. Not the communication, which is carried, nor <c>sprk_email</c>, which names the email's own activity.</summary>
+    private static bool HasALinkNoCreateHereWrites(Microsoft.Xrm.Sdk.Entity emlRow) => DocumentLinkFields.All.Any(field =>
+        !IsFilingColumn(field) && !IsPickColumn(field) && field.LogicalName is not (RelatedCommunicationColumn or "sprk_email")
+        && emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(field.LogicalName) is { } link && link.Id != Guid.Empty);
+
     private static List<(string Column, Microsoft.Xrm.Sdk.EntityReference Record)> PicksBesideTheFilingOf(Microsoft.Xrm.Sdk.Entity emlRow) =>
         DocumentLinkFields.All
-            .Where(field => !EmailDocumentFilingMap.OwnedColumns.Contains(field.LogicalName, StringComparer.OrdinalIgnoreCase)
-                && string.Equals(
-                    DocumentAssociationMap.AssociationFieldFor(field.TargetEntityLogicalName)?.LogicalName, field.LogicalName,
-                    StringComparison.OrdinalIgnoreCase))
+            .Where(field => !IsFilingColumn(field) && IsPickColumn(field))
             .Select(field => (field.LogicalName, Record: emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(field.LogicalName)))
             .Where(link => link.Record is { } record && record.Id != Guid.Empty)
             .Select(link => (link.LogicalName, link.Record!))
@@ -1330,8 +1342,11 @@ public class EmailAttachmentAddPlanner
 
         var targets = TargetsOf(row);
         var communication = CommunicationOf(row);
-        if (!EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = "probe", ContainerId = "probe" }, targets))
+        if (!EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = "probe", ContainerId = "probe" }, targets)
+            || HasALinkNoCreateHereWrites(row))
+        {
             return null;
+        }
 
         // What the create writes as the save's pick, not as the communication's filing: a pick the filing map does not own (a To Do),
         // and any filing when there is no communication. It names one record, in the column the pick's map gives its table.

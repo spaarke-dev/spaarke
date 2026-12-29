@@ -95,6 +95,22 @@ public class UploadFinalizationAttachmentsNotSavedTests
         world.JobUpdates[^1].Status.Should().Be(Completed);
     }
 
+    [Fact(DisplayName = "#4848: another person's save of the same email gets its own email record after the first one failed")]
+    public async Task TheSameKeyForAnotherDocument_IsNotTakenForDone()
+    {
+        var world = TwoAttachments();
+        FailUploads(world, Other, times: int.MaxValue);
+        var message = world.Message(world.Payload(selection: null)) with { MaxAttempts = 1 };
+        await world.Worker.ProcessAsync(message, CancellationToken.None);
+        Artifacts(world).Should().Be(1);
+
+        var other = JsonSerializer.SerializeToNode(message.Payload)!.AsObject();
+        other["DocumentId"] = Guid.NewGuid();
+        await world.Worker.ProcessAsync(message with { Payload = JsonSerializer.SerializeToElement(other) }, CancellationToken.None);
+
+        Artifacts(world).Should().Be(2);
+    }
+
     [Fact(DisplayName = "#4848: a first save whose attachments have no owner team fails with their names; nothing is created without an owner")]
     public async Task NoOwnerTeam_FailsTheFirstSave()
     {
@@ -227,7 +243,7 @@ public class UploadFinalizationAttachmentsNotSavedTests
         log.Lines.Should().ContainSingle(l => l.Contains(afterCreate));
     }
 
-    public static TheoryData<string> Undecidable => new() { "to do beside a filing", "related link without a communication", "gone", "unreadable", "no team", "two direct records", "unknown level" };
+    public static TheoryData<string> Undecidable => new() { "a link no create writes", "to do beside a filing", "related link without a communication", "gone", "unreadable", "no team", "two direct records", "unknown level" };
 
     [Theory(DisplayName = "#4848: when a retry cannot create the attachment like the email is now, nothing is created and the job says so")]
     [MemberData(nameof(Undecidable))]
@@ -247,6 +263,7 @@ public class UploadFinalizationAttachmentsNotSavedTests
                 row["sprk_matter"] = null;
                 row["sprk_relatedmatter"] = new EntityReference("sprk_matter", S.World.PickedMatter);
                 break;
+            case "a link no create writes": row["sprk_relatedvendororg"] = new EntityReference("sprk_organization", Guid.NewGuid()); break;
             case "gone": world.Pointers.Rows.Remove(("sprk_document", S.EmlDocumentId)); break;
             case "unreadable": row["ownerid"] = "not a reference"; break;
             case "no team": row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid()); break;

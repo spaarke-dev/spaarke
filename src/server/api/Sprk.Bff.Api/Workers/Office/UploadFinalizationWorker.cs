@@ -80,9 +80,11 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
     /// <summary>
     /// #4848: the key of a second <see cref="ProcessedMarkResource"/> mark, for a first save that ended without all its attachments: the
-    /// email itself is done, its artifact included. The save's own mark stays unset, so the message can be sent again.
+    /// email itself is done, its artifact included. The save's own mark stays unset, so the message can be sent again. It names the
+    /// document: two people's saves of one email to one record have the same message key, and each has its own <c>.eml</c>.
     /// </summary>
-    internal static string EmailItselfDoneKey(string messageKey) => $"{messageKey}:email-itself";
+    internal static string EmailItselfDoneKey(string messageKey, Guid emlDocumentId) =>
+        $"{messageKey}:email-itself:{emlDocumentId:N}";
 
     /// <summary>The schema version of the <see cref="ProcessedMarkResource"/> mark.</summary>
     internal const int ProcessedMarkVersion = 1;
@@ -379,7 +381,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
             // Step 7.5: Create artifact records (EmailArtifact or AttachmentArtifact). #4848: not again when an earlier run of this
             // message made them and ended without all attachments.
-            if (!await IsAlreadyProcessedAsync(EmailItselfDoneKey(message.IdempotencyKey), cancellationToken))
+            if (!await IsAlreadyProcessedAsync(EmailItselfDoneKey(message.IdempotencyKey, documentId), cancellationToken))
             {
                 await CreateArtifactRecordsAsync(
                     payload,
@@ -390,7 +392,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
             // Step 8: Mark as processed (idempotency). Not without its attachments: a dead-lettered message sent again must run.
             await MarkAsProcessedAsync(
-                attachmentsNotSaved is null ? message.IdempotencyKey : EmailItselfDoneKey(message.IdempotencyKey),
+                attachmentsNotSaved is null ? message.IdempotencyKey : EmailItselfDoneKey(message.IdempotencyKey, documentId),
                 documentId, cancellationToken);
 
             // Step 9: Update job status to uploaded
