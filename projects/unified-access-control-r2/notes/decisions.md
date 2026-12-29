@@ -3888,3 +3888,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4912 (IP) landed 6e1e4fc08fd65c5ca91257e97074557f3458e384, verified. The stricter checks are PR 4914 (agreed 406c5d77e2); five more IP setup scripts follow with shared functions.
 - 2026-12-29 PR 4914 (IP) landed 35b1c51131fc9c98f06a1731e7a309b04fe798f6, verified (exactly the agreed head).
 - 2026-12-29 PR 4908 (shared sign-in library) landed f636406ab5958b6b9bd8feee369a0032de3c93b5, verified (exactly the agreed head).
+- 2026-12-29 System alerts 023c (list of held e-mails): shape at 7e03e20ef7 agreed with conditions, given by message; code may start; one Opus pass, full SHA.
