@@ -116,21 +116,25 @@ internal static class IpRenewalHistorySource
         return answer.Entities.FirstOrDefault()?.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id;
     }
 
+    /// <summary>Whether <paramref name="person"/> may read every one of <paramref name="columns"/> of the renewal rows. No answer throws: it is not "no".</summary>
+    internal static Task<bool> MayReadColumnsAsync(
+        IGenericEntityService entities, Guid person, IReadOnlyCollection<string> columns, CancellationToken ct) =>
+        MayReadColumnsAsync(entities, person, IpRenewalPeriodWriter.Table, columns, ct);
+
     /// <summary>
-    /// Whether <paramref name="person"/> may read every one of <paramref name="columns"/>: each that the table's metadata does not say is open has to be proven
-    /// (<see cref="ColumnReadProof"/>). No answer throws: it is not "no".
+    /// The same for <paramref name="table"/>: each column that the table's metadata does not say is open has to be proven (<see cref="ColumnReadProof"/>).
     /// </summary>
     internal static async Task<bool> MayReadColumnsAsync(
-        IGenericEntityService entities, Guid person, IReadOnlyCollection<string> columns, CancellationToken ct)
+        IGenericEntityService entities, Guid person, string table, IReadOnlyCollection<string> columns, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(columns);
-        var metadata = await entities.GetColumnMetadataAsync(IpRenewalPeriodWriter.Table, ct).ConfigureAwait(false);
+        var metadata = await entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
         if (metadata is not { Count: > 0 })
-            throw new InvalidOperationException("The columns of the renewal rows were not answered.");
+            throw new InvalidOperationException("The columns of the table were not answered.");
         var secured = columns.Where(c => metadata.GetValueOrDefault(c)?.IsSecured != false).ToList();
         var proven = await ColumnReadProof.ProvenAsync(
-            new SdkColumnReadPermissionSource(entities), person, IpRenewalPeriodWriter.Table, secured, orAdministrator: true, ct).ConfigureAwait(false);
+            new SdkColumnReadPermissionSource(entities), person, table, secured, orAdministrator: true, ct).ConfigureAwait(false);
         return secured.All(proven.Contains);
     }
 

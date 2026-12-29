@@ -64,7 +64,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// every reinstatement record (asked before the record is checked). One "no" and the history is one that cannot be read
 /// (<see cref="IpRenewalHistory.Withheld{T}"/>), whole; no answer is handled as for any other question, and it wins over a "no". The table and the columns are
 /// asked once for a read or a batch (<see cref="PersonRights"/>), the records of one read at most
-/// <see cref="CallerRecordAccessProbe.MaxConcurrentRecordLookups"/> at once. A background run is not asked.</para>
+/// <see cref="CallerRecordAccessProbe.MaxConcurrentRecordLookups"/> at once. <c>dates.nextRenewal</c> of the document's right goes with the right's own renewal facts, not
+/// with its parent's: a person has it only when that history can be read and they may read the column. A background run is not asked.</para>
 /// <para><b>Logs</b> carry ids, counts and codes only (NFR-04, ADR-015); never a number, a title or a name.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.UnavailableIpFactSource"/> is the engine's placeholder for
 /// this very port (replaced by DI order, not edited); <see cref="CallerRecordAccessProbe"/> (the access question), <see cref="IpWizardRunWriter"/>
@@ -86,7 +87,7 @@ internal sealed class IpFactSource : IIpFactSource
     [
         "sprk_familyid", "sprk_parentrightid", "sprk_filingtypeid", "sprk_officeid", "sprk_stageid", "sprk_closedreasonid", "sprk_lifecycle",
         "sprk_filingdate", "sprk_publicationdate", "sprk_grantdate", "sprk_allowancedate", "sprk_nationalphaseentrydate", "sprk_registrationdate",
-        "sprk_designationdate", "sprk_expirydate", "sprk_nextrenewaldate", "sprk_entitysize", "sprk_markform", "sprk_kindofmark",
+        "sprk_designationdate", "sprk_expirydate", IpRenewalPeriodWriter.NextRenewalDateColumn, "sprk_entitysize", "sprk_markform", "sprk_kindofmark",
         "sprk_languagecode", "sprk_claimscount", "sprk_applicationnumbernorm", "sprk_publicationnumbernorm", "sprk_registrationnumbernorm",
         "sprk_internationalnumbernorm", "sprk_identitynumbernorm", "sprk_identitydiscriminator", "sprk_annuityproviderid",
         "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon", "sprk_filingbatchid", "sprk_targetfilingdate",
@@ -247,7 +248,8 @@ internal sealed class IpFactSource : IIpFactSource
     /// <param name="Id">The person's <c>systemuserid</c>.</param>
     /// <param name="RenewalTable">Whether they hold Read on the renewal table.</param>
     /// <param name="RenewalColumns">Whether they may read every renewal column the history is judged from.</param>
-    private sealed record PersonRights(Guid Id, OneAnswer RenewalTable, OneAnswer RenewalColumns);
+    /// <param name="NextRenewalDate">Whether they may read the right's next renewal date.</param>
+    private sealed record PersonRights(Guid Id, OneAnswer RenewalTable, OneAnswer RenewalColumns, OneAnswer NextRenewalDate);
 
     /// <summary>A question that is asked when it is needed, and once: its answer is kept, "no answer" included, which throws every time as in
     /// <see cref="MayReadAsync"/>. What the question itself throws (the caller's cancellation) is not kept. For one read or batch, never at the same time.</summary>
@@ -272,18 +274,24 @@ internal sealed class IpFactSource : IIpFactSource
 
     private PersonRights RightsOf(Guid person) => new(person,
         new OneAnswer(IpRenewalHistorySource.EntitySet, ct => _probe.PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync(person, IpRenewalHistorySource.ReadPrivilege, ct)),
-        new OneAnswer(IpRenewalHistorySource.EntitySet, async ct =>
+        new OneAnswer(IpRenewalHistorySource.EntitySet, ct =>
+            OrNoAnswerAsync(IpRenewalHistorySource.EntitySet, IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RenewalColumns, ct), ct)),
+        new OneAnswer(RightEntitySet, ct =>
+            OrNoAnswerAsync(RightEntitySet, IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RightTable, [IpRenewalPeriodWriter.NextRenewalDateColumn], ct), ct)));
+
+    /// <summary>The <paramref name="answer"/> about columns of <paramref name="entitySet"/>, null for no answer.</summary>
+    private async Task<bool?> OrNoAnswerAsync(string entitySet, Task<bool> answer, CancellationToken ct)
+    {
+        try
         {
-            try
-            {
-                return await IpRenewalHistorySource.MayReadColumnsAsync(_entities, person, RenewalColumns, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning("IP facts: no answer about the renewal columns | ExceptionType: {ExceptionType}", ex.GetType().Name);
-                return null;
-            }
-        }));
+            return await answer.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("IP facts: no answer about the columns | EntitySet: {EntitySet} | ExceptionType: {ExceptionType}", entitySet, ex.GetType().Name);
+            return null;
+        }
+    }
 
     /// <summary>
     /// The keys of <paramref name="recordsOf"/> whose every record the person may read, in their order. Each record is asked once, a few at a time, and all are
@@ -503,6 +511,9 @@ internal sealed class IpFactSource : IIpFactSource
             IpRenewalHistorySource.LogPersonRowsWithApplication(_logger, owner, history);
         }
 
+        var nextRenewalUnavailable = reader is not null
+            && (histories[subject.Id] is not IpRenewalJudgedHistory<IpFactRenewal>.Readable || !await reader.NextRenewalDate.GetAsync(ct).ConfigureAwait(false));
+
         IReadOnlyList<IpPartyRules.OwnershipRow> familyOwners = [];
         IReadOnlyList<IpPartyRules.OwnershipRow> rightOwners = [];
         var ownershipColumns = new[]
@@ -541,6 +552,7 @@ internal sealed class IpFactSource : IIpFactSource
             Classes = classes,
             DesignItems = designItems,
             RenewalHistories = histories,
+            NextRenewalUnavailable = nextRenewalUnavailable,
             Reinstatements = renewalOwners.ToDictionary(r => r, r => reinstatements.GetValueOrDefault(r) ?? new IpLastingReinstatement.None()),
             FamilyOwnership = familyOwners,
             RightOwnership = rightOwners,
@@ -714,7 +726,7 @@ internal sealed class IpFactSource : IIpFactSource
         RegistrationDate = Date(e, "sprk_registrationdate"),
         DesignationDate = Date(e, "sprk_designationdate"),
         ExpiryDate = Date(e, "sprk_expirydate"),
-        NextRenewalDate = Date(e, "sprk_nextrenewaldate"),
+        NextRenewalDate = Date(e, IpRenewalPeriodWriter.NextRenewalDateColumn),
         EntitySize = Opt(e, "sprk_entitysize"),
         MarkForm = Opt(e, "sprk_markform"),
         KindOfMark = Opt(e, "sprk_kindofmark"),

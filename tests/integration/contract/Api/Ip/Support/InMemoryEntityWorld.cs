@@ -26,6 +26,8 @@ public sealed class InMemoryEntityWorld
         Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ApplicationIdentity);
         Entities.Setup(e => e.GetColumnMetadataAsync("sprk_iprenewal", It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => IpFactSource.RenewalColumns.ToDictionary(c => c, c => new ColumnMetadata(c, null, null, SecuredRenewalColumns.Contains(c), null)));
+        Entities.Setup(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new Dictionary<string, ColumnMetadata> { ["sprk_nextrenewaldate"] = new("sprk_nextrenewaldate", null, null, NextRenewalDateIsSecured, null) });
         Entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) =>
             {
@@ -41,6 +43,9 @@ public sealed class InMemoryEntityWorld
 
     /// <summary>The columns of <c>sprk_iprenewal</c> that are field-secured; none by default.</summary>
     public HashSet<string> SecuredRenewalColumns { get; } = [];
+
+    /// <summary>Whether <c>sprk_ipright.sprk_nextrenewaldate</c> is field-secured; not by default.</summary>
+    public bool NextRenewalDateIsSecured { get; set; }
 
     /// <summary>The columns a field security profile grants Read on: the user's own profile, or one of a team of theirs.</summary>
     public List<(Guid User, string Table, string Column, bool ThroughTeam)> ColumnGrants { get; } = [];

@@ -35,7 +35,9 @@ public class IpFactSourceRenewalRightsTests
     private const string RowSet = "sprk_iprenewals";
     private const string RecordSet = "sprk_decisionrecords";
 
-    private static readonly string[] OfTheRight = ["renewal"];
+    private const string NextRenewal = "2027-07-15";
+
+    private static readonly string[] OfTheRight = ["renewal", "dates.nextRenewal"];
     private static readonly string[] OfTheParent = ["parent.lastPaidPeriod", "parent.lastPaidOn"];
     private static readonly string[] OfBoth = [.. OfTheRight, .. OfTheParent];
 
@@ -50,10 +52,12 @@ public class IpFactSourceRenewalRightsTests
         return scenario;
     }
 
-    /// <summary>The right is paid through period 2 and open in period 3; its parent is paid through period 5.</summary>
+    /// <summary>The right is paid through period 2 and open in period 3; its parent is paid through period 5. Both have a next renewal date.</summary>
     private static IpFactsScenario WithRows()
     {
         var scenario = WithoutRows();
+        scenario.World.Row("sprk_ipright", Right)["sprk_nextrenewaldate"] = InMemoryEntityWorld.Day(NextRenewal);
+        scenario.World.Row("sprk_ipright", Parent)["sprk_nextrenewaldate"] = InMemoryEntityWorld.Day("2027-08-01");
         Store(scenario, IpRenewalHistoryCases.Row(Right, 2, IpFactCodes.OutcomePaid));
         Store(scenario, IpRenewalHistoryCases.Row(Right, 3));
         Store(scenario, IpRenewalHistoryCases.Row(Parent, 5, IpFactCodes.OutcomePaid));
@@ -81,7 +85,7 @@ public class IpFactSourceRenewalRightsTests
 
     /// <summary>The parts of the document that hold renewal facts, as text.</summary>
     private static string[] RenewalFacts(JsonElement document) =>
-        [document.GetProperty("renewal").GetRawText(), document.GetProperty("parent").GetRawText(), string.Join(",", Unavailable(document))];
+        [document.GetProperty("renewal").GetRawText(), document.GetProperty("dates").GetProperty("nextRenewal").GetRawText(), document.GetProperty("parent").GetRawText(), string.Join(",", Unavailable(document))];
 
     /// <summary>The renewal facts named are left out, never null; the others are what <see cref="WithRows"/> holds.</summary>
     private static void AssertLeftOut(JsonElement document, params string[] expected)
@@ -90,6 +94,7 @@ public class IpFactSourceRenewalRightsTests
         document.TryGetProperty("renewal", out var renewal).Should().Be(!expected.Contains("renewal"), "left out, never null");
         if (!expected.Contains("renewal"))
             renewal.GetProperty("lastPaidPeriod").GetInt32().Should().Be(2);
+        document.GetProperty("dates").GetProperty("nextRenewal").GetString().Should().Be(expected.Contains("dates.nextRenewal") ? null : NextRenewal);
         var parent = document.GetProperty("parent");
         parent.GetProperty("rightId").GetString().Should().Be(Parent.ToString("D"), "the rest of the parent stays");
         parent.TryGetProperty("lastPaidOn", out _).Should().Be(!expected.Contains("parent.lastPaidOn"));
@@ -278,6 +283,68 @@ public class IpFactSourceRenewalRightsTests
         AssertLeftOut(await DocumentAsync(scenario, scenario.Insider()));
     }
 
+    [Theory(DisplayName = "Renewal rights: the next renewal date, field-secured, is given only to a person who may read that column; the renewal facts stay")]
+    [InlineData("nobody", false)]
+    [InlineData("another person", false)]
+    [InlineData("another table", false)]
+    [InlineData("their own profile", true)]
+    [InlineData("a team's profile", true)]
+    [InlineData("the administrator role", true)]
+    public async Task TheNextRenewalDate_HasItsOwnQuestion(string how, bool readable)
+    {
+        var scenario = WithRows();
+        scenario.World.NextRenewalDateIsSecured = true;
+        if (how == "the administrator role")
+            scenario.World.Administrators.Add(Caller);
+        else if (how != "nobody")
+            scenario.World.ColumnGrants.Add((how == "another person" ? IpRenewalHistoryCases.Person : Caller,
+                how == "another table" ? "sprk_iprenewal" : "sprk_ipright", "sprk_nextrenewaldate", how == "a team's profile"));
+
+        var document = await DocumentAsync(scenario, scenario.Insider());
+
+        AssertLeftOut(document, readable ? [] : ["dates.nextRenewal"]);
+        scenario.World.Row("sprk_ipright", Right).Attributes.Remove("sprk_nextrenewaldate");
+        var withoutADate = await DocumentAsync(scenario, scenario.Insider());
+        (withoutADate.GetRawText() == document.GetRawText()).Should().Be(!readable, "without Read the document is the same with and without a date");
+        (await DocumentAsync(scenario, scenario.Insider(), FactCaller.ForBackgroundRun())).TryGetProperty("unavailableFacts", out _).Should().BeFalse("a background run is not asked");
+    }
+
+    [Theory(DisplayName = "Renewal rights: the next renewal date goes with the right's own renewal facts, with the same document whether or not there is a date")]
+    [InlineData("the table")]
+    [InlineData("a row")]
+    [InlineData("a column")]
+    [InlineData("the reinstatement")]
+    [InlineData("a history that cannot be read")]
+    public async Task TheNextRenewalDate_GoesWithTheRenewalFacts(string without)
+    {
+        var answers = new List<string>();
+        foreach (var hasDate in new[] { true, false })
+        {
+            var scenario = WithRows();
+            if (!hasDate)
+                scenario.World.Row("sprk_ipright", Right).Attributes.Remove("sprk_nextrenewaldate");
+            var record = IpReinstatementSamples.Store(scenario.World, IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Right, 3))).Id;
+            if (without == "a history that cannot be read")
+                Store(scenario, IpRenewalHistoryCases.Row(Right, 4, creator: IpRenewalHistoryCases.OtherApplication));
+            var probe = scenario.Insider();
+            switch (without)
+            {
+                case "the table": WithoutTheTable(probe); break;
+                case "a row": probe.AnswerAppOnly(Caller, RowSet, IpRenewalHistoryCases.Row(Right, 3).Id, AccessRights.None); break;
+                case "a column": scenario.World.SecuredRenewalColumns.Add("sprk_outcome"); break;
+                case "the reinstatement": probe.AnswerAppOnly(Caller, RecordSet, record, AccessRights.None); break;
+            }
+
+            var document = await DocumentAsync(scenario, probe);
+
+            Unavailable(document).Should().StartWith(OfTheRight).And.OnlyHaveUniqueItems();
+            document.GetProperty("dates").GetProperty("nextRenewal").ValueKind.Should().Be(JsonValueKind.Null);
+            answers.Add(document.GetRawText());
+        }
+
+        answers.Distinct().Should().ContainSingle();
+    }
+
     // ── The reinstatement ──
 
     [Theory(DisplayName = "Renewal rights: without Read on a reinstatement's Decision Record the right's renewal facts are left out whole, and the reinstatement is not named")]
@@ -346,6 +413,8 @@ public class IpFactSourceRenewalRightsTests
         Store(scenario, IpRenewalHistoryCases.Row(other, 1, IpFactCodes.OutcomePaid));
         scenario.World.SecuredRenewalColumns.Add("sprk_outcome");
         scenario.World.ColumnGrants.Add((Caller, "sprk_iprenewal", "sprk_outcome", false));
+        scenario.World.NextRenewalDateIsSecured = true;
+        scenario.World.ColumnGrants.Add((Caller, "sprk_ipright", "sprk_nextrenewaldate", false));
         var probe = scenario.Insider();
 
         var batch = await SourceFor(scenario, _ => probe).Source.ReadManyAsync([Right, other, Parent], Now, UserCaller());
@@ -354,7 +423,8 @@ public class IpFactSourceRenewalRightsTests
         batch.Should().OnlyContain(b => !Unavailable(b.Document).Any() && b.Document.GetProperty("renewal").GetProperty("lastPaidPeriod").ValueKind == JsonValueKind.Number);
         probe.AppOnlyPrivilegeCalls.Should().Equal((Caller, IpFactsScenario.ReadRenewals));
         scenario.World.Entities.Verify(e => e.GetColumnMetadataAsync("sprk_iprenewal", It.IsAny<CancellationToken>()), Times.Once);
-        scenario.World.Queried.Count(t => t == "fieldpermission").Should().Be(1);
+        scenario.World.Entities.Verify(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>()), Times.Once);
+        scenario.World.Queried.Count(t => t == "fieldpermission").Should().Be(2, "one for each table");
     }
 
     [Fact(DisplayName = "Renewal rights: a question of a batch keeps its answer, no answer included; a cancelled question is asked again")]
@@ -428,6 +498,8 @@ public class IpFactSourceRenewalRightsTests
     [InlineData("no column in the metadata")]
     [InlineData("the column permissions")]
     [InlineData("the administrator role")]
+    [InlineData("the metadata of the next renewal date")]
+    [InlineData("the permissions of the next renewal date")]
     public async Task AQuestionWithoutAnAnswer_RefusesTheRead(string question)
     {
         var scenario = WithRows();
@@ -446,8 +518,14 @@ public class IpFactSourceRenewalRightsTests
             case "no column in the metadata":
                 scenario.World.Entities.Setup(e => e.GetColumnMetadataAsync("sprk_iprenewal", It.IsAny<CancellationToken>())).ReturnsAsync(new Dictionary<string, ColumnMetadata>());
                 break;
+            case "the metadata of the next renewal date":
+                scenario.World.Entities.Setup(e => e.GetColumnMetadataAsync("sprk_ipright", It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("dataverse"));
+                break;
             default:
-                scenario.World.SecuredRenewalColumns.Add("sprk_outcome");
+                if (question == "the permissions of the next renewal date")
+                    scenario.World.NextRenewalDateIsSecured = true;
+                else
+                    scenario.World.SecuredRenewalColumns.Add("sprk_outcome");
                 var table = question == "the administrator role" ? "role" : "fieldpermission";
                 scenario.World.QueryFault = query =>
                 {
@@ -510,6 +588,7 @@ public class IpFactSourceRenewalRightsTests
         IpReinstatementSamples.Store(scenario.World, IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Right, 3)));
         var whole = await DocumentAsync(scenario, scenario.Insider());
         scenario.World.SecuredRenewalColumns.UnionWith(IpFactSource.RenewalColumns);
+        scenario.World.NextRenewalDateIsSecured = true;
         scenario.World.Entities.Invocations.Clear();
         scenario.World.Queried.Clear();
         var probe = new CallerRecordAccessProbeDouble();
@@ -524,6 +603,11 @@ public class IpFactSourceRenewalRightsTests
         scenario.World.Entities.Verify(e => e.GetColumnMetadataAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         scenario.World.Queried.Count(t => t is "sprk_iprenewal").Should().Be(1);
         scenario.World.Queried.Count(t => t is "sprk_decisionrecord").Should().Be(1);
+
+        Store(scenario, IpRenewalHistoryCases.Row(Right, 4, creator: IpRenewalHistoryCases.OtherApplication));
+        var unreadable = await DocumentAsync(scenario, probe, FactCaller.ForBackgroundRun());
+        Unavailable(unreadable).Should().Equal("renewal");
+        unreadable.GetProperty("dates").GetProperty("nextRenewal").GetString().Should().Be(NextRenewal, "a background run has the stored date, whatever the history is");
     }
 
     // ── The access question of the engine's intake ──

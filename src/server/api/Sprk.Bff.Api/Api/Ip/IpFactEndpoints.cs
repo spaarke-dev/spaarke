@@ -53,6 +53,7 @@ public static class IpFactEndpoints
                 "unavailableFacts names the facts the document cannot give, and is present only when there is one: links and " +
                 "dates.earliestPriority while linksPending is true; renewal when the right's renewal history cannot be read, and " +
                 "parent.lastPaidPeriod and parent.lastPaidOn when the parent's cannot (these three are then absent, never null); " +
+                "dates.nextRenewal (then null) with renewal, or when the caller cannot read that date; " +
                 "and renewal.reinstatement when the right's latest reinstatement record is not one to be used. Identifiers, codes, dates and counts only. The caller must be able to read the right: otherwise 404, the same " +
                 "for an id that names no right. A related right (parent, child, designation, link end) the caller cannot read is absent, as if " +
                 "it did not exist.")

@@ -1420,6 +1420,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         {
             var row = IpRenewalHistoryCases.Row(NationalPart, 8, IpFactCodes.OutcomePaid);
             rows.Add(row.LogicalName, row.Id, row.Attributes.Select(a => (a.Key, (object?)a.Value)).ToArray());
+            rows.Row("sprk_ipright", NationalPart)["sprk_nextrenewaldate"] = InMemoryEntityWorld.Day("2028-03-31");
         }
 
         alsoStore?.Invoke(scenario);

@@ -271,7 +271,11 @@ public class IpFactEndpointsContractTests
         {
             var scenario = new IpFactsScenario();
             if (rows)
+            {
                 IpRenewalHistoryCases.Store(scenario.World, IpRenewalHistoryCases.ById("our intact rows"), IpFactsScenario.Open);
+                scenario.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_nextrenewaldate"] = InMemoryEntityWorld.Day("2027-07-15");
+            }
+
             var probe = scenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read);
             probe.AppOnlyHeldPrivileges[(IpFactsScenario.CallerSystemUser, IpFactsScenario.ReadRenewals)] = mayReadTheTable;
             var response = await ClientFor(scenario, probe).GetAsync($"/api/ip/rights/{IpFactsScenario.Open:D}/facts");
@@ -287,9 +291,11 @@ public class IpFactEndpointsContractTests
         body.Should().Be(await BodyAsync(rows: false, mayReadTheTable: false));
         using var document = JsonDocument.Parse(body);
         document.RootElement.TryGetProperty("renewal", out _).Should().BeFalse("left out, never null");
-        document.RootElement.GetProperty("unavailableFacts").EnumerateArray().Select(f => f.GetString()).Should().Equal("renewal");
+        document.RootElement.GetProperty("unavailableFacts").EnumerateArray().Select(f => f.GetString()).Should().Equal("renewal", "dates.nextRenewal");
+        document.RootElement.GetProperty("dates").GetProperty("nextRenewal").ValueKind.Should().Be(JsonValueKind.Null);
         using var allowed = JsonDocument.Parse(await BodyAsync(rows: true, mayReadTheTable: true));
         allowed.RootElement.GetProperty("renewal").GetProperty("lastPaidPeriod").GetInt32().Should().Be(3, "the control");
+        allowed.RootElement.GetProperty("dates").GetProperty("nextRenewal").GetString().Should().Be("2027-07-15");
         allowed.RootElement.TryGetProperty("unavailableFacts", out _).Should().BeFalse();
     }
 
