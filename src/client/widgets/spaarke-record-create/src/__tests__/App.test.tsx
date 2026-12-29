@@ -60,6 +60,7 @@ const defaultLookup = (args: Record<string, unknown>) => ok(lookupBody(String(ar
 
 function scriptedHost(script: HostScript) {
   const calls: Call[] = [];
+  const told: string[] = [];
   const gates: Array<(answer: ToolAnswer) => void> = [];
   const commitGates: Array<(answer: ToolAnswer) => void> = [];
   let draftIndex = 0;
@@ -89,6 +90,9 @@ function scriptedHost(script: HostScript) {
     callTool,
     openLink,
     requestDisplayMode: () => Promise.resolve(null),
+    updateModelContext: async text => {
+      told.push(text);
+    },
   };
   const release = async (answer: ToolAnswer) => {
     await waitFor(() => expect(gates.length).toBeGreaterThan(0));
@@ -103,7 +107,7 @@ function scriptedHost(script: HostScript) {
     });
   };
   const count = (name: string) => calls.filter(c => c.name === name).length;
-  return { calls, callTool, openLink, connection, release, releaseCommit, count };
+  return { calls, told, callTool, openLink, connection, release, releaseCommit, count };
 }
 
 const POLL = { intervalMs: 5, maxAttempts: 20, maxWaitMs: 10_000 };
@@ -357,6 +361,11 @@ describe('Create', () => {
         'sprk_PracticeArea@odata.bind': `/sprk_practicearea_refs(${PRACTICE_AREA_ID})`,
       },
     });
+    // The model is told once, with the record and the warning (#4850).
+    expect(host.told).toHaveLength(1);
+    expect(host.told[0]).toMatch(/matter is created in Spaarke: MAT-0042 Acme dispute/);
+    expect(host.told[0]).toContain(RECORD_ID);
+    expect(host.told[0]).toContain('File 2 of 2 was not saved.');
     // The wizard's own success screen lists the returned warnings.
     expect(await screen.findByText('File 2 of 2 was not saved.')).toBeInTheDocument();
 
@@ -436,6 +445,9 @@ describe('Create', () => {
     expect(await screen.findByText(new RegExp(commitUnknownDetail('matter').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
     expect(screen.queryByText('The host did not answer.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open in Spaarke' })).toBeNull();
+    // An unknown outcome is told as unknown, never as created or as not created (#4850).
+    expect(host.told).toHaveLength(1);
+    expect(host.told[0]).toMatch(/did not confirm/);
 
     await waitFor(() => expect(finishButton()).not.toBeDisabled());
     fireEvent.click(finishButton());
@@ -478,6 +490,7 @@ describe('Cancel', () => {
     fireEvent.click(cancelButton());
 
     expect(await screen.findByText('The create was cancelled. Nothing was created.')).toBeInTheDocument();
+    expect(host.told).toEqual(['The user pressed Cancel on the form to create the matter "Acme dispute". The create was cancelled. Nothing was created.']);
     expect(host.calls.filter(c => c.name === 'spaarke_commit_record_create').map(c => c.args)).toEqual([
       { draftId: DRAFT_ID, action: 'discard' },
     ]);

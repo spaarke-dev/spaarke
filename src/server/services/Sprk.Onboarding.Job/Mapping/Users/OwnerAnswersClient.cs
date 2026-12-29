@@ -2,6 +2,8 @@ using Azure.Core;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Onboarding.Job.Stages;
 
 namespace Sprk.Onboarding.Job.Mapping.Users;
 
@@ -21,6 +23,19 @@ public sealed class OnboardingBffOptions
     public string? Scope { get; set; }
 }
 
+/// <summary>What the owner-answers route says of a batch, beside the answers.</summary>
+/// <param name="Answers">The answer to each distinct question.</param>
+/// <param name="BatchStatus">The batch's status as the route read it; null when a call gave no response.</param>
+/// <param name="FallbackTeam">The batch's fallback team, or null when none is stated.</param>
+/// <param name="ConferringColumns">Per table asked about, the columns that give somebody access; null: not known.</param>
+/// <remarks>Component justification (CLAUDE.md section 11): Existing: <see cref="OwnerAnswer"/>, about one row. Extension: team and columns are
+/// the batch's. Cost of doing nothing: the job cannot state the team an approval rests on.</remarks>
+public sealed record OwnerAnswersResult(
+    IReadOnlyDictionary<OwnerQuestion, OwnerAnswer> Answers,
+    string? BatchStatus,
+    OwnerAnswersFallbackTeam? FallbackTeam,
+    IReadOnlyDictionary<string, IReadOnlySet<string>?> ConferringColumns);
+
 /// <summary>
 /// Asks the BFF's owner-answers route who owns the rows of a batch. The owner rule is the BFF's; the response is read by
 /// <see cref="OwnerAnswersContract"/> only, and there is never a default owner: a question without an answer is
@@ -31,6 +46,58 @@ public sealed class OwnerAnswersClient(
     ILogger<OwnerAnswersClient> logger)
     : BatchAnswersClient<OwnerQuestion, OwnerAnswersResponse, OwnerAnswer>(http, credential, options, time, logger)
 {
+    /// <summary>The answer to each distinct question, and what the responses say of the batch itself.</summary>
+    /// <exception cref="StageRefusedException">Two responses differ in the batch's status, its team, the number of people in it or a table's
+    /// columns: <see cref="ImportBatchStore.ChangedCode"/>.</exception>
+    /// <exception cref="InvalidOperationException">A setting is missing.</exception>
+    /// <exception cref="ArgumentException">A question the route would refuse; nothing has been asked.</exception>
+    public async Task<OwnerAnswersResult> AskWithBatchAsync(
+        Guid batchId, IReadOnlyCollection<OwnerQuestion> questions, OwnerAnswerUse use, CancellationToken ct)
+    {
+        (string? Status, Guid? Team, int? People)? stated = null;
+        OwnerAnswersFallbackTeam? team = null;
+        var isWhole = true;
+        var columns = new Dictionary<string, IReadOnlySet<string>?>(StringComparer.Ordinal);
+        var answers = await AskAsync(batchId, questions, use, Take, ct).ConfigureAwait(false);
+        return new OwnerAnswersResult(answers, isWhole ? stated?.Status : null, isWhole ? team : null, columns);
+
+        void Take(OwnerAnswersResponse? response, IReadOnlyCollection<OwnerQuestion> asked)
+        {
+            if (response is null)
+            {
+                isWhole = false;
+            }
+            else
+            {
+                team = OwnerAnswersContract.ReadFallbackTeam(response, use);
+                var now = (response.BatchStatus, team?.Id, team?.EnabledPeople);
+                if (stated is { } before && before != now)
+                {
+                    throw new StageRefusedException(ImportBatchStore.ChangedCode);
+                }
+
+                stated = now;
+            }
+
+            foreach (var table in asked.Select(question => question.Table).Distinct(StringComparer.Ordinal))
+            {
+                var named = OwnerAnswersContract.ReadConferringColumns(response, table, use);
+                if (!columns.TryGetValue(table, out var before))
+                {
+                    columns[table] = named;
+                }
+                else if (named is null || before is null)
+                {
+                    columns[table] = null; // one call that does not know is enough
+                }
+                else if (!named.SetEquals(before))
+                {
+                    throw new StageRefusedException(ImportBatchStore.ChangedCode);
+                }
+            }
+        }
+    }
+
     protected override string Answers => "Owner answers";
 
     protected override string Route => "owner-answers";

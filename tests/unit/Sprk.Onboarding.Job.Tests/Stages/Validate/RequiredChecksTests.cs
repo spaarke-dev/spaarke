@@ -1,0 +1,75 @@
+using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Spaarke.Dataverse.Invariants;
+using Sprk.Onboarding.Job.Registry;
+using Sprk.Onboarding.Job.Registry.QualityRules;
+using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Validate;
+using Xunit;
+
+namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
+
+/// <summary>Task 034: what a report must hold, the rule that asks for a value, and the limits of the stage.</summary>
+public class RequiredChecksTests
+{
+    private static readonly TableDescriptor Matters = new TableDescriptorRegistry(TableDescriptorFile.Embedded(), RecordInvariants.Entries).Find("sprk_matter")!;
+    private static readonly RequiredRule Rule = new();
+
+    [Fact]
+    public void TheList_IsTheOneOfTheDesign()
+    {
+        RequiredChecks.Names.Should().Equal(
+            "schema", "unmappedCodeValues", "unresolvedUsers", "volume", "triggerPolicy", "referential", "sourceKeys", "dedupe", "plausibility",
+            "owners", "people", "invariants", "fieldMapping", "environment.role", "environment.automations");
+        RequiredChecks.NotBlocking.Should().BeEquivalentTo(["environment.role", "environment.automations"]);
+    }
+
+    [Theory]
+    [InlineData(new string[0], "it takes at least one column of the table")]
+    [InlineData(new[] { "sprk_mattername", "sprk_nosuchcolumn" }, "the table has no column 'sprk_nosuchcolumn'")]
+    [InlineData(new[] { "sprk_mattername", "sprk_mattertype" }, null)]
+    public void Required_TakesColumnsOfTheTable(string[] arguments, string? problem) =>
+        Rule.CheckArguments(Matters, arguments).Should().Equal(problem is null ? [] : [problem]);
+
+    [Theory]
+    [InlineData("a", true)]
+    [InlineData(0L, true)]
+    [InlineData(false, true)]
+    [InlineData("", false)]
+    [InlineData(" \t", false)]
+    [InlineData(null, false)]
+    public void Required_ABlankIsNoValue(object? value, bool passes)
+    {
+        var row = new Dictionary<string, object?> { ["sprk_mattername"] = value, ["sprk_matternumber"] = "M-1" };
+
+        Rule.Judge(row, ["sprk_mattername", "sprk_matternumber"]).Should().Be(passes ? null : "There is no value for sprk_mattername.");
+    }
+
+    [Fact]
+    public void Required_NamesEveryColumnWithoutAValue() =>
+        Rule.Judge(new Dictionary<string, object?>(), ["sprk_mattername", "sprk_matternumber"]).Should().Be("There is no value for sprk_mattername, sprk_matternumber.");
+
+    [Theory]
+    [InlineData("0", false)]
+    [InlineData("-1", false)]
+    [InlineData("1", true)]
+    [InlineData(null, true)]
+    public void TheMostRowsOfABatch_IsAtLeastOne(string? configured, bool isValid)
+    {
+        using var services = new ServiceCollection().AddOnboardingValidation(
+            new ConfigurationBuilder().AddInMemoryCollection(configured is null ? [] : [new("Validation:MaxRowsPerBatch", configured)]).Build()).BuildServiceProvider();
+
+        var read = () => services.GetRequiredService<IOptions<ValidationOptions>>().Value.MaxRowsPerBatch;
+
+        if (isValid)
+        {
+            read().Should().Be(configured is null ? 10_000_000 : 1);
+        }
+        else
+        {
+            read.Should().Throw<OptionsValidationException>().WithMessage("*Validation:MaxRowsPerBatch*");
+        }
+    }
+}

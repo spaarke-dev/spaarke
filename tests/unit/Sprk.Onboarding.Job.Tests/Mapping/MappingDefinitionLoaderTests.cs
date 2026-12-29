@@ -162,7 +162,7 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     // Columns the server owns are in no descriptor, so no rule fills them.
     [InlineData("sprk_highpriority: {", "ownerid: {", "ownerid: {", "The table 'sprk_matter' has no column 'ownerid' that a mapping may fill.")]
     [InlineData("sprk_highpriority: {", "overriddencreatedon: {", "overriddencreatedon: {", "The table 'sprk_matter' has no column 'overriddencreatedon' that a mapping may fill.")]
-    [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: sample_required.")]
+    [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: required, sample_required.")]
     [InlineData("args: [sprk_mattername]", "args: [sprk_nosuchcolumn]", "sprk_nosuchcolumn", "The quality rule 'sample_required': it takes one column of the table.")]
     [InlineData("key: [sprk_mattername,", "key: [sprk_nosuchcolumn,", "sprk_nosuchcolumn", "The table 'sprk_matter' has no column 'sprk_nosuchcolumn'")]
     [InlineData("  qualityRules:\n    patents:", "  qualityRules:\n    designs:", "    designs:", "The definition has no entity 'designs'.")]

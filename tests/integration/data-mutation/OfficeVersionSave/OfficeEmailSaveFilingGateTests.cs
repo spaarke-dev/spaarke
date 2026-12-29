@@ -79,7 +79,7 @@ public sealed class OfficeEmailSaveFilingGateTests
 
         var payload = SavedPayloadWithoutTeam(host, withAttachments: true, withoutDocumentId: false);
         (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(payload), CancellationToken.None)).IsSuccess
-            .Should().BeTrue("attachment failures never fail the save's job");
+            .Should().BeFalse("#4848: a first save whose attachments are not saved fails, and is retried");
 
         worker.Created.Should().BeEmpty(
             "a child of a filed .eml takes the .eml's owner; without it the owner would come from the pick, not the filing");

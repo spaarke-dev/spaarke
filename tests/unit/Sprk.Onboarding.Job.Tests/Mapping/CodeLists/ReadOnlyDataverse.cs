@@ -27,14 +27,18 @@ internal sealed class ReadOnlyDataverse : IGenericEntityService
     public Func<QueryExpression, EntityCollection>? Reads { get; set; }
 
     /// <summary>A column of a table; with options it is a choice.</summary>
-    public void Column(string table, string column, params int[] options)
+    public void Column(string table, string column, params int[] options) =>
+        Column(table, new ColumnMetadata(column, options.Length > 0 ? "Status" : "String", true, false, null, OptionValues: options.Length > 0 ? options : null));
+
+    /// <summary>A column of a table with every fact the test gives it.</summary>
+    public void Column(string table, ColumnMetadata metadata)
     {
         if (!_columns.TryGetValue(table, out var columns))
         {
             _columns[table] = columns = new Dictionary<string, ColumnMetadata>(StringComparer.OrdinalIgnoreCase);
         }
 
-        columns[column] = new ColumnMetadata(column, options.Length > 0 ? "Status" : "String", true, false, null, OptionValues: options.Length > 0 ? options : null);
+        columns[metadata.LogicalName] = metadata;
     }
 
     public Guid Row(string table, string column, string value)

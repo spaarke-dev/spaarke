@@ -2,7 +2,7 @@
 
 > **Portfolio**: [Project #4730](https://github.com/spaarke-dev/spaarke/issues/4730) · [Board #2](https://github.com/users/spaarke-dev/projects/2) · Epic [#432](https://github.com/spaarke-dev/spaarke/issues/432) — _registered 2026-12-26 by /devops-project-register_
 
-> **Status**: Ready to build. Design agreed and [spec](spec.md) written (2026-12-25), [plan](plan.md) and [27 tasks](tasks/TASK-INDEX.md) created (2026-12-26). No code yet, and nothing changed on any environment.
+> **Status**: Being built. Step 1 is on master (2026-12-28, off by default); see the [30 tasks](tasks/TASK-INDEX.md), the [spec](spec.md) and the [plan](plan.md).
 
 ## In plain language
 
