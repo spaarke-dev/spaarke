@@ -19,7 +19,7 @@
   108 `7d5e4db55a`. No ontology-owned file changed in 109. The shared code we call was read; the intake, docketing, onboarding and
   Outlook changes themselves were not reviewed.
 - **First night on 109, from telemetry (coordinator):** `signal-reevaluation` ran once (02:30Z, success); `system-alert-sweep` 38 of 38;
-  `notification-playbook-scheduler` 9 of 9. Our 5-minute job `todo-assignee-owner-reconciliation` was not named; asked the coordinator.
+  `notification-playbook-scheduler` 9 of 9. `todo-assignee-owner-reconciliation` (ours, every 5 minutes) 115 of 115.
 - **Job run history is in memory only** (`SchedulingModule`, checked in code): `sprk_backgroundjobrun` is empty by design and history is
   lost on restart. Check job runs in telemetry, not in that table.
 - Builds 101 to 107: the smaller ontology changes were read, no problem found. The large IP and onboarding additions to
