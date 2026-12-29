@@ -8,7 +8,9 @@
  *   3. Success: `onChanged` then `onClose` (the launcher refreshes the form when the dialog closes).
  *   4. Negative: a 400/403/404/409/500 is shown verbatim (ProblemDetails title and detail), the dialog stays open, and nothing
  *      else is sent; a 409 that says the right changed offers Reload (which reads the right again), no other 409 does; nor does another refusal,
- *      except the one of a filing date shown as the PCT application's; a change that got no answer may have been saved, and offers Reload; a 400 ip_base_date_required on a stage move offers Set dates.
+ *      except the one of a filing date shown as the PCT application's; a 400 ip_base_date_required on a stage move offers Set dates.
+ *      A change that got no answer, or that the server could not confirm, may have been saved: every section offers Reload, and nothing
+ *      can be sent until the right was read again. A refusal about one right is not shown on the next one.
  *   5. Negative: nothing is written through the data service (`Xrm.WebApi`) at any point; Apply is disabled while nothing changed.
  *   6. A right on a PCT phase route: the filing date is the international one, and its PCT application's date is shown, not edited.
  *      A filing type change into or out of those routes asks for the filing date, or shows the PCT application's.
@@ -389,6 +391,97 @@ describe('IpRightActionsDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  const NOT_CONFIRMED = {
+    title: 'The save could not be confirmed',
+    detail: 'The words of the server.',
+    errorCode: 'ip_save_not_confirmed',
+  };
+  const SECTIONS: Array<[string, string, () => unknown]> = [
+    ['Change stage', 'Change stage', () => choose(/^Stage/, G(21))],
+    [
+      'Set dates',
+      'Save dates',
+      () => fireEvent.change(screen.getByLabelText('Filing date'), { target: { value: '2026-01-15' } }),
+    ],
+    [
+      'Change key fields',
+      'Save key fields',
+      () =>
+        fireEvent.change(screen.getByRole('textbox', { name: 'Application number' }), {
+          target: { value: '16/200' },
+        }),
+    ],
+  ];
+
+  describe.each(SECTIONS)('%s', (section, save, change) => {
+    test.each<[string, () => Promise<Response>, string, string]>([
+      [
+        'got no answer',
+        async () => {
+          throw new TypeError('Failed to fetch');
+        },
+        'The change may have been saved',
+        'The server gave no answer. Reload to see the current values.',
+      ],
+      [
+        'could not be confirmed by the server',
+        async () => response(NOT_CONFIRMED, 500),
+        NOT_CONFIRMED.title,
+        NOT_CONFIRMED.detail,
+      ],
+    ])(
+      'a change that %s: Reload is offered, and nothing can be sent until the right was read again',
+      async (...row) => {
+        const [, first, title, detail] = row;
+        let answer = first;
+        const { bff, data, onChanged, onClose } = renderDialog({ patchAnswer: () => answer() });
+        await ready();
+        fireEvent.click(screen.getByRole('tab', { name: section }));
+        change();
+        fireEvent.click(applyButton(save));
+
+        const alert = await screen.findByRole('alert');
+        expect(within(alert).getByText(title)).toBeInTheDocument();
+        expect(within(alert).getByText(detail)).toBeInTheDocument();
+        expect(applyButton(save)).toBeDisabled();
+        // No other section is a way around it.
+        screen.getAllByRole('tab').forEach(tab => expect(tab).toBeDisabled());
+        expect(onClose).not.toHaveBeenCalled();
+        expect(onChanged).not.toHaveBeenCalled();
+
+        // The read of the right is still running: nothing can be sent.
+        let answerRead: () => void = () => undefined;
+        data.retrieveRecord.mockImplementationOnce(
+          () => new Promise(resolve => (answerRead = () => resolve({ ...RIGHT_ROW })))
+        );
+        fireEvent.click(within(alert).getByRole('button', { name: 'Reload' }));
+        await waitFor(() => expect(data.retrieveRecord).toHaveBeenCalledTimes(2));
+        expect(applyButton(save)).toBeDisabled();
+        expect(bff.patches()).toHaveLength(1);
+
+        answerRead();
+        await ready();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        answer = async () => response(undefined, 204);
+        change();
+        fireEvent.click(applyButton(save));
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        expect(bff.patches()).toHaveLength(2);
+      }
+    );
+  });
+
+  test('a change that the server could not confirm: closing tells the launcher, which reads the right again', async () => {
+    const { onChanged, onClose } = renderDialog({ patchAnswer: async () => response(NOT_CONFIRMED, 500) });
+    await ready();
+    choose(/^Stage/, G(21));
+    fireEvent.click(applyButton('Change stage'));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   test('a change that certainly was not sent says so, without Reload, and closing tells nothing', async () => {
     const { onChanged, onClose } = renderDialog({
       patchAnswer: async () => {
@@ -614,19 +707,21 @@ describe('IpRightActionsDialog: the international filing date', () => {
     });
     const onClose = jest.fn();
     const onChanged = jest.fn();
-    renderWithProviders(
+    const dialogFor = (rightId: string) => (
       <IpRightActionsDialog
         open
         onClose={onClose}
         onChanged={onChanged}
-        rightId={RIGHT}
+        rightId={rightId}
         dataService={data.dataService}
         authenticatedFetch={bff.fetch}
         bffBaseUrl="https://bff.test"
         embedded={over.embedded}
       />
     );
-    return { bff, data, onClose, onChanged, write: data.write };
+    const view = renderWithProviders(dialogFor(RIGHT));
+    const openRight = (rightId: string) => view.rerender(dialogFor(rightId));
+    return { bff, data, onClose, onChanged, write: data.write, openRight };
   }
   const PCT: Parent = { code: 'WO-PAT-PCT', date: '2024-05-06' };
   const NO_DATE: Parent = { code: 'WO-PAT-PCT', date: null };
@@ -672,9 +767,9 @@ describe('IpRightActionsDialog: the international filing date', () => {
       fireEvent.change(screen.getByLabelText('National-phase entry date'), { target: { value: '2026-02-02' } });
 
     describe.each<[string, string | null, string]>([
-      ['another date', '2026-02-01', 'The filing date stays 2026-02-01.'],
-      ['no date', null, 'This right stays without a filing date.'],
-    ])('a right with %s than its PCT application', (_how, stored, stays) => {
+      ['with another filing date than its PCT application', '2026-02-01', 'The filing date stays 2026-02-01.'],
+      ['without a filing date, under a PCT application that has one', null, 'This right stays without a filing date.'],
+    ])('a right %s', (_how, stored, stays) => {
       async function openSetDates(patchAnswer?: () => Promise<Response>) {
         const rendered = renderRight({ ...PHASE_ROW, sprk_filingdate: stored }, PCT, { patchAnswer });
         await ready();
@@ -814,6 +909,27 @@ describe('IpRightActionsDialog: the international filing date', () => {
       await waitFor(async () => expect(await shownDate()).toHaveTextContent('7 June 2024'));
       expect(screen.getByRole('tab', { name: 'Set dates', selected: true })).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    test('a refusal about one right is not shown on the next one', async () => {
+      const { data, openRight } = renderRight({ ...PHASE_ROW, sprk_filingdate: '2026-02-01' }, PCT, {
+        patchAnswer: async () =>
+          response({ title: 'Invalid request', detail: 'Refused.', errorCode: 'ip_filing_date_not_pct' }, 400),
+      });
+      await ready();
+      openTab('Set dates');
+      fireEvent.click(applyButton('Save dates'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Refused\..*changed since this dialog read it/);
+
+      const first = (data.retrieveRecord as jest.Mock).getMockImplementation() as (t: string, id: string) => unknown;
+      (data.retrieveRecord as jest.Mock).mockImplementation(async (table: string, id: string) =>
+        id === G(7) ? { ...PHASE_ROW, sprk_name: 'The next right' } : first(table, id)
+      );
+      openRight(G(7));
+      await screen.findByText('The next right');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Refused\.|changed since this dialog read it/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
     });
 
     test('routes that could not be read are said, and the date keeps its plain name', async () => {

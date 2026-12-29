@@ -312,7 +312,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const [problem, setProblem] = React.useState<IIpActionProblem | null>(null);
   /** The change that was sent last had the filing date that the dialog showed as the parent's. */
   const [sentParentDate, setSentParentDate] = React.useState(false);
-  /** A change of this right got no answer, so what is behind the dialog may be old. */
+  /** It is not known whether a change of this right was saved, so what is behind the dialog may be old. */
   const maybeSaved = React.useRef(false);
   /** What the server said about the saved change; while there is any, the dialog shows only that. */
   const [notices, setNotices] = React.useState<readonly string[]>(NO_ITEMS);
@@ -369,6 +369,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   React.useEffect(() => {
     setNotices(NO_ITEMS);
     setFollowed(NO_ITEMS);
+    // What the server said about one right is not about the next one.
+    setProblem(null);
+    setSentParentDate(false);
     maybeSaved.current = false;
   }, [open, rightId]);
 
@@ -570,7 +573,10 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
 
   const staleRead = problem?.status === 409 && (!problem.code || CHANGED_SINCE_READ.includes(problem.code));
   const staleParentDate = sentParentDate && NOT_THE_PARENT_DATE.includes(problem?.code ?? '');
-  const canReload = staleRead || staleParentDate || problem?.mayBeSaved === true;
+  // Until the right is read again nothing else can be sent, and the message stays: the values shown here may be old.
+  const saveUnconfirmed = problem?.mayBeSaved === true;
+  const canReload = staleRead || staleParentDate || saveUnconfirmed;
+  const locked = busy || saveUnconfirmed;
   const dateSource = current ? (dateTypes.get(current.filingType.id) ?? null) : null;
 
   // ── Body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -634,8 +640,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         <TabList
           selectedValue={tab}
           onTabSelect={(_, data) => selectTab(data.value as IpRightActionsTab)}
-          // While it is not known whether the right was reinstated, its other values may be old.
-          disabled={busy || reinstatement.lost !== null}
+          // While it is not known whether the right was reinstated or changed, its other values may be old.
+          disabled={locked || reinstatement.lost !== null}
         >
           {(Object.keys(TAB_LABELS) as IpRightActionsTab[]).map(t => (
             <Tab key={t} value={t}>
@@ -661,7 +667,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
               setLapsedChoice(next);
               setProblem(null);
             }}
-            disabled={busy || reinstatement.lost !== null}
+            disabled={locked || reinstatement.lost !== null}
           />
         )}
         {reinstating && (
@@ -683,7 +689,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             }}
             form={stageForm}
             onChange={setStageForm}
-            disabled={busy}
+            disabled={locked}
           />
         )}
         {tab === 'dates' && (
@@ -694,7 +700,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
             again={datesAgain}
             onAgainChange={setDatesAgain}
             problem={datesProblem(datesForm)}
-            disabled={busy}
+            disabled={locked}
             source={dateSource}
             dateTypesError={loaded.dateTypesError}
             parentFilingDate={loaded.parentFilingDate}
@@ -713,7 +719,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
               setKeysForm(next);
             }}
             problem={keyFieldsProblem(keysForm) ?? filingDateWithTypeProblem(filingDateNeed, typeFilingDate)}
-            disabled={busy}
+            disabled={locked}
             dateTypesError={loaded.dateTypesError}
             filingDateNeed={filingDateNeed}
             filingDate={typeFilingDate}
@@ -724,7 +730,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     );
   }
 
-  const applyDisabled = reinstating ? !reinstatement.canSubmit : !current || body === null;
+  const applyDisabled = saveUnconfirmed || (reinstating ? !reinstatement.canSubmit : !current || body === null);
   const applyLabel = tab === 'stage' && lapsed ? LAPSED_APPLY_LABELS[lapsedChoice] : APPLY_LABELS[tab];
 
   const closeSaved = (

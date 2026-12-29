@@ -28,6 +28,7 @@ import { EARLIEST_DATAVERSE_DATE } from '../CreateIpRightWizard/ipRightService';
 import {
   IP_REINSTATEMENT_CODES,
   describePreview,
+  isNotConfirmed,
   type IIpReinstateForm,
   type IpFeeDateKind,
   type IpLapsedFee,
@@ -111,7 +112,7 @@ export const ReinstatementProblem: React.FC<IReinstatementProblemProps> = ({
           The server gave no clear answer. Try again to find out: it sends the same request, and a right that is already
           reinstated is not reinstated twice.
           {/* Any other answer may say that nothing was changed, and that is about the repeat only: the first request may have landed. */}
-          {lost.code === IP_REINSTATEMENT_CODES.notConfirmed && lost.detail && <div>{lost.detail}</div>}
+          {isNotConfirmed(lost) && lost.detail && <div>{lost.detail}</div>}
         </MessageBarBody>
         <MessageBarActions>
           <Button onClick={onRetry} disabled={busy}>
