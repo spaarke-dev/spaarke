@@ -10,11 +10,11 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Fix #4850 (Copilot says "unsaved" after Save) and #4851 (focus stays on the footer button after Next). In project scope, decided here under root CLAUDE.md sections 6 and 8.5. |
-| **Step** | Branch `task/mcp-r3-card-outcome-focus` from master `0a8d645cbe`; it also carries the notes of `task/mcp-r3-closeout-notes`. |
-| **Next Action** | (1) `widgets/shared/mcp/mcpHost.ts` + `mcpHostContext.ts`: optional `updateModelContext(text)`, never rejects (SDK `app.updateModelContext({content:[{type:'text',text}]})`; Chat and Cowork support it per Microsoft Learn, it starts no turn). Call it in `spaarke-record-card/src/confirm/ConfirmCard.tsx` (saved, cancelled) and `spaarke-record-create/src/App.tsx` (created, cancelled); an unknown outcome is never reported as saved. (2) `Spaarke.UI.Components/src/components/Wizard/WizardShell.tsx`: after a step change move focus to the content area. (3) Tests, one adversarial review, PR, SHA to the release coordinator for build 109. Then 049, 080, 090. Still open live: 30 MB files (agree a time first), high contrast, 20-page pre-fill timing, routing eval with the owner. |
+| **Task** | Live retest of #4850 and #4851 on DEV build 109, and a wording follow-up for #4850. PR #4855 is merged (`edbca08cb3`), server LIVE since 02:19Z 2026-12-29; the Console and wizard pages get their own LIVE from the release coordinator. |
+| **Step** | Live in Cowork on build 109: #4851 PASS in the create form (Enter twice on Next creates nothing; Tab goes to the first field). #4850: Copilot knows about Save (PRJ-000054), Cancel (PRJ-000055) and create (PRJ-000057), but after Save it searched, read the old text from the lagging index and doubted the save. Wording fix on branch `task/mcp-r3-outcome-wording`: PR opened 2026-12-28. |
+| **Next Action** | (1) Merge the wording PR when all checks and the unit-test verdict pass; SHA to the release coordinator; after its LIVE ask "Is that change saved?" again. (2) After the page LIVE of build 109: focus after Next in the Console, Create Matter, Create Project, Summarize Files. (3) Then 049, 080, 090. Still open live: 30 MB files (agree a time with the coordinator first), high contrast, 20-page pre-fill timing, routing eval with the owner. |
 
-DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055.
+DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055, PRJ-000057.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
 Cowork file upload in the browser: use the input with id `upload-file-button`; the other one blocks Send.
 

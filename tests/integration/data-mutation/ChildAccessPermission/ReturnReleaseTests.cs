@@ -382,11 +382,11 @@ public class ReturnReleaseTests
         var subject = Row(Limited, ("sprk_matter", "sprk_matter", matter));
         if (recorded)
             _world.Set(Document, subject, AccessInheritance.Column, new AccessInheritance([], false, Limited, false, null).Serialize());
-        var output = HeldOutput();
+        var output = HeldOutput(("sprk_matter", "sprk_matter", matter));
 
         await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
 
-        StoredLevel(output).Should().Be(Standard);
+        StoredLevel(output).Should().Be(Limited, "its own parent gives it");
         RecordOf(output).OwnPermission.Should().BeNull();
     }
 
@@ -396,11 +396,11 @@ public class ReturnReleaseTests
         var matter = Root("sprk_matter", Restricted);
         var subject = Row(Restricted, ("sprk_matter", "sprk_matter", matter));
         _world.Set(Document, subject, AccessInheritance.Column, new AccessInheritance([], false, Restricted, false, Limited).Serialize());
-        var output = HeldOutput();
+        var output = HeldOutput(("sprk_matter", "sprk_matter", matter));
 
         await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
 
-        StoredLevel(output).Should().Be(Limited);
+        RecordOf(output).OwnPermission.Should().Be(Limited);
     }
 
     [Fact]
@@ -470,11 +470,9 @@ public class ReturnReleaseTests
     }
 
     [Fact]
-    public async Task ReturnRelease_WithStandardSubjects_WritesWhatItAlwaysWrote_AndAsksNothingOfTheirParents()
+    public async Task ReturnRelease_WithStandardSubjects_WritesWhatItAlwaysWrote()
     {
-        var unreadable = Root("sprk_matter", Standard);
-        var subject = Row(Standard, ("sprk_matter", "sprk_matter", unreadable));
-        _world.FailingRowReadsOf("sprk_matter", unreadable).FailingQueriesOf("sprk_matter");
+        var subject = Row(Standard, ("sprk_matter", "sprk_matter", Root("sprk_matter", Standard)));
         var output = HeldOutput();
         var expected = RecordOf(output).WithoutOwnNarrowing().Serialize();
 
@@ -482,6 +480,18 @@ public class ReturnReleaseTests
 
         StoredLevel(output).Should().Be(Standard);
         _world.ValueOf<string>(Document, output, AccessInheritance.Column).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_WithAStandardSubjectUnderARecordThatCannotBeRead_HoldsThePlan()
+    {
+        var unreadable = Root("sprk_matter", Standard);
+        var subject = Row(Standard, ("sprk_matter", "sprk_matter", unreadable));
+        _world.FailingRowReadsOf("sprk_matter", unreadable).FailingQueriesOf("sprk_matter");
+        var output = HeldOutput();
+
+        (await PlanAsync([output], subject)).Held.Should().Be(SubjectLevelUnknown);
+        StoredLevel(output).Should().Be(Restricted);
     }
 
     [Fact]
@@ -563,6 +573,222 @@ public class ReturnReleaseTests
         var plan = await PlanAsync([output], Subject(subjectLevel));
 
         plan.Rows.Should().ContainSingle().Which.Withheld.Should().Be(withheld);
+    }
+
+    // ── Never looser than the subjects where each document is filed ──────────────────────────────────────────────
+
+    private const string LooserWhereFiled = CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled;
+    private const string SubjectLevelUnknown = CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown;
+
+    [Theory]
+    [InlineData(Limited, false)]
+    [InlineData(Restricted, false)]
+    [InlineData(Limited, true)]
+    [InlineData(Restricted, true)]
+    public async Task ReturnRelease_ASubjectLinkedToAStricterMatterThanTheOutputs_HoldsThePlan_AndTheRetryReleasesOnceItLoosened(int level, bool reconciled)
+    {
+        var request = Request(Root("sprk_matter", Standard));
+        var stricter = Root("sprk_matter", level);
+        var subject = Row(Standard, OnRequest(request));
+        var output = HeldOutput(OnRequest(request));
+        (await PlanAsync([output], subject)).IsHeld.Should().BeFalse("nobody linked the subject to a second record yet");
+        _world.Set(Document, subject, "sprk_matter", new EntityReference("sprk_matter", stricter));
+        if (reconciled)
+            await Resolver().RefreshInheritedAccessPermissionAsync(Document, subject);
+
+        var plan = await PlanAsync([output, HeldOutput(OnRequest(request))], subject);
+
+        plan.Held.Should().Be(LooserWhereFiled);
+        plan.Rows.Should().BeEmpty();
+        _transactions.Should().BeEmpty();
+        StoredLevel(output).Should().Be(Restricted);
+        RecordOf(output).OwnUntilReturn.Should().BeTrue();
+
+        _world.Set("sprk_matter", stricter, Column, new OptionSetValue(Standard));
+        if (reconciled)
+            await Resolver().RefreshInheritedAccessPermissionAsync(Document, subject);
+        (await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default)).Should().Be(1);
+        StoredLevel(output).Should().Be(Standard);
+    }
+
+    [Theory]
+    [InlineData(Limited)]
+    [InlineData(Restricted)]
+    public async Task ReturnRelease_SubjectAndOutputUnderTheSameStricterMatter_IsReleasedAsBefore(int level)
+    {
+        var request = Request(Root("sprk_matter", level));
+        var output = HeldOutput(OnRequest(request));
+        var expected = RecordOf(output).WithoutOwnNarrowing().Serialize();
+
+        (await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], Row(Standard, OnRequest(request))), default)).Should().Be(1);
+
+        StoredLevel(output).Should().Be(Standard, "the level written is the subjects' own, never one that a record above gives");
+        _world.ValueOf<string>(Document, output, AccessInheritance.Column).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_OneOutputFiledLooserThanTheSubject_HoldsThePlanForAll()
+    {
+        var strict = Request(Root("sprk_matter", Limited));
+
+        var plan = await PlanAsync([HeldOutput(OnRequest(strict)), HeldOutput(OnRequest(Request(Root("sprk_matter", Standard))))], Row(Standard, OnRequest(strict)));
+
+        plan.Held.Should().Be(LooserWhereFiled);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_TheStrictestSubjectWhereItIsFiled_Counts()
+    {
+        var request = Request(Root("sprk_matter", Standard));
+        var linked = Row(Standard, OnRequest(request), ("sprk_matter", "sprk_matter", Root("sprk_matter", Limited)));
+
+        (await PlanAsync([HeldOutput(OnRequest(request))], Row(Standard, OnRequest(request)), linked)).Held.Should().Be(LooserWhereFiled);
+        (await PlanAsync([HeldOutput(OnRequest(request))], linked, Row(Standard, OnRequest(request)))).Held.Should().Be(LooserWhereFiled);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_AnOutputReleasedEarlier_IsComparedToo()
+    {
+        var request = Request(Root("sprk_matter", Standard));
+        var subject = Row(Standard, OnRequest(request));
+        var output = HeldOutput(OnRequest(request));
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+        _world.Set(Document, subject, "sprk_matter", new EntityReference("sprk_matter", Root("sprk_matter", Limited)));
+
+        (await PlanAsync([output], subject)).Held.Should().Be(LooserWhereFiled);
+        StoredLevel(output).Should().Be(Standard);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_ALevelAnEarlierOutputOnlyTookFromItsParent_CountsAsTheParentIsNow()
+    {
+        var matter = Root("sprk_matter", Limited);
+        var subject = Row(Standard, ("sprk_matter", "sprk_matter", Root("sprk_matter", Limited)));
+        var output = HeldOutput(("sprk_matter", "sprk_matter", matter));
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+        StoredLevel(output).Should().Be(Limited);
+        _world.Set("sprk_matter", matter, Column, new OptionSetValue(Standard)); // the reconciler has not run yet
+
+        (await PlanAsync([output], subject)).Held.Should().Be(LooserWhereFiled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReturnRelease_TheHoldOfTheOutputAbove_IsNoLevel_WhenThePlanLiftsIt(bool parentFirst)
+    {
+        var parent = HeldOutput();
+        var child = HeldOutput(("sprk_parentdocument", Document, parent));
+        var subject = Row(Standard, ("sprk_matter", "sprk_matter", Root("sprk_matter", Limited)));
+
+        (await PlanAsync(parentFirst ? [parent, child] : [child, parent], subject)).Held.Should().Be(LooserWhereFiled);
+        (await PlanAsync([child], subject)).IsHeld.Should().BeFalse("a hold the plan does not lift still closes the output below it");
+    }
+
+    [Theory]
+    [InlineData("an event whose pair alone names a matter")]
+    [InlineData("a record that does not exist")]
+    [InlineData("a request whose pair is no id")]
+    [InlineData("a request filed under a record that does not exist")]
+    public async Task ReturnRelease_ASubjectNamesARecordThatWasNotRead_HoldsThePlan_AndTheRetryReleasesOnceItIsRead(string shape)
+    {
+        var matter = Root("sprk_matter", Standard);
+        var request = Request(matter);
+        var subject = Row(Standard, OnRequest(request));
+        var output = HeldOutput(OnRequest(Request(matter)));
+        var link = shape switch
+        {
+            "an event whose pair alone names a matter" => ("sprk_relatedevent", "sprk_event", EventWithPair(Root("sprk_matter", Standard))),
+            "a record that does not exist" => ("sprk_matter", "sprk_matter", Guid.NewGuid()),
+            _ => OnRequest(request),
+        };
+        _world.Set(Document, subject, link.Item1, new EntityReference(link.Item2, link.Item3));
+        if (shape == "a request whose pair is no id")
+            _world.Set("sprk_servicerequest", request, "sprk_regardingrecordid", "no id");
+        if (shape == "a request filed under a record that does not exist")
+            _world.Set("sprk_servicerequest", request, "sprk_regardingmatter", new EntityReference("sprk_matter", Guid.NewGuid()));
+
+        var plan = await PlanAsync([output], Row(Standard, OnRequest(request)), subject);
+
+        plan.Held.Should().Be(SubjectLevelUnknown);
+        plan.Rows.Should().BeEmpty();
+        StoredLevel(output).Should().Be(Restricted);
+
+        _world.Set(Document, subject, link.Item1, link.Item1 == "sprk_relatedservicerequest" ? new EntityReference("sprk_servicerequest", Request(matter)) : null);
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], subject), default);
+        StoredLevel(output).Should().Be(Standard);
+    }
+
+    [Fact]
+    public async Task ReturnRelease_OnARequestWhosePairNamesAContact_IsReleased()
+    {
+        var request = Request(Root("sprk_matter", Standard));
+        var type = Guid.NewGuid();
+        _world.Add("sprk_recordtype_ref", type, ("sprk_recordlogicalname", "contact"));
+        _world.Set("sprk_servicerequest", request, "sprk_regardingrecordid", Guid.NewGuid().ToString("D"));
+        _world.Set("sprk_servicerequest", request, "sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", type));
+        var output = HeldOutput(OnRequest(request));
+
+        await Resolver().ExecuteReturnReleaseAsync(await PlanAsync([output], Row(Standard, OnRequest(request))), default);
+
+        StoredLevel(output).Should().Be(Standard);
+    }
+
+    [Theory]
+    [InlineData("a user's id and no type", null)]
+    [InlineData("an id that is no user's and no type", SubjectLevelUnknown)]
+    [InlineData("a type and no record", SubjectLevelUnknown)]
+    public async Task ReturnRelease_ASubjectInAThreadWithAPair(string pair, string? held)
+    {
+        var (thread, email, user) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _world.Add("systemuser", user);
+        _world.Add("sprk_communicationthread", thread, pair == "a type and no record"
+            ? ("sprk_regardingrecordtype_ref", new EntityReference("sprk_recordtype_ref", Guid.NewGuid()))
+            : ("sprk_regardingrecordid", (pair == "a user's id and no type" ? user : Guid.NewGuid()).ToString("D")));
+        _world.Add("sprk_communication", email, ("sprk_communicationthread", new EntityReference("sprk_communicationthread", thread)));
+
+        (await PlanAsync([HeldOutput()], Row(Standard, ("sprk_relatedcommunication", "sprk_communication", email)))).Held.Should().Be(held);
+    }
+
+    [Theory]
+    [InlineData("neither", null)]
+    [InlineData("a type and no record", SubjectLevelUnknown)]
+    [InlineData("a whole pair", null)]
+    public async Task ReturnRelease_ASubjectUnderAProjectWithAPair(string pair, string? held)
+    {
+        var project = Root("sprk_project", Standard);
+        var type = Guid.NewGuid();
+        _world.Add("sprk_recordtype_ref", type, ("sprk_recordlogicalname", "sprk_matter"));
+        if (pair != "neither")
+            _world.Set("sprk_project", project, "sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", type));
+        if (pair == "a whole pair")
+            _world.Set("sprk_project", project, "sprk_regardingrecordid", Root("sprk_matter", Standard).ToString("D"));
+
+        (await PlanAsync([HeldOutput()], Row(Standard, ("sprk_project", "sprk_project", project)))).Held.Should().Be(held);
+    }
+
+    [Theory]
+    [InlineData("an event whose pair alone names a matter")]
+    [InlineData("a request that does not exist")]
+    public async Task ReturnRelease_AnOutputNamesARecordThatWasNotRead_HoldsThePlan(string shape)
+    {
+        var matter = Root("sprk_matter", Standard);
+        var output = HeldOutput(shape == "a request that does not exist" ? OnRequest(Guid.NewGuid()) : ("sprk_relatedevent", "sprk_event", EventWithPair(matter)));
+
+        (await PlanAsync([HeldOutput(), output])).Held.Should().Be(LooserWhereFiled);
+        _transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReturnRelease_AnOutputThatCannotBeReadWhereItIsFiled_HoldsThePlan()
+    {
+        var request = Request(Root("sprk_matter", Standard));
+        var output = HeldOutput(OnRequest(request));
+        _world.FailingQueriesOf("sprk_servicerequest");
+
+        (await PlanAsync([output])).Held.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.ReadFailed);
+        (await PlanAsync([output], Row(Standard, OnRequest(request)))).Held.Should().Be(SubjectLevelUnknown);
+        StoredLevel(output).Should().Be(Restricted);
     }
 
     // ── A run that finishes without documents ───────────────────────────────────────────────────────────────────
@@ -658,6 +884,27 @@ public class ReturnReleaseTests
         var id = Guid.NewGuid();
         _world.OrdinaryRoot(table, id);
         _world.Set(table, id, Column, new OptionSetValue(value));
+        return id;
+    }
+
+    /// <summary>A service request under the matter.</summary>
+    private Guid Request(Guid matter)
+    {
+        var id = Guid.NewGuid();
+        _world.Add("sprk_servicerequest", id, ("sprk_regardingmatter", new EntityReference("sprk_matter", matter)));
+        return id;
+    }
+
+    private static (string Column, string Target, Guid Id) OnRequest(Guid request) => ("sprk_relatedservicerequest", "sprk_servicerequest", request);
+
+    /// <summary>An event that names the matter in its regarding pair and in no lookup.</summary>
+    private Guid EventWithPair(Guid matter)
+    {
+        var (id, type) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.Add("sprk_recordtype_ref", type, ("sprk_recordlogicalname", "sprk_matter"));
+        _world.OrdinaryChild("sprk_event", id);
+        _world.Set("sprk_event", id, "sprk_regardingrecordid", matter.ToString("D"));
+        _world.Set("sprk_event", id, "sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", type));
         return id;
     }
 

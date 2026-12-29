@@ -80,7 +80,9 @@ public class UploadFinalizationSameNameAttachmentsTests
 
         (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
         var paths = world.Drive.Paths.ToList();
-        (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).IsSuccess.Should().BeTrue();
+        // Delivered again as the first attempt: the creates are refused, and the retry that follows finds both saved.
+        (await world.Worker.ProcessAsync(world.Message(payload), CancellationToken.None)).Retryable.Should().BeTrue();
+        (await world.Worker.ProcessAsync(world.Message(payload) with { Attempt = 2 }, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         world.Drive.Paths.Should().BeEquivalentTo(paths, "a retry overwrites the same two items");
         paths.Should().BeEquivalentTo($"{EmlDocumentId:N}_{SameName}", $"{EmlDocumentId:N}_report (2).pdf");
@@ -272,6 +274,18 @@ public class UploadFinalizationSameNameAttachmentsTests
             Pointers.AddOrdinaryRecord("matter", PickedMatter);
             var resolver = Pointers.Build();
             services.AddScoped(_ => resolver);
+            services.AddSingleton(Pointers.EntityService!);
+            // #4848: the .eml row as the save left it (Payload), which a retry reads again.
+            var row = TestRecordContainerResolver.DocumentPointerWorld.Document(EmlDocumentId);
+            row["ownerid"] = new Microsoft.Xrm.Sdk.EntityReference("team", RecordOwnershipResolverDouble.DefaultTeamId);
+            row["sprk_matter"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_matter", PickedMatter);
+            row["sprk_relatedcommunication"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", SavedCommunication);
+            Pointers.Rows[("sprk_document", EmlDocumentId)] = row;
+            Pointers.Rows[("sprk_communication", SavedCommunication)] = new Microsoft.Xrm.Sdk.Entity("sprk_communication", SavedCommunication)
+            {
+                ["owningbusinessunit"] = new Microsoft.Xrm.Sdk.EntityReference(
+                    "businessunit", row.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("owningbusinessunit").Id),
+            };
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
             var provider = services.BuildServiceProvider();
 
@@ -312,7 +326,7 @@ public class UploadFinalizationSameNameAttachmentsTests
                 jobs.Object,
                 jobSubmission.Object,
                 new ConfigurationBuilder().Build(),
-                new RecordOwnershipResolverDouble());
+                OwnerTeams);
         }
 
         public EmailMetadata EmailMetadata { get; }
@@ -329,13 +343,18 @@ public class UploadFinalizationSameNameAttachmentsTests
 
         public Mock<JobSubmissionService> Submissions { get; }
 
+        /// <summary>#4848: who owns the children of a payload without a carried team (a null team: nobody).</summary>
+        public RecordOwnershipResolverDouble OwnerTeams { get; } = new();
+
         /// <summary>Every job row update the worker wrote: status, stage, error message.</summary>
         public List<(int? Status, string? Stage, string? ErrorMessage)> JobUpdates { get; } = new();
 
         public PathKeyedDrive Drive { get; } = new();
 
         /// <summary>The ordinary matter the messages are filed to; an add asks it again right before it stores (task 172).</summary>
-        private static readonly Guid PickedMatter = Guid.Parse("14514514-0145-4145-8145-0000000000aa");
+        internal static readonly Guid PickedMatter = Guid.Parse("14514514-0145-4145-8145-0000000000aa");
+
+        internal static readonly Guid SavedCommunication = Guid.Parse("14514514-0145-4145-8145-00000000c0c0");
 
         /// <summary>The facts the document-pointer check reads (every container is the root business unit's).</summary>
         public TestRecordContainerResolver.DocumentPointerWorld Pointers { get; } = new() { RootClaims = _ => true };
@@ -391,7 +410,7 @@ public class UploadFinalizationSameNameAttachmentsTests
                 DocumentId = EmlDocumentId,
                 OwningTeamId = RecordOwnershipResolverDouble.DefaultTeamId,
                 TriggerAiProcessing = false,
-                RelatedCommunicationId = Guid.Parse("14514514-0145-4145-8145-00000000c0c0"),
+                RelatedCommunicationId = SavedCommunication,
                 EmailMetadata = new EmailArtifactPayload
                 {
                     Subject = "Status",

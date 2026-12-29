@@ -35,6 +35,9 @@ internal sealed class MappingFixture : IDisposable
             .AddSingleton<IGenericEntityService>(Dataverse)
             .AddSingleton<TokenCredential>(new FakeCredential())
             .AddSingleton<IQualityRule, RequiredRule>()
+            .AddSingleton<IQualityRule, RangeRule>()
+            .AddSingleton<IQualityRule, OneOfRule>()
+            .AddSingleton<IQualityRule, DateOrderRule>()
             .AddSingleton<IQualityRule, SampleRequiredRule>()
             .AddSingleton<IStagingStore>(Staging)
             .AddLogging(logging => logging.AddProvider(Logs))
@@ -85,6 +88,8 @@ internal sealed class MappingFixture : IDisposable
 
         public IReadOnlyList<string> CheckArguments(TableDescriptor table, IReadOnlyList<string> arguments) =>
             arguments.Count == 1 && table.Holds(arguments[0]) ? [] : ["it takes one column of the table"];
+
+        public IReadOnlyList<string> ColumnsOf(IReadOnlyList<string> arguments) => arguments;
 
         public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments) =>
             row.GetValueOrDefault(arguments[0]) is null ? "missing" : null;
