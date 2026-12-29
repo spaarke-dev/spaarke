@@ -571,7 +571,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
                         holding.Add(copy with { SourceRightId = row.Id, SourceCode = code });
                         break;
                     case IpDateCopyOutcome.Followed when IpInternationalFilingDate.IsOrigin(IpFilingDateOrigin.EuropeanPatent, copy.SourceCode)
-                                                         && copy is { Date: not null, Replaced: not null }:
+                                                         && copy is { Date: not null, Replaced: not null } && copy.Replaced != copy.Date:
                         follows.Add(row.Id, copy);
                         break;
                 }
