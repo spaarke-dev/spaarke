@@ -143,6 +143,25 @@ public class FilingCirclesTests
             .Should().ContainSingle().Which.Should().Contain(StageCodes.ParentRejected);
     }
 
+    /// <summary>The source has to correct the lookup named here, so it is the one that closes the circle, not another one to a row of the batch.</summary>
+    [Fact]
+    public async Task TheColumnNamed_IsTheOneThatLeadsIntoTheSameCircle()
+    {
+        using var world = new World();
+        world.Scene.With(Matters, Matter("1"))
+            .With(Events,
+                Event("1", ("sprk_regardingmatter", "1"), ("sprk_regardingevent", "2")), Event("2", ("sprk_regardingmatter", "1"), ("sprk_regardingevent", "1")),
+                Event("3", ("sprk_regardingcommunication", "3"), ("sprk_regardingevent", "1")),
+                Event("4", ("sprk_regardingcommunication", "3"), ("sprk_regardingevent", "5")), Event("5", ("sprk_regardingevent", "4")))
+            .With(Messages, Message("3", ("sprk_regardingevent", "3")));
+
+        await world.CheckAsync();
+
+        CircleLines(world).Select(line => line.Split(' ') is var parts ? $"{parts[0]} {parts[3]} {parts[^11]}" : null).Should().BeEquivalentTo(
+            "sprk_event 1 sprk_regardingevent:", "sprk_event 2 sprk_regardingevent:", "sprk_event 3 sprk_regardingcommunication:",
+            "sprk_event 4 sprk_regardingevent:", "sprk_event 5 sprk_regardingevent:", "sprk_communication 3 sprk_regardingevent:");
+    }
+
     /// <summary>An event names the message in the second pass, and the message names the event: over two tables, one of the lookups deferred.</summary>
     [Fact]
     public async Task ACircleOverTwoTables_ThroughALookupOfTheSecondPass_IsFound()

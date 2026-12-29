@@ -443,10 +443,11 @@ internal sealed class FieldMappingFromFilingParentJudgment
             .Select(l => l.Target).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
     ];
 
-    /// <summary>Why no rule fills <paramref name="target"/> on any row, the fixed floor included and in the order a row is judged; null when
-    /// one may.</summary>
+    /// <summary>Why no rule fills <paramref name="target"/> on any row, the fixed floor and the columns that file a row included, in the order a
+    /// row is judged; null when one may.</summary>
     internal string? WhyNeverFilled(string target, MappingPlan plan) =>
-        MappingFloor.Refusal(_table, target) ?? NeverFilledOnAnyRow(target, plan) ?? MappingFloor.ProtectedReason(_table, target);
+        MappingFloor.Refusal(_table, target) ?? NeverFilledOnAnyRow(target, plan) ?? MappingFloor.ProtectedReason(_table, target)
+        ?? (FilingParentMapping.IsFilingColumn(_table, target) ? FieldMappingReason.ValueWouldRefile : null);
 
     /// <summary>Why a load never fills <paramref name="target"/>, whatever the row; null when it may. Beside the fixed floor, which has its
     /// own reasons (<see cref="MappingFloor"/>).</summary>

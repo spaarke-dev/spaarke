@@ -257,7 +257,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - A list shows 200 entries and its total, as every list of the report.
 - A Copy from an access column shows under `targets` with its reason, not under `rules`. A Concat or Template placeholder that names a column the table does not have shows only as a warning of the engine, and warnings need a judged row.
 - The hash is over the rules as the shared loader gives them: column names trimmed and in lower case.
-- The profile of a pair whose source nothing in the batch uses blocks as the others do.
+- The profile of a pair whose source nothing in the batch uses blocks as the others do. That holds for an IP right or family as source too, whose rows no load takes before slice 4f of task 015; their rules are also in the hash.
 - The search for circles takes some 25 bytes for each row while it lasts.
 - The golden report holds the section of a batch without a mapped table.
 

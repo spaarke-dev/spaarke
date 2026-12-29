@@ -188,6 +188,23 @@ public class FilingParentFillOnDecisionTests
             : new MappedTargetOutcome(column, reason is null ? MappedTargetState.Filled : MappedTargetState.LeftOut, reason));
     }
 
+    /// <summary>The version a document points at files it too, whatever version the rule brings.</summary>
+    [Fact]
+    public async Task WhyTheCurrentVersionOfADocumentIsNeverFilled_IsWhatARowIsTold()
+    {
+        const string version = "sprk_currentversionid";
+        var world = World();
+        world.Parent[version] = Ref("sprk_fileversion", Guid.NewGuid());
+        world.Rules.Clear();
+        world.Rules.Add(Copy(version, version, CreateTimeFieldMapping.FieldTypeLookup));
+
+        var why = new FieldMappingFromFilingParentDerivation(Document).WhyNeverFilled(version, world.PlanFound());
+        await world.Decide(NewUnderTheMatter(Document));
+
+        why.Should().Be(FieldMappingReason.ValueWouldRefile);
+        world.Target(version).Should().Be(new MappedTargetOutcome(version, MappedTargetState.LeftOut, why));
+    }
+
     // ── The profile of a plan ─────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

@@ -8,7 +8,9 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// <para>Tarjan's strongly connected components, without recursion: the time and the memory grow with the rows and the links, however long a chain
 /// is.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="ParentCascade"/> and the spread of Secure, which follow links
-/// down from a row they know. Extension: no row of a circle is known before. Cost of doing nothing: rows that no order can load are approved.</para>
+/// down from a row they know. Extension: no row of a circle is known before. The two searches in
+/// <c>Spaarke.Rules/Analysis</c> are private, work on small rule graphs, and the job does not use that project. Cost of doing nothing: rows that
+/// no order can load are approved.</para>
 /// </remarks>
 internal static class FilingCircles
 {
