@@ -198,6 +198,38 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     }
 
     [Fact]
+    public async Task ADocumentWhoseTextIsNowThatOfAnAttachedFile_LeavesOnlyTheAttachedFile()
+    {
+        var older = (await SendAsync(Lease, Item)).DocumentId;
+        var attached = (await SendAsync(AmendedLease, source: null)).DocumentId;
+
+        (await SendAsync(AmendedLease, Item)).DocumentId.Should().Be(attached);
+
+        Files().Should().ContainSingle().Which.FileId.Should().Be(attached);
+        (await DurableTextAsync(older)).Should().BeNull();
+        _chunks.Should().Equal($"{attached}_s_0");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADocumentOpenedWhileAnotherIsSent_StaysActive_UnlessItsFileIsReplaced(bool openedIsReplaced)
+    {
+        var older = (await SendAsync(Lease, Item)).DocumentId;
+        var other = (await SendAsync("A side letter.", source: null)).DocumentId;
+        var opened = openedIsReplaced ? older : other;
+
+        var sent = await SendAsync(AmendedLease, Item, whileItIsRead: () => _fx.Sessions.Session = _fx.Sessions.Session! with
+        {
+            ActiveDocument = new ActiveDocumentIdentity(
+                Source: ActiveDocumentIdentity.SourceSessionUpload, SessionFileId: opened, FileName: "lease.pdf",
+                RegisteredAt: DateTimeOffset.UtcNow.AddMinutes(1)),
+        });
+
+        _fx.Sessions.Session!.ActiveDocument!.SessionFileId.Should().Be(openedIsReplaced ? sent.DocumentId : other);
+    }
+
+    [Fact]
     public async Task TwoStoredDocumentsWithTheSameName_HaveTwoEntries()
     {
         await SendAsync(Lease, Item);

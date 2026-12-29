@@ -882,14 +882,6 @@ public static class ChatDocumentEndpoints
                     ContentHash = contentHash,
                 };
 
-                // Wave 2 (UAT-R3 Test #2 fix): a chat upload also becomes the session's ACTIVE
-                // document — most-recent-upload-wins. This is the "which document is the user acting
-                // on?" fact SendWorkspaceArtifactHandler.ResolveActiveDocumentAsync reads when the LLM
-                // supplies no explicit pointer, so "open this file" mounts the just-uploaded file
-                // (source=session-upload → compose.upload seed) instead of a blank Compose tab.
-                // Pointer only (ADR-015 Tier 3 identifiers): SessionFileId is the same GUID used as the
-                // ChatSessionFile.FileId / doc-upload cache documentId. DocumentSessionId is left null
-                // (fail-soft) — a later compose active-document registration fills it if one is created.
                 // The file is added to the session as it is stored now, with everything that was saved to it while the file was
                 // read and indexed. A document that was opened, or a file whose upload started, after this one stays the active document.
                 var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
@@ -900,11 +892,11 @@ public static class ChatDocumentEndpoints
                 var sameContent = sourceDocumentId is null
                     ? null
                     : FindSameContent(updatedFiles, sourceDocumentId, contentHash, preferredFileId: documentId);
-                var olderCopy = sourceDocumentId is null || sameContent is not null
+                var olderCopy = sourceDocumentId is null
                     ? null
-                    : updatedFiles.FirstOrDefault(f => f.SourceDocumentId == sourceDocumentId);
-                // The file whose stored copies nothing lists once the session is saved.
-                string? unlistedFileId = null;
+                    : updatedFiles.FirstOrDefault(f => f.SourceDocumentId == sourceDocumentId && f.ContentHash != contentHash);
+                // The files whose stored copies nothing lists once the session is saved.
+                var unlistedFileIds = new List<string>();
 
                 if (sameContent is not null && sameContent.FileId == documentId)
                 {
@@ -922,12 +914,12 @@ public static class ChatDocumentEndpoints
                 else if (sameContent is not null)
                 {
                     // Another send added it under another id while this one ran: that entry stands, this copy is not listed.
-                    unlistedFileId = documentId;
+                    unlistedFileIds.Add(documentId);
                 }
                 else if (olderCopy is not null)
                 {
                     updatedFiles[updatedFiles.IndexOf(olderCopy)] = newFile;
-                    unlistedFileId = olderCopy.FileId == documentId ? null : olderCopy.FileId;
+                    unlistedFileIds.Add(olderCopy.FileId);
                 }
                 else if (updatedFiles.Count >= ChatSession.MaxUploadedFiles)
                 {
@@ -939,6 +931,13 @@ public static class ChatDocumentEndpoints
                 else
                 {
                     updatedFiles.Add(newFile);
+                }
+
+                if (sameContent is not null && olderCopy is not null)
+                {
+                    // The document's text is that of a file already listed: its own entry with other text goes.
+                    updatedFiles.Remove(olderCopy);
+                    unlistedFileIds.Add(olderCopy.FileId);
                 }
 
                 var listedFileId = sameContent?.FileId ?? documentId;
@@ -960,7 +959,10 @@ public static class ChatDocumentEndpoints
                 var updatedSession = storedSession with
                 {
                     UploadedFiles = updatedFiles,
-                    ActiveDocument = storedSession.ActiveDocument?.RegisteredAt > startedAt ? storedSession.ActiveDocument : activeDocument,
+                    ActiveDocument = storedSession.ActiveDocument is { } current && current.RegisteredAt > startedAt
+                        && (current.SessionFileId is null || !unlistedFileIds.Contains(current.SessionFileId))
+                            ? current
+                            : activeDocument,
                 };
 
                 // Persist via UpdateSessionCacheAsync (decision D-06: Redis hot tier +
@@ -971,7 +973,7 @@ public static class ChatDocumentEndpoints
                 alreadyInSession = sameContent is not null;
 
                 // Only after the save: a save that fails leaves the older copy as it was.
-                if (unlistedFileId is not null)
+                foreach (var unlistedFileId in unlistedFileIds)
                 {
                     await RemoveUnlistedFileAsync(
                         tenantId, sessionId, unlistedFileId, durableFileStore, ragIndexingPipeline, cache, logger);

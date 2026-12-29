@@ -4300,10 +4300,10 @@ public partial class RouteAuthorizationGuardTests
         // ---------- P:CallerScopedOnly ----------
         Permanent("GET /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Reads the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1867-1876). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1869-1878). Takes no id."),
         Permanent("PUT /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Writes the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1891-1900). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1893-1902). Takes no id."),
         Permanent("GET /api/ai/chat/sessions", PermanentBasis.CallerScopedOnly, "167",
             "Lists only sessions whose owner is the caller: ListRecentSessionsAsync(tenantId, ownerOid) with "
             + "ownerOid from the token (ChatEndpoints.cs:2234-2247, issue #863). Takes no id."),
