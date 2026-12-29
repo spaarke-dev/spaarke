@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.Identity;
@@ -293,8 +294,8 @@ public sealed class SystemAlertBellTests
         var recipients = new SystemAlertRecipients(
             _rows.Object, new ConfigurationBuilder().Build(), options, _identities.Object, scopes, _logs.CreateLogger<SystemAlertRecipients>());
         return new SystemAlertService(
-            _rows.Object, options, recipients, new NotificationService(_rows.Object, _logs.CreateLogger<NotificationService>()), _time,
-            _logs.CreateLogger<SystemAlertService>());
+            _rows.Object, options, recipients, new NotificationService(_rows.Object, _logs.CreateLogger<NotificationService>()), scopes,
+            Options.Create(new DataverseOptions()), _time, _logs.CreateLogger<SystemAlertService>());
     }
 
     /// <summary>A member as Dataverse holds it, with the name and address that must never reach a log.</summary>

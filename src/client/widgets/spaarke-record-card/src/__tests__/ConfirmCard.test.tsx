@@ -120,6 +120,7 @@ const failed = (reasonCode: string, message = 'refused') => ({
 /** Per tool, a queue of answers (the last repeats); the host answers after the latency of a bridge round trip. */
 function host(answers: Record<string, Answer[]>, opening: unknown = confirmOpening) {
   const calls: Calls = [];
+  const told: string[] = [];
   const queues = Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, [...v]]));
   const callTool = jest.fn(async (name: string, args: Record<string, unknown>) => {
     calls.push({ name, args });
@@ -140,8 +141,11 @@ function host(answers: Record<string, Answer[]>, opening: unknown = confirmOpeni
     callTool,
     openLink,
     requestDisplayMode: jest.fn(async () => null),
+    updateModelContext: async text => {
+      told.push(text);
+    },
   };
-  return { connection, calls, callTool, openLink, of: (name: string) => calls.filter(c => c.name === name) };
+  return { connection, calls, told, callTool, openLink, of: (name: string) => calls.filter(c => c.name === name) };
 }
 
 function mount(connection: McpHostConnection, props: React.ComponentProps<typeof App> = {}) {
@@ -683,6 +687,99 @@ describe('Save (FR-11, FR-12)', () => {
     pressSave();
     await waitFor(() => expect(h.of(SAVE_TOOL)).toHaveLength(3));
     expect(h.of(SAVE_TOOL)[2].args.idempotencyKey).not.toBe(first.args.idempotencyKey);
+  });
+});
+
+describe('what the model is told (#4850)', () => {
+  const twoChanges = proposalBody({
+    changes: [change('title', 'Title', 'Acme acquisition', 'Acme Corp acquisition'), change('description', 'Description', null, 'New text')],
+  });
+
+  it('after Save: the record, the saved changes by label (never an unticked one), and that nothing is waiting', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(twoChanges)],
+      [SAVE_TOOL]: [ok(savedCard())],
+    });
+    mount(h.connection);
+    await ready();
+    expect(h.told).toEqual([]);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Description' }));
+    pressSave();
+    await screen.findByText('Saved.');
+    expect(h.told).toHaveLength(1);
+    expect(h.told[0]).toMatch(/are saved in Spaarke: Title\. Nothing on that card is waiting/);
+    expect(h.told[0]).toContain(`matter ${MATTER}`);
+    expect(h.told[0]).not.toContain('Description');
+  });
+
+  it.each([
+    ['no answer', new Error('bridge down'), /not known whether/],
+    ['the server cannot tell', failed('record.save_outcome_unknown'), /not known whether/],
+    ['a refusal', failed('record.invalid_value', 'Too long.'), /refused it and that Save changed nothing/],
+    ['a changed record', failed('record.changed'), /refused it and that Save changed nothing/],
+    ['an earlier Save went through', failed('mcp.idempotency_key_reused'), /already saved earlier/],
+    ['the proposal is gone', failed('record.draft_not_found'), /no longer exists/],
+  ])('a Save that ends in "%s" is never told as saved', async (_name, answer, expected) => {
+    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [answer as Answer] });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    await waitFor(() => expect(h.told).toHaveLength(1));
+    expect(h.told[0]).toMatch(expected);
+    expect(h.told[0]).not.toContain('are saved in Spaarke');
+  });
+
+  it.each([
+    ['Yes', [], /are saved in Spaarke: Title\. The attached files are saved to its documents\./],
+    ['Yes', ['term-sheet.docx was not saved.'], /documents, except as follows\. term-sheet\.docx was not saved\./],
+    ['No', [], /were not saved to its documents: the user chose not to\./],
+  ])('after Save with a file, answered %s (warnings %j): says what happened to the file', async (answer, warnings, expected) => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody({ files: ATTACHED, preFill: { stage: 'done' } }))],
+      [SAVE_TOOL]: [ok({ ...savedCard(), warnings })],
+    });
+    mount(h.connection);
+    await ready();
+    fireEvent.click(screen.getByRole('radio', { name: new RegExp(`^${answer}`) }));
+    pressSave();
+    await waitFor(() => expect(h.told).toHaveLength(1));
+    expect(h.told[0]).toMatch(expected);
+  });
+
+  it('a refusal after an unanswered Save stays "not known", for the model and for a Cancel that is not confirmed', async () => {
+    const h = host({
+      [DRAFT_TOOL]: [ok(proposalBody())],
+      [SAVE_TOOL]: [new Error('bridge down'), failed('mcp.idempotency_unavailable'), failed('record.draft_store_unavailable')],
+    });
+    mount(h.connection);
+    await ready();
+    pressSave();
+    await waitFor(() => expect(h.told).toHaveLength(1));
+    await waitFor(() => expect(isDisabled(saveButton())).toBe(false));
+    pressSave();
+    await waitFor(() => expect(h.told).toHaveLength(2));
+    expect(h.told[1]).toMatch(/not known whether/);
+    await waitFor(() => expect(isDisabled(screen.getByRole('button', { name: CANCEL_LABEL }))).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+    expect(await screen.findByText(CONFIRM_MESSAGES.cancelMaybeSaved)).toBeInTheDocument();
+    expect(h.told[2]).toContain(CONFIRM_MESSAGES.cancelMaybeSaved);
+  });
+
+  it('after Cancel: the same line the card shows', async () => {
+    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [ok({ discarded: true })] });
+    mount(h.connection);
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_LABEL }));
+    await screen.findByText(CONFIRM_MESSAGES.cancelled);
+    expect(h.told).toEqual([`The user pressed Cancel on the Spaarke card for matter ${MATTER}. ${CONFIRM_MESSAGES.cancelled}`]);
+  });
+
+  it('a host without the capability still saves', async () => {
+    const h = host({ [DRAFT_TOOL]: [ok(proposalBody())], [SAVE_TOOL]: [ok(savedCard())] });
+    mount({ ...h.connection, updateModelContext: undefined });
+    await ready();
+    pressSave();
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
   });
 });
 

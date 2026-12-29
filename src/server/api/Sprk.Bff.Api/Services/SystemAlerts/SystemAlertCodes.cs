@@ -54,6 +54,16 @@ public sealed class SystemAlertCode
         whatToDo: "Search the application log for the correlation id of this alert to find the cause, and correct it. "
             + "The alert closes by itself after the next successful run of the job.");
 
+    /// <summary><c>queues:failed</c>: a queue holds failed messages. No link, because queues have no screen.</summary>
+    public static readonly SystemAlertCode QueuesFailed = Define(
+        SystemAlertArea.Queues,
+        kind: "failed",
+        SystemAlertSeverity.Warning,
+        AlertSubjectKind.Queue,
+        title: "Messages failed in queue: " + NamePlace,
+        whatToDo: "Correct the cause and send the failed messages of this queue again; the alert closes by itself when none is left. "
+            + "The number affected is counted up to 100, so 100 means 100 or more.");
+
     private SystemAlertCode(
         SystemAlertArea area, string kind, SystemAlertSeverity severity, AlertSubjectKind subjectKind, string title, string whatToDo, string? link)
     {
