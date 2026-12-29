@@ -3829,3 +3829,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 messaging-r4, PR 4887 (#4824, #4825, #4834): AGREE at 121cef83167552c52f98fb548c764685c8be1dda, guard entry for the daily send count included (by reading). Landed SHA to come.
 - 2026-12-29 consolidation-r1, rollback question on PR 4884: acceptable on dev without a change; an environment with customer data needs its own answer first.
 - 2026-12-29 onboarding 034 slices 8a and 8b, PR 4886: AGREE at dba4497d2e414f5399d24215c749a4e188e66f09 (by reading). The load (037) gets its own guard entries; 8c and slice 10 come with their own SHA. Landed SHA to come.
+- 2026-12-29 onboarding, PR 4886: LANDED ba511eff6d64121b08c28a834385a94abaf565a3, the merged result equals the agreed head.
+- 2026-12-29 ip-module-r1, target for a right's filing type and parent: AGREE at 531953894905ded600ede67f78669c40e91bed6a for the IP branch (by reading), guard entries included. Set together with the base dates outside dev. Two small script follow-ups are IP's. No live step from this. Landed SHA to come.
+- 2026-12-29 relayed by ip-module-r1 (owner): after this target the IP branch goes to master, nothing on dev; that PR comes to uac-r2 with its own head.
