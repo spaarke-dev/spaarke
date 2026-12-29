@@ -38,6 +38,31 @@ public sealed partial class IpRenewalPeriodWriterTests
     }
 
     [Fact]
+    public async Task TheMomentOfTheStandingDecision_IsPassedThrough_WhenWritten_AndWhenReSent()
+    {
+        InstructRight(DoNotRenewInstruction);
+
+        var written = await Send();
+        var again = await Send();
+
+        var decided = IpRenewalDecisionWriterTests.DecidedOnOfTheRecordIn(_records);
+        (written.Outcome, written.DecidedOn).Should().Be((IpRenewalWriteOutcome.Written, decided));
+        (again.Outcome, again.DecidedOn).Should().Be((IpRenewalWriteOutcome.AlreadyWritten, decided));
+        _log.Messages.Concat(_decisionLog.Messages).Should().NotContain(m => m.Contains(decided.ToString("HH:mm:ss")) || m.Contains(decided.ToString("s")));
+    }
+
+    [Fact]
+    public async Task TheMomentOfTheStandingDecision_IsPassedThrough_WhenThePeriodWasUpdated_AndIsAbsentWhileItIsOpen()
+    {
+        (await Send()).DecidedOn.Should().BeNull();
+        InstructRight(DoNotRenewInstruction);
+
+        var updated = await Send(IpRenewalSamples.Period(4, through: 5));
+
+        (updated.Outcome, updated.DecidedOn).Should().Be((IpRenewalWriteOutcome.Updated, IpRenewalDecisionWriterTests.DecidedOnOfTheRecordIn(_records)));
+    }
+
+    [Fact]
     public async Task APeriodPaidByAnotherChannel_IsSettled()
     {
         InstructRight(PayAutoInstruction);

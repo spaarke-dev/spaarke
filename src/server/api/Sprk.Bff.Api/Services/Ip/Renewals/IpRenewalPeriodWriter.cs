@@ -57,9 +57,22 @@ internal enum IpRenewalPeriodStanding
 /// (<see cref="IpRenewalDecisionRules.PeriodStandingOf"/>) and W3 passes it through; W3 itself states <see cref="IpRenewalPeriodStanding.Settled"/>
 /// for a re-sent period that lapsed before a reinstatement and is still open; W5's other entries and every other answer of either writer state
 /// <see cref="IpRenewalPeriodStanding.Open"/>.
+/// <para><paramref name="DecidedOn"/>: when the standing decision not to renew was made, from the decision's own keyed record, in UTC at the stored second. It is set
+/// exactly with <see cref="IpRenewalPeriodStanding.StandingAbandoned"/>; no result can be built otherwise (<see cref="IpRenewalDecisionRules.StandingDecidedOn"/>),
+/// and the two change only together (<see cref="WithStanding"/>). It is never logged.</para>
 /// </summary>
-internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code, IpRenewalPeriodStanding PeriodStanding)
+internal sealed record IpRenewalWriteResult(
+    IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code, IpRenewalPeriodStanding PeriodStanding, DateTime? DecidedOn = null)
 {
+    // Both without a setter, so that no "with" can part them.
+    public IpRenewalPeriodStanding PeriodStanding { get; } = PeriodStanding;
+
+    public DateTime? DecidedOn { get; } = IpRenewalDecisionRules.StandingDecidedOn(PeriodStanding, DecidedOn);
+
+    /// <summary>This result with how the period stands, and the moment that belongs to it.</summary>
+    internal IpRenewalWriteResult WithStanding(IpRenewalPeriodStanding standing, DateTime? decidedOn) =>
+        new(Outcome, RenewalId, Code, standing, decidedOn) { LeavesEndedAbandon = LeavesEndedAbandon };
+
     /// <summary>
     /// Set on a refusal of W5's standing entry only: the row stays abandoned under an earlier standing instruction whose look-up now ends (fact contract
     /// 1.13.0), and it could be neither taken back nor called settled. W3 then gives the refusal as its own answer, whatever it wrote or found itself: "Open"
@@ -342,7 +355,8 @@ internal sealed class IpRenewalPeriodWriter
     /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>, so the engine re-sends the period, this
     /// method runs again on the AlreadyWritten re-send, and W5 finds its keyed record and finishes the row (the resume trigger; a process crash
     /// in between is the same: the engine never got a result and re-sends). A standing refusal is final and stays W5's (logged there).
-    /// The one thing taken from W5's answer otherwise is <see cref="IpRenewalWriteResult.PeriodStanding"/> (task 064).
+    /// What is taken from W5's answer otherwise is <see cref="IpRenewalWriteResult.PeriodStanding"/> (task 064), with its
+    /// <see cref="IpRenewalWriteResult.DecidedOn"/>.
     /// <para>With <paramref name="owesUpdate"/> (<see cref="PeriodWrite"/>), and W5 having opened the row again
     /// (<see cref="IpRenewalDecisionRules.StandingWithdrawnCode"/>), the row still holds the earlier values: the answer is <c>standing_pending</c> as well, and
     /// the next delivery updates the open row on the ordinary path. That delivery finds no decision to take back, so it is asked for once. When W5 did not
@@ -362,7 +376,7 @@ internal sealed class IpRenewalPeriodWriter
         if (standing.LeavesEndedAbandon)
             return Refused(period, result.RenewalId, standing.Code);
         if (result.Outcome != IpRenewalWriteOutcome.Refused)
-            return result with { PeriodStanding = standing.PeriodStanding };
+            return result.WithStanding(standing.PeriodStanding, standing.DecidedOn);
         return standing.Outcome == IpRenewalWriteOutcome.Refused ? result with { Code = standing.Code } : result;
     }
 
@@ -446,7 +460,7 @@ internal sealed class IpRenewalPeriodWriter
 
                 var resent = Done(IpRenewalWriteOutcome.AlreadyWritten, period, id, decision.Code);
                 return new PeriodWrite(
-                    decision.SkippedOpen ? resent with { PeriodStanding = IpRenewalPeriodStanding.Settled } : resent, judged.OwesUpdateOnceOpen);
+                    decision.SkippedOpen ? resent.WithStanding(IpRenewalPeriodStanding.Settled, decidedOn: null) : resent, judged.OwesUpdateOnceOpen);
             case IpRenewalDecisionKind.Update:
                 // Task 064a (uac-r2 U6): the update is conditional on the version read, so a row W5 decided in between is never
                 // overwritten: a mismatch is retryable (Unavailable ip_renewal.changed), and the re-send reads and judges it again. No

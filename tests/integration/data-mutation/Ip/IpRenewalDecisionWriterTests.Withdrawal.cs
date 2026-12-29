@@ -296,7 +296,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         using var listener = Listen(counted);
 
         (await Standing()).Should().Be(new IpRenewalWriteResult(
-            IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.StandingAbandoned));
+            IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.StandingAbandoned,
+            DecidedOnOfTheRecordIn(_records)));
 
         _records.Should().ContainKey(record);
         _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning
@@ -357,7 +358,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         var writes = Writes;
 
         (await Standing()).Should().Be(new IpRenewalWriteResult(
-            IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.StandingAbandoned));
+            IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.StandingAbandoned,
+            DecidedOnOfTheRecordIn(_records)));
 
         Writes.Should().Be(writes, "a record alone says nothing of the period");
     }
