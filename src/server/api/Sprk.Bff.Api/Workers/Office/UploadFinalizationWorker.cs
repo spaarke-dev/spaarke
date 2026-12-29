@@ -1388,9 +1388,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             // #4848: a retry may run after the .eml was re-filed, narrowed or made secure. Its attachments are made like the .eml as it
             // is now, never from what the save queued; when that cannot be told, none is created.
             var retriesFirstSave = isRetry && !payload.AttachmentsOnly;
+            EmailAttachmentAddPlanner.EmlNow? now = null;
             if (retriesFirstSave)
             {
-                var now = await AsTheEmlIsNowAsync(scope.ServiceProvider, parentDocumentId, payload, cancellationToken);
+                now = await AsTheEmlIsNowAsync(scope.ServiceProvider, parentDocumentId, payload, cancellationToken);
                 if (now is null)
                 {
                     foreach (var att in attachments)
@@ -1400,9 +1401,11 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
                     throw NotSaved(notSavedOnFirstSave.Concat(filteredAttachments.Select(a => a.FileName)));
                 }
-
-                payload = now;
             }
+
+            var (associationType, associationId, relatedCommunicationId, emailFiling) = now is null
+                ? (payload.AssociationType, payload.AssociationId, payload.RelatedCommunicationId, payload.EmailFilingDecision)
+                : (now.AssociationType, now.AssociationId, now.Communication, now.Filing);
 
             // Get container ID from drive ID
             var containerId = driveId;
@@ -1411,7 +1414,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             // different business units. Resolved once, only once there is something to create. Unresolvable →
             // no children at all: an app-owned child would sit in the ROOT business unit where nobody who can read the
             // parent could read it. A first save then fails and is retried (#4848).
-            var owningTeamId = await ResolveDocumentOwnerTeamAsync(payload, userId, cancellationToken);
+            var owningTeamId = now?.OwnerTeam ?? await ResolveDocumentOwnerTeamAsync(payload, userId, cancellationToken);
             if (owningTeamId is null)
             {
                 _logger.LogError(
@@ -1443,7 +1446,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             if ((payload.AttachmentsOnly || retriesFirstSave)
                 && !await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
                     .MayStillStoreBesideEmlAsync(
-                        parentDocumentId, driveId, payload.BesideArchivedEml, payload.AssociationType, payload.AssociationId,
+                        parentDocumentId, driveId, payload.BesideArchivedEml, associationType, associationId,
                         cancellationToken))
             {
                 _logger.LogWarning(
@@ -1484,9 +1487,13 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     var documentName = SpeUploadPath.AttachmentDocumentName(
                         attachment.FileName, storedName, EmailAttachmentAddPlanner.IsRepeatedName(saveable, attachment.FileName));
 
-                    // Task 155f (N1): a child of a carried filed decision is never created on an owner nobody carried.
-                    ThrowIfFiledWithoutItsTeam(
-                        payload, CarriedEmailFiling(null, payload.RelatedCommunicationId, payload.EmailFilingDecision, out _));
+                    // Task 155f (N1): a child of a carried filed decision is never created on an owner nobody carried. A retry's owner
+                    // comes from the .eml row, with its filing.
+                    if (now is null)
+                    {
+                        ThrowIfFiledWithoutItsTeam(
+                            payload, CarriedEmailFiling(null, relatedCommunicationId, emailFiling, out _));
+                    }
 
                     await ProcessSingleAttachmentAsync(
                         attachment,
@@ -1499,15 +1506,15 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                         containerId,
                         payload.EmailMetadata?.ConversationId,
                         payload.EmailMetadata?.InternetMessageId,
-                        payload.AssociationType,
-                        payload.AssociationId,
+                        associationType,
+                        associationId,
                         owningTeamId.Value,
                         // Task 130: the parent email's communication (null → the parent was created Restricted).
-                        payload.RelatedCommunicationId,
+                        relatedCommunicationId,
                         jobId,
                         cancellationToken,
                         payload.CreatedByPersonId, // task 146 c1-r1 — the saving user
-                        payload.EmailFilingDecision, // task 155c — the parent .eml's filing, decided by the save
+                        emailFiling, // task 155c — the parent .eml's filing, decided by the save
                         onCreated: () => documentCreated = true);
 
                     uploadedCount++;
@@ -1606,10 +1613,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     private readonly record struct EmlPlace(string DriveId, string ItemId, bool Moved, bool HasDocument);
 
     /// <summary><see cref="EmailAttachmentAddPlanner.AsTheEmlIsNowAsync"/>; <see langword="null"/> also when the row cannot be read.</summary>
-    private async Task<UploadFinalizationPayload?> AsTheEmlIsNowAsync(
+    private async Task<EmailAttachmentAddPlanner.EmlNow?> AsTheEmlIsNowAsync(
         IServiceProvider services, Guid emlDocumentId, UploadFinalizationPayload payload, CancellationToken cancellationToken)
     {
-        UploadFinalizationPayload? now = null;
+        EmailAttachmentAddPlanner.EmlNow? now = null;
         try
         {
             now = await EmailAttachmentAddPlanner.AsTheEmlIsNowAsync(
