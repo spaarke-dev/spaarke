@@ -1,0 +1,122 @@
+extern alias OnboardingJobHost;
+
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sprk.Bff.Api.Services.Onboarding;
+using Xunit;
+using JobStagingPaths = OnboardingJobHost::Sprk.Onboarding.Job.Staging.StagingPaths;
+using JobStagingReportName = OnboardingJobHost::Sprk.Onboarding.Job.Staging.StagingReportName;
+using JobValidationOptions = OnboardingJobHost::Sprk.Onboarding.Job.Stages.Validate.ValidationOptions;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-data-onboarding-r1 tasks 036c and 034 (uac-r2 rulings 2026-12-08 (b) and 2026-12-28 U3): the BFF reads a batch's validation report
+/// at a path it builds itself (<see cref="OnboardingStagedReportReader.PathOf"/>), because it cannot reference the onboarding job. This pins
+/// that path to the job's own rule (<c>StagingPaths.ValidationReport</c>), so a change on either side fails here. And no server code reads
+/// <c>validation-latest.json</c>, the job's note for people: the job names it in its path rule and writes it in one place.
+/// </summary>
+/// <remarks>
+/// <para><b>Signal of the second rule.</b> A scan of the syntax tree of every server source file for the member <c>ValidationLatest</c> and
+/// for a string that holds <c>validation-latest</c>. Allowed are the job's path rule, and the first use as an argument of
+/// <c>PutReportAsync</c> in the report's writer.</para>
+/// <para><b>Known limits.</b> A name built from parts, a report name taken from all values of the enum, and scripts are not seen.
+/// Enforced by: these tests (ArchTests in CI and the Stop hook).</para>
+/// </remarks>
+public class OnboardingStagedReportPathTests
+{
+    private const string JobFolder = "src/server/services/Sprk.Onboarding.Job/";
+    private const string PathRule = JobFolder + "Staging/StagingPaths.cs";
+    private const string Writer = JobFolder + "Stages/Validate/ValidationReportWriter.cs";
+    private const string LatestName = "validation-latest";
+
+    private static readonly string Hash = string.Concat(Enumerable.Repeat("0123456789abcdef", 4));
+
+    [Fact(DisplayName = "Tasks 036c, 034: the BFF's validation report path is the job's")]
+    public void TheBffsReportPath_IsTheJobs()
+    {
+        foreach (var batch in new[] { Guid.Parse("0036c000-0000-4000-8000-0000000000b1"), Guid.NewGuid() })
+        {
+            Assert.Equal(JobStagingPaths.ValidationReport(batch, Hash), OnboardingStagedReportReader.PathOf(batch, Hash));
+            Assert.NotEqual(JobStagingPaths.Report(batch, JobStagingReportName.ValidationLatest), OnboardingStagedReportReader.PathOf(batch, Hash));
+        }
+    }
+
+    [Theory(DisplayName = "Task 034: the job and the BFF take the same texts for a report hash")]
+    [InlineData("", false)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeF", false)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde", false)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0", false)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n", false)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\u0661", false)]
+    [InlineData("../3456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", false)]
+    public void AReportHash_IsTheSameToBoth(string text, bool expected)
+    {
+        Assert.Equal(expected, JobStagingPaths.IsValidSha256(text));
+        Assert.Equal(expected, OnboardingStagedReportReader.IsReportHash(text));
+    }
+
+    [Fact(DisplayName = "Task 034: the job stores no report by default that the BFF does not read by default, and both have one upper bound")]
+    public void TheSizeLimits_AreTheSame()
+    {
+        Assert.Equal(OnboardingAdminOptions.DefaultMaxReportBytes, JobValidationOptions.DefaultMaxReportBytes);
+        Assert.Equal(OnboardingAdminOptions.MaxMaxReportBytes, JobValidationOptions.MaxMaxReportBytes);
+    }
+
+    [Fact(DisplayName = "Task 034: no server code reads validation-latest.json")]
+    public void NoServerCode_ReadsTheNoteOnTheLastValidation()
+    {
+        var findings = SourceScan.ServerSourceFiles()
+            .SelectMany(file => Findings(SourceScan.Relative(file).Replace('\\', '/'), SourceScan.ReadText(file))).ToList();
+
+        Assert.True(findings.Count == 0,
+            "validation-latest.json is a note for people; a decision reads the report that the batch's own hash names:\n" + string.Join("\n", findings));
+    }
+
+    [Fact(DisplayName = "Task 034 guard: the scan reads the path rule and the writer, and each names the note")]
+    public void TheScan_SeesTheTwoAllowedPlaces()
+    {
+        foreach (var file in new[] { PathRule, Writer })
+        {
+            var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
+            Assert.Contains(path, SourceScan.ServerSourceFiles());
+            Assert.NotEmpty(Findings("Other.cs", SourceScan.ReadText(path)));
+        }
+    }
+
+    [Theory(DisplayName = "Task 034 guard control (must fire): a read of the note, by each spelling and in each file")]
+    [InlineData("Stage.cs", "await staging.GetReportAsync(batch, StagingReportName.ValidationLatest, ct);")]
+    [InlineData("Stage.cs", "await staging.PutReportAsync(batch, StagingReportName.ValidationLatest, content, true, ct);")]
+    [InlineData("Stage.cs", "var name = nameof(StagingReportName.ValidationLatest);")]
+    [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/validation-latest.json\";")]
+    [InlineData("Stage.cs", "var path = \"reports/Validation-Latest.json\";")]
+    [InlineData("Stage.cs", "var path = \"\"\"validation-latest\"\"\";")]
+    [InlineData(Writer, "await staging.GetReportAsync(batch, StagingReportName.ValidationLatest, ct);")]
+    [InlineData(Writer, "var name = StagingReportName.ValidationLatest;")]
+    [InlineData(Writer, "var path = \"validation-latest\";")]
+    public void Control_ANamedNote_IsFound(string file, string line) => Assert.Single(Findings(file, Source(line)));
+
+    [Theory(DisplayName = "Task 034 guard control (must not fire): the path rule, the writer's write, a comment and other reports")]
+    [InlineData(PathRule, "var name = report switch { StagingReportName.ValidationLatest => \"validation-latest\", _ => \"load\" };")]
+    [InlineData(Writer, "await staging.PutReportAsync(batch, StagingReportName.ValidationLatest, content, true, ct);")]
+    [InlineData("Stage.cs", "// StagingReportName.ValidationLatest is \"validation-latest.json\"")]
+    [InlineData("Stage.cs", "await staging.GetReportAsync(batch, StagingReportName.MappingSummary, ct);")]
+    [InlineData("Stage.cs", "var path = $\"{batch:D}/reports/validation-{hash}.json\";")]
+    public void Control_AnotherUse_IsNotFound(string file, string line) => Assert.Empty(Findings(file, Source(line)));
+
+    private static string Source(string line) => $"class C {{ async Task M() {{\n{line}\n}} }}";
+
+    /// <summary>The findings in one source file: each "file:line".</summary>
+    private static List<string> Findings(string file, string source) => file == PathRule ? [] :
+        [.. CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot().DescendantTokens()
+            .Where(token => token.IsKind(SyntaxKind.IdentifierToken)
+                ? token.ValueText == nameof(JobStagingReportName.ValidationLatest) && !(file == Writer && IsWritten(token))
+                : token.ValueText.Contains(LatestName, StringComparison.OrdinalIgnoreCase))
+            .Select(token => $"{file}:{token.GetLocation().GetLineSpan().StartLinePosition.Line + 1}")];
+
+    private static bool IsWritten(SyntaxToken name) =>
+        name.Parent?.AncestorsAndSelf().OfType<InvocationExpressionSyntax>().FirstOrDefault()?.Expression
+            is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "PutReportAsync" };
+}

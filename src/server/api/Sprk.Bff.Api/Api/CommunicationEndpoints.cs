@@ -146,7 +146,7 @@ public static class CommunicationEndpoints
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.Send)
             .WithName("SendCommunication")
-            .WithDescription("Send an email communication via Microsoft Graph API. The caller must be able to read every attached document, see the target thread and the inherit-from communication, and hold AppendTo on every association and copied regarding record (403 otherwise). A private message (privateContext, task 056) is a Message into the caller's own 1:1 Direct thread: an invalid shape is a 400; a sender or recipient without the required record access is a 403 (sdap.communication.private.sender_access / recipient_access); missing reference columns are a 409 (sdap.communication.private.columns_missing); a check that cannot be answered is a 503 (sdap.communication.private.check_unavailable). Nothing is sent on any of them.")
+            .WithDescription("Send an email communication via Microsoft Graph API. The caller must be able to read every attached document, see the target thread and the inherit-from communication, and hold AppendTo on every association and copied regarding record, and on the thread's own regarding record; a Message always needs Read and AppendTo on the thread's regarding record and on every record it names (403 otherwise; for a Message that names no thread, 503 when those rights could not be checked). A Message whose sender cannot read it once it is filed in a record's thread is removed again and not sent (403; 503 when that could not be checked). A private message (privateContext, task 056) is a Message into the caller's own 1:1 Direct thread: an invalid shape is a 400; a sender or recipient without the required record access is a 403 (sdap.communication.private.sender_access / recipient_access); missing reference columns are a 409 (sdap.communication.private.columns_missing); a check that cannot be answered is a 503 (sdap.communication.private.check_unavailable). Nothing is sent on any of them.")
             .Produces<SendCommunicationResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
@@ -254,10 +254,11 @@ public static class CommunicationEndpoints
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .AddCommunicationRecordAuthorizationFilter(CommunicationRecordRoute.CreateRecordThread)
             .WithName("CreateRecordThread")
-            .WithDescription("Create a new named, record-anchored thread (item 9): owner = server-resolved caller, denormalized ADR-024 regarding pointer, Record-Anchored type. 403 on unresolved caller; 400 on missing regarding.")
+            .WithDescription("Create a new named, record-anchored thread (item 9): owner = server-resolved caller, denormalized ADR-024 regarding pointer, Record-Anchored type. The caller needs Read and AppendTo on the regarding record: 403 without them or on an unresolved caller; 503 when they could not be checked; 400 on missing regarding.")
             .Produces<CreateRecordThreadResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
-            .Produces<ProblemDetails>(StatusCodes.Status403Forbidden);
+            .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
+            .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
         // GET /threads/{threadId}/messages — the polling timeline's thread-read (task 050 / FR-11). Returns the
         // caller's READABLE sprk_communication rows in the thread, impersonated (Dataverse row-level security) +
@@ -424,19 +425,20 @@ public static class CommunicationEndpoints
             .WithDescription("FR-A4 affinity learning: record that a human confirmed this communication is regarding {targetEntityType}:{targetRecordId}, incrementing the per-(signal, target) confirmation frequency the deterministic AffinityRung reads. Signals are computed with the SAME AffinityRung.ExtractSignals the read path uses (read/write canonicalization parity). Best-effort — never fails the confirmation; disabled-tenant / unmapped-target / store-failure / a caller who cannot see or write the communication, or whose communication does not name the target, are no-ops.")
             .Produces<RecordAffinityConfirmationResult>(StatusCodes.Status200OK);
 
-        // GET /api/communications/queue-feed?regarding=&top= — the FR-17 ranked-exceptions queue-feed (task 032).
+        // GET /api/communications/queue-feed?regarding=&top=&communicationId= — the FR-17 ranked-exceptions queue-feed (task 032).
         // Surface-agnostic: r1 supplies the feed ONLY, r5 builds the Exceptions Queue surface on top of it (C-3).
         // Composes unresolved/Suggested/Ambiguous association exceptions + OPEN pending Job B proposals (task 030)
         // into ONE dual-use QueueFeedItem shape both r5 surfaces (Code Page + SpaarkeAi widget) render without a
         // fork (D-10), ranked by the EXISTING sprk_triagepriority + sprk_riconfidence (tasks 022-025) — no second
         // scoring scheme (D-08). Optional ?regarding={entityType}:{guid} narrows to one record's communications
-        // (any ADR-024 regarding family); omitted, the scope is every communication the caller may see. Same
+        // (any ADR-024 regarding family); optional ?communicationId= narrows to one communication (intake-pipeline-r1
+        // task 041); omitted, the scope is every communication the caller may see. Same
         // access posture as every other communication read (impersonated + the shared CommunicationAccessFilter) —
         // a communication (or proposal on it) the caller may not see is absent, never redacted. READ-ONLY.
         group.MapGet("/queue-feed", GetQueueFeedAsync)
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
             .WithName("GetCommunicationQueueFeed")
-            .WithDescription("FR-17 ranked-exceptions queue-feed: unresolved/Suggested/Ambiguous associations + open pending Job B proposals, ranked by the existing triage priority + RI-confidence. Optional ?regarding={entityType}:{guid} scope; ?top= page size. Surface-agnostic (r5 builds the Exceptions Queue surface); read-only.")
+            .WithDescription("FR-17 ranked-exceptions queue-feed: unresolved/Suggested/Ambiguous associations + open pending Job B proposals, ranked by the existing triage priority + RI-confidence. Optional ?regarding={entityType}:{guid} scope; ?communicationId={guid} for one communication; ?top= page size. Surface-agnostic (r5 builds the Exceptions Queue surface); read-only.")
             .Produces<QueueFeedResult>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden);
@@ -458,7 +460,9 @@ public static class CommunicationEndpoints
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
             .Produces<ProblemDetails>(StatusCodes.Status409Conflict)
-            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)
+            .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError)
+            .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
         // POST /api/communications/proposals/{reviewLogId}/dismiss — Job B REJECT (task 055b / FR-E4). The Fields
         // reconcile tab (task 055) POSTs a proposal's ReviewLogId here on Reject. The service resolves the rejecting
@@ -476,7 +480,8 @@ public static class CommunicationEndpoints
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
             .Produces<ProblemDetails>(StatusCodes.Status409Conflict)
-            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity);
+            .Produces<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)
+            .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
         // POST /api/communications/proposals/{reviewLogId}/create-task/apply — Job C APPLY (task 034 / FR-D5, backs
         // FR-E5). Sibling of the Job B apply above. r5's Tasks reconcile tab (task 056) POSTs a confirmed create-task
@@ -598,7 +603,8 @@ public static class CommunicationEndpoints
     {
         // bff-performance-r1 task 021 (FR-01): an interactive email returns once it is sent, recorded, threaded and its attachment rows
         // exist; the archive, enrichment, participant index and communication-arrived run in the CommunicationPostSend job (or inline
-        // when the job cannot be queued). A Message takes its own path and is not deferred.
+        // when the job cannot be queued). A Message (#4504) returns once it is stored, in its conversation, indexed and readable; its
+        // enrichment and communication-arrived run in the same job.
         // Task 010 (FR-06): the send's owner questions in this request read the business-unit and team configuration once each.
         if (request.CommunicationType == CommunicationType.Email)
         {
@@ -608,6 +614,10 @@ public static class CommunicationEndpoints
                 ResolveThreadInline = true,
                 OwnerConfigurationReads = Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForRequest(context),
             };
+        }
+        else if (request.CommunicationType == CommunicationType.Message)
+        {
+            request = request with { DeferPostSend = true };
         }
 
         var response = await communicationService.SendAsync(request, context, ct);
@@ -1276,9 +1286,10 @@ public static class CommunicationEndpoints
         HttpContext context,
         [FromQuery] string? regarding,
         [FromQuery] int? top,
+        [FromQuery] Guid? communicationId,
         CancellationToken ct)
     {
-        var result = await feedService.GetQueueFeedAsync(regarding, top, context.User, ct);
+        var result = await feedService.GetQueueFeedAsync(regarding, top, context.User, ct, communicationId);
         return TypedResults.Ok(result);
     }
 
@@ -1595,7 +1606,17 @@ public static class CommunicationEndpoints
                     MaxAttempts = 3
                 };
 
-                await jobSubmissionService.SubmitCommunicationJobAsync(job, ct);
+                try
+                {
+                    await jobSubmissionService.SubmitCommunicationJobAsync(job, ct);
+                }
+                catch
+                {
+                    // #4824: nothing was queued, so Graph's retry of this notification is not a duplicate.
+                    _recentNotifications.TryRemove(dedupKey, out _);
+                    throw;
+                }
+
                 enqueued++;
 
                 logger.LogInformation(

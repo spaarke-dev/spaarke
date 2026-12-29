@@ -293,15 +293,24 @@ public class OutcomePlanValidationTests
     [InlineData(PlanDiagnosticKind.SeriesComplete)]
     [InlineData(PlanDiagnosticKind.OutsideRuleRange)]
     [InlineData(PlanDiagnosticKind.RuleNotMatched)]
+    [InlineData(PlanDiagnosticKind.ReinstatementNotTrusted)]
+    [InlineData(PlanDiagnosticKind.ReinstatementDesignItems)]
+    [InlineData(PlanDiagnosticKind.FirstApplicationTypeNotCounted)]
+    [InlineData(PlanDiagnosticKind.RenewalPeriodPassedOver)]
     public void AnInformationalDiagnosticIsChecked(PlanDiagnosticKind kind)
     {
-        var off = new PlanDiagnostic { Kind = kind, Message = "Off.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] };
+        var period = kind == PlanDiagnosticKind.RenewalPeriodPassedOver ? "period:6" : null;
+        var off = new PlanDiagnostic { Kind = kind, Message = "Off.", RuleKey = "US-TM-RENEWAL", MemberKey = period, MissingFacts = [] };
         var plan = PlanSamples.Plan([], [off]);
 
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(plan)))));
         Assert.Equal("/diagnostics/0/ruleKey", Refused(PlanSamples.Plan([], [off with { RuleKey = null }])).Pointer);
         Assert.Equal("/diagnostics/0/missingFacts", Refused(PlanSamples.Plan([], [off with { MissingFacts = ["asset.renewalScope.code"] }])).Pointer);
         Assert.Equal("/diagnostics/0", Refused(PlanSamples.Plan([], [off with { StageCode = "FILED" }])).Pointer);
+        if (period is not null)
+        {
+            Assert.Equal("/diagnostics/0/memberKey", Refused(PlanSamples.Plan([], [off with { MemberKey = null }])).Pointer);
+        }
     }
 
     [Fact(DisplayName = "405c: a Task created closed is Abandoned with no reminders; any other outcome, reminders, or a system Action is refused")]

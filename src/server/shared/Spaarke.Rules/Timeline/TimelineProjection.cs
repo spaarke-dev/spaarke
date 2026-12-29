@@ -14,7 +14,7 @@ public enum ProjectionDiagnosticKind
     /// <summary>A date of a simulated step cannot be rolled because the calendar does not cover a day the roll judges: no due date is guessed. Reported even when the date lies beyond the horizon, because the roll is what finds out.</summary>
     OutsideCalendarCoverage,
 
-    /// <summary>Content (or a setting) cannot be evaluated as written.</summary>
+    /// <summary>Content (or a setting, or a fact's code) cannot be evaluated as written. A period whose instruction code is not known is projected all the same.</summary>
     ContentDefect,
 
     /// <summary>An expected Action is dated before the as-of date: it should have happened and is not recorded, so its estimate is stale. Nothing is projected from it.</summary>
@@ -37,6 +37,18 @@ public enum ProjectionDiagnosticKind
     /// Action is simulated on the recorded date and what it derives is <see cref="ProjectedDateBasis.Computed"/> (review R4b-2).
     /// </summary>
     ExpectedMilestoneRecorded,
+
+    /// <summary>
+    /// The right's first application is of a type the rule does not count from (<see cref="Plans.PlanDiagnosticKind.FirstApplicationTypeNotCounted"/>): nothing is
+    /// projected from the rule. An earlier application may not be recorded.
+    /// </summary>
+    FirstApplicationTypeNotCounted,
+
+    /// <summary>
+    /// A renewal period of the right has no record and is not projected (<see cref="Plans.PlanDiagnosticKind.RenewalPeriodPassedOver"/>). It stands beside the
+    /// projected periods and is not a reason for fewer of them.
+    /// </summary>
+    RenewalPeriodPassedOver,
 }
 
 /// <summary>A reason the projection shows less than the rules could produce. Reported, never thrown.</summary>

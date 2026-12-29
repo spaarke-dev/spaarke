@@ -141,18 +141,23 @@ public sealed class H5DataverseEnvAdoptionHandlerTests
     [Fact]
     public async Task A7_AnEnvironmentStillBeingPrepared_IsPolled()
     {
+        var clock = new VirtualTimeProvider();
         var ready = new SequencedProbe(
             new DataverseHealthProbeResult.InProgress("503"), new DataverseHealthProbeResult.Reachable());
-        (await BuildHandler(new FakeRepository(BuildRun(), "etag-1"), ready)
+        (await BuildHandler(new FakeRepository(BuildRun(), "etag-1"), ready, clock: clock)
                 .HandleAsync(BuildEnvelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
         ready.Urls.Should().HaveCount(2);
+        clock.Elapsed.Should().Be(ProbeInterval, "one interval between the two probes");
 
+        clock = new VirtualTimeProvider();
         var never = new SequencedProbe(new DataverseHealthProbeResult.InProgress("503"));
-        (await BuildHandler(new FakeRepository(BuildRun(), "etag-1"), never, totalTimeout: TimeSpan.FromMilliseconds(30))
+        (await BuildHandler(new FakeRepository(BuildRun(), "etag-1"), never, totalTimeout: 3 * ProbeInterval, clock)
                 .HandleAsync(BuildEnvelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Failure>()
             .Which.RejectionCode.Should().Be(DataverseEnvAdoptionRejectionCodes.EnvHealthCheckFailed);
+        never.Urls.Should().HaveCount(3, "at once, then every interval until the window closes");
+        clock.Elapsed.Should().Be(3 * ProbeInterval);
     }
 
     [Fact]
@@ -219,17 +224,20 @@ public sealed class H5DataverseEnvAdoptionHandlerTests
         repo.LastWrittenRun.InterStepState.DataverseEnvUrl.Should().BeNull();
     }
 
+    private static readonly TimeSpan ProbeInterval = TimeSpan.FromSeconds(10);
+
+    /// <summary>The clock is virtual unless a test passes its own: a slow machine cannot use up the window.</summary>
     private static H5DataverseEnvAdoptionHandler BuildHandler(
-        FakeRepository repo, IDataverseHealthProbe probe, TimeSpan? totalTimeout = null)
+        FakeRepository repo, IDataverseHealthProbe probe, TimeSpan? totalTimeout = null, TimeProvider? clock = null)
         => new(
             repo,
             probe,
             Options.Create(new DataverseEnvAdoptionOptions
             {
-                HealthProbeInterval = TimeSpan.FromMilliseconds(1),
-                HealthProbeTotalTimeout = totalTimeout ?? TimeSpan.FromSeconds(5),
+                HealthProbeInterval = ProbeInterval,
+                HealthProbeTotalTimeout = totalTimeout ?? TimeSpan.FromMinutes(5),
             }),
-            TimeProvider.System,
+            clock ?? new VirtualTimeProvider(),
             NullLogger<H5DataverseEnvAdoptionHandler>.Instance);
 
     private static HandlerEnvelope BuildEnvelope() => new()

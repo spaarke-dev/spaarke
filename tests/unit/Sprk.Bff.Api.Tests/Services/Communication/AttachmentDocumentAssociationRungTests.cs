@@ -67,6 +67,23 @@ public class AttachmentDocumentAssociationRungTests
     }
 
     [Fact]
+    public async Task Evaluate_AsksForTheAttachmentNameInTheStoredNameAndInTheDocumentName()
+    {
+        // A file whose name was taken is stored under another name; its document keeps the user's (GitHub #4623).
+        QueryExpression? asked = null;
+        _svc.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback((QueryExpression q, CancellationToken _) => asked = q)
+            .ReturnsAsync(new EntityCollection());
+
+        await Rung().EvaluateAsync(MessageWithAttachment("Engagement letter.pdf"), new AssociationContext(), CancellationToken.None);
+
+        var names = asked!.Criteria.Filters.Should().ContainSingle().Subject;
+        names.FilterOperator.Should().Be(LogicalOperator.Or);
+        names.Conditions.Where(c => c.Values.Contains("Engagement letter.pdf")).Select(c => c.AttributeName)
+            .Should().BeEquivalentTo("sprk_filename", "sprk_documentname");
+    }
+
+    [Fact]
     public async Task Evaluate_ProvenanceStoresIdsNotDisplayValues_DocumentIdLinkTargetAndTargetId()
     {
         // Provenance stores ids, not display values: the document id, link field, target entity and target id —
@@ -243,6 +260,25 @@ public class AttachmentDocumentAssociationRungTests
         matches.Should().HaveCount(2);
         matches.Should().Contain(m => m.RegardingFieldName == "sprk_regardinginvoice" && m.Target!.Id == invoiceId);
         matches.Should().Contain(m => m.RegardingFieldName == "sprk_regardingworkassignment" && m.Target!.Id == workAssignmentId);
+    }
+
+    // spaarke-ip-module-r1 task 030, uac-r2 C1 (pin, unchanged behaviour): the IP links joined the vocabulary, but
+    // RegardingFieldMap has no IP entry, so a document filed under an IP family or right suggests neither; its matter is
+    // still suggested. Whether an IP record is ever suggested is task 032's regarding wiring.
+    [Fact]
+    public async Task Evaluate_DocumentAlsoLinkedToAnIpFamilyAndRight_SuggestsOnlyItsMatter()
+    {
+        var matterId = Guid.NewGuid();
+        SetupDocuments(Document(Guid.NewGuid(), "Patent Assignment 2026.pdf",
+            ("sprk_relatedmatter", "sprk_matter", matterId),
+            ("sprk_relatedipfamily", "sprk_ipfamily", Guid.NewGuid()),
+            ("sprk_relatedipright", "sprk_ipright", Guid.NewGuid())));
+
+        var matches = await Rung().EvaluateAsync(
+            MessageWithAttachment("Patent Assignment 2026.pdf"), new AssociationContext(), CancellationToken.None);
+
+        matches.Should().ContainSingle().Which.Target!.Id.Should().Be(matterId);
+        matches.Should().NotContain(m => m.Target!.LogicalName == "sprk_ipfamily" || m.Target!.LogicalName == "sprk_ipright");
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-12-23
+> **Last Updated**: 2026-12-28
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -190,7 +190,7 @@ az keyvault list-deleted --query "[?name=='sprk-{customerId}-{env}-kv']"
 az storage account check-name --name "sprk{customerId}{env}sa"
 
 # App Service name must be globally available
-az webapp list --query "[?name=='spaarke-bff-{customerId}-{env}']"
+az webapp list --query "[?name=='sprk-{customerId}-{env}-api']"
 ```
 
 ---
@@ -267,7 +267,7 @@ is wanted, and it caps the stamp's Azure OpenAI use, not provisioning:
   refuses anything else, `quota-openai-monthly-limit-invalid`). H4b writes `AiSpendLimit__MonthlyLimitUsd` on the
   production and staging slots. Without it H4b writes nothing.
 - **Later — add, change or remove**: `scripts/Set-AiSpendLimit.ps1 -SubscriptionId <customer sub> -ResourceGroupName
-  rg-spaarke-{customerId}-prod -AppServiceName spaarke-bff-{customerId}-prod -MonthlyLimitUsd 500` (or `-Remove`). It
+  rg-spaarke-{customerId}-prod -AppServiceName sprk-{customerId}-prod-api -MonthlyLimitUsd 500` (or `-Remove`). It
   writes both slots, changes nothing when the value is already set, supports `-WhatIf`, and runs as the operator's own
   identity. Changing an app setting restarts the site — do it outside busy hours. **A later provisioning run that carries
   the intake value re-applies it** — overriding a change made with the script, or re-adding a removed limit; run
@@ -303,7 +303,7 @@ everything eBilling needs, with no manual step:
 | H2a (fresh runs) | The name check also covers `sprk{customerId}{env}bill` (storage) and the `sprk-{customerId}-{env}-cu` custom subdomain (`checkDomainAvailability`); a name another tenant holds fails with `resource-name-taken` before the deploy, as for the base names. |
 | H2a | Sends customer.bicep `deployEbilling = true`, which deploys: **the eBilling file store**, a storage account of its own, `sprk{customerId}{env}bill` (keyless, 30-day blob soft delete), wired through `modules/ebilling-file-store.bicep` (the stamp UAMI holds the custom file-store role on each eBilling container only; Defender malware scanning when the stamp environment is `prod`). And **an Azure Content Understanding account**, `sprk-{customerId}-{env}-cu` (`AIServices`, S0, local auth disabled), in `contentUnderstandingLocation` (default `westus`), with `gpt-5.2` (2025-12-11, DataZoneStandard, 100K TPM) and `text-embedding-3-large` (1, DataZoneStandard, 50K TPM) deployments. Roles: the stamp UAMI gets **Cognitive Services Content Understanding Reader**; the L2 identity gets **Content Understanding Contributor** (H4b's setup). H2a records `ebillingDeployed` and the two endpoints on the run. |
 | H5 | Records the environment's Dataverse **organization id** from its WhoAmI answer. On an eBilling stamp a WhoAmI answer without one fails H5 (Resumable). |
-| H4b | **First** (before any setting is written) sets the Content Understanding model defaults (`PATCH /contentunderstanding/defaults`) and creates the invoice analyzers `sprk_invoice_v2` (GA 2025-11-01) and `sprk_invoice_v2p` (2026-06-01-preview, the BFF's primary) from `infrastructure/content-understanding/`, as the L2 identity on the stamp's own account host only — create-if-missing, verified `ready` and equal to the file after the create. An analyzer in status `creating` is waited for; one in status `failed` that equals its file is re-created; a property only the service returns is tolerated outside `fieldSchema`. An analyzer that exists and **differs** from its file refuses the step before anything is written (Resumable `content-understanding-analyzer-differs`): a changed definition is a new analyzer version; correct the same id on purpose with `Deploy-Analyzers.ps1 -Replace`, then resume. Any other setup failure is Resumable `content-understanding-setup-failed`; an endpoint off the stamp's account is refused (`content-understanding-endpoint-refused` — cancel the run and start a new one). The first call waits out the Contributor role's propagation (bounded). Because H4b's write is what turns `Ebilling__Enabled` on — and on an upgrade run restarts the live BFF — the BFF never runs with eBilling on before its analyzers exist. Then writes six settings on both slots: `Ebilling__Enabled=true`, `Ebilling__StoredFileReconcileEnabled=false` (**always** false — the reconcile job deletes blobs; DEF-044), `Finance__FileStore__BlobEndpoint`, `Finance__FileStore__TenantId` (the Dataverse organization id, **not** the Entra tenant), `ContentUnderstanding__Endpoint`, and, on a non-prod stamp only, `Finance__FileStore__MalwareScanningEnabled=false` (a prod stamp scans; absent = on). A stamp without eBilling gets none of them. |
+| H4b | **First** (before any setting is written) sets the Content Understanding model defaults (`PATCH /contentunderstanding/defaults`) and creates the invoice analyzers `sprk_invoice_v2` (GA 2025-11-01) and `sprk_invoice_v2p` (2026-06-01-preview, the BFF's primary) from `infrastructure/content-understanding/`, as the L2 identity on the stamp's own account host only — create-if-missing, verified `ready` and equal to the file after the create. An analyzer in status `creating` is waited for; one in status `failed` that equals its file is re-created; a property only the service returns is tolerated outside `fieldSchema`. An analyzer that exists and **differs** from its file refuses the step before anything is written (Resumable `content-understanding-analyzer-differs`): a changed definition is a new analyzer version; correct the same id on purpose with `Deploy-Analyzers.ps1 -Replace`, then resume. Any other setup failure is Resumable `content-understanding-setup-failed`; an endpoint off the stamp's account is refused (`content-understanding-endpoint-refused` — cancel the run and start a new one). The first call waits out the Contributor role's propagation (bounded). Because H4b's write is what turns `Ebilling__Enabled` on — and on an upgrade run restarts the live BFF — the BFF never runs with eBilling on before its analyzers exist. Then writes six settings on both slots: `Ebilling__Enabled=true`, `Ebilling__StoredFileReconcileEnabled=false` (**always** false — the reconcile job deletes blobs; DEF-044), `Finance__FileStore__BlobEndpoint`, `Finance__FileStore__TenantId` (the Dataverse organization id, **not** the Entra tenant), `ContentUnderstanding__Endpoint`, and, on a non-prod stamp only, `Finance__FileStore__MalwareScanningEnabled=false` (a prod stamp scans; absent = on). A run that leaves `ebillingEnabled` out writes none of them; an explicit `false` writes `Ebilling__Enabled=false` and `Ebilling__StoredFileReconcileEnabled=false` on both slots. |
 
 **Model 1 only.** POST /api/runs refuses `true` on a Model 2 run (`intake-ebilling-model2-unsupported`), and H2a checks
 again. H4b's analyzer setup needs a data-action role for the L2 identity on the account; a Model 2 stamp is in the
@@ -311,12 +311,16 @@ customer's tenant, where a role assignment cannot name Spaarke's principal, and 
 with DataActions ([Learn](https://learn.microsoft.com/azure/lighthouse/concepts/tenants-users-roles#role-support-for-azure-lighthouse)).
 
 **Turning it on for an existing stamp**: an upgrade run with `ebillingEnabled: true`. Keep `ebillingEnabled: true` on
-every later run of an eBilling stamp. `deployEbilling = false` removes no resource (an incremental deployment never
-deletes), but H2a's redeploy resets the App Service's app settings and H4b then writes no eBilling setting, so the stamp
-loses eBilling. H2a therefore refuses a run against an existing stamp (`provisionedOn` or `upgradeOfProvisionedOn` sent)
-that leaves the key out while the stamp has its Content Understanding account `sprk-{customerId}-{env}-cu`: rejection
-`ebilling-flag-required-on-upgrade`, before anything is deployed. Run parameters are fixed, so cancel the run and start
-a new one with `ebillingEnabled: true`, or `false` to turn eBilling off deliberately (an explicit `false` proceeds). If
+every later run of an eBilling stamp. Without the key a run would neither deploy eBilling nor turn it off: its settings
+and resources would stay as they are. H2a therefore refuses a run against an existing stamp (`provisionedOn` or
+`upgradeOfProvisionedOn` sent) that leaves the key out while the stamp has its Content Understanding account
+`sprk-{customerId}-{env}-cu`: rejection `ebilling-flag-required-on-upgrade`, before anything is deployed. Run parameters
+are fixed, so cancel the run and start a new one with `ebillingEnabled: true`, or `false` to turn eBilling off.
+
+**Turning it off**: an upgrade run with an explicit `ebillingEnabled: false`. H4b writes `Ebilling__Enabled=false` and
+`Ebilling__StoredFileReconcileEnabled=false` on both slots; the first is the one switch of the whole capability (its
+endpoints and jobs). The other eBilling settings, the file store and the Content Understanding account stay (an incremental
+deployment never deletes), so turning it on again needs only a run with `true`. If
 H2a cannot read ARM to check, it fails closed with `ebilling-upgrade-check-failed`; resume once ARM is reachable.
 
 **Replaced manual steps.** Before this, an eBilling stamp needed an operator to deploy `modules/ebilling-file-store.bicep`
@@ -612,7 +616,7 @@ Columns added by this project (FR-26 / design.md §6.1 — the 12 v3.3 columns, 
 - `sprk_tenantid` (populated from H0.5 or run params)
 - `sprk_bffversion`, `sprk_solutionversion`, `sprk_ClientCacheBustToken` (§14A upgrade compat)
 - `sprk_credentialmode` (T225b secret-free marker, written by H4)
-- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the customer's Copilot agent auth config id; the operator writes it at the post-Ready Copilot gate, §7.12)
+- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the retired per-customer Copilot agent's auth config id; no longer written, §7.12)
 
 All of them are added by `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1` (idempotent; prereq PRQ-E-14 checks them). Run it **before** deploying any control-plane build that carries the T257 H13 (it promotes `sprk_bffappid`); otherwise Dataverse rejects H13's whole promoted-columns PATCH and the registry goes stale.
 
@@ -627,18 +631,18 @@ Every handler is idempotent, resumable, and has a verified post-condition. Full 
 | **H0** | Preflight + quota checks | Validate run params + **cost envelope** (§3.2a — `tier` + `estimatedMonthlyUsd`, every model; `quota-cost-envelope-*` / `quota-cost-overrun`, no override) + Azure OpenAI TPM headroom + OpenAI pin freshness + SPE owner check (`SpeOwnerCredential`: the Worker has an owner entry for the run's container type, signs in as that owning app through its federated credential, and GETs the container type's registration). Resumable rejections: `spe-owner-not-configured` (no `containerTypeId` on the run, or no owner entry for it), `spe-owner-token-failed` (FIC token exchange failed, or Graph refused the owning-app token with 401/403 — e.g. missing consent), `spe-container-type-not-registered` (registration GET 404). No 24 h age gate | Quota headroom sufficient for +1 provision | `preflight-{customerId}-{paramHash}` |
 | **H0.5** | Consent-capture callback | (Model 2 only) Anonymous HMAC-verified `POST /api/onboarding/consent-callback`; captures customer admin `tid`; kicks pipeline | Re-consent semantics: no-op if run exists Ready/Running; restart from H0 if Failed/Cancelled | `consent-{customerId}-{tid}` |
 | **H1** | Subscription readiness | ARM verification the customer's subscription is reachable **in the run's tenant** and holds **no other customer's** `rg-spaarke-*` resource group (T228, ADR-027 — checked before H1 registers resource providers); Lighthouse delegation (`CustomerOwned` only) | `subready-subscription-not-dedicated` / `-unreachable` are Resumable, nothing written | `subready-{customerId}` |
-| **H2a** | Per-customer Bicep infra | Deploy the CI-published `customer.bicep` ARM template: RG, KV, Storage, Service Bus, Cosmos, Redis (per customer since D-12; Azure Managed Redis with access keys disabled since T242 — the BFF connects with the stamp UAMI via `Redis__Endpoint`), OpenAI, AI Search, Doc Intelligence, Content Safety (T246), App Insights + Log Analytics, optional SignalR — all keyless (T244: local auth / shared key disabled; L2 gets Search Service Contributor + Search Index Data Reader on the stamp search service). Structural checks (pinned model versions, no `SystemAssigned` KV-reference identity) run on the same template bytes | — | `infra-{customerId}-{bicepVer}` — `bicepVer` = content version of the deployed template |
+| **H2a** | Per-customer Bicep infra | Deploy the CI-published `customer.bicep` ARM template: RG, KV, Storage, Service Bus, Cosmos, Redis (per customer since D-12; Azure Managed Redis with access keys disabled since T242 — the BFF connects with the stamp UAMI via `Redis__Endpoint`), OpenAI, AI Search, Doc Intelligence, Content Safety (T246), App Insights + Log Analytics, optional SignalR — all keyless (T244: local auth / shared key disabled; L2 gets Search Service Contributor + Search Index Data Reader on the stamp search service). Structural checks (pinned model versions, no `SystemAssigned` KV-reference identity) run on the same template bytes. **An upgrade keeps the existing app settings** (#4645, §10.2) | On an existing App Service: every app-setting name held before the redeploy is still there | `infra-{customerId}-{bicepVer}` — `bicepVer` = content version of the deployed template |
 | **H2b** | AI Search indexes | Provision the 7 canonical indexes (`files`, `discovery`, `records`, `rag-references`, `insights`, `session-files`, `invoices`) on the stamp's own AI Search service via the SDK (`SearchIndexClientProvisioner`, L2 identity), then verify them — same path for both models (T225b) | — | `aisearch-{customerId}-{indexVer}` — `indexVer` = content version of the schema set applied |
 | **H3** | Entra app registration | 🔴 **One BFF app-reg PER CUSTOMER, both models (D-13, BINDING)** — delegated permissions per `EntraAppRegPermissionCatalog` (H10 grants the application roles in `GraphAppRoles.cs`); sign-in audience `AzureADMultipleOrgs` (enables Model 2 consent). Exposes the application role `Provisioning.KeylessProof` and assigns it to the L2 Worker identity (T230b; Model 1 — a Model 2 app-reg is in the customer's tenant, where L2 has no service principal). **Client access (T240a):** sets the SPA redirects to exactly the customer's Dataverse origin (from intake `dataverseEnvUrl`) plus its two sign-in redirect pages `/WebResources/sprk_authredirect.html` and `/WebResources/sprk_authbridge.html` (#3691: the code pages sign in through this registration and, inside Dataverse, return through those pages) and pre-authorizes exactly the platform's shared clients on `user_impersonation` (Worker setting `EntraAppRegOptions__PreAuthorizedClientAppIds__N`; today the production Office add-in `1958aec2…` — never the dev client `c1258e2d…`, §7.3). The FIC issuer for Model 1 is `EntraAppRegOptions__SpaarkeTenantId` (set by the Worker Bicep). **Two FICs (ISS-015):** `spaarke-uami-trust` (stamp BFF UAMI) and `spaarke-l2-worker` (the L2 Worker UAMI's principalId, `ControlPlaneIdentity__PrincipalObjectId`) — the second is how H6/H7/H7b sign in as the registration secret-free. **`acct` optional claim (T255):** on the access tokens of every new and existing registration, read back (`appreg-acct-claim-failed`) — the BFF's workforce member test fails closed without it. **`removeUnverifiedEmailClaim` (T264):** sets `authenticationBehaviors.removeUnverifiedEmailClaim = true` on every new and existing registration (other `authenticationBehaviors` values preserved), read back (`appreg-unverified-email-claim-failed`) — R3's email-bound contact registration is safe only when Entra strips an unverified-domain `email` claim (§7.3). ✅ Implemented by T222 (2026-09-29): the former `Model1Shared` branch is deleted; H3 creates one registration per customer, unconditionally. | Admin consent granted (Graph query) | `appreg-{customerId}-{tenantId}` |
 | **H4** | Key Vault secrets | Grant L2's own principal Secrets Officer on the customer vault; populate KV secrets per canonical catalog manifest; re-assert `keyVaultReferenceIdentity` = UAMI on both slots (idempotent PATCH — `customer.bicep` already sets it and H2a verifies **T1**, T186 L21) | — | `kv-{customerId}-{secretsVer}` — `secretsVer` = content version of the manifest |
-| **H4b** | BFF app settings | Writes every BFF app setting from the canonical secret-catalog manifest — each secret's `app_settings` as a Key Vault reference to the stamp vault, plus the `per_env_settings` values (intake values and H2a/H3/H5/H8/H10 outputs) — to the **production site and the `staging` slot** through the ARM SDK (T253: no pwsh — the Worker host has none). **Merge, never replace**: settings already on a slot that H4b does not set stay (an optional `required: false` entry the run does not carry, e.g. `AiSpendLimit__MonthlyLimitUsd`, is not written — T254); one write per slot, none when a slot already matches. Exactly the settings `Configure-AppServiceSettings.generated.ps1` writes (parity test). Then polls `/healthz` (~8 min budget) and, on timeout, names the failing IOptions module from the container log | `/healthz` = 200; a timeout is QuarantineRequired `h4b-healthz-timeout` | `appsettings-{environmentName}-{secretsVer}` |
+| **H4b** | BFF app settings | Writes every BFF app setting from the canonical secret-catalog manifest — each secret's `app_settings` as a Key Vault reference to the stamp vault, plus the `per_env_settings` values (intake values and H2a/H3/H5/H8/H10 outputs) — to the **production site and the `staging` slot** through the ARM SDK (T253: no pwsh — the Worker host has none). **Merge, never replace**: settings already on a slot that H4b does not set stay (an optional `required: false` entry the run does not carry, e.g. `AiSpendLimit__MonthlyLimitUsd`, is not written — T254). The exceptions are the lists H4b writes whole, where an entry it does not write is removed: `AiSearch__AllowedIndexes`, `WorkforceIdentity__CustomerTenantIds` and `Graph__Credentials__Order`; an entry added by hand to any other list (e.g. `Cors__AllowedOrigins`) stays. One write per slot, none when a slot already matches. Exactly the settings `Configure-AppServiceSettings.generated.ps1` writes (parity test). Then polls `/healthz` (~8 min budget) and, on timeout, names the failing IOptions module from the container log | `/healthz` = 200; a timeout is QuarantineRequired `h4b-healthz-timeout` | `appsettings-{environmentName}-{secretsVer}` |
 | **H5** | Dataverse env **adoption** | Adopts the environment the **operator created** (intake `dataverseEnvUrl`; PRQ-C-09) — never creates one (T228). Checks the URL is this customer's (`spaarke-{customerId}[-{environmentName}]`, the rule POST /api/runs applies) and that `GET /WhoAmI` answers for the L2 Worker identity | `InterStepState.DataverseEnvUrl` = the canonical URL; `env-url-invalid` / `worker-not-app-user` / `env-health-check-failed` are Resumable | `dvenv-{customerId}` |
 | **H6** | Solution package import | **One solution, `SpaarkeMaster`** — **managed by default, unmanaged only on explicit instruction** (intake `solutionPackageType`; ADR-027 §3 amended 2026-10-07, owner D8). Refuses a managed↔unmanaged switch and a downgrade. Before the import it applies the org-settings contract (`organization.maxuploadfilesize` ≥ 25 MB — F14; `isauditenabled` = true and `auditretentionperiodv2` = -1, audit kept Forever — #2027, owner decision 2026-10-18; `isuseraccessauditenabled` = true, "Log access": each user's sign-in to the environment is recorded — owner decision 2026-11-10) with one Dataverse Web API PATCH as its importer identity, then reads the row back and fails the step on any setting that did not take (a PATCH of an ignored column still returns 204) (T253: no pac — the Worker host has none; `org-settings-contract-failed` is Resumable). It installs **no** application: the CI-built package needs none a fresh environment lacks (F13's Power BI dependency is gone; `SpaarkeMasterApplicationDependencyTests`). Runbook: [`SPAARKE-SOLUTION-RELEASE-PROCESS.md`](../procedures/SPAARKE-SOLUTION-RELEASE-PROCESS.md). ⚠️ *A real run fails here until the package is published in the one-package manifest format (T218c–e).* | SpaarkeMaster present at the package version, `ismanaged` = requested type | `solimport-{customerId}-{packageType}` |
 | **H7** | Dataverse env-var values | Set 7 per-customer env vars per §10.3 (`sprk_BffApiBaseUrl`, `sprk_BffApiAppId`, `sprk_MsalClientId`, `sprk_TenantId`, `sprk_AzureOpenAiEndpoint`, `sprk_ShareLinkBaseUrl`, `sprk_SharePointEmbeddedContainerId`). First links the environment's **root business unit** to H8's container (`businessunit.sprk_containerid` — unified-access-control-r2 task 076's non-secure default); a root unit already naming another container → Resumable `root-business-unit-container-conflict` naming both, never overwritten (task 227g). **T259:** then links the **customer's own unit** (H10's `customerBusinessUnitId`) to the same container with the same rules (`customer-business-unit-unresolved` / `customer-business-unit-container-conflict`) — every user owns its records there, and the BFF resolves a non-secure record's container from its owning unit | Client startup validates no hardcoded URL fallbacks; the root unit's container reads back | `envvars-{customerId}-{configVer}` |
-| **H7b** | Secure Record setup (T256 — unified-access-control-r2 INCOMING-145) | Read-then-write, as the BFF app registration (H6/H7's identity). **Checks** `sprk_noaccessentry` is readable with the BFF deny-list reader's columns (else Resumable `secure_setup.noaccessentry_missing` — the BFF is never deployed: H9 waits for H7b), `sharetopreviousowneronassign` is off, and the root unit's default team reaches no secure table at Deep/Global. **Creates what is missing**: the `Secure Record` unit (a direct child of the root, no users ever), the named memberless Owner team `Secure Record Owners`, and the `Secure Record Owner` role **inside that unit** (a child-unit role cannot ship in SpaarkeMaster) with exactly the Read-at-Basic set of `config/secure-record-owner-role.json` (metadata names, then the §5.4 strip of what Dataverse injects, every time). Puts the role on the named team only; removes it and System Administrator from the unit's default team. Adds every default team but the ontology writer unit's (task 267: that team is in **no** field-security profile; verify fails if it is in a reader profile) and the `External Collaborators` unit's where that unit exists (#3780, owner decision OQ-1 (a), **procedure version 16**: that team is in no profile either; S24 quarantines it in any profile, `secure_setup.external_collaborators_team_holds_profile`) to `Spaarke BFF-Managed Field Readers` and `Spaarke Identity Link Readers`, and H10's two application users (the BFF's) to `Spaarke BFF-Managed Field Writers` and `Spaarke Identity Link Writers` — nobody else (profiles, the `sprk_issecure` lock and the contact identity-binding lock on `contact.sprk_externalobjectid` / `systemuser.sprk_primarycontact` ship in SpaarkeMaster — verified, never created; T255 / INCOMING-141); sets NULL `sprk_issecure` to false. **Procedure version 8 (task 267):** S24 gives the ontology writer, alone in its unit `Spaarke Ontology Writer`, exactly that unit's copy of `Spaarke Ontology Service` and its two profiles, and S25 gives the customer unit's default team its copy of `Spaarke Basic User` (§7.7). **Procedure version 9 (task 268):** S26 verifies, never repairs, ebilling task 166's lock on the seven `sprk_invoice` amounts and firm (Resumable `secure_setup.invoice_money_lock_incomplete` until a SpaarkeMaster release **above 1.3.0.0** carrying task 166 is imported, or, only where H7b completed before, ebilling's script is run). **Procedure version 10 (task 270):** S27 verifies, never repairs, the #2799 lock on the 24 invoice-family lookups (Resumable `secure_setup.invoice_family_lock_incomplete` until SpaarkeMaster 1.3.2.0 or later is imported (#2859; 1.3.1.0 does not carry it), or, only where H7b completed before, `Set-InvoiceFamilyFieldSecurity.ps1` is run), and S28 the message-access lock on all nine columns (field-mapping 054b, 056b; word-add-in-r1 154; procedure 15; `secure_setup.message_access_lock_incomplete`, an absent column included, until 1.3.7.0 or later is in the environment (eight columns from 1.3.6.0, #3729; the document-filing retry marker from 1.3.7.0): a by-hand import or an unmanaged layer removed, then a resume of the same run — §7.4). The platform's System Administrator profile is excused from every other-writer check **by its fixed id**, never by name. Refusals that need an owner decision (users in the unit, team members, wrong parent, a stray member of either writer profile, another profile that may write a locked column — `secure_setup.invoice_money_lock_other_writer`, `invoice_family_lock_other_writer` and `message_access_lock_other_writer` included) quarantine. Dry run: intake `secureRecordSetupDryRun=true` writes nothing, records the plan in gate `h7b-secure-setup-plan` and stops the run | **T259 (ISS-010, §6 T1/T3):** also refuses, QuarantineRequired, a customer business unit (H10's `customerBusinessUnitId`) that is missing (`secure_setup.customer_bu_missing`) or not a direct child of the root (`secure_setup.customer_bu_wrong_parent`), and a BFF application user outside it (`secure_setup.app_user_outside_customer_bu`); a unit found for the `Secure Record` name whose **id** is the customer unit's (a name differing only by case or accents — H10 had nothing to compare against on a fresh stamp) is `secure_setup.bu_is_customer_bu`; any user of any kind in the `Secure Record` unit is `secure_setup.bu_has_users` | Re-read: role privileges = the file exactly (all Basic), role held by the named team alone, no members/users, all four profiles' memberships exact, no NULL flag | `secure-setup-{customerId}-{setHash}` |
-| **H7c** | Customer owner teams (#2429) | Read-then-write, the procedure of `scripts/Set-CustomerOwnerTeams.ps1` (customer mode) from the same three role files (`restricted-content-owner-role.json`, `customer-configuration-owner-role.json`, `billing-rule-readers-role.json`). In the customer's top unit (H10): the memberless Owner teams `Spaarke Restricted Content Owners` and `Spaarke Customer Configuration Owners`, each with its role (Read at Basic on exactly its tables, platform-injected privileges stripped); the role `Billing Rule Reader` (isinherited 0, Read at Deep) is created but **never assigned** (the customer's billing admins get it later with the script's `-AssignBillingRuleReader`). Sets `EnableOwnershipAcrossBusinessUnits` as its own step; Dataverse's two companion settings (`OwnershipAcrossBusinessUnitNotInitialized=true`, `RecomputeOwnershipAcrossBusinessUnits=false`) are accepted, anything else fails closed (ISS-053). Refuses the root, `Secure Record`, the ontology writer's unit and the Direct-message unit as a customer unit. Records both team ids for H12b. After H7b, before H9 | The teams, roles and org setting read back as declared; H13 re-checks them | `customer-owner-teams-{customerId}-{setHash}` |
+| **H7b** | Secure Record setup (T256 — unified-access-control-r2 INCOMING-145) | Read-then-write, as the BFF app registration (H6/H7's identity). **Checks** `sprk_noaccessentry` is readable with the BFF deny-list reader's columns (else Resumable `secure_setup.noaccessentry_missing` — the BFF is never deployed: H9 waits for H7b), `sharetopreviousowneronassign` is off, and the root unit's default team reaches no secure table at Deep/Global. **Creates what is missing**: the `Secure Record` unit (a direct child of the root, no users ever), the named memberless Owner team `Secure Record Owners`, and the `Secure Record Owner` role **inside that unit** (a child-unit role cannot ship in SpaarkeMaster) with exactly the Read-at-Basic set of `config/secure-record-owner-role.json` (metadata names, then the §5.4 strip of what Dataverse injects, every time). Puts the role on the named team only; removes it and System Administrator from the unit's default team. Adds every default team but the ontology writer unit's (task 267: that team is in **no** field-security profile; verify fails if it is in a reader profile) and the `External Collaborators` unit's where that unit exists (#3780, owner decision OQ-1 (a), **procedure version 16**: that team is in no profile either; S24 quarantines it in any profile, `secure_setup.external_collaborators_team_holds_profile`) to `Spaarke BFF-Managed Field Readers` and `Spaarke Identity Link Readers`, and H10's two application users (the BFF's) to `Spaarke BFF-Managed Field Writers` and `Spaarke Identity Link Writers` — nobody else (profiles, the `sprk_issecure` lock and the contact identity-binding lock on `contact.sprk_externalobjectid` / `systemuser.sprk_primarycontact` ship in SpaarkeMaster — verified, never created; T255 / INCOMING-141); sets NULL `sprk_issecure` to false. **Procedure version 8 (task 267):** S24 gives the ontology writer, alone in its unit `Spaarke Ontology Writer`, exactly that unit's copy of `Spaarke Ontology Service` and its profiles (two; three since procedure version 19), and S25 gives the customer unit's default team its copy of `Spaarke Basic User` (§7.7). **Procedure version 9 (task 268):** S26 verifies, never repairs, ebilling task 166's lock on the seven `sprk_invoice` amounts and firm (Resumable `secure_setup.invoice_money_lock_incomplete` until a SpaarkeMaster release **above 1.3.0.0** carrying task 166 is imported, or, only where H7b completed before, ebilling's script is run). **Procedure version 10 (task 270):** S27 verifies, never repairs, the #2799 lock on the 24 invoice-family lookups (Resumable `secure_setup.invoice_family_lock_incomplete` until SpaarkeMaster 1.3.2.0 or later is imported (#2859; 1.3.1.0 does not carry it), or, only where H7b completed before, `Set-InvoiceFamilyFieldSecurity.ps1` is run), and S28 the message-access lock on all nine columns (field-mapping 054b, 056b; word-add-in-r1 154; procedure 15; `secure_setup.message_access_lock_incomplete`, an absent column included, until 1.3.7.0 or later is in the environment (eight columns from 1.3.6.0, #3729; the document-filing retry marker from 1.3.7.0): a by-hand import or an unmanaged layer removed, then a resume of the same run — §7.4). The platform's System Administrator profile is excused from every other-writer check **by its fixed id**, never by name. Refusals that need an owner decision (users in the unit, team members, wrong parent, a stray member of either writer profile, another profile that may write a locked column — `secure_setup.invoice_money_lock_other_writer`, `invoice_family_lock_other_writer` and `message_access_lock_other_writer` included) quarantine. Dry run: intake `secureRecordSetupDryRun=true` writes nothing, records the plan in gate `h7b-secure-setup-plan` and stops the run | **T259 (ISS-010, §6 T1/T3):** also refuses, QuarantineRequired, a customer business unit (H10's `customerBusinessUnitId`) that is missing (`secure_setup.customer_bu_missing`) or not a direct child of the root (`secure_setup.customer_bu_wrong_parent`), and a BFF application user outside it (`secure_setup.app_user_outside_customer_bu`); a unit found for the `Secure Record` name whose **id** is the customer unit's (a name differing only by case or accents — H10 had nothing to compare against on a fresh stamp) is `secure_setup.bu_is_customer_bu`; any user of any kind in the `Secure Record` unit is `secure_setup.bu_has_users` | Re-read: role privileges = the file exactly (all Basic), role held by the named team alone, no members/users, all four profiles' memberships exact, no NULL flag | `secure-setup-{customerId}-{setHash}` |
+| **H7c** | Customer owner teams (#2429) | Read-then-write, the procedure of `scripts/Set-CustomerOwnerTeams.ps1` (customer mode) from the same three role files (`restricted-content-owner-role.json`, `customer-configuration-owner-role.json`, `billing-rule-readers-role.json`). In the customer's top unit (H10): the memberless Owner teams `Spaarke Restricted Content Owners` and `Spaarke Customer Configuration Owners`, each with its role (Read at Basic on exactly its tables, platform-injected privileges stripped); the role `Billing Rule Reader` (isinherited 0, Read at Deep) is created but **never assigned** (the customer's billing admins get it later with the script's `-AssignBillingRuleReader`). Sets `EnableOwnershipAcrossBusinessUnits` as its own step; Dataverse's two companion settings (`OwnershipAcrossBusinessUnitNotInitialized=true`, `RecomputeOwnershipAcrossBusinessUnits=false`) are accepted, anything else fails closed (ISS-053). Refuses the root, `Secure Record`, the ontology writer's unit and the Direct-message unit as a customer unit. Records both team ids for H12b. **Direct message setup (procedure 3): a required part of every environment, one per environment.** Last, H7c creates what is missing of: the business unit `Spaarke Direct Messages` (a direct child of the root, no users), the memberless Owner team `Spaarke Direct Message Owners` in it, and the role `Direct Message Owner` (Read at Basic on exactly the tables of `config/direct-message-owner-role.json`), whose copy in that unit only that team holds. What it finds it uses as it is or refuses, never repairs, renames or moves: two units of the name (`owner_teams.direct_bu_ambiguous`), another purpose's unit (`…direct_bu_is_reserved`), a wrong parent, a disabled unit, a user in it, a member on the team, a second team, a role on the unit's own default team (`…direct_bu_team_holds_role`), or a role that differs from the file (`…direct_role_privileges_differ`). The run records the id of each part it creates, so a resume after a stop finishes those parts and no other. A rerun or a second customer writes nothing. After H7b, before H9 | The teams, roles, org setting and Direct message setup read back as declared; H13 re-checks them | `customer-owner-teams-{customerId}-{setHash}` |
 | **H8** | SPE container | Creates ONE customer container in the pre-existing container type, then activates and verifies it, app-only as that type's **owning app** (signed in through the Worker UAMI's federated credential on the owning app named in `SpeContainerOptions:ContainerTypeOwners` — never the customer BFF app or the BFF's UAMI; **T6** trap — delegated 403s). **Binds the container to the new environment's ROOT business unit** (custom property `spaarkeBusinessUnitId`, read back, container removed if it did not land — unified-access-control-r2 task 165, owner round 35 item 1), so it needs **H5**. Before creating, grants the customer's BFF identities on the container-type registration (stamp UAMI application `full`, BFF app delegated `full` — task 227b). **Records what it created at once and RESUMES with it** (rounds 41 + 49): a recorded container is never created again, and one whose activation failed is re-activated. A create whose answer was lost is QuarantineRequired `spe-container-creation-in-doubt`: never repeated, never auto-adopted (§7.5). **A later run reuses the customer's existing container** — the one the environment records in `sprk_SharePointEmbeddedContainerId` — and never removes it; the run's record and the environment naming different containers stops the run naming both (task 227e). After the bind it writes the `spaarkeCustomerId` marker the BFF recognises its containers by (T227d) | Container GET succeeds; stamp reads back; container ID handed to H7 only once bound | `spe-{customerId}` |
-| **H9** | BFF deploy | CI-published artifact (`latest.json` manifest) → scheduled-jobs slot guard on the staging slot (`Scheduling__RunScheduledJobs=false`, slot-sticky — ADR-036 A1 rule 2) → Kudu zip-deploy to staging → slot swap; hardened `Deploy-Release.ps1` Phase 4 scanned for a `spaarkedev1` hardcode | `/health` = 200; slot-swap smoke test produces no cold-start KV-ref failures | `bff-{customerId}-{buildId}` |
+| **H9** | BFF deploy | CI-published artifact (`latest.json` manifest) → scheduled-jobs slot guard on the staging slot (`Scheduling__RunScheduledJobs=false`, slot-sticky — ADR-036 A1 rule 2) → the two Direct message settings (§7.4), both in one write on the production and staging slots, every other setting kept, read back → Kudu zip-deploy to staging → slot swap. Refuses before the download (Resumable `direct-message-setup-incomplete`) unless H7b and the current H7c completed in this run: **resume the same run**, which repeats the missing step (H9 is refused once more meanwhile; resume again), never a new run for a half-built customer. A Direct message setting that already names another unit or team stops the run (QuarantineRequired `direct-message-settings-differ`), never overwritten; hardened `Deploy-Release.ps1` Phase 4 scanned for a `spaarkedev1` hardcode | `/health` = 200; slot-swap smoke test produces no cold-start KV-ref failures | `bff-{customerId}-{buildId}` |
 | **H9b** | Document-pointer settings (#4203) | Both models. Confirms the Worker can read the columns, then reads every document that has an item id (active and inactive, all pages) and compares it with its copy. All equal: turns on `DocumentPointer__ItemIdBoundBackfillComplete`. Turns on `DocumentPointer__StrictDerivedContainer` only when no document has an item id, or when one slot already has it on; otherwise the run completes with **1 item owed** and the next command. Any empty or different copy stops at the gate `h9b-document-copies-need-review`. Never writes a document, never turns a setting off, never overwrites an explicit value of the second setting | Both slots read back; `/healthz` = 200 | `document-pointer-settings-{customerId}` |
 | **H10** | Dataverse App User + Graph app-role parity | Runs right after H3 + H5 and **before H6** (T228 — H6 and H7 sign in as the BFF app registration it makes an application user). **T259 (ISS-010):** first finds or creates the customer's own business unit (intake `displayName`) **directly under the root**, a sibling of the `Secure Record` unit (another parent → QuarantineRequired `h10-customer-bu-wrong-parent`; two of that name → `h10-customer-bu-ambiguous`; the unit Dataverse finds for the name has the `Secure Record` unit's **id** → QuarantineRequired `h10-customer-bu-is-reserved`, no user placed — Dataverse matches names without case or accents, so H10 compares unit ids, never names; on a fresh stamp it re-checks right after creating the unit, so a colliding name leaves only an empty unit to remove), and records it as `customerBusinessUnitId`. Register 2 App Users (BFF app-reg + UAMI) **in that unit** as System Administrator (the unit's copy of the role); an App User already in another unit is QuarantineRequired `h10-app-user-in-foreign-business-unit` — never moved (a unit change strips its roles); reconcile the stamp identity's Graph app roles to `GraphAppRoles.cs` — grant `FileStorageContainer.Selected`, remove every other Graph role (**T3**, task 261) | `systemusers?$filter=applicationid eq {uami-app-id}` returns 1 (**T2**) | `appuser-{customerId}` |
 | **H11** | User provisioning | `B2BGuest` (every Model 1 run): checks the environment's security group (`sprk-{customerId}-users`) and guest access, invites each user (an existing guest is reused — no second email), then adds each redeemed guest to the group and makes it a Dataverse user **in the customer's business unit** (H10's `customerBusinessUnitId`; T259 — never the root, never `Secure Record`) with that unit's copy of the Spaarke role. `NativeAccount` (Model 2): creates + licenses users | B2B: consent-verification gate | `users-{customerId}` |
@@ -646,7 +650,7 @@ Every handler is idempotent, resumable, and has a verified post-condition. Full 
 | **H12a** | AI seed chain | type-lookups → actions → tools → knowledge → skills → playbooks → output-types → playbook consumers (single AI routing surface per **ADR-039**) | All seed rows present, no dupes | `aiseed-{customerId}-{seedVer}` |
 | **H12b** | App-config seed | DataGrid configs, the ontology worklist row, the external record Documents grid row (`external-record-documents` scope, #3426), the external record Invoices grid row (`external-record-invoices` scope, #2960), the external record Events grid row (`external-record-events` scope, #2960), the invoice Files grid row (`external-invoice-files` scope, #2960), the ontology policies (Do-lane, know-promotion, intake approval: created **enabled**, owned by `Spaarke Restricted Content Owners`; an existing policy's enabled flag and owner are never changed), field-mapping profiles + rules (created owned by `Spaarke Customer Configuration Owners` (H7c) and read back; a missing team id fails closed; an existing row is never updated, and one with another owner is re-owned to the team, read back and listed in the step diagnostic), the Semantic Search index picker rows (`sprk_aisearchindex`, #3515: `spaarke-files-index` as Files/Document, the default unless another active row already is; `spaarke-records-index` as Matters/Matter, Projects/Project and Invoices/Invoice; on the stamp's search endpoint, for indexes H2b verified; same owner and rules as field-mapping, keyed by index + target type; needs a stamp BFF whose allow-list adds rows to `AiSearch__AllowedIndexes`, §7.8), system workspace layouts, chart definitions, and the docketing settings policy (`docketing-settings` scope, rules-engine task 304: `DK-SETTINGS` + version 1 from `content/docketing/settings/default-settings.json`; **Deferred** with a logged reason, nothing written, when the stamp lacks the rules-engine policy-store schema; a half-applied schema fails) (DAG-parallel with H12a) | Config records seeded per manifest | `h12b-{customerId}-{manifestHash}` (SHA-256 of the embedded `scripts/seed-data/manifest.yaml`) |
 | **H12c** | Runtime references | `sprk_aimodeldeployment` rows point at the customer's **own dedicated** OpenAI deployment — both models (D-12 §3) | Endpoint resolves via env-var + join | `runtimerefs-{customerId}-{modelVer}` |
-| **H13** | E2E acceptance gate | Pure C# in the Worker (ARM, Graph, Dataverse, AI Search, Cost Management calls — no script) — verifies `/health`, `/ping`, the Dataverse CORS origin, **the keyless proof** (one managed-identity call per stamp service, made by the BFF — any refusal fails; T230b) and **ARM keyless** (key auth off, no key setting on any slot), **all 7 T1–T7 traps cleared**, the ontology worklist row and the external record Documents grid row present, active and in sync (steps 7d, 7g; #3426), **I2–I5 invariants sample-verified on the stamp** (I1 + naming are CI gates — T230a), cost envelope (one $400/month envelope for both models, §3.2), **the BFF's secure-record isolation census answers `isolated`** (T260), the customer owner teams in their declared state (#2429) and the ontology policies present and in sync (#2300; the enabled flag is not checked; a policy an administrator retired, or moved to a version published through the product, is left as the administrator set it and named in the result) | `Setup Status = Ready` only if H13 exits 0 | `validate-{customerId}-{buildId}` — `buildId` = the build H9 deployed |
+| **H13** | E2E acceptance gate | Pure C# in the Worker (ARM, Graph, Dataverse, AI Search, Cost Management calls — no script) — verifies `/health`, `/ping`, the Dataverse CORS origin, **the keyless proof** (one managed-identity call per stamp service, made by the BFF — any refusal fails; T230b) and **ARM keyless** (key auth off, no key setting on any slot), **all 7 T1–T7 traps cleared**, the ontology worklist row and the external record Documents grid row present, active and in sync (steps 7d, 7g; #3426), **I2–I5 invariants sample-verified on the stamp** (I1 + naming are CI gates — T230a), cost envelope (one $400/month envelope for both models, §3.2), **the BFF's secure-record isolation census answers `isolated`** (T260), the customer owner teams in their declared state (#2429), the Direct message setup (H7c's unit, team and role, and both `DirectMessage` settings on both slots), every production app-setting name from before H2a's redeploy still present (`h13-app-settings-missing` lists the ones that are not; when the run recorded no names, as on a first setup, the gate `h13-app-settings-kept` is `Cleared` with the evidence `not-checked`, never `Verified`) and the ontology policies present and in sync (#2300; the enabled flag is not checked; a policy an administrator retired, or moved to a version published through the product, is left as the administrator set it and named in the result) | `Setup Status = Ready` only if H13 exits 0 | `validate-{customerId}-{buildId}` — `buildId` = the build H9 deployed |
 | **H14** | Post-deploy integrations | (a) Exchange mailbox access: the stamp UAMI gets the 4 `Application Mail.*` roles scoped to the customer's group (RBAC for Applications — **T4**). One sub-step (H14b Graph webhook subscriptions and H14c Dataverse service-endpoint webhooks were removed — §7.9) | H13 T4: every role held in scope, none outside | `integrations-{customerId}-{integrationVer}` |
 
 ### 5.1 Handler dependency DAG
@@ -798,20 +802,22 @@ or rollback setting. Never use them for a new environment.
 
 #### Azure resources that are not included
 
-The template can also deploy two background jobs, but both switches are off by default and provisioning never turns them on:
-the intake engine (`deployIntakeEngine`) and the rules engine job (`deployRulesJob`). These resource types would come with them:
+The template can also deploy three background jobs, but their switches are off by default and provisioning never turns them on:
+the intake engine (`deployIntakeEngine`), the rules engine job (`deployRulesJob`) and the data onboarding job
+(`deployOnboardingJob`). These resource types would come with them:
 
 <!-- contents:azure-not-included -->
 
 | Type | What it is |
 |---|---|
 | `Microsoft.App/managedEnvironments` | the environment a job runs in, one per job |
-| `Microsoft.App/jobs` | the intake engine job, the rules engine job |
+| `Microsoft.App/jobs` | the intake engine job, the rules engine job, the data onboarding job |
 
 <!-- /contents:azure-not-included -->
 
 Each job would also add its own managed identity and its own Service Bus queues, and the rules engine job its own storage account.
-By default only the job and the BFF get data access to that account; give it to nobody else.
+By default only the job and the BFF get data access to that account; give it to nobody else. The data onboarding job adds a
+private `onboarding-staging` container to the environment's storage account: only the job writes to it, and the BFF can read it.
 
 Also not included: a virtual network, a Power BI workspace or capacity, and a separate development or staging environment for
 the customer (the BFF has a `staging` slot, nothing more).
@@ -820,7 +826,9 @@ the customer (the BFF has a `staging` slot, nothing more).
 
 The operator creates the subscription and the Dataverse environment before the run; provisioning adopts them. The run then adds
 the customer's BFF app registration (H3), the `SpaarkeMaster` solution (H6), one SharePoint Embedded container (H8), users (H11),
-seed data (H12a, H12b) and mailbox access (H14). §5 describes each step. No business records are copied from another environment.
+seed data (H12a, H12b) and mailbox access (H14). H7c adds the Direct message setup: the business unit
+`Spaarke Direct Messages`, the owner team `Spaarke Direct Message Owners` and the role `Direct Message Owner`, one of each per
+environment; H9 writes the two `DirectMessage` app settings that name them on both slots. §5 describes each step. No business records are copied from another environment.
 
 ### 6.1 KV secret + resource naming (Phase G binding rules)
 
@@ -905,8 +913,8 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   alternate key). While unset, a row with an EMPTY copy falls back to the rule in force; once `true`, a row with no copy is refused.
   H9b makes the same check as `scripts/Invoke-DocumentItemIdBoundBackfill.ps1 -Verify` before it sets it. For an
   environment outside provisioning, set it by hand (both slots, as a slot setting) only after that `-Verify` passes.
-  Both names must be slot settings: a redeploy replaces the production site's settings, and H9 rebuilds staging from
-  production, so a value that is not one is lost on both slots. H9b marks both names.
+  Both names must be slot settings, so that a swap leaves each slot's own value in place. H9b marks both names. An upgrade
+  keeps the existing app settings (§10.2 H2a).
   🔴 The column must exist and be field-secured (`Set-DocumentRelocationSchema.ps1 -Apply`, then
   `Set-DocumentPointerFieldSecurity.ps1 -Apply`) on an environment **before any BFF build containing it can reach that
   environment** — for the shared dev environment that means before the change merges to master (other projects deploy
@@ -940,6 +948,8 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   stamp's ontology writer managed identity (§7.2 H2a), never the stamp identity's. The BFF writes Signals and Decision
   Records only as this identity; when it is absent the writer credential fails closed and every such write is refused.
   H4b writes it on both slots; H13 trap T7 reads it back.
+- `RecordRepair__Pass__GoLive` — **off by default, set by hand only on the owner's go** ([§6.5.6](#656-repair-pass-start-recordrepair__pass__golive--off-until-the-owner-decides)).
+  The start of the repair pass, which completes records created outside Spaarke. Provisioning does not write it.
 
 #### 6.5.1 Customer identity (`Customer__Id`) — required per stamp
 
@@ -1460,6 +1470,42 @@ there, so the contact is created with no owner by design (`ContactCreateOwner.No
 alone). The BFF's own environment is never treated that way: `RegistrationDataverseService.ContactBinderFor` returns the
 owner-aware binder for it, however its URL is spelled (`IsSameEnvironment`).
 
+#### 6.5.6 Repair pass start (`RecordRepair__Pass__GoLive`) — off until the owner decides
+
+The repair pass is a BFF job (`record-repair-pass`, `RecordRepairPassJob`) that runs every 5 minutes. It completes records
+created outside Spaarke (a native form, a quick create, an import): it fills empty mapped fields, sets the owner team and sets
+the link to the main record. Records Spaarke creates get all of this when they are created and do not need the pass.
+
+**It is off in every new environment.** Provisioning does not write the setting, and no run checks it. Turning it on in an
+environment needs the environment owner's go, because from then on the job writes to records by itself.
+
+| | |
+|---|---|
+| **Setting** | `RecordRepair__Pass__GoLive` (configuration key `RecordRepair:Pass:GoLive`), the same value on both slots |
+| **Value** | the moment the pass is switched on: a full ISO 8601 instant with 7 decimals and an offset, for example `2026-11-01T00:00:00.0000000+00:00` |
+| **Absent or empty** | the pass is off: it reads and writes nothing, and logs a Warning on every run (`[RECORD-REPAIR-PASS] RecordRepair:Pass:GoLive is not configured ...`). That warning is expected. Records created outside Spaarke then get no mapped values, owner team or main-record link from the pass |
+| **Any other form** | the pass stays off and each run fails with an Error in the log |
+| **Set** | the pass handles only records created at or after that moment. **Never set an earlier moment:** the pass would then change records that already exist, and Spaarke does no backfill |
+
+**Before turning it on**
+
+1. `ExternalAccess__CustomerBusinessUnitId` is set (§6.5.5). Without it the pass leaves contacts alone and every run ends `partial`.
+2. When an earlier BFF identity created records in this environment, its Dataverse `systemuser` id is in
+   `RecordRepair__Pass__ProductPrincipalIds` (comma-separated), so the pass does not touch records Spaarke made. The current
+   identities are found automatically.
+
+```powershell
+$goLive = [DateTimeOffset]::UtcNow.ToString("o")
+az webapp config appsettings set --resource-group <rg> --name <app-service-name> --settings "RecordRepair__Pass__GoLive=$goLive"
+az webapp config appsettings set --resource-group <rg> --name <app-service-name> --slot staging --settings "RecordRepair__Pass__GoLive=$goLive"
+```
+
+Changing an app setting restarts the BFF.
+
+**Check:** `GET /api/admin/jobs/record-repair-pass/status` shows the last run, and its log line starts with
+`[RECORD-REPAIR-PASS]`. **To turn it off,** remove the setting from both slots; records it already completed stay as they are.
+`RecordRepair__Pass__MaxRowsPerTable` (default 200) limits the records per table in one run; the rest follow in the next runs.
+
 ---
 
 ## 7. Pipeline Execution Phases (walkthrough)
@@ -1492,7 +1538,7 @@ Failure diagnostic surfaces to operator; run does not start until resolved.
 - **the ontology writer identity (task 266, #2605):** a second user-assigned managed identity,
   `mi-spaarke-{customerId}-{env}-ontology-writer`, attached to BOTH BFF slots beside the stamp identity
   (`keyVaultReferenceIdentity` stays the stamp identity). The BFF writes Signals and Decision Records only as this
-  identity (ontology-platform FR-21): it holds `Spaarke Ontology Service` and the two ontology-writer field-security
+  identity (ontology-platform FR-21): it holds `Spaarke Ontology Service` and the three ontology-writer field-security
   profiles in Dataverse (H10, H7b S24) and nothing else — no Azure role, no Graph app role, never System Administrator.
   H2a records its client id and principal id (`ontologyWriterClientId`, `ontologyWriterObjectId`) for H4b, H10 and H13.
   A redeploy of `customer.bicep` keeps both identities on both slots; the template lists them together.
@@ -1616,13 +1662,29 @@ back**: both slots must carry a GUID equal to H2a's writer, and never the stamp 
 
 **H4b session-file store (T186 follow-up).** H4b also writes `SessionFileStore__BlobEndpoint` on both slots: the stamp storage account's blob endpoint, from H2a's `storagePrimaryEndpoint` output (`InterStepState.StorageBlobEndpoint`). The container is not written — the BFF defaults to `ai-chunks`, which every stamp creates. Without it chat session-file uploads are refused (`StoreDisabled`).
 
-**H4b keyless SignalR and the three keys a stamp does not carry (ISS-022, plan D36).** Only when the stamp's SignalR was deployed (`signalrEnabled`; the resource has local auth disabled, so it has no access key), H4b writes `Notifications__SignalR__ConnectionString` as the managed-identity string `Endpoint=https://{name}.service.signalr.net;AuthType=azure.msi;ClientId={stamp UAMI client id};Version=1.0;` (from H2a's `signalrHostName` output, `InterStepState.SignalRHostName`) and `Notifications__SignalR__Enabled=true`. The UAMI holds "SignalR App Server" on the resource (`signalr.bicep`). Not deployed means neither setting is written: the BFF keeps its Null-Object delivery service and clients poll (ADR-032). The other two keys named in ISS-022 are deliberately absent on a stamp: `PowerBi__ClientSecret` (Reporting is off; the module self-gates while `PowerBi:TenantId` is unset) and `Rag__ApiKey` (`POST /api/ai/rag/enqueue-indexing` stays closed, 401). None is a Key Vault secret; the decision is recorded in `scripts/canonical-secret-catalog/manifest.yaml`.
+**H4b keyless SignalR and the three keys a stamp does not carry (ISS-022, plan D36).** Only when the stamp's SignalR was deployed (`signalrEnabled`; the resource has local auth disabled, so it has no access key), H4b writes `Notifications__SignalR__ConnectionString` as the managed-identity string `Endpoint=https://{name}.service.signalr.net;AuthType=azure.msi;ClientId={stamp UAMI client id};Version=1.0;` (from H2a's `signalrHostName` output, `InterStepState.SignalRHostName`) and `Notifications__SignalR__Enabled=true`. The UAMI holds "SignalR App Server" on the resource (`signalr.bicep`). Not deployed means neither setting is written: the BFF keeps its Null-Object delivery service and clients poll (ADR-032). An upgrade keeps the existing app settings, so turning SignalR off needs an explicit `signalrEnabled: false` on the run: H4b then writes `Notifications__SignalR__Enabled=false`; the Azure resource stays. The other two keys named in ISS-022 are deliberately absent on a stamp: `PowerBi__ClientSecret` (Reporting is off; the module self-gates while `PowerBi:TenantId` is unset) and `Rag__ApiKey` (`POST /api/ai/rag/enqueue-indexing` stays closed, 401). None is a Key Vault secret; the decision is recorded in `scripts/canonical-secret-catalog/manifest.yaml`.
 
 ### 7.4 Phase 4 — Dataverse Environment (H5, H6, H7)
 
 **H5** adopts the Dataverse environment the operator created (PRQ-C-09) — it never creates one (owner D4 / Q1;
 T228). It refuses a URL not named for this customer and stops `worker-not-app-user` until the L2 Worker identity is a
 System Administrator application user there. **H10** follows (before H6 — §5.1).
+
+**Deleted records are kept for 30 days** (owner decision 2026-12-25; `PRQ-C-15`). Right after creating the environment, the
+operator turns on "Keep deleted Dataverse records" with 30 days in the Power Platform admin center. The run does not do it:
+Microsoft documents only the admin center for turning it on. The prerequisite check reads the result before the run, and the
+skill repeats it after the run (Step 6e), when the Spaarke tables exist.
+- **Only for environments created from 2026-12-25.** An older one is reported as not checked; turning it on there needs its
+  own owner go.
+- **It protects from the moment it is on.** Records deleted earlier cannot be restored, and it covers deletions, not changes
+  to a record.
+- **Restoring** needs the system administrator role: admin center → the environment → Settings → Data management → Deleted
+  Records → select the records → Restore. Restore a deleted record before the ones that were deleted along with it.
+- **What comes back** (tested on dev 2026-12-25: a contact restored through the Web API `Restore` action seconds after it was
+  deleted): the record with its values, owner and creation date; the lookups on other rows that the deletion had cleared; a
+  many-to-many link; and a note deleted with the contact. Not tested: a lookup pointed at another record in between, a restore
+  days later, other tables, restoring in the admin center.
+- **Storage:** kept records count towards the environment's Dataverse storage until the 30 days are over.
 
 **H6** imports **one solution, `SpaarkeMaster`**, from the provisioning-artifacts store — managed by default, unmanaged
 only when the intake says `solutionPackageType = unmanaged` (ADR-027 §3, amended 2026-10-07). It refuses to switch an
@@ -1704,9 +1766,9 @@ it; while it is set the BFF hides that communication's email documents from ever
   all be re-filed. On a stamp the column exists after the SpaarkeMaster 1.3.7.0 import; on dev, after
   `scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply` and `-Verify` and then `Set-ThreadFlagFieldSecurity.ps1 -Apply` and
   `-Verify`. The order in which the release, the Worker and the BFF artifact are published is in §7.6.
-  The columns being present does **not** turn the Direct-message feature on: that stays governed by the `DirectMessage:*`
-  settings (binding rule below), which provisioning does not set. To turn the feature on for a stamp: this script's
-  `-Verify` must exit 0 there first, then the owner's Direct setup.
+  The columns being present is **not** the Direct message setup: that is the `DirectMessage:*` settings and the team they name
+  (binding rule below), a required part of every environment. On a stamp the run does it; H13 checks the unit, team, role and
+  settings.
 - **After every SpaarkeMaster import** (an H6 run or a manual import) on an environment outside provisioning: run
   `Set-ThreadFlagFieldSecurity.ps1 -Verify`. A non-zero exit is a gap: run `-Apply`, then `-Verify` again. On a stamp,
   H7b S28 is the check; the script is the remedy there only where H7b has completed before (on a stamp's first H7b run
@@ -1714,9 +1776,34 @@ it; while it is set the BFF hides that communication's email documents from ever
   `SpaarkeCore`) pass `-SolutionUniqueName SpaarkeMaster`.
 - **A new business unit:** its default team joins the reader profile through `Set-RecordCreatorPersonSchema.ps1 -Apply`;
   then run `-Verify`.
-- **Binding rule:** the BFF settings `DirectMessage:BusinessUnitName` and `DirectMessage:OwnerTeamName` stay **unset** on an
-  environment until `Set-ThreadFlagFieldSecurity.ps1 -Verify` exits 0 there. While they are unset, no message is owned by
-  the Direct team and nothing grants access from `sprk_sentby` / `sprk_directrecipient`.
+- **Binding rule: the Direct message setup is a required part of every environment.** The BFF creates a Message filed under
+  no record owned by the Direct message owner team, and its readers are the people it is shared with. While the settings are
+  missing, incomplete or name a team that cannot be used, a send of such a Message is refused with 409 and nothing is written.
+  Everything else works: messages filed under a record, and emails, do not depend on the setup.
+- **On a stamp the run does the setup.** H7b checks the columns and their lock (S28), H7c creates the unit, team and role, and
+  only then H9 writes the two settings on both slots, before it deploys the BFF. Nobody sets them by hand. H7b S28 runs before H7c
+  creates the unit, so it says nothing about the unit: after the H7c that creates it, `Set-ThreadFlagFieldSecurity.ps1 -Verify`
+  names that unit's default team as not on the reader profile until H7b runs again (the next run), or until
+  `Set-RecordCreatorPersonSchema.ps1 -Apply` adds it, as for any new business unit.
+- **On an environment outside provisioning**, or a stamp that needs the setup before its next run, in this order (owner's go):
+  1. `scripts/Set-ThreadFlagFieldSecurity.ps1 -Verify` exits 0. Until then `DirectMessage:BusinessUnitName` and
+     `DirectMessage:OwnerTeamName` stay **unset**.
+  2. Create the Direct message business unit (`Spaarke Direct Messages`), a direct child of the root unit with no users. The
+     script of step 3 does not create it.
+  3. Run `scripts/Set-CustomerOwnerTeams.ps1 -EnvironmentUrl "<dv-org-url>" -DirectMessageBusinessUnitName "Spaarke Direct Messages"`
+     (dry run), then the same with `-Apply`, then with `-Verify` (must exit 0). It creates the owner team `Spaarke Direct Message
+     Owners`, without members, and its role `Direct Message Owner`.
+  4. Set `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` on the BFF, both together, on both slots. Never set
+     or remove one of them alone.
+     Check that both are still set after every redeploy of the App Service's settings that is not a provisioning run.
+
+  **On an environment that is already in use**, complete the setup before a BFF build with this rule goes there.
+- **A stamp provisioned before this step:** a new (upgrade) run adds the setup and the settings. H7c uses a unit, team and role
+  made with `Set-CustomerOwnerTeams.ps1 -DirectMessageBusinessUnitName` when they match the file; a role that differs is
+  refused until that script's `-Apply` corrects it (owner's go). An upgrade keeps the existing app settings (§10.2 H2a):
+  a pair on production is kept (and copied to a staging slot that has none), and when neither slot has one H9 writes it. H2a stops
+  before it deploys when a slot has exactly one of the two, when the slots hold different values, or when only staging has the pair.
+  Resume a run that stops in between.
 
 **Invoice-family links: field security on every environment** (unified-access-control-r2 #2799). The 24 lookups that file an
 invoice, invoice line, submission, approval, correction or external identifier under its matter, project or work assignment
@@ -1986,6 +2073,171 @@ and the marker write fails CRITICAL (§7.4). Until steps 1 and 2 are done, publi
 does not contain task 154. The same rule is at the top of `.github/workflows/publish-bff-artifact.yml`, and §7.11 states it
 for the Worker.
 
+**Release order and settings for a BFF that contains spaarke-data-onboarding-r1 task 036c (import batch approval).**
+`POST /api/admin/onboarding/batches/{batchId}/approve` reads and writes import batch columns on every call, so:
+
+1. **Schema first, before anyone uses onboarding there.** The target environment must already hold task 011's batch schema, including the D-ON-23 columns
+   (`sprk_triggerpolicy`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`, `sprk_baselinepasscompletedon`,
+   `sprk_baselinedcount`, `sprk_willraisecount`, `sprk_stagedby`, and `sprk_createdbyperson` on `sprk_processingjob`)
+   and the Decision Record lookup `sprk_regardingimportbatch`. Without them the onboarding routes fail; ordinary record, stored
+   file and background reads leave the missing columns out and keep working.
+2. **Then the BFF.** The module registers unconditionally. An unconfigured environment refuses every approval: an unset
+   approver team gives 403 `ONBOARDING_CAPABILITY_REQUIRED`, and an unset staging endpoint gives 503
+   `ONBOARDING_APPROVAL_UNAVAILABLE`. A malformed value stops the BFF at start.
+
+Settings (App Service, section `OnboardingAdmin`; no stamp channel writes them yet, so set them per environment):
+
+| Setting | Meaning |
+|---|---|
+| `OnboardingAdmin__BatchApproverTeamId` | **Required** to configure approval: the batch approver team's id (an Owner team in the customer's business-unit subtree). `OnboardingAdmin__BatchApproverTeamName` and `OnboardingAdmin__BatchApproverBusinessUnitId` may be set beside it (they then narrow the id) but never instead of it: a name and business unit without the id stop the BFF at start (uac-r2 gate K-a, 2026-12-09), because a renamed team, and another team given its name, would change who may approve. It is the same team that owns the approval record, the report file and the stage runs (task 036a). |
+| `OnboardingAdmin__StagingBlobEndpoint` | The onboarding staging account's blob endpoint (`https://{account}.blob.core.windows.net`, managed identity only, never a key or SAS). The BFF identity needs Storage Blob Data Reader on the staging container. The BFF reads exactly one blob per batch, `{batchId}/reports/validation-{report hash}.json` (named by the batch's own report hash), and never the staged rows. |
+| `OnboardingAdmin__StagingContainer` | Default `onboarding-staging`. |
+| `OnboardingAdmin__MaxReportBytes` | The largest validation report read, checked before the read. Default 4 MiB; at most 32 MiB. The job's `Validation__MaxReportBytes` has the same default and must not be higher than this. |
+| `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run), created it, wrote its trigger policy request, or chose or cleared its fallback team cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so, and the BFF logs a Warning at start naming the switch and the approver team id. |
+
+The approved report is copied into the stored-file store (`Finance__FileStore__BlobEndpoint` and `Finance__FileStore__TenantId`,
+container `onboarding-reports`, purpose Import report, parent the batch). Without that store every approval answers 503 and
+nothing is written.
+
+Whoever can change the approver team's membership holds the approval privilege; restrict team administration accordingly.
+
+**Approver-role prerequisites.** Team membership alone does not let a member approve: the BFF asks each approver's OWN rights
+with their token, and reads the rest app-only. The security role that approvers hold (directly or through the approver team)
+must grant:
+
+| Table | Privilege | Why |
+|---|---|---|
+| `sprk_importbatch` | **Read**, at a depth that reaches the batches they approve (User/Business Unit if the approver team owns the batch rows, deeper otherwise; the batch row's owner is open item (f), task 048) | The approval asks the caller's own Read on the batch first. Without it every approval answers **404 `ONBOARDING_BATCH_NOT_FOUND`**, the same answer as a missing batch, and writes nothing. The BFF log then says the 404 came from the caller's Read probe (ids only). |
+| `sprk_storedfile` | **Read** at User (Basic) depth: the approver team owns the report file, and User depth reads rows an owner team the user belongs to owns. **Not** Business Unit (Local): that reads every stored file anyone in the unit owns, including other features' files (uac-r2 agreed Basic and refused Local, 2026-12-09) | To open the approved validation report through Dataverse. |
+| `sprk_processingjob` | **Read**, at the depth needed to see the batch's stage runs | To see the stage runs filed under the batch. |
+| `sprk_processingjob` | **No** Create, Write, Delete or Assign | Stage runs are written by the BFF only; an approver who could write a run could alter the four-eyes evidence. `Spaarke Office Add In User` grants Create/Write on this table and must not be the approver role. |
+| `sprk_importbatch` | **No** Write | The batch's status and approval columns are written by the BFF only (one conditional update per move). An approver who could write the row could link an approval, or set the approved values, without the BFF's checks. |
+| `sprk_decisionrecord` | **No** Create | Approval records are written by the BFF only. The approval accepts only a record that regards the batch, is an Authorized `onboarding.batch.approve` and states the approved report hash, mapping version, policy hash, validation cycle and fallback team (or none) (uac-r2 gate K-b); a person who could create records could still author one. |
+
+The SpaarkeMaster role **Spaarke Onboarding Approver** (id `49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa`, owner OK 2026-12-09) grants exactly
+the three Read rows above at **User (Basic)** depth and nothing else; it ships with the solution and is an add-on to the holder's normal
+Spaarke user role. Assign it to the approver team configured as `BatchApproverTeamId`. Basic is enough because the approver team owns
+the batches and their stage runs (D-ON-24) and the report file: User depth reads rows the user, or an owner team the user belongs to,
+owns. Business Unit (Local) is deliberately not used: on `sprk_storedfile` it would expose other features' stored-file metadata in the
+unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`ProcedureRolePrivilegeGuardTests`) allows exactly that
+role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
+
+**Release order for a BFF or an onboarding job that contains spaarke-data-onboarding-r1 task 035 part 2 (fallback team).**
+Where data onboarding is used, the schema comes first, before the BFF build and before the job build. An environment that does not use
+data onboarding may take the BFF build without it: only the onboarding routes below need the columns. `sprk_importbatch` must hold three lookups: `sprk_fallbackteam` to
+`team`, `sprk_fallbackteamby` to `systemuser` and `sprk_approvedfallbackteam` to `team`.
+`scripts/dataverse/Setup-OnboardingBatchSecurity.ps1` creates and field-secures them on DEV; where it ran before, run it again. Run it
+without a mode first (dry run), then with `-Apply`, then with `-Verify`, which must exit 0:
+
+```powershell
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <BFF application ids> -MigrationClientId <migration identity's application id>
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <ids> -MigrationClientId <id> -Apply -ConfirmBffAndJobLive
+./scripts/dataverse/Setup-OnboardingBatchSecurity.ps1 -DataverseUrl <url> -BffApplicationIds <ids> -MigrationClientId <id> -Verify -OrdinaryUserId <systemuserid of an ordinary user>
+```
+
+`-ConfirmBffAndJobLive` confirms the order the script prints: the BFF with the stage-start route (task 042) and the job that refuses to
+extract an approved batch (task 031) are live first, then the script, then the BFF and job builds that read the three columns.
+
+In R1 the script writes on DEV only and refuses every other URL, except with `-Verify`. A customer environment gets the columns, with their
+field security, from a SpaarkeMaster release that holds them; none does yet. Until that release is imported there and `-Verify` exits 0,
+data onboarding is not used in that environment. Without the columns:
+
+- every approval answers 503 `ONBOARDING_APPROVAL_UNAVAILABLE`, the fallback team route below answers 503
+  `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE`, and the owner-answers and person-answers routes answer 503;
+- the extract stage of the job fails, and no batch can move to Approved or Loading, or from Approved back to Staged;
+- other reads and moves of a batch keep working.
+
+The BFF's application user needs **Read** on the three columns, granted as for `sprk_loadedby` below: the approval takes an empty one for
+empty only with a proven Read, and answers the same 503 otherwise. So do the fallback team route, with its own code, and the owner-answers
+route, for the chosen and the approved team; the person-answers route needs no proof of these columns. The BFF's application user also
+needs **Update** on all three: the route below writes the chosen team and the person, and every approval writes the approved team, with or
+without one. The approval accepts only a validation report that states the batch's fallback team, or that it has none (409
+`ONBOARDING_BATCH_CHANGED` otherwise). The job's validate stage, which writes that report, is not built yet (spaarke-data-onboarding-r1
+task 034), so until then no batch can be approved. A team without an enabled person, or whose people could not be counted, is refused at
+approval (409 `ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE`): choose another team and validate again.
+
+**Choosing the fallback team.** `PUT /api/admin/onboarding/batches/{batchId}/fallback-team` with the body `{ "teamId": "<team id>" }` stores
+the team, and `{ "teamId": null }` clears it. The team owns the rows of the load that name no record and have no creator who may own them;
+without a team those rows are refused. The caller is a member of the batch approver team (as for the trigger policy request); a batch the
+caller may not operate and one that does not exist are the same 404. The batch is Staged. The caller is recorded as the person who chose
+or cleared the team, and with four-eyes on may not approve the batch.
+
+The team is a non-default Owner team in the customer's business units. Its business unit and every unit above it are enabled. It is not in
+or below a business unit Spaarke keeps for its own use (Secure Record, ontology writer, External Collaborators), and is not the Secure
+Record or the Direct message owner team. Another team is refused (409 `ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED`). The BFF checks the team when
+it is chosen and again for every owner-answers call, and reads with its application user: the three columns above, `team`,
+`businessunit` (name, parent, disabled), `teammembership`, and `systemuser` (disabled, access mode, application id). It uses the settings
+`ExternalAccess__CustomerBusinessUnitId`, `SecureRecord__*` and `DirectMessage__*`; it adds none. What cannot be read, or a setting that
+names nothing, is 503 `ONBOARDING_FALLBACK_TEAM_UNAVAILABLE` on this route and `onboarding.owner_answers.unavailable` for the rows of an
+import; the BFF log has the team's id and the reason. The answer states how many enabled people are in the team (service accounts and
+application users are not people), or null when that could not be read.
+
+**Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
+`POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers
+nothing until both of these exist, so that BFF may be deployed before them. A later BFF, with the fallback team, may not: see the release
+order above.
+
+1. **Schema first.** `sprk_importbatch` holds the lookup `sprk_loadedby` to `systemuser` (task 049): the identity that claimed the batch.
+   Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one. The column is
+   field-secured, so the BFF's application user needs **Read** on `sprk_importbatch.sprk_loadedby`: through a field security profile it
+   holds, directly or through a team, or through the System Administrator role. Without a proven Read, a Staged or Loading batch whose
+   column comes back empty answers the same 503, and the BFF log says `[FLS-READ]` with the column.
+2. **Then the app role.** Define the application role `Onboarding.OwnerAnswers` (allowed member types: Applications) on the BFF's app
+   registration and assign it to the migration identity **only**. The role opens this route and the person-answers route below and no
+   other, but its token still authenticates on routes that ask only for a signed-in caller. Neither route accepts a person's token.
+   The migration identity must also be exactly one enabled application user in the environment. Until then every call answers 403.
+
+No new setting. The rows' mapped creators are accepted only when they are enabled people whose business unit has the same top business
+unit (the unit directly below the root) as the one set in `ExternalAccess__CustomerBusinessUnitId`. When that setting is empty or no
+GUID, or names the root, a missing unit or one the BFF cannot read, every row such a creator would decide is undecided
+(`onboarding.owner_answers.unavailable`), and the BFF logs one error per call naming the setting and why; correct it and ask again. A
+creator who is refused, or cannot be judged, holds back only a row whose owner he would decide.
+
+`POST /api/onboarding/batches/{batchId}/person-answers` (task 035) tells the same job who the people of its users map are, behind the same
+role and the same batch check, and answers 503 for the same reasons. It adds no setting and no role. The BFF's application user needs
+**Read** on seven more field-secured columns, granted as above. Run the script's `-Verify` in the environment before the first import;
+each must exit 0:
+
+| Column | Checked by `-Verify` of |
+|---|---|
+| `systemuser.sprk_primarycontact`, `contact.sprk_externalobjectid` | `scripts/Set-ContactIdentityBindingSchema.ps1` |
+| `systemuser.sprk_hometenantid`, `systemuser.sprk_homeobjectid`, `contact.sprk_externaltenantid` | `scripts/Set-WorkforceHomeIdentitySchema.ps1` |
+| `contact.sprk_identityplane`, `contact.sprk_externalaccessremovedon` | `scripts/Set-ExternalAccessContactSecuritySchema.ps1` |
+
+Without a proven Read the people it depends on are undecided and the import stops (`ONBOARDING_USERS_UNDECIDED`); the BFF log says
+`[FLS-READ]` with the column. The one exception is `contact.sprk_externalaccessremovedon`: without it the import goes on, and whether
+external access was removed is told as not known. A missing or wrong `ExternalAccess__CustomerBusinessUnitId` leaves every user
+undecided in the same way.
+
+The import report's section `unresolvedUsers` names each person of the users map that is undecided, with the cause: `read-failed` (run the
+stage again), `read-unproven` (grant the Read above), `configuration` (correct the setting or the schema) or `record-incomplete` (repair
+the user or contact record). `cause-unknown` means the call itself gave no usable answer: the job's log line of the failed call has the
+status, and a 403 means the app role is not assigned yet. In a mapping, a person is named in the section `users`, or found by the source key of the contact. A mapping
+cannot find a person by email or another column.
+
+**Release order for the control plane's own API and Worker.** The new API is in production before, or together with, the new
+Worker, and no run is in flight: both write the same run documents, and an API from before this rule drops the fields a newer
+Worker added when it rewrites one. Use `Deploy-ControlPlane.ps1 -Target Both -Swap`: it swaps the API first and leaves the
+Worker alone when the swap does not succeed. The script refuses a Worker deploy that leaves production's API behind; use
+`-WorkerWithoutApi` only when production already has the matching API. (From this release on, both keep the fields they do not
+know on the run and in its `interStepState`; the order still holds.)
+
+**Release order for a Worker with H7c procedure 3 (the Direct message setup).** Deploy it while no run is between H7b and the
+END of H13. Never start a new run for a half-built customer; bring a run that was caught there to its end:
+
+- **Stopped at H9** (`direct-message-setup-incomplete`): resume that same run, which repeats H7c. When H7c has completed, resume
+  it again; H9 then runs.
+- **Past H9, stopped at H13** (`h13-customer-owner-teams-failed`): a resume repeats neither H7c nor H9, so do their part by hand.
+  1. `scripts/Set-CustomerOwnerTeams.ps1 -EnvironmentUrl <org url> -DirectMessageBusinessUnitName 'Spaarke Direct Messages'`:
+     the dry run, then `-Apply` with the owner's go, then `-Verify`.
+  2. Set `DirectMessage__BusinessUnitName` = `Spaarke Direct Messages` and `DirectMessage__OwnerTeamName` = `Spaarke Direct Message Owners`
+     together, on the production and the staging slot.
+  3. Clear the quarantine (`POST /api/runs/{id}/clear-quarantine`) and resume the same run: H13 checks the setup again.
+
+**Release order for a Worker that keeps the existing app settings (#4645).** Publish the customer template
+(`publish-provisioning-arm-artifacts.yml`) first, then deploy the Worker: H2a refuses a template without the secure parameter
+`existingAppSettings` (Resumable `template-parameters-missing`, nothing deployed). An earlier Worker works with the new template.
+
 **Release order for a BFF that contains #4478 (decision answers that may leave a written record unnamed).** The pages that
 bundle the Decision wizard, `sprk_spaarkeai` and `sprk_recorddecisions`, go first; the BFF second. The wizard from #4478 works
 with an earlier BFF, but an earlier wizard stops with an error on a written record without an entity.
@@ -2194,7 +2446,7 @@ evidence (ids and counts only, never a name or a person's role holdings).
 | 2 | The unit's default team holds no field-security profile | Nothing to write: H7b (procedure 16) and S24 keep that team off every profile (owner decision OQ-1 (a)) | `Set-ExternalCollaboratorRole.ps1 -Verify` shows the default team with 0 roles and 0 profiles |
 | 3 | The External-team share, report only | Watch the heartbeat across one full sweep (it runs at instance start and then hourly) | Stable `examined` / `teamGrants` / `undecided` counts between sweeps. Undecided rows get no share (fail closed). |
 | 4 | Share writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__WritesEnabled = true` | The next full sweep's `teamGrants` matches step 3's plan, with `failures=0` |
-| 5 | Access-marker field security (**owner go**) | `scripts/Set-AccessMarkerFieldSecurity.ps1`: dry run, then `-Apply`, then `-Verify`. **Run `-Verify` again after every SpaarkeMaster import:** the solution source carries these columns unsecured, so an import can clear the lock. | `-Verify` exit 0 |
+| 5 | Access-marker field security (**owner go**) | `scripts/Set-AccessMarkerFieldSecurity.ps1`: dry run, then `-Apply`, then `-Verify`. **Run `-Verify` again after every SpaarkeMaster import.** From 1.5.0.0 the package carries the columns and their profile rows; the profile members are only ever added here, so on a new environment run this before users work there. | `-Verify` exit 0 |
 | 6 | Placement writes on (**owner go**) | `ExternalAccess__FlaggedUserPlacement__WritesEnabled = true`. The job writes only when there is exactly one unit named `External Collaborators`, it is not `ExternalAccess:CustomerBusinessUnitId`, and it has one default owner team; otherwise it fails closed. | Within 2 min plus a run: placement `moved` = the flagged count, and the External unit holds 0 unflagged users. The next secure census shows 0 Placement findings. |
 | 7 | Re-own writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__ReownWritesEnabled = true`: rows a flagged user owns are re-owned through the ownership resolver | The heartbeat's `reowns` settles to 0 |
 | 8 | Office edit for flagged users, and the sweep of their container roles (**owner go**) | `ExternalAccess__FlaggedOfficeEdit__Enabled` turns on two things: the flagged Office edit AND the membership sync's removal of every role a flagged user holds on a secure container (#3943 will separate them). **An environment that existed before this checklist:** turn it ON after step 6. A user flagged after receiving an Office-edit container role keeps that role while the setting is off, and the role reaches every file in the container. With it on, the flagged Office edit still fails closed until #3861 is fixed (no grant, no container role). **A fresh stamp** (no Office-edit grant ever made): it may stay off until #3861 is fixed, and then a flagged user's Office open is view-only. | Existing environments: the `[SPE-MEMBERSHIP-SYNC]` run reports the sweep ran, and the flagged users' container roles on secure containers reach 0 (read back) |
@@ -2515,8 +2767,14 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
 - (S24, task 266 / #2605, task 267 / #2618; procedure version 8) the **ontology writer's** application user (H10's
   `ontologyWriterSystemUserId`) sits **alone** in its own unit `Spaarke Ontology Writer` (H10's
   `ontologyWriterBusinessUnitId`), holds exactly **that unit's** copy of `Spaarke Ontology Service` and is the ONLY member
-  of `Spaarke Ontology Writer Field Writers` and `Spaarke Ontology Writer Firm Reason Writers` (both ship in
-  SpaarkeMaster; Firm Reason Writers first in 1.3.0.0). The writer unit's default team holds no role and is in **no**
+  of `Spaarke Ontology Writer Field Writers`, `Spaarke Ontology Writer Firm Reason Writers` and (procedure version 19)
+  `Spaarke Ontology Writer IP Right Writers`. All three ship in SpaarkeMaster; Firm Reason Writers first in 1.3.0.0, IP
+  Right Writers first in 1.5.0.0. **Deploy a control plane with procedure version 19 for stamps that have
+  SpaarkeMaster 1.5.0.0 or later**: on an older one every run stops here (`secure_setup.ontology_writer_profile_unresolved`). IP Right
+  Writers ships without permission rows, which S24 accepts; do not add the writer to it by hand on a stamp that an older
+  control plane still serves, because that one quarantines the run
+  (`secure_setup.ontology_writer_holds_other_profile`). **Rolling the control plane back** below procedure version 19 has the
+  same effect on every stamp where a run has already added that member: roll forward again before the next run there. The writer unit's default team holds no role and is in **no**
   field-security profile: S11/S16 skip it (it is the one default team not added to the Readers profiles). H7b adds the
   role and the missing memberships, then reads both back. It never removes anything and never moves a user. Before
   writing anything it refuses:
@@ -2607,11 +2865,12 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   run after a by-hand import of 1.3.7.0 or later with the owner's OK (a resume never re-runs a completed H6; where the Worker
   with procedure 15 was deployed before that release is published, instead roll the Worker back below procedure 15 until it
   is), or after removing an unmanaged layer — never a new run for a half-built customer. Whether the Direct-message feature is on stays a matter of the
-  `DirectMessage:*` settings (§7.4), which provisioning does not set. **Release ordering:** do not deploy an L2 Worker
+  `DirectMessage:*` settings (§7.4), which H9 writes once H7b and H7c completed in the run. **Release ordering:** do not deploy an L2 Worker
   with procedure version 15 anywhere before the SpaarkeMaster release containing the retry marker (1.3.7.0) is published
   as `dataverse-solutions-latest.json` (the manifest H6 imports from), or every new run, and every re-run of an existing
   stamp, stops at H7b. The same holds in reverse: rolling `dataverse-solutions-latest.json` back below 1.3.7.0 requires
   rolling the Worker back below procedure 15 too. (Procedure 14 had the same rule for 1.3.6.0; 1.3.7.0 includes 1.3.6.0.)
+  The API goes with the Worker (§7.6, first rule of the control plane's own API and Worker).
   **Order, in full in §7.6:** (1) publish the release containing the marker (1.3.7.0) as `dataverse-solutions-latest.json`,
   (2) only then deploy the Worker with procedure 15, (3) only then publish a BFF artifact built from a master that contains
   task 154. A task 154 BFF on an environment without the column makes external callers lose every communication-linked
@@ -2679,139 +2938,26 @@ BFF to run its read-only isolation census — the same code as the BFF's 15-minu
 and refuses `Ready` unless the answer is `isolated` (§7.10). Any human who reaches the `Secure Record` unit quarantines
 the run with the census findings in its error detail; fix each finding, never by moving a user into `Secure Record`.
 
-### 7.12 Phase 12 — Per-customer Copilot agent (operator, then the customer's IT; after Ready)
+### 7.12 Phase 12 — Copilot access (the per-customer agent is retired)
 
-Each customer gets its own Microsoft Copilot agent, "Spaarke AI", bound to that customer's BFF only (owner, §9 Q2,
-2026-09-28). The owner accepted the design on 2026-10-09:
-[`t257-copilot-agent-design.md`](../../projects/customer-provisioning-orchestration-r1/notes/t257-copilot-agent-design.md)
-§3 and §5.
+**Do not deploy a per-customer Copilot agent.** The "Spaarke AI" agent (T257) was retired on 2026-11-25. Its template
+workflow, package and render scripts are no longer in the repository. Skip the post-Ready Copilot gate and record it as
+retired in the run.
 
-**Where it runs.** The customer's IT installs the agent in the customer's **home** tenant, the same way they install
-the Word and Outlook add-ins. Model 1 users are guests in Spaarke's tenant, and Microsoft documents no way for a guest
-to use an agent from the tenant where they are a guest. **Never publish a customer's agent in Spaarke's own catalog.**
-That catalog holds only the agents for Spaarke's own environments (`scripts/Deploy-CopilotAgent.ps1`).
+**Current procedure.** Copilot reaches Spaarke through the "Spaarke MCP" connector and the "Spaarke" plugin package:
+[`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md). What each surface gets is in
+[`SPAARKE-AI-SURFACES-AND-PACKAGING.md`](../architecture/SPAARKE-AI-SURFACES-AND-PACKAGING.md). The runbook's values are
+the dev environment's, and it has not yet been followed from scratch (#3509). It does not yet give the steps for a
+customer whose users are guests in Spaarke's tenant: settle those with the owner before offering that customer Copilot.
 
-**How it reaches only that customer's BFF:**
-- The agent signs the user in to **Spaarke's** tenant. This is the same guest identity the add-ins use (`tid` =
-  Spaarke, `acct` = 1).
-- Sign-in uses OAuth 2.0 + PKCE through one shared client app per control-plane environment, "Spaarke Copilot Agent -
-  {Env}" (naming: `docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md` §Entra ID App Registrations). It is a public
-  client with no secret. Dev: "Spaarke Copilot Agent - Dev", `3a36eac4-10c5-4b90-9a83-913138a466af` (created 2026-10-09).
-- The client gets a token for `api://{customerBffAppId}/user_impersonation`. H3 pre-authorizes the client on every
-  customer BFF app, so no user sees a consent prompt.
-- Each customer has its own **auth config**, which binds that scope and the BFF's base URL. A package can't reach
-  another customer's BFF.
-- What the user sees is decided by the stamp's Dataverse roles, as for every other client.
+**Leftovers in the control plane (removal tracked in #3173).** They are still in the code, so do not remove them by hand:
 
-The package has no `permissions`, `webApplicationInfo`, bot or knowledge capability. As a result:
-- it needs no Copilot licence and no metering, so users with a Microsoft 365 plan that includes Copilot Chat can use
-  it;
-- updates install without a consent prompt.
-
-**One-time platform setup (operator, Spaarke's tenant).** Each step is a live action and needs the owner's OK.
-
-1. **Create the client app "Spaarke Copilot Agent - {Env}"** (e.g. `Spaarke Copilot Agent - Dev`) in the Entra admin center
-   or through Graph (`POST /applications`, then `POST /oauth2PermissionGrants` with `consentType: AllPrincipals` for the
-   admin consent — this works where `az ad app permission admin-consent` does not):
-   - single tenant (Spaarke);
-   - platform **Single-page application**, redirect URI `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`;
-   - **no client secret and no certificate** (ADR-028 A4; the project's no-secret rule);
-   - API permissions: Microsoft Graph delegated `openid`, `profile` and `offline_access`, then **Grant admin consent**.
-     `az ad app permission admin-consent` fails for this (see the project gotchas).
-   - Add **no** permission for any customer BFF: H3's pre-authorization covers it.
-   - If the first live test hits `AADSTS9002327` (cross-origin SPA redemption), add the same redirect under "Mobile and
-     desktop applications" and remove the SPA one (design §2, item 3a).
-2. **Add the registry columns** on the admin environment:
-   `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1 -EnvironmentDomain <admin env host>`. The script is idempotent
-   and adds `sprk_bffappid` and `sprk_copilotauthconfigid`.
-   - Do this **before any** control-plane deploy that carries the T257 H13 (step 3, or any later L2 release). H13
-     promotes `sprk_bffappid`, and Dataverse rejects the whole promoted-columns PATCH if the column is missing.
-   - Prereq PRQ-E-14 checks all three columns before every run.
-3. **Add its id to the control plane.** Set `param copilotAgentClientAppId = '<application id>'` in
-   `infrastructure/bicep/parameters/platform-controlplane-{env}.bicepparam`. Then redeploy the control plane
-   (`scripts/provisioning/Deploy-ControlPlane.ps1`).
-   - The Worker then emits the client as the next `EntraAppRegOptions__PreAuthorizedClientAppIds__N`, and every H3 run
-     pre-authorizes it.
-   - A stamp provisioned **before** this redeploy gets the client on its next run, because H3 reconciles the list
-     exactly.
-4. **Publish the template.** Run `publish-copilot-agent-template.yml` on `master` with `publish: true`. It writes
-   `copilot-agent-template-{version}.zip` and `copilot-agent-template-latest.json` to `provisioning-artifacts`.
-
-**Per customer (after `Setup Status = Ready`; the `/provision-environment` post-Ready Copilot gate):**
-
-5. **Check the pre-authorization (read-only).**
-   `az ad app show --id <bffAppRegId> --query "api.preAuthorizedApplications[].appId"` must list the Spaarke Copilot
-   Agent client id.
-6. **Create the customer's auth config.** This is a delegated step under the operator's own Microsoft 365 sign-in; no
-   API exists for it yet (design §2, item 2). In the Teams developer portal, go to Tools → OAuth client registration →
-   **New** and set:
-   - registration name `spaarke-copilot-{customerId}`. If one with that name already exists, reuse it; never create a
-     second one;
-   - base URL: the customer's BFF, `https://{sprk_appservicename}.azurewebsites.net`;
-   - "Restrict usage by org": **Any Microsoft 365 organization**, because the agent runs in the customer's tenant;
-   - "Restrict usage by app": **Any Teams app**. The first live test (design §3, step 8) tries restricting it to the
-     customer's derived manifest id;
-   - client id: the Spaarke Copilot Agent client id. **Leave the client secret empty**;
-   - authorization endpoint `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/authorize`;
-   - token and refresh endpoints `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/token`;
-   - scope `api://{bffAppRegId}/user_impersonation offline_access`;
-   - PKCE **on**.
-
-   **The portal form cannot save these values (T186 ACME, 2026-10-28):** it marks the client secret required, and the
-   Spaarke Copilot Agent client has no secret (SPA redirect + PKCE), so a dummy value would make every sign-in fail.
-   Use the Agents Toolkit `oauth/register` instead, which takes no secret when `isPKCEEnabled: true`. Copy
-   `provisioning-runs/acme-b6941254-ac1b-42a6-8b12-dec7587090fc/copilot-auth-config/m365agents.yml` into the
-   customer's run record, change the name, base URL and scope, then run (operator's own Microsoft 365 sign-in):
-   `npm install -g @microsoft/m365agentstoolkit-cli`, `atk auth login m365 --tenant {SpaarkeTenantId}`,
-   `atk provision --env {customerId} --folder {that folder}`. The id lands in `env/.env.{customerId}` as
-   `SPAARKE_COPILOT_AUTH_CONFIG_ID` — commit that file: the toolkit skips creation only while that variable has a
-   value, so a run from a fresh folder creates a second auth config. Scope is comma-separated there; `appId` is
-   required by the driver and unused with `AnyApp`. The portal's **Client password authentication method** does not
-   apply (no secret). The portal still shows, edits and deletes the auth config. **Sign in with the Spaarke work
-   account**, not a personal Microsoft account. The same address can be both (ACME: the operator's @spaarke.com
-   address also exists as a personal account); when Microsoft asks which one, pick **Work or school account**. The
-   browser also reuses an already signed-in account, and `--tenant` stops neither. A personal account fails `oauth/register` with `Request failed with status code 401`;
-   `~/.fx/account/homeId.cache.appStudio` then ends in the consumer tenant `9188040d-6c67-4c5b-b112-36a304b66dad`.
-   Fix: `atk auth logout m365`, sign in again choosing the work account, re-run `atk provision` (safe — nothing was
-   created).
-7. **Record the id** on the customer's registry row. PATCH `sprk_copilotauthconfigid` on `sprk_dataverseenvironment`
-   with your own identity (`pac data update` or the Web API). The id is not a secret; re-renders and decommission read
-   it from the row.
-   - If the row has no `sprk_bffappid`, set it in the same PATCH. This happens for a stamp that reached Ready before
-     T257, or when H13's promoted-columns PATCH failed. The value is the run's `interStepState.bffAppRegId`, or the
-     `appId` of the stamp's BFF app registration.
-   - Without it, the render refuses the row, and `-AllActive` skips the row and exits non-zero.
-8. **Render the package.** Everything here is read-only except the local file it writes.
-   - Download `copilot-agent-template-latest.json` and the template it names (`az storage blob download --auth-mode login`).
-   - Run:
-
-     ```powershell
-     scripts/copilot-agent/Render-CopilotAgentPackage.ps1 -TemplatePath <zip> -TemplateManifestPath <latest.json> `
-         -OutputFolder <folder> -CustomerId <customerId> -AdminEnvironmentUrl <admin env URL>
-     ```
-
-   - The result is `spaarke-copilot-{customerId}-{version}.zip`. Its manifest id is UUIDv5 of the customerId, so every
-     version updates the same app in the customer's catalog.
-9. **Send the package to the customer's IT** with
-   [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md). They upload it in **their**
-   Microsoft 365 admin center (Agents → Upload custom agent) and assign it to the staff they invited as guests.
-10. **Verify** with one invited guest:
-    - The guest opens Copilot in their home tenant → Spaarke AI → "What are my overdue tasks?" → signs in.
-    - The BFF log shows `tid` = Spaarke, `acct` = 1, `azp` = the Spaarke Copilot Agent client and `aud` = this
-      customer's BFF app.
-    - Record the result in `runs/{runId}.md`.
-
-**Releases.** Change the agent only when its instructions or its OpenAPI surface change; tool behaviour lives in the
-BFF.
-1. Bump `version` in `src/solutions/CopilotAgent/appPackage/manifest.json`.
-2. Merge, then publish the template.
-3. Render for every active, Ready customer: `Render-CopilotAgentPackage.ps1 -AllActive -AdminEnvironmentUrl <admin env URL> ...`.
-4. Send each package to that customer's IT. Users get the update without a prompt.
-
-**Decommission.**
-1. The customer's IT removes the app.
-2. The operator deletes the auth config in the Teams developer portal, which is the only place to delete one.
-3. The registry row is deactivated, never deleted.
+- H13 still promotes `sprk_bffappid`, and prereq PRQ-E-14 still checks `sprk_copilotauthconfigid`. Keep running the
+  registry schema script in §4.5.
+- `copilotAgentClientAppId` in
+  [`platform-controlplane.bicep`](../../infrastructure/bicep/platform-controlplane.bicep) still pre-authorizes the old
+  agent's client app on each customer BFF when it is set.
+- No step writes `sprk_copilotauthconfigid` any more.
 
 ### 7.13 Phase 13 — Microsoft's Legal plugins in the customer's tenant (customer's IT; after Ready)
 
@@ -2910,7 +3056,7 @@ Handlers execute in **upgrade mode** when `sprk_dataverseenvironment.sprk_provis
 | Handler | Upgrade-mode behavior |
 |---|---|
 | **H0 preflight** | Reads `sprk_bffversion` + `sprk_solutionversion` from registry; queries version-compatibility matrix; blocks incompatible pairs (Red) |
-| **H2a Bicep** | Runs `what-if` first; REJECT + report on drift; `runNotes/drift-{customerId}-{timestamp}.md` |
+| **H2a Bicep** | Runs `what-if` first; REJECT + report on drift; `runNotes/drift-{customerId}-{timestamp}.md`. **Keeps the existing app settings:** the redeploy replaces the App Service's whole set, so H2a reads all of production's settings first (a failed read stops it, nothing deployed) and passes them as one secure parameter; the template joins them to its own names, and its own names win. The names it changed are listed in the run (`interStepState.appSettingNamesChangedByTemplate`), names only. The names of the run's first read stay in the run: when H2a runs again, or at H13, a missing one stops the run and is listed (`app-settings-missing`), because its value can no longer be read; set it again by hand, then resume. Names H4b removes on purpose do not count. **An App Service that is not found** stops an upgrade (`app-service-not-found-on-upgrade`): only a first setup starts without one. **A setting that carries a key** stops H2a before anything is saved or deployed (`app-settings-hold-a-key`) and is listed by name: remove it from both slots, then resume; the first list of names is then taken without it. When H13 finds one later, give it an empty value on both slots instead (its name must stay), clear the quarantine and resume. An error about these calls gives only the HTTP status, ARM's error code and the resource or deployment name; ARM's own text is in the subscription's deployment history |
 | **H4 KV** | **Rotation-safe** — never overwrites live secrets absent explicit `H4-rotate` variant |
 | **H6 solutions** | Package Deployer version-check; retires holding solution |
 | **H7 env-vars** | Updates changed values; leaves unchanged in place |
@@ -3095,6 +3241,11 @@ Per D17. Rollback = quarantine + operator decision (repair or teardown). This ma
 
 ### 12.2 Provisioning sequence (interim)
 
+> ⚠️ **Do not provision with this sequence; use `/provision-environment`.** Phases 2 and 3 no longer match their scripts
+> (checked 2026-12-28): `Provision-Customer.ps1` has no `-Environment`, `-SubscriptionId` or `-Region`, and
+> `Register-EntraAppRegistrations.ps1` has no `-CustomerId`. The sequence stays for the order of the steps and for the
+> setup and `-Verify` commands of the later phases.
+
 ```powershell
 # Phase 2 — infra
 .\scripts\Provision-Customer.ps1 `
@@ -3174,7 +3325,9 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # three steps, -Verify exit 0) BEFORE this deploy. That BFF reads a BLANK sprk_isexternal as internal, so a B2B guest still
 # blank when it starts is shared with on Restricted records and receives internal-only messages. (A NEW environment has
 # no users yet: Phase 7b follows H11 below, before anyone is given access.)
-.\scripts\Deploy-BffApi.ps1 -CustomerId "acme" -Slot production
+# Deploys to the Azure CLI's current subscription: select the customer's first.
+.\scripts\Deploy-BffApi.ps1 -Environment production -ResourceGroupName "rg-spaarke-acme-prod" `
+    -AppServiceName "sprk-acme-prod-api" -UseSlotDeploy
 
 # Phase 7 — Dataverse App User + Graph app-role parity
 # Interim: PPAC UI + Graph SDK; see auth-deployment-setup stub for MI-first checklist
@@ -3266,7 +3419,7 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # Graph webhook subscriptions per Communication module — see COMMUNICATION-DEPLOYMENT-GUIDE.md
 
 # Phase 10 — acceptance gate
-.\scripts\Validate-DeployedEnvironment.ps1 -CustomerId "acme"
+.\scripts\Validate-DeployedEnvironment.ps1 -DataverseUrl "<dv-org-url>"
 # ONLY if this exits 0 mark Setup Status = Ready in Dataverse
 ```
 
@@ -3276,7 +3429,7 @@ Run each verification separately + record in the run's handoff notes:
 
 ```powershell
 # T1 — App Service keyVaultReferenceIdentity == UAMI
-az webapp config show --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config show --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "keyVaultReferenceIdentity"
 
 # T2 — UAMI registered as Dataverse App User
@@ -3296,24 +3449,24 @@ Get-ManagementRoleAssignment -RoleAssignee '<uami-principal-id>' | Select Name, 
 # read the T6 result in the run's H13 output rather than reproducing it from a workstation.
 
 # T7 — Customer__Id on BOTH slots == the customerId (§6.5.1)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='Customer__Id'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='Customer__Id'].value" -o tsv
 # T7 (T255) — the workforce tenant list on BOTH slots == the run's customerWorkforceTenantIds (§6.5.2)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?starts_with(name, 'WorkforceIdentity__CustomerTenantIds')].[name,value]" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?starts_with(name, 'WorkforceIdentity__CustomerTenantIds')].[name,value]" -o tsv
 # T7 (T265) — ExternalAccess__CustomerBusinessUnitId on BOTH slots == H10's customer business unit (the run's InterStepState.CustomerBusinessUnitId)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='ExternalAccess__CustomerBusinessUnitId'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='ExternalAccess__CustomerBusinessUnitId'].value" -o tsv
 # T7 (T266) — Ontology__Writer__ManagedIdentityClientId on BOTH slots == H2a's writer client id (never the stamp identity's)
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --query "[?name=='Ontology__Writer__ManagedIdentityClientId'].value" -o tsv
-az webapp config appsettings list --name spaarke-bff-{customer}-{env} --resource-group rg-spaarke-{customer}-{env} `
+az webapp config appsettings list --name sprk-{customer}-{env}-api --resource-group rg-spaarke-{customer}-{env} `
     --slot staging --query "[?name=='Ontology__Writer__ManagedIdentityClientId'].value" -o tsv
 # T7 (T264) — the BFF app registration strips unverified emails (signed in to the run's tenant — Spaarke's for Model 1; expect true)
 # ($filter form: az.cmd's batch wrapper breaks on the bare ")" of applications(appId='…'); authenticationBehaviors is
@@ -3573,7 +3726,7 @@ Where to control it: Power Platform admin center, Environments, the environment,
 Per **NFR-05** (r3 task 061 landed): any Tier-1 `IOptions<T>` misconfig fails `/health` on startup, not runtime.
 
 Diagnostic:
-1. `az webapp log tail --name spaarke-bff-{customer}-{env}` — look for `OptionsValidationException`
+1. `az webapp log tail --name sprk-{customer}-{env}-api` — look for `OptionsValidationException`
 2. Verify KV RBAC — UAMI must have Key Vault Secrets User role
 3. Verify `keyVaultReferenceIdentity` == UAMI (T1)
 4. Re-check any renamed secret cited in the exception against Phase G rename map
@@ -3653,7 +3806,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | PCF controls (build + push workflow) | [`PCF-DEPLOYMENT-GUIDE.md`](PCF-DEPLOYMENT-GUIDE.md) |
 | AI Document Intelligence module | [`AI-DEPLOYMENT-GUIDE.md`](AI-DEPLOYMENT-GUIDE.md) |
 | Email / Communication Service | [`COMMUNICATION-DEPLOYMENT-GUIDE.md`](COMMUNICATION-DEPLOYMENT-GUIDE.md) |
-| Per-customer Copilot agent (T257) | §7.12 above; for the customer's IT: [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md) |
+| Copilot connector "Spaarke MCP" and plugin package (§7.12) | [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md) |
 | Office add-ins | [`office-addins-deployment-checklist.md`](office-addins-deployment-checklist.md) |
 | AI playbook deploy recipe | [`ai-guide-playbook-deploy-recipe.md`](ai-guide-playbook-deploy-recipe.md) |
 | Cross-cutting verification quick-reference | [`DEPLOYMENT-VERIFICATION-GUIDE.md`](DEPLOYMENT-VERIFICATION-GUIDE.md) |
@@ -3666,6 +3819,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 
 | Date | Change | Source |
 |---|---|---|
+| 2026-12-25 | §7.4: deleted Dataverse records are kept for 30 days in every new environment (`PRQ-C-15`) | owner decision 2026-12-25 |
 | 2026-11-06 | §10.6 upgrade step: set each field-mapping rule's Sync Mode to its class (Assigned-To and filing One-time, plain data Manual Refresh) with `Set-FieldMappingRuleSyncMode.ps1`, dry run reviewed by the owner before `-Apply` | `field-mapping-server-write-path-r1` task 040 (DI-003 / #2181) |
 | 2026-08-17 | Initial consolidation (task 001 of `customer-provisioning-orchestration-r1`) | spec.md Gap 4 + R6 doc-drift carry-over; design.md §2 (3-generation fragmentation) |
 | 2026-08-25 | §12.5 (T1 exit-134 SIGABRT symptom recognition + recovery) + §12.6 (slot-persistence BINDING — `keyVaultReferenceIdentity` not copied by `--configuration-source`) added | task 202 A40 (auth-v4 §10.1 Δ4 + §10.2 CORRECTION; FR-37, T1/T5) |
@@ -3713,8 +3867,15 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-09 | §5 H11b row, after the P2 reviews: both domains compared by tenant id, non-ASCII refused; optional intake key `customerStaffSystemUserIds` and its review gate; the customer-match guard counts only domain-resolved guests; Graph transients Resumable; on a stamp not proven fresh (`provisionedOn` or `upgradeOfProvisionedOn`, or any discovered carrying table with a row), new directories stop at `h11b-other-tenant-guests-review` before the first write, and the owner-go gate needs step 8 whenever any guest holds the external flag; L2's settings writer refuses the two person-set settings. | `customer-provisioning-orchestration-r1` P2 (#3973) |
 | 2026-12-08 | §5 H11b row: after a clean Model 1 flag pass, H11b turns on the three external-access switches (share, re-own, placement) on a proven-fresh stamp (no `provisionedOn`, no business record) whose access markers are field-secured (uac-r2 condition: access-marker field security verified first), then reads them back. A stamp not proven fresh stops at `h11b-external-access-switches-owner-go` (§7.7 steps 6–8 by a person, #3943 known limit); an unverified marker lock at `h11b-access-marker-field-security-unverified` (§7.7 step 5). `ExternalAccess__FlaggedOfficeEdit__Enabled` is never written by L2. | `customer-provisioning-orchestration-r1` P2-C |
 | 2026-12-23 | §5 H9b row (new), §5.1 order (also adds H11c), §6.5 both `DocumentPointer__*` settings: provisioning step H9b checks the documents on every run, sets each setting when its check holds, and reports what is owed. | #4203 item 2 |
+| 2026-12-23 | §7.2 H2a, §7.7 H7b S24: a third ontology-writer profile, `Spaarke Ontology Writer IP Right Writers` (H7b procedure version 19), and the order: publish the SpaarkeMaster release that ships it, then deploy the control plane. | spaarke-ip-module-r1 DEF-40 |
 | 2026-12-23 | §6.0 (new): the one list of what a new environment contains and does not contain, secrets first, held equal to the code by `NewEnvironmentContentsTests`. PRQ-E-09 no longer requires the two retired client secrets. §3.2 no longer lists a Power BI workspace, which provisioning never created. | owner directive 2026-12-23 |
 | 2026-12-23 | §6.0: the rules engine job (`deployRulesJob`) is listed as not included, next to the intake engine. | `spaarke-rules-engine-r1` task 414b |
+| 2026-12-25 | §6.0: the data onboarding job (`deployOnboardingJob`) is listed as not included, next to the other two jobs. | `spaarke-data-onboarding-r1` task 047 |
+| 2026-12-24 | §6.0, §7.4 and §7.11: the Direct message setup (unit, owner team, two settings) is required on every environment and is still done after the run; §7.4 gives its order and commands. | `unified-access-control-r2` |
+| 2026-12-24 | §5 H2a and H13 rows, §7.4, §7.6 (release order) and §10.2: an upgrade keeps the existing app settings. H2a passes production's current settings through the redeploy as a secure parameter; H13 compares the names. The run stops when an existing App Service is not found or a setting carries a key; an explicit `ebillingEnabled: false` turns eBilling off (§3.2c). §7.6: the control plane's API goes to production before or together with its Worker. | #4645 |
+| 2026-12-24 | §5 H7c, H9 and H13 rows, §7.4 and §7.11 S28: the Direct message setup is a required part of every environment. H7c (procedure 3) creates the `Spaarke Direct Messages` unit, its memberless owner team and its role when missing, and refuses anything it finds in another state; H9 writes `DirectMessage__BusinessUnitName` and `DirectMessage__OwnerTeamName` together on both slots before the deploy, and only when H7b and H7c completed in the run; H13 checks the unit, team, role and both settings on both slots. A resume finishes the parts the same run created. A Worker with procedure 3 re-runs H7c on every existing stamp's next run; release order in §7.6. §6.0 lists the setup. | `customer-provisioning-orchestration-r1` |
+| 2026-12-27 | §6.5 and §6.5.6 (new): `RecordRepair__Pass__GoLive`, the start of the repair pass for records created outside Spaarke. Off by default; turning it on needs the owner's go. | `field-mapping-server-write-path-r1` |
+| 2026-12-28 | §2.5, §3 (spend limit), §12.2, §12.3 and §13.1: the App Service name is `sprk-{customerId}-{env}-api` as in `customer.bicep`, and `Deploy-BffApi.ps1` and `Validate-DeployedEnvironment.ps1` are called with the parameters they have. §12.2 says that its phases 2 and 3 are out of date. | `customer-provisioning-orchestration-r1` |
 
 ---
 

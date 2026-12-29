@@ -16,6 +16,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Spaarke.Contracts.Provisioning;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
@@ -45,6 +46,18 @@ public sealed class KeylessProofEndpointContractTests : IClassFixture<KeylessPro
     public async Task Prove_AnApplicationTokenWithoutTheRole_Is403()
     {
         var response = await _host.Caller(roles: "SystemAdmin").PostAsync(KeylessProofContract.Route, null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ReasonCodeAsync(response)).Should().Be("sdap.access.deny.keyless_proof_role");
+    }
+
+    [Theory]
+    [InlineData(KeylessProofContract.Route)]
+    [InlineData(KeylessProofContract.SecureRecordIsolationCensus.Route)]
+    public async Task AnApplicationTokenWithTheOwnerAnswersRole_Is403_OnEveryRouteOfThisRole(string route)
+    {
+        // This tenant, this API, app-only: only the role is another route's (data-onboarding task 015 slice 4e-2).
+        var response = await _host.Caller(roles: OwnerAnswersAuthorizationFilter.AppRoleValue, idtyp: "app").PostAsync(route, null);
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await ReasonCodeAsync(response)).Should().Be("sdap.access.deny.keyless_proof_role");
@@ -287,6 +300,8 @@ internal sealed class KeylessProofFakeAuthHandler : AuthenticationHandler<Authen
     public const string IdtypHeader = "X-Test-Idtyp";
     public const string AudienceHeader = "X-Test-Aud";
     public const string TenantHeader = "X-Test-Tid";
+    public const string ApplicationHeader = "X-Test-Appid";
+    public const string ObjectIdHeader = "X-Test-Oid";
 
     public KeylessProofFakeAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : base(options, logger, encoder)
@@ -301,8 +316,8 @@ internal sealed class KeylessProofFakeAuthHandler : AuthenticationHandler<Authen
         var claims = new List<Claim>
         {
             new("tid", Request.Headers.TryGetValue(TenantHeader, out var tid) ? tid.ToString() : "test-tenant-id"),
-            new("oid", "230b0000-0000-0000-0000-000000000001"),
-            new("appid", "l2-worker-app-id"),
+            new("oid", Request.Headers.TryGetValue(ObjectIdHeader, out var oid) ? oid.ToString() : "230b0000-0000-0000-0000-000000000001"),
+            new("appid", Request.Headers.TryGetValue(ApplicationHeader, out var appid) ? appid.ToString() : "l2-worker-app-id"),
             // The fixture's AzureAd:ClientId — the audience the filter pins (or the override header).
             new("aud", Request.Headers.TryGetValue(AudienceHeader, out var aud) ? aud.ToString() : "api://test-app-id"),
         };

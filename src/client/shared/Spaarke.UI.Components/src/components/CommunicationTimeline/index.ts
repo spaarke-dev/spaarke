@@ -75,7 +75,11 @@ export { MessageRow } from './subcomponents/MessageRow';
 export type { IMessageRowProps } from './subcomponents/MessageRow';
 
 export { TimelineComposeBox } from './subcomponents/TimelineComposeBox';
-export type { ITimelineComposeBoxProps, ITimelineSendPayload } from './subcomponents/TimelineComposeBox';
+export type {
+  ITimelineComposeBoxProps,
+  ITimelineSendPayload,
+  ITimelineSendResult,
+} from './subcomponents/TimelineComposeBox';
 
 export { ThreadGroup } from './subcomponents/ThreadGroup';
 export type { IThreadGroupProps } from './subcomponents/ThreadGroup';

@@ -22,9 +22,10 @@ The key design decision is separating the PR gate from deployment and from provi
 |----------|------|---------|---------|
 | **CI Router** | `ci-router.yml` | PR → master, push → master, merge_group | A required status check (`CI / Router`; the ruleset also requires `Client lint (type-aware ratchet)`): classifies the diff, dispatches a blocking Tier 1 + an advisory Tier 2, and aggregates the result (Tier 2 is excluded from adjudication by construction, so it can never redden the gate) |
 | **CI Tier 1 (Blocking)** | `ci-tier1-blocking.yml` | `workflow_call` from the router | Compile (whole solution), full NetArchTest ArchTest suite, changed-surface smoke, auth smoke, golden-utterance eval gate, I1–I5 tenant-isolation invariants, Compose fidelity corpus round-trip |
-| **CI Tier 2 (Advisory)** | `ci-tier2-advisory.yml` | `workflow_call` from the router | Format, lint, full unit-test suite, ADR compliance, markdown-link validation, Last-Reviewed stamp, plugin size; every job is `continue-on-error: true` |
+| **CI Tier 2 (Advisory)** | `ci-tier2-advisory.yml` | `workflow_call` from the router; its unit-test shards also from `ci-master-full-tests.yml` | Format, lint, full unit-test suite, ADR compliance, markdown-link validation, Last-Reviewed stamp, plugin size; every job is `continue-on-error: true` |
 | **CI Standalone Checks** | `ci-standalone-checks.yml` | PR → master (`paths-ignore`: docs-only), push → master, `workflow_dispatch` | NOT required. Checks with no Router equivalent: dependency audit, Release build + BFF publish (uploads `deployment-packages` on master pushes), Compose client gate, shared-lib / `Spaarke.AI.Widgets` `tsc`. On master each failing job raises a `ci-standalone/<job>` quality alert |
-| **Master CI Alert** | `master-ci-alert.yml` | `workflow_run` on `CI` (master) | Raises/clears the `router-master` and `tier2-master/full-unit-tests` quality alerts so a red master is never silent |
+| **Master Full Tests** | `ci-master-full-tests.yml` | Hourly, `workflow_dispatch` (`sha`) | Every unit-test shard on the newest master commit, or on the given one; the evidence is the commit status `master-full-unit-tests`. A push to master does not run the shards |
+| **Master CI Alert** | `master-ci-alert.yml` | `workflow_run` on `CI` and `Master Full Tests` (master) | Raises/clears the `router-master` and `tier2-master` quality alerts so a red master is never silent |
 
 > **`sdap-ci.yml` ("SDAP CI") and `sdap-ci-docs-only.yml` retired 2026-10-14** (task CICD-077). Both were moved to `docs/archive/workflows/` and no longer run. Their jobs went to Tier 1 / Tier 2, `ci-standalone-checks.yml` and `nightly-health.yml` (Trivy fs scan, coverage); the job-by-job map is `projects/ci-cd-unit-test-remediation-r1/notes/sdap-ci-retirement.md`.
 
@@ -34,12 +35,12 @@ The key design decision is separating the PR gate from deployment and from provi
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| **Deploy BFF API** | `deploy-bff-api.yml` | Manual dispatch only (the `push: master` auto-deploy trigger was removed — BFF deploys are operator-driven) | Build -> test -> deploy to staging slot -> verify staging health -> swap to production (the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows)) -> verify production -> auto-rollback on failure |
+| **Publish BFF Artifact** | `publish-bff-artifact.yml` | Manual dispatch only | Build -> gates -> publish the BFF build for customers. Deploys nothing: the control plane's H9 step deploys it to a customer; dev is deployed with `scripts/Deploy-BffApi.ps1` |
 | **Environment Promotion** | `deploy-promote.yml` | Manual dispatch only | Direct-target deploy to dev / staging / production (each deploys independently, not a chain); production needs the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows) |
 | **Deploy Office Add-ins** | `deploy-office-addins.yml` | Push to master (`src/client/office-addins/**`; build only), manual dispatch | Build the unified Outlook+Word add-in; a manual dispatch uploads it to an Azure Static Web App (the release coordinator: `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`) |
 | **Deploy SpaarkeAi** | `deploy-spaarke-ai.yml` | Push to master (Console paths; build only), manual dispatch | Build the single-file bundle, deploy as the `sprk_spaarkeai` Dataverse web resource; the release coordinator starts it for dev; production is a manual dispatch behind the `production` environment (the deploy window does not cover Dataverse) |
 
-> **`deploy-slot-swap.yml` removed** 2026-06-01 (commit `902bebc49c`, D-06 — zero-merge consolidation): `deploy-bff-api.yml` was already a functional superset for the in-use production-only slot-swap path.
+> **`deploy-slot-swap.yml` removed** 2026-06-01 (commit `902bebc49c`, D-06 — zero-merge consolidation): `deploy-bff-api.yml` covered the slot-swap path. That workflow was deleted 2026-12-27 (its production App Service was decommissioned 2026-08-31).
 
 ### Infrastructure
 
@@ -86,15 +87,16 @@ The key design decision is separating the PR gate from deployment and from provi
 
 The BFF API uses Azure App Service deployment slots for zero-downtime deployments.
 
-### Flow (deploy-bff-api.yml)
+### Flow (control plane step H9)
 
-1. **Build**: `dotnet publish` produces deployment package
-2. **Test**: Unit tests run in parallel (skippable for emergency deploys)
-3. **Deploy to Staging Slot**: Zip deploy to `staging` slot; 15s warm-up wait
-4. **Verify Staging**: `/healthz` health check with 12 retries at 5s intervals; `/ping` smoke test
-5. **Swap to Production**: Needs the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows); executes `az webapp deployment slot swap`
-6. **Verify Production**: `/healthz` health check on production URL
-7. **Auto-Rollback**: If production health check fails, automatically swaps back to previous version; if rollback also fails, logs manual intervention command
+1. **Build**: `publish-bff-artifact.yml` builds the BFF, runs the gates and publishes the zip with its manifest `latest.json`
+2. **Verify the build**: H9 reads the manifest and stops on a missing or red gate result
+3. **Slot guard**: sets `Scheduling__RunScheduledJobs=false` on the staging slot, so it runs no scheduled jobs
+4. **Deploy to Staging Slot**: Kudu zip deploy, then a `/healthz` check
+5. **Swap to Production**, then a `/healthz` check on the production URL
+6. **Auto-Rollback**: if that check fails, H9 swaps back to the previous version
+
+`scripts/Deploy-BffApi.ps1 -UseSlotDeploy` follows the same slot steps for a build made on the operator's machine.
 
 ### Key Properties
 

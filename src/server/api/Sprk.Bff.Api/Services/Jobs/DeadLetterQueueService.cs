@@ -15,9 +15,10 @@ namespace Sprk.Bff.Api.Services.Jobs;
 /// <remarks>
 /// <para><b>Which queue.</b> Every operation takes an optional trailing <c>queueName</c>; omitted, it is the BFF jobs queue
 /// (<c>ServiceBus:QueueName</c>), exactly as before. A name is accepted only when it is on the closed allow-list
-/// (<see cref="AllowedQueueNames"/>: the jobs queue and, for the intake pipeline, the engine request queue and the engine
-/// completion queue, all read from configuration); any other name throws <see cref="ArgumentException"/> before a receiver is
-/// opened, so the service never reads or writes an arbitrary queue (spaarke-intake-pipeline-r1 task 023, ADR-004).</para>
+/// (<see cref="AllowedQueueNames"/>: the jobs queue, for the intake pipeline the engine request queue and the engine
+/// completion queue, and the communication queue, all read from configuration); any other name throws <see cref="ArgumentException"/>
+/// before a receiver is opened, so the service never reads or writes an arbitrary queue (spaarke-intake-pipeline-r1 task 023, ADR-004).
+/// The intake admin routes have their own closed list and do not offer the communication queue.</para>
 /// <para><b>Never re-driven.</b> A message dead-lettered <c>WrongQueue</c> was judged by its consumer not to belong on that
 /// queue; re-sending it would put it back on the same queue, so it is refused on every queue and stays in the DLQ.</para>
 /// </remarks>
@@ -25,6 +26,21 @@ public class DeadLetterQueueService
 {
     /// <summary>The dead-letter reason of a message that does not belong on the queue it was found on.</summary>
     public const string WrongQueueReason = "WrongQueue";
+
+    /// <summary>
+    /// The dead-letter reason of an inbound e-mail that had left the mailbox before its first delivery. Nobody has to do anything, so it
+    /// does not count as held (<see cref="CountHeldEmailsAsync"/>).
+    /// </summary>
+    public const string LeftMailboxReason = "LeftMailbox";
+
+    /// <summary>The application property that marks a message sent again from a DLQ.</summary>
+    public const string RedriveTimestampProperty = "RedriveTimestamp";
+
+    /// <summary>The highest number <see cref="CountHeldEmailsAsync"/> gives: 100 means 100 or more.</summary>
+    public const int MaxHeldEmailCount = 100;
+
+    /// <summary>The most messages <see cref="CountHeldEmailsAsync"/> reads.</summary>
+    public const int MaxHeldEmailMessages = 1000;
 
     /// <summary>Messages received per batch when scanning a DLQ for one sequence number.</summary>
     public const int ScanBatchSize = 50;
@@ -81,8 +97,19 @@ public class DeadLetterQueueService
     /// <summary>The intake engine's completion queue (<c>ServiceBus:IntakeEngineCompletionQueueName</c>), or null on a stamp with no engine.</summary>
     public string? EngineCompletionQueueName => Configured(_serviceBusOptions.IntakeEngineCompletionQueueName);
 
-    /// <summary>The closed set of queues whose dead-letter queue this service reads and re-drives: the three above, as configured.</summary>
+    /// <summary>
+    /// The queue of the inbound e-mails (<c>ServiceBus:CommunicationQueueName</c>). Null when it is not configured, and when it has the
+    /// name of a queue above: a shared queue also holds other jobs, so its messages cannot be counted as e-mails.
+    /// </summary>
+    public string? CommunicationQueueName =>
+        Configured(_serviceBusOptions.CommunicationQueueName) is { } name
+        && !JobQueueNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? name : null;
+
+    /// <summary>The closed set of queues whose dead-letter queue this service reads and re-drives: the four above, as configured.</summary>
     public IReadOnlyList<string> AllowedQueueNames =>
+        CommunicationQueueName is { } communication ? [.. JobQueueNames, communication] : JobQueueNames;
+
+    private List<string> JobQueueNames =>
         new[] { _queueName, EngineRequestQueueName, EngineCompletionQueueName }
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Select(name => name!)
@@ -159,6 +186,75 @@ public class DeadLetterQueueService
             OldestMessageTimestamp = oldestTimestamp,
             ReasonCounts = reasonCounts
         };
+    }
+
+    /// <summary>
+    /// How many different inbound e-mails are held in the DLQ of <see cref="CommunicationQueueName"/> (admin-monitoring-list-r1 FR-22), at
+    /// most <see cref="MaxHeldEmailCount"/>. Two messages about one e-mail have the same subject id, the mailbox message id, and count
+    /// once. A message without a readable id counts as one e-mail. A message with <see cref="LeftMailboxReason"/> does not count.
+    /// </summary>
+    /// <returns>Zero only when the queue was read to its end, that is, until a page came back empty.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// There is no communication queue, or no held e-mail was among the first <see cref="MaxHeldEmailMessages"/> messages, so nothing is
+    /// known about the rest. A read that fails throws as well.
+    /// </exception>
+    public async Task<int> CountHeldEmailsAsync(CancellationToken ct = default)
+    {
+        var queue = CommunicationQueueName ?? throw new InvalidOperationException("There is no separate communication queue.");
+        await using var receiver = _serviceBusClient.CreateReceiver(
+            queue,
+            new ServiceBusReceiverOptions
+            {
+                SubQueue = SubQueue.DeadLetter,
+                ReceiveMode = ServiceBusReceiveMode.PeekLock
+            });
+
+        var emails = new HashSet<string>(StringComparer.Ordinal); // upper and lower case are different in a mailbox message id
+        long? from = null;
+        for (var read = 0; read < MaxHeldEmailMessages;)
+        {
+            // A page can hold fewer messages than asked for; only an empty one is the end.
+            var page = await receiver.PeekMessagesAsync(Math.Min(100, MaxHeldEmailMessages - read), from, ct);
+            if (page.Count == 0)
+            {
+                return emails.Count;
+            }
+
+            foreach (var message in page.Where(message => message.DeadLetterReason != LeftMailboxReason))
+            {
+                emails.Add(SubjectIdOf(message) ?? $"message {message.SequenceNumber}");
+            }
+
+            if (emails.Count >= MaxHeldEmailCount)
+            {
+                return MaxHeldEmailCount;
+            }
+
+            read += page.Count;
+            from = page[^1].SequenceNumber + 1;
+        }
+
+        return emails.Count > 0
+            ? emails.Count
+            : throw new InvalidOperationException($"No held e-mail among the first {MaxHeldEmailMessages} messages; the rest was not read.");
+    }
+
+    /// <summary>The subject id of a job message, or null when the message is not a job or has none.</summary>
+    private static string? SubjectIdOf(ServiceBusReceivedMessage message)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(message.Body.ToMemory());
+            return body.RootElement.ValueKind == JsonValueKind.Object
+                && body.RootElement.TryGetProperty("subjectId", out var id)
+                && id.ValueKind == JsonValueKind.String
+                && id.GetString() is { } text
+                && !string.IsNullOrWhiteSpace(text) ? text : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -441,7 +537,7 @@ public class DeadLetterQueueService
                     // Copy application properties
                     newMessage.ApplicationProperties["OriginalMessageId"] = message.MessageId;
                     newMessage.ApplicationProperties["OriginalSequenceNumber"] = message.SequenceNumber;
-                    newMessage.ApplicationProperties["RedriveTimestamp"] = DateTime.UtcNow.ToString("O");
+                    newMessage.ApplicationProperties[RedriveTimestampProperty] = DateTime.UtcNow.ToString("O");
                     newMessage.ApplicationProperties["OriginalDeadLetterReason"] = message.DeadLetterReason ?? "";
 
                     await sender.SendMessageAsync(newMessage, ct);

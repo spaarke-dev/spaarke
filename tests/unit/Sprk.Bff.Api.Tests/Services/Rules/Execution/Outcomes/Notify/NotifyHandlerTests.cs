@@ -395,6 +395,24 @@ public sealed class NotifyHandlerTests
         world.Outbox.Single().GetAttributeValue<string>("sprk_regardingrecordtype").Should().Be("sprk_event");
     }
 
+    [Theory(DisplayName = "405ag: who gets a notice is judged on the record the source Action names now; the family the run names is asked about nowhere")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SecureStateAndRecipients_FollowTheRecordTheActionNamesNow(bool allowed)
+    {
+        var world = new World
+        {
+            RunFamily = Guid.Parse("40700000-0000-4000-8000-0000000000f9"),
+            Access = allowed ? NotificationRecipientDecision.Allowed : NotificationRecipientDecision.Refused,
+        };
+
+        var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        (result == OutcomeApplyResult.Done).Should().Be(allowed);
+        world.AccessAsked.Should().Equal((User, "sprk_matter", Matter));
+        world.Reads.Should().OnlyContain(table => table == "sprk_event" || table == "sprk_matter");
+    }
+
     [Fact(DisplayName = "407a (#4177 reuse): an owner-Read refusal is coded and counted; no ping")]
     public async Task AnOwnerReadRefusal_IsCoded()
     {
@@ -494,6 +512,10 @@ public sealed class NotifyHandlerTests
         public string Role { get; init; } = "assignedAttorney1";
         public string Column { get; init; } = "sprk_assignedattorney1";
         public bool CoreRecord { get; init; } = true;
+
+        /// <summary>The family the run names.</summary>
+        public Guid? RunFamily { get; init; }
+
         public bool External { get; set; }
         public NotificationRecipientDecision Access { get; init; } = NotificationRecipientDecision.Allowed;
         public Exception? CreateFault { get; init; }
@@ -589,7 +611,7 @@ public sealed class NotifyHandlerTests
                 Intents = [intent],
                 Diagnostics = [],
             };
-            var request = new PlanExecutionRequest(Run, action ?? Action, Guid.NewGuid(), null, "2027.Q1-full-draft", "settings-1", "corr-1", plan, FinalDelivery);
+            var request = new PlanExecutionRequest(Run, action ?? Action, Guid.NewGuid(), RunFamily, "2027.Q1-full-draft", "settings-1", "corr-1", plan, FinalDelivery);
             return new OutcomeContext(request, intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
         }
 

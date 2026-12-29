@@ -8,7 +8,9 @@
   <RolePrivileges>
     <RolePrivilege name="prvAppendsprk_BudgetRevision" level="Global" />
     <RolePrivilege name="prvAppendsprk_DecisionRecord" level="Global" />
+    <RolePrivilege name="prvAppendsprk_ipright" level="Global" />
     <RolePrivilege name="prvAppendsprk_Signal" level="Global" />
+    <RolePrivilege name="prvAppendsprk_systemalert" level="Global" />
     <RolePrivilege name="prvAppendTosprk_AnalysisAction" level="Global" />
     <RolePrivilege name="prvAppendTosprk_BillingEvent" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Budget" level="Global" />
@@ -16,9 +18,12 @@
     <RolePrivilege name="prvAppendTosprk_DecisionRecord" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Document" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Event" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_importbatch" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Invoice" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_ipclosedreason_ref" level="Global" />
     <RolePrivilege name="prvAppendTosprk_ipfamily" level="Global" />
     <RolePrivilege name="prvAppendTosprk_ipright" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_ipstage_ref" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Matter" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Policy" level="Global" />
     <RolePrivilege name="prvAppendTosprk_PolicyVersion" level="Global" />
@@ -37,6 +42,7 @@
     <RolePrivilege name="prvCreatesprk_BudgetRevision" level="Global" />
     <RolePrivilege name="prvCreatesprk_DecisionRecord" level="Global" />
     <RolePrivilege name="prvCreatesprk_Signal" level="Global" />
+    <RolePrivilege name="prvCreatesprk_systemalert" level="Global" />
     <RolePrivilege name="prvReadPluginAssembly" level="Global" />
     <RolePrivilege name="prvReadPluginType" level="Global" />
     <RolePrivilege name="prvReadSdkMessage" level="Global" />
@@ -61,10 +67,13 @@
     <RolePrivilege name="prvReadsprk_Project" level="Global" />
     <RolePrivilege name="prvReadsprk_ServiceRequest" level="Global" />
     <RolePrivilege name="prvReadsprk_Signal" level="Global" />
+    <RolePrivilege name="prvReadsprk_systemalert" level="Global" />
     <RolePrivilege name="prvReadsprk_Todo" level="Global" />
     <RolePrivilege name="prvReadsprk_TriageCategory" level="Global" />
     <RolePrivilege name="prvReadsprk_WorkAssignment" level="Global" />
     <RolePrivilege name="prvWriteSharePointData" level="Global" />
+    <RolePrivilege name="prvWritesprk_ipright" level="Global" />
     <RolePrivilege name="prvWritesprk_Signal" level="Global" />
+    <RolePrivilege name="prvWritesprk_systemalert" level="Global" />
   </RolePrivileges>
 </Role>

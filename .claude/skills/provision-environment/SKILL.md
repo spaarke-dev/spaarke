@@ -1776,9 +1776,9 @@ if (@($customerStaffSystemUserIds).Count -gt 0) {
 # Model 1 only (L2 refuses it for Model 2 with intake-ebilling-model2-unsupported). 'true' makes H2a deploy the eBilling file
 # store and the Content Understanding account, and H4b set up the CU defaults and invoice analyzers and then write the six
 # eBilling BFF settings (no setting is written if that setup fails). Send it on EVERY later upgrade run of an eBilling stamp:
-# H2a refuses an upgrade run that omits it when the stamp has its CU account (ebilling-flag-required-on-upgrade), because the
-# redeploy would strip the eBilling settings. An explicit 'false' on such a stamp is a deliberate turn-off: the settings go,
-# the Azure resources stay.
+# H2a refuses an upgrade run that omits it when the stamp has its CU account (ebilling-flag-required-on-upgrade), because an
+# upgrade keeps the existing app settings and eBilling would be left half on. An explicit 'false' on such a stamp is a deliberate
+# turn-off: H4b writes Ebilling__Enabled = false, the Azure resources stay.
 if ($ebillingEnabled -eq $true) {
   $runRequest.nonSecretParameters.ebillingEnabled = 'true'
 } elseif ($ebillingEnabled -eq $false) {
@@ -2059,7 +2059,7 @@ Interactive-mode sub-flows below assume a live operator; batch mode returns befo
     Example (shape only — real values substituted at runtime):
       https://login.microsoftonline.com/<customer-tenant-guid>/adminconsent
         ?client_id=<multitenant-bff-app-id>
-        &redirect_uri=https%3A%2F%2Fspaarke-bff-prod.azurewebsites.net%2Fapi%2Fonboarding%2Fconsent-callback
+        &redirect_uri=https%3A%2F%2Fsprk-<customerId>-prod-api.azurewebsites.net%2Fapi%2Fonboarding%2Fconsent-callback
         &state=<runId>
 
   The customer admin clicks, signs in with a Global Admin account, and consents.
@@ -2579,6 +2579,11 @@ record each item's result in `runs/{runId}.md`. Any item not passing → report 
 (the BFF fails closed — nothing leaks — but no record can be made secure). Containers are not part of this step: the BFF
 creates each secure record's container when the record is made secure, and H7 has already linked the root business unit
 to H8's container.
+
+**Deleted records are kept (PRQ-C-15).** Run the `PRQ-C-15` recipe again now that the Spaarke tables exist (Step 1e-ter ran it
+before the import, when only the standard tables were there), and record its output in `runs/{runId}.md`. Expected:
+`ok: organization contact sprk_matter`. `SKIP: NOT CHECKED` (an environment created before 2026-12-25) is recorded as not
+checked, not as passed. On a failure follow the entry's `remediation` before customer data goes in.
 
 #### 6f. Per-customer Copilot agent — Retired 2026-11-25 (do not run)
 

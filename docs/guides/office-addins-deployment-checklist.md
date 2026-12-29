@@ -18,19 +18,19 @@ Use this checklist before deploying Spaarke Office Add-ins to your organization.
 
 #### Azure Resources
 - [ ] BFF API App Service deployed and running
-  - Resource: `spe-api-prod-*` in `rg-spaarke-prod-westus2`
+  - Resource: `sprk-{customerId}-prod-api` in `rg-spaarke-{customerId}-prod`
   - Health check passes: `GET /healthz` returns "Healthy"
 - [ ] Static Web Apps deployed for add-in hosting
   - Dev Resource: `spaarke-office-addins` (`icy-desert-0bfdbb61e.6.azurestaticapps.net`)
   - Prod Resource: `swa-spaarke-office-addins-prod` in `rg-spaarke-shared-prod` ("Spaarke Shared Production"), custom domain `https://addins.spaarke.com` — use the custom domain, never the default `*.azurestaticapps.net` host (corrected 2026-10-07; `spe-office-addins-prod` never existed)
   - Taskpane URL accessible: `https://{swa-hostname}/outlook/taskpane.html`
 - [ ] Redis Cache provisioned
-  - Resource: `spaarke-redis-prod`
+  - Resource: `sprk-{customerId}-prod-redis`
   - Connection verified from BFF API
 - [ ] Service Bus namespace and queues created
   - Queues: `office-upload-finalization`, `office-profile`, `office-indexing`
 - [ ] Application Insights configured
-  - Resource: `spe-insights-prod-*`
+  - Resource: `sprk-{customerId}-prod-insights`
   - Connection string in BFF API settings
 
 #### Network Access

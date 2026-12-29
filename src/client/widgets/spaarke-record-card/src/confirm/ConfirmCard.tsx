@@ -55,7 +55,7 @@ import {
   type SaveBlocker,
   type Selection,
 } from './proposal';
-import { CONFIRM_MESSAGES, discardProposal, readConsoleLink, saveProposal, type DiscardOutcome } from './proposalTools';
+import { CONFIRM_MESSAGES, discardProposal, readConsoleLink, recordName, saveContext, saveProposal, type DiscardOutcome } from './proposalTools';
 import { useProposal, type PollOptions, type PrefillEnd } from './useProposal';
 
 const useStyles = makeStyles({
@@ -338,10 +338,28 @@ function FileProgress({ stage }: { stage: PrefillStage }) {
   );
 }
 
+/** How Cancel ended, and whether a Save may be outstanding. */
+interface CancelEnd {
+  outcome: DiscardOutcome;
+  maybeSaved: boolean;
+  uncertain: boolean;
+}
+
+/** The one line for a Cancel: shown on the card and told to the model. */
+function cancelLine(end: CancelEnd): { intent: 'info' | 'warning' | 'success'; text: string; checkRecord: boolean } {
+  // A Save that went through (or may have) is never reported as "Nothing was saved".
+  if (end.outcome === 'already-saved') return { intent: 'success', text: CONFIRM_MESSAGES.cancelAlreadySaved, checkRecord: true };
+  // The server itself said the outcome of the earlier Save is unknown: a discard does not settle that, whatever it answers.
+  if (end.outcome === 'maybe-saved' || end.uncertain || (end.outcome !== 'discarded' && end.maybeSaved))
+    return { intent: 'warning', text: CONFIRM_MESSAGES.cancelMaybeSaved, checkRecord: true };
+  if (end.outcome === 'unconfirmed') return { intent: 'warning', text: CONFIRM_MESSAGES.cancelUnconfirmed, checkRecord: false };
+  return { intent: 'info', text: CONFIRM_MESSAGES.cancelled, checkRecord: false };
+}
+
 export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling, onSaved }: ConfirmCardProps) {
   const styles = useStyles();
   const transport = useWidgetMcpTransport({ timeoutMs: callTimeoutMs });
-  const { openLink } = useMcpHost();
+  const { openLink, updateModelContext } = useMcpHost();
   const view = useProposal(draftId, transport, polling);
 
   const [selection, setSelection] = React.useState<Selection>(EMPTY_SELECTION);
@@ -353,7 +371,7 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
   const [closed, setClosed] = React.useState<'gone' | 'already-saved' | null>(null);
   const [notice, setNotice] = React.useState<{ intent: 'error' | 'warning'; text: string } | null>(null);
   // How Cancel ended: the proposal was deleted, was already gone, or no answer came. `maybeSaved` = a Save with an unknown outcome is outstanding.
-  const [cancelEnd, setCancelEnd] = React.useState<{ outcome: DiscardOutcome; maybeSaved: boolean; uncertain: boolean } | null>(null);
+  const [cancelEnd, setCancelEnd] = React.useState<CancelEnd | null>(null);
   const [linkFailed, setLinkFailed] = React.useState(false);
   const hintId = React.useId();
 
@@ -393,6 +411,7 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
     setNotice(null);
     const outcome = await saveProposal(transport, { ...probe, idempotencyKey: current.key }, proposal);
     busy.current = false;
+    void updateModelContext?.(saveContext(outcome, proposal, probe, earlierAttempt !== null));
     if (!mounted.current) return;
 
     if (outcome.status === 'saved') {
@@ -437,7 +456,8 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
         text: outcome.inProgress ? CONFIRM_MESSAGES.saveInProgress : CONFIRM_MESSAGES.saveUnknown,
       });
     } else {
-      attempt.current = null;
+      // A refusal does not settle an earlier Save that got no answer: keep it, so Cancel still says that it may have gone through.
+      attempt.current = earlierAttempt;
       if (outcome.status === 'changed') {
         setStale(true);
         setNotice({ intent: 'error', text: CONFIRM_MESSAGES.changed });
@@ -456,8 +476,10 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
     const maybeSaved = attempt.current !== null;
     const outcome = await discardProposal(transport, draftId, newIdempotencyKey());
     busy.current = false;
+    const end = { outcome, maybeSaved, uncertain };
+    void updateModelContext?.(`The user pressed Cancel on the Spaarke card${proposal ? ` for ${recordName(proposal)}` : ''}. ${cancelLine(end).text}`);
     if (!mounted.current) return;
-    setCancelEnd({ outcome, maybeSaved, uncertain });
+    setCancelEnd(end);
     setPhase('cancelled');
   };
 
@@ -477,23 +499,13 @@ export function ConfirmCard({ draftId, callTimeoutMs = CALL_TIMEOUT_MS, polling,
 
   if (phase === 'cancelled') {
     // One bar, never two: the discard either was confirmed (or the proposal was already gone and no Save is in doubt) or it was not.
-    const end = cancelEnd ?? { outcome: 'discarded' as DiscardOutcome, maybeSaved: false, uncertain: false };
-    // A Save that went through (or may have) is never reported as "Nothing was saved".
-    const alreadySaved = end.outcome === 'already-saved';
-    // The server itself said the outcome of the earlier Save is unknown: a discard does not settle that, whatever it answers.
-    const doubtful = end.outcome === 'maybe-saved' || (!alreadySaved && (end.uncertain || (end.outcome !== 'discarded' && end.maybeSaved)));
-    const warning = doubtful
-      ? CONFIRM_MESSAGES.cancelMaybeSaved
-      : end.outcome === 'unconfirmed'
-        ? CONFIRM_MESSAGES.cancelUnconfirmed
-        : null;
-    const line = alreadySaved ? CONFIRM_MESSAGES.cancelAlreadySaved : (warning ?? CONFIRM_MESSAGES.cancelled);
+    const line = cancelLine(cancelEnd ?? { outcome: 'discarded', maybeSaved: false, uncertain: false });
     return (
       <div className={styles.status}>
-        <MessageBar intent={alreadySaved ? 'success' : warning ? 'warning' : 'info'} role="status">
-          <MessageBarBody>{line}</MessageBarBody>
+        <MessageBar intent={line.intent} role="status">
+          <MessageBarBody>{line.text}</MessageBarBody>
         </MessageBar>
-        {alreadySaved || doubtful ? (
+        {line.checkRecord ? (
           <div className={styles.actions}>
             <Button appearance="subtle" icon={<OpenRegular />} onClick={() => void open()}>
               {OPEN_LABEL}

@@ -592,11 +592,13 @@ public class ChatEndpointsTests : IClassFixture<ChatEndpointsTestFixture>
     [Trait("status", "repaired")]
     public async Task DeleteSession_Returns204_WhenAuthenticated()
     {
-        // Arrange
+        // Arrange — a session of its own: a deleted session stays deleted, and the other tests share TestSessionId.
         var client = _fixture.CreateAuthenticatedClient(TestTenantId);
+        var create = await client.PostAsJsonAsync("/api/ai/chat/sessions", new { PlaybookId = TestPlaybookId }, _jsonOptions);
+        var created = await create.Content.ReadFromJsonAsync<ChatSessionCreatedResponse>(_jsonOptions);
 
         // Act
-        var response = await client.DeleteAsync($"/api/ai/chat/sessions/{TestSessionId}");
+        var response = await client.DeleteAsync($"/api/ai/chat/sessions/{created!.SessionId}");
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);

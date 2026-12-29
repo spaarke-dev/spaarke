@@ -43,9 +43,10 @@ public sealed class KuduZipDeployerTests : IDisposable
         }
     }
 
+    /// <summary>The ceiling is real time, so it is only a hang guard here (#4699); tests that expect the timeout set a short one.</summary>
     private static BffDeployOptions NewOptions() => new()
     {
-        KuduZipDeployTimeout = TimeSpan.FromSeconds(5),
+        KuduZipDeployTimeout = TimeSpan.FromMinutes(5),
         KuduDeploymentPollInterval = TimeSpan.FromMilliseconds(10),
     };
 

@@ -128,7 +128,10 @@ public class EmailDocumentWriteGateTests
         EmailDocumentWriteGate.IdentityLinkColumns.Should().BeEquivalentTo(
             "sprk_relatedcommunication", "sprk_parentdocument", "sprk_email", "sprk_isemailarchive");
         EmailDocumentWriteGate.NonMappableColumns.Should().BeEquivalentTo(
-            "sprk_relatedagreement", "sprk_relatedtodo", "sprk_relatedvendororg", "sprk_canonicaldocument");
+            "sprk_relatedagreement", "sprk_relatedtodo", "sprk_relatedvendororg", "sprk_canonicaldocument",
+            // IP module (ACCEPTED, uac-r2 2026-12-17): the IP links have no communication column, so a generic update that sets one
+            // on an email document is refused as NonMappable, like the agreement and to-do links.
+            "sprk_relatedipfamily", "sprk_relatedipright");
         EmailDocumentWriteGate.TriggerColumns.Should().BeEquivalentTo(
             EmailDocumentWriteGate.IdentityLinkColumns
                 .Concat(EmailDocumentFilingMap.OwnedColumns)
@@ -377,6 +380,9 @@ public class EmailDocumentWriteGateTests
     [InlineData("sprk_relatedtodo", "sprk_todo")]
     [InlineData("sprk_relatedvendororg", "sprk_organization")]
     [InlineData("sprk_canonicaldocument", "sprk_document")]
+    // IP module (ACCEPTED, uac-r2 2026-12-17): a generic update that sets an IP link on an email document is refused.
+    [InlineData("sprk_relatedipfamily", "sprk_ipfamily")]
+    [InlineData("sprk_relatedipright", "sprk_ipright")]
     public async Task NonMappableColumn_IsRefused(string column, string table)
     {
         var result = await DecideAsync(Attachment, (column, Ref(table, Target)));

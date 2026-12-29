@@ -28,9 +28,10 @@ This runbook is **specific to GitHub Actions workflow failures**. For broader pr
 |---|---|---|
 | `ci-router.yml` (name `CI`; calls `ci-tier1-blocking.yml` + `ci-tier2-advisory.yml`) | PR gate: required check `Router` (Tier 1 blocking, Tier 2 advisory) | push/PR |
 | `ci-standalone-checks.yml` | Dependency audit, Release build + BFF publish (`deployment-packages`), Compose client gate, shared-lib `tsc`, PCF ESLint (`pcf-eslint`), unit tests outside the Router `bff` filter, changed seam/contract test classes, per-change Trivy SARIF (`trivy-fs`); not required, raises quality alerts on master | push/PR + manual |
-| `master-ci-alert.yml` | Raises/clears `router-master` and `tier2-master/full-unit-tests` quality alerts | `workflow_run` on `CI` (master) |
+| `ci-master-full-tests.yml` | Full unit tests on master; result: commit status `master-full-unit-tests` | hourly + manual (`sha`) |
+| `master-ci-alert.yml` | Raises/clears `router-master`, `tier2-master/full-unit-tests` and `tier2-master/hourly-run` quality alerts | `workflow_run` on `CI` and `Master Full Tests` (master) |
 | `adr-audit.yml` | ADR architecture audit | weekly + manual |
-| `deploy-bff-api.yml` | BFF API staging-slot deploy | push to `master` (api paths) + manual |
+| `publish-bff-artifact.yml` | Publishes the BFF build that the control plane's H9 step deploys to customers; deploys nothing itself. If it fails, customers keep the build they run. For an emergency see [`bff-deploy-emergency.md`](bff-deploy-emergency.md) | manual (`publish: true` on `master`) |
 | `deploy-infrastructure.yml` | "Validate Bicep Infrastructure" — Bicep lint + compile only; deploys nothing (what-if/deploy retired by task 249, 2026-10-02) | PR/push to `master` (infra paths) + manual |
 | `deploy-office-addins.yml` | Office Add-ins to Azure Static Web App | push to `master` (add-in paths): build only; upload: manual (`commit_sha`, release coordinator) |
 | `deploy-promote.yml` | dev → staging → prod promotion | manual (`workflow_dispatch` only) |

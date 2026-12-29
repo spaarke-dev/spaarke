@@ -39,7 +39,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 
 /// <summary>
 /// <c>spaarke_create_record</c> (FR-01): stages a matter or project create as a draft (the user's plain-word hints and up to five files)
-/// and opens the Spaarke Create window, where the user reviews it and presses Create. Model-visible, a reversible write (NFR-06): not
+/// and opens the Spaarke Create window, where the user reviews it and presses Finish. Model-visible, a reversible write (NFR-06): not
 /// destructive, idempotent, with a required <c>idempotencyKey</c>. It writes nothing to Dataverse or SPE.
 /// </summary>
 /// <remarks>
@@ -128,7 +128,7 @@ internal sealed class CreateRecordTool : McpToolDefinition
         "Use for: starting a new Spaarke matter or project when the user asks to open a new one (\"create a matter for "
         + "the Acme dispute\", \"start a project from this engagement letter\"). It stages a draft and opens the Spaarke Create window "
         + "with the user's words and up to 5 attached files (PDF, DOCX, XLSX or EML; 10 MB each, 30 MB in all, base64); Spaarke reads "
-        + "the files and fills the form, and the user checks it and presses Create. Nothing is created until they do. recordType is "
+        + "the files and fills the form, and the user checks it and presses Finish. Nothing is created until they do. recordType is "
         + "matter or project; fields holds plain words for title, description, type, practiceArea and assignedTo; idempotencyKey is a "
         + "value you make up once per draft and send again unchanged on a retry. Not for: tasks or to-dos (use spaarke_create_task); "
         + "emails; showing or opening an existing matter or project (use spaarke_show_record); finding records (use spaarke_find_records); "
@@ -225,7 +225,7 @@ internal sealed class CreateRecordTool : McpToolDefinition
                 // MCP Apps: the record create widget renders the draft; the model sees the tool.
                 Meta = new JsonObject
                 {
-                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCreateWidgetResource.Uri, ["visibility"] = new JsonArray("model", "app") },
+                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCreateWidgetResource.Uri },
                 },
             });
 
@@ -419,7 +419,7 @@ internal sealed class CreateRecordTool : McpToolDefinition
     {
         var text = $"Draft {set.RecordType} ready for review"
                    + (fileCount == 0 ? "." : $"; {fileCount} file{(fileCount == 1 ? string.Empty : "s")} attached.")
-                   + " It is open in the Spaarke create window, where the user checks it and presses Create; nothing is created until they do."
+                   + " This step is complete: the draft is open in the Spaarke create window, where the user checks it and presses Finish to create it. Do not call this tool again for it."
                    + (prefillStarted ? string.Empty : " Reading the files could not start, so the form is not filled in from them; the user can fill it in.")
                    + (replayed ? " This draft was already staged with this idempotencyKey; nothing new was staged." : string.Empty);
         return DecisionToolCall.Success(text, new CreateBody(draftId));

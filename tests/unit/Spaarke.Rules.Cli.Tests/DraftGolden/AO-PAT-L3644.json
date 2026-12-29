@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "AO-PAT-L3644",
+  "description": "Draft - not counsel-verified. Conversion to a utility model in the national phase: the earlier of two readings. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "AO",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-NP",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "national-phase",
+      "title": "60 days from the international filing date (legacy source), not from the entry (8 December 2025, the chapter)",
+      "source": "records the draft, not the law: rule AO-PAT-L3644 (legacy rule 3644); WIPO PCT Applicant's Guide, national chapter AO (valid from 4 December 2025) counts from the entry, both readings are in phase-date-classes.json",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-09"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.CONVERT_TO_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2024-05-13",
+            "due": "2024-05-13"
+          }
+        ]
+      }
+    },
+    {
+      "key": "early-entry",
+      "title": "Entry on request on 2 April 2024: 60 days from the international filing date, not from the entry (1 June 2024)",
+      "source": "records the draft, not the law: rule AO-PAT-L3644 (legacy rule 3644); WIPO PCT Applicant's Guide, national chapter AO (valid from 4 December 2025) counts from the entry, both readings are in phase-date-classes.json",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2024-04-02"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2024-04-02"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.CONVERT_TO_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2024-05-13",
+            "due": "2024-05-13"
+          }
+        ]
+      }
+    }
+  ]
+}

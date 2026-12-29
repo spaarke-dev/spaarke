@@ -694,6 +694,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     // communication takes the Filed path's own derivation (the governing record's container, F2, C2), whose
                     // refusal is this save's answer.
                     string currentContainer;
+                    bool besideArchivedEml;
                     if (resaveFiling is not null)
                     {
                         var (filedContainerId, containerRefusal) = await ResolveFiledContainerAsync(
@@ -703,12 +704,17 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             return containerRefusal;
                         }
 
-                        currentContainer = filedContainerId!;
+                        // Task 171: an email Spaarke stored itself keeps its .eml in the archive, not in the governing record's
+                        // container; its attachments are kept with it.
+                        besideArchivedEml = !string.Equals(filedContainerId, attachmentAdd.DriveId, StringComparison.Ordinal)
+                            && await IsEmlInItsCommunicationsArchiveAsync(
+                                request, attachmentAdd, resaveCommunicationId, userId, cancellationToken);
+                        currentContainer = besideArchivedEml ? attachmentAdd.DriveId : filedContainerId!;
                     }
                     else
                     {
                         // Task 161 F-A / A, over the .eml row's own C (155h): a mismatch is the duplicate answer.
-                        currentContainer = await AttachmentAddExpectedContainerAsync(
+                        (currentContainer, besideArchivedEml) = await AttachmentAddExpectedContainerAsync(
                             request, attachmentAdd, resaveCommunicationId, userId, cancellationToken);
                     }
 
@@ -719,6 +725,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             + "no attachment is added there",
                             attachmentAdd.EmlDocumentId);
                         attachmentAdd = null;
+                    }
+                    else
+                    {
+                        attachmentAdd = attachmentAdd with { BesideArchivedEml = besideArchivedEml };
                     }
                 }
 
@@ -1384,6 +1394,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         createdByPersonId,
                         relatedCommunicationId: emailCommunicationId,
                         attachmentsOnly: true,
+                        besideArchivedEml: attachmentAdd.BesideArchivedEml,
                         emailFilingDecision: copiedEmlFiling);
 
                     // The job landed on the saved email (recorded above): a later re-save finds this job under the same
@@ -3031,12 +3042,14 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// <list type="bullet">
     /// <item>differs from the drive, and option P stored the <c>.eml</c> in its row's C's secure container
     /// (<see cref="IsEmlInItsSecureOwnersContainerAsync"/>, F-A): the drive, so the add proceeds there;</item>
+    /// <item>differs from the drive, and Spaarke itself stored the <c>.eml</c> in the shared email archive
+    /// (<see cref="IsEmlInItsCommunicationsArchiveAsync"/>, task 171): the drive, so the children are kept with their email;</item>
     /// <item>is the drive, and the children may be secure-owned (<see cref="AddsChildrenMayBeSecureOwnedAsync"/>, A: an <c>.eml</c>
     /// saved before option P; #4103 repairs it): <see cref="string.Empty"/>, so the add gets the mismatch answer.</item>
     /// </list>
     /// <paramref name="communicationId"/> is the <c>.eml</c> row's own C, never the request's.
     /// </summary>
-    private async Task<string> AttachmentAddExpectedContainerAsync(
+    private async Task<(string ContainerId, bool BesideArchivedEml)> AttachmentAddExpectedContainerAsync(
         SaveRequest request,
         EmailAttachmentAddPlanner.Plan plan,
         Guid? communicationId,
@@ -3046,19 +3059,24 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         var (currentContainer, currentIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
         if (currentIsSecure)
         {
-            return currentContainer;
+            return (currentContainer, false);
         }
 
         if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
         {
-            return await IsEmlInItsSecureOwnersContainerAsync(request, plan, communicationId, userId, cancellationToken)
-                ? plan.DriveId
-                : currentContainer;
+            if (await IsEmlInItsSecureOwnersContainerAsync(request, plan, communicationId, userId, cancellationToken))
+            {
+                return (plan.DriveId, false);
+            }
+
+            return await IsEmlInItsCommunicationsArchiveAsync(request, plan, communicationId, userId, cancellationToken)
+                ? (plan.DriveId, true)
+                : (currentContainer, false);
         }
 
         return await AddsChildrenMayBeSecureOwnedAsync(request, plan, communicationId, userId, cancellationToken)
-            ? string.Empty
-            : currentContainer;
+            ? (string.Empty, false)
+            : (currentContainer, false);
     }
 
     /// <summary>
@@ -3187,6 +3205,33 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 plan.EmlDocumentId);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Task 171: whether <paramref name="plan"/>'s <c>.eml</c> is where Spaarke's own archiving puts it. An email sent from
+    /// Spaarke, or captured from a mailbox, is stored in <c>Communication:ArchiveContainerId</c>, or (task 172, when switched on) in
+    /// the container of the record it is filed to, so its drive can differ from the pick's container and every add to it was refused
+    /// (OFFICE_009).
+    /// <see langword="true"/> only when the .eml row's own communication (<paramref name="communicationId"/>, never the request's)
+    /// resolves NOW, by the archiver's own rule (<see cref="RecordContainerResolver.IsWhereSpaarkeStoresTheEmailAsync"/>), to a
+    /// container that is not secure and is the <c>.eml</c>'s drive, and the children cannot be secure-owned
+    /// (<see cref="AddsChildrenMayBeSecureOwnedAsync"/>). The caller has already refused a secure pick. The attachment's bytes are
+    /// already in that container, inside the <c>.eml</c>. An undecided communication, or a fault, is <see langword="false"/>.
+    /// </summary>
+    private async Task<bool> IsEmlInItsCommunicationsArchiveAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        if (communicationId is not { } communication || communication == Guid.Empty)
+        {
+            return false;
+        }
+
+        return await _containerResolver.IsWhereSpaarkeStoresTheEmailAsync(communication, plan.DriveId, cancellationToken)
+            && !await AddsChildrenMayBeSecureOwnedAsync(request, plan, communication, userId, cancellationToken);
     }
 
     /// <summary>
@@ -3613,7 +3658,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // While the matched job has not finished creating its documents they are not all there to be counted: no add yet,
             // the duplicate answer (the pane tells the user to save again if they do not appear). This runs after the
             // caller's rights, so a refused caller learns nothing from what the app holds.
-            if (await _attachmentAddPlanner.IsFinalizationPendingAsync(existingJob, idempotencyKey, cancellationToken))
+            if (await _attachmentAddPlanner.IsFinalizationPendingAsync(existingJob, candidate.Id, idempotencyKey, cancellationToken))
             {
                 return null;
             }
@@ -3710,7 +3755,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // As task 138's add: the children go where the record's documents are kept now. If that is no longer where the .eml
             // is (e.g. the record became secure), nothing is added there.
             // Task 161 F-A / A, over the .eml row's own C (the plan's link): a mismatch is the refusal below (OFFICE_009).
-            var currentContainer = await AttachmentAddExpectedContainerAsync(
+            var (currentContainer, besideArchivedEml) = await AttachmentAddExpectedContainerAsync(
                 request, plan, plan.CommunicationId, userId, cancellationToken);
 
             if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
@@ -3729,6 +3774,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                           + "Nothing was saved.",
                     retryable: false), null);
             }
+
+            plan = plan with { BesideArchivedEml = besideArchivedEml };
         }
 
         return (null, plan);

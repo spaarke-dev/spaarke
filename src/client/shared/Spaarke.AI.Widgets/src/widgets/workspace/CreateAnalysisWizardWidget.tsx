@@ -427,6 +427,12 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
   nameRef.current = name;
   const descriptionRef = useRef(description);
   descriptionRef.current = description;
+  // The files the last Finish filed, kept for a retry: when the analysis create fails after them, pressing Finish again
+  // must not file the same files a second time.
+  const filedRef = useRef<{
+    key: string;
+    filed: Awaited<ReturnType<EntityCreationService['uploadAndCreateDocuments']>>;
+  } | null>(null);
   const attorneyRef = useRef(attorney);
   attorneyRef.current = attorney;
   const paralegalRef = useRef(paralegal);
@@ -801,11 +807,15 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
             // not a parent of the document — so no child binding. No `containerId` option —
             // `sprk_graphdriveid` is taken from the drive the SERVER reported on the upload response
             // (the same value `speDriveId` below reads).
-            const filed = await entityService.uploadAndCreateDocuments(null, context.uploadedFiles, {
-              parentEntityName: '',
-              parentEntityId: '',
-              navigationProperty: '',
-            });
+            const filedKey = JSON.stringify(context.uploadedFiles.map(f => f.id));
+            const filed =
+              filedRef.current?.key === filedKey
+                ? filedRef.current.filed
+                : await entityService.uploadAndCreateDocuments(null, context.uploadedFiles, {
+                    parentEntityName: '',
+                    parentEntityId: '',
+                    navigationProperty: '',
+                  });
             const uploadResult = filed.upload;
             const docResult = filed.documents;
             // The Document Profile requests overlap the analysis create below; the Finish ends after them.
@@ -829,6 +839,7 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
               const firstWarn = docResult.warnings[0] ?? 'the document record could not be created';
               throw new Error(`Document upload succeeded but ${firstWarn}.`);
             }
+            filedRef.current = { key: filedKey, filed };
             documentId = documentIdByFile[primaryFile.id] ?? null;
             // The SPE pointer of that same file (id = drive-item, driveId = drive), so the
             // document opens in the editable Compose surface (Phase 1).

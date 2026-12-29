@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 
 /// <summary>
@@ -17,44 +15,19 @@ namespace Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice;
 /// </remarks>
 internal static class OfficeNoticeRouting
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
-    private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Compiled;
-
-    private static readonly Regex AssetReference = new(
-        @"(?<![\d,])(?:\d{2}[ \t]*/[ \t]*\d{3}[ ,]?\d{3}|\d{1,2},\d{3},\d{3})(?![\d,])|\b(?:EP|WO|JP|CN|KR|DE|GB|BR|CA|AU|FR)[ \t]?\d{6,}\b",
-        Options, Timeout);
-
-    private static readonly Regex Instruction = new(
-        @"\b(?:please|kindly)[ \t]+(?:do[ \t]+not[ \t]+|don't[ \t]+)?(?:abandon|file|renew|respond|pay|proceed|extend|withdraw|let|instruct|docket)\b"
-        + @"|\bwe[ \t]+(?:would[ \t]+like(?![ \t]+your[ \t]+instructions)|want|wish|instruct|request)\b",
-        Options, Timeout);
-
-    private static readonly Regex Report = new(
-        @"\b(?:was|were|has[ \t]+been|have[ \t]+been)[ \t]+(?:filed|paid|held|lodged|submitted|issued|granted|acknowledged)\b"
-        + @"|\bresponse[ \t]+filed\b|\bfor[ \t]+your[ \t]+records\b|\boral[ \t]+proceedings\b|\bforeign[ \t]+(?:counterpart|office)\b"
-        + @"|\blocal[ \t]+office\b|\bour[ \t]+ref\b|\bwe[ \t]+confirm\b",
-        Options, Timeout);
-
-    /// <summary>The harness request type the text calls for, or null when it is neither a report nor an instruction about an asset.</summary>
-    internal static DocketIntakeRequestType? Classify(string scan)
+    /// <summary>The harness request type the text calls for, or null when it is neither a report nor an instruction about an asset. A time-out is thrown, never answered as null.</summary>
+    internal static DocketIntakeRequestType? Classify(string scan, OfficeNoticePatterns patterns)
     {
-        try
-        {
-            if (!AssetReference.IsMatch(scan))
-            {
-                return null;
-            }
-
-            if (Instruction.IsMatch(scan))
-            {
-                return DocketIntakeRequestType.IpInstruction;
-            }
-
-            return Report.IsMatch(scan) ? DocketIntakeRequestType.IpReport : null;
-        }
-        catch (RegexMatchTimeoutException)
+        if (!patterns.AssetReference.IsMatch(scan))
         {
             return null;
         }
+
+        if (patterns.Instruction.IsMatch(scan))
+        {
+            return DocketIntakeRequestType.IpInstruction;
+        }
+
+        return patterns.Report.IsMatch(scan) ? DocketIntakeRequestType.IpReport : null;
     }
 }

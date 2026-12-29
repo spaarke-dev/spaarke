@@ -43,7 +43,11 @@ import type { AuthenticatedFetchFn } from '@spaarke/ui-components/utils/fetchTyp
 import { findBestLookupMatch } from '@spaarke/ui-components/utils/lookupMatching';
 import { useMcpHost } from '../../shared/mcp/mcpHostContext';
 import { hostThemeName, themeFromHostContext } from '../../shared/mcp/hostTheme';
-import { useWidgetMcpTransport, type WidgetMcpTransport, type WidgetToolResult } from '../../shared/mcp/widgetMcpTransport';
+import {
+  useWidgetMcpTransport,
+  type WidgetMcpTransport,
+  type WidgetToolResult,
+} from '../../shared/mcp/widgetMcpTransport';
 import {
   hintFormValues,
   parseDraft,
@@ -93,7 +97,7 @@ export const RESULT_WAIT_MS = 45_000;
 
 /**
  * How long one tool call may wait for the host. The commit saves up to five files after the create (task 026), so it may take
- * longer than a lookup; the SDK's own 60 s request timeout normally answers first. No answer is an unknown outcome: pressing Create
+ * longer than a lookup; the SDK's own 60 s request timeout normally answers first. No answer is an unknown outcome: pressing Finish
  * again replays the same create (the commit is once per draft), never a second record.
  */
 export const CALL_TIMEOUT_MS = 90_000;
@@ -127,7 +131,15 @@ function safeLink(value: string | null): string | null {
   }
 }
 
-function SuccessSummary({ recordType, result, showWarnings }: { recordType: RecordType; result: CommitResult; showWarnings: boolean }) {
+function SuccessSummary({
+  recordType,
+  result,
+  showWarnings,
+}: {
+  recordType: RecordType;
+  result: CommitResult;
+  showWarnings: boolean;
+}) {
   const styles = useStyles();
   const { openLink } = useMcpHost();
   const [linkFailed, setLinkFailed] = React.useState(false);
@@ -183,6 +195,7 @@ interface CreateSurfaceProps {
 
 function CreateSurface({ draft, initialFormValues, transport, pollOptions }: CreateSurfaceProps) {
   const styles = useStyles();
+  const { updateModelContext } = useMcpHost();
   const progress = usePrefillProgress(draft, transport, pollOptions);
   const [phase, setPhase] = React.useState<Phase>('open');
   const [committed, setCommitted] = React.useState<CommitResult | null>(null);
@@ -191,9 +204,14 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
   const commitRunningRef = React.useRef(false);
   const phaseRef = React.useRef<Phase>('open');
   phaseRef.current = phase;
+  // The model cannot see this form (#4850): tell it how the create ended, or it goes on saying that the draft is waiting. Through a ref, so a new host
+  // connection object never rebuilds the memoized fetch below.
+  const tellModelRef = React.useRef(updateModelContext);
+  tellModelRef.current = updateModelContext;
 
   const { awaitAnswer } = progress;
   const { recordType, draftId } = draft;
+  const draftTitle = draft.hints.title;
 
   // Memoized adapters: a new identity each render would rebuild the wizard's config every render (task 030 review).
   const dataService = React.useMemo(() => createMcpDataService(transport, recordType), [transport, recordType]);
@@ -222,9 +240,24 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
         onCommitted: result => {
           committedRef.current = true;
           setCommitted(result);
+          const name = [result.number, result.title].filter(Boolean).join(' ');
+          void tellModelRef.current?.(
+            [
+              `The user pressed Finish and the ${recordType} is created in Spaarke${name ? `: ${name}` : ''} (record id ${result.id}).`,
+              ...result.warnings,
+              'That draft is finished; do not start it again.',
+              'Spaarke confirmed this, so it needs no check. Spaarke search may not list the new record for a while; spaarke_show_record opens it.',
+            ].join(' ')
+          );
         },
         onCommitEnd: () => {
           commitRunningRef.current = false;
+          // Refused, or no answer: the form says which; the model is only told not to claim either. Search lags behind a create, so an empty search must
+          // never read as "not created" (it would start a second one).
+          if (!committedRef.current)
+            void tellModelRef.current?.(
+              `The user pressed Finish, but Spaarke did not confirm that the ${recordType} was created. Do not say that it was or was not created, and do not start another create until the user has checked. Spaarke search may not list a new record for a while, so an empty search proves nothing; spaarke_show_record opens it by its exact title if it exists.`
+            );
         },
       }),
     [transport, draftId, recordType, awaitAnswer]
@@ -245,16 +278,19 @@ function CreateSurface({ draft, initialFormValues, transport, pollOptions }: Cre
     phaseRef.current = 'cancelling';
     setPhase('cancelling');
     void transport.callTool(COMMIT_TOOL, { draftId, action: 'discard' }).then(result => {
-      if (!result.isError) {
-        setCancelOutcome({ intent: 'info', text: MESSAGES.cancelled });
-      } else {
-        // No tool answer at all (the host did not answer): the outcome is unknown, so say that rather than the transport's own line.
-        const text = result.structuredContent ? failureText(result, MESSAGES.cancelUnknown) : MESSAGES.cancelUnknown;
-        setCancelOutcome({ intent: 'warning', text });
-      }
+      // No tool answer at all (the host did not answer): the outcome is unknown, so say that rather than the transport's own line.
+      const text = !result.isError
+        ? MESSAGES.cancelled
+        : result.structuredContent
+          ? failureText(result, MESSAGES.cancelUnknown)
+          : MESSAGES.cancelUnknown;
+      setCancelOutcome({ intent: result.isError ? 'warning' : 'info', text });
+      void tellModelRef.current?.(
+        `The user pressed Cancel on the form to create the ${recordType}${draftTitle ? ` "${draftTitle}"` : ''}. ${text}`
+      );
       setPhase('cancelled');
     });
-  }, [transport, draftId]);
+  }, [transport, draftId, recordType, draftTitle]);
 
   const handleComplete = React.useCallback(() => setPhase('closed'), []);
 
@@ -320,9 +356,20 @@ async function resolveHint(
   }
 }
 
-type Loaded = { kind: 'loading' } | { kind: 'failed'; text: string } | { kind: 'ready'; draft: RecordDraft; values: Record<string, string> };
+type Loaded =
+  | { kind: 'loading' }
+  | { kind: 'failed'; text: string }
+  | { kind: 'ready'; draft: RecordDraft; values: Record<string, string> };
 
-function DraftLoader({ draftId, callTimeoutMs, pollOptions }: { draftId: string; callTimeoutMs: number; pollOptions?: PrefillProgressOptions }) {
+function DraftLoader({
+  draftId,
+  callTimeoutMs,
+  pollOptions,
+}: {
+  draftId: string;
+  callTimeoutMs: number;
+  pollOptions?: PrefillProgressOptions;
+}) {
   const styles = useStyles();
   const transport = useWidgetMcpTransport({ timeoutMs: callTimeoutMs });
   const [loaded, setLoaded] = React.useState<Loaded>({ kind: 'loading' });
@@ -333,7 +380,11 @@ function DraftLoader({ draftId, callTimeoutMs, pollOptions }: { draftId: string;
       const result = await transport.callTool(DRAFT_TOOL, { draftId });
       const draft = result.isError ? null : parseDraft(result.structuredContent);
       if (!draft) {
-        if (live) setLoaded({ kind: 'failed', text: result.isError ? failureText(result, MESSAGES.draftUnreadable) : MESSAGES.draftUnreadable });
+        if (live)
+          setLoaded({
+            kind: 'failed',
+            text: result.isError ? failureText(result, MESSAGES.draftUnreadable) : MESSAGES.draftUnreadable,
+          });
         return;
       }
       const typeLabel = draft.recordType === 'matter' ? 'Matter Type' : 'Project Type';
@@ -341,7 +392,12 @@ function DraftLoader({ draftId, callTimeoutMs, pollOptions }: { draftId: string;
         resolveHint(transport, draft.recordType, typeLabel, draft.hints.type),
         resolveHint(transport, draft.recordType, 'Practice Area', draft.hints.practiceArea),
       ]);
-      if (live) setLoaded({ kind: 'ready', draft, values: hintFormValues(draft.recordType, draft.hints, { type, practiceArea }) });
+      if (live)
+        setLoaded({
+          kind: 'ready',
+          draft,
+          values: hintFormValues(draft.recordType, draft.hints, { type, practiceArea }),
+        });
     })();
     return () => {
       live = false;
@@ -349,7 +405,14 @@ function DraftLoader({ draftId, callTimeoutMs, pollOptions }: { draftId: string;
   }, [transport, draftId]);
 
   if (loaded.kind === 'ready') {
-    return <CreateSurface draft={loaded.draft} initialFormValues={loaded.values} transport={transport} pollOptions={pollOptions} />;
+    return (
+      <CreateSurface
+        draft={loaded.draft}
+        initialFormValues={loaded.values}
+        transport={transport}
+        pollOptions={pollOptions}
+      />
+    );
   }
   return (
     <div className={styles.status}>
@@ -376,8 +439,11 @@ function Shell({ resultWaitMs = RESULT_WAIT_MS, callTimeoutMs = CALL_TIMEOUT_MS,
   const [gaveUp, setGaveUp] = React.useState(false);
   const draftId = React.useMemo(() => parseOpening(toolResult), [toolResult]);
   const refusal =
-    !draftId && typeof toolResult === 'object' && toolResult !== null && typeof (toolResult as { message?: unknown }).message === 'string'
-      ? ((toolResult as { message: string }).message)
+    !draftId &&
+    typeof toolResult === 'object' &&
+    toolResult !== null &&
+    typeof (toolResult as { message?: unknown }).message === 'string'
+      ? (toolResult as { message: string }).message
       : null;
 
   React.useEffect(() => {

@@ -13,7 +13,14 @@ import type { IDataService } from '../../../types/serviceInterfaces';
 import type { IUploadedFile } from '../../FileUpload/fileUploadTypes';
 import { CreateProjectWizard } from '../CreateProjectWizard';
 import { throwingAuthenticatedFetch } from '../../../__tests__/helpers/authenticatedFetchDouble';
-import { finishBff, finishFile, finishRoutes, heldFetch, settle } from '../../../__tests__/helpers/heldFetch';
+import {
+  finishBff,
+  finishFile,
+  finishRoutes,
+  heldFetch,
+  settle,
+  uploadName,
+} from '../../../__tests__/helpers/heldFetch';
 import { EMPTY_COMPOSED_EMAIL, setWizardFileIncluded } from '../../EmailComposer/composeOnlySend';
 import type { IComposedEmail } from '../../EmailComposer/composeOnlySend';
 
@@ -123,7 +130,7 @@ describe('CreateProjectWizard Finish overlaps files and email (bff-performance-r
     const run = start(http, EMAIL);
     await settle();
     for (const name of ['c.pdf', 'b.pdf', 'a.pdf']) {
-      http.release(url => url.endsWith(`/${name}`));
+      http.release(url => finishRoutes.upload(url) && uploadName(url) === name);
       await settle();
     }
     http.hold(() => false);

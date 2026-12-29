@@ -139,7 +139,7 @@ internal sealed class GetRecordCardTool : McpToolDefinition
         }
 
         // Read on the record as the caller, whatever the widget was opened with (it is the same decision a record route makes).
-        var resolution = await RecordToolSupport.ResolveAsync(http!, probe, set, recordId, logger, cancellationToken);
+        var resolution = await RecordToolSupport.ResolveAsync(http!, probe, user, set, recordId, logger, cancellationToken);
         if (!resolution.Resolved)
         {
             return RecordToolSupport.ResolutionFailure(resolution, ToolName, http, logger);

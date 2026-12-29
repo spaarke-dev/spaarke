@@ -35,3 +35,21 @@ Merge of master 481aec134f. Checks on 2026-12-22:
 - The 2026-12-22 request was not acted on. It showed in uac-r2's transcript that day, but the app later reported it not accepted, and it is absent from uac-r2's saved transcript and notes. Treat it as lost.
 - DEV is on build 97 (edd015abb0) since 13:13Z. 7d1f79547d would regress it; do not deploy that SHA alone.
 - uac-r2 is collecting build 98 from work merged to master. Route: merge master here (141 behind; conflicts in CAPABILITY-INDEX.md and RequestMetadataScopeCallerGuardTests.cs), repeat the gates and publish size, open a PR, get the reviews, merge on the owner's go, then join a build. The build needs its own owner go.
+
+## Deploy order, every environment (2026-12-23)
+
+1. The BFF carrying PR 4566 (`3442e94243` or later).
+2. Then the Console (`sprk_spaarkeai`) and the two standalone wizard pages (`src/solutions/CreateMatterWizard`, `src/solutions/CreateProjectWizard`).
+
+Why: the rebuilt dialogs link a project and a matter through `PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}`. An older BFF does not have that route. The record is still created, but the link fails and the project is not filed under the matter, because filing runs only after the link.
+
+On DEV, merging to master publishes the Console at once (`.github/workflows/deploy-spaarke-ai.yml`), before any BFF build. A client change that needs a new BFF route merges only after that route is live.
+
+When the link fails, the dialog's warning names only the link, not the missing filing (issue #4588). Until that is fixed, check the filing as well as the link when someone reports the warning.
+
+## DEV, 2026-12-23: Console ahead of the BFF
+
+- 03:55:04Z (24 December): merging PR 4566 published the Console at `3442e94243`. The BFF was build 99 (`d5723217e0`), without the route.
+- 04:18:45Z: the release coordinator restored the Console from `35ec5014ab`, byte for byte.
+- By its check, no matter or project was created on DEV from 03:55:00Z to 04:19:17Z, so no links need adding.
+- Next: build 100 carries PR 4566; the coordinator then publishes the Console again and sends a message when both are live.

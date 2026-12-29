@@ -84,7 +84,7 @@ public class IntakeRunStore
     /// <summary>
     /// <c>sprk_stagestatus</c> is Memo(20 000) (task 021 review F1, owner 2026-12-03: three-subject intake runs). An environment whose column
     /// is still Memo(10 000) keeps working: the stored form is compact enough that the worst case of a three-subject run stays under
-    /// 9 500 characters (measured 9 460; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
+    /// 9 600 characters (measured 9 581; <see cref="IntakeRunState.Serialize(Guid)"/>; the three-subject worst-case seam test pins it
     /// under 9 600, the legacy column less a 400 margin).
     /// </summary>
     internal const int MaxStateLength = 20_000;
@@ -129,7 +129,7 @@ public class IntakeRunStore
         RunRequest, RunJobType, RunStatus, RunCurrentStage, RunState, RunCorrelation, RunHarnessKey, RunEngineExecution, RowVersionColumn,
     ];
 
-    private static readonly string[] RequestColumns = [RequestIntakeStage, RequestType, RequestChannel, RequestCurrentRun, RowVersionColumn];
+    private static readonly string[] RequestColumns = [RequestIntakeStage, RequestType, RequestChannel, RequestCurrentRun, "statecode", RowVersionColumn];
 
     // The admin reads (task 023) have their OWN column lists, so the orchestrator's read (RunColumns) never asks for the re-drive columns:
     // a stamp where they are not created yet fails an admin read only, never a run.
@@ -292,6 +292,10 @@ public class IntakeRunStore
         return row is null ? null : ToRunSnapshot(row);
     }
 
+    /// <summary>Task 041: the person the run records as its initiator, or null.</summary>
+    public virtual async Task<Guid?> ReadRunInitiatorAsync(Guid runId, CancellationToken ct) =>
+        (await _entities.RetrieveAsync(RunEntity, runId, [RunInitiatedBy], ct).ConfigureAwait(false)).GetAttributeValue<EntityReference>(RunInitiatedBy)?.Id;
+
     // ── Admin (task 023, FR-15) ──────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -327,6 +331,31 @@ public class IntakeRunStore
         return new IntakeRunAdminPage(result.Entities.Select(row => ToAdminView(row, withState: false)).ToList(), result.MoreRecords);
     }
 
+    /// <summary>
+    /// Task 041: the requests a person started from an email that have no current run and have not ended, oldest first. Such a request waits for
+    /// somebody to accept the email again, or to end it. One whose accept is still under way is among them; its creation time tells.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<IntakeRequestWithoutRun>> ListAcceptedWithoutRunAsync(int max, CancellationToken ct)
+    {
+        var query = new QueryExpression(RequestEntity)
+        {
+            ColumnSet = new ColumnSet(IntakeRequestSubmitService.RequestCommunication, RequestIntakeStage, "statecode", RunCreatedOn),
+            TopCount = MaxWithoutRunRead,
+        };
+        query.Criteria.AddCondition(RequestChannel, ConditionOperator.Equal, IntakeChannels.Console);
+        query.Criteria.AddCondition(IntakeRequestSubmitService.RequestCommunication, ConditionOperator.NotNull);
+        query.Criteria.AddCondition(RequestCurrentRun, ConditionOperator.Null);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Orders.Add(new OrderExpression(RunCreatedOn, OrderType.Ascending));
+
+        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        return [.. rows.Where(row => !HasEnded(row)).Take(max).Select(row => new IntakeRequestWithoutRun(
+            row.Id, row.GetAttributeValue<EntityReference>(IntakeRequestSubmitService.RequestCommunication).Id, AsUtc(row.GetAttributeValue<DateTime?>(RunCreatedOn))))];
+    }
+
+    /// <summary>More than are listed: a request whose stage has ended is left out after the read.</summary>
+    private const int MaxWithoutRunRead = 500;
+
     /// <summary>The run with its stored state; null when it does not exist or is not an intake run (an Office row is never returned).</summary>
     public virtual async Task<IntakeRunAdminView?> ReadRunAdminAsync(Guid runId, CancellationToken ct)
     {
@@ -341,15 +370,28 @@ public class IntakeRunStore
     /// conditional on the row version read, and BEFORE the message is re-driven, so a re-drive that then fails still shows that one was
     /// tried. A terminal run (Completed, Failed, Cancelled) is never marked, and the check is repeated on every re-read: a run that
     /// finished while the marker was retried is refused. Only those two columns are written, never the state, so a live delivery's claim
-    /// is untouched (its next write re-reads on the new version).
+    /// is untouched (its next write re-reads on the new version). Only for a hold that waits for a decision
+    /// (<see cref="IntakeRunHold.AwaitsDecision"/>) is the state in the same write: who decided, and whether the run finishes without
+    /// documents. The first decision stands: another person's re-drive of that hold is <see cref="IntakeRedriveMarkOutcome.NotHeld"/>, and
+    /// only the same decision by the same person is taken again (its job may not have been sent). A decision that no delivery took up within
+    /// <see cref="ClaimLease"/> can be made anew.
     /// </summary>
     /// <param name="requireHeld">
     /// True for the run re-drive (#3353): the run must also be held for an administrator, checked on every re-read, so a run that was
     /// resumed while the marker was retried is refused (<see cref="IntakeRedriveMarkOutcome.NotHeld"/>). False for the DLQ re-drive, whose
     /// message is the run's own delivery.
     /// </param>
-    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(Guid runId, CancellationToken ct, bool requireHeld = false)
+    /// <param name="decidedBy">With <paramref name="requireHeld"/>: the administrator's Entra object id.</param>
+    /// <param name="withoutDocuments">Finish the run without documents. Needs <paramref name="decidedBy"/>; refused for any hold that does not
+    /// wait for that decision (<see cref="IntakeRedriveMarkOutcome.NotAwaitingDecision"/>).</param>
+    public virtual async Task<IntakeRedriveMark> RecordRedriveAsync(
+        Guid runId, CancellationToken ct, bool requireHeld = false, string? decidedBy = null, bool withoutDocuments = false)
     {
+        if (withoutDocuments && (!requireHeld || string.IsNullOrWhiteSpace(decidedBy)))
+        {
+            throw new ArgumentException("A run finishes without documents only by a named administrator's re-drive of the held run.", nameof(decidedBy));
+        }
+
         for (var attempt = 1; ; attempt++)
         {
             var run = await ReadRunAdminAsync(runId, ct).ConfigureAwait(false);
@@ -375,14 +417,33 @@ public class IntakeRunStore
             }
 
             var next = run.RedriveCount + 1;
+            var now = _time.GetUtcNow();
+            var write = new Dictionary<string, object> { [RunRedriveCount] = next, [RunLastRedrive] = now.UtcDateTime };
+            if (requireHeld && run.State is { Held: { } held } state)
+            {
+                if (!held.AwaitsDecision)
+                {
+                    if (withoutDocuments)
+                    {
+                        return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotAwaitingDecision);
+                    }
+                }
+                else if (held.DecidedAt is { } decidedAt && now - decidedAt < ClaimLease
+                    && (held.DecidedBy != decidedBy || (state.WithoutDocuments is not null) != withoutDocuments))
+                {
+                    return new IntakeRedriveMark(IntakeRedriveMarkOutcome.NotHeld);
+                }
+                else
+                {
+                    state.Held = held with { DecidedBy = decidedBy, DecidedAt = now };
+                    state.WithoutDocuments = withoutDocuments ? new IntakeWithoutDocuments(decidedBy!, now) : null;
+                    write[RunState] = Serialize(state, runId);
+                }
+            }
+
             try
             {
-                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion,
-                    new Dictionary<string, object>
-                    {
-                        [RunRedriveCount] = next,
-                        [RunLastRedrive] = _time.GetUtcNow().UtcDateTime,
-                    }, ct).ConfigureAwait(false);
+                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, run.RowVersion, write, ct).ConfigureAwait(false);
                 return new IntakeRedriveMark(IntakeRedriveMarkOutcome.Marked, next);
             }
             catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
@@ -457,6 +518,11 @@ public class IntakeRunStore
     private static DateTimeOffset? AsUtc(DateTime? value) =>
         value is { } v ? new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)) : null;
 
+    /// <summary>Whether a request row (its stage and <c>statecode</c> read) is closed, returned or inactive.</summary>
+    internal static bool HasEnded(Entity request) =>
+        request.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value is IntakeRequestStages.Closed or IntakeRequestStages.Returned
+        || request.GetAttributeValue<OptionSetValue>("statecode") is { Value: not 0 };
+
     /// <summary>Reads the request; null when it does not exist.</summary>
     public virtual async Task<IntakeRequestSnapshot?> ReadRequestAsync(Guid requestId, CancellationToken ct)
     {
@@ -473,6 +539,7 @@ public class IntakeRunStore
             RequestType = row.GetAttributeValue<OptionSetValue>(RequestType)?.Value,
             Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
+            IsEnded = HasEnded(row),
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
         };
@@ -599,13 +666,15 @@ public class IntakeRunStore
     /// first job runs, so "the request has a run" is true from the create on (the classify route's 409). The same rule as the Receive
     /// write: only when the request has no current run, or its current run is gone or terminal. No stage change and no status email.
     /// </summary>
+    /// <param name="refuseEnded">Task 040: false for a request that has ended (<see cref="IntakeRequestSnapshot.IsEnded"/>), decided on the row
+    /// the write is conditional on. For a run that would reopen it.</param>
     /// <returns>True when the run is (now) the request's current run.</returns>
-    public virtual async Task<bool> MakeCurrentRunAsync(Guid requestId, Guid runId, CancellationToken ct)
+    public virtual async Task<bool> MakeCurrentRunAsync(Guid requestId, Guid runId, CancellationToken ct, bool refuseEnded = false)
     {
         for (var attempt = 1; ; attempt++)
         {
             var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
-            if (request is null)
+            if (request is null || (refuseEnded && request.IsEnded))
             {
                 return false;
             }
@@ -1273,7 +1342,7 @@ public class IntakeRunStore
     internal const string DocumentItemId = "sprk_graphitemid";
 
     private static readonly string[] ApprovalRequestColumns =
-        [RequestIntakeStage, RequestCurrentRun, RequestClaimedBy, OwnerColumn, RowVersionColumn];
+        [RequestIntakeStage, RequestCurrentRun, RequestClaimedBy, RequestChannel, IntakeRequesterThread.RequestedByColumn, OwnerColumn, RowVersionColumn];
 
     /// <summary>The request as the approval checks need it (app-only; the caller's own record check runs first). Null when it does not exist.</summary>
     public virtual async Task<IntakeApprovalRequestSnapshot?> ReadApprovalRequestAsync(Guid requestId, CancellationToken ct)
@@ -1292,6 +1361,8 @@ public class IntakeRunStore
             IntakeStage = row.GetAttributeValue<OptionSetValue>(RequestIntakeStage)?.Value,
             CurrentRunId = row.GetAttributeValue<EntityReference>(RequestCurrentRun)?.Id,
             ClaimedByContactId = claimer is { Id: var c } && c != Guid.Empty ? c : null,
+            Channel = row.GetAttributeValue<OptionSetValue>(RequestChannel)?.Value,
+            RequestedByContactId = row.GetAttributeValue<EntityReference>(IntakeRequesterThread.RequestedByColumn) is { Id: var r } && r != Guid.Empty ? r : null,
             OwningTeamId = owner is { LogicalName: "team", Id: var t } && t != Guid.Empty ? t : null,
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
@@ -1373,27 +1444,56 @@ public class IntakeRunStore
     internal const string TriageCompletedMarker = "triage-completed";
 
     /// <summary>
-    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/> and the approved versions on the run, in ONE transaction
+    /// The approval write (task 017): <see cref="IntakeRunState.ApprovedOn"/>, the approved versions and the approver (the request's
+    /// claimer, the only one who can approve; task 043) on the run, in ONE transaction
     /// conditional on BOTH rows as they were read (ontology-r1 (b)): the run at <paramref name="run"/>'s row version, and the request at
     /// <paramref name="request"/>'s, so a request whose stage or claimer changed since the checks read it refuses the approval. The
     /// request's part writes its stage unchanged (Awaiting approval): it is the condition, not a change. Only while the run still waits
     /// for approval. Either row changed since it was read is <see cref="IntakeApprovalWriteResult.Changed"/> and nothing is written.
+    /// Task 043: the same write stores <paramref name="files"/> (<see cref="IntakeRunState.ApprovedFiles"/>) and, for an Email request, who
+    /// the documents go to (<see cref="IntakeRunState.ApprovedRecipient"/>).
     /// </summary>
     public virtual async Task<IntakeApprovalWriteResult> RecordApprovalAsync(
-        IntakeRunSnapshot run, IntakeApprovalRequestSnapshot request, IReadOnlyDictionary<Guid, string> versions, CancellationToken ct)
+        IntakeRunSnapshot run, IntakeApprovalRequestSnapshot request, IReadOnlyDictionary<Guid, string> versions, string files, CancellationToken ct)
     {
         if (!IsDecidable(run, request) || request.IntakeStage != IntakeRequestStages.AwaitingApproval)
         {
             return IntakeApprovalWriteResult.NotApplicable;
         }
 
+        var recipient = await ReadApprovedRecipientAsync(request, ct).ConfigureAwait(false);
         var state = run.State;
         state.ApprovedOn = _time.GetUtcNow();
         state.ApprovedVersions = new Dictionary<Guid, string>(versions);
+        state.ApprovedByContactId = request.ClaimedByContactId;
+        state.ApprovedFiles = files;
+        state.ApprovedRecipient = recipient;
         return await WriteDecisionAsync(
             run, new Dictionary<string, object> { [RunState] = Serialize(state, run.RunId) },
             request, new Dictionary<string, object> { [RequestIntakeStage] = new OptionSetValue(IntakeRequestStages.AwaitingApproval) },
             ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Who the approved documents of an Email request go to. Null for another door, and when there is no requester or it cannot be
+    /// read: the approval stands, and the email door holds the return.</summary>
+    private async Task<string?> ReadApprovedRecipientAsync(IntakeApprovalRequestSnapshot request, CancellationToken ct)
+    {
+        if (request.Channel != IntakeChannels.Email || request.RequestedByContactId is not { } contactId)
+        {
+            return null;
+        }
+
+        try
+        {
+            var contact = await _entities.RetrieveAsync(ContactEntity, contactId, [IntakeRequesterThread.AddressColumn], ct).ConfigureAwait(false);
+            return IntakeApprovalFingerprint.OfRecipient(contactId, contact.GetAttributeValue<string>(IntakeRequesterThread.AddressColumn));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Intake approval: the requester of request {RequestId} could not be read ({ExceptionType}); the approval names no recipient",
+                request.RequestId, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>

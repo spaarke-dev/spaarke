@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405af" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>An Action that records that a Task's date has passed keeps the id of its source Action</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405h slice 4 in the base branch.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api, security: what a right check accepts as proof. FR-19.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>The proof of an engine row whose source Action was deleted.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>405h (slice 4)</deps>
+    <tags>bff-api, security</tags>
+  </metadata>
+  <prompt>A completion Action keeps the id of its source Action in its one create, so that the right check of a close or confirm can still compare its right after that source Action was deleted. Do the same for the Action that records that a Task's date has passed.</prompt>
+  <goal>A Task that such an Action raised can be closed or confirmed after the Action's source Action was deleted, by the same proof as for a completion Action.</goal>
+  <inputs>
+    <files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs (RecordMissAsync); tests/Spaarke.ArchTests/EngineRowSealGuardTests.cs</file>
+      <file role="reference">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/SourceDeletedAction.cs, EngineEventCreator.cs; src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureRightSource.cs; projects/spaarke-rules-engine-r1/notes/task-405h-engine-seal-build.md</file>
+    </files>
+  </inputs>
+  <constraints>
+    <constraint source="create">The id is written in the one create, from the value of the link and the seal, and never later. No backfill: rows without it stay as they are.</constraint>
+    <constraint source="proof">The wider question of the right check accepts it by the same proof as a completion Action, to compare the right and for nothing else.</constraint>
+    <constraint source="refusal">A different or missing id is refused with the existing codes.</constraint>
+    <constraint source="guards">The lists of who asks, writes and reads stay exact.</constraint>
+    <constraint source="reuse">No new column, code, endpoint, job or registration.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step order="1">Set the id in the create, with its tests.</step>
+    <step order="2">Test the right check of a close and a confirmation, and the evaluation of the Action.</step>
+    <step order="3">Write the note; run the rules suites and the guards.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">The create holds the id, the same value as the link, under the Action's own key and beside a held one.</criterion>
+    <criterion testable="true">With a deleted source Action, a Task the Action raised is closed and a held item confirmed for its own right only.</criterion>
+    <criterion testable="true">A different id answers right_link_mismatch, a missing one source_action_unproven. A source that exists is refused; one that cannot be read is 503.</criterion>
+    <criterion testable="true">A row without the id is never given one.</criterion>
+    <criterion testable="true">EngineRowSealGuardTests passes with one new entry.</criterion>
+  </acceptance-criteria>
+</task>

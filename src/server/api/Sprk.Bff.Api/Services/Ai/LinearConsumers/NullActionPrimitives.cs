@@ -77,6 +77,18 @@ public sealed class NullActionRunner : IActionRunner
         CancellationToken cancellationToken)
         => FailFast(context);
 
+    /// <inheritdoc />
+    public Task<ScoredActionOutput> RunScoredAsync(
+        AnalysisAction action,
+        BoundInputs inputs,
+        string scoredField,
+        LinearRunContext context,
+        CancellationToken cancellationToken)
+    {
+        FailFast(context);
+        return Task.FromResult(default(ScoredActionOutput)!); // Not reached: FailFast throws.
+    }
+
     private Task<JsonElement> FailFast(LinearRunContext? context)
     {
         _logger.LogDebug(

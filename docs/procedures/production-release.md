@@ -1,7 +1,7 @@
 # Production Release Procedure
 
-> **Last Updated**: 2026-12-23 (production deploy window)
-> **Last Reviewed**: 2026-12-12
+> **Last Updated**: 2026-12-28 (examples no longer name the deleted shared production app). 2026-12-25 (Phase 0.4: full unit tests on the exact commit)
+> **Last Reviewed**: 2026-12-28
 > **Owner**: Platform Operations
 > **Scope**: Deploying Spaarke updates to existing production environments
 >
@@ -15,6 +15,12 @@
 > provisioning H6, never by a manual export/import (ADR-027 §3–§4, amended 2026-10-07). The unmanaged export/import in
 > this procedure applies only to Spaarke's own non-customer environments. Package, release, IAM and upgrade:
 > [`SPAARKE-SOLUTION-RELEASE-PROCESS.md`](SPAARKE-SOLUTION-RELEASE-PROCESS.md).
+>
+> **The BFF of a customer environment** also comes through provisioning: `publish-bff-artifact.yml` publishes the build and
+> step H9 of the customer's upgrade run deploys it. The script commands below are for Spaarke's own non-customer
+> environments, with one exception: the [emergency procedure](bff-deploy-emergency.md). The shared production app
+> `spaarke-bff-prod` (`api.spaarke.com`) was deleted on 2026-08-31, so replace `<resource-group>`, `<app-service>` and
+> `<bff-host>` with the target environment's values from `config/environments.json`.
 
 ---
 
@@ -271,21 +277,26 @@ git log origin/master..HEAD  # Should be empty if on master
 ### 0.4 CI Pipeline
 
 ```powershell
-# Verify latest CI run passed
-gh run list --limit 5 --branch master
+# PowerShell 7. The Router on the commit you release must be green
+gh run list --workflow ci-router.yml --commit <full sha>
 
-# Check specific run
-gh run view <run-id>
+# And its full unit tests: must print "success" for exactly this commit
+gh api repos/spaarke-dev/spaarke/commits/<full sha>/status --jq '.statuses[] | select(.context=="master-full-unit-tests") | .state'
+
+# No output = not tested (the unit tests do not run after every merge). Start a run, about 25 minutes:
+gh workflow run ci-master-full-tests.yml --ref master -f sha=<full sha>
 ```
+
+A green workflow run alone is not evidence: [gate 3 of the deploy procedure](dev-bff-deploy-coordination.md#gates-all-required-in-this-order).
 
 ### 0.5 BFF URL Validation
 
 **CRITICAL**: The BFF API URL stored in Dataverse environment variables and used by client components must be **host-only** — no `/api` suffix.
 
 ```
-✅ Correct:  https://api.spaarke.com
-❌ Wrong:    https://api.spaarke.com/api
-❌ Wrong:    https://api.spaarke.com/
+✅ Correct:  https://<bff-host>
+❌ Wrong:    https://<bff-host>/api
+❌ Wrong:    https://<bff-host>/
 ```
 
 The client code appends `/api/...` when making requests. If the base URL already contains `/api`, requests go to `/api/api/...` and fail silently.
@@ -362,8 +373,8 @@ git log --oneline -1       # Must match the release commit
 ```powershell
 .\scripts\Deploy-BffApi.ps1 `
     -Environment production `
-    -ResourceGroupName "rg-spaarke-platform-prod" `
-    -AppServiceName "spaarke-bff-prod" `
+    -ResourceGroupName "<resource-group>" `
+    -AppServiceName "<app-service>" `
     -UseSlotDeploy
 ```
 
@@ -381,8 +392,8 @@ git log --oneline -1       # Must match the release commit
 ```powershell
 .\scripts\Deploy-BffApi.ps1 `
     -Environment production `
-    -ResourceGroupName "rg-spaarke-platform-prod" `
-    -AppServiceName "spaarke-bff-prod" `
+    -ResourceGroupName "<resource-group>" `
+    -AppServiceName "<app-service>" `
     -UseSlotDeploy `
     -SkipBuild
 ```
@@ -399,8 +410,8 @@ git log --oneline -1       # Must match the release commit
 
 ```powershell
 # Health check
-curl https://api.spaarke.com/healthz    # Should return 200
-curl https://api.spaarke.com/ping        # Should return 200
+curl https://<bff-host>/healthz    # Should return 200
+curl https://<bff-host>/ping        # Should return 200
 ```
 
 ### Parameters Reference
@@ -420,7 +431,7 @@ curl https://api.spaarke.com/ping        # Should return 200
 
 ### Production Deploy Window (GitHub workflows)
 
-Applies to a production deploy that runs in **GitHub Actions**: `deploy-bff-api.yml`, `deploy-promote.yml` (target `production`) and `deploy-external-spa.yml` (`prod`). It does not apply to the scripts above, which use the operator's own Azure sign-in.
+Applies to a production deploy that runs in **GitHub Actions**: `deploy-promote.yml` (target `production`) and `deploy-external-spa.yml` (`prod`). It does not apply to the scripts above, which use the operator's own Azure sign-in, nor to a customer's BFF: `publish-bff-artifact.yml` publishes a build; the control plane's H9 step deploys it ([customer deployment guide](../guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) §7.6).
 
 The workflows sign in as deploy identities that hold no Azure role. The owner opens a window for each deploy with `scripts/deploy/Open-ProdDeployWindow.ps1`: it shows the commit that is shipped, asks for a typed confirmation, waits 5 minutes, grants the role, holds it while the run deploys, and removes it. Without a window Azure refuses the run. Setup and limits: `projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md`.
 
@@ -443,7 +454,7 @@ gh workflow run deploy-promote.yml --ref master -f target_environment=production
 
 For the external SPA: `-GitHubEnvironment external-spa-prod -Role 'Key Vault Secrets User'` with the one secret as `-Scope` (`.../vaults/<vault>/secrets/<name>`).
 
-**Dispatch first, then open** (`deploy-bff-api.yml`: its build and tests take longer than the wait): dispatch, then run the same command with `-RunId <run id>` instead of `-Workflow` and `-Commit`. The window closes when that run completes. If its production job was refused before the window opened, the run has failed: open a new window with `-Workflow` and `-Commit`, and re-run the failed jobs while it is open.
+**Dispatch first, then open**: only for a run that takes longer to reach its production job than the 5-minute wait (no workflow does today). Dispatch, then run the same command with `-RunId <run id>` instead of `-Workflow` and `-Commit`. The window closes when that run completes. If its production job was refused before the window opened, the run has failed: open a new window with `-Workflow` and `-Commit`, and re-run the failed jobs while it is open.
 
 | Exit code | Meaning | Do |
 |---|---|---|
@@ -610,11 +621,11 @@ Run comprehensive post-deployment validation to verify the environment is correc
 
 | Variable | Schema Name | Expected Value (production) |
 |----------|-------------|----------------------|
-| BFF API Base URL | `sprk_BffApiBaseUrl` | `https://api.spaarke.com` |
+| BFF API Base URL | `sprk_BffApiBaseUrl` | `https://<bff-host>` |
 | BFF API App ID | `sprk_BffApiAppId` | `api://bff-api-prod-app-id` |
 | MSAL Client ID | `sprk_MsalClientId` | `{production MSAL client ID}` |
 | Tenant ID | `sprk_TenantId` | `a221a95e-...` |
-| Azure OpenAI Endpoint | `sprk_AzureOpenAiEndpoint` | `https://spaarke-openai-prod.openai.azure.com/` |
+| Azure OpenAI Endpoint | `sprk_AzureOpenAiEndpoint` | `https://<openai-account>.openai.azure.com/` |
 | Share Link Base URL | `sprk_ShareLinkBaseUrl` | `https://app.spaarke.com/share` |
 | SPE Container ID | `sprk_SharePointEmbeddedContainerId` | `{production container ID}` |
 
@@ -732,17 +743,19 @@ FOR EACH environment in deployment list:
 **Automatic** (if `-UseSlotDeploy` and `-RollbackOnFailure $true`):
 The script auto-swaps staging back to production if the post-swap health check fails.
 
-**Manual** (after a completed swap):
+**Manual** (after a completed swap). For a customer environment follow step 3 of the
+[emergency procedure](bff-deploy-emergency.md#procedure) instead: it needs the owner's approval, and some builds must not be
+followed by an older one.
 ```powershell
 # Swap staging back to production
 az webapp deployment slot swap `
-    -g "rg-spaarke-platform-prod" `
-    -n "spaarke-bff-prod" `
+    -g "<resource-group>" `
+    -n "<app-service>" `
     --slot staging `
     --target-slot production
 
 # Verify health
-curl https://api.spaarke.com/healthz
+curl https://<bff-host>/healthz
 ```
 
 ### Dataverse Solution Rollback
@@ -779,8 +792,8 @@ To rollback an entire release:
 ```powershell
 # 1. Rollback BFF API (slot swap)
 az webapp deployment slot swap `
-    -g "rg-spaarke-platform-prod" `
-    -n "spaarke-bff-prod" `
+    -g "<resource-group>" `
+    -n "<app-service>" `
     --slot staging --target-slot production
 
 # 2. Checkout previous release
@@ -821,10 +834,10 @@ For critical production issues requiring immediate deployment. This is an **abbr
 
 4. Deploy ONLY the affected component:
 
-   BFF API fix:
+   BFF API fix (customer environment: publish-bff-artifact.yml + an upgrade run, or bff-deploy-emergency.md):
      .\scripts\Deploy-BffApi.ps1 -Environment production `
-         -ResourceGroupName "rg-spaarke-platform-prod" `
-         -AppServiceName "spaarke-bff-prod" -UseSlotDeploy
+         -ResourceGroupName "<resource-group>" `
+         -AppServiceName "<app-service>" -UseSlotDeploy
 
    Solution fix (fix in dev → Assemble -Version <higher> → export → merge → CI publish, then):
      .\scripts\solution-authoring\Import-SpaarkeMasterPackage.ps1 `
@@ -888,10 +901,10 @@ Environment details are stored in `config/environments.json`. This file maps env
     },
     "customer1": {
       "dataverseUrl": "https://myenv.crm.dynamics.com",
-      "bffApiUrl": "https://api.spaarke.com",
-      "appServiceName": "spaarke-bff-prod",
-      "resourceGroup": "rg-spaarke-platform-prod",
-      "keyVaultName": "sprk-platform-prod-kv"
+      "bffApiUrl": "https://<bff-host>",
+      "appServiceName": "<app-service>",
+      "resourceGroup": "<resource-group>",
+      "keyVaultName": "<key-vault>"
     }
   }
 }
@@ -939,10 +952,10 @@ See `.claude/skills/deploy-new-release/SKILL.md` for full documentation.
 | Full release to one environment | `.\scripts\Deploy-Release.ps1 -EnvironmentUrl "https://myenv.crm.dynamics.com" -Version "v1.1.0"` |
 | Preview release plan | `.\scripts\Deploy-Release.ps1 -EnvironmentUrl "https://myenv.crm.dynamics.com" -WhatIf` |
 | Deploy only web resources | `.\scripts\Deploy-AllWebResources.ps1 -DataverseUrl "https://myenv.crm.dynamics.com"` |
-| Deploy only BFF API (prod) | `.\scripts\Deploy-BffApi.ps1 -Environment production -AppServiceName spaarke-bff-prod -UseSlotDeploy` |
+| Deploy only BFF API (non-customer environment) | `.\scripts\Deploy-BffApi.ps1 -Environment production -ResourceGroupName "<resource-group>" -AppServiceName "<app-service>" -UseSlotDeploy` |
 | Deploy only SpaarkeMaster | `.\scripts\solution-authoring\Import-SpaarkeMasterPackage.ps1 -EnvironmentUrl "..." -PackageType <managed\|unmanaged>` |
 | Validate after deploy | `.\scripts\Validate-DeployedEnvironment.ps1 -DataverseUrl "https://myenv.crm.dynamics.com"` |
-| Rollback BFF API | `az webapp deployment slot swap -g rg-spaarke-platform-prod -n spaarke-bff-prod --slot staging --target-slot production` |
+| Rollback BFF API | `az webapp deployment slot swap -g "<resource-group>" -n "<app-service>" --slot staging --target-slot production` (customer environment: [emergency procedure](bff-deploy-emergency.md#procedure)) |
 | Emergency hotfix | See [Emergency Hotfix Procedure](#emergency-hotfix-procedure) |
 
 ---

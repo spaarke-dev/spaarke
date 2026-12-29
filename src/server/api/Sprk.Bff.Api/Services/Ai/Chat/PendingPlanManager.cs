@@ -253,6 +253,8 @@ public class PendingPlanManager
         var suspended = invocation with
         {
             Turn = appended.Value.Entry.Turn,
+            DocumentRef = SessionLedger.Join(
+                [SessionLedger.DocumentRefOf(appended.Value.Session), invocation.DocumentRef ?? SessionLedger.NoDocument]),
             CreatedAt = invocation.CreatedAt == default ? DateTimeOffset.UtcNow : invocation.CreatedAt,
         };
 

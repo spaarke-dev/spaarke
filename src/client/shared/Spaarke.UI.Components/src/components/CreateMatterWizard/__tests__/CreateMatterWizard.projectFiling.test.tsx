@@ -87,7 +87,11 @@ function bffFetch(filingResponse: Response) {
       calls.push(`link ${init?.method ?? 'GET'} ${url.replace(BFF, '')}`);
       return nnStatus < 300
         ? noContent
-        : ({ ok: false, status: nnStatus, json: async () => ({ title: 'Forbidden', detail: 'nope' }) } as unknown as Response);
+        : ({
+            ok: false,
+            status: nnStatus,
+            json: async () => ({ title: 'Forbidden', detail: 'nope' }),
+          } as unknown as Response);
     }
     calls.push(`bff ${init?.method ?? 'GET'} ${url.replace(BFF, '')} ${init?.body ?? ''}`);
     return filingResponse;
@@ -285,13 +289,57 @@ describe('CreateMatterWizard — the linked project is filed under the new matte
     expect(success.title).toBe('Matter created with warnings');
   });
 
-  it('a failed N:N write files nothing and keeps its own warning', async () => {
+  const NOT_LINKED =
+    'Matter created, but could not link to "PRJ-1". You can associate them manually from the matter record.';
+
+  // #4588: with no link there is no filing either, and the warning says so.
+  it('a failed N:N write files nothing, and the warning says the project is not filed under the matter', async () => {
     nnStatus = 403;
 
     const success = await render(bffFetch(noContent)).onFinish(contextWith(project));
 
     expect(calls.filter(c => c.startsWith('bff '))).toEqual([]);
-    expect((success.warnings ?? []).join('\n')).toMatch(/Matter created, but could not link to "PRJ-1"/);
+    expect(success.warnings).toEqual([
+      `${NOT_LINKED} The project is also not filed under this matter. ` +
+        'Its access does not follow the matter until it is filed.',
+    ]);
+  });
+
+  it('a failed N:N write on a project kept under its other matter: the link warning only', async () => {
+    projectFiledElsewhere();
+    nnStatus = 403;
+
+    const success = await render(bffFetch(noContent)).onFinish(contextWith(project));
+
+    expect(success.warnings).toEqual([NOT_LINKED]);
+  });
+
+  it('a failed N:N write when "Move" was chosen: the warning says the project was not moved', async () => {
+    projectFiledElsewhere();
+    nnStatus = 403;
+    render(bffFetch(noContent), { navigationService: { openRecord: jest.fn() } as unknown as INavigationService });
+    await act(async () => {
+      mockShell.config!.associateToStep!.onAssociationChange!(project);
+    });
+    renderWithProviders(<>{mockShell.config!.infoStep.renderContent([])}</>);
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('Move it to the new matter'));
+    });
+
+    const success = await mockShell.config!.onFinish(contextWith(project));
+
+    expect(calls.filter(c => c.startsWith('bff '))).toEqual([]);
+    expect(success.warnings).toEqual([`${NOT_LINKED} The project was not moved and stays filed under MAT-OLD.`]);
+  });
+
+  it('a failed account association keeps the link warning only', async () => {
+    (dataService.updateRecord as jest.Mock).mockRejectedValueOnce(new Error('nope'));
+
+    const success = await render(bffFetch(noContent)).onFinish(
+      contextWith({ entityType: 'account', recordId: '11111111-1111-1111-1111-111111111111', recordName: 'PRJ-1' })
+    );
+
+    expect(success.warnings).toEqual([NOT_LINKED]);
   });
 
   it('the Associate-To step offers Project and Account, never Invoice (EB-D-231, task 045g)', () => {

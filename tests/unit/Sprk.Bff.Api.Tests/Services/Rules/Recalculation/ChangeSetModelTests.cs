@@ -61,6 +61,11 @@ public class ChangeSetModelTests
         ["a claim-only item with no Task"] = ChangeSetItem.ClaimOnly(Guid.Empty, ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, null, null),
         ["a claim-only item with a malformed intent id"] = ChangeSetItem.ClaimOnly(ChangeSets.TaskId(1), ChangeSets.Key(1), "intent-1", ChangeSets.NewVersion, ChangeSets.NewHash, null, null),
         ["a claim-only item with no new rule version"] = ChangeSetItem.ClaimOnly(ChangeSets.TaskId(1), ChangeSets.Key(1), ChangeSets.IntentFor(1), "", ChangeSets.NewHash, null, null),
+        // Task 405n: an unchanged item names a date column of a renewal Task and the plan's stamp.
+        ["an unchanged item with no Task"] = ChangeSetItem.Unchanged(Guid.Empty, EventStateColumns.DueDate, new DateOnly(2027, 1, 1), ChangeSets.Unchanged(1).Key, ChangeSets.NewVersion, ChangeSets.NewHash, null, null),
+        ["an unchanged item of another column"] = ChangeSets.Unchanged(1, "sprk_name"),
+        ["an unchanged item of a Task of another rule"] = ChangeSets.Unchanged(1, member: "member-1"),
+        ["an unchanged item with no rule version"] = ChangeSets.Unchanged(1, version: ""),
         // D11: the engine and calendar versions apply stamps fit their columns.
         ["an over-long new engine version"] = ChangeSetItem.ClaimOnly(ChangeSets.TaskId(1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, new string('e', 101), null),
         ["an over-long new calendar version"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, ChangeSets.EarlierStamp, "engine-2", new string('c', 101)),
@@ -116,6 +121,10 @@ public class ChangeSetModelTests
         ["a changed and a claim-only item of one Action, one naming a right and one none"] = ChangeSets.Of([ChangeSets.Changed(1).WithActionRight(OneRight), ChangeSets.ClaimOnly(2)]),
         ["a Task claimed twice"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSets.ClaimOnly(1)]),
         ["a claim-only Task also changed"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSets.Changed(1)]),
+        ["a column unchanged twice"] = ChangeSets.Of([ChangeSets.Unchanged(1), ChangeSets.Unchanged(1)]),
+        ["the items of one Task disagree on its rule version"] = ChangeSets.Of([ChangeSets.Unchanged(1), ChangeSets.Unchanged(1, EngineEventColumns.FinalDueDate, version: "3")]),
+        ["an unchanged Task also superseded"] = ChangeSets.Of([ChangeSets.Unchanged(1), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1))]),
+        ["an unchanged and a claim-only item of one Action, one naming a right and one none"] = ChangeSets.Of([ChangeSets.Unchanged(1).WithActionRight(OneRight), ChangeSets.ClaimOnly(2)]),
         ["a claim-only Task also superseded"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1))]),
     };
 

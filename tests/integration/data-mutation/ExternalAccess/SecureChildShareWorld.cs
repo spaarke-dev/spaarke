@@ -832,7 +832,14 @@ internal sealed class SecureChildShareWorld
             columns.UnionWith(lineage.Lookups.Keys);
         if (Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.IntermediateRootColumns.TryGetValue(table, out var roots))
             columns.UnionWith(roots.Select(r => r.Column));
+        // The links and the regarding pair the container rules read, and the lookups to a service request, which the lineage leaves out.
+        columns.UnionWith(Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ChildAncestorLinks.For(table)?.AllColumns ?? []);
+        columns.UnionWith(Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.All
+            .Where(e => e.ParentTable == "sprk_servicerequest" && string.Equals(e.ChildTable, table, StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.LookupColumn));
         columns.UnionWith(Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute));
+        if (string.Equals(table, "sprk_communicationthread", StringComparison.OrdinalIgnoreCase))
+            columns.UnionWith(["sprk_regardingrecordid", "sprk_regardingrecordtype_ref"]); // its own pair; no container rule reads it
         if (!tablesWithoutAccessPermission.Contains(table, StringComparer.OrdinalIgnoreCase))
             columns.Add("sprk_accesspermission");
         if (string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase)
@@ -1037,6 +1044,9 @@ internal sealed class SecureChildShareWorld
             // Task 147: the reconciliation job's recent-changes pass filters on modifiedon. A row with no modifiedon
             // (every row a test does not touch) never matches.
             ConditionOperator.GreaterEqual => actual is DateTime at && condition.Values.Single() is DateTime since && at >= since,
+            // The share job's listing of Messages an application user still owns: a createdon window, and a thread that is not default.
+            ConditionOperator.LessEqual => actual is DateTime at && condition.Values.Single() is DateTime until && at <= until,
+            ConditionOperator.NotEqual => !Same(actual, condition.Values.Single()), // an empty column is not equal, as in Dataverse
             // Task 173: the Access Permission sweep pages by id (rows are answered in id order, as Dataverse orders them).
             // Task 191c: the recent-changes key set ((modifiedon > At) OR (modifiedon = At AND id > AfterId)).
             ConditionOperator.GreaterThan when actual is DateTime at && condition.Values.Single() is DateTime since => at > since,

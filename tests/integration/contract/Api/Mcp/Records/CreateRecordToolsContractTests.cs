@@ -47,7 +47,7 @@ public sealed class CreateRecordToolsContractTests
 
         var ui = create.GetProperty("_meta").GetProperty("ui");
         ui.GetProperty("resourceUri").GetString().Should().Be(RecordCreateWidgetResource.Uri).And.Be("ui://spaarke/record-create.html");
-        ui.GetProperty("visibility").EnumerateArray().Select(v => v.GetString()).Should().Equal("model", "app");
+        ui.TryGetProperty("visibility", out _).Should().BeFalse("the MCP Apps default (model and app) applies, as for spaarke_run_playbook (GitHub #4621)");
 
         var schema = create.GetProperty("inputSchema");
         schema.GetProperty("required").EnumerateArray().Select(v => v.GetString()).Should().BeEquivalentTo("recordType", "idempotencyKey");
@@ -100,7 +100,8 @@ public sealed class CreateRecordToolsContractTests
             files: [RecordCreateHost.Pdf("letter.pdf"), RecordCreateHost.Pdf("notes.pdf", 128)]));
 
         IsError(result).Should().BeFalse(result.GetRawText());
-        Text(result).Should().StartWith("Draft matter ready for review; 2 files attached.");
+        Text(result).Should().StartWith("Draft matter ready for review; 2 files attached.")
+            .And.Contain("This step is complete").And.Contain("Do not call this tool again").And.Contain("Finish", "the window's button");
         var body = Structured(result);
         body.EnumerateObject().Select(p => p.Name).Should().Equal("draftId");
         var draftId = body.GetProperty("draftId").GetString()!;

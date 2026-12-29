@@ -13,6 +13,13 @@
 // stable; see TotalFailureEventId). While the failure persists the scheduler retries every hourly tick, so the rule
 // fires each tick until a run succeeds; autoMitigate resolves it then.
 //
+// A second rule (#4179): the QueryDataverse node evaluates its query as the run's user, and the scheduler counts a user
+// who cannot read a queried table as skipped, not failed. When EVERY targeted user was skipped, PlaybookSchedulerJob logs
+// a Warning ("Playbook {PlaybookId} ({Name}) was skipped for every user — …", EventId 46102
+// NotificationPlaybookEveryUserSkipped) and the run still advances, so it is not retried. Nobody received that
+// notification type: either no user holds the role the playbook needs, or the roles or the query changed. The rule keys
+// on the same category and the stable phrase "skipped for every user" (see EveryUserSkippedEventId), at severity 2.
+//
 // Deploy (an Azure change — owner approval per environment):
 //   az deployment group create -g spe-infrastructure-westus2 \
 //     --template-file infrastructure/bicep/notification-playbook-alerts.bicep \
@@ -35,6 +42,10 @@ param environment string = 'dev'
 @description('Severity (0-4). Default 1 = Error: users receive no notifications of that type at all.')
 @allowed([0, 1, 2, 3, 4])
 param alertSeverity int = 1
+
+@description('Severity (0-4) of the every-user-skipped rule. Default 2 = Warning: a configuration state (roles or the query), not an outage.')
+@allowed([0, 1, 2, 3, 4])
+param skippedAlertSeverity int = 2
 
 @description('Tags propagated to the alert resource.')
 param tags object = {
@@ -98,4 +109,58 @@ resource totalFailureAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-pr
   }
 }
 
+var everyUserSkippedKql = '''
+traces
+| where severityLevel >= 2
+| where tostring(customDimensions.CategoryName) == "Sprk.Bff.Api.Services.Ai.PlaybookSchedulerJob"
+| where message contains "skipped for every user"
+| summarize skips = count() by playbookId = tostring(customDimensions.PlaybookId), playbook = tostring(customDimensions.Name)
+'''
+
+resource everyUserSkippedAlert 'Microsoft.Insights/scheduledQueryRules@2023-03-15-preview' = {
+  name: 'notification-playbook-every-user-skipped-${environment}'
+  location: location
+  tags: tags
+  properties: {
+    description: 'A notification playbook was skipped for every user (#4179): no targeted user can read a table its QueryDataverse node reads, so nobody received that notification type. The run still advances (no retry). Check the role the playbook needs (Spaarke Core User) and whether the roles or the playbook query changed; the per-user "skipped for user" traces share the childCorrelationId.'
+    severity: skippedAlertSeverity
+    enabled: true
+    evaluationFrequency: 'PT15M'
+    windowSize: 'PT1H'
+    scopes: [
+      appInsightsResourceId
+    ]
+    criteria: {
+      allOf: [
+        {
+          query: everyUserSkippedKql
+          timeAggregation: 'Count'
+          dimensions: [
+            {
+              name: 'playbook'
+              operator: 'Include'
+              values: [
+                '*'
+              ]
+            }
+          ]
+          operator: 'GreaterThan'
+          threshold: 0
+          failingPeriods: {
+            numberOfEvaluationPeriods: 1
+            minFailingPeriodsToAlert: 1
+          }
+        }
+      ]
+    }
+    actions: {
+      actionGroups: [
+        actionGroupResourceId
+      ]
+    }
+    autoMitigate: true
+  }
+}
+
 output totalFailureAlertId string = totalFailureAlert.id
+output everyUserSkippedAlertId string = everyUserSkippedAlert.id

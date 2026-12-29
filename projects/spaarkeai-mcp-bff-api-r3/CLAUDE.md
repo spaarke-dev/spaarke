@@ -72,6 +72,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 - 2026-12-12 — there is no Null `ITenantCache`; an unavailable cache throws, so draft tools fail closed with a reason code.
 - 2026-12-12 — Cancel is an action (`discard`) on `spaarke_commit_record_create` and `spaarke_save_record_changes`, not a separate tool.
 - 2026-12-12 — files written after 08:52 on 2026-12-12 under the old memory overclock may be zero-filled; check suspicious files against git.
+- 2026-12-28 — merging to master does NOT publish the Console any more (`ee4bfcb9d8`): the workflow only builds it. The release coordinator publishes the Console, the wizard pages and the BFF; ask it after the merge. The Copilot create form ships inside the BFF. A client change that needs a new BFF route must go live after that route, or cope without it (PR 4566 broke this).
 
 ## 7. Key documents
 

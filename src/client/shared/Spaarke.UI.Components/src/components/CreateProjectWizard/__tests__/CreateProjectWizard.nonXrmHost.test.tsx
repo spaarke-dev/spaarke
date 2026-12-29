@@ -5,7 +5,8 @@
  * write goes through the host's injected `authenticatedFetch`; the global `fetch` is a spy that must never be called. Pinned:
  *   - a project linked to a matter: the link is `PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}` through
  *     the injected fetch (then the filing PATCH, as before); no `/api/data` request, no global fetch;
- *   - the link refused: the existing "Association with … could not be created" warning; the project stays created;
+ *   - the link refused: the "Association with … could not be created" warning, which also says the project is not
+ *     filed under the matter (#4588); the project stays created;
  *   - no injected fetch at all: the link and the "Assign work" follow-on are not sent (never unauthenticated); each says so.
  *
  * The generic shell is a stub that hands over its config, the project create is a double; the link and filing functions are
@@ -77,9 +78,17 @@ function hostFetch(requests: string[], linkResponse: Response = noContent) {
   });
 }
 
-const matter: AssociationResult = { entityType: 'sprk_matter', recordId: `{${MATTER_ID.toUpperCase()}}`, recordName: 'MAT-1' };
+const matter: AssociationResult = {
+  entityType: 'sprk_matter',
+  recordId: `{${MATTER_ID.toUpperCase()}}`,
+  recordName: 'MAT-1',
+};
 
-function contextWith(association: AssociationResult | null, followOn: Partial<IFollowOnState> = {}, actions: string[] = []): IFinishContext {
+function contextWith(
+  association: AssociationResult | null,
+  followOn: Partial<IFollowOnState> = {},
+  actions: string[] = []
+): IFinishContext {
   return {
     uploadedFiles: [],
     speContainerId: '',
@@ -139,12 +148,15 @@ describe('CreateProjectWizard — no Xrm host: the matter link goes through the 
   it('a refused link shows the existing association warning; the project stays created and is not filed', async () => {
     const requests: string[] = [];
 
-    const success = await render({ authenticatedFetch: hostFetch(requests, forbidden) as never, bffBaseUrl: BFF }).onFinish(
-      contextWith(matter)
-    );
+    const success = await render({
+      authenticatedFetch: hostFetch(requests, forbidden) as never,
+      bffBaseUrl: BFF,
+    }).onFinish(contextWith(matter));
 
     const warnings = (success.warnings ?? []).join('\n');
-    expect(warnings).toMatch(/^Association with "MAT-1" could not be created: .* — You can link the record manually from the project form\.$/m);
+    expect(warnings).toMatch(
+      /^Association with "MAT-1" could not be created: .* — You can link the record manually from the project form\. The project is also not filed under this matter\. Its access does not follow the matter until it is filed\.$/m
+    );
     expect(warnings).toContain('You do not have the rights this operation requires on a record it names.');
     expect(success.title).toBe('Project created with warnings');
     expect(requests.filter(r => r.startsWith('PATCH '))).toEqual([]);
@@ -158,7 +170,11 @@ describe('CreateProjectWizard — no Xrm host: the matter link goes through the 
 
     expect(globalFetch).not.toHaveBeenCalled();
     const warnings = (success.warnings ?? []).join('\n');
-    expect(warnings).toContain('Work assignment could not be created (this screen is not connected to the Spaarke service).');
-    expect(warnings).toMatch(/Association with "MAT-1" could not be created: this screen is not connected to the Spaarke service/);
+    expect(warnings).toContain(
+      'Work assignment could not be created (this screen is not connected to the Spaarke service).'
+    );
+    expect(warnings).toMatch(
+      /Association with "MAT-1" could not be created: this screen is not connected to the Spaarke service/
+    );
   });
 });

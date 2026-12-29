@@ -14,6 +14,12 @@ public record AuthorizationResult(
     IReadOnlyList<Guid> AuthorizedDocumentIds)
 {
     /// <summary>
+    /// True when at least one id was refused because a check did not answer (a read that failed), not because the caller lacks
+    /// the right. The refusal is the same; a caller that tells "refused" from "could not check" reads this.
+    /// </summary>
+    public bool AnswerIncomplete { get; init; }
+
+    /// <summary>
     /// Creates a successful authorization result.
     /// </summary>
     public static AuthorizationResult Authorized(IReadOnlyList<Guid> documentIds)

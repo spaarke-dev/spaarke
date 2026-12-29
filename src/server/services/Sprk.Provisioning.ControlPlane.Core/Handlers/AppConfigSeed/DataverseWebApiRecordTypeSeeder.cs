@@ -66,6 +66,10 @@ public sealed class DataverseWebApiRecordTypeSeeder : IAppConfigSeeder
         new RecordTypeSeedItem("sprk_document", "Document", "Document", "DOC", "sprk_documentname", "sprk_regardingdocument", "sprk_document_number"),
         new RecordTypeSeedItem("sprk_event", "Event", "Event", "EVT", "sprk_eventname", "sprk_regardingevent", "sprk_eventnumber"),
         new RecordTypeSeedItem("sprk_invoice", "Invoice", "Invoice", "INV", "sprk_invoicename", "sprk_regardinginvoice", "sprk_invoicenumber"),
+        // spaarke-ip-module-r1 task 015 (FR-17): IP family (a core record) and IP right (an intermediate target) are regarding
+        // targets of events and communications. Both carry the firm's docket number in sprk_referencenumber.
+        new RecordTypeSeedItem("sprk_ipfamily", "IP Family", "IP Family", "IPFM", "sprk_name", "sprk_regardingipfamily", "sprk_referencenumber"),
+        new RecordTypeSeedItem("sprk_ipright", "IP Right", "IP Right", "IPRT", "sprk_name", "sprk_regardingipright", "sprk_referencenumber"),
         new RecordTypeSeedItem("sprk_matter", "Matter", "Matter", "MTR", "sprk_mattername", "sprk_regardingmatter", "sprk_matternumber"),
         new RecordTypeSeedItem("sprk_organization", "Organization", "Organization", "ORG", "sprk_organizationname", "sprk_regardingorganization", "sprk_organization_number"),
         new RecordTypeSeedItem("sprk_project", "Project", "Project", "PRJT", "sprk_projectname", "sprk_regardingproject", "sprk_projectnumber"),

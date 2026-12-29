@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="081" project="spaarke-data-onboarding-r1">
+  <metadata>
+    <title>Second-person runbook rehearsal</title>
+    <phase>6 Sources and operators</phase>
+    <gate>needs a second person (owner)</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Prepares a rehearsal kit and records a human rehearsal; no code. Runbook fixes found go back through task 080's files as small doc edits.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Kit preparation and log transcription; the rehearsal itself is a human step.</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Waits on a person the owner arranges and uses DEV batches during the session.</parallel-reason>
+    <deps>066, 080</deps>
+    <tags>devops, dataverse</tags>
+    <estimated-effort>0.5 day preparation; the rehearsal is the second person's time</estimated-effort>
+  </metadata>
+
+  <prompt>FR-30 acceptance: someone other than the author follows `docs/guides/SPAARKE-DATA-ONBOARDING-RUNBOOK.md` end to end on synthetic data. Prepare the rehearsal kit and a log template; the owner arranges the person. Record the rehearsal and fix the runbook gaps it finds.</prompt>
+  <role>SPAARKE platform developer acting as rehearsal coordinator. Follow ADRs strictly.</role>
+  <goal>`notes/runbook-rehearsal.md` holds the kit (environment, synthetic Small batch, roles to grant, start and end state), the filled log (each runbook step: done unaided, needed help, or blocked, with the note), and the runbook fixes made; the rehearsal reached a Released batch and a rollback of a second batch without the author's help, or the gaps are fixed and re-checked.</goal>
+
+  <context>
+    <background>Spec FR-30 acceptance. Runbook, scripts and views from 080; timings and flow from 066. The second person needs team memberships for the operator, approver and crosswalk signer capabilities (036, 054, 061, 062) on DEV, and the rollback role only for the rollback step; granting them is a live change.</background>
+    <relevant-files>
+      <file role="new">projects/spaarke-data-onboarding-r1/notes/runbook-rehearsal.md</file>
+      <file role="modify">docs/guides/SPAARKE-DATA-ONBOARDING-RUNBOOK.md (fixes found)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/phase4-dev-deploy.md (065 cleanup method)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="066" status="pending">Rehearsal measures and flow.</dependency>
+      <dependency task="080" status="pending">Runbook, scripts, views.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the rehearsal. The author does not operate or coach during it; help given is logged against the step. Synthetic Small data only.</constraint>
+    <constraint source="project">Scope: live changes. Granting and removing the second person's team memberships and rollback role, and the cleanup, each need the owner's OK; memberships are removed after the rehearsal.</constraint>
+    <constraint source="ADR-015">Scope: the log. Steps, codes and timings; no row values.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/skills/docs-guide/SKILL.md</file>
+      <file>projects/spaarke-data-onboarding-r1/spec.md (FR-30)</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the kit and log template in `notes/runbook-rehearsal.md`: one row per runbook step with columns step, result (unaided / help / blocked), minutes, note.</step>
+    <step order="2">ESCALATE (human step): ask the owner to name the second person and a date; on the owner's OK, grant the memberships.</step>
+    <step order="3">The second person runs the runbook; record the log from their notes.</step>
+    <step order="4">Fix each gap in the runbook; if a gap is a script defect, file it through `/project-defer-issue-tracking` or fix it in 080's files when small.</step>
+    <step order="5">If any step was blocked, ask the owner whether to re-run that part with the same person.</step>
+    <step order="6">Owner OK: remove the memberships and clean up the rehearsal batches.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory).</step>
+    <step order="8">Record the outcome and open gaps in `projects/spaarke-data-onboarding-r1/notes/runbook-rehearsal.md`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Step 2 is a human step: STOP until the owner names the person and date.</trigger>
+    <trigger>The rehearsal is blocked by a defect in a route or stage (not the runbook): STOP and file it; FR-30 stays open.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The only new surface is the rehearsal notes file. reuse-scan.md: no row (evidence, not a component); CAPABILITY-INDEX: no row applies. Nearest: `notes/phase4-dev-deploy.md` (065), written by the author, not a second person.</existing>
+    <extension>Considered a section in the runbook; rejected because a rehearsal log is project evidence, while the runbook is a permanent operator guide.</extension>
+    <cost-of-doing-nothing>FR-30's acceptance (a person other than the author follows the runbook end to end) has no evidence, so the requirement cannot be closed.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="pwsh">Membership and cleanup through the existing scripts</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-data-onboarding-r1/notes/runbook-rehearsal.md</output>
+    <output type="docs">docs/guides/SPAARKE-DATA-ONBOARDING-RUNBOOK.md (fixes)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The log shows a person other than the author reaching a Released batch and a rolled-back second batch, every step marked, help logged.</criterion>
+    <criterion testable="true">Every gap is fixed in the runbook or filed with an issue number.</criterion>
+    <criterion testable="true">Negative (authorization): the second person had no rollback role outside the rollback step, and all their memberships are removed afterwards.</criterion>
+    <criterion testable="true">Cleanup recorded with before and after counts; no row value in the notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>MINIMAL rigor: no code. If fixes touch scripts, that diff runs 080's tests.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

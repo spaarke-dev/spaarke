@@ -59,10 +59,15 @@ public sealed class UpdateRecordToolContractTests
         var description = update.GetProperty("description").GetString()!;
         description.Length.Should().BeLessThanOrEqualTo(1024);
         description.Should().Contain("Use for").And.Contain("Not for").And.Contain("spaarke_create_record").And.Contain("spaarke_show_record");
+        description[..description.IndexOf("Not for", StringComparison.Ordinal)].Should().Contain(
+            "assigned attorney",
+            "FR-18: \"change the assigned attorney\" must reach this tool, which refuses it naming the editable fields; under \"Not for\" the host "
+            + "answered by itself or went to another connector (routing eval 2026-12-29)");
+        description.Should().Contain("never as Assigned To", "the server cannot tell a mislabelled attorney from a real Assigned To change");
 
         var ui = update.GetProperty("_meta").GetProperty("ui");
         ui.GetProperty("resourceUri").GetString().Should().Be(RecordCardWidgetResource.Uri).And.Be("ui://spaarke/record-card.html");
-        ui.GetProperty("visibility").EnumerateArray().Select(v => v.GetString()).Should().Equal("model", "app");
+        ui.TryGetProperty("visibility", out _).Should().BeFalse("the MCP Apps default (model and app) applies, as for spaarke_run_playbook (GitHub #4621)");
 
         var schema = update.GetProperty("inputSchema");
         schema.GetProperty("required").EnumerateArray().Select(v => v.GetString())
@@ -106,6 +111,7 @@ public sealed class UpdateRecordToolContractTests
         body.GetProperty("recordId").GetString().Should().Be(RecordUpdateHost.MatterId.ToString("D"));
         var draftId = body.GetProperty("draftId").GetString()!;
         Guid.TryParseExact(draftId, "D", out _).Should().BeTrue();
+        Text(result).Should().Contain("This step is complete").And.Contain("Do not call this tool again");
         Text(result).Should().Contain("2026-0142").And.Contain("Title").And.Contain("Save")
             .And.NotContain("Acme v. Initech", "the text names fields, never values (FR-10 c)").And.NotContain("Acme v. Globex");
 

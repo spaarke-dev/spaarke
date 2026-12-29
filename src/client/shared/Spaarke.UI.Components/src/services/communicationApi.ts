@@ -271,7 +271,12 @@ interface IProblemDetailsBody {
   correlationId?: string;
   /** ASP.NET Core trace identifier (used as a correlation fallback). */
   traceId?: string;
+  /** Email sends: `NotSent`, or `Unknown` when the mail service may have delivered it (EmailChannelSender.cs). */
+  sendOutcome?: string;
 }
+
+/** The `sendOutcome` of an email the mail service did not confirm: it may have gone out. */
+export const SEND_OUTCOME_UNKNOWN = 'Unknown';
 
 /**
  * Typed error thrown by {@link sendCommunication} on any non-2xx response.
@@ -293,14 +298,17 @@ export class SendCommunicationError extends Error {
   readonly code: string;
   readonly detail: string;
   readonly correlationId?: string;
+  /** What the server knows about the email itself: {@link SEND_OUTCOME_UNKNOWN} when it may have gone out. */
+  readonly sendOutcome?: string;
 
-  constructor(status: number, code: string, detail: string, correlationId?: string) {
+  constructor(status: number, code: string, detail: string, correlationId?: string, sendOutcome?: string) {
     super(`sendCommunication failed (${status}): ${detail}`);
     this.name = 'SendCommunicationError';
     this.status = status;
     this.code = code;
     this.detail = detail;
     this.correlationId = correlationId;
+    this.sendOutcome = sendOutcome;
     // Restore the prototype chain (extending built-ins across ES5/ts-jest
     // transpilation targets can otherwise break `instanceof` checks).
     Object.setPrototypeOf(this, SendCommunicationError.prototype);
@@ -348,7 +356,7 @@ export class SendCommunicationError extends Error {
     const code = b.errorCode ?? b.code ?? `HTTP_${status}`;
     const detail = b.detail ?? b.title ?? fallbackDetail ?? `HTTP ${status}`;
     const correlationId = b.correlationId ?? b.traceId ?? b.instance;
-    return new SendCommunicationError(status, code, detail, correlationId);
+    return new SendCommunicationError(status, code, detail, correlationId, b.sendOutcome);
   }
 }
 

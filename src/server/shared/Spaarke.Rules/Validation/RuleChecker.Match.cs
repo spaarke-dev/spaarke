@@ -1,4 +1,6 @@
 using System.Globalization;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 
 namespace Spaarke.Rules.Validation;
@@ -10,7 +12,14 @@ internal sealed partial class RuleChecker
     {
         if (_doc.Match.Trigger is ActionTypeTrigger trigger)
         {
-            _triggerAction = ActionCode(trigger.Code, "/match/trigger", "trigger");
+            CheckTriggerList(trigger);
+            for (var i = 0; i < trigger.Codes.Count; i++)
+            {
+                if (ActionCode(trigger.Codes[i], trigger.PointerOf(i), "trigger") is { } action)
+                {
+                    _triggerActions.Add(action);
+                }
+            }
         }
 
         // An unrecognized trigger shape is already reported (RV014).
@@ -20,11 +29,96 @@ internal sealed partial class RuleChecker
         {
             CheckTest(tests[i], Item("/match/tests", i));
         }
+
+        CheckFirstApplicationDate(tests);
+    }
+
+    /// <summary>
+    /// RV044 (tasks 405ak and 405al): a rule that reads the first application's filing date, anywhere in it, says with an <c>in</c> test which filing types that
+    /// application may have, and each of them is a first filing. A <c>notIn</c> test does not do: it also lets a type through that nobody listed.
+    /// </summary>
+    private void CheckFirstApplicationDate(IReadOnlyList<RuleTest> tests)
+    {
+        if (!RenewalInputsFingerprint.FactsOf(_doc).Contains(IpFactDocument.FirstApplicationFilingDateFact))
+        {
+            return;
+        }
+
+        var tested = false;
+        for (var i = 0; i < tests.Count; i++)
+        {
+            if (tests[i] is not InTest test || !string.Equals(test.Attr, IpFactDocument.FirstApplicationFilingTypeFact, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            tested = true;
+            for (var v = 0; v < test.Values.Count; v++)
+            {
+                if (test.Values[v].Text is not { } type || !IpFactDocument.FirstFilingTypes.Contains(type))
+                {
+                    Error(
+                        DiagnosticCodes.FirstApplicationTypeNotTested,
+                        Item(Item("/match/tests", i) + "/values", v),
+                        "the filing type " + (test.Values[v].Text ?? "at this place") + " is no first filing: an application of that type has another one above it, whose filing date counts",
+                        IpFactDocument.FirstApplicationFilingTypeFact);
+                }
+            }
+        }
+
+        if (!tested)
+        {
+            Error(
+                DiagnosticCodes.FirstApplicationTypeNotTested,
+                "/match/tests",
+                "the rule reads " + IpFactDocument.FirstApplicationFilingDateFact + " and has no 'in' test on " + IpFactDocument.FirstApplicationFilingTypeFact
+                + "; without it the date of another application is used when the first one is not recorded",
+                IpFactDocument.FirstApplicationFilingDateFact);
+        }
+    }
+
+    /// <summary>
+    /// A list of triggers is for a next-fee rule only (task 405ad, rule 18): a CycleSchedule rule where every code of the list is an Action that
+    /// settles the fee of its due Task type. Without a catalog, or with a due Task type it does not define (RV051), the codes are not judged;
+    /// a code the catalog does not define is RV050's.
+    /// </summary>
+    private void CheckTriggerList(ActionTypeTrigger trigger)
+    {
+        if (!trigger.IsList)
+        {
+            return;
+        }
+
+        if (_doc.RuleType != RuleType.CycleSchedule)
+        {
+            Error(DiagnosticCodes.TriggerListNotAllowed, "/match/trigger", "a list of triggers is for a CycleSchedule rule that plans the next fee; this rule is a " + _doc.RuleType + " and has one trigger");
+            return;
+        }
+
+        if (_doc.Cycle is not { } cycle || _ctx.Catalog?.FindTaskType(cycle.DueTaskType) is not { } taskType)
+        {
+            return;
+        }
+
+        var settling = taskType.SettlingActionCodes;
+        for (var i = 0; i < trigger.Codes.Count; i++)
+        {
+            var code = trigger.Codes[i];
+            if (!settling.Contains(code, StringComparer.Ordinal) && _ctx.Catalog.FindActionType(code) is not null)
+            {
+                Error(
+                    DiagnosticCodes.TriggerListNotAllowed,
+                    trigger.PointerOf(i),
+                    "'" + code + "' does not settle a fee of Task type '" + taskType.Code + "'; a list of triggers names only the Action that Completed records there (paid or filed) and the notPayableAction ("
+                    + (settling.Count == 0 ? "the Task type has neither" : string.Join(", ", settling) + (taskType.NotPayableActionCode is null ? "; the Task type has no notPayableAction" : string.Empty)) + ")",
+                    code);
+            }
+        }
     }
 
     private void CheckTest(RuleTest test, string pointer)
     {
-        var fact = CheckFactPath(test.Attr, Child(pointer, "attr"), "attr");
+        var facts = CheckFactPath(test.Attr, Child(pointer, "attr"), "attr");
 
         switch (test)
         {
@@ -39,18 +133,22 @@ internal sealed partial class RuleChecker
                 break;
         }
 
-        if (fact is not null)
+        foreach (var fact in facts)
         {
-            CheckFactType(test, fact, pointer);
+            // One finding: a test that fits the fact under no trigger is one mistake.
+            if (CheckFactType(test, fact, pointer))
+            {
+                break;
+            }
         }
     }
 
     /// <summary>
     /// A fact path: no <c>task.*</c> in the docketing domain (FR-06, FR-08: rules never read a Task's status or subject; this is the
     /// domain's rule, so another domain's pack may allow it, TF-5), the schema pattern, and for a single-segment <c>action.name</c>
-    /// the Action type of the trigger must declare that fact. Returns the declared fact when it resolves.
+    /// the Action type of each trigger must declare that fact. Returns the fact as each trigger Action type declares it.
     /// </summary>
-    private CatalogDeclaredFact? CheckFactPath(string path, string pointer, string field)
+    private IReadOnlyList<CatalogDeclaredFact> CheckFactPath(string path, string pointer, string field)
     {
         if (_docketing && (string.Equals(path, "task", StringComparison.Ordinal) || path.StartsWith("task.", StringComparison.Ordinal)))
         {
@@ -59,28 +157,34 @@ internal sealed partial class RuleChecker
                 pointer,
                 field + " '" + Shorten(path) + "' reads a Task; a docketing rule never reads a Task's status or subject (FR-06, FR-08)",
                 path);
-            return null;
+            return [];
         }
 
         if (!Matches(path, ValidationPatterns.FactPath, pointer, field))
         {
-            return null;
+            return [];
         }
 
         var segments = path.Split('.');
-        if (segments.Length != 2 || !string.Equals(segments[0], "action", StringComparison.Ordinal) || _triggerAction is null)
+        if (segments.Length != 2 || !string.Equals(segments[0], "action", StringComparison.Ordinal))
         {
             // asset.* facts belong to the IP fact contract and derived.* to named code functions; neither has a registry in the core yet.
-            return null;
+            return [];
         }
 
-        var declared = _triggerAction.FindFact(segments[1]);
-        if (declared is null)
+        var declared = new List<CatalogDeclaredFact>();
+        foreach (var action in _triggerActions)
         {
+            if (action.FindFact(segments[1]) is { } fact)
+            {
+                declared.Add(fact);
+                continue;
+            }
+
             Error(
                 DiagnosticCodes.UnknownFact,
                 pointer,
-                field + " '" + path + "' is not a fact that Action type '" + _triggerAction.Code + "' declares",
+                field + " '" + path + "' is not a fact that Action type '" + action.Code + "' declares",
                 path);
         }
 
@@ -141,8 +245,8 @@ internal sealed partial class RuleChecker
         }
     }
 
-    /// <summary>A test on a declared Action fact must fit its type (design 6.1: typed attributes). List facts cannot be tested (SV-12).</summary>
-    private void CheckFactType(RuleTest test, CatalogDeclaredFact fact, string pointer)
+    /// <summary>A test on a declared Action fact must fit its type (design 6.1: typed attributes). List facts cannot be tested (SV-12). True when it does not fit.</summary>
+    private bool CheckFactType(RuleTest test, CatalogDeclaredFact fact, string pointer)
     {
         string? problem = null;
         switch (test)
@@ -169,6 +273,8 @@ internal sealed partial class RuleChecker
                 "fact '" + fact.Name + "' is " + FactTypeName(fact.Type) + ": " + problem,
                 fact.Name);
         }
+
+        return problem is not null;
     }
 
     private static string? ValuesProblem(IReadOnlyList<RuleTestValue> values, CatalogDeclaredFact fact) => fact.Type switch

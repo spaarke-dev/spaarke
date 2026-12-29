@@ -561,15 +561,15 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         {
             value = new object[]
             {
-                new { businessunitid = Unit, name = "O'Brien", _parentbusinessunitid_value = Role },
-                new { businessunitid = other, name = "O'BRIEN", _parentbusinessunitid_value = Role },
+                new { businessunitid = Unit, name = "O'Brien", _parentbusinessunitid_value = Role, isdisabled = false },
+                new { businessunitid = other, name = "O'BRIEN", _parentbusinessunitid_value = Role, isdisabled = true },
             },
         }));
 
         var units = await Api(http).FindAllBusinessUnitsByNameAsync("O'Brien", CancellationToken.None);
 
-        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain("/businessunits?$filter=name eq 'O''Brien'");
-        units.Select(u => u.Id).Should().Equal(Unit, other);
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain("/businessunits?$filter=name eq 'O''Brien'").And.Contain("isdisabled");
+        units.Select(u => (u.Id, u.IsDisabled)).Should().Equal((Unit, false), (other, true));
     }
 
     [Fact]

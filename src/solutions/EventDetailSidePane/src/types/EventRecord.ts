@@ -160,6 +160,18 @@ export function isEventActive(status: number): boolean {
   return ACTIVE_EVENT_STATUSES.includes(status);
 }
 
+/** sprk_event.sprk_source of an event the rules engine made */
+export const ENGINE_EVENT_SOURCE = 5;
+
+/**
+ * Whether the Base Date is read-only for the loaded record: an engine event. A record whose origin was not read
+ * (not loaded yet, or the answer does not carry it) counts as engine.
+ */
+export function isBaseDateReadOnly(record: { sprk_source?: unknown }): boolean {
+  const source = record.sprk_source;
+  return !(source === null || (typeof source === "number" && source !== ENGINE_EVENT_SOURCE));
+}
+
 /**
  * Fields to select when loading Event record for side pane header
  */
@@ -168,6 +180,7 @@ export const EVENT_HEADER_SELECT_FIELDS = [
   "sprk_eventname",
   "statecode", // Keep for backward compatibility / archive detection
   "statuscode", // OOB status reason — used by StatusSection
+  "sprk_source", // Origin: decides whether the Base Date is read-only
   "_sprk_eventtype_ref_value",
   "_sprk_regardingrecordtype_value",
   "sprk_regardingrecordname",

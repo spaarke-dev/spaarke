@@ -164,6 +164,7 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.SignalRHostName), required: false),   // ISS-022: Notifications__SignalR__* (only when SignalR deployed)
                 // eBilling (#2232 / #1915): Ebilling__*, Finance__FileStore__*, ContentUnderstanding__Endpoint — only when deployed,
                 // and only after step (5b) set up the Content Understanding defaults + analyzers on ContentUnderstandingEndpoint.
+                RunInput.Intake(IntakeParameterCatalog.EbillingEnabled, required: false),   // an explicit "false" writes the two Ebilling__* switches as "false"
                 RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
                 RunInput.Output(nameof(InterStepState.EbillingFileStoreBlobEndpoint), required: false),
                 RunInput.Output(nameof(InterStepState.ContentUnderstandingEndpoint), required: false),
@@ -220,7 +221,7 @@ public static class HandlerRunInputs
                 // T259 (ISS-010): the customer's business unit H10 created — H7b checks it is a direct child of the root
                 // and that both application users are in it (INCOMING-145 §6 T1/T3).
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
-                // T266 S24 (#2605): the ontology writer's App User (H10) — role and the two writer profiles.
+                // T266 S24 (#2605): the ontology writer's App User (H10) — role and the three writer profiles.
                 RunInput.Output(nameof(InterStepState.OntologyWriterSystemUserId)),
                 // T267 (#2618): the ontology writer's own business unit (H10) — S24 checks it by id and resolves the role there.
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId)),
@@ -401,6 +402,10 @@ public static class HandlerRunInputs
                 // (absent → T7 / T3 Failed, not an H13 rejection).
                 RunInput.Output(nameof(InterStepState.OntologyWriterClientId), required: false),
                 RunInput.Output(nameof(InterStepState.OntologyWriterObjectId), required: false),
+                // #4645 step 7k: the production app-setting names from before H2a's redeploy, and the lists H4b wrote whole
+                // (absent → H2a recorded nothing to compare).
+                RunInput.Output(nameof(InterStepState.ProductionAppSettingNames), required: false),
+                RunInput.Output(nameof(InterStepState.RewrittenAppSettingLists), required: false),
                 // #2429 step 7e: the customer owner teams check refuses the writer's unit as a customer unit (absent → by name only).
                 RunInput.Output(nameof(InterStepState.OntologyWriterBusinessUnitId), required: false),
             ],

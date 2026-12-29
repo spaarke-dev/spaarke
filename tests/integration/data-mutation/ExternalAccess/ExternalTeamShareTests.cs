@@ -306,6 +306,9 @@ public class ExternalTeamShareTests
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.RootRestricted, false)]
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.HardDeny, false)]
     [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.DocumentHidden, false)]
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F1): what the predicate answers for a row filed under an IP family
+    // (ExternalVisibilityTests.ATodoFiledUnderAMatterAndAnOrdinaryIpFamily_IsHidden_AndReachesAnEffectivelySecureRoot).
+    [InlineData((int)ExternalVisibilityVerdict.Hidden, (int)ExternalVisibilityReason.NeverExternal, false)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.ReadFailed, true)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.RootUnreadable, true)]
     [InlineData((int)ExternalVisibilityVerdict.Undecided, (int)ExternalVisibilityReason.NoRoot, false)]
@@ -719,6 +722,44 @@ public class ExternalTeamShareTests
 
         world.OwnerWrites.Should().BeEmpty("the external users' own unit never owns their record");
         result.Carried.Should().Contain(("sprk_event", UnfiledEventOwnedByPartner));
+    }
+
+    /// <summary>#1821: three reasons a flagged user's row cannot be re-owned now. Each is a refusal the job retries, not a fault.</summary>
+    [Theory]
+    [InlineData("no ownership resolver")]
+    [InlineData("no row version")]
+    [InlineData("malformed core pair")]
+    public async Task Sync_ARowThatCannotBeReowned_KeepsItsOwner_AndIsCarriedAsARefusal(string why)
+    {
+        var world = World();
+        var row = (Table: "sprk_event", Id: EventOwnedByPartner);
+        var engine = Engine(world, Config(reown: true));
+        switch (why)
+        {
+            case "no ownership resolver":
+                engine = new ExternalTeamShareSynchronizer(
+                    SecureChildShareWorld.EntitiesOver(() => world).Object, _shares, _predicate.Decide, Config(reown: true),
+                    NullLogger<ExternalTeamShareSynchronizer>.Instance)
+                {
+                    DirectTeamIdentity = _ => Task.FromResult(new DirectMessageOwnerTeamIdentity(DirectBu, DirectTeam, null, null)),
+                };
+                break;
+            case "no row version":
+                world.Set(row.Table, row.Id, "versionnumber", null);
+                break;
+            default:
+                row = ("sprk_signal", Guid.NewGuid());
+                world.Add(row.Table, row.Id, ("owninguser", new EntityReference("systemuser", Partner)),
+                    ("sprk_regardingmatter", new EntityReference("sprk_matter", Matter)), ("sprk_corerecordid", "not an id"));
+                break;
+        }
+
+        var result = await engine.SyncRowsAsync([row], "test", CancellationToken.None);
+
+        result.Reowns.Should().Be(1, "the premise: a re-own is planned");
+        world.OwnerWrites.Should().BeEmpty();
+        result.Carried.Should().Contain(row);
+        (result.Failures, result.Faults).Should().Be((1, 0), "a refusal is a failure for the job, not a fault");
     }
 
     [Fact]
@@ -1421,5 +1462,18 @@ public class ExternalTeamShareTests
 
         public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state,
             Exception? exception, Func<TState, Exception?, string> formatter) => Messages.Add((logLevel, formatter(state, exception)));
+    }
+
+    /// <summary>The communication-content tables, the IP family and the invoice family are never shared; a matter is.</summary>
+    [Fact(DisplayName = "#1821 must-fire: the communication-content tables, the IP family and the invoice family get no team share")]
+    public void TheNeverSharedTables_GetNoTeamShare()
+    {
+        foreach (var table in new[] { "sprk_emailreviewlog", "sprk_emailartifact", "sprk_attachmentartifact", "sprk_ipright", "sprk_ipfamily", "sprk_invoice" })
+        {
+            ExternalTeamShareSynchronizer.NeverSharedTables.Should().Contain(table);
+            ExternalTeamShareSynchronizer.TeamRightsFor(table).Should().BeNull(table);
+        }
+
+        ExternalTeamShareSynchronizer.TeamRightsFor("sprk_matter").Should().NotBeNull();
     }
 }

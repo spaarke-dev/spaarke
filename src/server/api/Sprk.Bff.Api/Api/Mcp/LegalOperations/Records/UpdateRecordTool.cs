@@ -135,13 +135,13 @@ internal sealed class UpdateRecordTool : McpToolDefinition
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
         "Use for: changing an existing Spaarke matter's or project's Title, Description, Type, Practice Area or Assigned To when the user "
-        + "asks (\"rename matter 2026-0142 to ...\", \"assign the Acme matter to Pat Doe\"). It stages the change and opens the Spaarke record "
-        + "card, where the user checks old and new values and presses Save; nothing is changed until they do. recordType is matter or "
-        + "project; record is the id, the number or the exact title; changes lists { field, value } with those field names; files are up "
-        + "to 5 attached files (PDF, DOCX, XLSX or EML; 10 MB each, 30 MB in all, base64) Spaarke reads to propose more changes; "
-        + "idempotencyKey is a value you make up once per change and send again unchanged on a retry. Not for: creating a matter or "
-        + "project (use spaarke_create_record); showing one (use spaarke_show_record); the assigned attorney, paralegal, law firm or "
-        + "external assignee, which cannot be changed here.";
+        + "asks (\"rename matter 2026-0142 to ...\", \"assign project PRJ-000012 to Pat Doe\"). It stages the change and opens the Spaarke "
+        + "record card, where the user checks old and new values and presses Save; nothing changes until they do. Also call it when the user "
+        + "asks to change the assigned attorney, paralegal, law firm or external assignee: send that field name as the user said it, never as "
+        + "Assigned To; Spaarke refuses and names the fields that can be changed. recordType is matter or project; record is the id, number "
+        + "or exact title; changes lists { field, value }; files are up to 5 attached files (PDF, DOCX, XLSX or EML; 10 MB each, 30 MB in "
+        + "all, base64) Spaarke reads to propose more changes; idempotencyKey is a value you make up once per change and resend unchanged on "
+        + "a retry. Not for: creating a matter or project (use spaarke_create_record); showing one (use spaarke_show_record).";
 
     /// <summary>A proposal whose card read would not fit under 64 KiB (NFR-02): nothing staged.</summary>
     internal static McpToolError TooLong { get; } = new(
@@ -252,7 +252,7 @@ internal sealed class UpdateRecordTool : McpToolDefinition
                 // MCP Apps: the record card widget renders the proposal in confirm mode; the model sees the tool.
                 Meta = new JsonObject
                 {
-                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCardWidgetResource.Uri, ["visibility"] = new JsonArray("model", "app") },
+                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCardWidgetResource.Uri },
                 },
             });
 
@@ -396,7 +396,7 @@ internal sealed class UpdateRecordTool : McpToolDefinition
         var set = input.Set;
 
         // FR-10: the record, as in FR-07 (none or several: an isError with at most five candidates, no card; unreadable = not found).
-        var resolution = await RecordToolSupport.ResolveAsync(caller, probe, set, input.Record, logger, cancellationToken, ToolName);
+        var resolution = await RecordToolSupport.ResolveAsync(caller, probe, user, set, input.Record, logger, cancellationToken, ToolName);
         if (!resolution.Resolved)
         {
             return (RecordToolSupport.ResolutionFailure(resolution, ToolName, caller, logger), null);
@@ -675,7 +675,7 @@ internal sealed class UpdateRecordTool : McpToolDefinition
         text.Append(entry.ChangedFields.Count > 0
             ? $"Staged a change to {record}: {LabelsOf(set, entry.ChangedFields)}."
             : $"Staged {entry.FileCount} file{(entry.FileCount == 1 ? string.Empty : "s")} for {record}; Spaarke reads {(entry.FileCount == 1 ? "it" : "them")} to propose changes.");
-        text.Append(" It is open on the Spaarke record card, where the user checks it and presses Save; nothing is changed until they do.");
+        text.Append(" This step is complete: the change is open on the Spaarke record card, where the user checks it and presses Save; the record is not changed until they do. Do not call this tool again for it.");
         if (entry.PickFields.Count > 0)
         {
             text.Append($" The user picks the value for {LabelsOf(set, entry.PickFields)} on the card (it did not match exactly one record).");

@@ -373,6 +373,131 @@ public sealed class EventRoutesContractBaselineTests
         Verify("complete.200", await SendAsync(host, Complete(FirstEvent)), 200, clockFields: ActionTimestamp);
     }
 
+    // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): no baseline file - these answers are new, asserted here.
+
+    [Theory(DisplayName = "405b must-fire: completing a renewal due or grace Task is 409 rules.close.use_closure_route, after the access check; nothing is written")]
+    [InlineData(TestInfrastructure.RenewalStampReads.RenewalDue)]
+    [InlineData(TestInfrastructure.RenewalStampReads.RenewalGrace)]
+    public async Task Complete_ARenewalTask_Is409UseClosureRoute(string member)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read | AccessRights.Write);
+        host.Events.Setup(e => e.GetEventAsync(FirstEvent, It.IsAny<CancellationToken>())).ReturnsAsync(Event(FirstEvent, "Renewal"));
+        host.RenewalStamps.MemberKeys[FirstEvent] = member;
+
+        var observed = await SendAsync(host, Complete(FirstEvent));
+
+        observed.Status.Should().Be(409, observed.Body);
+        JsonDocument.Parse(observed.Body).RootElement.GetProperty("reasonCode").GetString().Should().Be("rules.close.use_closure_route");
+        observed.Body.Should().NotContain(member).And.NotContain(FirstEvent.ToString("D"));
+        NotCompleted(host);
+    }
+
+    [Theory(DisplayName = "405b must-fire (uac-r2, 2026-12-23): the 409 says where a renewal Task is completed, or, when its Action was deleted, that it can't be closed any more and who can delete it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Complete_ARenewalTask_SaysWhatWorks(bool actionGone)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read | AccessRights.Write);
+        host.Events.Setup(e => e.GetEventAsync(FirstEvent, It.IsAny<CancellationToken>())).ReturnsAsync(Event(FirstEvent, "Renewal"));
+        host.RenewalStamps.MemberKeys[FirstEvent] = TestInfrastructure.RenewalStampReads.RenewalDue;
+        if (actionGone)
+            host.RenewalStamps.ActionGone.Add(FirstEvent);
+
+        var observed = await SendAsync(host, Complete(FirstEvent));
+
+        observed.Status.Should().Be(409, observed.Body);
+        var detail = JsonDocument.Parse(observed.Body).RootElement.GetProperty("detail").GetString();
+        detail.Should().Be(actionGone
+            ? "The event was not completed: this renewal task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it."
+            : "The event was not completed: a renewal task is completed in the docket task list with Close, so that its payment is recorded and its next period is planned.");
+        NotCompleted(host);
+    }
+
+    [Theory(DisplayName = "405b must-not-fire: another engine Task completes on this route as before (the general case is #4428)")]
+    [InlineData(TestInfrastructure.RenewalStampReads.RenewalInstruction)]
+    [InlineData(TestInfrastructure.RenewalStampReads.BlockMember)]
+    public async Task Complete_AnotherEngineTask_Is200(string member)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read | AccessRights.Write);
+        host.Events.Setup(e => e.GetEventAsync(FirstEvent, It.IsAny<CancellationToken>())).ReturnsAsync(Event(FirstEvent, "Hearing prep"));
+        host.RenewalStamps.MemberKeys[FirstEvent] = member;
+        CompletesAndLogs(host, FirstEvent);
+
+        (await SendAsync(host, Complete(FirstEvent))).Status.Should().Be(200);
+    }
+
+    [Fact(DisplayName = "405b switch off: completing a renewal Task on this route is 200 as before, and its stamps are never read")]
+    public async Task Complete_ARenewalTask_WhileRenewalsAreOff_Is200()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read | AccessRights.Write);
+        host.Events.Setup(e => e.GetEventAsync(FirstEvent, It.IsAny<CancellationToken>())).ReturnsAsync(Event(FirstEvent, "Renewal"));
+        host.RenewalStamps.MemberKeys[FirstEvent] = TestInfrastructure.RenewalStampReads.RenewalDue;
+        host.RenewalStamps.RenewalsOn = false;
+        CompletesAndLogs(host, FirstEvent);
+
+        (await SendAsync(host, Complete(FirstEvent))).Status.Should().Be(200);
+
+        host.RenewalStamps.Asked.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b fail closed: a stamp read that faults is 503 and nothing is written")]
+    public async Task Complete_WhenTheStampsCannotBeRead_Is503()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read | AccessRights.Write);
+        host.Events.Setup(e => e.GetEventAsync(FirstEvent, It.IsAny<CancellationToken>())).ReturnsAsync(Event(FirstEvent, "Hearing prep"));
+        host.RenewalStamps.Fault = new TimeoutException("secret-detail");
+
+        var observed = await SendAsync(host, Complete(FirstEvent));
+
+        observed.Status.Should().Be(503, observed.Body);
+        JsonDocument.Parse(observed.Body).RootElement.GetProperty("reasonCode").GetString().Should().Be("rules.close.use_closure_route.check_unavailable");
+        observed.Body.Should().NotContain("secret-detail");
+        NotCompleted(host);
+    }
+
+    [Fact(DisplayName = "405b: the complete route declares every status it answers a renewal Task with")]
+    public async Task Complete_DeclaresItsRenewalAnswers()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+
+        host.DeclaredStatuses("CompleteEvent").Should().Contain([409, 503]).And.OnlyHaveUniqueItems();
+    }
+
+    [Theory(DisplayName = "405b access first: a renewal Task the caller cannot read, or cannot write, answers exactly as an ordinary event, and its stamps are never read")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Complete_ARenewalTask_WithoutAccess_AnswersAsAnOrdinaryOne(bool reader)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        if (reader)
+        {
+            host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read);
+            host.Probe.Grant(EventsSet, SecondEvent, AccessRights.Read);
+        }
+
+        host.RenewalStamps.MemberKeys[FirstEvent] = TestInfrastructure.RenewalStampReads.RenewalDue;
+
+        var renewal = await SendAsync(host, Complete(FirstEvent));
+        var ordinary = await SendAsync(host, Complete(SecondEvent));
+
+        renewal.Status.Should().Be(reader ? 403 : 404, renewal.Body);
+        ordinary.Status.Should().Be(renewal.Status);
+        WithoutIds(renewal.Body).Should().Be(WithoutIds(ordinary.Body));
+        host.RenewalStamps.Asked.Should().BeEmpty();
+
+        static string WithoutIds(string body) =>
+            Regex.Replace(body, "\"(traceId|correlationId)\"\\s*:\\s*\"[^\"]*\"", "", RegexOptions.CultureInvariant);
+    }
+
+    private static void NotCompleted(EventsAuthHost host) =>
+        host.Events.Verify(
+            e => e.UpdateEventStatusAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<DateOnly?>(), It.IsAny<CancellationToken>()), Times.Never);
+
     [Fact]
     public async Task Complete_400_AnEventThatIsNotOpenWork()
     {

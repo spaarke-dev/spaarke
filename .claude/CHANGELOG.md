@@ -7,6 +7,33 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-28 - Examples no longer name the deleted production app
+
+- **`spaarke-bff-prod` and `api.spaarke.com`** went with the shared production stack on 2026-08-31 (owner, 2026-12-28: clean up). Updated: the skills `deploy-new-release` (URL examples) and `provision-environment` (consent URL example), and `constraints/webresource.md` (no production entry; a customer's API address is in `sprk_BffApiBaseUrl`; dev address corrected).
+- The incident, monitoring, rotation, release and quick-start guides under `docs/` were corrected in the same change.
+
+###### 2026-12-27 - `deploy-bff-api.yml` deleted
+
+- **The workflow deployed only to the shared production App Service**, decommissioned 2026-08-31 (owner, 2026-12-27: remove it). Customers get the BFF from `publish-bff-artifact.yml` plus the control plane's H9 step; dev from `scripts/Deploy-BffApi.ps1`.
+- Updated: `constraints/bff-extensions.md` F.4 (it still described a deploy on push to master), ADR-036 (the slot rule itself is unchanged), and the skills `azure-deploy` and `ci-cd`.
+- `settings.json` still asks before `gh workflow run deploy-bff-api*`. The rule is harmless and covers an old branch that still has the file.
+
+###### 2026-12-27 - The machine cleanup removes a temporary folder only when its owner is known and finished
+
+- **`Clean-DevMachine.ps1`** (owner, 2026-12-27: "keep folders for open projects/sessions"; the runs of 12-26 and 12-27 had removed 26 merged `C:\wt\ip*` worktrees of the open IP module): a temporary worktree or scratch folder goes only when an archived session owned it, every session that started that one is archived, and no open project is involved. The owner comes from the note `session-worktrees.py` leaves and from the desktop app's session records. No known owner: kept, with the reason in the log. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
+
+###### 2026-12-25 - The machine cleanup never removes an open project's worktree
+
+- **`Clean-DevMachine.ps1`** (owner, 2026-12-25: open projects can be quiet for weeks): a project worktree is removable only when `projects/<name>/.archived` on master marks it finished and names that folder and branch, and `projects/INDEX.md` no longer lists it. INDEX-listed folders and branches count as project worktrees whatever their name. Unreadable register: every worktree is kept.
+- It also keeps folders that a desktop session which is not archived has worked in, and folders any session was started in within 14 days. A scratch folder that denies access is now "kept", not a failure.
+- `devops-project-archive` says that the script reads the marker's exact wording. Enforced by: `tests/scripts/Clean-DevMachine.Tests.ps1` (CI `agent-guard-tests`).
+
+###### 2026-12-25 - New customer environments keep deleted records
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner decision, 2026-12-25.
+
+- **`provision-environment` Step 6e** runs the new `PRQ-C-15` check a second time after the run ("Keep deleted Dataverse records", 30 days). Enforced by: the prerequisite recipe in `scripts/provisioning-prereqs/prereqs.yaml`, which stops a run for a new environment without it.
+
 ###### 2026-12-24 - Sessions remove their own merged worktrees
 
 Root `CLAUDE.md` +279 bytes (one sentence in §16).

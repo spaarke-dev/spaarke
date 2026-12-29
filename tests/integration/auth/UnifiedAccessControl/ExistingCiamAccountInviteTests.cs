@@ -1044,8 +1044,7 @@ public class ExistingCiamAccountInviteTests
     private readonly InviteOrganizationTestKit.RecordingTenantCache _orgCache = new();
 
     private InviteOrganizationResolver Organizations(InviteOrganizationTestKit.DiscoveryHandler handler, params Guid[] customers)
-        => InviteOrganizationTestKit.Resolver(handler, _orgCache, customers.Length == 0 ? new[] { PartnerTenant } : customers,
-            timeout: TimeSpan.FromMilliseconds(200));
+        => InviteOrganizationTestKit.Resolver(handler, _orgCache, customers.Length == 0 ? new[] { PartnerTenant } : customers);
 
     /// <summary>
     /// MUST FIRE: the invited email's domain belongs to a configured customer tenant, so /invite is a work-account invite:
@@ -1527,7 +1526,10 @@ public class ExistingCiamAccountInviteTests
             };
         }
 
-        var organizations = Organizations(handler);
+        // Only the lookup that hangs may time out (#4699): another fault cut short would give the same answer unnoticed.
+        var log = new BindingLogCapture<InviteOrganizationResolver>();
+        var organizations = InviteOrganizationTestKit.Resolver(handler, _orgCache, new[] { PartnerTenant },
+            timeout: fault == "timeout" ? TimeSpan.FromMilliseconds(200) : null, logger: log);
         var creates = 0;
         _ciam.OnCreate = () => creates++;
 
@@ -1540,6 +1542,7 @@ public class ExistingCiamAccountInviteTests
                 "the only remedy is a retry: the kind of sign-in is never chosen by staff");
         }
 
+        log.Messages.Count(m => m.Contains("timed out", StringComparison.Ordinal)).Should().Be(fault == "timeout" ? 2 : 0);
         handler.Requests.Should().HaveCount(2, "a fault is never cached: the second request looks up again");
         _orgCache.Writes.Should().BeEmpty("a fault is never cached");
         _h.Identities.Writes.Should().BeEmpty();

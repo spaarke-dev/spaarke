@@ -31,9 +31,12 @@
 # increment `manifest_version` for content changes only.
 
 schema_version: 1
-manifest_version: 19
-last_updated: 2026-12-23
+manifest_version: 20
+last_updated: 2026-12-25
 author_task: customer-provisioning-orchestration-r1 / task 202
+# manifest_version 20 (2026-12-25, customer-provisioning-orchestration-r1, owner decision 2026-12-25): PRQ-C-15 ADDED - "Keep
+# deleted Dataverse records" is on, at 30 days, in every new customer environment before customer data goes in. Environments
+# created before 2026-12-25 are reported as not checked, never refused: turning it on there needs its own owner go.
 # manifest_version 19 (2026-12-23, customer-provisioning-orchestration-r1, owner directive 2026-12-23): PRQ-E-09 requires only
 # Sidecar-Shared-Secret, the one secret Seed-PlatformKeyVault.ps1 creates since T252. It still demanded the two retired client
 # secrets, which must never be created in a new environment, so no new environment could pass it. Copies kept in an existing
@@ -1130,3 +1133,48 @@ prereqs:
          intake file, or answer the Step 1e-bis prompt) and keep the confirmation with the run record. Do NOT set it on
          the strength of a verbal "should be fine".
     related_findings: [C7, SPA-external-access-platform-r3 design 4.6 item 7]
+
+  - id: PRQ-C-15
+    name: Deleted Dataverse records are kept for 30 days in the customer's environment ("Keep deleted Dataverse records")
+    scope: once_per_customer
+    frequency: once per customer, right after the operator creates the environment (PRQ-C-09) and BEFORE the run - only records deleted after it is on can be restored. Checked again after the run (skill Step 6e), when the Spaarke tables exist
+    owner: Spaarke platform admin (Power Platform admin of the stamp's tenant)
+    consequence_of_absence: 'Nothing fails: a record someone deletes by mistake is gone, and turning the setting on afterwards does not bring it back. L2 does not turn it on - Microsoft documents the admin center as the only way to do that - so this check is the only gate.'
+    check_recipe:
+      cli: |
+        set -o pipefail
+        res=$(echo "{dvUrl}" | sed 's#/$##')
+        created=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/organizations?\$select=createdon" --query "value[0].createdon" -o tsv | tr -d '\r') || { echo "NOT CHECKED: cannot read the organization row on $res"; exit 1; }
+        case "$created" in 20[0-9][0-9]-*) ;; *) echo "NOT CHECKED: organization.createdon is '$created' on $res"; exit 1 ;; esac
+        # An environment that existed before the owner's decision is not changed or refused: it needs its own owner go.
+        if [[ "$created" < "2026-12-25" ]]; then echo "SKIP: NOT CHECKED - $res was created $created, before this setting became part of the setup; turning it on there needs its own owner go"; exit 0; fi
+        rows=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/recyclebinconfigs?\$select=name,cleanupintervalindays,statecode,isreadyforrecyclebin&\$filter=name%20eq%20%27organization%27%20or%20name%20eq%20%27contact%27%20or%20name%20eq%20%27sprk_matter%27" --query "value[].[name,cleanupintervalindays,statecode,isreadyforrecyclebin]" -o tsv | tr -d '\r') || { echo "NOT CHECKED: cannot read recyclebinconfig on $res"; exit 1; }
+        sol=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/solutions?\$select=uniquename&\$filter=uniquename%20eq%20%27SpaarkeMaster%27" --query "value[].uniquename" -o tsv | tr -d '\r') || { echo "NOT CHECKED: cannot read solutions on $res"; exit 1; }
+        tables="organization contact"
+        [ -z "$sol" ] || tables="$tables sprk_matter"
+        for t in $tables; do
+          row=$(printf '%s\n' "$rows" | awk -F'\t' -v t="$t" '$1 == t')
+          [ -n "$row" ] || { echo "deleted records are not kept for '$t' on $res (no recyclebinconfig row): turn the setting on, or wait for its background job"; exit 1; }
+          days=$(echo "$row" | cut -f2); state=$(echo "$row" | cut -f3); ready=$(echo "$row" | cut -f4)
+          [ "$state" = 0 ] || { echo "recyclebinconfig '$t' is not active on $res (statecode '$state')"; exit 1; }
+          case "$ready" in [Tt]rue) ;; *) echo "recyclebinconfig '$t' is not ready on $res (isreadyforrecyclebin '$ready'): the background job is still running or failed"; exit 1 ;; esac
+          # -1 on a table means "the organization's number"; the organization row itself must carry it.
+          if [ "$t" != organization ] && [ "$days" = -1 ]; then continue; fi
+          [ "$days" = 30 ] || { echo "recyclebinconfig '$t' keeps deleted records for '$days' days on $res (must be 30)"; exit 1; }
+        done
+        echo "ok: $tables"
+      expect: '`ok: organization contact` before the run, `ok: organization contact sprk_matter` after it - the setting is on, finished and at 30 days. `SKIP: NOT CHECKED` (exit 0) for an environment created before 2026-12-25. `NOT CHECKED` (exit 1) when it cannot be read'
+    remediation: |
+      1. Power Platform admin center -> Manage -> Environments -> the environment -> Settings -> Product -> Features ->
+         Deleted records: turn on "Keep deleted Dataverse records", enter 30 days, Save. Do it before any customer data goes in.
+      2. A background job ("Enable keeping deleted data for Organization") sets it up: allow 30 minutes, then re-run the check.
+         If it is still not ready: Settings -> Audit and logs -> System jobs. A failed job stays listed with its error; a
+         finished one disappears.
+      3. If the check reports another number of days for 'organization' (-1 = none set), set it on that row (Microsoft Learn,
+         "Restore deleted records with code": the organization row holds the number for every table):
+           res=$(echo "{dvUrl}" | sed 's#/$##')
+           id=$(az rest --method get --resource "$res" --url "$res/api/data/v9.2/recyclebinconfigs?\$select=recyclebinconfigid&\$filter=name%20eq%20%27organization%27" --query "value[0].recyclebinconfigid" -o tsv | tr -d '\r')
+           az rest --method patch --resource "$res" --url "$res/api/data/v9.2/recyclebinconfigs($id)" --body '{"cleanupintervalindays": 30}' --headers "Content-Type=application/json"
+      Never delete a recyclebinconfig row: deleting the organization row turns the setting off.
+      https://learn.microsoft.com/power-platform/admin/restore-deleted-table-records
+    related_findings: [owner decision 2026-12-25]

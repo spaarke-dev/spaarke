@@ -293,6 +293,23 @@ public class CommunicationServiceMessageSendTests
         entity.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // #4448: HTML is the default format of a send, so an in-app message reaches enrichment with its text too.
+    [Fact]
+    public async Task SendAsync_ForMessageType_WithAnHtmlBody_GivesEnrichmentTheText()
+    {
+        var enrichment = new Mock<ICommunicationEnrichmentService>();
+        var sut = BuildOutboundSut(
+            new RecordingMessagingSender(), EntityServiceCreating().Object, new FakeIdempotencyService(), enrichment: enrichment.Object);
+
+        await sut.SendAsync(
+            MessageRequest("<p>Please send the <b>signed</b> report.</p>") with { BodyFormat = BodyFormat.HTML },
+            AuthenticatedContext(), CancellationToken.None);
+
+        enrichment.Invocations.Single(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync))
+            .Arguments.OfType<NormalizedMessage>().Single()
+            .BodyText.Should().Contain("Please send the signed report.").And.NotContain("<");
+    }
+
     // ── (e) NEGATIVE (NFR-04/NFR-05): no ACS token / admin capability is returned to the caller ──
     [Fact]
     public async Task SendAsync_ForMessageType_DoesNotReturnAnyAcsTokenToTheCaller()

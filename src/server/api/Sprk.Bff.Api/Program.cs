@@ -107,6 +107,9 @@ builder.Services.AddWorkspaceServices(builder.Configuration);
 // Finance Intelligence module
 builder.Services.AddFinanceModule(builder.Configuration);
 
+// spaarke-ip-module-r1 task 021: the IP module (its rules are static; the IP creates use RecordCreationService).
+builder.Services.AddIpModule();
+
 // Communication module (email sending via Graph API)
 builder.Services.AddCommunicationModule(builder.Configuration);
 
@@ -233,6 +236,10 @@ builder.Services.AddEmailServicesModule(builder.Configuration);
 // Job processing (handlers, Service Bus, background services, AI platform options)
 builder.Services.AddJobProcessingModule(builder.Configuration, builder.Logging);
 
+// System alerts (admin-monitoring-list-r1 task 012): the service behind the administrators' list of problems. Unconditional (ADR-032):
+// SystemAlerts:Enabled (default false) is read inside the service. No endpoint; one scheduled job (system-alert-sweep, task 020).
+builder.Services.AddSystemAlertsModule();
+
 // R3 task 020 (FR-2.6) — in-process Spaarke.Scheduling registry + run-history store
 // for the /api/admin/jobs/* admin surface. Unconditional per bff-extensions.md §F.1
 // (the endpoints map unconditionally; their dependencies must too).
@@ -253,6 +260,10 @@ builder.Services.AddComposeModule();
 // scoped to a single new Endpoints/Onboarding/ folder (bounded per spec
 // ADR-010 tension row); NO AI-internal injection (ADR-013 forcing-function).
 builder.Services.AddOnboardingModule(builder.Configuration, builder.Environment);
+
+// Onboarding admin routes (spaarke-data-onboarding-r1 task 036c): batch approval, its options, the import batch state model and the
+// staged-report reader. Unconditional (ADR-032): an unset approver team or staging endpoint refuses at runtime (403 / 503).
+builder.Services.AddOnboardingAdminModule(builder.Configuration);
 
 // (The I4 tenant-container-resolver diagnostic was retired by customer-provisioning-orchestration-r1 task 227f:
 // SpeContainerOwnershipGuard is the BFF's one definition of this stamp's containers.)

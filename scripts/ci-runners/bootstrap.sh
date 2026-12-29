@@ -553,15 +553,18 @@ setup_slot_dirs() {
     done
 }
 
-# Jobs must not reach the instance metadata service.
+# Jobs must not reach the instance metadata service. REJECT, not DROP: a refused connection fails at once, while a dropped
+# one hangs until the caller's timeout, and tests that try a managed identity then fail or take minutes.
 ensure_firewall() {
     local slot uid
     for slot in "${SLOTS[@]}"; do
         uid=$(id -u "$slot")
-        if ! iptables -w -C OUTPUT -d "$IMDS" -m owner --uid-owner "$uid" -j DROP 2>/dev/null; then
-            iptables -w -I OUTPUT -d "$IMDS" -m owner --uid-owner "$uid" -j DROP
+        if ! iptables -w -C OUTPUT -d "$IMDS" -m owner --uid-owner "$uid" -j REJECT 2>/dev/null; then
+            iptables -w -I OUTPUT -d "$IMDS" -m owner --uid-owner "$uid" -j REJECT
             changed "metadata firewall rule for $slot"
         fi
+        # The rule of an earlier version; removed only once the new one is in place.
+        while iptables -w -D OUTPUT -d "$IMDS" -m owner --uid-owner "$uid" -j DROP 2>/dev/null; do :; done
     done
 }
 

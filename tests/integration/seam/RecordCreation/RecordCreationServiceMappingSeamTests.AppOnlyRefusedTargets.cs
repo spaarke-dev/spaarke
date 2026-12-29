@@ -90,6 +90,25 @@ public sealed partial class RecordCreationServiceMappingSeamTests
                 w.Code == RecordCreationWarning.MappingRuleSkippedCode && w.Detail.Contains("sprk_eventnumber"));
     }
 
+    [Fact(DisplayName = "405h: a create-time mapping rule aimed at an event's engine seal is skipped with the warning; the rest of the profile is filled")]
+    public async Task CreateAsync_ARuleTargetingTheEngineSeal_IsSkippedWithTheWarning_AndAnOrdinaryRuleIsStillFilled()
+    {
+        _user.Columns["sprk_event"]["sprk_engineseal"] = ("String", true);
+        Profile("sprk_matter", "sprk_event",
+            Rule(null, "  SPRK_ENGINESEAL ", Text, Default, "v1:sha256:0"),
+            Rule(null, "sprk_location", Text, Default, "Room 1"));
+
+        var outcome = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        fields.Keys.Should().NotContain(k => Normalized(k) == "sprkengineseal", "the seal is the engine's alone (must fire)");
+        StringOf(fields, "sprk_location").Should().Be("Room 1", "an ordinary column of the same profile is still written (must not fire)");
+        outcome.MappingWarnings.Should().ContainSingle()
+            .Which.Should().Match<RecordCreationWarning>(w =>
+                w.Code == RecordCreationWarning.MappingRuleSkippedCode && w.Detail.Contains("sprk_engineseal"));
+    }
+
     [Theory]
     [MemberData(nameof(AppOnlyRefusedDocumentTargets))]
     public async Task CreateAsync_ARuleTargetingAColumnTheAppOnlyRefusalRefuses_IsSkippedWithTheRefusalCode_AndAnOrdinaryRuleIsStillFilled(

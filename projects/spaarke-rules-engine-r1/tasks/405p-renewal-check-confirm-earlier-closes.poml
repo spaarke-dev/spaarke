@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405p" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Confirm the payment of a renewal Task closed earlier; refused-close and past-grace findings</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405o, 405h and 408b (its close and confirm half) merged, and a screen people use mounts the closing control. Required before the renewal switch.</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api, security, frontend: a person records a payment after the fact. FR-04, FR-17.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Trust, authorization and write order across a Task, a closure record and IP.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits the closure service and the shared closing control. Not beside other closure work; can run beside 405q if the check's two hooks stay in separate files.</parallel-reason>
+    <deps>405o, 408b-1, 405h</deps>
+    <tags>bff-api, security, frontend, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Let a person confirm that a renewal whose Task is already closed was paid, and when. Extend the existing close route with one explicit field, record who confirmed it, tell IP, and let the engine plan the next period. Show a finding when a close was refused because IP has no row for the period. Let a person acknowledge, with a reason, a finding about a term past its grace date. Add the forms to the closing control.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10, Dataverse write paths and the rules engine. Follow the ADRs strictly.</role>
+  <goal>No closed Task is ever read as a payment by itself: a person states it with a date, once, and the period, its closure record and the next period then agree.</goal>
+
+  <context>
+    <background>The check lists each closed due or grace Task that has no trusted closure record and whose period has no outcome in IP. 405o starts the missing evaluation first, so the row exists. The normal close (405b) writes a closure record, tells IP through W5 (IpRenewalDecisionWriter.RecordOutcomeAsync) and records the completion Action; this confirmation does the same without touching the Task. Line numbers are those of the 405c branch at c7977310b1. Code written by 405b is cited by symbol only. Check each before editing.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Rules/RulesClosuresEndpoints.cs (close route :50: new field; new acknowledge route)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureModels.cs (TaskCloseRequest: ConfirmEarlierClose), ClosureService.cs, ClosureService.Renewal.cs (405b)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.EarlierClose.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.Closure.cs and RunClosure in RulesRunState.cs (405b: confirmed afterwards, by whom)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/EngineRenewalTaskConfirmation.cs (405b: accept this one case)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RefusedCloseFinding.cs; RenewalFindingAcknowledgement.cs</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/ConfirmPayment.tsx, AcknowledgeFinding.tsx; their tests in __tests__</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/docketClosingService.ts, index.ts</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Closures/EarlierCloseTests.cs, RefusedCloseFindingTests.cs</file>
+      <file role="modify">tests/integration/auth/Rules/ClosureAuthTests.cs</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/ConfirmClose.tsx (form shape, states, wording); src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionRules.cs (DecideOutcome :611); 405b's RenewalTaskMember.DueOrGracePeriodOf; 405m's RenewalFindingTasks</file>
+    </relevant-files>
+    <dependencies>405o, 405m, 405h (Task seal), 408b-1 (the right a Task is about), 405b. The host screen is separate work and a condition of acceptance.</dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="explicit field">POST /api/rules/tasks/{taskId}/close takes confirmEarlierClose: true with outcome Completed and a required completedDate, the payment date. Without the field a repeat close of a Task that has no closure record is still answered 409. The bulk route does not take the field and refuses it.</constraint>
+    <constraint source="accepted only when ALL hold (uac-r2 condition 9)">The Task is Completed, never Cancelled or open. It has no engine outcome, or outcome Completed. It is a trusted engine due or grace Task and its seal verifies. It has no closure record. Its period has no outcome in IP. The caller has Write on the Task AND on its source Action. The payment date is not in the future. Any other state is refused with its own stable code and nothing is written. The relaxation for a missing outcome is for this confirmation only.</constraint>
+    <constraint source="no row in IP">Refused before any write, and shown as a finding.</constraint>
+    <constraint source="write order">(1) The closure record: outcome, payment date, "confirmed afterwards", and the person who confirmed (the authenticated caller, never a value from the body). (2) W5: outcome paid, with that date. (3) The completion Action, unless the earlier close already recorded it. A fault between steps answers 503 and the same request resumes. If the Action was evaluated before, the changed history gives 405o a new check pass. Nothing is written on the Task.</constraint>
+    <constraint source="never inferred">No code path marks a period paid from a closed Task alone.</constraint>
+    <constraint source="not paid">"Not paid" writes nothing anywhere. The finding stays open, due on the renewal's own date. A decision not to renew belongs to task 410.</constraint>
+    <constraint source="refused close (finding)">When a close is refused because IP has no row (ClosureCodes.RenewalMissing), create one finding Task per right and period through 405m's writer: "This renewal couldn't be closed: IP has no record of the period." NEVER when the caller was refused for access: raise it only after every access check passed. It makes no renewal write. The check starts the evaluation, changes the text to "Close it again now" when the row exists, and closes it when the period has an outcome.</constraint>
+    <constraint source="term past its grace date (IP and uac-r2)">No row will exist, so no payment is recorded and nothing is written to IP's records. The finding is shown, and a person can acknowledge it with a REQUIRED reason. What stops it from repeating is stored on the check's own row (405l), written by the application only: right, period, who, when. The reason goes on the finding Task only, for people to read; no code reads it. Completing the finding Task natively, or editing it, is NOT an acknowledgement: it comes back. Acknowledgements are counted on the run-state row. Recording such a payment would be separate IP work.</constraint>
+    <constraint source="acknowledge route">POST /api/rules/renewal-findings/{taskId}/acknowledge { reason }: internal caller, with their own Write on the RIGHT (uac-r2) AND on the finding Task, both asked as the caller. It checks that the finding is a row this application made, at the id the check computes for that right and period, and of this kind; right and period come from the check's row, never from the body. Unknown, not a finding, and denied on either the Task or the right are answered the same way (one 404, same body, nothing logged that tells them apart to the caller). Order: the check's row, then the reason and the close of the Task; a repeat heals a fault between them. Same endpoint filters as the close route (RouteAuthorizationGuardTests).</constraint>
+    <constraint source="screens">"Confirm payment" shows the right, period and due date, a required date field that refuses a future date, and Confirm and Not paid. "Acknowledge" has a required reason. Fluent v9 tokens, injected fetch, no React 18-only API, one fixed plain sentence per code. The words "Missed" and any server detail never show. The server decides; the client only previews.</constraint>
+    <constraint source="finding to form">The finding Task leads to the closed Task, where the control shows Confirm payment.</constraint>
+    <constraint source="public repository">This repository is public. Code comments, notes, test names and the PR say what is required and what was built. They never describe a gap in a live environment. Settle any access question in the uac-r2 review, not here.</constraint>
+    <constraint source="ADR-015">Logs carry ids, counts and stable codes only: no names, titles, dates of a client's right or free text.</constraint>
+    <constraint source="component rules (bff-extensions.md, ADR-010, project CLAUDE.md)">Placement: the BFF, because this is the rules engine's Dataverse and job code. Register only in the area's own RulesModule.{Area}.cs, concrete types, no new package. New surface beyond this brief needs its own three justification answers in the notes.</constraint>
+    <constraint source="tests (ADR-038)">Write each test first and see it fail for the reason it names. Assert outcomes, not calls. A must-fire test has a must-not-fire partner. No DI-registration or constructor-null tests.</constraint>
+    <constraint source="checks to run">Build with -warnaserror -p:NuGetAudit=false (this lineage). Then Spaarke.Rules.Tests, BFF unit tests filtered to Services.Rules and Services.Ip, the Rules seam and auth tests, and the full Spaarke.ArchTests. Run one heavy suite at a time. Then dotnet format whitespace . --folder --include with the changed files, dotnet list package --vulnerable, and the publish-size delta against a fresh base build (+5 MB needs a reason; 60 MB is a stop).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/ip-064-answers.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern>src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/ConfirmClose.tsx</pattern>
+      <pattern>.claude/patterns/CAPABILITY-INDEX.md</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read 405b as merged: the closure record is completed inside the close's own write, so decide how a record is opened and completed with no Task write.</step>
+    <step order="2">Server confirmation with tests, one per refused state.</step>
+    <step order="3">Refused-close finding and the access order test.</step>
+    <step order="4">Acknowledgement.</step>
+    <step order="5">Forms and client; auth tests.</step>
+    <step order="6">Checks (also npm test and typecheck in the shared library), notes.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">With the field: one closure record that says confirmed afterwards and by whom, one paid row with the given date, one next period. The Task row is unchanged. A repeat changes nothing.</criterion>
+    <criterion testable="true">Without the field: 409 and nothing written.</criterion>
+    <criterion testable="true">Refused, nothing written, one test each: Cancelled; open; another engine outcome; not trusted; seal does not verify; a closure record exists; the period has an outcome; future date; no date; not a due or grace Task; the bulk route with the field.</criterion>
+    <criterion testable="true">No Write on the Task: refused. Write on the Task but not on its Action: refused.</criterion>
+    <criterion testable="true">No row in IP: refused and one finding. A second refusal gives no second finding.</criterion>
+    <criterion testable="true">A caller refused for access causes no finding.</criterion>
+    <criterion testable="true">The refused-close finding changes its text when the row appears and closes when the period has an outcome.</criterion>
+    <criterion testable="true">Not paid writes nothing, and the finding is still open, due on the renewal's date.</criterion>
+    <criterion testable="true">A scan or outcome test shows no path marks a period paid from a closed Task alone.</criterion>
+    <criterion testable="true">A fault after step 1 or 2 resumes to one record, one outcome and one Action. An Action that was already recorded is not recorded twice.</criterion>
+    <criterion testable="true">Past grace: shown; no reason is refused; with a reason it is recorded, counted and quiet for that period; the table row holds right, period, who and when, and no reason. Completed natively, with or without text on the Task, it comes back. IP's records are untouched.</criterion>
+    <criterion testable="true">Acknowledge: an unknown id, a person's Task with a look-alike title, a finding of another kind and a finding the caller may not write give the same answer, and nothing is written.</criterion>
+    <criterion testable="true">Acknowledge: a caller who can write the finding Task but not the right gets the same answer as for an unknown id, and nothing is written. With Write on both it is recorded.</criterion>
+    <criterion testable="true">The forms pass their component tests, including keyboard use and the error states.</criterion>
+    <criterion testable="true">Test scope: every test added protects one criterion above or one constraint; the notes list them by criterion.</criterion>
+    <criterion testable="true">Build 0/0 and every suite under "checks to run" green; vulnerable-package scan and publish-size delta recorded in the notes.</criterion>
+  </acceptance-criteria>
+
+  <ui-tests>
+    <test name="Confirm payment">On the host screen, open a closed renewal Task from its finding. The date is required and a future date is refused. Confirm shows success, and the finding clears after the next pass.</test>
+    <test name="Not paid">Choosing Not paid leaves the Task and the finding as they were.</test>
+    <test name="Acknowledge">Without a reason the button does not submit; with one the finding closes.</test>
+    <test name="Dark mode and keyboard">Both forms are readable in dark mode and usable by keyboard only.</test>
+  </ui-tests>
+
+  <escalation>
+    <trigger>No screen mounts the control when this task starts: build server and components, and report that acceptance waits.</trigger>
+    <trigger>405b's closure record cannot be completed without a Task write.</trigger>
+    <trigger>W5 needs a change to record an outcome for this case: that is IP's file.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The close route, closure record, W5 and the closing control exist; ConfirmClose confirms a held item, not a payment.</existing>
+    <extension>All are extended: one field, one record flag, one accepted case. The acknowledge route is new because the close route serves engine Tasks only, and a finding is an ordinary Task with no outcome or period of its own.</extension>
+    <cost-of-doing-nothing>Renewals closed earlier would stay without an outcome, their next period would not be planned, and a past-grace finding would return every day.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">build, test, format</tool>
+    <tool name="npm">shared library tests and typecheck</tool>
+  </tools>
+
+  <outputs>
+    <output>The confirmation, the refused-close finding, the acknowledgement and the two forms with tests</output>
+    <output>projects/spaarke-rules-engine-r1/notes/task-405p-renewal-check-confirm-earlier-closes.md (results, consumer list, known limits)</output>
+  </outputs>
+
+  <notes>Review: two uac-r2 passes; the forms also get a UI review. The acknowledgement's storage and route follow uac-r2's ruling.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

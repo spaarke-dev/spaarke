@@ -148,6 +148,9 @@ internal sealed class EmailDraftToolHandler : IToolHandler
             ["sprk_budget"] = "sprk_regardingbudget",
             ["sprk_invoice"] = "sprk_regardinginvoice",
             ["sprk_workassignment"] = "sprk_regardingworkassignment",
+            // spaarke-ip-module-r1 task 032 (FR-17): the same two IP entries CommunicationService.RegardingLookupMap carries.
+            ["sprk_ipfamily"] = "sprk_regardingipfamily",
+            ["sprk_ipright"] = "sprk_regardingipright",
         };
 
     private readonly IDataverseUserClient _dataverse;

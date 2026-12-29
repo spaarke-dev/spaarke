@@ -7,14 +7,16 @@ namespace Spaarke.Rules.Cli.Commands;
 
 /// <summary>
 /// <c>build-bundle [content-folder] --release-id id --version-label label [--effective-date yyyy-MM-dd] [--out folder]
-/// [--engine-version v] [--record-build-time] [--allow-uncited-drafts] [--updatable-field path]...</c> (task 201, FR-10, FR-13): validates the release
+/// [--engine-version v] [--record-build-time] [--allow-uncited-drafts] [--updatable-field path]... [--accept-doubt key]...</c> (task 201, FR-10, FR-13): validates the release
 /// exactly as <c>validate</c> does (the same <see cref="ContentTree.Load"/> and <see cref="ValidateCommand.Check"/>, at the Publish
 /// stage), and only when there is no error packs it into <c>bundle.json</c> (one canonical JSON document) and <c>manifest.json</c>
 /// (release id, label, hashes, versions, calendars with their provisional days, assurance counts) in the output folder, which defaults
 /// to <c>releases/{version-label}</c> under the content folder. A release with an error builds nothing and exits 1: no file is
 /// written, an earlier bundle in the output folder is left as it was.
 /// <c>--allow-uncited-drafts</c> (task 213) turns RV026 on a migrated or Helios draft into a warning (<see cref="UncitedDraftPolicy"/>);
-/// nothing else is relaxed.
+/// nothing else is relaxed. A rule with an open question for a patent attorney builds nothing unless <c>--accept-doubt</c> names it, and
+/// neither do migrated or Helios drafts without the list of these questions (<see cref="OpenDoubts"/>); the list of an assembled tree says
+/// which questions <c>assemble</c> has asked already.
 /// </summary>
 /// <remarks>
 /// The same content and options give the same two files byte for byte. The manifest holds no time unless
@@ -32,7 +34,7 @@ internal static class BuildBundleCommand
 
     private static readonly HashSet<string> ValueOptions = new(StringComparer.Ordinal)
     {
-        "--release-id", "--version-label", "--effective-date", "--out", "--engine-version", "--updatable-field",
+        "--release-id", "--version-label", "--effective-date", "--out", "--engine-version", "--updatable-field", OpenDoubts.Option,
     };
 
     private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--record-build-time", UncitedDraftPolicy.Flag };
@@ -64,6 +66,13 @@ internal static class BuildBundleCommand
         }
 
         var tree = ContentTree.Load(folder);
+        var migrated = tree.Rules.Any(r => OpenDoubts.IsMigrated(r.Document));
+        if (OpenDoubts.Accept(folder, tree.Rules.Select(r => r.Document?.RuleKey).OfType<string>(), migrated, arguments.Values(OpenDoubts.Option), stdout) is null)
+        {
+            stdout.WriteLine("No bundle was built.");
+            return ExitCodes.Errors;
+        }
+
         var findings = new List<CliFinding>(tree.Findings);
         var validation = ValidateCommand.Check(tree, RuleValidationStage.Publish, arguments.Values("--updatable-field"));
         findings.AddRange(arguments.Has(UncitedDraftPolicy.Flag) ? UncitedDraftPolicy.Apply(validation, tree) : validation);

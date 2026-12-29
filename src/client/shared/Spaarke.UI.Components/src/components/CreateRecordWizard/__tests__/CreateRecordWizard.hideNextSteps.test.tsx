@@ -141,6 +141,24 @@ describe('CreateRecordWizard — hideNextSteps', () => {
     expect(onFinish.mock.calls[0][0].selectedActions).toEqual([]);
     expect(await screen.findByText('Thing created!')).toBeInTheDocument();
   });
+
+  // spaarke-ip-module-r1 task 042: CreateIpRightWizard hides both optional steps.
+  it('with hideFilesStep as well, the info step is the only step and carries Finish', () => {
+    renderWithProviders(
+      <CreateRecordWizard
+        open
+        onClose={jest.fn()}
+        webApi={noopWebApi}
+        config={{ ...buildConfig(true, jest.fn()), hideFilesStep: true }}
+      />
+    );
+
+    expect(screen.queryAllByText('Next Steps').length).toBe(0);
+    expect(screen.queryAllByText('Add file(s)').length).toBe(0);
+    expect(screen.queryAllByText('Thing Details').length).toBeGreaterThan(0);
+    expect(finishButton()).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+  });
 });
 
 describe('CreateMatterWizard / CreateProjectWizard — hideNextSteps pass-through', () => {

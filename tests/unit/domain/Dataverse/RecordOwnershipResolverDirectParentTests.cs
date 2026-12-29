@@ -389,6 +389,85 @@ public class RecordOwnershipResolverDirectParentTests
         return new RecordOwnershipResolver(entities.Object, configuration, _log, lookup);
     }
 
+    // ── The create of a Message filed under no record: the Direct team, or a refusal ─────────────────────────────────────
+
+    private static readonly RecordOwnershipContext UnfiledMessage = new() { WhenUnfiled = UnfiledOwnership.DirectMessageTeam };
+
+    [Fact]
+    public async Task UnfiledMessageCreate_WithAResolvedLookup_IsTheDirectTeams()
+    {
+        var resolution = await Resolver(World(), Resolved()).ResolveOwnerAsync(UnfiledMessage, CancellationToken.None);
+
+        resolution.Outcome.Should().Be(RecordOwnerOutcome.Owned);
+        resolution.OwningTeamId.Should().Be(DirectTeam);
+    }
+
+    [Theory]
+    [InlineData("not configured")]
+    [InlineData("partly configured")]
+    [InlineData("refused")]
+    [InlineData("no lookup")]
+    public async Task UnfiledMessageCreate_WhenTheDirectTeamIsNotUsable_IsRefused_AndNamesNoOwner(string shape)
+    {
+        var lookup = shape switch
+        {
+            "not configured" => DirectMessageOwnerTeamDouble.Unconfigured(),
+            "partly configured" => DirectMessageOwnerStepTests.PartiallyConfigured(DirectMessageOwnerTeam.OwnerTeamNameConfigKey),
+            "refused" => new DirectMessageOwnerTeamDouble().WithDirectTeam(DirectTeam).WithUserInDirectUnit(Guid.NewGuid()).Lookup(),
+            _ => null!,
+        };
+
+        var resolution = await Resolver(World(), lookup).ResolveOwnerAsync(UnfiledMessage, CancellationToken.None);
+
+        resolution.IsRefused.Should().BeTrue("the creating identity is never the fallback");
+        resolution.RefusalCode.Should().Be(RecordOwnerRefusal.DirectTeamUnusable);
+        resolution.OwningTeamId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task UnfiledMessageCreate_WhenTheDirectTeamCannotBeRead_IsRefusedAsUnavailable()
+    {
+        var world = new DirectMessageOwnerTeamDouble().WithDirectTeam(DirectTeam);
+        world.Faults = true;
+
+        var resolution = await Resolver(World(), world.Lookup()).ResolveOwnerAsync(UnfiledMessage, CancellationToken.None);
+
+        resolution.IsRefused.Should().BeTrue();
+        resolution.RefusalCode.Should().Be(RecordOwnerRefusal.DirectTeamUnavailable, "the caller answers this one as try again");
+    }
+
+    /// <summary>Must not fire: a Message that names a record is that record's, and a lookup that is not set up refuses nothing.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FiledMessageCreate_IsItsRecords_WhateverTheDirectLookupAnswers(bool resolved)
+    {
+        var project = Guid.NewGuid();
+        var directory = World().WithRecord("sprk_project", project, FakeDirectory.ChildBu);
+        var question = RecordOwnershipContext.ForParents([new RecordOwnershipParent("sprk_project", project)]);
+        var today = await Resolver(directory, Resolved()).ResolveOwnerAsync(
+            question with { WhenUnfiled = UnfiledOwnership.KeepCreator }, CancellationToken.None);
+
+        var resolution = await Resolver(directory, resolved ? Resolved() : DirectMessageOwnerTeamDouble.Unconfigured())
+            .ResolveOwnerAsync(question with { WhenUnfiled = UnfiledOwnership.DirectMessageTeam }, CancellationToken.None);
+
+        resolution.IsOwned.Should().BeTrue();
+        resolution.OwningTeamId.Should().Be(today.OwningTeamId).And.NotBe(DirectTeam);
+    }
+
+    /// <summary>A Secure parent that is no filing still decides first.</summary>
+    [Fact]
+    public async Task UnfiledMessageCreate_WithASecureOnlyParentThatIsSecure_KeepsTheSecureAnswer()
+    {
+        var project = Guid.NewGuid();
+        var directory = World().WithRecord("sprk_project", project, FakeDirectory.SecureBu);
+
+        var resolution = await Resolver(directory, Resolved()).ResolveOwnerAsync(
+            UnfiledMessage with { SecureOnlyParents = [new RecordOwnershipParent("sprk_project", project)] }, CancellationToken.None);
+
+        resolution.OwningTeamId.Should().Be(FakeDirectory.SecureNamedTeam);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The standard directory plus the Direct business unit, its default team and its named Direct team, and another

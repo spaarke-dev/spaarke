@@ -2,11 +2,14 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.EventRules;
+using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
+using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Chat;
@@ -76,6 +79,8 @@ namespace Sprk.Bff.Api.Services.Ai.Chat;
 /// </remarks>
 public class SessionDispatchOrchestrator
 {
+    private const string InputsNotResolvedMessage = "The AI action could not resolve its inputs. Please check the request and try again.";
+
     private readonly ChatSessionManager _sessionManager;
     private readonly IConsumerRoutingService _consumerRouting;
     private readonly IScopeResolverService _scopeResolver;
@@ -107,6 +112,12 @@ public class SessionDispatchOrchestrator
     // GroundedToolAllowList (task 010, the materialized advisory signal); a fact-tier Action (empty
     // allow-list) always runs the ActionRunner. Never fails the dispatch (ADR-032).
     private readonly IAdvisoryCapabilityRunner? _advisoryRunner;
+    // #4635 (ADR-039: every AI run is recorded on sprk_playbookrun): OPTIONAL, all registered with this orchestrator; hand-built test
+    // constructions omit them and nothing is recorded. The row's starter is the request's signed-in caller, never a request value.
+    private readonly PlaybookRunRecordStore? _runRecords;
+    private readonly ICallerSystemUserResolver? _callerResolver;
+    // The request whose person a referenced draft is decided for. Without one a referenced draft is not used.
+    private readonly IHttpContextAccessor? _httpContextAccessor;
 
     public SessionDispatchOrchestrator(
         ChatSessionManager sessionManager,
@@ -124,7 +135,10 @@ public class SessionDispatchOrchestrator
         TimeProvider? timeProvider = null,
         ISurfaceLaunchEnricher? surfaceLaunchEnricher = null,
         Sprk.Bff.Api.Services.Ai.Classification.IAgreementTypeRegistryReader? agreementTypeRegistryReader = null,
-        IAdvisoryCapabilityRunner? advisoryRunner = null)
+        IAdvisoryCapabilityRunner? advisoryRunner = null,
+        PlaybookRunRecordStore? runRecords = null,
+        ICallerSystemUserResolver? callerResolver = null,
+        IHttpContextAccessor? httpContextAccessor = null)
     {
         _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
         _consumerRouting = consumerRouting ?? throw new ArgumentNullException(nameof(consumerRouting));
@@ -154,6 +168,9 @@ public class SessionDispatchOrchestrator
         _agreementTypeRegistryReader = agreementTypeRegistryReader;
         // Optional (task 012); see field doc. Null in hand-built tests → linear ActionRunner fallback.
         _advisoryRunner = advisoryRunner;
+        _runRecords = runRecords;
+        _callerResolver = callerResolver;
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <summary>
@@ -199,6 +216,28 @@ public class SessionDispatchOrchestrator
     public virtual async IAsyncEnumerable<AnalysisChunk> DispatchAsync(
         SessionDispatchRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var run = new DispatchRun();
+        try
+        {
+            await foreach (var chunk in DispatchCoreAsync(request, run, cancellationToken).ConfigureAwait(false))
+            {
+                yield return chunk;
+            }
+        }
+        finally
+        {
+            // Also reached when the client leaves and the stream is disposed early. On the two streaming routes it runs
+            // after the answer was sent. A caller that reads the stream to its end (BindingCapabilityTool, the confirm route) waits for it,
+            // and so does an error thrown before the first chunk; that is why it is bounded.
+            await RecordRunAsync(run, cancellationToken.IsCancellationRequested).ConfigureAwait(false);
+        }
+    }
+
+    private async IAsyncEnumerable<AnalysisChunk> DispatchCoreAsync(
+        SessionDispatchRequest request,
+        DispatchRun run,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TenantId, $"{nameof(request)}.{nameof(request.TenantId)}");
@@ -305,6 +344,14 @@ public class SessionDispatchOrchestrator
             binding.BindingId, binding.Ucid, binding.ConsumerType, action.Id, action.Name,
             binding.Disposition, request.TenantId, request.SessionId, requestedFileIds?.Count ?? 0);
 
+        // The arguments can complete a call of this Binding that waits for them, and then they hold what that call already had.
+        if (PendingPlanManager.FindPendingGate(session.Gates, PendingPlanManager.GateKindElicitation, binding.BindingId.ToString()) is { } waiting
+            && await _pendingPlanManager.GetInvocationAsync(request.TenantId, request.SessionId, waiting.GateId, cancellationToken).ConfigureAwait(false)
+                is { DocumentRef: { } madeFrom })
+        {
+            SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [madeFrom]);
+        }
+
         // ── Task 021 (FR-D1) — sprk_risk confirmation gate ══════════════════════════════════════
         // The resolved Binding's DECLARED risk posture (sprk_risk) feeds the ONE metadata-driven gate
         // decision (PendingPlanManager.RequiresConfirmation — ADR-041 tier × risk × origin, the
@@ -335,6 +382,10 @@ public class SessionDispatchOrchestrator
                 .ConfigureAwait(false);
             gateAlreadyConfirmed = resumed is not null
                 && string.Equals(resumed.BindingId, binding.BindingId.ToString(), StringComparison.OrdinalIgnoreCase);
+            if (resumed?.DocumentRef is { } confirmedRef)
+            {
+                SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [confirmedRef]);
+            }
         }
 
         if (!gateAlreadyConfirmed
@@ -362,6 +413,7 @@ public class SessionDispatchOrchestrator
                         ArgsJson = request.Args is { ValueKind: not JsonValueKind.Undefined and not JsonValueKind.Null } a
                             ? a.GetRawText()
                             : "{}",
+                        DocumentRef = SessionContentRestore.UsedSourcesOf(_httpContextAccessor?.HttpContext),
                         Title = binding.Ucid ?? binding.ConsumerType,
                     },
                     cancellationToken)
@@ -413,6 +465,7 @@ public class SessionDispatchOrchestrator
 
             string? codedError = null;
             JsonElement codedOutput = default;
+            run.Begin(PlaybookRunKind.Coded, binding, action.Id, session.HostContext, request.CorrelationId, _timeProvider.GetUtcNow());
             try
             {
                 var result = await workflow
@@ -443,6 +496,7 @@ public class SessionDispatchOrchestrator
                     "SessionDispatchOrchestrator: coded workflow '{WorkflowClass}' failed for binding {BindingId} action {ActionId}. TenantId={TenantId} SessionId={SessionId}",
                     workflowClassRef, binding.BindingId, action.Id, request.TenantId, request.SessionId);
                 codedError = "The action failed. Please try again.";
+                run.Fail(_timeProvider.GetUtcNow());
             }
 
             _aiTelemetry.RecordCapabilityInvocation(
@@ -528,6 +582,15 @@ public class SessionDispatchOrchestrator
                 // ── Structured-operand path (args-text / ledger_resolution — the compose-B2 shape). No
                 // session files are required; the no-file hard stop is relaxed. ContextBinder resolves the
                 // declared operand (and, for ledger_resolution, a prior SessionOutput by reference — ADR-040).
+                if (await IsReferencedRowHeldBackAsync(session, request.Args, cancellationToken).ConfigureAwait(false))
+                {
+                    _logger.LogInformation(
+                        "SessionDispatchOrchestrator: the referenced output is held back; binding {BindingId} action {ActionId} not run. TenantId={TenantId} SessionId={SessionId}",
+                        binding.BindingId, action.Id, request.TenantId, request.SessionId);
+                    yield return AnalysisChunk.FromError(InputsNotResolvedMessage);
+                    yield break;
+                }
+
                 BoundInputs? bound = null;
                 string? bindError = null;
                 try
@@ -565,7 +628,7 @@ public class SessionDispatchOrchestrator
                     _logger.LogError(ex,
                         "SessionDispatchOrchestrator: input resolution failed for binding {BindingId} action {ActionId}. TenantId={TenantId} SessionId={SessionId}",
                         binding.BindingId, action.Id, request.TenantId, request.SessionId);
-                    bindError = "The AI action could not resolve its inputs. Please check the request and try again.";
+                    bindError = InputsNotResolvedMessage;
                 }
 
                 if (bindError is not null)
@@ -637,6 +700,7 @@ public class SessionDispatchOrchestrator
 
             output = default;
             string? llmError = null;
+            run.Begin(PlaybookRunKind.Prompted, binding, action.Id, session.HostContext, request.CorrelationId, _timeProvider.GetUtcNow());
             try
             {
                 if (_advisoryRunner is not null && effectiveAction.GroundedToolAllowList.Count > 0)
@@ -670,6 +734,7 @@ public class SessionDispatchOrchestrator
                     "SessionDispatchOrchestrator: prompted executor failed for binding {BindingId} action {ActionId}. TenantId={TenantId} SessionId={SessionId}",
                     binding.BindingId, action.Id, request.TenantId, request.SessionId);
                 llmError = "The AI action failed. Please try again.";
+                run.Fail(_timeProvider.GetUtcNow());
             }
 
             // FR-P4-05 per-tenant metering (task 054): one capability-invocation increment at THE dispatch
@@ -687,6 +752,8 @@ public class SessionDispatchOrchestrator
                 yield break;
             }
         }
+
+        run.Produced(_timeProvider.GetUtcNow());
 
         // ── Task 013 part 3 (D-013-01): smart pre-seed. When the resolved Binding routes to a client-owned
         // surface launch, resolve the drafted closed-set LABELS (practice_area / matter_type) to record ids
@@ -714,6 +781,7 @@ public class SessionDispatchOrchestrator
                 sourceRefs: sourceRefs,
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+        run.Stored(_timeProvider.GetUtcNow());
 
         // ── FR-P2-03: a successful dispatch of this Binding resolves any pending elicitation gate
         // awaiting it. ONE resolution point at the ONE dispatch seam (ADR-039); marker written BEFORE
@@ -749,6 +817,124 @@ public class SessionDispatchOrchestrator
         {
             yield return AnalysisChunk.FromChips(transitionChips);
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="args"/> name an output of the session ledger that the person may not have now, by the same
+    /// decision as the turn's prompt and <c>GET /compose-outputs</c>. Only the named row is checked.
+    /// </summary>
+    private async Task<bool> IsReferencedRowHeldBackAsync(ChatSession session, JsonElement? args, CancellationToken cancellationToken)
+    {
+        if (args is not { ValueKind: JsonValueKind.Object } members
+            || !ContextBinder.TryReadLedgerResolutionKey(members, out var key)
+            || session.Outputs?.FirstOrDefault(output => string.Equals(output.Key, key, StringComparison.Ordinal)) is not { } row)
+        {
+            return false;
+        }
+
+        var heldBack = await SessionContentRestore
+            .HeldBackRowsAsync(_httpContextAccessor?.HttpContext, session, [row], _logger, cancellationToken)
+            .ConfigureAwait(false);
+        return heldBack.Count > 0;
+    }
+
+    /// <summary>
+    /// #4635: writes the run's one <c>sprk_playbookrun</c> row, when it ended. Written once (no row at the start): a chat run lives inside
+    /// its request, so a second write would only add volume (#3179); a process that dies mid-run leaves no row. Nothing is written for a
+    /// dispatch that never reached an executor (rejected, waiting for confirmation, inputs not resolved). Ids, kind, state, times and a
+    /// reason code only: never the arguments, which can carry document text (ADR-015). Never throws and never changes the dispatch's
+    /// outcome; each of its two calls is bounded by <see cref="PlaybookRunRecordStore.WriteBudget"/>.
+    /// </summary>
+    private async Task RecordRunAsync(DispatchRun run, bool cancelled)
+    {
+        if (_runRecords is null || run.Record is not { } started)
+        {
+            return;
+        }
+
+        var (state, errorCode) = run.Outcome(cancelled);
+        var record = started with
+        {
+            State = state,
+            ErrorCode = errorCode,
+            // Two callers (BindingCapabilityTool, the confirm route) send no correlation id; the trace id is what the other two send.
+            CorrelationId = started.CorrelationId ?? _httpContextAccessor?.HttpContext?.TraceIdentifier,
+            CompletedAt = run.EndedAt ?? _timeProvider.GetUtcNow(),
+            TriggeredBy = await ResolveStarterAsync(started.RunId).ConfigureAwait(false),
+        };
+        await _runRecords.TryWriteRunAsync(record, "chat-dispatch", _logger).ConfigureAwait(false);
+    }
+
+    /// <summary>The signed-in caller's Dataverse user, or null when it does not resolve (the row is still written, with no starter).
+    /// The dispatch's own token is not used: it may be the cancelled one.</summary>
+    private async Task<Guid?> ResolveStarterAsync(Guid runId)
+    {
+        if (_callerResolver is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var bound = new CancellationTokenSource(PlaybookRunRecordStore.WriteBudget);
+            var starter = await _callerResolver
+                .ResolveAsync(_httpContextAccessor?.HttpContext?.User, bound.Token)
+                .WaitAsync(PlaybookRunRecordStore.WriteBudget)
+                .ConfigureAwait(false);
+            return starter.IsResolved && Guid.TryParse(starter.SystemUserId, out var id) ? id : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Chat dispatch run recorded without its starter - RunId: {RunId}, ErrorType: {ErrorType}",
+                runId, ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>#4635: what one dispatch's run row will say. Empty until an executor starts.</summary>
+    private sealed class DispatchRun
+    {
+        private bool _failed;
+        private bool _produced;
+        private bool _stored;
+
+        public PlaybookRunRecord? Record { get; private set; }
+
+        public DateTimeOffset? EndedAt { get; private set; }
+
+        public void Begin(
+            PlaybookRunKind kind, Binding binding, Guid actionId, ChatHostContext? host, string? correlationId, DateTimeOffset now) =>
+            Record = new PlaybookRunRecord
+            {
+                RunId = Guid.NewGuid(),
+                Kind = kind,
+                TriggerSource = PlaybookRunTriggerSource.Person,
+                State = PlaybookRunState.Running,
+                StartedAt = now,
+                CorrelationId = correlationId,
+                // The session carries the short entity form ("matter"); the row holds the table's logical name.
+                Regarding = ToCodedHostRecord(host) is { } record
+                    ? new PlaybookRunRegarding(DataverseSearchDataHandler.ToTableLogicalName(record.EntityType), record.RecordId)
+                    : null,
+                ActionId = actionId,
+                BindingId = binding.BindingId,
+            };
+
+        public void Fail(DateTimeOffset now) => (_failed, EndedAt) = (true, now);
+
+        public void Produced(DateTimeOffset now) => (_produced, EndedAt) = (true, now);
+
+        public void Stored(DateTimeOffset now) => (_stored, EndedAt) = (true, now);
+
+        /// <summary>The codes <c>DetachedPlaybookRunner</c> writes for a Binding run, so both starts of a Binding read alike.</summary>
+        public (PlaybookRunState State, string? ErrorCode) Outcome(bool cancelled) => this switch
+        {
+            { _stored: true } => (PlaybookRunState.Completed, null),
+            { _failed: true } => (PlaybookRunState.Failed, PlaybookRunReasonCodes.Failed),
+            _ when cancelled => (PlaybookRunState.Cancelled, PlaybookRunReasonCodes.Cancelled),
+            { _produced: true } => (PlaybookRunState.Completed, PlaybookRunReasonCodes.SaveFailed),
+            _ => (PlaybookRunState.Failed, PlaybookRunReasonCodes.Failed),
+        };
     }
 
     private static readonly JsonSerializerOptions WorkflowResultSerializerOptions = new(JsonSerializerDefaults.Web);

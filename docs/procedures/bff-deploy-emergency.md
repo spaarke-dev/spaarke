@@ -1,10 +1,11 @@
 # BFF Emergency Deploy Procedure
 
-> **Last Updated**: 2026-05-31
+> **Last Updated**: 2026-12-27
+> **Last Reviewed**: 2026-12-28
 > **Owner**: ralph.schroeder@hotmail.com (project owner; sole approver)
 > **Scope**: Deploying the BFF API (`src/server/api/Sprk.Bff.Api`) to production under a declared emergency, bypassing the standard CI gate (`Build & Test (Debug)`, `Build & Test (Release)`, `Code Quality`).
 >
-> **Authority**: This document IS the emergency path. It replaces the removed `skip-tests` workflow_dispatch input from [`deploy-bff-api.yml`](../../.github/workflows/deploy-bff-api.yml) (removed per FR-10 / D-02 of project `sdap-bff.api-test-suite-repair`).
+> **Authority**: This document IS the emergency path. It replaced the `skip-tests` input of the workflow `deploy-bff-api.yml` (input removed per FR-10 / D-02 of project `sdap-bff.api-test-suite-repair`; the workflow itself was deleted 2026-12-27, because its production App Service was decommissioned on 2026-08-31).
 >
 > **Related**:
 > - Root [`CLAUDE.md`](../../CLAUDE.md) §10 — BFF Hygiene (binding governance)
@@ -56,7 +57,13 @@ Approval MUST be recorded as a comment on the incident issue (see template below
 
 1. **Declare the incident** — open a GitHub issue using the [incident-issue template](#incident-issue-template) below. Label: `bff-emergency`. The issue is the primary audit record.
 2. **Obtain owner approval** — the project owner adds a comment to the issue with the literal text: `Approved: emergency deploy authorized — <reason summary>`. No other approver is accepted.
-3. **Deploy via canonical path** — run [`scripts/Deploy-BffApi.ps1`](../../scripts/Deploy-BffApi.ps1) (the standard production deploy script). Do NOT re-introduce, re-implement, or replicate the removed `skip-tests` workflow_dispatch input. Do NOT temporarily relax `enforce_admins` on master branch protection. Do NOT push a hotfix that disables the gate.
+3. **Deploy via canonical path** — production is each customer's own environment; there is no shared production BFF. Every route below, the swap back included, needs the owner's approval (step 2) for that customer environment; the release coordinator prepares the route but does not decide it ([`release-coordination.md`](release-coordination.md)). Choose the first route that fits.
+   - **Go back to the previous version** — while nothing was deployed to that customer since, the staging slot still holds it. **First check that going back is allowed**: some builds must not be followed by an older one once they have stored data or the database package was updated. Read the rollback limits in the release's row in [`SPAARKE-SOLUTION-RELEASE-PROCESS.md`](SPAARKE-SOLUTION-RELEASE-PROCESS.md) and ask the release coordinator; if going back is not allowed, ship a fix instead. Swap back: `az webapp deployment slot swap --subscription <customer subscription> --resource-group <customer rg> --name <customer app> --slot staging --target-slot production`. Then follow §12.6 of the [customer deployment guide](../guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) (re-check the Key Vault reference identity).
+   - **Ship a fix, or an older build** — the commit must be on `master`: `gh workflow run publish-bff-artifact.yml --ref master -f publish=true -f sha=<full SHA>`. Then start an upgrade run for the customer (`/provision-environment`); its H9 step deploys the build through the staging slot. Set `buildId` in the intake to the build just published, so H9 refuses if another one was published in between. This is not an API-only deploy: the run goes through the whole sequence, and H6 also imports the newest published SpaarkeMaster when the customer has an older one (over an hour in the last rehearsal; it never imports an older version). The same rollback limits apply to an older build. The published build is also what every other customer's next run gets, so publish a good build again afterwards if this one is temporary.
+   - **The publish workflow refuses the build because a gate is red** — only then run [`scripts/Deploy-BffApi.ps1`](../../scripts/Deploy-BffApi.ps1) from a checkout of the exact commit, with `-Environment production` (the default is dev, and the production safeguards depend on it), `-UseSlotDeploy` and the customer's `-ResourceGroupName` and `-AppServiceName`. It deploys to the Azure CLI's current subscription: select the customer's first.
+   - Going back to an earlier version has not been rehearsed on a live customer environment. Check `/healthz` and `/ping` after each step.
+
+   Do NOT re-introduce, re-implement, or replicate the removed `skip-tests` workflow_dispatch input. Do NOT temporarily relax `enforce_admins` on master branch protection. Do NOT push a hotfix that disables the gate.
 4. **File the follow-up-fix issue** — within 1 business day of the deploy, open a follow-up GitHub issue (see [5-business-day clause](#5-business-day-follow-up-fix-clause) below). Link it from the incident issue.
 5. **Close the incident issue** — only after the deploy is verified healthy AND the follow-up-fix issue has been filed and linked.
 
@@ -101,7 +108,7 @@ Open a GitHub issue with this body (copy verbatim, fill in fields):
 **Deploy details**:
 - Commit SHA deployed: <full SHA>
 - Deploy timestamp (UTC): <ISO-8601>
-- Deployed via: `scripts/Deploy-BffApi.ps1`
+- Deployed via: <swap back | publish-bff-artifact.yml + provisioning run id | scripts/Deploy-BffApi.ps1>
 - CI gate status at time of deploy: <which check(s) red>
 
 **Follow-up-fix issue**: <link — filed within 1 business day, due 5 business days>

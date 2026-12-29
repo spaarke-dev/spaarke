@@ -64,7 +64,7 @@ public interface IPlaybookOrchestrationService
     /// </summary>
     /// <param name="runId">Run ID from execution.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Run status or null if not found.</returns>
+    /// <returns>Run status, or null if not found or not the current caller's to read (one answer for both).</returns>
     Task<PlaybookRunStatus?> GetRunStatusAsync(
         Guid runId,
         CancellationToken cancellationToken);
@@ -74,7 +74,7 @@ public interface IPlaybookOrchestrationService
     /// </summary>
     /// <param name="runId">Run ID to cancel.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>True if cancelled, false if not found or already completed.</returns>
+    /// <returns>True if cancelled, false if not found, not started by the current caller, or already completed.</returns>
     Task<bool> CancelAsync(
         Guid runId,
         CancellationToken cancellationToken);
@@ -100,7 +100,7 @@ public interface IPlaybookOrchestrationService
     /// </summary>
     /// <param name="runId">Run ID.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Detailed run information or null if not found.</returns>
+    /// <returns>Detailed run information, or null if not found or not the current caller's to read (one answer for both).</returns>
     Task<Models.Ai.PlaybookRunDetail?> GetRunDetailAsync(
         Guid runId,
         CancellationToken cancellationToken);
@@ -759,10 +759,8 @@ public record PlaybookRunStatus
 
     /// <summary>
     /// The Entra object id (<c>oid</c>) of the HTTP caller who started the run
-    /// (<see cref="PlaybookRunContext.StartedByOid"/>); <c>null</c> for an app-only run. It exists for an owner
-    /// comparison (unified-access-control-r2 task 164, sweep #78). Its only reader was the legacy agent status route,
-    /// which spaarkeai-mcp-bff-api-r2 task 001 removed, so no route reads it today. It is kept for the durable run-status
-    /// read (spaarkeai-mcp-bff-api-r2 tasks 005 and 030).
+    /// (<see cref="PlaybookRunContext.StartedByOid"/>); <c>null</c> for an app-only run. It is the
+    /// ownership key: the detached runner compares it with the caller (<c>PlaybookRunRecordStore.IsSameOid</c>); null matches nobody.
     /// <see cref="JsonIgnoreAttribute"/>: it never reaches a response body — <c>GET /api/ai/playbooks/runs/{runId}</c>
     /// serializes this record and must not gain it.
     /// </summary>

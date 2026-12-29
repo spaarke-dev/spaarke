@@ -38,6 +38,16 @@ public interface ISessionPersistenceService
     Task<StoredSession?> LoadSessionAsync(string tenantId, string sessionId, CancellationToken ct = default);
 
     /// <summary>
+    /// <see cref="LoadSessionAsync"/> for a caller that must tell "not there" from "could not be read": a Cosmos DB read that
+    /// fails is thrown instead of answered <c>null</c>. <c>null</c> means the session is in neither store (Cosmos 404). A Redis
+    /// read that fails still falls through to Cosmos DB.
+    /// </summary>
+    /// <param name="tenantId">Tenant identifier.</param>
+    /// <param name="sessionId">Session identifier.</param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<StoredSession?> LoadSessionReportingFaultsAsync(string tenantId, string sessionId, CancellationToken ct = default);
+
+    /// <summary>
     /// spaarkeai-compose-r8 FR-B04 (task 062) — answers "does this session document still exist, and
     /// under what retention?" WITHOUT collapsing a read failure into "it is gone".
     /// </summary>
@@ -74,8 +84,15 @@ public interface ISessionPersistenceService
     /// <summary>
     /// Deletes the session from both Redis and Cosmos DB.
     /// Supports GDPR right to erasure (ADR-015 Tier 3, Art. 17).
-    /// Failures in either store are logged but not re-thrown.
+    /// Writes of the session that are still running are waited for first, then Redis is asked: when a write does not end or Redis
+    /// fails, neither copy is removed. A session that is already gone is a success. The session is marked as deleted
+    /// (<see cref="DeletedSessionMarker"/>), so a later write of it is dropped; a delete that throws takes the marker back.
     /// </summary>
+    /// <exception cref="Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException">
+    /// A store could not delete its copy, or a write of the session is still running, so the session can still be read and is
+    /// still listed
+    /// (<see cref="SessionPersistenceService.StoreUnavailableCode"/>). Deleting again completes it.
+    /// </exception>
     /// <param name="tenantId">Tenant identifier.</param>
     /// <param name="sessionId">Session identifier.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -105,7 +122,9 @@ public interface ISessionPersistenceService
     ///
     /// Used by <see cref="Sprk.Bff.Api.Services.Ai.Chat.ChatSessionManager"/> for write-through
     /// on session create and cache updates (decision D-06). The session document replaces any
-    /// existing document with the same id and partition key.
+    /// existing document with the same id and partition key, except for its open tabs and active tab:
+    /// <see cref="SaveTabsAsync"/> owns those, so the stored ones are kept. When the stored document
+    /// cannot be read, nothing is written; the next write carries the session again.
     ///
     /// Failure is non-fatal — logged at Warning, streaming continues.
     /// </summary>
@@ -132,15 +151,44 @@ public interface ISessionPersistenceService
     /// </summary>
     /// <param name="sessionId">Session identifier.</param>
     /// <param name="tenantId">Tenant identifier (Cosmos partition key /tenantId per ADR-015).</param>
-    /// <param name="tabs">The new tab list (replaces existing).</param>
+    /// <param name="tabs">Every open tab. A stored tab that is absent was closed, unless it holds an unsaved draft or was withheld at a return.</param>
     /// <param name="activeTabId">The active tab id at the time of save; may be the Home tab id.</param>
+    /// <param name="closedTabIds">Every tab the person closed.</param>
+    /// <param name="discardedDraftTabIds">Tabs whose stored unsaved draft the person discarded, or saved as a document.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><c>true</c> if the session was found and updated; <c>false</c> if the session does not exist.</returns>
+    /// <remarks>What is stored of each tab is decided by <see cref="SessionTabContentRules"/> and <see cref="SessionTabMerge"/>.</remarks>
+    /// <exception cref="Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException">
+    /// Nothing is stored: an unsaved draft is larger than <see cref="SessionTabMerge.MaxDraftHtmlBytes"/>
+    /// (<see cref="SessionTabMerge.DraftTooLargeCode"/>), the session would be larger than
+    /// <see cref="SessionPersistenceService.MaxSessionBytes"/> (<see cref="SessionPersistenceService.TabsTooLargeCode"/>), the save
+    /// adds too many tabs (<see cref="SessionTabMerge.TooManyTabsCode"/>), or the stored session could not be read or written
+    /// (<see cref="SessionPersistenceService.StoreUnavailableCode"/>).
+    /// </exception>
     Task<bool> SaveTabsAsync(
         string sessionId,
         string tenantId,
         IReadOnlyList<StoredWorkspaceTab> tabs,
         string? activeTabId,
+        IReadOnlyCollection<string>? closedTabIds = null,
+        IReadOnlyCollection<string>? discardedDraftTabIds = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records on the stored tabs which of them the browser did not get in full, so the next <see cref="SaveTabsAsync"/> does
+    /// not take their absence for closing.
+    /// </summary>
+    /// <param name="sessionId">Session identifier.</param>
+    /// <param name="tenantId">Tenant identifier.</param>
+    /// <param name="withheldTabIds">Tabs that were left out or marked unavailable or "try again".</param>
+    /// <param name="returnedTabIds">Tabs that were returned in full.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><c>true</c> when a store took the write and the next read returns it.</returns>
+    Task<bool> RecordReturnedTabsAsync(
+        string sessionId,
+        string tenantId,
+        IReadOnlyCollection<string> withheldTabIds,
+        IReadOnlyCollection<string> returnedTabIds,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -167,7 +215,10 @@ public interface ISessionPersistenceService
     /// Caller is responsible for the 20-file cap (mirrors <c>ChatSession.MaxUploadedFiles</c>).
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><c>true</c> if the session was found and updated; <c>false</c> if the session does not exist.</returns>
+    /// <returns>
+    /// <c>true</c> when the next read returns the files; <c>false</c> when the session does not exist or could not be read, and when
+    /// the write did not reach the copy the next read returns.
+    /// </returns>
     Task<bool> UpdateUploadedFilesAsync(
         string sessionId,
         string tenantId,

@@ -144,7 +144,7 @@ internal sealed class ShowRecordTool : McpToolDefinition
             return argumentError!;
         }
 
-        var resolution = await RecordToolSupport.ResolveAsync(http!, probe, set, record, logger, cancellationToken);
+        var resolution = await RecordToolSupport.ResolveAsync(http!, probe, user, set, record, logger, cancellationToken);
         if (!resolution.Resolved)
         {
             return RecordToolSupport.ResolutionFailure(resolution, ToolName, http, logger);

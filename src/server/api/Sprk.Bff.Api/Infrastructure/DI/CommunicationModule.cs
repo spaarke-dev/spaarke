@@ -331,6 +331,10 @@ public static class CommunicationModule
         // Registered UNCONDITIONALLY (ADR-010/ADR-032 — the apply endpoint maps unconditionally).
         services.AddScoped<ICommunicationProposalApplyService, CommunicationProposalApplyService>();
 
+        // spaarke-intake-pipeline-r1 task 041 (FR-18): the accept of its "Submit as request" suggestion, over the intake submit service
+        // (JobProcessingModule). Unconditional, like the apply above; without the Console door it answers 503 and creates nothing (ADR-032).
+        services.AddScoped<Sprk.Bff.Api.Services.Intake.SubmitAsRequestAccept>();
+
         // Job C APPLY (email-communication-intelligence-r2 task 034 / FR-D5, backs FR-E5). Sibling of the Job B apply
         // above: creates the sprk_event (type=task) a CONFIRMED create-task proposal describes via the blessed
         // IActionSeam.CreateTaskAsync, PATCHes the human-supplied FR-E5 fields (status/completed-date/base-date/
@@ -426,7 +430,7 @@ public static class CommunicationModule
 
     /// <summary>
     /// Association Engine (ADR-045 / FR-09/FR-10): the pure Graph→envelope boundary mapper, the ordered
-    /// IAssociationRung set (13 rungs) + IStructuralDetector set (4), the affinity learning loop, the
+    /// IAssociationRung set (14 rungs) + IStructuralDetector set (4), the affinity learning loop, the
     /// confidence→status gates, the tracking-token signer, and the envelope-only engine + inbound processor.
     /// Rungs are evaluated by ascending Order, so registration order is cosmetic. Behavior-neutral extraction
     /// (r3 task 026) — same registrations, lifetimes, and order as the original inline block.
@@ -462,6 +466,13 @@ public static class CommunicationModule
         // Dataverse, no AI (ADR-013). Best-effort/non-fatal (NFR-04): a forged/absent/deleted footer degrades to
         // no-match. Registered unconditionally (mirrors the other deterministic rungs; ADR-010).
         services.AddSingleton<IAssociationRung, TrackingTokenRung>();          // rung 0 — tracking-token reader
+        // rung 1 — inbound IP office mail (spaarke-ip-module-r1 task 033, FR-18). Finds office numbers (US 17/123,456, EP23123456.7,
+        // PCT/US2025/000100) in the text and matches each, by office and normalised number, to ONE right through IpRightNumberMatcher
+        // (the same matcher the rules engine's FR-31 office-notice detector calls; ADR-010 concrete Singleton). Auto-file-eligible
+        // (explicit-identifier tier); two or more rights, including a Unitary Patent beside its EP application, report Ambiguous and
+        // write nothing; a secure family's right is not proposed (task 032c storage). Deterministic, no AI.
+        services.AddSingleton<Sprk.Bff.Api.Services.Ip.IpRightNumberMatcher>();
+        services.AddSingleton<IAssociationRung, IpOfficeNumberRung>();         // rung 1 — IP office number
         services.AddSingleton<IAssociationRung, ThreadContinuityRung>();       // rung 1 — thread continuity
         services.AddSingleton<IAssociationRung, ParticipantCorrelationRung>(); // rung 2 — participant correlation
         // rung 3 — structural detectors (NFR-04: adding a detector is a new IStructuralDetector

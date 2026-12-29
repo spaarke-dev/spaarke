@@ -93,6 +93,20 @@ public class IOptionsDriftTests
                 + "A host that enables it supplies the key as a Key Vault reference. Gate: OnboardingModule.IsEnabled (registrations and route mapping).",
                 Gate: "Onboarding:Enabled"),
         },
+        ["OdpPollerOptions"] = new[]
+        {
+            new Guard("Rules:Connectors:Odp:ApiKeySecretName", Disposition.Exempt,
+                "OdpPollerOptionsValidator (spaarke-rules-engine-r1 task 502, ADR-018): required only when Rules:Connectors:Odp:Enabled=true (default false, no stamp channel sets it). "
+                + "The name of the Key Vault secret with the environment's own USPTO key; the other settings have valid defaults. Whoever turns the connector on for a stamp adds both.",
+                Gate: "Rules:Connectors:Odp:Enabled"),
+        },
+        ["TsdrPollerOptions"] = new[]
+        {
+            new Guard("Rules:Connectors:Tsdr:ApiKeySecretName", Disposition.Exempt,
+                "TsdrPollerOptionsValidator (spaarke-rules-engine-r1 task 503, ADR-018): required only when Rules:Connectors:Tsdr:Enabled=true (default false, no stamp channel sets it). "
+                + "The name of the Key Vault secret with the environment's own USPTO TSDR key; the other settings have valid defaults. Whoever turns the connector on for a stamp adds both.",
+                Gate: "Rules:Connectors:Tsdr:Enabled"),
+        },
         ["PublicConfigOptions"] = new[]
         {
             new Guard("PublicConfig:BffUrl", Disposition.Supplied,
@@ -136,6 +150,8 @@ public class IOptionsDriftTests
             new Guard("Customer:Id", Disposition.Supplied, "CustomerOptionsValidator (D-14, T238): required in Production. Manifest per_env_settings Customer__Id and customer.bicep Customer__Id."),
         },
         ["WorkforceIdentityOptions"] = Array.Empty<Guard>(), // WorkforceIdentityOptionsValidator checks the SHAPE of CustomerTenantIds elements only; an empty list is valid, so no key is demanded.
+        ["OnboardingAdminOptions"] = Array.Empty<Guard>(), // OnboardingAdminOptionsValidator (spaarke-data-onboarding-r1 task 036c): checks the SHAPE of values that are set (a team id, required once a team name or unit is set — uac-r2 K-a; a managed-identity staging endpoint, container, size cap); every key may be unset (an unset team refuses with 403 and unset staging answers 503 at call time), so no key is demanded.
+        ["OnboardingSignalOptions"] = Array.Empty<Guard>(), // OnboardingSignalOptionsValidator (spaarke-data-onboarding-r1 task 063): checks the SHAPE of the queue name, which defaults to the contract's onboarding-batch-signals; no key is demanded (the namespace is the BFF's existing ServiceBus:FullyQualifiedNamespace).
         ["IntakePipelineOptions"] = Array.Empty<Guard>(), // IntakePipelineOptionsValidator (spaarke-intake-pipeline-r1 task 021c-5): MaxSubjectsPerRun must be 1..3; the default 3 is valid, so no key is demanded.
         ["ContentUnderstandingOptions"] = Array.Empty<Guard>(), // ContentUnderstandingOptionsValidator (ebilling-r1 task 043): an empty Endpoint is valid (reader not configured -> FeatureDisabledException at call time); the other keys have valid defaults. It checks the SHAPE of values that are set, so no key is demanded.
         // FinanceOptionsValidator: tasks 092 and 124 retired both eBilling SPE container ids (no container key remains). Task 090 adds Finance:FileStore: an empty

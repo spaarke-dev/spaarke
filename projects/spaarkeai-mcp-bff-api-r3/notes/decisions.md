@@ -58,7 +58,7 @@ Checked against the SpaarkeMaster solution (`src/dataverse/solutions/SpaarkeMast
 | Type / Practice Area lookup columns | (schema fact, found during task authoring) | The spec named the target tables, not the columns. Matter Type = `sprk_mattertype` (→ `sprk_mattertype_ref`); Practice Area = `sprk_practicearea` on both tables (→ `sprk_practicearea_ref`); Project Type = `sprk_projecttype_ref` (column carries the table name). `RecordTableRules.cs:219/:248`. Spec FR-14 corrected |
 
 | MCP route body limit value (spike 001, 2026-12-12) | DECIDED — owner 2026-12-12: **48 MiB** (50,331,648 bytes); supersedes D-004's "about 42 MB" | D-004 says about 42 MB; 30 MiB of files base64-encoded is 41.9 MB, and host JSON escaping could add up to ~4 MB. Spike recommends at least 48 MiB until task 039 measures. |
-| Redis capacity for drafts (task 011, 2026-12-12) | OPEN — owner, before deploy 019 | Bicep default Balanced_B0 (~0.5 GB, AllKeysLRU). A full 30 MB draft is ~40 MB of JSON, so about a dozen concurrent full drafts could evict other features' cache keys. Confirm tier and expected volume. |
+| Redis capacity for drafts (task 011, 2026-12-12) | OPEN — owner; put to the owner 2026-12-23, issue #4586 | Bicep default Balanced_B0 (~0.5 GB, AllKeysLRU). A full 30 MB draft is ~40 MB of JSON, so about a dozen concurrent full drafts could evict other features' cache keys. Confirm tier and expected volume. |
 
 ## Task 022 — staged-file save: reuse decision (step 1, 2026-12-12) — BLOCKED on an escalation
 
@@ -203,3 +203,7 @@ Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widge
 ## Task 043 publish size (2026-12-14)
 
 Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widget pages built: master merge-base 42.864 MB → 043 commit 93c2ca4d95 43.034 MB (+0.170 MB project total; 043 itself +0.023 MB over 042's 43.011). No package change; no new CVE.
+
+## NFR-01 — a create with about 30 MB of files may exceed 30 s (owner, 2026-12-29)
+
+Owner accepted: `spaarke_commit_record_create` with a draft near the file limit (5 files, about 30 MB) may take longer than the 30 s target. Measured on DEV: 33.3 s (build 109) and 29.5 s (build 110). Copilot stops waiting at about 30 s; since PR 4870 the server finishes, keeps every file, and the form asks again and shows the result, with one record. Every other tool call keeps the 30 s target. Rejected: saving the files in a background job (files would appear on the record later; more to build and test).

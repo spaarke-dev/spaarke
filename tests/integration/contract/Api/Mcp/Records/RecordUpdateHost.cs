@@ -360,7 +360,7 @@ internal sealed class UpdateUserClient : IDataverseUserClient
     public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
     {
         Reads.Add(relativePath);
-        return relativePath.StartsWith("EntityDefinitions(", StringComparison.Ordinal)
+        return relativePath.StartsWith("EntityDefinitions(", StringComparison.Ordinal) || StubUserClient.IsLookup(relativePath)
             ? Records.GetAsync(relativePath, cancellationToken)
             : Lookups.GetAsync(relativePath, cancellationToken);
     }

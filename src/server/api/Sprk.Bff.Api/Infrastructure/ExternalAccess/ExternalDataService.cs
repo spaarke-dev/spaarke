@@ -2298,7 +2298,7 @@ public class ExternalDataService
     {
         if (eventId == Guid.Empty)
             throw new ArgumentException("Event id must be a non-empty GUID.", nameof(eventId));
-        var filter = Uri.EscapeDataString($"sprk_eventid eq {eventId}");
+        var filter = Uri.EscapeDataString($"sprk_eventid eq {eventId} and {DataverseWebApiService.NoDocketCandidates}");
         return $"sprk_events?$filter={filter}&$select={EventSelect()}";
     }
 
@@ -2771,6 +2771,10 @@ public class ExternalDataService
             var decision = await hideInvoices(caller, asked, ct).ConfigureAwait(false);
             return (decision, decision.Faulted);
         }
+        catch (RootTypeNotComposedException)
+        {
+            throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
@@ -2885,6 +2889,10 @@ public class ExternalDataService
             var decision = await ExternalInvoiceVisibility.DecideAsync(asked, InvoiceVisibilityReadersOver(rootFlags, firms.Firms), ct);
             LogInvoiceVisibilityCost("external", asked.Count, decision);
             return decision;
+        }
+        catch (RootTypeNotComposedException)
+        {
+            throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -3327,8 +3335,16 @@ public class ExternalDataService
                 continue;
             }
 
-            resolved[parent] = answer.Tops
-                .Where(t => Sprk.Bff.Api.Services.Access.SecureChildLineage.IsRoot(t.Table))
+            var roots = answer.Tops.Where(t => Sprk.Bff.Api.Services.Access.SecureChildLineage.IsRoot(t.Table)).ToList();
+            if (roots.Any(t => !ExternalGrantRoot.TryTypeOf(t.Table, out _)))
+            {
+                // spaarke-ip-module-r1 task 030: a parent under a secure root no grant can name (the IP family) is never an
+                // external caller's: held as undetermined, so every row filed under it is withheld (fail closed).
+                undetermined++;
+                continue;
+            }
+
+            resolved[parent] = roots
                 .Select(t => (RootTypeOf(t.Table), t.Id))
                 .Distinct()
                 .ToList();
@@ -3344,8 +3360,9 @@ public class ExternalDataService
         return new LiveParentRootsRead(resolved, faulted);
 
         static ExternalGrantRootType RootTypeOf(string table) =>
-            Enum.GetValues<ExternalGrantRootType>()
-                .First(t => string.Equals(ExternalGrantRoot.LogicalNameFor(t), table, StringComparison.OrdinalIgnoreCase));
+            ExternalGrantRoot.TryTypeOf(table, out var type)
+                ? type
+                : throw new InvalidOperationException($"'{table}' is no external grant root (filtered above).");
     }
 
     /// <summary>Task 187: the answer of <see cref="CheckLiveParentsAsync"/>.</summary>
@@ -3619,7 +3636,8 @@ public class ExternalDataService
                 "Events can only be listed for a project, matter or work assignment. None/Ambiguous are deny states - a "
                 + "caller reaching here with one has skipped its authorization gate.");
 
-        var filter = Uri.EscapeDataString($"{binding.LookupValueAttribute} eq {rootId}");
+        // Rules engine task 500b: a docket candidate is not an event yet; one without a type code stays.
+        var filter = Uri.EscapeDataString($"{binding.LookupValueAttribute} eq {rootId} and {DataverseWebApiService.NoDocketCandidates}");
         // Task 105: no $top (it suppresses @odata.nextLink); the primary key breaks due-date ties so pages never overlap.
         return $"sprk_events?$filter={filter}&$select={EventSelect()}&$orderby=sprk_duedate asc,sprk_eventid asc";
     }

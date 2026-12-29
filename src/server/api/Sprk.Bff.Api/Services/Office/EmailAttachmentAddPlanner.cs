@@ -119,6 +119,10 @@ public class EmailAttachmentAddPlanner
         /// </summary>
         public IReadOnlyList<string> NotStored { get; init; } = Array.Empty<string>();
 
+        /// <summary>Task 171: the add was accepted only because Spaarke itself keeps the <c>.eml</c> in the shared email archive
+        /// (set by the save; <c>UploadFinalizationPayload.BesideArchivedEml</c>).</summary>
+        public bool BesideArchivedEml { get; init; }
+
         /// <summary>
         /// Task 141 review: the names the selection asked for that the stored <c>.eml</c> DOES hold but an email save never
         /// creates a document for: the noise filter drops them (<see cref="AttachmentFilterService"/>: a calendar file, a
@@ -534,8 +538,10 @@ public class EmailAttachmentAddPlanner
     /// queued an attachments-only finalization (<see cref="AttachmentsQueuedPhase"/>). A read that faults throws: the caller
     /// answers the save as a duplicate.
     /// </remarks>
+    /// <param name="emlDocumentId">The <c>.eml</c> <paramref name="job"/> created.</param>
     public async Task<bool> IsFinalizationPendingAsync(
         JobStatusResponse job,
+        Guid emlDocumentId,
         string idempotencyKey,
         CancellationToken cancellationToken)
     {
@@ -555,6 +561,17 @@ public class EmailAttachmentAddPlanner
             id: messageKey,
             version: UploadFinalizationWorker.ProcessedMarkVersion,
             ct: cancellationToken);
+        if (string.IsNullOrEmpty(mark))
+        {
+            // #4848: a first save that ended without all its attachments has finished too, and a re-save may add them at once.
+            mark = await _cache.GetAsync<string>(
+                UploadFinalizationWorker.TenantIdForCache(_configuration),
+                resource: UploadFinalizationWorker.ProcessedMarkResource,
+                id: UploadFinalizationWorker.EmailItselfDoneKey(messageKey, emlDocumentId),
+                version: UploadFinalizationWorker.ProcessedMarkVersion,
+                ct: cancellationToken);
+        }
+
         if (!string.IsNullOrEmpty(mark))
         {
             return false;
@@ -1255,6 +1272,22 @@ public class EmailAttachmentAddPlanner
         if (emlRow is null)
             return null;
 
+        var targets = TargetsOf(emlRow);
+        if (targets.Count == 0)
+            return null;
+
+        var permission = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+        var record = NonEmpty(emlRow.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
+        var withRecord = permission is not null && record is not null;
+        return new EmlFiling(
+            targets,
+            OwnerTeamOf(emlRow),
+            withRecord ? permission : null,
+            withRecord ? record : null);
+    }
+
+    private static Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsOf(Microsoft.Xrm.Sdk.Entity emlRow)
+    {
         var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in EmailDocumentFilingMap.OwnedColumns)
         {
@@ -1262,17 +1295,93 @@ public class EmailAttachmentAddPlanner
                 targets[column] = new Microsoft.Xrm.Sdk.EntityReference(link.LogicalName, link.Id);
         }
 
-        if (targets.Count == 0)
+        return targets;
+    }
+
+    private static bool IsFilingColumn(DocumentLinkField field) =>
+        EmailDocumentFilingMap.OwnedColumns.Contains(field.LogicalName, StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsPickColumn(DocumentLinkField field) => string.Equals(
+        DocumentAssociationMap.AssociationFieldFor(field.TargetEntityLogicalName)?.LogicalName, field.LogicalName,
+        StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A record link (an IP right, an agreement) that is neither filing nor pick: it can narrow the email, and a child would lose
+    /// it. Not the communication, which is carried, nor <c>sprk_email</c>, which names the email's own activity.</summary>
+    private static bool HasALinkNoCreateHereWrites(Microsoft.Xrm.Sdk.Entity emlRow) => DocumentLinkFields.All.Any(field =>
+        !IsFilingColumn(field) && !IsPickColumn(field) && field.LogicalName is not (RelatedCommunicationColumn or "sprk_email")
+        && emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(field.LogicalName) is { } link && link.Id != Guid.Empty);
+
+    private static List<(string Column, Microsoft.Xrm.Sdk.EntityReference Record)> PicksBesideTheFilingOf(Microsoft.Xrm.Sdk.Entity emlRow) =>
+        DocumentLinkFields.All
+            .Where(field => !IsFilingColumn(field) && IsPickColumn(field))
+            .Select(field => (field.LogicalName, Record: emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(field.LogicalName)))
+            .Where(link => link.Record is { } record && record.Id != Guid.Empty)
+            .Select(link => (link.LogicalName, link.Record!))
+            .ToList();
+
+    private static Guid? OwnerTeamOf(Microsoft.Xrm.Sdk.Entity emlRow) =>
+        emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(OwnerColumn) is { LogicalName: "team" } owner && owner.Id != Guid.Empty
+            ? owner.Id
+            : null;
+
+    /// <summary>
+    /// #4848: what a first save's RETRY gives its attachments: owner team, filing, communication and Access Permission of the <c>.eml</c>
+    /// row as it is now, which may have been re-filed, narrowed or made secure since the save queued <paramref name="payload"/>. As an
+    /// attachments add copies them (<see cref="FilingOf"/>), and also for an <c>.eml</c> that has no filing.
+    /// <see langword="null"/> when the row is gone or its children cannot be made like it: no owner team, a filing a create cannot
+    /// write, or an unknown level. A level the create cannot write (no level record, or no communication) makes the child Restricted.
+    /// A read that faults throws.
+    /// </summary>
+    internal static async Task<EmlNow?> AsTheEmlIsNowAsync(
+        IGenericEntityService entities, Guid emlDocumentId, UploadFinalizationPayload payload, CancellationToken cancellationToken)
+    {
+        var columns = DocumentLinkFields.LogicalNames.Concat(EmlFilingColumns).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var row = await entities.RetrieveAsync("sprk_document", emlDocumentId, columns, cancellationToken);
+        if (row is null || OwnerTeamOf(row) is not { } team)
             return null;
 
-        var owner = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(OwnerColumn);
-        var permission = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
-        var record = NonEmpty(emlRow.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
-        var withRecord = permission is not null && record is not null;
-        return new EmlFiling(
-            targets,
-            owner is { LogicalName: "team" } && owner.Id != Guid.Empty ? owner.Id : null,
-            withRecord ? permission : null,
-            withRecord ? record : null);
+        var targets = TargetsOf(row);
+        var communication = CommunicationOf(row);
+        var permission = row.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+        var record = NonEmpty(row.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
+        if (EmailFilingAtCreate.CopyOfEmlFiling(new EmlFiling(targets, team, permission, record)) is not { } copy
+            || HasALinkNoCreateHereWrites(row)
+            || Sprk.Bff.Api.Services.Access.SecureRootInheritance.RankOf(permission) < 0) // no known level
+        {
+            return null;
+        }
+
+        // What the create writes as the save's pick, not as the communication's filing: a pick the filing map does not own (a To Do),
+        // and any filing when there is no communication. It names one record, in the column the pick's map gives its table.
+        var picks = PicksBesideTheFilingOf(row);
+        if (communication is null)
+        {
+            picks.AddRange(targets.Select(target => (target.Key, target.Value!)));
+            targets.Clear();
+        }
+
+        if (picks.Count > 1
+            || (picks.Count == 1 && targets.Count > 0)
+            || picks.Any(pick => !string.Equals(
+                DocumentAssociationMap.AssociationFieldFor(pick.Record.LogicalName)?.LogicalName, pick.Column, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var pick = picks.Select(p => p.Record).SingleOrDefault();
+
+        // The after-create check (re-filed meanwhile?) of a save filed like its communication still runs, against the communication as
+        // the save planned it: a change since then marks the new document for the alignment pass.
+        if (targets.Count > 0 && communication == payload.RelatedCommunicationId
+            && payload.EmailFilingDecision is { Outcome: EmailFilingDecisionOutcome.Filed, PlannedOn: { } plannedOn })
+        {
+            copy = copy with { Outcome = EmailFilingDecisionOutcome.Filed, PlannedOn = plannedOn };
+        }
+
+        return new EmlNow(team, pick?.LogicalName, pick?.Id, communication, communication is null ? null : copy);
     }
+
+    /// <summary>#4848: <see cref="AsTheEmlIsNowAsync"/>'s answer. The association is the record written as the save's pick, if any.</summary>
+    internal sealed record EmlNow(
+        Guid OwnerTeam, string? AssociationType, Guid? AssociationId, Guid? Communication, EmailFilingDecisionPayload? Filing);
 }

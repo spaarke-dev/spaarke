@@ -24,7 +24,6 @@
       "AM",
       "AP",
       "AU",
-      "AZ",
       "BG",
       "BW",
       "BY",
@@ -40,7 +39,6 @@
       "FI",
       "GB",
       "GE",
-      "GM",
       "HR",
       "HU",
       "ID",
@@ -49,8 +47,6 @@
       "KG",
       "KR",
       "KZ",
-      "LR",
-      "LS",
       "MA",
       "MD",
       "MK",
@@ -65,24 +61,19 @@
       "SE",
       "SK",
       "SL",
-      "SM",
       "SY",
       "TM",
-      "TT",
-      "TZ",
       "UA",
-      "UG",
       "UZ",
       "VC",
       "VN",
       "WS",
-      "ZA",
-      "ZW"
+      "ZA"
     ],
     "ipTypes": ["PATENT", "UTILITY_MODEL"]
   },
   "match": {
-    "trigger": "ASSET.FILING.RECORDED",
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
     "tests": [
       {
         "attr": "asset.filingType.routeCode",

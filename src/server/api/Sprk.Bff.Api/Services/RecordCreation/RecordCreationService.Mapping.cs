@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
 
@@ -111,6 +112,18 @@ internal sealed partial class RecordCreationService
 
         /// <summary>Task 064c: how many mapped values step 5 wrote without the caller's checks (for the step trace).</summary>
         public int CopiedWithoutCallerChecks { get; init; }
+
+        /// <summary>
+        /// DEF-31: the source is the family a right is filed under, and these are the columns it gave no value that landed, but that are
+        /// recorded all the same (<see cref="FamilyValuesNotFilled"/>). <c>null</c>: the source is anything else, and nothing is recorded.
+        /// </summary>
+        public IReadOnlyList<IpFamilyValues.Candidate>? FamilyValues { get; init; }
+
+        /// <summary>
+        /// DEF-31: the family's values may be copied to any right: it is not secure, and its Access Permission was read as not Restricted. When it
+        /// is not so, only a mapped value that is still in the row says that they may be copied to this one.
+        /// </summary>
+        public bool FamilyIsOpen { get; init; }
 
         public static MappingStep Unmapped(DataverseWriteItemMapper.MappedItem caller) => new(caller, NoMappedValues, null);
 
@@ -446,15 +459,17 @@ internal sealed partial class RecordCreationService
 
         var engineWarnings = new List<string>();
         var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var writtenBy = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         CreateTimeFieldMapping.ApplyFillOnly(
             copyable, target, masked, protectedColumns, engineWarnings, _logger,
             moneyAttributes: moneyAttributes,
-            mappedColumns: written);
+            mappedColumns: written,
+            writtenBy: writtenBy);
         warnings.AddRange(engineWarnings.Select(w => new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, null, w)));
 
         // Task 067 (C3, C7): from the filing record, a rule that reads an access-model column is named (it copies only what the
         // caller can read: the same words whatever the source holds), and each value copied past the caller's column view is
-        // logged by rule, source and target column (never the value).
+        // logged by rule, source and target column (never the value; below, once it is known to fit its column).
         if (sourceIsFilingRecord && masked is not null)
         {
             foreach (var accessModelTarget in AccessModelSourceColumns.TargetsOfRulesReadingOne(copyable))
@@ -462,8 +477,6 @@ internal sealed partial class RecordCreationService
                 warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, accessModelTarget,
                     AccessModelSourceColumns.ReadAsTheCallerWarning(accessModelTarget)));
             }
-
-            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, written);
         }
 
         // Each column a secured-source rule would still have filled (the engine decides, on a copy of the row, after the copyable
@@ -492,6 +505,28 @@ internal sealed partial class RecordCreationService
                 warnings.Add(new RecordCreationWarning(RecordCreationWarning.MappingRuleSkippedCode, column,
                     EmailDocumentMappingTargets.SkipWarning(column)));
             }
+        }
+
+        // DEF-31: what a right's record of its family's values says of the columns this step does not fill.
+        if (sourceIsFilingRecord && IpFamilyValues.Tracks(table)
+            && string.Equals(source.EntityLogicalName, IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase))
+        {
+            var usable = copyable.Where(r => !string.IsNullOrWhiteSpace(r.TargetField)
+                && attributes.TryGetValue(r.TargetField.Trim(), out var type) && type.ValidForCreate
+                && !protectedColumns.Contains(r.TargetField.Trim())).ToList();
+            unmapped = unmapped with
+            {
+                FamilyValues = FamilyValuesNotFilled(usable, callersOwnRow, written, reads.AppRead, row =>
+                {
+                    var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    CreateTimeFieldMapping.ApplyFillOnly(
+                        usable, row, masked, protectedColumns, [], _logger, moneyAttributes: moneyAttributes, mappedColumns: wouldFill);
+                    wouldFill.RemoveWhere(c => !row.Attributes.TryGetValue(c, out var value) || !Fits(attributes[c].Type, value));
+                    return wouldFill;
+                }),
+                FamilyIsOpen = early.Verdict == MappingSourceCopyVerdict.Allowed
+                    && MappingSourceAccessOf(source.EntityLogicalName, reads.AppRead) is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted,
+            };
         }
 
         if (written.Count == 0)
@@ -523,9 +558,15 @@ internal sealed partial class RecordCreationService
             else
                 notWritten = CannotTakeValue;
 
-            if (notWritten is not null)
-                warnings.Add(Dropped(column, notWritten));
+            if (notWritten is null)
+                continue;
+
+            warnings.Add(Dropped(column, notWritten));
+            writtenBy.Remove(column);
         }
+
+        if (sourceIsFilingRecord && masked is not null)
+            MappingSourceCallerMask.LogCopiesPastTheMask(_logger, "create", source.EntityLogicalName, copyable, writtenBy);
 
         if (values.Count == 0)
             return unmapped;
@@ -537,7 +578,63 @@ internal sealed partial class RecordCreationService
             Gate = gate,
             FromFilingParent = sourceIsFilingRecord,
             CopiedFromFilingParent = sourceIsFilingRecord ? CopiedOnly(copyable, values.Keys) : NoDefaultColumns,
+            FamilyValues = unmapped.FamilyValues,
+            FamilyIsOpen = unmapped.FamilyIsOpen,
         };
+    }
+
+    /// <summary>
+    /// DEF-31: of the columns the family's rules target and this create does not fill, those whose entry is known all the same:
+    /// <list type="bullet">
+    /// <item>the family has nothing for it (every source column of its rules is empty, as the application read them) and the caller sent
+    /// no value: the entry says "nothing";</item>
+    /// <item>the caller named it as empty and the mapping leaves it so (the engine does for a choice and a yes/no; any other type it
+    /// fills): the entry is the family's value, so the column reads as emptied on the right;</item>
+    /// <item>the caller sent a value and the family's was evaluated: when the two differ, also when the family has nothing, the column was typed
+    /// over; when they are the same, its entry is that of any value the family gave.</item>
+    /// </list>
+    /// A value of the family's that was not mapped for any reason has no entry. The callers whose source is the family send only what the request
+    /// held; a value the server adds is added after this step, and is not in <paramref name="callersRow"/>.
+    /// </summary>
+    /// <param name="fill">Runs the rules on a row and answers the columns they fill it with.</param>
+    private static List<IpFamilyValues.Candidate> FamilyValuesNotFilled(
+        IReadOnlyCollection<FieldMappingRuleEntity> rules, Entity callersRow, IReadOnlySet<string> written, Entity? familyRead,
+        Func<Entity, IReadOnlySet<string>> fill)
+    {
+        bool IsEmpty(Entity? row, string column) =>
+            row is not null && (!row.Attributes.TryGetValue(column, out var value) || IpFamilyValues.Canonical(value) == IpFamilyValues.Empty);
+
+        static bool IsTheSame(object? sent, object? familys) =>
+            IpFamilyValues.KindOf(familys) is { } kind && IpFamilyValues.Canonical(sent, kind) is { } one && one == IpFamilyValues.Canonical(familys, kind);
+
+        var candidates = new List<IpFamilyValues.Candidate>();
+        var emptied = CopyOf(callersRow);
+        foreach (var target in rules.GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            if (written.Contains(target.Key))
+                continue;
+
+            if (target.All(r => CreateTimeFieldMapping.CollectSourceColumns([r]) is { Count: > 0 } sources && sources.All(s => IsEmpty(familyRead, s))))
+            {
+                candidates.Add(IsEmpty(callersRow, target.Key)
+                    ? new IpFamilyValues.Candidate(target.Key, null)
+                    : IpFamilyValues.Candidate.TypedOverInTheCreate(target.Key));
+            }
+            else if (callersRow.Attributes.ContainsKey(target.Key))
+                emptied.Attributes.Remove(target.Key);
+        }
+
+        if (emptied.Attributes.Count < callersRow.Attributes.Count)
+        {
+            var filled = fill(emptied);
+            candidates.AddRange(callersRow.Attributes
+                .Where(a => filled.Contains(a.Key) && !written.Contains(a.Key))
+                .Select(a => IsEmpty(callersRow, a.Key) ? new IpFamilyValues.Candidate(a.Key, emptied[a.Key], null)
+                    : IsTheSame(a.Value, emptied[a.Key]) ? new IpFamilyValues.Candidate(a.Key, emptied[a.Key])
+                    : IpFamilyValues.Candidate.TypedOverInTheCreate(a.Key)));
+        }
+
+        return candidates;
     }
 
     /// <summary>
@@ -851,7 +948,7 @@ internal sealed partial class RecordCreationService
 
         if (rule.PreWriteRules.Count > 0)
         {
-            var preWrite = await RunPreWriteRulesAsync(table, rule, user, stripped, noun, ct).ConfigureAwait(false);
+            var preWrite = await RunPreWriteRulesAsync(table, rule, user, displaced.Me, stripped, noun, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
                 return (preWriteRefusal, item, mappedValues, defaultColumns);
 
@@ -1078,6 +1175,25 @@ internal sealed partial class RecordCreationService
         $"This {noun} can't be created with values copied from a secure record, because it would not be secure. " +
         $"Create it as secure, or file it under a different record.");
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 034 (rules engine requirement 2026-12-08): the refusal for a create whose mapping names a purpose
+    /// not on <see cref="CreateTimeFieldMapping.KnownPurposes"/> (400, <see cref="RecordCreationRefusal.MappingPurposeUnknownCode"/>),
+    /// asked before anything is read or written. <see langword="null"/> when the create names no purpose or a known one. The
+    /// same typed refusal for the REST route and an in-process caller, never an exception. The detail names the codes, never the
+    /// value given.
+    /// </summary>
+    internal static RecordCreationRefusal? MappingPurposeRefusal(RecordCreationRequest request) =>
+        request.Mapping is { Purpose: { } named } && !CreateTimeFieldMapping.TryNormalizePurpose(named, out _)
+            ? MappingPurposeUnknown
+            : null;
+
+    /// <summary>Task 034: the one refusal for an unknown mapping purpose (also the child-record route's for a purpose with no
+    /// mapping to apply it to, in its own words there).</summary>
+    internal static readonly RecordCreationRefusal MappingPurposeUnknown = new(
+        RecordCreationRefusalKind.Invalid, RecordCreationRefusal.MappingPurposeUnknownCode,
+        "The field-mapping purpose is not one this service knows, so nothing was created. Known purposes: " +
+        string.Join(", ", CreateTimeFieldMapping.KnownPurposes.Order(StringComparer.Ordinal)) + ".");
+
     private static RecordCreationRefusal MappingSourceCheckFailed(string noun) => new(
         RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
         $"A check before the {noun} was created could not be completed, so it was not created. Try again later.");
@@ -1124,12 +1240,27 @@ internal sealed partial class RecordCreationService
         var warnings = new List<RecordCreationWarning>();
 
         // The profile is keyed by the two TABLES, so whether it exists says nothing about the source record.
+        // spaarke-ip-module-r1 task 034: and by the purpose the flow named, when it named one (CreateTimeFieldMapping.SelectProfile:
+        // that purpose's profile, else the pair's blank one). With no purpose named, the read is the pair read it always was. An
+        // unknown purpose was refused before step 1 (MappingPurposeRefusal); reaching here with one is a fault, never the pair read.
         FieldMappingProfileEntity? profile;
         try
         {
-            profile = await _appOnly
-                .GetFieldMappingProfileWithRulesAsync(source.EntityLogicalName, table, activeRulesOnly: true, ct)
-                .ConfigureAwait(false);
+            if (mapping.Purpose is null)
+            {
+                profile = await _appOnly
+                    .GetFieldMappingProfileWithRulesAsync(source.EntityLogicalName, table, activeRulesOnly: true, ct)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                if (!CreateTimeFieldMapping.TryNormalizePurpose(mapping.Purpose, out var purpose))
+                    throw new InvalidOperationException("An unknown mapping purpose reached the profile read.");
+                var candidates = await _appOnly
+                    .GetFieldMappingProfilesForPurposeWithRulesAsync(source.EntityLogicalName, table, purpose, activeRulesOnly: true, ct)
+                    .ConfigureAwait(false);
+                profile = CreateTimeFieldMapping.SelectProfile(candidates, purpose);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1157,6 +1288,15 @@ internal sealed partial class RecordCreationService
         // Task 018b-K2: a rule aimed at a column an app-only write is refused (InheritedAccessPermission.RefuseAppOnlyWrite) is
         // dropped with a warning that names the column and the refusal code. Mapping never refuses (FR-08).
         rules = DropAppOnlyRefusedRules(table, rules, warnings);
+        // spaarke-ip-module-r1: a rule that reads a right's value record is dropped with a warning, before a source column is collected.
+        warnings.AddRange(rules.Where(IpFamilyValues.IsReadBy).Select(r => new RecordCreationWarning(
+            RecordCreationWarning.MappingRuleSkippedCode, r.TargetField, IpFamilyValues.RuleSkippedWarning(r.TargetField))));
+        rules.RemoveAll(IpFamilyValues.IsReadBy);
+        // And a rule that reads a column that is never copied from the source's table (AccessModelSourceColumns.NeverCopied).
+        var (applied, notApplied) = AccessModelSourceColumns.SplitNeverCopied(source.EntityLogicalName, rules);
+        warnings.AddRange(AccessModelSourceColumns.TargetsOf(notApplied).Select(target => new RecordCreationWarning(
+            RecordCreationWarning.MappingRuleSkippedCode, target, AccessModelSourceColumns.NotCopiedWarning(target))));
+        rules = [.. applied];
         if (rules.Count == 0)
             return MappingReads.Nothing(warnings);
 

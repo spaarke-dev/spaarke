@@ -25,7 +25,10 @@ public interface ICommunicationDataverseService
     /// </summary>
     Task<(Guid Id, bool WasDuplicate)> CreateCommunicationRaceProofAsync(
         Entity communication, string? internetMessageId, CancellationToken ct = default);
-    Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default);
+
+    /// <summary>An active contact with this email address (<c>emailaddress1</c>), or null.</summary>
+    /// <param name="reportFailedLookup">Told when a second active contact has the address; the answer is still one of them.</param>
+    Task<Entity?> QueryContactByEmailAsync(string emailAddress, CancellationToken ct = default, Action? reportFailedLookup = null);
 
     /// <summary>
     /// Resolves active <c>contact</c> records whose <c>fullname</c> EXACTLY matches <paramref name="fullName"/>
@@ -45,9 +48,19 @@ public interface ICommunicationDataverseService
     /// populated by the R3 membership Phase-2 write paths). Used by the participant-correlation rung.
     /// </summary>
     Task<IReadOnlyList<Entity>> QueryContactMembershipsAsync(Guid contactId, CancellationToken ct = default);
-    Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default);
-    Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default);
-    Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default);
+
+    /// <summary>An active account with this email domain (<c>sprk_domain</c>), or null.</summary>
+    /// <param name="reportFailedLookup">Told when a second active account has the domain; the answer is still one of them.</param>
+    Task<Entity?> QueryAccountByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null);
+
+    /// <summary>An active organization with this email domain (<c>sprk_domain</c>), or null.</summary>
+    /// <param name="reportFailedLookup">Told when a second active organization has the domain; the answer is still one of them.</param>
+    Task<Entity?> QueryOrganizationByDomainAsync(string domain, CancellationToken ct = default, Action? reportFailedLookup = null);
+
+    /// <summary>An active matter with this reference number, or null.</summary>
+    /// <param name="reportFailedLookup">Told when a second active matter has the number; the answer is still one of them.</param>
+    Task<Entity?> QueryMatterByReferenceNumberAsync(string referenceNumber, CancellationToken ct = default, Action? reportFailedLookup = null);
+
     Task<Entity?> QueryRecordTypeRefAsync(string entityLogicalName, CancellationToken ct = default);
 
     /// <summary>

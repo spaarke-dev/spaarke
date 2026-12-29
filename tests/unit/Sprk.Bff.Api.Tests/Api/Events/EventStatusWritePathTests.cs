@@ -199,7 +199,15 @@ public class EventStatusWritePathTests
             new DefaultHttpContext { RequestServices = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(new Microsoft.Extensions.DependencyInjection.ServiceCollection()) },
             dv.Object, new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             // Task 098: an unresolvable caller dates the completion by UTC (the date itself is pinned in EventDateOnlyTests).
-            UnresolvedCaller(), Mock.Of<IGenericEntityService>(), log, default);
+            UnresolvedCaller(), AnOrdinaryEvent(), log, default);
+
+    /// <summary>rules-engine task 405b: the completion's renewal-task check reads a person's ordinary event.</summary>
+    private static IGenericEntityService AnOrdinaryEvent()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        new Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads().On(entities);
+        return entities.Object;
+    }
 
     private static Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver UnresolvedCaller()
     {

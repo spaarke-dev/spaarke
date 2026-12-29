@@ -166,12 +166,12 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
     [Fact]
     public async Task SendEmail_AGraphRefusalMarkedNotSent_IsReturnedWithItsCodeAndStatus_StoresNothing_AndTheSameKeySendsLater()
     {
-        _world.SendThrough = (_, _, _) => throw GraphSendFailed(429, "NotSent", "Graph API error: throttled");
+        _world.SendThrough = (_, _, _) => throw GraphSendFailed(429, "NotSent", "The email was not sent: the mail service refused it. Reference: c-1");
         var arguments = Arguments();
 
         var refused = await _world.SendAsync(_world.CallerContext(), arguments);
 
-        ErrorOf(refused).Should().Be(("GRAPH_SEND_FAILED", StatusCodes.Status429TooManyRequests, "Graph API error: throttled"));
+        ErrorOf(refused).Should().Be(("GRAPH_SEND_FAILED", StatusCodes.Status429TooManyRequests, "The email was not sent: the mail service refused it. Reference: c-1"));
         (await StoredAsync(KeyOf(arguments))).Should().BeNull();
         _world.SendThrough = null;
         TextOf(await _world.SendAsync(_world.CallerContext(), arguments)).Should().Be(SendEmailTool.SentText);
@@ -650,7 +650,7 @@ public sealed class SendEmailToolTests : IClassFixture<CommunicationRecordAuthor
     /// The <c>GRAPH_SEND_FAILED</c> problem <see cref="EmailChannelSender"/> throws, with its <c>sendOutcome</c> (a string, as the sender
     /// stores it, or a JSON element).
     /// </summary>
-    private static SdapProblemException GraphSendFailed(int status, object sendOutcome, string detail = "Graph API error") =>
+    private static SdapProblemException GraphSendFailed(int status, object sendOutcome, string detail = "The mail service did not confirm that the email was sent.") =>
         new("GRAPH_SEND_FAILED", "Email Send Failed", detail, status,
             new Dictionary<string, object> { ["correlationId"] = "c", [EmailChannelSender.SendOutcomeExtension] = sendOutcome });
 

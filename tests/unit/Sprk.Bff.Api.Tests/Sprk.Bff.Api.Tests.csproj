@@ -123,6 +123,16 @@
     <Compile Include="..\..\integration\auth\**\*.cs" LinkBase="AuthTests" />
   </ItemGroup>
 
+  <!-- spaarke-rules-engine-r1 task 405t: the rule validator's own case table, so that the release import is tested with every code the
+       validator has (ReleaseContentImportTests). Linked, not copied: a case added for a new code is posted to the import too. -->
+  <ItemGroup>
+    <Compile Include="..\Spaarke.Rules.Tests\Validation\ValidatorCases.cs" LinkBase="RulesValidatorCases" />
+    <Compile Include="..\Spaarke.Rules.Tests\Validation\ReleaseCases.cs" LinkBase="RulesValidatorCases" />
+    <Compile Include="..\Spaarke.Rules.Tests\Validation\ValidationFixtures.cs" LinkBase="RulesValidatorCases" />
+    <Compile Include="..\Spaarke.Rules.Tests\Model\RuleTestContent.cs" LinkBase="RulesValidatorCases" />
+    <Compile Include="..\Spaarke.Rules.Tests\Bundles\UnknownMarkerCases.cs" LinkBase="RulesValidatorCases" />
+  </ItemGroup>
+
   <!-- appnotification option-set snapshot compared with AppNotificationOptions by AppNotificationOptionsTests. -->
   <ItemGroup>
     <Content Include="Services\Fixtures\appnotification-options.snapshot.json" Link="Services\Fixtures\appnotification-options.snapshot.json">

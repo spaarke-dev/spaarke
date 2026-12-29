@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023d" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Held e-mail: remove the bells the row replaces</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>023 to 023c shown to work on dev</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Removes an existing alert: a mistake is silent</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Changes the same files as its neighbours</parallel-reason>
+    <deps>023, 023b, 023c, 028</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>2 hours</estimated-effort>
+  </metadata>
+  <prompt>Remove the bells for held e-mail that the row now covers, and keep the others.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>One alert per held e-mail situation, and none lost.</goal>
+  <context>
+    <background>Note 022, section 5, says which bells go and which stay. Requirements: FR-23.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingCommunicationJobHandler.cs</file>
+      <file role="modify">tests/integration/data-mutation/SystemAlerts/HeldEmailAlertTests.cs</file>
+      <file role="canonical-reference">projects/admin-monitoring-list-r1/notes/022-held-email.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="023" status="pending">Held e-mail: the row in the list</dependency>
+      <dependency task="023b" status="pending">Held e-mail: list, send again, remove</dependency>
+      <dependency task="023c" status="pending">Held e-mail: clickable list in the app</dependency>
+      <dependency task="028" status="pending">Step 2 on dev</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-23">Only the bells of HoldAsync and UnfinishedAsync go, except "intake refused". They go only where system alerts are switched on and the administrator group is set; elsewhere they ring as today.</constraint>
+    <constraint source="FR-23">The other bells about inbound e-mail and the setting Communication:OwnershipHoldAlertUserIds stay.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="022-held-email.md" location="projects/admin-monitoring-list-r1/notes/022-held-email.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Prove on dev, with one marked test e-mail per reason that can be produced, that the row, the list and the commands show and settle it.</step>
+    <step order="2">Remove the two bells under the condition above.</step>
+    <step order="3">Write the replacement tests; measure the publish size.</step>
+    <step order="4">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="5">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before the removal if any held e-mail cannot be found from the row, because administrators would no longer hear of it (FR-23). Leave the bells in place meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingCommunicationJobHandler.cs</existing>
+    <extension>Yes: this task only changes existing code.</extension>
+    <cost-of-doing-nothing>Administrators get two alerts for the same held e-mail.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingCommunicationJobHandler.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Tests: with system alerts on, a held e-mail gives the row and no separate bell; with them off, the bell rings as today.</criterion>
+    <criterion testable="true">The tests of the bells that stay are unchanged and pass.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

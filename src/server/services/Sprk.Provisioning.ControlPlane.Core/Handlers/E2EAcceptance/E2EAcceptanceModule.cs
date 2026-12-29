@@ -230,7 +230,8 @@ public static class E2EAcceptanceModule
             sp.GetRequiredService<IHttpClientFactory>().CreateClient(GridConfigurationRowVerifier.HttpClientName),
             sp.GetRequiredService<IOptions<AppConfigSeedOptions>>()));
         // #2429: H13's customer owner teams check — H7c's procedure over H7b's seam (ISecureRecordSetupDataverse, registered
-        // by AddH7bSecureRecordSetupHandler). Scoped: the seam is scoped.
+        // by AddH7bSecureRecordSetupHandler) — and the Direct message settings on both slots, over H4b's
+        // IAppServiceSettingsReader. Scoped: the seam is scoped.
         services.AddScoped<ICustomerOwnerTeamsVerifier, CustomerOwnerTeamsVerifier>();
         // #2300: H13's ontology-policy check. Read-only; shares H12b's definitions, compare, options and credential idiom.
         services.AddHttpClient(PolicyConfigurationVerifier.HttpClientName);

@@ -58,7 +58,7 @@ using Xunit;
 
 namespace Sprk.Provisioning.ControlPlane.Tests.Handlers;
 
-public sealed class H2aBicepInfraDeployHandlerTests
+public sealed partial class H2aBicepInfraDeployHandlerTests
 {
     private const string CustomerId = "acme";
     private const string RunId = "01j7q3zp-h2a-run";
@@ -71,7 +71,7 @@ public sealed class H2aBicepInfraDeployHandlerTests
         new("customer", "customer-arm-2026.10.01-1.json", TemplateDeclaring(ArmDeploymentRunner.RequiredOutputNames), BicepVer);
 
     private static string TemplateDeclaring(IEnumerable<string> outputNames) =>
-        "{\"resources\":[],\"outputs\":{" +
+        "{\"parameters\":{\"existingAppSettings\":{\"type\":\"secureObject\"}},\"resources\":[],\"outputs\":{" +
         string.Join(",", outputNames.Select(n => $"\"{n}\":{{\"type\":\"string\",\"value\":\"x\"}}")) + "}}";
     private const string ExpectedUamiRid = "/subscriptions/x/resourceGroups/rg-spaarke-acme-prod/providers/Microsoft.ManagedIdentity/userAssignedIdentities/sprk-acme-prod-uami";
 
@@ -1297,14 +1297,17 @@ public sealed class H2aBicepInfraDeployHandlerTests
 
     private static H2aBicepInfraDeployHandler BuildHandler(
         FakeRepository repo,
-        FakeBicepDeployRunner runner,
+        IBicepDeployRunner runner,
         FakeArmKeyVaultRefProbe probe,
-        FakeUpgradeDriftDetector driftDetector,
+        IUpgradeDriftDetector driftDetector,
         ArmTemplateInspector inspector,
         string? runNotesDir = null,
         FakeResourceNameAvailabilityProbe? nameProbe = null,
-        BicepInfraDeployOptions? optionsOverride = null)
+        BicepInfraDeployOptions? optionsOverride = null,
+        FakeAppServiceSettings? settings = null,
+        Microsoft.Extensions.Logging.ILogger<H2aBicepInfraDeployHandler>? logger = null)
     {
+        settings ??= new FakeAppServiceSettings();
         var options = Options.Create(optionsOverride ?? new BicepInfraDeployOptions
         {
             RunNotesDirectory = runNotesDir
@@ -1316,8 +1319,8 @@ public sealed class H2aBicepInfraDeployHandlerTests
         // a Conflict-returning fake explicitly.
         var effectiveNameProbe = nameProbe ?? FakeResourceNameAvailabilityProbe.AllAvailable();
         return new H2aBicepInfraDeployHandler(
-            repo, runner, probe, driftDetector, inspector, effectiveNameProbe, options,
-            NullLogger<H2aBicepInfraDeployHandler>.Instance);
+            repo, runner, probe, driftDetector, inspector, effectiveNameProbe, settings, settings, options,
+            logger ?? NullLogger<H2aBicepInfraDeployHandler>.Instance);
     }
 
     private static HandlerEnvelope BuildEnvelope() => new()

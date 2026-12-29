@@ -109,6 +109,7 @@ describe('recordCreateFetch', () => {
         draftId: DRAFT_ID,
         recordType,
         prefill: neverPrefill,
+        recheck: { everyMs: 1, forMs: 0 },
         onCommitted: committed,
       })(`${BFF_BASE_URL}/api/v1/child-records/sprk_${recordType}`, { method: 'POST', body: '{"x":"y"}' });
       expect(response.status).toBe(500);
@@ -119,6 +120,85 @@ describe('recordCreateFetch', () => {
       expect(body.reasonCode).toBe(reasonCode);
       expect(committed).not.toHaveBeenCalled();
     }
+  });
+
+  it('asks the same commit again after no answer and while the server still runs it, then reports the one create', async () => {
+    const answers: Array<() => ToolAnswer | Promise<ToolAnswer>> = [
+      () => Promise.reject(new Error('host limit')),
+      () => toolError('mcp.idempotency_in_progress', 'Still running.', 409),
+      () => ok({ id: RECORD_ID, number: 'MAT-1', title: 'Acme', consoleLink: 'https://x.example/r', warnings: [] }),
+    ];
+    const asked: unknown[] = [];
+    const transport = createWidgetMcpTransport((async (name: string, args: unknown) => {
+      asked.push({ name, args });
+      return answers[asked.length - 1]();
+    }) as never);
+    const committed = jest.fn();
+    const events: string[] = [];
+    const response = await createRecordCreateFetch({
+      callTool: transport.callTool,
+      draftId: DRAFT_ID,
+      recordType: 'matter',
+      prefill: neverPrefill,
+      recheck: { everyMs: 1, forMs: 5_000 },
+      onCommitted: committed,
+      onCommitStart: () => events.push('start'),
+      onCommitEnd: () => events.push('end'),
+    })(`${BFF_BASE_URL}/api/v1/child-records/sprk_matter`, { method: 'POST', body: '{"x":"y"}' });
+    expect(response.status).toBe(200);
+    expect(asked).toHaveLength(3);
+    expect(asked[0]).toEqual({ name: COMMIT_TOOL, args: { draftId: DRAFT_ID, action: 'commit', payload: { x: 'y' } } });
+    expect(asked[1]).toEqual(asked[0]);
+    expect(asked[2]).toEqual(asked[0]);
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['start', 'end']);
+  });
+
+  const created = ok({ id: RECORD_ID, number: 'MAT-1', title: 'Acme', consoleLink: 'https://x.example/r', warnings: [] });
+  const inProgress = toolError('mcp.idempotency_in_progress', 'Still running.', 409);
+  const unavailable = toolError('mcp.idempotency_unavailable', 'Nothing was created.', 503);
+  const hostText: ToolAnswer = { isError: true, content: [{ type: 'text', text: 'Request timed out' }] };
+  const commitWith = async (answers: ToolAnswer[], forMs: number) => {
+    let n = 0;
+    const host = fakeHost(() => answers[Math.min(n++, answers.length - 1)]);
+    const response = await createRecordCreateFetch({
+      callTool: createWidgetMcpTransport(host.callTool as never).callTool,
+      draftId: DRAFT_ID,
+      recordType: 'matter',
+      prefill: neverPrefill,
+      recheck: { everyMs: 1, forMs },
+    })(`${BFF_BASE_URL}/api/v1/child-records/sprk_matter`, { method: 'POST', body: '{"x":"y"}' });
+    return { response, calls: n };
+  };
+
+  it.each([
+    ['the host reports its limit as a text-only error', [hostText, created]],
+    ['a later ask meets a cache fault', [inProgress, unavailable, created]],
+  ])('goes on asking when %s', async (_n, answers) => {
+    const { response, calls } = await commitWith(answers, 5_000);
+    expect(response.status).toBe(200);
+    expect(calls).toBe(answers.length);
+  });
+
+  it.each([
+    ['still running', [inProgress]],
+    ['a cache fault after no answer', [hostText, unavailable]],
+  ])('says the record may exist when the wait ends with %s', async (_n, answers) => {
+    const { response } = await commitWith(answers, 20);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({ detail: commitUnknownDetail('matter') });
+  });
+
+  it('keeps a cache fault on the FIRST ask as the tool wrote it: nothing ran', async () => {
+    const { response, calls } = await commitWith([unavailable], 5_000);
+    expect(calls).toBe(1);
+    expect(await response.json()).toMatchObject({ detail: 'Nothing was created.' });
+  });
+
+  it('does not ask again after a refusal', async () => {
+    const host = fakeHost(() => toolError('record.draft_not_found', 'No draft with that id was found.', 404));
+    await build(host)(`${BFF_BASE_URL}/api/v1/child-records/sprk_matter`, { method: 'POST', body: '{"x":"y"}' });
+    expect(host.calls).toHaveLength(1);
   });
 
   it('keeps a domain commit failure as the tool wrote it (the unknown-outcome text is for no answer only)', async () => {

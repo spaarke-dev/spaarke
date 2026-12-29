@@ -1,0 +1,108 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "KR-PAT-ANNUITY-PCT",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates come from the cited law, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": { "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null },
+  "cases": [
+    {
+      "key": "year-four-first-fee",
+      "title": "PCT filed 2020-03-15, registered 2023-06-10: year 4 due 2026-06-10, counted from its own registration",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2020-03-15",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:4/due",
+            "taskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+            "class": "Mandatory",
+            "computed": "2026-06-10",
+            "due": "2026-06-10",
+            "finalDue": "2026-12-10"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:4",
+            "period": 4,
+            "periodKind": "ANNUITY",
+            "basisDate": "2023-06-10",
+            "basisDateKind": "REGISTRATION",
+            "due": "2026-06-10",
+            "graceEnd": "2026-12-10",
+            "nextRenewal": "2026-06-10"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-term-ends-before-year-four",
+      "title": "The 20 years after the PCT filing end 2026-06-09, the day before year 4 falls due: nothing",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": "2006-06-09",
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "reason": "SeriesComplete" }
+    },
+    {
+      "key": "neg-pct-application-not-recorded",
+      "title": "The PCT application is not recorded: that is said, and the end is never counted from the entry",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": null,
+        "asset.parent.dates.filing": null,
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.parent.filingTypeCode"] }
+    },
+    {
+      "key": "missing-international-filing-date",
+      "title": "The PCT application is recorded without its filing date: said, nothing planned until it is",
+      "source": "Patent Act, Articles 79, 81(1); Fee Collection Rules, Article 8(8)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2023-06-10" },
+      "asOf": "2023-06-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "KR",
+        "asset.filingType.code": "XX-PAT-NP",
+        "asset.status.stageCode": "GRANTED",
+        "asset.parent.filingTypeCode": "WO-PAT-PCT",
+        "asset.parent.dates.filing": null,
+        "asset.dates.filing": "2022-09-10",
+        "asset.dates.registration": "2023-06-10",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [], "missingFacts": ["asset.parent.dates.filing"] }
+    }
+  ]
+}

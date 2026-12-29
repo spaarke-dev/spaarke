@@ -32,6 +32,7 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
 
 import { WorkspaceTabManagerComponent } from '../WorkspaceTabManagerComponent';
+import { useComposeDraftTab } from '@spaarke/compose-components/context/composeDraftTab';
 import type { WorkspaceTab } from '../WorkspaceTabManager';
 
 // ---------------------------------------------------------------------------
@@ -196,5 +197,34 @@ describe('WorkspaceTabManagerComponent — Compose keep-alive (UAT round-7 #1)',
     expect(
       screen.queryByTestId('workspace-compose-keepalive'),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('WorkspaceTabManagerComponent — the tab an unsaved Compose text belongs to', () => {
+  const DraftTab = (): React.JSX.Element => <div data-testid="draft-tab">{JSON.stringify(useComposeDraftTab())}</div>;
+  const draftTabOf = (id: string, widgetType: string, sessionId: string | null): string | null => {
+    const { unmount } = renderInProviders(
+      <WorkspaceTabManagerComponent
+        sessionId={sessionId}
+        tabs={[makeTab(id, widgetType, 'Tab', DraftTab)]}
+        activeTabId={id}
+        onTabChange={jest.fn()}
+        onTabClose={jest.fn()}
+      />,
+    );
+    const value = JSON.parse(screen.getByTestId('draft-tab').textContent!) as string | null;
+    unmount();
+    return value;
+  };
+
+  it('is the tab id when that is numbered by the clock, in a Compose tab and in a layout', () => {
+    expect(draftTabOf('wstab-1798000000000123-compose', 'compose', 'session-1')).toBe('wstab-1798000000000123-compose');
+    expect(draftTabOf('wstab-1798000000000124-workspace', 'workspace', null)).toBe('wstab-1798000000000124-workspace');
+  });
+
+  it('is the tab within its session when the id can be in several sessions, and none without a session', () => {
+    expect(draftTabOf('wstab-1-compose', 'compose', 'session-1')).toBe('session-1:wstab-1-compose');
+    expect(draftTabOf('wstab-1-compose', 'compose', 'session-2')).toBe('session-2:wstab-1-compose');
+    expect(draftTabOf('wstab-1-compose', 'compose', null)).toBe('');
   });
 });

@@ -49,6 +49,7 @@ public class AnalysisWriterAnchorTests
         Mock.Of<ILogger<AppOnlyAnalysisService>>(),
         // Task 166 (batch-4 integration): every app-only download verifies the document's pointer first.
         TestRecordContainerResolver.ForBusinessUnitContainers("drive-162"),
+        TestMigrationGuard.Native(),
         actionResolver,
         actionRunner);
 

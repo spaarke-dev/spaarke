@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Mark cancelled runs on JobRunResult</title>
+    <phase>2 Service, jobs and bell</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes .cs files</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One shared library with an exact example (Skipped)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>job, background, backend</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Add an optional flag "Cancelled" to JobRunResult that the host sets when a run was stopped, as it does for Skipped.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>Every cancelled run is recorded with Cancelled = true, and nothing else about a run changes.</goal>
+  <context>
+    <background>A cancelled run is recorded as not successful today and differs only by its message. The wrapper of task 014 must tell the two apart without reading the message. Requirements: FR-08.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Scheduling/JobRunResult.cs</file>
+      <file role="modify">src/server/shared/Spaarke.Scheduling/ScheduledJobHost.cs</file>
+      <file role="modify">tests/unit/Spaarke.Scheduling.Tests/ScheduledJobHostTests.cs</file>
+      <file role="modify">tests/unit/Spaarke.Scheduling.Tests/ScheduledJobLeaseTests.cs</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Scheduling/InMemoryBackgroundJobStore.cs</file>
+    </relevant-files>
+    <dependencies>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="ADR-036">Only JobRunResult gains a member: Cancelled, last, optional, default false, with a comment that the host sets it and a job never does. IScheduledJob and IBackgroundJobStore stay as they are.</constraint>
+    <constraint source="FR-08">ScheduledJobHost sets the flag in its private Cancelled(...) helper, and in ExecuteWithRetryAsync on an unsuccessful result of a run whose token is cancelled (a job can catch the cancellation and return its own result). A run whose lease store stayed unreachable is a failure and does not get it.</constraint>
+    <constraint source="project">The recorded status text and message stay as today, so the job routes answer the same.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="InMemoryBackgroundJobStore.cs" location="src/server/shared/Spaarke.Scheduling/InMemoryBackgroundJobStore.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Add the member and its comment.</step>
+    <step order="2">Set it in the helper.</step>
+    <step order="3">Extend the existing cancellation tests; add one for the unreachable lease store.</step>
+    <step order="4">Run the Spaarke.Scheduling.Tests project.</step>
+    <step order="5">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="6">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Scheduling/JobRunResult.cs</output>
+    <output type="code">src/server/shared/Spaarke.Scheduling/ScheduledJobHost.cs</output>
+    <output type="test">tests/unit/Spaarke.Scheduling.Tests/ScheduledJobHostTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Host shutdown, a lost lease and a cancelled manual run are recorded with Cancelled = true.</criterion>
+    <criterion testable="true">Negative: a failure after all retries, a handler that returns "not successful", a skipped tick and an unreachable lease store have Cancelled = false.</criterion>
+    <criterion testable="true">Status and message of every case are unchanged.</criterion>
+    <criterion testable="true">All tests in Spaarke.Scheduling.Tests pass.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

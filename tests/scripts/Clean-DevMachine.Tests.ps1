@@ -4,7 +4,7 @@
 # worktrees and publish-size scratch folders removed by hand).
 #
 # Technique: a real temp git repo with a bare origin and one worktree per rule, plus a fake "C:\tmp" and a fake "C:\".
-# EVERY call passes -RepoRoot, -ScratchRoot, -DriveRoot and -SessionRoot into the fixture: the defaults are the real machine.
+# EVERY call passes -RepoRoot, -ScratchRoot, -DriveRoot, -SessionRoot and -TranscriptRoot into the fixture: the defaults are the real machine.
 # `gh` is a stand-in gh.ps1 first on PATH. Pester 5 (5.7.1 in CI).
 # Run: Invoke-Pester tests/scripts/Clean-DevMachine.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -25,7 +25,7 @@ BeforeAll {
         Set-Content -LiteralPath $Path -Value $Value
     }
 
-    function New-Worktree { param($f, [string]$Name, [switch]$OwnCommit, [switch]$Aged, [string]$Under)
+    function New-Worktree { param($f, [string]$Name, [switch]$OwnCommit, [switch]$Aged, [string]$Under, [switch]$NoOwner)
         $p = Join-Path ($Under ? $Under : $f.Wts) $Name
         try {
             if ($Aged) { $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = '2020-01-01T00:00:00Z' }
@@ -37,7 +37,17 @@ BeforeAll {
             }
         }
         finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+        if (-not $NoOwner) { Add-Owner $f $p }
         return $p
+    }
+
+    function Add-Owner { param($f, [string[]]$Path, [hashtable]$Change = @{}, [int]$DaysAgo = 0)
+        # an archived session that had these folders: without one, no temporary folder may be removed
+        $id = 'owner-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $record = @{ sessionId = "local_$id"; cwd = $Path[0]; isArchived = $true; shellFolders = $Path
+            lastActivityAt = [DateTimeOffset]::UtcNow.AddDays(-$DaysAgo).ToUnixTimeMilliseconds() }
+        foreach ($k in $Change.Keys) { $record[$k] = $Change[$k] }
+        Add-Session $f $id $record
     }
 
     function Start-Sleeper([string]$Cwd, [string]$Mention) {
@@ -51,17 +61,40 @@ BeforeAll {
         Add-File "$($f.Sessions)\account\org\local_$Name.json" ($Record | ConvertTo-Json)
     }
 
+    function Publish-File { param($f, [string]$Relative, [string[]]$Value)
+        # commits a file to master and pushes it, so origin/master has it
+        Add-File (Join-Path $f.Main $Relative) ($Value -join "`n")
+        Invoke-Git $f.Main @('add', '-A') | Out-Null
+        Invoke-Git $f.Main @('commit', '-q', '-m', "publish $Relative") | Out-Null
+        Invoke-Git $f.Main @('push', '-q', 'origin', 'master') | Out-Null
+    }
+
+    function New-Project { param($f, [string]$Name, [string]$Folder = "spaarke-wt-$Name", [string]$Branch = "work/$Name")
+        $p = Join-Path $f.Wts $Folder
+        Invoke-Git $f.Main @('worktree', 'add', '-q', '-b', $Branch, $p) | Out-Null
+        return $p
+    }
+
+    function Get-Marker { param([string]$Path, [string]$Branch, [string]$Status = 'Completed',
+            [string]$Remark = '(PRESERVED - not removed by this skill; clean up separately if desired)',
+            [string]$Date = [DateTime]::UtcNow.ToString('yyyy-MM-dd'))
+        @("Archived: $Date", "Final status: $Status", "Worktree: $($Path -replace '\\', '/') $Remark".TrimEnd(), "Remote branch: $Branch (still on origin)")
+    }
+
     function New-Fixture {
         $temp = $env:RUNNER_TEMP ? $env:RUNNER_TEMP : [IO.Path]::GetTempPath()
         $root = Join-Path $temp ('cdm-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
         $f = @{ Root = $root; Main = "$root\main"; Wts = "$root\wts"; Tmp = "$root\tmp"; Drive = "$root\drive"
                 Sessions = "$root\sessions"; Victim = "$root\victim"; FakeGh = "$root\fakegh"; Sleepers = @() }
         New-Item -ItemType Directory -Path $f.Main, $f.Wts, $f.Tmp, $f.Drive, $f.Victim, $f.FakeGh, $f.Sessions | Out-Null
-        Add-Session $f 'main' @{ cwd = $f.Main; originCwd = $f.Main; isArchived = $false }
+        Add-Session $f 'main' @{ cwd = $f.Main; originCwd = $f.Main; isArchived = $false; shellFolders = @($f.Main) }
         Set-Content -LiteralPath "$($f.Victim)\precious.txt" -Value 'keep me'
         Invoke-Git $f.Main @('init', '-q', '-b', 'master') | Out-Null
         Set-Content -LiteralPath "$($f.Main)\.gitignore" -Value @(
             'node_modules/', 'bin/', 'dist/', 'deploy/', '*.log', '.env', '.vscode/', 'shots/', '.claude/settings.local.json')
+        Add-File "$($f.Main)\projects\INDEX.md" "| Project | Branch | Worktree Path |`n|---|---|---|`n| ``open-r1`` | ``work/open-r1`` | ``C:/none/spaarke-wt-open-r1`` |"
+        Add-File "$($f.Main)\projects\open-r1\README.md"
+        New-Item -ItemType Directory -Path "$root\transcripts" | Out-Null
         Invoke-Git $f.Main @('add', '-A') | Out-Null
         Invoke-Git $f.Main @('commit', '-q', '-m', 'init') | Out-Null
         Invoke-Git $f.Root @('init', '-q', '--bare', "$root\origin.git") | Out-Null
@@ -83,6 +116,7 @@ exit 1
                '-DriveRoot', $f.Drive, '-MinIdleDays', "$MinIdleDays", '-ScratchMinIdleDays', "$ScratchMinIdleDays")
         if ('-ProjectMinIdleDays' -notin $More) { $a += '-ProjectMinIdleDays', "$MinIdleDays" }
         if ('-SessionRoot' -notin $More) { $a += '-SessionRoot', $f.Sessions }
+        if ('-TranscriptRoot' -notin $More) { $a += '-TranscriptRoot', "$($f.Root)\transcripts" }
         $a += $More
         if ($WhatIf) { $a += '-WhatIf' }
         $path = $env:PATH
@@ -286,19 +320,19 @@ Describe 'Clean-DevMachine.ps1 recent activity on an old commit' {
         foreach ($p in $ast.ParamBlock.Parameters) { $default[$p.Name.VariablePath.UserPath] = "$($p.DefaultValue)" }
         $default.MinIdleDays | Should -Be '3'
         $default.ProjectMinIdleDays | Should -Be '14'
-        $project = New-Worktree $script:F 'spaarke-wt-x'
+        $project = New-Project $script:F 'x'
+        Publish-File $script:F 'projects/x/.archived' (Get-Marker $project 'work/x')
         Test-Reported (Invoke-Clean $script:F -MinIdleDays 60 -More '-ProjectMinIdleDays', '0') $project 'active 0 day\(s\) ago \(< 60\)'
     }
 }
 
-Describe 'Clean-DevMachine.ps1 project worktrees wait longer' {
+Describe 'Clean-DevMachine.ps1 finished project worktrees wait longer' {
     BeforeAll {
         $script:F = New-Fixture
-        # created today: temporary worktrees wait 0 days here, project worktrees 14
+        # created today: temporary worktrees wait 0 days here, a finished project's 14
         $script:Temporary = New-Worktree $script:F 'temporary'
-        $script:Folder = New-Worktree $script:F 'spaarke-wt-paused'
-        $script:Branch = New-Worktree $script:F 'other'
-        Invoke-Git $script:Branch @('checkout', '-q', '-b', 'work/paused') | Out-Null
+        $script:Finished = New-Project $script:F 'finished-r1'
+        Publish-File $script:F 'projects/finished-r1/.archived' (Get-Marker $script:Finished 'work/finished-r1')
         $script:R = Invoke-Clean $script:F -More '-ProjectMinIdleDays', '14'
     }
     AfterAll { Remove-Fixture $script:F }
@@ -309,9 +343,382 @@ Describe 'Clean-DevMachine.ps1 project worktrees wait longer' {
         $script:R.Out | Should -Match ('removed worktree: ' + [regex]::Escape($script:Temporary) + ' \(\d')
     }
 
-    It 'keeps a project worktree, known by its folder or its branch' {
-        Test-Reported $script:R $script:Folder 'active 0 day\(s\) ago \(< 14\)'
-        Test-Reported $script:R $script:Branch 'active 0 day\(s\) ago \(< 14\)'
+    It 'keeps the worktree of a finished project that was used today' {
+        Test-Reported $script:R $script:Finished 'active 0 day\(s\) ago \(< 14\)'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 open and finished projects' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+        # every commit and reflog entry here is 60 days old: only the project rules can keep these worktrees
+        $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = [DateTime]::UtcNow.AddDays(-60).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        try {
+            Invoke-Git $f.Main @('commit', '--amend', '-q', '-m', 'old init') | Out-Null
+            Invoke-Git $f.Main @('push', '-q', '--force', 'origin', 'master') | Out-Null
+            $script:P = @{}
+            function Add-Archived([string]$Name, [hashtable]$Change = @{}) {
+                $script:P[$Name] = New-Project $f $Name
+                $marker = @{ Path = $script:P[$Name]; Branch = "work/$Name" }
+                foreach ($k in $Change.Keys) { $marker[$k] = $Change[$k] }
+                Publish-File $f "projects/$Name/.archived" (Get-Marker @marker)
+            }
+            # must remove
+            Add-Archived 'done-r1'
+            Add-Archived 'cancelled-r1' @{ Status = 'Cancelled'; Remark = "(PRESERVED $([char]0x2014) not removed by this skill; clean up separately if desired)" }
+            $script:P['finished-oddfolder'] = New-Project $f 'odd-r1' -Folder 'odd-folder'
+            Publish-File $f 'projects/odd-r1/.archived' (Get-Marker $script:P['finished-oddfolder'] 'work/odd-r1')
+            # must keep
+            $script:P['quiet-r1'] = New-Project $f 'quiet-r1'
+            $script:P['branch-only'] = New-Project $f 'sidework' -Folder 'side'
+            Add-Archived 'other-r1' @{ Path = 'C:\none\spaarke-wt-other-r1' }
+            Add-Archived 'unrecorded-r1' @{ Status = 'not recorded' }
+            Add-Archived 'halfway-r1' @{ Status = 'Completed except task 9' }
+            Add-Archived 'wanted-r1' @{ Remark = '(PRESERVED - intentionally kept open per owner instruction; clean up separately if desired)' }
+            Add-Archived 'asked-r1' @{ Remark = "(PRESERVED $([char]0x2014) kept open per operator request; not removed by this skill; clean up separately if desired)" }
+            Add-Archived 'bare-r1' @{ Remark = '' }
+            Add-Archived 'revived-r1' @{ Date = [DateTime]::UtcNow.AddDays(-70).ToString('yyyy-MM-dd') }
+            Add-Archived 'undated-r1' @{ Date = 'last spring' }
+            Add-Archived 'twodates-r1'
+            Publish-File $f 'projects/twodates-r1/.archived' (@(Get-Marker $script:P['twodates-r1'] 'work/twodates-r1') + 'Archived: 2020-01-01')
+            Add-Archived 'suffix-r1' @{ Branch = 'work/suffix-r1-wrapup' }
+            Add-Archived 'shared-r1'
+            Add-Archived 'reused-r1'
+            Invoke-Git $script:P['reused-r1'] @('checkout', '-q', '-b', 'work/reused-r2') | Out-Null
+            Add-Archived 'detached-r1'
+            Invoke-Git $script:P['detached-r1'] @('checkout', '-q', '--detach') | Out-Null
+            $script:P['garbage-r1'] = New-Project $f 'garbage-r1'
+            Publish-File $f 'projects/garbage-r1/.archived' 'done, I think'
+            Add-Archived 'twice-r1'
+            Publish-File $f 'projects/twice-copy/.archived' (Get-Marker $script:P['twice-r1'] 'work/twice-r1')
+            Add-Archived 'contradicts-r1'
+            Publish-File $f 'projects/contradicts-r1/.archived' (@(Get-Marker $script:P['contradicts-r1'] 'work/contradicts-r1') + 'Final status: Cancelled')
+            Add-Archived 'listed-r1'
+            # an INDEX-listed folder and branch that look like nobody's project, and an archived project still listed
+            $script:P['friendly-nash'] = New-Project $f 'x' -Folder 'friendly-nash' -Branch 'claude/hosting'
+            $script:P['plain'] = New-Project $f 'y' -Folder 'plain' -Branch 'claude/by-branch'
+            $script:P['unlisted'] = New-Project $f 'z' -Folder 'unlisted' -Branch 'claude/unlisted'
+            Add-Owner $f $script:P['unlisted']
+            Publish-File $f 'projects/INDEX.md' @('| Project | Branch | Worktree Path |', '|---|---|---|',
+                "| ``hosting-r1`` | ``claude/renamed`` | ``$($script:P['friendly-nash'] -replace '\\', '/')`` |",
+                "| ``shared-r2`` | ``work/shared-r2`` | ``$($script:P['shared-r1'].ToUpperInvariant())`` |",
+                '| `by-branch-r1` | `claude/by-branch` | `C:/elsewhere/by-branch` |', '| `listed-r1` | `work/old` | `C:/elsewhere/listed` |')
+            # an open project whose own branch says it is finished: only origin/master counts
+            Add-File "$($script:P['quiet-r1'])\projects\quiet-r1\.archived" ((Get-Marker $script:P['quiet-r1'] 'work/quiet-r1') -join "`n")
+            # and one marked finished in the main checkout only, in a commit that was not pushed
+            $script:P['local-r1'] = New-Project $f 'local-r1'
+            Add-File "$($f.Main)\projects\local-r1\.archived" ((Get-Marker $script:P['local-r1'] 'work/local-r1') -join "`n")
+            Invoke-Git $f.Main @('add', '-A') | Out-Null
+            Invoke-Git $f.Main @('commit', '-q', '-m', 'not pushed') | Out-Null
+        }
+        finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+        $script:R = Invoke-Clean $f -MinIdleDays 3 -More '-ProjectMinIdleDays', '14'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'removes it: <name>' -ForEach @(@{ name = 'done-r1' }, @{ name = 'cancelled-r1' }, @{ name = 'finished-oddfolder' }, @{ name = 'unlisted' }) {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:P[$name] | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'keeps it after 60 quiet days: <name>' -ForEach @(
+        @{ name = 'quiet-r1'; why = 'no archived project names this folder' }
+        @{ name = 'local-r1'; why = 'no archived project names this folder' }
+        @{ name = 'revived-r1'; why = 'revived-r1 was archived on [\d-]+, but this folder was used after that' }
+        @{ name = 'undated-r1'; why = 'undated-r1/.archived gives no single archive date' }
+        @{ name = 'twodates-r1'; why = 'twodates-r1/.archived gives no single archive date' }
+        @{ name = 'suffix-r1'; why = 'suffix-r1 is archived, but this folder is on another branch' }
+        @{ name = 'shared-r1'; why = 'projects/INDEX.md lists this folder' }
+        @{ name = 'branch-only'; why = 'no archived project names this folder' }
+        @{ name = 'other-r1'; why = 'no archived project names this folder' }
+        @{ name = 'garbage-r1'; why = 'no archived project names this folder' }
+        @{ name = 'unrecorded-r1'; why = 'unrecorded-r1/.archived does not say Completed or Cancelled' }
+        @{ name = 'halfway-r1'; why = 'halfway-r1/.archived does not say Completed or Cancelled' }
+        @{ name = 'contradicts-r1'; why = 'contradicts-r1/.archived does not say Completed or Cancelled' }
+        @{ name = 'wanted-r1'; why = 'wanted-r1/.archived has its own instruction for the worktree' }
+        @{ name = 'asked-r1'; why = 'asked-r1/.archived has its own instruction for the worktree' }
+        @{ name = 'bare-r1'; why = 'bare-r1/.archived has its own instruction for the worktree' }
+        @{ name = 'reused-r1'; why = 'reused-r1 is archived, but this folder is on another branch' }
+        @{ name = 'detached-r1'; why = 'detached-r1 is archived, but this folder is on another branch' }
+        @{ name = 'twice-r1'; why = 'more than one archived project names this folder \(twice-copy, twice-r1\)' }
+        @{ name = 'listed-r1'; why = 'listed-r1 is archived but projects/INDEX.md still lists it' }
+        @{ name = 'friendly-nash'; why = 'projects/INDEX.md lists this folder' }
+        @{ name = 'plain'; why = 'projects/INDEX.md lists its branch claude/by-branch' }) {
+        Test-Reported $script:R $script:P[$name] "project worktree, not marked finished: $why"
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 owners of temporary folders' {
+    BeforeAll {
+        # 2026-12-26/27: 26 merged, idle C:\wt\ip* worktrees of an open project were removed because nothing claimed them
+        $f = $script:F = New-Fixture
+        $script:T = @{}
+        $script:S = @{}
+        $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = [DateTime]::UtcNow.AddDays(-60).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        try {
+            Invoke-Git $f.Main @('commit', '--amend', '-q', '-m', 'old init') | Out-Null
+            Invoke-Git $f.Main @('push', '-q', '--force', 'origin', 'master') | Out-Null
+            Publish-File $f 'projects/INDEX.md' @('| Project | Branch | Worktree Path |', '|---|---|---|',
+                '| `spaarke-ip-module-r1` | `work/spaarke-ip-module-r1` | `C:/none/spaarke-wt-spaarke-ip-module-r1` |',
+                '| `ebilling-r1` | `work/ebilling-r1` | `C:/none/spaarke-wt-ebilling-r1` |')
+            function Add-Temp([string]$Name, [string]$Branch = "fix/$Name") { $script:T[$Name] = New-Project $f $Name -Folder $Name -Branch $Branch }
+            function Add-Note([string]$Name, [string]$Text) { [IO.File]::WriteAllText("$($f.Main)\.git\worktrees\$Name\spaarke-session.json", $Text) }
+
+            Add-Session $f 'open' @{ sessionId = 'local_open'; cliSessionId = 'cli-open'; cwd = $f.Main; isArchived = $false; shellFolders = @($f.Main) }
+            Add-Session $f 'root' @{ sessionId = 'local_root'; cwd = $f.Main; isArchived = $true }
+            Add-Session $f 'middle' @{ sessionId = 'local_middle'; cwd = $f.Main; isArchived = $true; spawnedFrom = @{ sessionId = 'local_open' } }
+
+            # must remove
+            Add-Temp 'gone'
+            Add-Owner $f $script:T.gone @{ spawnedFrom = @{ sessionId = 'local_root' }; startChain = @{ firstSessionId = 'local_root'; depth = 1 } } 50
+            Add-Temp 'wrote'
+            Add-Owner $f $f.Main @{ writtenBranches = @("$($script:T.wrote)$([char]0)fix/wrote") } 50
+            Add-Temp 'added'
+            Add-Owner $f $f.Main @{ cliSessionId = 'cli-archived' } 50
+            Add-Note 'added' '{"session": "cli-archived", "path": "x", "claimedAt": 1}'
+
+            # must keep
+            Add-Temp 'iponto' 'ip-r1/onto'
+            Add-Temp 'ipowned' 'ip-r1/owned'
+            Add-Owner $f $script:T.ipowned @{} 50
+            Add-Temp 'menu' 'feat/ebilling-menu'
+            Add-Owner $f $script:T.menu @{} 50
+            Add-Temp 'wt-ebilling-2' 'fix/something'
+            Add-Owner $f $script:T['wt-ebilling-2'] @{} 50
+            Publish-File $f 'projects/quiet-entry-log-r2/README.md' 'dormant: not in INDEX.md, not archived'
+            Publish-File $f 'projects/net.js-host-r1/README.md' 'a project name with a dot'
+            Publish-File $f 'projects/made-up-test-tool-r1/README.md' 'holds the word test, which is no project prefix'
+            Publish-File $f 'projects/paused-report-r1/.archived' (Get-Marker 'C:/none/y' 'work/paused-report-r1' -Status 'Paused')
+            Publish-File $f 'projects/old-wizard-r1/.archived' (Get-Marker 'C:/none/x' 'work/old-wizard-r1')
+            foreach ($case in @('midname', 'feat/ip-r1-x'), @('ip-r1-leaf', 'fix/leaf'), @('initials', 'fix/qel-2152-check'), @('oneword', 'module/task-5'), @('dotted', 'feat/net.js-host'), @('fullprefix', 'spaarke-ip/x'), @('ebilling.old', 'fix/y'), @('halted', 'fix/paused-report-x'), @('wt-quiet-entry-log', 'fix/z')) {
+                Add-Temp $case[0] $case[1]
+                Add-Owner $f $script:T[$case[0]] @{} 50
+            }
+            Add-Temp 'titled'
+            Add-Owner $f $script:T.titled @{ title = 'Reminders for the IP module.' } 50
+            Add-Session $f 'coordinator' @{ sessionId = 'local_coordinator'; cwd = $f.Main; isArchived = $true; shellFolders = @('C:/none/spaarke-wt-ebilling-r1') }
+            Add-Temp 'coordinated'
+            Add-Owner $f $script:T.coordinated @{ spawnedFrom = @{ sessionId = 'local_coordinator' } } 50
+            Add-Temp 'oddfolders'
+            Add-Owner $f $script:T.oddfolders @{ shellFolders = @(@{ path = 'C:/x' }) } 50
+            Add-Temp 'oddbranches'
+            Add-Owner $f $script:T.oddbranches @{ writtenBranches = @(@{ branch = 'x' }) } 50
+            # must remove: named after a project that is marked finished
+            Add-Temp 'finishedname' 'fix/old-wizard-r1-x'
+            Add-Owner $f $script:T.finishedname @{} 50
+            Add-Temp 'plainkind' 'test/plain'
+            Add-Owner $f $script:T.plainkind @{} 50
+            Add-Temp 'nobody'
+            Add-Temp 'visited'
+            Add-Owner $f $f.Main @{ shellFolders = @($script:T.visited) } 50
+            Add-Temp 'byopen'
+            Add-Owner $f $script:T.byopen @{} 50
+            Add-Note 'byopen' '{"session": "cli-open"}'
+            Add-Temp 'bystranger'
+            Add-Owner $f $script:T.bystranger @{} 50
+            Add-Note 'bystranger' '{"session": "cli-unheard-of"}'
+            Add-Temp 'brokennote'
+            Add-Owner $f $script:T.brokennote @{} 50
+            Add-Note 'brokennote' '{"session": '
+            Add-Temp 'child'
+            Add-Owner $f $script:T.child @{ spawnedFrom = @{ sessionId = 'local_open' } } 50
+            Add-Temp 'grandchild'
+            Add-Owner $f $script:T.grandchild @{ spawnedFrom = @{ sessionId = 'local_middle' } } 50
+            Add-Temp 'chained'
+            Add-Owner $f $script:T.chained @{ startChain = @{ firstSessionId = 'local_open'; depth = 2 } } 50
+            Add-Temp 'orphan'
+            Add-Owner $f $script:T.orphan @{ spawnedFrom = @{ sessionId = 'local_deleted' } } 50
+            Add-Temp 'oddlink'
+            Add-Owner $f $script:T.oddlink @{ spawnedFrom = 'local_root' } 50
+            Add-Temp 'sharedfolder'
+            Add-Owner $f $script:T.sharedfolder @{ shellFolders = @('C:/none/spaarke-wt-ebilling-r1/src') } 50
+            Add-Temp 'sharedbranch'
+            Add-Owner $f $script:T.sharedbranch @{ writtenBranches = @("C:/none/elsewhere$([char]0)ip-r1/other") } 50
+            Add-Temp 'sharedgit'
+            Add-Owner $f $script:T.sharedgit @{ gitAnchors = @(@{ gitRoot = 'C:/none/spaarke-wt-ebilling-r1' }) } 50
+            Add-Temp 'usedlater'
+            Add-Owner $f $script:T.usedlater @{} 70
+            Add-Temp 'undated'
+            Add-Owner $f $script:T.undated @{ lastActivityAt = $null } 50
+            Add-Temp 'twoowners'
+            Add-Owner $f $script:T.twoowners @{} 50
+            Add-Owner $f $script:T.twoowners @{ spawnedFrom = @{ sessionId = 'local_open' } } 50
+        }
+        finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+
+        foreach ($n in 'measure', 'unclaimed', 'inuse', 'later', 'ebilling-pub', 'ofchild', 'terminal') { $script:S[$n] = "$($f.Tmp)\$n"; Add-File "$($script:S[$n])\sub\a.txt" }
+        Add-Owner $f $f.Main @{ shellFolders = @("$($script:S.measure)\sub") }
+        Add-Owner $f $script:S.inuse
+        Add-Session $f 'using' @{ cwd = $f.Main; isArchived = $false; shellFolders = @("$($script:S.inuse)\sub") }
+        Add-Owner $f $script:S.later @{} 10
+        Add-Owner $f $script:S['ebilling-pub']
+        Add-Owner $f $script:S.ofchild @{ spawnedFrom = @{ sessionId = 'local_open' } }
+        Add-Owner $f $script:S.terminal
+        Add-File "$($f.Root)\transcripts\$($script:S.terminal -replace '[^A-Za-z0-9]', '-')\s.jsonl" '{}'
+        $script:R = Invoke-Clean $f -MinIdleDays 3 -More '-ProjectMinIdleDays', '14'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'removes a worktree that only archived sessions owned: <name>' -ForEach @(@{ name = 'gone' }, @{ name = 'wrote' }, @{ name = 'added' }, @{ name = 'finishedname' }, @{ name = 'plainkind' }) {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:T[$name] | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'keeps a merged worktree after 60 quiet days: <name>' -ForEach @(
+        @{ name = 'iponto'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'ipowned'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'menu'; why = 'belongs to an open project: named after ebilling-r1' }
+        @{ name = 'wt-ebilling-2'; why = 'belongs to an open project: named after ebilling-r1' }
+        @{ name = 'midname'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'ip-r1-leaf'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'initials'; why = 'belongs to an open project: named after quiet-entry-log-r2' }
+        @{ name = 'oneword'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'dotted'; why = 'belongs to an open project: named after net.js-host-r1' }
+        @{ name = 'fullprefix'; why = 'belongs to an open project: named after spaarke-ip-module-r1' }
+        @{ name = 'ebilling.old'; why = 'belongs to an open project: named after ebilling-r1' }
+        @{ name = 'halted'; why = 'belongs to an open project: named after paused-report-r1' }
+        @{ name = 'wt-quiet-entry-log'; why = 'belongs to an open project: named after quiet-entry-log-r2' }
+        @{ name = 'titled'; why = 'belongs to an open project: its archived session \S+ also worked on spaarke-ip-module-r1' }
+        @{ name = 'coordinated'; why = 'belongs to an open project: its archived session \S+, or the session that started it \(local_coordinator\), also worked on C:\\none\\spaarke-wt-ebilling-r1' }
+        @{ name = 'oddfolders'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open \(\?\)' }
+        @{ name = 'oddbranches'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open \(\?\)' }
+        @{ name = 'nobody'; why = 'cannot tell who it belongs to: no archived session or finished project names it' }
+        @{ name = 'visited'; why = 'cannot tell who it belongs to: no archived session or finished project names it' }
+        @{ name = 'byopen'; why = 'belongs to an open session: local_open added it' }
+        @{ name = 'bystranger'; why = 'cannot tell who it belongs to: no record of the session that added it' }
+        @{ name = 'brokennote'; why = 'cannot tell who it belongs to: no record of the session that added it' }
+        @{ name = 'child'; why = 'belongs to archived session \S+, but the session that started it is still open \(local_open\)' }
+        @{ name = 'grandchild'; why = 'belongs to archived session \S+, but the session that started it is still open \(local_open\)' }
+        @{ name = 'chained'; why = 'belongs to archived session \S+, but the session that started it is still open \(local_open\)' }
+        @{ name = 'orphan'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open' }
+        @{ name = 'oddlink'; why = 'belongs to archived session \S+, but cannot tell whether the session that started it is still open' }
+        @{ name = 'sharedfolder'; why = 'belongs to an open project: its archived session \S+ also worked on C:\\none\\spaarke-wt-ebilling-r1' }
+        @{ name = 'sharedgit'; why = 'belongs to an open project: its archived session \S+ also worked on C:\\none\\spaarke-wt-ebilling-r1' }
+        @{ name = 'sharedbranch'; why = 'belongs to an open project: its archived session \S+ also worked on spaarke-ip-module-r1' }
+        @{ name = 'usedlater'; why = 'cannot tell who it belongs to: used after the last activity of its archived session' }
+        @{ name = 'undated'; why = 'cannot tell who it belongs to: used after the last activity of its archived session' }
+        @{ name = 'twoowners'; why = 'belongs to archived session \S+, but the session that started it is still open' }) {
+        Test-Reported $script:R $script:T[$name] $why
+    }
+
+    It 'removes a scratch folder only an archived session worked in' {
+        Test-Path -LiteralPath $script:S.measure | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'keeps the scratch folder: <name>' -ForEach @(
+        @{ name = 'unclaimed'; why = 'cannot tell who it belongs to' }
+        @{ name = 'inuse'; why = 'a Claude session that is not archived has worked in it' }
+        @{ name = 'later'; why = 'written in the last 0 day\(s\), or after the last activity of its archived session' }
+        @{ name = 'ebilling-pub'; why = 'belongs to an open project: named after ebilling-r1' }
+        @{ name = 'ofchild'; why = 'belongs to archived session \S+, but the session that started it is still open' }
+        @{ name = 'terminal'; why = 'a Claude session ran in it 0 day\(s\) ago' }) {
+        Test-Reported $script:R $script:S[$name] $why
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 unreadable project register' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Temporary = New-Worktree $script:F 'temporary'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps every worktree and exits 1 when INDEX.md lists no project' {
+        Publish-File $script:F 'projects/INDEX.md' '# moved elsewhere'
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: projects/INDEX.md lists no project'
+    }
+
+    It 'keeps every worktree and exits 1 when there is no project folder at all' {
+        Invoke-Git $script:F.Main @('rm', '-q', '-r', 'projects/open-r1') | Out-Null
+        Publish-File $script:F 'projects/INDEX.md' '| `open-r1` | `work/open-r1` | `C:/none/spaarke-wt-open-r1` |'
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: cannot list projects/'
+    }
+
+    It 'keeps every worktree and exits 1 when INDEX.md is gone' {
+        Invoke-Git $script:F.Main @('rm', '-q', 'projects/INDEX.md') | Out-Null
+        Publish-File $script:F 'note.txt' 'x'
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: cannot read projects/INDEX.md'
+    }
+
+    It 'keeps every worktree and exits 1 when origin cannot be fetched' {
+        Invoke-Git $script:F.Main @('remote', 'set-url', 'origin', "$($script:F.Root)\nowhere.git") | Out-Null
+        $r = Invoke-Clean $script:F
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Temporary 'cannot tell which projects are open: cannot fetch origin/master'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 folders a session used' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+        $script:Used = @{}
+        foreach ($n in 'shell', 'moved', 'anchor', 'wrote', 'bash', 'wsl', 'long', 'archived') { $script:Used[$n] = New-Worktree $f "used-$n" }
+        Add-Session $f 'u' @{ cwd = $f.Main; isArchived = $false; shellFolders = @("$($script:Used.shell)\src", ($script:Used.bash -replace '^(\w):', '/$1' -replace '\\', '/'), ($script:Used.wsl -replace '^(\w):', '/mnt/$1' -replace '\\', '/'), "\\?\$($script:Used.long)", '/home/me', '\\server\share')
+            cwdMoves = @(@{ at = 1; directory = $script:Used.moved }); gitAnchors = @(@{ gitRoot = $script:Used.anchor })
+            writtenBranches = @("$($script:Used.wrote)$([char]0)task/used-wrote") }
+        Add-Session $f 'v' @{ cwd = $f.Main; isArchived = $true; shellFolders = @($script:Used.archived) }
+
+        # a terminal session leaves only a transcript folder, named after the folder it was started in
+        function Add-Transcript([string]$Folder, [int]$DaysAgo) {
+            $file = "$($f.Root)\transcripts\$($Folder -replace '[^A-Za-z0-9]', '-')\s.jsonl"
+            Add-File $file '{}'
+            (Get-Item -LiteralPath $file).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-$DaysAgo)
+        }
+        $script:Terminal = New-Worktree $f 'terminal.one'
+        Add-Transcript $script:Terminal 10
+        $script:TerminalSub = New-Worktree $f 'terminal-sub'
+        Add-Transcript "$($script:TerminalSub)\src" 10
+        $script:TerminalOld = New-Worktree $f 'past'
+        Add-Transcript $script:TerminalOld 20
+        $script:R = Invoke-Clean $f -More '-ProjectMinIdleDays', '14'
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps a worktree a session that is not archived has worked in: <name>' -ForEach @(
+        @{ name = 'shell' }, @{ name = 'moved' }, @{ name = 'anchor' }, @{ name = 'wrote' }, @{ name = 'bash' }, @{ name = 'wsl' }, @{ name = 'long' }) {
+        Test-Reported $script:R $script:Used[$name] 'a Claude session that is not archived has worked in it'
+    }
+
+    It 'keeps a worktree a terminal session was started in 10 days ago' {
+        Test-Reported $script:R $script:Terminal 'a Claude session ran in it 10 day\(s\) ago \(< 14\)'
+        Test-Reported $script:R $script:TerminalSub 'a Claude session ran in it 10 day\(s\) ago \(< 14\)'
+    }
+
+    It 'removes one only an archived session used, and one whose last transcript is 20 days old' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Used.archived | Should -BeFalse -Because $script:R.Out
+        Test-Path -LiteralPath $script:TerminalOld | Should -BeFalse -Because $script:R.Out
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 scratch folder that denies access' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Denied = "$($script:F.Tmp)\denied"
+        Add-File "$($script:Denied)\a.txt"
+        $script:Me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $script:Rule = [Security.AccessControl.FileSystemAccessRule]::new($script:Me, 'ListDirectory', 'Deny')
+        $acl = Get-Acl -LiteralPath $script:Denied
+        $acl.AddAccessRule($script:Rule)
+        Set-Acl -LiteralPath $script:Denied -AclObject $acl
+        $script:R = Invoke-Clean $script:F
+    }
+    AfterAll {
+        $acl = Get-Acl -LiteralPath $script:Denied
+        $acl.RemoveAccessRuleSpecific($script:Rule)
+        Set-Acl -LiteralPath $script:Denied -AclObject $acl
+        Remove-Fixture $script:F
+    }
+
+    It 'is kept with the reason, and is not a failure' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Reported $script:R $script:Denied 'cannot read it \(access denied\)'
     }
 }
 
@@ -391,7 +798,7 @@ Describe 'Clean-DevMachine.ps1 unreadable session records' {
         $script:Done = New-Worktree $script:F 'done'
         $script:Record = "$($script:F.Sessions)\account\org\local_main.json"
         # a healthy record beside the bad one: the bad one alone must stop the run
-        Add-Session $script:F 'healthy' @{ cwd = $script:F.Main; isArchived = $false }
+        Add-Session $script:F 'healthy' @{ cwd = $script:F.Main; isArchived = $false; shellFolders = @($script:F.Main) }
         # app files that are not sessions carry no isArchived and must not stop it
         Add-File "$($script:F.Sessions)\waiting-input\local_x.json" '{"v":1,"entries":[]}'
         $script:Good = Get-Content -LiteralPath $script:Record -Raw
@@ -401,19 +808,34 @@ Describe 'Clean-DevMachine.ps1 unreadable session records' {
     It 'keeps every worktree and exits 1: <name>' -ForEach @(
         @{ name = 'broken file'; text = '{"cwd": '; why = 'cannot read local_main' }
         @{ name = 'renamed folder field'; text = '{"folder":"C:/x","isArchived":false}'; why = 'no folder in local_main' }
-        @{ name = 'not a record'; text = '[]'; why = 'unexpected content in local_main' }) {
+        @{ name = 'not a record'; text = '[]'; why = 'unexpected content in local_main' }
+        @{ name = 'worked-in folders as objects'; text = '{"cwd":"C:/x","isArchived":false,"shellFolders":[{"path":"C:/x"}]}'; why = 'unexpected folder entry in local_main' }
+        @{ name = 'path without a drive'; text = '{"cwd":"C:/x","isArchived":false,"shellFolders":["\\x\\y"]}'; why = 'unexpected folder entry in local_main' }
+        @{ name = 'anchors keyed by folder'; text = '{"cwd":"C:/x","isArchived":false,"gitAnchors":{"C:/x":{}}}'; why = 'unexpected folder entry in local_main' }
+        @{ name = 'moves as plain text'; text = '{"cwd":"C:/x","isArchived":false,"cwdMoves":["C:/x"]}'; why = 'unexpected folder entry in local_main' }) {
         Set-Content -LiteralPath $script:Record -Value $text
         $r = Invoke-Clean $script:F
         $r.Code | Should -Be 1 -Because $r.Out
-        $r.Out | Should -Match "WORKTREES SKIPPED: cannot tell which folders are home to a Claude session: $why"
-        Test-Reported $r $script:Done 'cannot tell which folders are home'
+        $r.Out | Should -Match "WORKTREES SKIPPED: cannot tell which folders a Claude session uses: $why"
+        Test-Reported $r $script:Done 'cannot tell which folders a Claude session uses'
     }
 
     It 'keeps every worktree and exits 1 when there are no records at all' {
         New-Item -ItemType Directory -Path "$($script:F.Root)\empty" | Out-Null
         $r = Invoke-Clean $script:F -More '-SessionRoot', "$($script:F.Root)\empty"
         $r.Code | Should -Be 1 -Because $r.Out
-        Test-Reported $r $script:Done 'cannot tell which folders are home to a Claude session: no session records found'
+        Test-Reported $r $script:Done 'cannot tell which folders a Claude session uses: no session records found'
+        Add-File "$($script:F.Tmp)\idle\a.txt"
+        Add-Owner $script:F "$($script:F.Tmp)\idle"
+        Test-Reported (Invoke-Clean $script:F -More '-SessionRoot', "$($script:F.Root)\empty") "$($script:F.Tmp)\idle" 'cannot tell which folders a Claude session uses'
+    }
+
+    It 'keeps every worktree and exits 1 when no record names a folder a session worked in' {
+        New-Item -ItemType Directory -Path "$($script:F.Root)\homesonly" | Out-Null
+        Set-Content -LiteralPath "$($script:F.Root)\homesonly\local_a.json" -Value '{"cwd":"C:/x","isArchived":false}'
+        $r = Invoke-Clean $script:F -More '-SessionRoot', "$($script:F.Root)\homesonly"
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Done 'cannot tell which folders a Claude session uses: no session record names a folder it worked in'
     }
 
     It 'removes it once the records are readable again' {
@@ -431,9 +853,9 @@ Describe 'Clean-DevMachine.ps1 without the desktop app' {
     }
     AfterAll { Remove-Fixture $script:F }
 
-    It 'an empty -SessionRoot turns the check off' {
+    It 'an empty -SessionRoot is not an error, and keeps temporary folders because no owner is known' {
         $script:R.Code | Should -Be 0 -Because $script:R.Out
-        Test-Path -LiteralPath $script:Done | Should -BeFalse -Because $script:R.Out
+        Test-Reported $script:R $script:Done 'cannot tell who it belongs to'
     }
 }
 
@@ -504,6 +926,8 @@ Describe 'Clean-DevMachine.ps1 scratch folders' {
         Add-File "$($f.Tmp)\mentioned\a.txt"
         $f.Sleepers += Start-Sleeper -Cwd "$($f.Tmp)\cwd\sub" -Mention 'cwd inside'
         $f.Sleepers += Start-Sleeper -Cwd $f.Root -Mention "$($f.Tmp)\mentioned\a.txt"
+
+        Add-Owner $f (@($script:Plain) + $script:RootGone + @('haswt', 'clone', 'bare', 'cwd', 'mentioned' | ForEach-Object { "$($f.Tmp)\$_" }))
 
         $script:Preview = Invoke-Clean $f -WhatIf
         $script:PlainAfterPreview = Test-Path -LiteralPath "$($script:Plain)\deep\er\file.dll"
@@ -585,6 +1009,7 @@ Describe 'Clean-DevMachine.ps1 scratch idle window' {
         # one old folder with one file written today, deep inside
         (Get-Item -LiteralPath "$($script:Touched)\sub\a.txt").LastWriteTimeUtc = [DateTime]::UtcNow
         $script:Old = $old
+        Add-Owner $script:F $old, $script:Touched, $script:Copied
         $script:R = Invoke-Clean $script:F -ScratchMinIdleDays 7
     }
     AfterAll { Remove-Fixture $script:F }
@@ -601,6 +1026,7 @@ Describe 'Clean-DevMachine.ps1 folder that vanishes during the run' {
     BeforeAll {
         $script:F = New-Fixture
         Add-File "$($script:F.Drive)\p123\a.dll"
+        Add-Owner $script:F "$($script:F.Drive)\p123"
         # both roots on one folder lists p123 twice: it is gone when its second turn comes, as when another session
         # removes a folder while the run is in progress
         $script:F.Tmp = $script:F.Drive

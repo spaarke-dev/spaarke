@@ -632,10 +632,16 @@ public static class ChatDocumentEndpoints
         }
         catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested)
         {
+            await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId);
             throw;
         }
         catch (Exception ex)
         {
+            if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId))
+            {
+                return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
+
             // ADR-015: identifiers only — never the file name or the bytes.
             logger.LogError(ex,
                 "Durable byte-store write FAILED for DocumentId={DocumentId}, SessionId={SessionId}. " +
@@ -690,6 +696,7 @@ public static class ChatDocumentEndpoints
         // but RagIndexingPipeline failed to register for an unrelated reason — we still want
         // the Redis writes to succeed and the file to be discoverable via the legacy path.
         var ragIndexingPipeline = httpContext.RequestServices.GetService<RagIndexingPipeline>();
+        var sessionHoldsFile = false;
         if (ragIndexingPipeline is null)
         {
             // AI off (or RagIndexingPipeline missing) — log and continue. The endpoint
@@ -802,6 +809,7 @@ public static class ChatDocumentEndpoints
                 // Persist via UpdateSessionCacheAsync (decision D-06: Redis hot tier +
                 // fire-and-forget Cosmos write-through). Internal virtual; same-assembly access.
                 await sessionManager.UpdateSessionCacheAsync(updatedSession, httpContext.RequestAborted);
+                sessionHoldsFile = true;
 
                 logger.LogInformation(
                     "R5 session-files indexing + manifest update complete: DocumentId={DocumentId}, " +
@@ -817,7 +825,17 @@ public static class ChatDocumentEndpoints
                 logger.LogDebug(
                     "Session-files indexing called while RAG feature disabled. ErrorCode={ErrorCode}, DocumentId={DocumentId}",
                     ex.ErrorCode, documentId);
-                return ex.AsFeatureDisabled503();
+                return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId)
+                    ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
+                    : ex.AsFeatureDisabled503();
+            }
+            catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+            {
+                logger.LogInformation(
+                    "Document upload not kept: SessionId={SessionId}, DocumentId={DocumentId}, Code={Code}",
+                    sessionId, documentId, DeletedSessionMarker.SessionDeletedCode);
+                await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, documentId);
+                return DeletedSessionMarker.SessionDeletedProblem(httpContext);
             }
             catch (Exception ex)
             {
@@ -830,6 +848,11 @@ public static class ChatDocumentEndpoints
                     "Legacy Redis writes succeeded; the summarize dispatch path will not see this file in UploadedFiles.",
                     documentId, sessionId);
             }
+        }
+
+        if (!sessionHoldsFile && await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId))
+        {
+            return DeletedSessionMarker.SessionDeletedProblem(httpContext);
         }
 
         // 11. Return 202 Accepted with document metadata
@@ -1141,10 +1164,16 @@ public static class ChatDocumentEndpoints
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId);
             throw;
         }
         catch (Exception ex)
         {
+            if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId))
+            {
+                return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
+
             logger.LogError(ex,
                 "Durable byte-store write FAILED for ingested archive FileId={FileId}, SessionId={SessionId}.",
                 fileId, sessionId);
@@ -1186,9 +1215,21 @@ public static class ChatDocumentEndpoints
             var updatedSession = session with { UploadedFiles = updatedFiles };
             await sessionManager.UpdateSessionCacheAsync(updatedSession, ct);
         }
+        catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+        {
+            logger.LogInformation(
+                "Ingested archive not kept: SessionId={SessionId}, FileId={FileId}, Code={Code}",
+                sessionId, fileId, DeletedSessionMarker.SessionDeletedCode);
+            await sessionManager.EraseUploadOfDeletedSessionAsync(tenantId, sessionId, fileId);
+            return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Session manifest update failed (non-fatal) for ingested archive FileId={FileId}, SessionId={SessionId}", fileId, sessionId);
+            if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId))
+            {
+                return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
         }
 
         logger.LogInformation(

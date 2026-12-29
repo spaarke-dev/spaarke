@@ -554,6 +554,7 @@ public class SecureChildOwnershipWriterTests
             TestRoutingGate.Disabled(),
             ownership,
             Mock.Of<Spaarke.Dataverse.IFieldMappingDataverseService>(),
+            TestIntakeOptions.Off(),
             NullLogger<CommunicationEnrichmentService>.Instance);
         return (service, created);
     }
@@ -606,6 +607,7 @@ public class SecureChildOwnershipWriterTests
 
             Service = new CommunicationProposalApplyService(
                 callers.Object, generic.Object, actions.Object, envelopes.Object, ownership,
+                new Sprk.Bff.Api.Tests.Services.Communication.SubmitAsRequestWorld(on: false).Accept(),
                 NullLogger<CommunicationProposalApplyService>.Instance);
         }
 
@@ -1018,6 +1020,12 @@ public class SecureChildOwnershipWriterTests
             public override Task<bool> CallerHoldsPrivilegeAsync(
                 string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
                 Task.FromResult(!string.IsNullOrEmpty(callerBearerToken));
+
+            public override async Task<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(
+                string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
+                await CallerHoldsPrivilegeAsync(callerBearerToken, privilegeName, ct)
+                    ? Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.Held
+                    : Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.NotHeld;
         }
     }
 }

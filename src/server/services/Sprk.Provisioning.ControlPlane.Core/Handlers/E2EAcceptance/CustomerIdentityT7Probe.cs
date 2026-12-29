@@ -50,7 +50,7 @@
 //
 // THE TRAP (ontology writer identity, task 266; #2605). The BFF writes Signals and Decision Records as a separate
 // managed identity (OntologyWriterCredentialFactory, config key Ontology:Writer:ManagedIdentityClientId) that holds only
-// "Spaarke Ontology Service" and the two ontology-writer field profiles (H7b S24). Without the setting the factory fails
+// "Spaarke Ontology Service" and the three ontology-writer field profiles (H7b S24). Without the setting the factory fails
 // closed and every such write is refused; the stamp identity there would write as System Administrator (FR-21). H2a
 // creates the writer UAMI and attaches it to both slots; H4b writes its client id to both. This clause reads both back,
 // compares them as GUIDs with InterStepState.OntologyWriterClientId, and fails on the stamp identity's own client id.

@@ -219,6 +219,7 @@ public class ProfileFallbackParityTests
             services.AddSingleton<IRecordOwnershipResolver>(new RecordOwnershipResolverDouble());
             services.AddSingleton<ILogger<AppOnlyAnalysisService>>(NullLogger<AppOnlyAnalysisService>.Instance);
             services.AddSingleton(TestRecordContainerResolver.ForBusinessUnitContainers(Drive));
+            services.AddSingleton(TestMigrationGuard.Native());
             if (_withSeams)
             {
                 services.AddSingleton<IActionResolver>(Resolver.Object);

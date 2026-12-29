@@ -55,8 +55,8 @@ internal static class EmailDocumentClassifier
 
     private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
     private const string ParentDocumentColumn = "sprk_parentdocument";
-    private const string EmailArchiveColumn = "sprk_isemailarchive";
-    private const string CommunicationTypeColumn = "sprk_communicationtype";
+    internal const string EmailArchiveColumn = "sprk_isemailarchive";
+    internal const string CommunicationTypeColumn = "sprk_communicationtype";
 
     /// <summary>
     /// #3880: whether <paramref name="communication"/> is a kind whose documents follow it — an Email or a Message
@@ -121,6 +121,14 @@ internal static class EmailDocumentClassifier
             ? EmailDocumentClass.EmailAttachment
             : null;
     }
+
+    /// <summary>
+    /// word-add-in-r1 task 172: whether <paramref name="document"/>, linked to an email, is a file of it: its <c>.eml</c> or an attachment.
+    /// An Office save marks the <c>.eml</c> with <c>sprk_isemailarchive</c> only, so the source type alone is not enough.
+    /// </summary>
+    internal static bool IsFileOfEmail(Entity document) =>
+        IsArchive(document)
+        || document.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value is SourceTypeEmailArchive or SourceTypeEmailAttachment;
 
     private static bool IsArchive(Entity document) => document.GetAttributeValue<bool?>(EmailArchiveColumn) == true;
 

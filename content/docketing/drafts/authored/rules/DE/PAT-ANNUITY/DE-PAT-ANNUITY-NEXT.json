@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "DE-PAT-ANNUITY-NEXT",
+  "version": 1,
+  "title": "German yearly fees of a national patent application or patent, next fee after a payment",
+  "description": "Draft - not counsel-verified. Fires when a yearly fee is recorded as paid and plans the next one, with the same cycle as DE-PAT-ANNUITY. Yearly fees for years 3 to 20, due on the last day of the month of the filing anniversary (PatKostG section 3(2)), payable from one year before. Free of surcharge to the end of the second month after the due day, with surcharge to the end of the sixth month (section 7(1)); the rule shows the due day and the end of the sixth month. Due while the application is pending as well as after grant. Counted from the right's own filing date. A divisional is not planned: the fees of the earlier application fall due again within three months of the division. The gaps list names what the rule does not show; the ids are explained in drafts/authored/README.md.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "gaps": ["AN-03", "AN-12", "AN-21", "AN-24", "AN-25", "AN-26", "MG-01"],
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["DE"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "COMPLETION.PAY_ANNUAL_MAINTENANCE_FEE",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["XX-PAT-APP"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "DE-PAT-ANNUITY",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.filing" },
+    "firstTermNumber": 3,
+    "firstPeriod": "P2Y",
+    "period": "P1Y",
+    "until": { "kind": "count", "count": 18 },
+    "grace": { "period": "P6M", "asTier": false },
+    "windowOpenBefore": "P1Y",
+    "endOfMonth": true,
+    "roll": { "mode": "none" },
+    "startStageCodes": [
+      "APPROVED_TO_FILE",
+      "FILED",
+      "PUBLISHED",
+      "SEARCH",
+      "EXAMINATION",
+      "ALLOWED",
+      "GRANT_FEE_DUE",
+      "GRANTED",
+      "IN_GRACE_PERIOD",
+      "UNDER_OPPOSITION_OR_REVIEW"
+    ],
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "DE-PATG-17", "part": "trigger", "locator": "PatG section 17", "url": "https://www.gesetze-im-internet.de/patg/__17.html" },
+    {
+      "authorityCode": "DE-PATKOSTG-3",
+      "part": "offset",
+      "locator": "PatKostG section 3(2)",
+      "url": "https://www.gesetze-im-internet.de/patkostg/__3.html"
+    },
+    {
+      "authorityCode": "DE-PATKOSTG-5",
+      "part": "offset",
+      "locator": "PatKostG section 5(2)",
+      "url": "https://www.gesetze-im-internet.de/patkostg/__5.html"
+    },
+    {
+      "authorityCode": "DE-PATKOSTG-7",
+      "part": "extension",
+      "locator": "PatKostG section 7(1)",
+      "url": "https://www.gesetze-im-internet.de/patkostg/__7.html"
+    },
+    { "authorityCode": "DE-PATG-16", "part": "general", "locator": "PatG section 16", "url": "https://www.gesetze-im-internet.de/patg/__16.html" }
+  ]
+}

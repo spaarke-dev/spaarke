@@ -5,7 +5,8 @@
  * write goes through the host's injected `authenticatedFetch`; the global `fetch` is a spy that must never be called. Pinned:
  *   - a matter linked to a project: the link is `PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}` through
  *     the injected fetch (then the filing PATCH, as before); no `/api/data` request, no global fetch;
- *   - the link refused: the existing "Matter created, but could not link to …" warning; the matter stays created; no filing.
+ *   - the link refused: the "Matter created, but could not link to …" warning, which also says the project is not filed
+ *     under the matter (#4588); the matter stays created; no filing.
  *
  * The generic shell is a stub that hands over its config, the matter create is a double; the link and filing functions are
  * the real ones (the projectFiling suite's pattern).
@@ -82,7 +83,11 @@ function hostFetch(requests: string[], linkResponse: Response = noContent) {
   });
 }
 
-const project: AssociationResult = { entityType: 'sprk_project', recordId: `{${PROJECT_ID.toUpperCase()}}`, recordName: 'PRJ-1' };
+const project: AssociationResult = {
+  entityType: 'sprk_project',
+  recordId: `{${PROJECT_ID.toUpperCase()}}`,
+  recordName: 'PRJ-1',
+};
 
 function contextWith(association: AssociationResult | null): IFinishContext {
   return {
@@ -97,7 +102,13 @@ function contextWith(association: AssociationResult | null): IFinishContext {
 
 function render(authFetch: jest.Mock) {
   renderWithProviders(
-    <CreateMatterWizard open onClose={jest.fn()} dataService={dataService} authenticatedFetch={authFetch as never} bffBaseUrl={BFF} />
+    <CreateMatterWizard
+      open
+      onClose={jest.fn()}
+      dataService={dataService}
+      authenticatedFetch={authFetch as never}
+      bffBaseUrl={BFF}
+    />
   );
   return mockShell.config!;
 }
@@ -139,7 +150,8 @@ describe('CreateMatterWizard — no Xrm host: the project link goes through the 
     const success = await render(hostFetch(requests, unavailable)).onFinish(contextWith(project));
 
     expect(success.warnings).toContain(
-      'Matter created, but could not link to "PRJ-1". You can associate them manually from the matter record.'
+      'Matter created, but could not link to "PRJ-1". You can associate them manually from the matter record. ' +
+        'The project is also not filed under this matter. Its access does not follow the matter until it is filed.'
     );
     expect(success.title).toBe('Matter created with warnings');
     expect(requests.filter(r => r.startsWith('PATCH '))).toEqual([]);

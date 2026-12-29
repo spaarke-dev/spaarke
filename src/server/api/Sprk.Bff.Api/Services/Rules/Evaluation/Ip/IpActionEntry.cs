@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 
@@ -131,7 +132,11 @@ internal static class IpActionEntryCodes
 }
 
 /// <summary>The answer of <see cref="IpActionEntry.CheckBaseDateAsync"/>: its state and, when <see cref="IpBaseDateCheck.Unavailable"/>, the fault's type name.</summary>
-internal sealed record IpBaseDateResult(IpBaseDateCheck Check, string? FaultType = null)
+/// <param name="Check">The state. It says everything a caller must obey: whoever reads nothing else evaluates no Action that is refused or not checked.</param>
+/// <param name="FaultType">The fault's type name.</param>
+/// <param name="Candidate">Task 500b: set when <paramref name="Check"/> is a mismatch or unavailable and the Action is a confirmed docket candidate's: what the
+/// comparison with the candidate found, for the caller's code and words. Null for every other Action.</param>
+internal sealed record IpBaseDateResult(IpBaseDateCheck Check, string? FaultType = null, CandidateActionVerdict? Candidate = null)
 {
     internal static readonly IpBaseDateResult NotIpAction = new(IpBaseDateCheck.NotIpAction);
 
@@ -145,7 +150,10 @@ internal sealed record IpBaseDateResult(IpBaseDateCheck Check, string? FaultType
 /// <summary>The state of <see cref="IpActionEntry.CheckBaseDateAsync"/> (uac-r2 IP 062 pass 2 F2).</summary>
 internal enum IpBaseDateCheck
 {
-    /// <summary>Not IP's creating Action (an engine row with no IP code, or an Action this application did not create): not checked.</summary>
+    /// <summary>
+    /// Not IP's creating Action (an engine row with no IP code, an Action this application did not create, or a confirmed docket candidate's Action that is as
+    /// it was confirmed): not checked against the right.
+    /// </summary>
     NotIpAction,
 
     /// <summary>IP's creating Action, and its base date is its right's date for its code.</summary>
@@ -269,11 +277,7 @@ internal static class IpCreatingActionBaseDate
 internal class IpActionEntry
 {
     /// <summary>The Action columns read: the type code, base date and right link, the state, and what K3 and <c>ClaimsEngine</c> read.</summary>
-    internal static readonly string[] ActionColumns =
-    [
-        "sprk_eventtypecode", EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, EventStateColumns.StateCode,
-        .. EvaluateActionJobHandler.ClaimsEngineReadColumns,
-    ];
+    internal static readonly string[] ActionColumns = [EventStateColumns.StateCode, .. EvaluateActionJobHandler.ClaimsEngineReadColumns];
 
     /// <summary>
     /// How long <c>ServiceBusJobProcessor</c> renews a message's lock: its <c>MaxAutoLockRenewalDuration</c> (10 minutes,
@@ -468,22 +472,30 @@ internal class IpActionEntry
     /// Action's stored <c>sprk_eventtypecode</c> and <c>sprk_basedate</c>, which people with Write on <c>sprk_event</c> can edit.
     /// <list type="bullet">
     /// <item><b>Scope by identity, never by code</b> (review F1: a person can edit the code out of a mapped value): every Action that is not an
-    /// engine row (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>) and was created by this application is IP's creating Action, the only
-    /// such Action any evaluate producer submits (<c>EvaluateActionProducerGuardTests</c>). Its code must be, ordinally after trimming, its
+    /// engine row (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>), was created by this application and is not proven to be a docket candidate's
+    /// (next item) is IP's creating Action: no other evaluate producer submits one (<c>EvaluateActionProducerGuardTests</c>). Its code must be, ordinally after trimming, its
     /// right's filing type's creating Action code; that code must map to a right date column
     /// (<see cref="IpCreatingActionBaseDate.RightDateColumnOf"/>); and the date must be the right's date in that column. Anything else is
     /// <see cref="IpBaseDateCheck.Mismatch"/> (final), the right, filing type or code being gone included.</item>
+    /// <item><b>A confirmed docket candidate's Action</b> (task 500b) is created by this application too. It is one only when
+    /// <see cref="CandidateActionCheck.CandidateOf"/> proves it; when any part of the proof is missing, the item above applies. A proven one is compared with what
+    /// was confirmed, on this same <paramref name="typeCode"/>, <paramref name="baseDate"/> and <paramref name="rightId"/>, and the right is not read: equal is
+    /// <see cref="IpBaseDateCheck.NotIpAction"/>, different is <see cref="IpBaseDateCheck.Mismatch"/>, and a candidate that cannot be read is
+    /// <see cref="IpBaseDateCheck.Unavailable"/>. With a code IP maps it is a mismatch whatever was confirmed: that date is entered on the right.</item>
     /// <item>An engine row carrying a code IP maps is <see cref="IpBaseDateCheck.Mismatch"/> too (review known limit: a person who writes the
     /// engine stamps onto IP's Action would otherwise skip the check; no engine completion Action records an IP creating code). Any other
     /// engine row, and any Action this application did not create, is <see cref="IpBaseDateCheck.NotIpAction"/>.</item>
     /// </list>
     /// <paramref name="actionRow"/> is the caller's own read of the Action when it selected <see cref="ActionColumns"/>' engine and creator
-    /// columns (the job); null reads them here (recalculation, whose read does not select the engine's columns). A fault, or an unknown
+    /// columns (the job); null reads them here (recalculation, whose read does not select the engine's columns). <paramref name="actionColumns"/> are the columns
+    /// that read selected; without them nothing is proven about whose Action it is. <paramref name="candidates"/> reads a proven Action's candidate; a caller that
+    /// passes none (recalculation) gets <see cref="IpBaseDateCheck.Mismatch"/> for a candidate's Action, never "not IP's". A fault, or an unknown
     /// application identity, is <see cref="IpBaseDateCheck.Unavailable"/> with the exception's type name (never its message). Never throws
     /// except for the caller's cancellation.
     /// </summary>
     internal static async Task<IpBaseDateResult> CheckBaseDateAsync(
-        IGenericEntityService entities, Guid actionEventId, Entity? actionRow, string? typeCode, Guid rightId, NodaTime.LocalDate baseDate, CancellationToken ct)
+        IGenericEntityService entities, Guid actionEventId, Entity? actionRow, string? typeCode, Guid rightId, NodaTime.LocalDate baseDate, CancellationToken ct,
+        IReadOnlyCollection<string>? actionColumns = null, CandidateReader? candidates = null)
     {
         ArgumentNullException.ThrowIfNull(entities);
         try
@@ -507,6 +519,23 @@ internal class IpActionEntry
                 return IpBaseDateResult.Unavailable("NoApplicationIdentity");
             if (action.GetAttributeValue<EntityReference>(RunRecorder.CreatedByColumn)?.Id != app)
                 return IpBaseDateResult.NotIpAction;
+
+            // A confirmed docket candidate's Action, when it is proven to be one: compared with its candidate, not with the right.
+            if (CandidateActionCheck.CandidateOf(action, actionRow is null ? EvaluateActionJobHandler.ClaimsEngineReadColumns : actionColumns ?? [], app) is { } candidateId)
+            {
+                if (IpCreatingActionBaseDate.RightDateColumnOf(typeCode) is not null)
+                    return new IpBaseDateResult(IpBaseDateCheck.Mismatch, Candidate: CandidateActionVerdict.NotAsConfirmed);
+                if (candidates is null)
+                    return IpBaseDateResult.Mismatch;
+
+                var answer = await CandidateActionCheck.CompareAsync(candidates, candidateId, action.Id, typeCode, baseDate, rightId, app, ct).ConfigureAwait(false);
+                return answer.Verdict switch
+                {
+                    CandidateActionVerdict.Equal => IpBaseDateResult.NotIpAction,
+                    CandidateActionVerdict.Unavailable => new IpBaseDateResult(IpBaseDateCheck.Unavailable, answer.FaultType, answer.Verdict),
+                    _ => new IpBaseDateResult(IpBaseDateCheck.Mismatch, Candidate: answer.Verdict),
+                };
+            }
 
             // IP's creating Action: its code is its right's filing type's creating code, mapped, and its date is the right's own.
             var right = await RetrieveOrNullAsync(entities, IpCreatingActionColumns.RightTable, rightId,

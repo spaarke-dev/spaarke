@@ -724,7 +724,8 @@ public class SpeWriteSinkContainerProvenanceGuardTests
         // submit just created (its deterministic id; never a value from the body, which carries only a session id and a
         // session file id). Accepted only for ContainerDecisionOutcome.ResolvedFallback with a non-empty container: a secure
         // request (ResolvedSecure), FailClosed, Unresolved, any 4xx refusal of the resolver or an empty container is refused
-        // (422 INTAKE_CONTAINER_REFUSED) BEFORE the upload.
+        // (422 INTAKE_CONTAINER_REFUSED) BEFORE the upload. Task 040: the email door's SubmitMailAsync reaches the same upload with the
+        // same decision (RequestContainerAsync over the request), and also asks it of a reply's own filing before a file is copied.
         new SinkSite("Services/Intake/IntakeRequestSubmitService.cs", "UploadSmallAsync", 1,
             Provenance.ServerDerivedRecord, "",
             "decision.ContainerId <- RecordContainerResolver.ResolveForRecordAsync(\"sprk_servicerequest\", the request this submit created)",
@@ -881,9 +882,9 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             Provenance.ServerDerivedRecord, "",
             "the (driveId, item.Id) THIS call just uploaded — driveId from the record's server-derived container, item.Id from "
             + "Graph's upload response",
-            "Task 022: best-effort cleanup of the item this same call created under conflictBehavior=fail when no document keeps "
-            + "it (attribution not recorded, row not created, or file not attached) — never a caller-named item, so no orphan "
-            + "blocks a retry with a name collision (ADR-003; ADR-007). Same shape as the OBO route's DeleteFileAsync #1."),
+            "Task 022: best-effort cleanup of the item this same call created under conflictBehavior=rename when no document keeps "
+            + "it (attribution not recorded, row not created, or file not attached) — never a caller-named item, so no file "
+            + "is left that belongs to no document (ADR-003; ADR-007). Same shape as the OBO route's DeleteFileAsync #1."),
 
         // ── ADDED 2026-08-28, and NOT by the change that brought me here. ────────────────────────────
         // These two sites were UNDECLARED on work/unified-access-control-r2, so Rule A was already RED

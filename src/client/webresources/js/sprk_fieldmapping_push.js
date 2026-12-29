@@ -289,12 +289,13 @@ Spaarke.FieldMapping.Push = Spaarke.FieldMapping.Push || {};
 
     /**
      * Step 1 of the D-1 lookup: entity logical name → recordtype-ref GUID.
-     * Returns `null` on miss.
+     * Returns `null` on miss. A table listed twice gives the row the server uses (#4682).
      */
     function resolveRecordTypeRefForEntity(entityName) {
         var q =
             "?$filter=sprk_recordlogicalname eq '" + escapeODataString(entityName) + "'" +
-            "&$select=sprk_recordtype_refid";
+            "&$select=sprk_recordtype_refid" +
+            "&$orderby=statecode asc,sprk_recordtype_refid asc";
         return Xrm.WebApi.retrieveMultipleRecords("sprk_recordtype_ref", q)
             .then(function (r) {
                 var ents = (r && r.entities) || [];

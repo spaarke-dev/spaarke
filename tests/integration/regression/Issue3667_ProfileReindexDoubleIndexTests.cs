@@ -199,6 +199,7 @@ public sealed class Issue3667_ProfileReindexDoubleIndexTests
             new RagTelemetry(),
             new Sprk.Bff.Api.Services.NotificationService(Mock.Of<IGenericEntityService>(), NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance),
             NullLogger<RagIndexingJobHandler>.Instance,
+            TestMigrationGuard.Native(),
             _rows.Object);
 
     private static JobContract ProfileJob() => new()

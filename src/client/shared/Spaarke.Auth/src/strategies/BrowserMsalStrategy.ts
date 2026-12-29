@@ -251,7 +251,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
     if (replaced()) return none;
     const loginHint = expectedOid === null ? undefined : resolveLoginHint(account);
     try {
-      console.info('[BrowserMsalStrategy] ssoSilent', loginHint ? `hint=${loginHint}` : '(no hint)');
+      console.info('[BrowserMsalStrategy] ssoSilent', loginHint ? '(hint)' : '(no hint)');
       const result = await msal.ssoSilent({ scopes, loginHint });
       if (replaced()) return none;
       const token = this._accept(result, expectedOid);

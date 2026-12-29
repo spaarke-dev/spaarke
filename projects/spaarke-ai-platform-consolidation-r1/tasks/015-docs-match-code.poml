@@ -4,7 +4,7 @@
     <title>Deployment, wiring and architecture docs match the code</title>
     <phase>1 Defects</phase>
     <gate>after 001</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Documentation only, but with explicit project constraints (doc shared with PRs #3665/#3213) and path checks</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -91,7 +91,7 @@
     <criterion testable="true">Negative: no file under .claude/ or docs/adr/ is changed by this task.</criterion>
   </acceptance-criteria>
 
-  <notes>spec.md FR-06. The brief named docs/guides/AI-DEPLOYMENT-GUIDE.md §7.12; that file has no §7.12 (its Phase 7 is Email-to-Document). Issue #3662 places §7.12 in SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md.</notes>
+  <notes>spec.md FR-06. The brief named docs/guides/AI-DEPLOYMENT-GUIDE.md §7.12; that file has no §7.12 (its Phase 7 is Email-to-Document). Issue #3662 places §7.12 in SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md. Completed 2026-12-24: the architecture doc never held a 7-facade list, so the current list (31 interfaces) was added as §5.11. The runbook gives no Copilot steps for customers whose users are guests; the guide says so. rework: none task 015</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

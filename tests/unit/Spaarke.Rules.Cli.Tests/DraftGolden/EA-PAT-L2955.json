@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "EA-PAT-L2955",
+  "description": "Draft - not counsel-verified. Translation in the regional phase, due date and final date. Synthetic facts; dates computed by hand (no roll: the office has no calendar).",
+  "asOf": "2026-12-26",
+  "calendarKnownAt": "2026-12-26T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "EA",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "XX-PAT-REGPCT",
+    "asset.filingType.filingKindCode": "ORIGINAL",
+    "asset.parent.officeSt3Code": "WO",
+    "asset.dates.earliestPriority": "2023-03-15",
+    "asset.dates.filing": "2024-03-14",
+    "asset.dates.nationalPhaseEntry": "2025-10-09"
+  },
+  "cases": [
+    {
+      "key": "entry-at-the-limit",
+      "title": "Entry on the last day, 15 October 2025: two months from the time limit, and four for a fee",
+      "source": "WIPO PCT Applicant's Guide, national chapter EA (valid from 1 November 2026)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2025-10-15"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2025-10-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2025-12-15",
+            "due": "2025-12-15",
+            "finalDue": "2026-02-15"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2026-02-15",
+            "due": "2026-02-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "early-entry",
+      "title": "Entry on request on 3 June 2024: two and four months from it, not from the time limit",
+      "source": "WIPO PCT Applicant's Guide, national chapter EA (valid from 1 November 2026)",
+      "action": {
+        "typeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+        "baseDate": "2024-06-03"
+      },
+      "facts": {
+        "asset.dates.nationalPhaseEntry": "2024-06-03"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2024-08-03",
+            "due": "2024-08-03",
+            "finalDue": "2024-10-03"
+          },
+          {
+            "member": "bar",
+            "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+            "class": "Mandatory",
+            "computed": "2024-10-03",
+            "due": "2024-10-03"
+          }
+        ]
+      }
+    }
+  ]
+}

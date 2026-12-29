@@ -6,6 +6,11 @@
         <Button Id="sprk.IpCreate.sprk_ipright.Form.New" Command="sprk.IpCreate.sprk_ipright.Form.New.Command" Alt="$LocLabels:sprk.IpCreate.sprk_ipright.New.Alt" LabelText="$LocLabels:sprk.IpCreate.sprk_ipright.New.LabelText" ToolTipTitle="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="18" TemplateAlias="o1" />
       </CommandUIDefinition>
     </CustomAction>
+    <CustomAction Id="sprk.IpRightActions.sprk_ipright.Form.CustomAction" Location="Mscrm.Form.sprk_ipright.MainTab.ModernClient.Controls._children" Sequence="19">
+      <CommandUIDefinition>
+        <Button Id="sprk.IpRightActions.sprk_ipright.Form" Command="sprk.IpRightActions.sprk_ipright.Form.Command" Alt="$LocLabels:sprk.IpRightActions.sprk_ipright.Alt" LabelText="$LocLabels:sprk.IpRightActions.sprk_ipright.LabelText" ToolTipTitle="$LocLabels:sprk.IpRightActions.sprk_ipright.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpRightActions.sprk_ipright.ToolTipDescription" Image32by32="/_imgs/ribbon/Edit_32.png" Image16by16="/_imgs/ribbon/Edit_16.png" ModernImage="Edit" Sequence="19" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
     <CustomAction Id="sprk.IpCreate.sprk_ipright.Grid.New.CustomAction" Location="Mscrm.HomepageGrid.sprk_ipright.MainTab.Management.Controls._children" Sequence="5">
       <CommandUIDefinition>
         <Button Id="sprk.IpCreate.sprk_ipright.Grid.New" Command="sprk.IpCreate.sprk_ipright.Grid.New.Command" Alt="$LocLabels:sprk.IpCreate.sprk_ipright.New.Alt" LabelText="$LocLabels:sprk.IpCreate.sprk_ipright.New.LabelText" ToolTipTitle="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.IpCreate.sprk_ipright.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="5" TemplateAlias="o1" />
@@ -33,6 +38,18 @@
       </DisplayRules>
       <Actions>
         <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openCreateIpRightFromForm" Library="$webresource:sprk_wizard_commands">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.IpRightActions.sprk_ipright.Form.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.IpRightActions.sprk_ipright.FormExisting.DisplayRule" />
+        <DisplayRule Id="sprk.WritePrivilege.sprk_ipright.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openIpRightActionsFromForm" Library="$webresource:sprk_wizard_commands">
           <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
@@ -65,10 +82,36 @@
       <DisplayRule Id="sprk.CreatePrivilege.sprk_ipright.DisplayRule">
         <EntityPrivilegeRule EntityName="sprk_ipright" PrivilegeType="Create" PrivilegeDepth="Basic" />
       </DisplayRule>
+      <DisplayRule Id="sprk.IpRightActions.sprk_ipright.FormExisting.DisplayRule">
+        <FormStateRule State="Existing" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.WritePrivilege.sprk_ipright.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_ipright" PrivilegeType="Write" PrivilegeDepth="Basic" />
+      </DisplayRule>
     </DisplayRules>
     <EnableRules />
   </RuleDefinitions>
   <LocLabels>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.Alt">
+      <Titles>
+        <Title description="Right actions" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.LabelText">
+      <Titles>
+        <Title description="Right actions" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.ToolTipDescription">
+      <Titles>
+        <Title description="Change this IP right's stage, filing or national-phase entry date, or key fields; the server checks every change" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.IpRightActions.sprk_ipright.ToolTipTitle">
+      <Titles>
+        <Title description="Right actions" languagecode="1033" />
+      </Titles>
+    </LocLabel>
     <LocLabel Id="sprk.IpCreate.sprk_ipright.New.Alt">
       <Titles>
         <Title description="New IP Right" languagecode="1033" />

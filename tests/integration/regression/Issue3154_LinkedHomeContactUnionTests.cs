@@ -121,6 +121,40 @@ public class Issue3154_LinkedHomeContactUnionTests
         ModuleEntitlementResolver.IsGrantedWorkforceContact(principal).Should().BeTrue();
     }
 
+    /// <summary>
+    /// #4817 rule 8: <see cref="WorkforcePrincipal.HasSeparateLinkedHomeContact"/>, which decides whether
+    /// <c>/me/entitlements</c> composes, answers exactly as the evaluator does when it composes the linked term.
+    /// </summary>
+    [Theory]
+    [InlineData("none", false)]
+    [InlineData("the empty id", false)]
+    [InlineData("the user's own contact", false)]
+    [InlineData("a separate contact", true)]
+    public async Task HasSeparateLinkedHomeContact_IsTheEvaluatorsOwnCondition(string link, bool separate)
+    {
+        var principal = new WorkforcePrincipal
+        {
+            Kind = WorkforcePrincipalKind.SystemUser,
+            SystemUserId = SystemUser,
+            ContactId = DerivedContact,
+            LinkedHomeContactId = link switch
+            {
+                "none" => null,
+                "the empty id" => Guid.Empty,
+                "the user's own contact" => DerivedContact,
+                _ => LinkedContact,
+            },
+            Oid = HomeOid.ToString("D"),
+            TenantId = HomeTenant.ToString("D"),
+        };
+        var world = new World().GrantDerived(LinkedMatter).GrantLinked(LinkedMatter, ExternalAccessLevel.ViewOnly);
+
+        var set = await world.Sut().ComposeAsync(principal, Matter, CancellationToken.None);
+
+        principal.HasSeparateLinkedHomeContact.Should().Be(separate);
+        set.Sources.LinkedContactGrants.Should().Be(separate);
+    }
+
     // ── (b) Restricted: every contact term goes, the linked contact's included; the own term only for an external user ──────
 
     [Theory]

@@ -39,6 +39,7 @@ public class FrontDoorReturnTests
     private static readonly Guid RunId = Guid.Parse("021b0000-0000-4000-8000-0000000000a1");
     private static readonly Guid RequestId = Guid.Parse("021b0000-0000-4000-8000-0000000000a2");
     private static readonly Guid SourceDocument = Guid.Parse("021b0000-0000-4000-8000-0000000000a3");
+    private static readonly Guid SecondSource = Guid.Parse("021b0000-0000-4000-8000-0000000000a6");
     private static readonly Guid Attorney = Guid.Parse("021b0000-0000-4000-8000-0000000000a4");
 
     private static readonly Guid External = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.ExternalRole);
@@ -63,6 +64,9 @@ public class FrontDoorReturnTests
 
     /// <summary>Console bell: the Console submitter (the run's <c>sprk_initiatedby</c> systemuser).</summary>
     private static readonly Guid Submitter = Guid.Parse("021b0000-0000-4000-8000-0000000000a5");
+
+    /// <summary>The outputs' SPE files.</summary>
+    private readonly IntakeOutputFiles _files = new(ApprovedVersion, External, Clean, Redline);
 
     /// <summary>Console bell: every <c>appnotification</c> created, in order.</summary>
     private readonly List<Entity> _bells = new();
@@ -617,6 +621,462 @@ public class FrontDoorReturnTests
         _markers.Should().NotContainKey(ConsoleReturn.BellMarker);
     }
 
+    // ── Task 043: the approval is for these files ───────────────────────────────────────────────────────────────
+
+    public static TheoryData<bool, string, string?> ChangedFiles()
+    {
+        var data = new TheoryData<bool, string, string?>();
+        foreach (var console in new[] { false, true })
+        {
+            data.Add(console, "nothing", null);
+            data.Add(console, "a returned output names another item", "output_location_changed");
+            data.Add(console, "a returned output is on another drive", "output_location_changed");
+            data.Add(console, "the redline names another item", "output_location_changed");
+            data.Add(console, "the redline names no file", "output_location_changed");
+            data.Add(console, "the redline cannot be read", "output_unreadable");
+        }
+
+        return data;
+    }
+
+    private void ChangeAFile(string shape)
+    {
+        var other = Guid.NewGuid();
+        _files.Versions[other] = ApprovedVersion; // the other item carries the same version label
+        switch (shape)
+        {
+            case "a returned output names another item":
+                IntakeOutputFiles.Point(_world, Clean, IntakeOutputFiles.Item(other));
+                break;
+            case "a returned output is on another drive":
+                IntakeOutputFiles.Point(_world, Clean, drive: "drive-other");
+                break;
+            case "the redline names another item":
+                IntakeOutputFiles.Point(_world, Redline, IntakeOutputFiles.Item(other));
+                break;
+            case "the redline names no file":
+                _world.Set(Document, Redline, IntakeRunStore.DocumentItemId, null);
+                break;
+            case "the redline cannot be read":
+                _world.FailingRowReadsOf(Document, Redline);
+                break;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangedFiles))]
+    public async Task ReturnAsync_AFileThatIsNotTheApprovedOne_HoldsAndReleasesNothing(bool console, string shape, string? detail)
+    {
+        ChangeAFile(shape);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        var outcome = await door.ReturnAsync(Context() with { ApprovedFiles = IntakeOutputFiles.Approved(External, Clean, Redline) }, default);
+
+        outcome.Detail.Should().Be(detail);
+        if (detail is null)
+        {
+            outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+            return;
+        }
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        NothingReleasedAndNothingPosted(shape == "the redline cannot be read" ? Redline : null);
+        _bells.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_ARunApprovedBeforeTheFilesWereStored_IsReturnedAsBefore(bool console)
+    {
+        ChangeAFile("a returned output names another item");
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        (await door.ReturnAsync(Context() with { ApprovedFiles = null }, default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+    }
+
+    // ── The outputs take over the Access Permission of the reviewed documents ───────────────────────────────────
+
+    private void NarrowSource(Guid source, int level)
+    {
+        _world.Set(Document, source, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, source, AccessInheritance.Column, level == Standard ? null : AccessInheritance.OwnNarrowing(level).Serialize());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WithALimitedSubject_ReturnsTheOutputsAtLimited_AndTellsTheRequester(bool console)
+    {
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        foreach (var output in new[] { External, Clean })
+        {
+            StoredLevel(output).Should().Be(InheritedAccessPermission.Limited);
+            RecordOf(output).OwnPermission.Should().Be(InheritedAccessPermission.Limited);
+            RecordOf(output).OwnUntilReturn.Should().BeFalse();
+        }
+
+        StoredLevel(Redline).Should().Be(Restricted);
+        (console ? _bells.Count : _posts.Count).Should().Be(1);
+    }
+
+    /// <summary>One delivery of the run, and what the handler does with a hold: its marker is stored on the run with it.</summary>
+    private async Task<IntakeDoorReturnOutcome> DeliverAsync(IntakeDoorReturnBase door, bool withoutDocuments = false)
+    {
+        var outcome = await door.ReturnAsync(Context() with { WithoutDocuments = withoutDocuments }, default);
+        if (outcome.Marker is { } marker)
+            _markers[marker.Name] = marker.Value;
+        return outcome;
+    }
+
+    /// <summary>What the requester was told, in order: the messages' text or the bells' body.</summary>
+    private IEnumerable<string> Told(bool console) =>
+        console ? _bells.Select(b => b.GetAttributeValue<string>("body")) : _posts.Select(p => p.Body);
+
+    private void NarrowOutput(Guid output, int level)
+    {
+        _world.Set(Document, output, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, output, AccessInheritance.Column, AccessInheritance.OwnNarrowing(level).Serialize());
+    }
+
+    private void NothingReturned(IntakeDoorReturnOutcome outcome, string detail)
+    {
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(detail);
+        _events.Should().BeEmpty("no transaction, no marker, no message and no bell");
+        foreach (var output in new[] { External, Clean, Redline })
+            StoredLevel(output).Should().NotBe(Standard);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WithARestrictedSubject_Holds_ReleasesAndTellsNothing_AndHoldsAgainWhenNothingChanged(bool console)
+    {
+        NarrowSource(SourceDocument, Restricted);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+
+        (await ExternalListingAsync()).Should().BeEmpty();
+        _markers.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false, InheritedAccessPermission.Standard)]
+    [InlineData(true, InheritedAccessPermission.Standard)]
+    [InlineData(false, InheritedAccessPermission.Limited)]
+    [InlineData(true, InheritedAccessPermission.Limited)]
+    public async Task ReturnAsync_AgainAfterTheSubjectsLevelWasChanged_ReturnsAtTheNewLevel_ChangesNoSubject_AndTellsOnce(bool console, int level)
+    {
+        NarrowSource(SourceDocument, Restricted);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+        (await DeliverAsync(door)).HoldCode.Should().NotBeNull();
+        NarrowSource(SourceDocument, level);
+
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        StoredLevel(External).Should().Be(level);
+        StoredLevel(SourceDocument).Should().Be(level, "the return changes no subject");
+        _transactions.Should().ContainSingle().Which.Should().BeEquivalentTo([External, Clean]);
+        Told(console).Should().Equal(console ? $"The documents are on request {RequestNumber}." : $"{FrontDoorReturn.MessageText} Request {RequestNumber}.");
+    }
+
+    [Theory]
+    [InlineData(false, false, InheritedAccessPermission.Limited)]
+    [InlineData(false, true, InheritedAccessPermission.Limited)]
+    [InlineData(true, false, InheritedAccessPermission.Restricted)]
+    [InlineData(true, true, InheritedAccessPermission.Restricted)]
+    public async Task ReturnAsync_WithASubjectLinkedToAStricterMatterThanTheRequest_Holds_AndEndsEitherWay(bool console, bool withoutDocuments, int level)
+    {
+        var matter = Guid.NewGuid();
+        _world.OrdinaryRoot("sprk_matter", matter);
+        _world.Set("sprk_matter", matter, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, SourceDocument, "sprk_matter", new EntityReference("sprk_matter", matter));
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled);
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled);
+        _markers.Should().BeEmpty();
+
+        if (!withoutDocuments)
+            _world.Set("sprk_matter", matter, InheritedAccessPermission.Column, new OptionSetValue(Standard));
+        (await DeliverAsync(door, withoutDocuments)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().HaveCount(withoutDocuments ? 0 : 1);
+        StoredLevel(External).Should().Be(withoutDocuments ? Restricted : Standard);
+        Told(console).Should().ContainSingle().Which.Contains("No documents are returned", StringComparison.Ordinal).Should().Be(withoutDocuments);
+    }
+
+    [Theory]
+    [InlineData(false, InheritedAccessPermission.Limited)]
+    [InlineData(false, InheritedAccessPermission.Restricted)]
+    [InlineData(true, InheritedAccessPermission.Limited)]
+    [InlineData(true, InheritedAccessPermission.Restricted)]
+    public async Task ReturnAsync_WithEveryOutputNarrowedByHand_Holds_AndTellsNothing(bool console, int level)
+    {
+        NarrowOutput(External, level);
+        NarrowOutput(Clean, level);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand);
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task ReturnAsync_WithOneOutputNarrowedByHand_ReturnsTheOther_AndSpeaksOfTheResultOnly(bool console, bool numbered)
+    {
+        if (!numbered)
+            _world.Set(IntakeRunStore.RequestEntity, RequestId, "sprk_servicerequestnumber", null);
+        NarrowOutput(Clean, Restricted);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        StoredLevel(External).Should().Be(Standard);
+        StoredLevel(Clean).Should().Be(Restricted);
+        Told(console).Should().Equal((console, numbered) switch
+        {
+            (true, true) => $"The result is on request {RequestNumber}.",
+            (true, false) => "The result is on the request.",
+            (false, true) => $"Your request has been reviewed; the result is on the request. Request {RequestNumber}.",
+            (false, false) => "Your request has been reviewed; the result is on the request.",
+        });
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task ReturnAsync_WithoutDocuments_ReleasesNothing_AndTellsTheRequesterOnce_OverARetry(bool console, bool numbered)
+    {
+        if (!numbered)
+            _world.Set(IntakeRunStore.RequestEntity, RequestId, "sprk_servicerequestnumber", null);
+        NarrowSource(SourceDocument, Restricted);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().BeEmpty();
+        foreach (var output in new[] { External, Clean, Redline })
+            StoredLevel(output).Should().Be(Restricted);
+        (await ExternalListingAsync()).Should().BeEmpty();
+        Told(console).Should().Equal((console, numbered) switch
+        {
+            (true, true) => $"No documents are returned with request {RequestNumber}.",
+            (true, false) => "No documents are returned with it.",
+            (false, true) => $"Your request has been reviewed. No documents are returned with it. Request {RequestNumber}.",
+            (false, false) => "Your request has been reviewed. No documents are returned with it.",
+        });
+        _events.Should().HaveCount(2).And.Subject.First().Should().StartWith("marker:", "the marker is written before the message");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WithoutDocuments_WithAnOutputAlreadyOpen_Holds_AndTellsNothing(bool console)
+    {
+        _world.Set(Document, External, InheritedAccessPermission.Column, new OptionSetValue(Standard));
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        var outcome = await DeliverAsync(door, withoutDocuments: true);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned);
+        _events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReturnAsync_WithoutDocuments_ARefusedPost_HoldsWithoutTheReleasedMarker_AndTheRetryPostsOnce()
+    {
+        NarrowSource(SourceDocument, Restricted);
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Thread unavailable", statusCode: 503);
+        (await DeliverAsync(door, withoutDocuments: true)).Detail.Should().Be("message_not_posted");
+        _markers.Should().BeEmpty();
+        door.PostFault = null;
+
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _posts.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_AfterALimitedReleaseWhoseMessageFailed_AndTheSubjectOpened_TheRunNeitherStopsNorEndsWithoutDocuments(bool without)
+    {
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Thread unavailable", statusCode: 503);
+        (await DeliverAsync(door)).HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        _markers.Should().ContainKey(IntakeDoorReturnBase.ReleasedMarker);
+        door.PostFault = null;
+        NarrowSource(SourceDocument, Standard);
+
+        var outcome = await DeliverAsync(door, without);
+
+        if (without)
+        {
+            outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned);
+            _posts.Should().BeEmpty();
+        }
+        else
+        {
+            outcome.Should().Be(IntakeDoorReturnOutcome.Returned);
+            Told(console: false).Should().ContainSingle().Which.Should().StartWith(FrontDoorReturn.SomeReturnedText);
+        }
+
+        _transactions.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WithoutDocuments_AfterALimitedReleaseThatStoredNothing_AndTheSubjectOpened_HoldsUntilTheOutputsAreClosed(bool console)
+    {
+        // The release landed at Limited; the delivery ended before the message and before any marker was stored.
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+        _markerWriteFault = new TimeoutException("Test: the run write timed out.");
+        await FluentActions.Awaiting(() => DeliverAsync(door)).Should().ThrowAsync<TimeoutException>();
+        StoredLevel(External).Should().Be(InheritedAccessPermission.Limited);
+        _markers.Should().BeEmpty();
+        NarrowSource(SourceDocument, Standard);
+
+        var open = await DeliverAsync(door, withoutDocuments: true);
+
+        open.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        open.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.AlreadyReturned);
+        Told(console).Should().BeEmpty();
+
+        NarrowOutput(External, Restricted);
+        NarrowOutput(Clean, Restricted);
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        Told(console).Should().Equal(console
+            ? $"No documents are returned with request {RequestNumber}."
+            : $"{IntakeDoorReturnBase.WithoutDocumentsText} Request {RequestNumber}.");
+    }
+
+    /// <summary>The Front Door's release landed, its message was refused, and the released marker is stored.</summary>
+    private async Task<TestDoor> ReleasedWithoutItsMessageAsync()
+    {
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Thread unavailable", statusCode: 503);
+        (await DeliverAsync(door)).HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        _markers.Should().ContainKey(IntakeDoorReturnBase.ReleasedMarker);
+        door.PostFault = null;
+        return door;
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AfterAReleaseWhoseMessageFailed_AndTheSubjectRestricted_CanEndWithoutDocumentsOnceTheOutputsAreClosed()
+    {
+        var door = await ReleasedWithoutItsMessageAsync();
+        NarrowSource(SourceDocument, Restricted);
+        (await DeliverAsync(door)).Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.LooserThanSubject);
+
+        NarrowOutput(External, Restricted);
+        NarrowOutput(Clean, Restricted);
+        (await DeliverAsync(door)).Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectRestricted);
+        _posts.Should().BeEmpty();
+
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        (await DeliverAsync(door, withoutDocuments: true)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        Told(console: false).Should().Equal($"{IntakeDoorReturnBase.WithoutDocumentsText} Request {RequestNumber}.");
+        _transactions.Should().ContainSingle("only the first release wrote");
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AfterAReleaseWhoseMessageFailed_AndEveryOutputClosedByHand_HoldsForADecision_AndTellsNothing()
+    {
+        var door = await ReleasedWithoutItsMessageAsync();
+        NarrowOutput(External, Restricted);
+        NarrowOutput(Clean, Restricted);
+
+        var outcome = await DeliverAsync(door);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.KeptByHand);
+        _posts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AfterAReleaseWhoseMessageFailed_WithOneOutputStillOpen_SpeaksOfTheResultOnly()
+    {
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        var door = await ReleasedWithoutItsMessageAsync();
+        NarrowSource(SourceDocument, Standard);
+        NarrowOutput(Clean, Restricted);
+
+        (await DeliverAsync(door)).Should().Be(IntakeDoorReturnOutcome.Returned, "the other output is on the request at Limited");
+
+        Told(console: false).Should().Equal($"{FrontDoorReturn.SomeReturnedText} Request {RequestNumber}.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReturnAsync_WhenASubjectsLevelCannotBeTold_HoldsTheRun_AndTheReDriveReturns(bool console)
+    {
+        _world.Set(Document, SourceDocument, AccessInheritance.Column, "{not json");
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        var outcome = await door.ReturnAsync(Context(), default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be(CoreAncestorResolver.ReturnReleaseHoldCodes.SubjectLevelUnknown);
+        NothingReleasedAndNothingPosted();
+        _bells.Should().BeEmpty();
+
+        _world.Set(Document, SourceDocument, AccessInheritance.Column, null);
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        StoredLevel(External).Should().Be(Standard);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_TwoSubjects_OneLimited_ReturnsEveryOutputAtLimited_InOneTransaction()
+    {
+        var door = TwoSubjectDoor();
+        NarrowSource(SecondSource, InheritedAccessPermission.Limited);
+
+        (await door.ReturnAsync(TwoSubjectContext(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().ContainSingle();
+        foreach (var output in new[] { External, Clean, External1, Clean1 })
+            StoredLevel(output).Should().Be(InheritedAccessPermission.Limited);
+    }
+
+    [Fact]
+    public async Task ReturnAsync_AReDriveAfterALimitedRelease_WritesNothingAgain_AndPostsTheMessage()
+    {
+        NarrowSource(SourceDocument, InheritedAccessPermission.Limited);
+        var door = Door();
+        door.PostFault = new SdapProblemException("communication.thread_unavailable", "Thread unavailable", statusCode: 503);
+        (await door.ReturnAsync(Context(), default)).HoldCode.Should().Be(IntakeRunCodes.ReturnMessageFailed);
+        _transactions.Should().ContainSingle();
+        door.PostFault = null;
+
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().ContainSingle("the outputs were released by the first attempt");
+        _posts.Should().ContainSingle();
+        StoredLevel(External).Should().Be(InheritedAccessPermission.Limited);
+    }
+
     // ── The handler (criterion 5, the hold; criterion 6, the marker across deliveries) ───────────────────────────
 
     [Fact]
@@ -664,17 +1124,22 @@ public class FrontDoorReturnTests
 
     // ── seams ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The door, with its SPE, provenance, author and post seams answered by the test.</summary>
-    private sealed class TestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
-        : FrontDoorReturn(null!, null!, release, null!, null!, null!, entities, test._logs.CreateLogger<FrontDoorReturn>())
+    /// <summary>The REAL run store over the test's Dataverse (the doors read an output's location through it).</summary>
+    private static IntakeRunStore StoreOver(IGenericEntityService entities)
     {
-        public Dictionary<Guid, string?> Versions { get; } = new() { [External] = ApprovedVersion, [Clean] = ApprovedVersion, [Redline] = ApprovedVersion };
+        var bed = new IntakeRunTestBed();
+        return new IntakeRunStore(entities, bed.Ownership.Object, bed.Signals.Object, bed.Status.Notifier, TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<IntakeRunStore>.Instance);
+    }
+
+    /// <summary>The door, with its provenance, author and post seams and its SPE files answered by the test.</summary>
+    private sealed class TestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
+        : FrontDoorReturn(StoreOver(entities), test._files.Object, release, null!, null!, null!, entities, test._logs.CreateLogger<FrontDoorReturn>())
+    {
+        public Dictionary<Guid, string?> Versions => test._files.Versions;
         public HashSet<Guid> CreatedByTheBff { get; } = [External, Clean, Redline];
         public Guid? Author { get; set; } = Attorney;
         public Exception? PostFault { get; set; }
-
-        internal override Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct) =>
-            Task.FromResult(Versions.TryGetValue(documentId, out var version) ? version : null);
 
         internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
             Task.FromResult(CreatedByTheBff.Contains(row.Id));
@@ -694,14 +1159,11 @@ public class FrontDoorReturnTests
     /// <summary>Task 022: the Console door, with the same SPE-version and provenance seams answered by the test; the submitter read and
     /// the bell are the REAL ones over this world (the <c>appnotification</c> create is captured in <see cref="_bells"/>).</summary>
     private sealed class ConsoleTestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
-        : ConsoleReturn(null!, null!, release, null!, entities,
+        : ConsoleReturn(StoreOver(entities), test._files.Object, release, null!, entities,
             new Sprk.Bff.Api.Services.NotificationService(entities, test._logs.CreateLogger<Sprk.Bff.Api.Services.NotificationService>()),
             test._logs.CreateLogger<ConsoleReturn>())
     {
-        public Dictionary<Guid, string?> Versions { get; } = new() { [External] = ApprovedVersion, [Clean] = ApprovedVersion, [Redline] = ApprovedVersion };
-
-        internal override Task<string?> ReadCurrentVersionAsync(Guid documentId, CancellationToken ct) =>
-            Task.FromResult(Versions.TryGetValue(documentId, out var version) ? version : null);
+        public Dictionary<Guid, string?> Versions => test._files.Versions;
 
         internal override Task<bool> IsCreatedByTheBffIdentityAsync(Entity row, CancellationToken ct) =>
             Task.FromResult(row.Id is var id && (id == External || id == Clean || id == Redline));
@@ -750,6 +1212,7 @@ public class FrontDoorReturnTests
             [NdaIntakeHarness.CleanRole] = Clean,
         },
         ReturnDocumentRoles = NdaIntakeHarness.ReturnRoles,
+        SubjectDocumentIds = [SourceDocument],
         ApprovedVersions = new Dictionary<Guid, string> { [Redline] = ApprovedVersion, [External] = ApprovedVersion, [Clean] = ApprovedVersion },
         Markers = new Dictionary<string, string>(_markers, StringComparer.Ordinal),
         WriteMarkerAsync = (name, key, _) =>
@@ -774,6 +1237,7 @@ public class FrontDoorReturnTests
     private TestDoor TwoSubjectDoor()
     {
         var door = Door();
+        _world.OrdinaryChild(Document, SecondSource);
         foreach (var output in new[] { External1, Clean1, Redline1 })
         {
             PlantOutput(output);
@@ -800,7 +1264,7 @@ public class FrontDoorReturnTests
             [External1] = ApprovedVersion,
             [Clean1] = ApprovedVersion,
         };
-        return context with { DocumentIdsByRole = byRole, ApprovedVersions = approved, SubjectCount = 2 };
+        return context with { DocumentIdsByRole = byRole, ApprovedVersions = approved, SubjectCount = 2, SubjectDocumentIds = [SourceDocument, SecondSource] };
     }
 
     private void NothingReleasedForTwoSubjects(Guid? recordUnreadable = null)
@@ -824,6 +1288,7 @@ public class FrontDoorReturnTests
             _world.Set(Document, id, InheritedAccessPermission.Column, new OptionSetValue(level));
         _world.Set(Document, id, AccessInheritance.Column, create.AccessInheritanceRecord);
         _world.Set(Document, id, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
+        IntakeOutputFiles.Point(_world, id);
     }
 
     /// <summary>

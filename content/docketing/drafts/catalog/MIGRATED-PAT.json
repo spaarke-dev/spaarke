@@ -2392,7 +2392,7 @@
         "offices": ["HK"],
         "ipTypes": ["PATENT"]
       },
-      "migratedFrom": [3757, 3758]
+      "migratedFrom": [3757]
     },
     {
       "code": "ACTION.EXAMINER_SEARCH_NOTES_INCLUDING_SEARCH_INFORMATION_RECEIVED",
@@ -7631,8 +7631,12 @@
       },
       "recordsFact": "asset.dates.nationalPhaseEntry",
       "migratedFrom": [
-        1394, 1769, 1780, 1781, 1785, 1788, 1789, 1793, 1795, 2396, 2867, 2881, 2882, 2883, 2884, 2887, 2888, 2889,
-        2890, 2954, 3307, 3308, 3309, 3389, 3458, 3759, 3956, 3957, 3958, 4023
+        44, 54, 162, 189, 624, 1385, 1394, 1462, 1769, 1777, 1780, 1781, 1785, 1788, 1789, 1793, 1795, 1805, 1807, 1812,
+        1814, 1818, 1820, 1824, 1825, 1826, 1827, 1828, 1829, 1830, 1859, 1860, 1882, 1883, 1888, 1890, 1922, 1966,
+        2005, 2006, 2009, 2015, 2025, 2026, 2030, 2353, 2356, 2357, 2392, 2396, 2422, 2487, 2499, 2503, 2504, 2505,
+        2506, 2507, 2606, 2624, 2742, 2797, 2867, 2881, 2882, 2883, 2884, 2887, 2888, 2889, 2890, 2891, 2892, 2893,
+        2898, 2900, 2901, 2902, 2903, 2909, 2951, 2952, 2953, 2954, 2955, 2956, 2958, 2964, 3099, 3100, 3114, 3307,
+        3308, 3309, 3313, 3344, 3384, 3389, 3415, 3458, 3463, 3641, 3643, 3644, 3759, 3956, 3957, 4023
       ]
     },
     {
@@ -8410,6 +8414,23 @@
       "migratedFrom": [105]
     },
     {
+      "code": "TASK.CHECK_THE_NOTICE_AND_DOCKET_THE_PERIOD_IT_SETS_OBSERVATIONS_UNDER_RULE_49TER_PCT",
+      "label": "Check the Notice and Docket the Period It Sets (Observations under Rule 49ter PCT)",
+      "category": "review",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3606]
+    },
+    {
       "code": "TASK.CHECK_TO_FILE_CONTINUATION_OR_DIVISIONAL",
       "label": "Check to File Continuation or Divisional",
       "category": "filing",
@@ -8564,6 +8585,23 @@
         }
       ],
       "migratedFrom": [1805]
+    },
+    {
+      "code": "TASK.CONFIRM_PAYMENT_OF_DESIGNATION_FEE",
+      "label": "Confirm Payment of Designation Fee",
+      "category": "fee",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [1807]
     },
     {
       "code": "TASK.CONFIRM_PAYMENT_OF_EXAMINATION_FEES",
@@ -8856,6 +8894,23 @@
         }
       ],
       "migratedFrom": [2030]
+    },
+    {
+      "code": "TASK.DEADLINE_TO_FILE_DESIGNATION_OF_INVENTOR_FOR_NEW_PCT_APPLICANT",
+      "label": "Deadline to File Designation of Inventor for New PCT Applicant",
+      "category": "filing",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ],
+      "migratedFrom": [3344]
     },
     {
       "code": "TASK.DEADLINE_TO_FILE_PATENTS_FORM_56",
@@ -9628,7 +9683,7 @@
           "outcome": "NotApplicable"
         }
       ],
-      "migratedFrom": [3756, 3758]
+      "migratedFrom": [3756]
     },
     {
       "code": "TASK.FILE_DESIGNATION_OF_INVENTOR",
@@ -10400,7 +10455,7 @@
           "outcome": "NotApplicable"
         }
       ],
-      "migratedFrom": [185, 2966, 3043]
+      "migratedFrom": [185, 2966, 3043, 3044]
     },
     {
       "code": "TASK.FILE_OFFICE_ACTION_RESPONSE_3_MO_DUE_DATE_EXTENDABLE",
@@ -10434,7 +10489,7 @@
           "outcome": "NotApplicable"
         }
       ],
-      "migratedFrom": [190, 2988, 2989, 2990, 3044]
+      "migratedFrom": [190, 2988, 2989, 2990]
     },
     {
       "code": "TASK.FILE_OFFICE_ACTION_RESPONSE_4_MO_DUE_DATE_EXTENDABLE",
@@ -12110,7 +12165,7 @@
           "outcome": "NotApplicable"
         }
       ],
-      "migratedFrom": [1471]
+      "migratedFrom": [1464]
     },
     {
       "code": "TASK.FILE_RESPONSE_TO_EXTENDED_EUROPEAN_SEARCH_REPORT",
@@ -14011,7 +14066,7 @@
           "outcome": "NotApplicable"
         }
       ],
-      "migratedFrom": [3797]
+      "migratedFrom": [2624, 3797]
     },
     {
       "code": "TASK.FILE_STATEMENT_CONFIRMING_TRANSLATION_TO_BE_FILED_IS_IDENTICAL",
@@ -14215,7 +14270,7 @@
           "outcome": "NotApplicable"
         }
       ],
-      "migratedFrom": [2392, 2881, 2882, 2883, 2884, 2887, 2888, 2889, 2954, 3956, 3957, 3958]
+      "migratedFrom": [2392, 2881, 2882, 2883, 2884, 2887, 2888, 2889, 2954, 3956, 3957]
     },
     {
       "code": "TASK.FILE_TRANSLATION_OF_PCT_APPLICATION",
@@ -15415,23 +15470,6 @@
         }
       ],
       "migratedFrom": [3301]
-    },
-    {
-      "code": "TASK.REPLY_TO_INVITATION_TO_FILE_OBSERVATIONS_PURSUANT_TO_RULE_49TER_1_D_AND_E_PCT",
-      "label": "Reply to Invitation to file observations pursuant to Rule 49ter.1(d) and (e) PCT",
-      "category": "response",
-      "completionOutcomes": [
-        {
-          "outcome": "Completed"
-        },
-        {
-          "outcome": "Abandoned"
-        },
-        {
-          "outcome": "NotApplicable"
-        }
-      ],
-      "migratedFrom": [3606]
     },
     {
       "code": "TASK.REPLY_TO_INVITATION_TO_FILE_TRANSLATIONS_OF_CLAIMS_UNDER_RULE_71_3",

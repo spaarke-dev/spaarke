@@ -1,0 +1,9 @@
+# A synthetic source template.
+mapping:
+  name: Broken system
+  source: { system: broken-system, format: csv }
+  entities:
+    sprk_matter:
+      source: CASES
+      fields:
+        sprk_sourceid: { fn: no_such_function, args: [CASE_ID] }

@@ -147,6 +147,19 @@ describe('BrowserMsalStrategy.acquireInteractive (#4110)', () => {
     );
   });
 
+  it('acquire() passes the account as loginHint but never writes the sign-in name to the console', async () => {
+    mockMsal.getAllAccounts.mockReturnValue([B]);
+    mockMsal.acquireTokenSilent.mockRejectedValue(new Error('expired'));
+    mockMsal.ssoSilent.mockResolvedValue(ok(jwt(OID_B), B));
+
+    await load().acquire();
+
+    expect(mockMsal.ssoSilent).toHaveBeenCalledWith(expect.objectContaining({ loginHint: 'userb@spaarke.test' }));
+    const logged = [console.info, console.warn, console.error].flatMap(fn => (fn as jest.Mock).mock.calls);
+    expect(JSON.stringify(logged)).toContain('(hint)');
+    expect(JSON.stringify(logged)).not.toContain('userb@spaarke.test');
+  });
+
   it('reports failure "failed" when the popup is blocked or closed', async () => {
     mockMsal.acquireTokenPopup.mockRejectedValue(new Error('popup_window_error'));
 

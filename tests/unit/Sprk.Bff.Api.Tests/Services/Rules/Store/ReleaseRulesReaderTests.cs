@@ -131,6 +131,107 @@ public sealed class ReleaseRulesReaderTests
         page.Facets.Triggers.Should().Contain(new ReleaseRuleFacet("US.PAT.OA.NONFINAL.MAILED", 1));
     }
 
+    // ── A rule with a list of triggers (task 405ad) ──────────────────────────────────────────────────────────────────────────
+
+    private static async Task<ReleaseRulesReader> ImportedWithAListAsync()
+    {
+        var rig = new RulesStoreRig();
+        var (bundle, manifest) = RulesReleaseFiles.WithTriggerList();
+        var import = await rig.ImportAsync(bundle, manifest);
+        import.Outcome.Should().Be(ReleaseImportOutcome.Applied, import.Detail);
+        return new ReleaseRulesReader(rig.Store, new VerifiedReleaseCache(), NullLogger<ReleaseRulesReader>.Instance);
+    }
+
+    private static ReleaseRulesQuery ByTrigger(string trigger) => new(null, null, null, trigger, null, null, 0, ReleaseRulesQuery.MaxTop);
+
+    [Theory(DisplayName = "405ad: the trigger filter finds a rule by each code of its list (case ignored)")]
+    [InlineData("US.TM.RENEWAL.FILED")]
+    [InlineData("us.tm.renewal.not_payable")]
+    public async Task Filter_FindsTheRuleByEitherTrigger(string trigger)
+    {
+        var reader = await ImportedWithAListAsync();
+
+        var page = (await reader.ListCurrentAsync(ByTrigger(trigger), CancellationToken.None)).Value!;
+
+        page.Items.Select(i => i.RuleKey).Should().Equal(RulesReleaseFiles.ListRuleKey);
+    }
+
+    [Theory(DisplayName = "405ad: the trigger filter does not find the rule by a code that is not in its list, or by a part of one")]
+    [InlineData("US.TM.S71.FILED")]
+    [InlineData("US.TM.RENEWAL")]
+    public async Task Filter_ByAnotherCode_DoesNotFindIt(string trigger)
+    {
+        var reader = await ImportedWithAListAsync();
+
+        var page = (await reader.ListCurrentAsync(ByTrigger(trigger), CancellationToken.None)).Value!;
+
+        page.Items.Select(i => i.RuleKey).Should().NotContain(RulesReleaseFiles.ListRuleKey);
+    }
+
+    [Fact(DisplayName = "405ad: a rule with one trigger answers trigger as before, and triggers with the same code")]
+    public async Task SingleTrigger_AnswerIsAsBefore()
+    {
+        var reader = await ImportedWithAListAsync();
+
+        var item = Json((await reader.ListCurrentAsync(All(), CancellationToken.None)).Value!.Items.Single(i => i.RuleKey == "US-PAT-OA-NONFINAL"));
+        var detail = Json((await reader.ReadRuleAsync(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL", null, CancellationToken.None)).Value!);
+
+        foreach (var answer in new[] { item, detail })
+        {
+            answer["trigger"]!.GetValue<string>().Should().Be("US.PAT.OA.NONFINAL.MAILED");
+            answer["triggers"]!.AsArray().Select(t => t!.GetValue<string>()).Should().Equal("US.PAT.OA.NONFINAL.MAILED");
+        }
+    }
+
+    [Fact(DisplayName = "405ad: a rule with a list answers triggers with the whole list in its order, and leaves trigger out")]
+    public async Task ListRule_LeavesTriggerOut_AndGivesTriggers()
+    {
+        var reader = await ImportedWithAListAsync();
+
+        var item = Json((await reader.ListCurrentAsync(All(), CancellationToken.None)).Value!.Items.Single(i => i.RuleKey == RulesReleaseFiles.ListRuleKey));
+        var detail = Json((await reader.ReadRuleAsync(RulesReleaseFiles.ReleaseId, RulesReleaseFiles.ListRuleKey, null, CancellationToken.None)).Value!);
+
+        foreach (var answer in new[] { item, detail })
+        {
+            answer.ContainsKey("trigger").Should().BeFalse();
+            answer["triggers"]!.AsArray().Select(t => t!.GetValue<string>()).Should().Equal(RulesReleaseFiles.ListTriggers);
+        }
+    }
+
+    [Fact(DisplayName = "405ad: the trigger facet counts a rule under each code of its list")]
+    public async Task Facets_CountEachTrigger()
+    {
+        var reader = await ImportedWithAListAsync();
+
+        var facets = (await reader.ListCurrentAsync(All(), CancellationToken.None)).Value!.Facets.Triggers;
+
+        facets.Should().Contain(RulesReleaseFiles.ListTriggers.Select(code => new ReleaseRuleFacet(code, 1)));
+        facets.Sum(f => f.Count).Should().Be(RuleCount + 1);
+    }
+
+    [Theory(DisplayName = "405ad: a release with a marker answers neither the list nor a rule; both say which rule and which kind")]
+    [MemberData(nameof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases.Kinds), MemberType = typeof(Spaarke.Rules.Tests.Bundles.UnknownMarkerCases))]
+    public async Task ReleaseWithAMarker_IsRefusedByName(string kind)
+    {
+        var (rig, reader, _) = await ImportedAsync();
+        var (release, ruleKey) = RulesReleaseFiles.WithMarker(kind);
+        rig.ReplaceStored(release);
+
+        var list = await reader.ListCurrentAsync(All(), CancellationToken.None);
+        var rule = await reader.ReadRuleAsync(RulesReleaseFiles.ReleaseId, "US-PAT-OA-NONFINAL", null, CancellationToken.None);
+
+        list.Outcome.Should().Be(ReleaseRulesOutcome.Unavailable);
+        rule.Outcome.Should().Be(ReleaseRulesOutcome.Unavailable);
+        foreach (var (code, detail) in new[] { (list.ErrorCode, list.Detail), (rule.ErrorCode, rule.Detail) })
+        {
+            code.Should().Be(ReleaseImportErrors.UnknownMarker);
+            detail.Should().Contain(ruleKey).And.Contain(kind);
+        }
+    }
+
+    private static System.Text.Json.Nodes.JsonObject Json<T>(T answer) =>
+        System.Text.Json.JsonSerializer.SerializeToNode(answer, System.Text.Json.JsonSerializerOptions.Web)!.AsObject();
+
     // ── Stage (task 606b): an optional rule field, an item field, a filter and a facet; a rule with none is "unset" ──────────
 
     private static readonly IReadOnlyDictionary<string, string> Staged = new Dictionary<string, string>(StringComparer.Ordinal)

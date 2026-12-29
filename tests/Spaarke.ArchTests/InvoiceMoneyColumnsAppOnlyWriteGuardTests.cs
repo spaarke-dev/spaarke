@@ -92,8 +92,8 @@ public sealed class InvoiceMoneyColumnsAppOnlyWriteGuardTests
 
     private static IEnumerable<Type> Reviewed => Writers.Concat(Readers).Concat(Registrations);
 
-    /// <summary>The assemblies whose types may reach Dataverse: the BFF and its data layer.</summary>
-    private static readonly Assembly[] Scanned = [typeof(InvoiceTotalsService).Assembly, typeof(IGenericEntityService).Assembly];
+    /// <summary>The assemblies whose types may reach Dataverse: the BFF, the onboarding job and their data layer.</summary>
+    private static readonly Assembly[] Scanned = [typeof(InvoiceTotalsService).Assembly, typeof(IGenericEntityService).Assembly, OnboardingJobHostAssembly.Value];
 
     [Fact(DisplayName = "166 K4 C1: only the reviewed types name the seven field-secured invoice columns (a new writer must be reviewed for its identity)")]
     public void OnlyTheReviewedTypesNameTheColumns()
