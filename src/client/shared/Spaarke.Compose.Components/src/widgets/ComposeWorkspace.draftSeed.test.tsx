@@ -233,7 +233,9 @@ describe('ComposeWorkspace — DEF-08 AI-drafted full-document seed', () => {
     expect(screen.queryByTestId('compose-workspace-error-empty')).not.toBeInTheDocument();
     expect(renderAckSignals()).toHaveLength(0);
 
-    authenticatedFetchMock.mockResolvedValueOnce(answer({ disposition: 'compose', payload: { body_html: DRAFT_BODY } }));
+    authenticatedFetchMock.mockResolvedValueOnce(
+      answer({ disposition: 'compose', payload: { body_html: DRAFT_BODY } })
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(editorProps.initialHtml).toBe(DRAFT_BODY));
     expect(screen.queryByText('This content could not be loaded just now')).not.toBeInTheDocument();

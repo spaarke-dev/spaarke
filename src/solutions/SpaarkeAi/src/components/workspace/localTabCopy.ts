@@ -77,6 +77,7 @@ const isTextStored = (tab: LocalTab, sessionId: string | null | undefined, isSto
 function store(key: string, copy: LocalTabCopy): void {
   try {
     personalStorage()?.setItem(key, JSON.stringify(copy));
+    // eslint-disable-next-line no-restricted-syntax -- a full or blocked storage: callers read the copy back where it matters
   } catch {
     /* localStorage may be unavailable (quota / private mode) — best-effort only. */
   }
@@ -98,10 +99,10 @@ function replace(key: string, before: LocalTabCopy | null, next: LocalTabCopy, i
     if (!isKept && !hasSource(tab)) continue;
     if (!isTextElsewhere({ id: tab.id, sessionId: tab.sessionId, html, isKept })) continue;
     const index = tabs.findIndex(({ id }) => id === tab.id);
-    const other = tabs[index];
-    if (!other) {
+    if (index < 0) {
       tabs.push(isKept ? tab : { ...tab, isTextHere: true });
     } else if (isKept) {
+      const other = tabs[index];
       const session = tab.sessionId ? { sessionId: tab.sessionId } : {};
       if (holdsDraft(other)) tabs[index] = { ...withoutSession(other), ...session };
       else tabs[index] = html === null ? { ...withoutText(other), ...session, isTextHere: true } : tab;
@@ -117,7 +118,7 @@ function parseCopy(raw: string | null): LocalTabCopy | null {
     if (!parsed || !Array.isArray(parsed.tabs)) return null;
     return {
       tabs: parsed.tabs
-        .map((tab) => (tab && typeof tab === 'object' ? reduceForLocalCopy(tab, true) : null))
+        .map((tab: unknown) => (tab && typeof tab === 'object' ? reduceForLocalCopy(tab as LocalTab, true) : null))
         .filter((tab): tab is LocalTab => tab !== null),
       activeTabId: typeof parsed.activeTabId === 'string' ? parsed.activeTabId : null,
     };

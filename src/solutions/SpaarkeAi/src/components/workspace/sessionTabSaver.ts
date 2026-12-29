@@ -251,6 +251,11 @@ export class SessionTabSaver {
       session.isSending = false;
       this._onFailure(sessionId, session, snapshot, error);
     }
+    this._scheduleNext(sessionId, session);
+  }
+
+  /** Send what was asked for while a save was under way. */
+  private _scheduleNext(sessionId: string, session: SessionSaves): void {
     if (session.pending && session.timer === null) this._schedule(sessionId, session, SAVE_DELAY_MS);
   }
 

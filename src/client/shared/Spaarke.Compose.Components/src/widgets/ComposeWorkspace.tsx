@@ -206,7 +206,7 @@ import {
 } from './composeIdentity';
 // FR-03 (task 040): CLIENT-ONLY local draft store for draft-safe autosave (localStorage; no BFF).
 import { clearComposeDraft } from './composeDraftStore';
-import { ComposeOwnDraft } from './composeOwnDraft';
+import { ComposeOwnDraft, type DraftEditor } from './composeOwnDraft';
 import { ComposeTabDraftNotice, DRAFT_NOT_KEPT_MESSAGE } from './ComposeTabDraftNotice';
 import { ComposeUnsavedWorkContext, useComposeDraftTab } from '../context/composeDraftTab';
 // FR-03/FR-07 (task 010): the canonical identity accessor = the draft-store key. Value import (the
@@ -1329,13 +1329,11 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       });
       // GET /compose-outputs → ComposeLedgerOutputDto[]: { key, bindingId, turn, disposition, payload }.
       // The nested `payload` is passed through opaquely (snake_case body_html preserved).
-      const outputs = (await response.json()) as LedgerDraftRow[];
-      const rows = Array.isArray(outputs) ? outputs : [];
+      const outputs = (await response.json()) as (LedgerDraftRow | null)[];
+      const rows = Array.isArray(outputs) ? outputs.filter((row): row is LedgerDraftRow => !!row?.key) : [];
       if (!signal?.aborted) {
         keepReadable(
-          rows
-            .filter(row => row?.key && !row.state)
-            .map(row => composeSeedKey({ draft: { sessionId, ledgerRef: row.key } }))
+          rows.filter(row => !row.state).map(row => composeSeedKey({ draft: { sessionId, ledgerRef: row.key } }))
         );
       }
       return rows;
@@ -1821,7 +1819,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       // the dispatch RESULT rather than re-read from a ledger or re-derived: this is the exact payload
       // the Assistant rendered, so the appendix and the on-screen summary cannot disagree.
       const payload = (dispatched as { result?: unknown } | undefined)?.result as
-        { summary?: unknown; changes?: unknown } | undefined;
+        | { summary?: unknown; changes?: unknown }
+        | undefined;
       if (payload && typeof payload.summary === 'string' && Array.isArray(payload.changes)) {
         setRevisionReportResult({
           summary: payload.summary,
@@ -3808,7 +3807,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
 
         const outputs = (await response.json()) as ComposeLedgerOutput[];
         const composeEntries = Array.isArray(outputs) ? outputs.filter(o => o.disposition === 'compose') : [];
-        const composeOutputs = composeEntries.filter(o => o.payload);
+        const composeOutputs = composeEntries.filter(o => !!(o.payload as ComposeDraftPayload | null | undefined));
         // Say so when the entry asked for, or on a reopen any entry, came back without its payload.
         const heldBack = heldBackState(
           targetLedgerRef ? composeEntries.filter(o => o.key === targetLedgerRef) : composeEntries
@@ -4345,7 +4344,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
     const { composeLogicalId: id, speDriveItemId, fileName } = documentRefRef.current ?? {};
     const isInDrafts = (): boolean => draftsOfTab(draftTabRef.current).some(draft => draft.logicalId === id);
     if (!editor.isDirty() && (speDriveItemId || !isTextOnlyHereRef.current || isInDrafts())) return true;
-    const html = editor.getDraftHtml?.();
+    const html = (editor as DraftEditor).getDraftHtml?.();
     if (!id || speDriveItemId || typeof html !== 'string') return false;
     const isWritten = ownDraft.write(id, html, fileName);
     keepDraftNoted(id, draftTabRef.current);
@@ -5062,7 +5061,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
 
     (async () => {
       try {
-        const match = (await readLedgerRows(draftSessionId, ac.signal)).find(row => row?.key === ledgerRef);
+        const match = (await readLedgerRows(draftSessionId, ac.signal)).find(row => row.key === ledgerRef);
         const bodyHtml = match?.payload?.body_html;
         if (ac.signal.aborted) return;
         if (match?.state) {

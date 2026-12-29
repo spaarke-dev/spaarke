@@ -200,8 +200,8 @@ function draftEntriesOf(raw: string, now: number): ComposeRunPersistenceSnapshot
     return null;
   }
   if (!Array.isArray(parsed?.tabs)) return null;
-  const drafts = parsed.tabs
-    .filter((entry) => !!entry && draftHtmlOfEntry(entry) !== null)
+  const drafts = (parsed.tabs as readonly (PersistedComposeTab | null)[])
+    .filter((entry): entry is PersistedComposeTab => !!entry && draftHtmlOfEntry(entry) !== null)
     .map((entry) => ({ ...entry, savedAt: firstSeenAt(entry.savedAt, now) }))
     .filter((entry) => !isUnnamedDraftExpired(entry.savedAt, now));
   const tabs = reduceEntries(drafts);
@@ -375,10 +375,11 @@ function keepTextElsewhere(
     if (!id || (!isKept && !ledgerSessionOf(entry.widgetData) && !uploadSessionOf(entry.widgetData))) continue;
     if (!isTextElsewhere({ id, sessionId: entry.sessionId, html, isKept })) continue;
     const index = tabs.findIndex(({ instanceKey }) => instanceKey === draftTabKey(id));
-    if (isKept) {
+    if (isKept && index < 0) {
+      tabs.push(entry);
+    } else if (isKept) {
       const next = tabs[index];
-      if (!next) tabs.push(entry);
-      else tabs[index] = html !== null && draftHtmlOfEntry(next) === null ? entry : { ...next, sessionId: entry.sessionId };
+      tabs[index] = html !== null && draftHtmlOfEntry(next) === null ? entry : { ...next, sessionId: entry.sessionId };
     } else if (index < 0 && !tabs.some(({ instanceKey, tabId }) => instanceKey === entry.instanceKey && tabId === id)) {
       tabs.push({ ...entry, instanceKey: draftTabKey(id), tabId: undefined, run: undefined });
     }

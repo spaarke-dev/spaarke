@@ -27,7 +27,7 @@ export function personalStorage(area: 'localStorage' | 'sessionStorage' = 'local
   const personId = getCurrentUserId();
   if (!personId) return null;
   try {
-    const storage = window[area];
+    const storage = window[area] as Storage | undefined;
     if (!storage) return null;
     const suffix = personalKey('', personId);
     return {

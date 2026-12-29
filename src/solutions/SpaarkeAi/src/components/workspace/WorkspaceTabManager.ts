@@ -614,7 +614,8 @@ export class WorkspaceTabManager {
 
   /**
    * Put the server's new answer in a tab that has no content. A tab that has content is left as it is, so an answer that
-   * arrives late never replaces what the person has open. Not persisted: the server sent it.
+   * arrives late never replaces what the person has open. Not persisted: the server sent it. Content without a component to
+   * show it leaves the tab with "Try again".
    */
   replaceStateTab(
     returned: SerializableWorkspaceTab,
@@ -622,18 +623,19 @@ export class WorkspaceTabManager {
     Component: React.ComponentType<any> | null,
   ): void {
     const state = asWorkspaceTabState(returned.state);
-    this._tabs = this._tabs.map((t) =>
-      t.id === returned.id && t.state
-        ? {
-            ...t,
-            widgetData: returned.widgetData,
-            Component: Component ?? t.Component,
-            displayName: returned.displayName,
-            state,
-            restored: true,
-          }
-        : t
-    );
+    this._tabs = this._tabs.map((t) => {
+      if (t.id !== returned.id || !t.state) return t;
+      const shownBy = Component ?? t.Component;
+      if (!state && !shownBy) return { ...t, state: "try-again" };
+      return {
+        ...t,
+        widgetData: returned.widgetData,
+        Component: shownBy,
+        displayName: returned.displayName,
+        state,
+        restored: true,
+      };
+    });
   }
 
   // -------------------------------------------------------------------------

@@ -43,7 +43,8 @@ const TYPED = '<p>Typed by the person.</p>';
 const LEDGER = { ledgerRef: 'b1@t1', sessionId: 'chat-1' };
 const saves = (): number => urls.filter(url => url.includes('create-on-save')).length;
 const stored = (): string | undefined => getComposeDraft(ID)?.html;
-const wait = (ms: number): Promise<void> => act(async () => void (await new Promise(resolve => setTimeout(resolve, ms))));
+const wait = (ms: number): Promise<void> =>
+  act(async () => void (await new Promise(resolve => setTimeout(resolve, ms))));
 
 beforeEach(() => {
   window.localStorage.clear();

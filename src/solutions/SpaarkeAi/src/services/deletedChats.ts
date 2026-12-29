@@ -15,6 +15,7 @@ export function announceDeletedChat(sessionId: string): void {
     const channel = new BroadcastChannel(CHANNEL_NAME);
     channel.postMessage({ sessionId });
     channel.close();
+    // eslint-disable-next-line no-restricted-syntax -- the next save of the tabs finds out as well
   } catch {
     /* best-effort: the next save of the tabs finds out as well. */
   }

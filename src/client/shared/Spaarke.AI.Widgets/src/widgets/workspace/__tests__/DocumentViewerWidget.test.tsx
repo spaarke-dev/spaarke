@@ -435,7 +435,10 @@ describe('DocumentViewerWidget — FR-D restore: re-derive from documentId, neve
   it('names a tab that holds only a document id once the preview is loaded, and tells the host', async () => {
     const authenticatedFetch = jest.fn(
       async () =>
-        ({ ok: true, json: async () => ({ previewUrl: null, documentInfo: { name: 'Synthetic.pdf' } }) }) as unknown as Response
+        ({
+          ok: true,
+          json: async () => ({ previewUrl: null, documentInfo: { name: 'Synthetic.pdf' } }),
+        }) as unknown as Response
     );
     const onTitleChange = jest.fn();
     render(

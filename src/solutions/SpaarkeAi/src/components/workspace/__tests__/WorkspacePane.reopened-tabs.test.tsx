@@ -1263,6 +1263,26 @@ describe('what a returned tab shows', () => {
     expect(await screen.findByTestId('stub-compose')).toHaveTextContent(DRIVE_ITEM);
   });
 
+  it('leaves the tabs of another session as they are when the answer comes after the person went there', async () => {
+    stored = [{ ...storedDocument, widgetData: null, state: 'try-again' }];
+    const { rerender } = renderPane();
+    const button = await screen.findByRole('button', { name: 'Try again' });
+    let finish = (): void => undefined;
+    holdLoad = new Promise(resolve => (finish = resolve));
+    fireEvent.click(button);
+    holdLoad = null;
+
+    stored = [{ ...storedDocument, widgetData: null, state: 'unavailable' }];
+    mockSession.chatSessionId = 'session-2';
+    rerender(pane());
+    expect(await screen.findByText('This content is no longer available to you')).toBeInTheDocument();
+    stored = [storedDocument];
+    finish();
+    await wait(300);
+    expect(screen.getByText('This content is no longer available to you')).toBeInTheDocument();
+    expect(screen.queryByTestId('stub-compose')).toBeNull();
+  });
+
   it('runs a restored search again and shows its results', async () => {
     stored = [
       { id: 'wstab-1-SearchResults', widgetType: 'SearchResults', widgetData: { query: 'lease' }, displayName: 'Search Results' },

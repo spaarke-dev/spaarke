@@ -1190,6 +1190,21 @@ describe("restoreFromPersistence with addToOpenTabs", () => {
     expect(onPersistChange).not.toHaveBeenCalled();
   });
 
+  it('keeps "Try again" on a tab whose content came without a component to show it', async () => {
+    const mgr = makeManager();
+    await mgr.restoreFromPersistence(
+      { tabs: [returned("w", { widgetData: null, state: "unavailable" })], activeTabId: "w" },
+      async () => {
+        throw new Error("not loaded");
+      },
+    );
+    mgr.replaceStateTab(returned("w", { widgetData: { kind: "Table" } }), null);
+    expect(mgr.getSnapshot().tabs[0]).toMatchObject({ state: "try-again", widgetData: null, Component: null });
+
+    mgr.replaceStateTab(returned("w", { widgetData: { kind: "Table" } }), FakeComponent);
+    expect(mgr.getSnapshot().tabs[0]).toMatchObject({ state: undefined, widgetData: { kind: "Table" } });
+  });
+
   it("numbers its tabs from firstSequence, so two windows do not use the same ids", () => {
     const mgr = new WorkspaceTabManager({ firstSequence: 1_000 });
     expect(mgr.addTab("compose", null, "Compose")).toBe("wstab-1001-compose");

@@ -1585,6 +1585,8 @@ export function WorkspacePane({
         const returned = (await loadStoredTabs(chatSessionId))?.tabs.find((t) => t.id === tabId);
         if (returned) {
           const Component = await resolveRestorableWorkspaceWidget(returned.widgetType).catch(() => null);
+          // The answer is for the session that was open then: another one can have a tab with the same id.
+          if (chatSessionIdRef.current !== chatSessionId) return;
           managerRef.current.replaceStateTab(returned, Component);
           syncState();
         }

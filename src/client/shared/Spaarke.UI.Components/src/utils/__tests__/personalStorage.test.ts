@@ -1,7 +1,6 @@
 let personId: string | undefined;
 jest.mock('../xrmContext', () => ({ getCurrentUserId: () => personId }));
 
- 
 import { personalKey, personalStorage } from '../personalStorage';
 
 beforeEach(() => {

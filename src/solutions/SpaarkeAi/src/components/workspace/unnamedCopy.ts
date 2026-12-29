@@ -22,6 +22,7 @@ export function keepOnlyDrafts(key: string, draftsOf: (raw: string, now: number)
     const drafts = draftsOf(raw, Date.now());
     if (drafts === null) localStorage.removeItem(key);
     else if (JSON.stringify(drafts) !== raw) localStorage.setItem(key, JSON.stringify(drafts));
+    // eslint-disable-next-line no-restricted-syntax -- without a storage there is no copy to reduce
   } catch {
     /* localStorage may throw in private mode / sandboxed contexts. */
   }
