@@ -436,6 +436,18 @@ internal sealed class FieldMappingFromFilingParentJudgment
         && !MappingFloor.Holds(_table, rule.TargetField)
         && NeverFilledOnAnyRow(rule.TargetField, plan) is null;
 
+    /// <summary>The tables a rule can copy from: those <see cref="FindSource"/> takes a source of, in ordinal order.</summary>
+    internal IReadOnlyList<string> SourceTables =>
+    [
+        .. _owner.Lookups.Where(l => !OwnershipLookups.IsSecureOnly(_table, l.Column) && !_partyTables.Contains(l.Target))
+            .Select(l => l.Target).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
+    ];
+
+    /// <summary>Why no rule fills <paramref name="target"/> on any row, the fixed floor included and in the order a row is judged; null when
+    /// one may.</summary>
+    internal string? WhyNeverFilled(string target, MappingPlan plan) =>
+        MappingFloor.Refusal(_table, target) ?? NeverFilledOnAnyRow(target, plan) ?? MappingFloor.ProtectedReason(_table, target);
+
     /// <summary>Why a load never fills <paramref name="target"/>, whatever the row; null when it may. Beside the fixed floor, which has its
     /// own reasons (<see cref="MappingFloor"/>).</summary>
     private string? NeverFilledOnAnyRow(string target, MappingPlan plan)

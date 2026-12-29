@@ -180,7 +180,7 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Cut into three pull requests (2026-12-29):**
 - **8a. Row values and double numbers.** `JOB/Stages/Rows/RowBinder.cs` and `BatchParentId.cs`; `SchemaCheck` uses the binder, so there is one conversion. A matter or project number twice in the batch rejects its rows (`invariant.I-11.number_duplicate_in_batch`).
 - **8b. Record rules.** The registry with its loaders, `InvariantCheck`, the U1 tests, `checkedAtVerify`. uac-r2's one read.
-- **8c. Field-mapping report, rule warnings, circles.**
+- **8c. Field-mapping report, rule warnings, circles.** Built, not merged.
 
 8a and 8b are on master (PR #4886, merge commit ba511eff6d).
 
@@ -239,6 +239,27 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 - The writer also refuses a source value that contradicts a derived one. That is no registered rule and shows at the load.
 - The registry gives a row's first refusal only. A Secure row or record is reported, counted and handed down as Secure also when another rule refused the row first; a rule that fails blocks whatever the row is rejected for.
 - The Secure Record owner team is the one owner team of the unit beside its default team; with none or several, the field mapping is undetermined.
+
+**8c as built.** `Checks/FieldMappingCheck.cs`, `Checks/FilingCircles.cs`, `Stages/Validate/FieldMappingOfRun.cs`, `Stages/Rows/FieldMappingRules.cs`; in the shared project `Fill` on `DerivationResult` and `InvariantRowDecision`, `SourceTables` and `WhyNeverFilled` on `FieldMappingFromFilingParentDerivation`, and `ProfileId` on `MappingPlan`.
+- *`Fill`* is set by the derivation and carried by the registry on an accepted and on a rejected decision. It is in no text and no JSON of either record, and takes no part in their equality. Only `Spaarke.Dataverse` can set it.
+- *How the two checks share it.* `InvariantCheck` counts each judged row and hands the counts over at its end; `FieldMappingCheck`, the next section, takes them. They are given once, and only for the same map run and the same first owner answers. Without them the stage ends with `ONBOARDING_RULE_FACTS_UNDECIDED`.
+- *Pairs.* Each table of the batch that is mapped from a filing parent, with each table that the shared judgment takes a source of, also when no row uses the pair. They are read once, before the first row is judged, through the plan loader that judges the rows.
+- *Section.* `countsRejectedRows` (true: a row counts by what its mapping came to, also when another rule refuses it), `codes` and `blocks` (`code`, `table`, `source`, `rule`), `rulesHash`, `pairs` (`table`, `source`, `state`, `profile`, `activeRules`), `rules` (`table`, `source`, `rule`, `code`, `column`, `sourceColumn`, `reason`), and per table `judged`, `waitsForParent`, `notReached` (an earlier rule refused the row before its mapping), `rows`, `targets`, `securedCopies`, `peopleAndFirms`, `refused`, `warnings`. `judged` is the sum of `waitsForParent`, `notReached` and `rows`.
+- *Codes of a rule:* `mapping_rule.reads_access_column`, `.same_order`, `.no_source_column`, `.source_column_missing`, `.never_filled` (with the reason a row would get), and `.inherited` for a rule that copies the filing parent's own Access Permission to a document or a communication: the record gets it by inheritance, so the rule is shown and does not block.
+- *Codes that block:* `ONBOARDING_FIELD_MAPPING_PROFILES_NOT_UNIQUE`, `ONBOARDING_FIELD_MAPPING_SETS_ACCESS`, `ONBOARDING_FIELD_MAPPING_UNDECIDED`.
+- *Hash.* SHA-256 in lower-case hex over the text form `field-mapping-rules/1`: each part in UTF-8 behind its length, no value apart from an empty one, the pairs in ordinal order, the rules by execution order and id. There is none when a pair is not told or has two profiles. A change of the form needs another number.
+- *Circles.* Strongly connected rows over the links that Secure is followed over, without recursion. Each row on one gets `ONBOARDING_FILING_CIRCLE` on the first lookup that leads to a row of the same circle. *A row that is on a circle and Secure* keeps its Secure line and its count there, and is named for the circle too: the source has to put both right, and with one of the two the approver would find the other only at the next run. It counts once as rejected.
+
+*Known limits of 8c:*
+- A row that only a lookup of the second pass files counts as `loaded_mapping.no_parent`. What the second pass maps is for 037.
+- Rows that are not judged (rejected by the schema check, not bound, updates, dropped, skipped) hold no links, so a circle through one is not listed as one. The rows under a rejected one follow through `ParentCascade`; an update blocks.
+- A row on a circle also gets the line of `ParentCascade`, because its parent is rejected.
+- A list shows 200 entries and its total, as every list of the report.
+- A Copy from an access column shows under `targets` with its reason, not under `rules`. A Concat or Template placeholder that names a column the table does not have shows only as a warning of the engine, and warnings need a judged row.
+- The hash is over the rules as the shared loader gives them: column names trimmed and in lower case.
+- The profile of a pair whose source nothing in the batch uses blocks as the others do.
+- The search for circles takes some 25 bytes for each row while it lasts.
+- The golden report holds the section of a batch without a mapped table.
 
 **Decided by the main session:** a matter or project number that Spaarke already has rejects the row at validate, as the load would (8b). Rows on a circle of filing lookups are rejected and listed (8c). Rows under an event that Spaarke already has are rejected until task 037 brings the walk above an event; the section counts them on a line of their own (8b). A row that updates a record is not judged; it is counted and blocks until task 037.
 
