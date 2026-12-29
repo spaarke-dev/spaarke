@@ -388,7 +388,9 @@ function Invoke-Probe {
         elseif ($noClass) { $failed = $true; $results.Add("FAIL  a class row with no class number was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
         else { $failed = $true; $results.Add('FAIL  a class row with no class number was accepted') }
         $badClass = Test-Refused { Add-ProbeRow $Class @{ sprk_name = 'IP050 PROBE class 46'; sprk_niceclass = 46; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rT)" } }
-        if ($badClass) { $results.Add('PASS  class number 46 (outside 1-45) was refused') } else { $failed = $true; $results.Add('FAIL  class number 46 was accepted') }
+        if ($badClass -and $script:RefusalStatus -eq 400) { $results.Add('PASS  class number 46 (outside 1-45) was refused') }
+        elseif ($badClass) { $failed = $true; $results.Add("FAIL  class number 46 was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  class number 46 was accepted') }
 
         # D: retrieve by the right + class key.
         $byKey = Test-Refused { Invoke-Dv -Path "$($set[$Class])(_sprk_rightid_value=$rT,sprk_niceclass=42)?`$select=sprk_name" -NoRetry }
@@ -435,12 +437,10 @@ function Invoke-Probe {
         }
         $left = 0
         foreach ($ref in $created) {
-            $gone = $false
-            try { Invoke-Dv -Path "$ref`?`$select=createdon" -NoRetry | Out-Null } catch { $gone = $true }
-            if (-not $gone) { $left++ }
+            if (-not (Test-IpRowGone $ref)) { $left++ }
         }
         if ($left -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
-        else { $failed = $true; $results.Add("FAIL  $left test row(s) still exist after cleanup") }
+        else { $failed = $true; $results.Add("FAIL  $left test row(s) are not shown to be gone after cleanup") }
     }
     Write-Host ''
     Write-Host 'Probe results' -ForegroundColor Cyan

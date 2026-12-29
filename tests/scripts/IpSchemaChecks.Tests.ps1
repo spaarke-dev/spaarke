@@ -336,4 +336,35 @@ Describe 'The IP schema scripts: -Probe counts only the platform''s refusal' {
         foreach ($line in $p.NotShown) { $r.Output | Should -Match "PASS  $line was refused" }
         foreach ($line in $p.NotDup) { $r.Output | Should -Not -Match "FAIL  $line" }
     }
+
+    It '<Script>: a value out of range counts as refused only with HTTP 400 (<Status>)' -ForEach @(
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Row = 'IP050 PROBE class 46'; What = 'class number 46'; Status = 400 }
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Row = 'IP050 PROBE class 46'; What = 'class number 46'; Status = 403 }
+        @{ Script = 'Set-IpClassDesignSchema.ps1'; Row = 'IP050 PROBE class 46'; What = 'class number 46'; Status = 503 }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Row = 'IP060 PROBE period 0'; What = 'period number 0'; Status = 400 }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Row = 'IP060 PROBE period 0'; What = 'period number 0'; Status = 403 }
+        @{ Script = 'Set-IpRenewalSchema.ps1'; Row = 'IP060 PROBE period 0'; What = 'period number 0'; Status = 503 }
+    ) {
+        $r = Invoke-IpScript $Script @{ Probe = $true } $script:ProbeAnswers @(New-Fail "^POST .*name=$Row$" $Status)
+        if ($Status -eq 400) { $r.Output | Should -Match "PASS  $What .*was refused" }
+        else {
+            $r.Output | Should -Match "FAIL  $What was not shown to be refused \(message: HTTP $Status\)"
+            $r.Output | Should -Not -Match "PASS  $What"
+            $r.ExitCode | Should -Be 1
+        }
+    }
+
+    It '<Script>: a test row reads as gone only with HTTP 404 (<Says>)' -ForEach @(
+        foreach ($s in 'Set-IpClassDesignSchema.ps1', 'Set-IpLinkSchema.ps1', 'Set-IpRenewalSchema.ps1') {
+            foreach ($c in @(404, 'HTTP 404'), @(403, 'HTTP 403'), @(503, 'HTTP 503'), @(0, 'no HTTP status')) { @{ Script = $s; Status = $c[0]; Says = $c[1] } }
+        }
+    ) {
+        $r = Invoke-IpScript $Script @{ Probe = $true } $script:ProbeAnswers @(New-Fail '^GET rows\(row-1\)\?\$select=createdon$' $Status)
+        if ($Status -eq 404) { $r.Output | Should -Match 'PASS  every test row this probe wrote \(\d+\) was deleted and reads as gone' }
+        else {
+            $r.Output | Should -Match 'FAIL  \d+ test row\(s\) are not shown to be gone after cleanup'
+            $r.Output | Should -Not -Match 'reads as gone'
+            $r.ExitCode | Should -Be 1
+        }
+    }
 }

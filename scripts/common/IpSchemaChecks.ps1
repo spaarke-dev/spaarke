@@ -34,3 +34,8 @@ function Test-IpPluginSteps {
 function Test-IpKeyRefusal($Status, [string]$Message) {
     [bool]($Message -and ($Status -eq 412 -or $Message -match '0x80060892'))
 }
+
+# Whether a deleted test row reads as gone: HTTP 404, and nothing else.
+function Test-IpRowGone([string]$Path) {
+    try { Invoke-Dv -Path "$Path`?`$select=createdon" -NoRetry | Out-Null; $false } catch { $_.Exception.Data['Status'] -eq 404 }
+}

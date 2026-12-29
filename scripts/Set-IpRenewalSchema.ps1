@@ -566,7 +566,9 @@ function Invoke-Probe {
         elseif ($noPeriod) { $failed = $true; $results.Add("FAIL  a renewal row with no period number was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
         else { $failed = $true; $results.Add('FAIL  a renewal row with no period number was accepted') }
         $zero = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 0'; sprk_periodnumber = 0; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
-        if ($zero) { $results.Add('PASS  period number 0 (outside 1-200) was refused') } else { $failed = $true; $results.Add('FAIL  period number 0 was accepted') }
+        if ($zero -and $script:RefusalStatus -eq 400) { $results.Add('PASS  period number 0 (outside 1-200) was refused') }
+        elseif ($zero) { $failed = $true; $results.Add("FAIL  period number 0 was not shown to be refused (message: $(Get-IpStatusText $script:RefusalStatus))") }
+        else { $failed = $true; $results.Add('FAIL  period number 0 was accepted') }
 
         # E: the source key (landing contract).
         $b1 = @{ sprk_name = 'IP060 PROBE source 1'; sprk_periodnumber = 11; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
@@ -587,12 +589,10 @@ function Invoke-Probe {
         }
         $left = 0
         foreach ($ref in $created) {
-            $gone = $false
-            try { Invoke-Dv -Path "$ref`?`$select=createdon" -NoRetry | Out-Null } catch { $gone = $true }
-            if (-not $gone) { $left++ }
+            if (-not (Test-IpRowGone $ref)) { $left++ }
         }
         if ($left -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
-        else { $failed = $true; $results.Add("FAIL  $left test row(s) still exist after cleanup") }
+        else { $failed = $true; $results.Add("FAIL  $left test row(s) are not shown to be gone after cleanup") }
     }
     Write-Host ''
     Write-Host 'Probe results' -ForegroundColor Cyan

@@ -413,12 +413,10 @@ function Invoke-Probe {
         }
         $left = 0
         foreach ($ref in $created) {
-            $gone = $false
-            try { Invoke-Dv -Path "$ref`?`$select=createdon" -NoRetry | Out-Null } catch { $gone = $true }
-            if (-not $gone) { $left++ }
+            if (-not (Test-IpRowGone $ref)) { $left++ }
         }
         if ($left -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
-        else { $failed = $true; $results.Add("FAIL  $left test row(s) still exist after cleanup") }
+        else { $failed = $true; $results.Add("FAIL  $left test row(s) are not shown to be gone after cleanup") }
     }
     Write-Host ''
     Write-Host 'Probe results' -ForegroundColor Cyan
