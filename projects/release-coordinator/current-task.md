@@ -1,27 +1,27 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~11:55Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~12:50Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing is being deployed. Build 109 `edbca08cb3` LIVE, watch passed; Console and ten pages from the same commit LIVE 02:54Z |
-| **Next action** | Wait for the page checks (mcp-r3, intake, uac-r2) and RQST-0031 (then the engine image swap). Morning: nightly signal jobs recorded their runs on 109 (tell ontology). Break: remove old checkouts with the safe script |
+| **Active** | Nothing is being deployed. Build 110 `314d0cb403` LIVE since 12:13Z, watch passed; Console and ten pages from `edbca08cb3` |
+| **Next action** | The owner's answer on the Docketing row, then the Console publish; RQST-0031 (then the engine image swap); spa-r4's second walk |
 | **Not to do** | Nothing at ACME. No ACME cut commit before #4482's fix is merged and checked on dev; no build with it to an environment without the nine columns (dev has them). No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
 ## Queue, in this order
 
-1. **Tomorrow, after the first night on 108:** check that the scheduled jobs still record their runs, tell ontology. uac-r2 has my finding on the refused access table read (looks or files, tells me).
+1. After build 110: the status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in); spa-r4's second walk (owner's yes and portal sign-in).
 2. **Docketing as a workspace** (rre-601): both merged, #4871 `63a6025c54` and #4874 `ae92ff8e48`; client only. HELD until the owner answers on the layout row (item 25), because a Console without the row leaves Docketing with no way in. Then publish the Console at `ae92ff8e48` or later (gate met: full tests green on `8da470be79`, only client changes after it, all push runs on `ae92ff8e48` green; its Console bundle is built), the row directly after it; steps and checklist in `notes/conditions.md`. The look at the PCF forms still needs the owner's sign-in here.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
-5. **Server build 110**, planned for the morning of 12-29 at `314d0cb4033b2c3bdbbc6a0a051af965693a23b7` (full tests green on exactly this commit, 10:51Z; none of IP's creating-Action commits in it): #4841 (ebilling, after its publish test; no restart during that test), #4859 (word-add-in, merged `ff5dc37501`; server only, back is safe; tell it LIVE), #4863 (mcp-r3, Copilot save wording, merged `cb3b9d1ca5`; no page; tell it LIVE, it repeats one check), #4866 (intake: email door and return ask where a document is filed, merged `1e0bb3350c`, server only; tell intake BEFORE the restart), #4870 (mcp-r3, no file lost on a slow Copilot create, merged `ba36244ca9`, server only; after LIVE it repeats the 30 MB create with START and DONE), #4875 (intake, merged `8da470be79`, new read-only MCP tool `spaarke_get_request_status`: ask mcp-r2 and mcp-r3 at the gate; tell intake LIVE, uac-r2 wants two real calls on dev). #4865 (onboarding job only, `0cb512617b`) needs no server deploy. #4879 (spa-r4, #4817, fewer Dataverse calls on external portal requests, merged `c114286162`, server only; watch for `EXT_SCOPE_NOT_COMPOSED`, HTTP 500 on `/api/v1/external`, expected 0: tell spa-r4 the route, going back to 109 is safe; tell it SHA and time, it repeats the walk). #4876 (data-onboarding, merged `314d0cb403`): also touches the server (owner answers filter, rate limits) and the shared bulk writer: ask data-onboarding at the gate. #4880 (`b515f3e10b`) is after the commit: next build. Close to merging: #4872 (waits for the owner), #4881 (rre-408b, retry on a busy server; intake agreed). Coming: rre-414's change (the timeline widget BEFORE the server or together with it), ai-consolidation's deleted conversations #4636 (server and Console together, people save open Compose drafts first). `Rules:Interpreter:*` stays unset.
+5. **Server build 111**, nothing planned yet. Joins when ready: #4841 (ebilling, after its publish test; no restart during that test), #4872 (waits for the owner), #4881 (rre-408b, retry on a busy server; intake agreed). #4880 (`b515f3e10b`) touches only the onboarding job. Coming: rre-414's change (the timeline widget BEFORE the server or together with it), ai-consolidation's #4636 (server and Console together, people save open Compose drafts first). `Rules:Interpreter:*` stays unset. Tell intake before every restart while RQST-0031 is open.
 6. **Office add-ins** when they have something new.
-7. **Remove with the safe script:** `C:/wtpcf-aee6f64718`, `C:/wtbffe-2b99622153`, `C:/wtbffe-bd39b306fe`, `C:/wtpcf-3967cbe1cf` (after the look at the forms), `C:/wtbffe-c439983a87` (after 108 is final), `C:/wtcon-4b9813e656` (after 2). Keep `C:/wtbffe-7d5e4db55a` (snapshot of 107) while 108 is live.
+7. **Remove with the safe script:** `C:/wtpcf-3967cbe1cf` (after the look at the forms), `C:/wtcon-4b9813e656` (after 2). Keep `C:/wtbffe-314d0cb403` (110, snapshot of 109) and `C:/wtbffe-edbca08cb3` (snapshot of 108).
 8. Open since 107: the next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked.
 
 ## IP buttons on dev
@@ -42,7 +42,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`, since 2026-12-29 02:19Z, 245 settings | Build 108, `C:/wtbffe-edbca08cb3/deploy/rollback/wwwroot-20261229T015313Z`; conditions in the deploy log |
+| BFF | Build 110 `314d0cb4033b2c3bdbbc6a0a051af965693a23b7`, since 2026-12-29 12:13Z, 245 settings | Build 109, `C:/wtbffe-314d0cb403/deploy/rollback/wwwroot-20261229T115534Z`; conditions in the deploy log |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-bd39b306fe`, 2026-12-28 10:37:05Z | Tag `external-spa-dev-rollback-604e525e59` |
 | Console and ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
@@ -61,8 +61,8 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
 1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: **approve RQST-0031 as Test User 1 in Matter Management**: the last step of the NDA test; the engine image waits for it. Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. New 06:38Z: submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
-2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, build 110 with it and the ACME release wait for it.
-3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: may a create with about 30 MB of files take longer than the 30-second target (33 s measured; no file is lost with #4870)? Recommend yes; the alternative is saving the files in the background. Also a routing test done together.
+2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, the next build with it and the ACME release wait for it.
+3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: may a create with about 30 MB of files take longer than the 30-second target (33 s measured; no file lost: retested on 110, all 5 files saved)? Recommend yes; the alternative is saving the files in the background. Also a routing test done together.
 4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: import a company although its main contact is refused, with a warning (recommend yes, as it does).
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
 6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: description text on the event table DONE. "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
@@ -84,7 +84,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: a session that cuts the memory use of the architecture tests ("Start it"), and telling admin monitoring about its test alert #4046 ("Tell them"); both waiting there (recommend yes to both).
 The rest of task 511 waits for RQST-0031 too.
 
-24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: merge #4872 (held emails, Azure alerts, failed rules runs)? Green, no conflicts, alerts stay off (recommend yes; it then joins build 110).
+24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: merge #4872 (held emails, Azure alerts, failed rules runs)? Green, no conflicts, alerts stay off (recommend yes; it then joins the next build).
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: may the Docketing entry go into the workspace list on dev, seen by everybody there, right after the Console publish (recommend yes; without it Docketing has neither a button nor an entry).
 26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: when its branch goes to master: the renewal step it was waiting for is in the branch since ~11:46Z; IP is working and asks when ready.
 27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: push the branch and open the PR for the reopened chat tabs #4636 (recommend yes; uac-r2 agreed; server and Console together later, own check before that).

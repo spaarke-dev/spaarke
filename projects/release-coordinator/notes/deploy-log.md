@@ -11,13 +11,16 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Passed (mcp-r3, by keyboard):** focus after Next in Create Matter, Create Project, Summarize Files and Create Invoice (in the Console); Enter twice on the last Next of Create Project created nothing. Not checked: last step of Create Matter and Create Invoice, the other wizards.
 - **Open:** uac-r2's look (Console opens, email card shows no error); intake; one upload with the document upload page.
 
-## 2026-12-29 — Dev BFF build 110 `314d0cb4033b2c3bdbbc6a0a051af965693a23b7`: LIVE, watch running
+## 2026-12-29 — Dev BFF build 110 `314d0cb4033b2c3bdbbc6a0a051af965693a23b7`: LIVE, watch PASSED
 
 - **Content since 109:** #4859 (Outlook attachments not saved), #4863 and #4870 (Copilot create), #4866 (filed access level), #4875 (read-only status tool for requests), #4876 (onboarding answers filter, rate limit, bulk writer), #4879 (external portal, fewer Dataverse calls). #4865 only touches the onboarding job. NOT #4841, #4872, #4880. No setting, schema or role step.
 - **Checks:** `master-full-unit-tests` success on this commit (10:51Z); 245 settings, same names, must-be-off names absent; IP's stop condition not triggered; no import batch; no engine execution running; RQST-0031 at the approval stage right before the restart.
 - **Agreed at this commit:** uac-r2, intake, mcp-r3, mcp-r2, word-add-in, data-onboarding, spa-r4. rules-engine informed.
 - **Deploy:** `-SkipBuild` from `C:\wtbffe-314d0cb403`, 12:11:14Z to 12:13:09Z. Read-back 12:13:15Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401.
 - **Rollback:** 109, snapshot `C:\wtbffe-314d0cb403\deploy\rollback\wwwroot-20261229T115534Z`; safe for all seven owners; let the Office upload queue run empty first if possible. Not once onboarding's three batch columns are on dev without asking it. Further back: the conditions of 109 below, and ask uac-r2.
+- **Watch 12:13Z to 12:44Z: PASS.** 203 requests, 0 5xx, 0 job failures, no OFFICE_012, no upload finalization error, no EXT_SCOPE_NOT_COMPOSED (NO external portal request came in: spa-r4's walk is the real check), no 429 on the onboarding routes (none called). Census lines as every day; one 499 is mcp-r3's planned slow create.
+- **Passed:** intake's status tool with Read (two requests, two not-found answers); mcp-r3's wording check and the 30 MB create (host gave up at 29.6 s, all 5 files saved, one project). Seen once, cause unknown: Copilot opened the decisions list twice after that create, #4883.
+- **Open:** the status tool for a person WITHOUT Read (needs a test user's sign-in); spa-r4's second walk; one Outlook save with an attachment.
 - **Scheduled jobs, first night on 109 (02:19Z to 11:50Z):** all ran (telemetry; run history is in memory only, the run table stays empty by design). Failing on every run, as before: assigned-access-reconciliation (#3391, #4183), secure-record-isolation-census.
 
 ## 2026-12-29 — Dev BFF build 109 `edbca08cb350c2261a9d7a1342e52104f6896fd5`: LIVE, watch PASSED
