@@ -65,6 +65,9 @@ public static class IpRefusalCodes
     /// <summary>The procedural parent's filing type or IP type is not one the filing type allows.</summary>
     public const string ParentNotAllowed = "ip_parent_not_allowed";
 
+    /// <summary>A right would be filed under itself or under a right that is filed below it. 400.</summary>
+    public const string ParentNotPossible = "ip_parent_not_possible";
+
     /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
     public const string SecondParent = "ip_second_parent";
 

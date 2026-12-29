@@ -51,7 +51,7 @@ public static class Evaluator
         }
 
         // 2. Field derivations first; their writes are the facts the other rules read.
-        var derivations = EvaluatePass(With(context, facts, context.Rules.Where(IsDerivation).ToList(), []));
+        var derivations = EvaluatePass(With(context, facts, context.Rules.Where(IsDerivation).ToList(), [], []));
         var (written, conflicted, conflicts) = Written(derivations);
         diagnostics.AddRange(conflicts);
         facts = Overlay(facts, written);
@@ -72,7 +72,7 @@ public static class Evaluator
             }
         }
 
-        var rest = With(context, facts, context.Rules.Where(r => !IsDerivation(r)).ToList(), blocks);
+        var rest = With(context, facts, context.Rules.Where(r => !IsDerivation(r)).ToList(), blocks, context.LeftOut);
         var watches = new PlanBuilder();
         foreach (var (block, rule) in watchRules.OrderBy(w => w.Key.BlockId, StringComparer.Ordinal).ThenBy(w => w.Key.RuleKey, StringComparer.Ordinal).ThenBy(w => w.Key.RuleVersion))
         {
@@ -172,7 +172,7 @@ public static class Evaluator
 
     private static bool IsDerivation(CompiledRule rule) => rule.Document.RuleType == RuleType.FieldDerivation;
 
-    private static EvaluationContext With(EvaluationContext context, FactSnapshot facts, IReadOnlyList<CompiledRule> rules, IReadOnlyList<OpenBlock> blocks) => new()
+    private static EvaluationContext With(EvaluationContext context, FactSnapshot facts, IReadOnlyList<CompiledRule> rules, IReadOnlyList<OpenBlock> blocks, IReadOnlyList<LeftOutBlock> leftOut) => new()
     {
         Action = context.Action,
         Facts = facts,
@@ -183,6 +183,7 @@ public static class Evaluator
         AsOf = context.AsOf,
         CalendarKnownAt = context.CalendarKnownAt,
         OpenBlocks = blocks,
+        LeftOut = leftOut,
         Catalog = context.Catalog,
     };
 

@@ -86,7 +86,15 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 **Known limits of slice 4:** a child that names the old value of a row that is itself rejected is rejected as missing; a `matchOn` column that is not text ends the run as `ONBOARDING_PARENTS_UNDECIDED` (the descriptors hold no column types); a `matchOn` value shared by very many records holds them all in memory; more than about 2,000 values per query is untested (default 500); nothing judges a cycle of records (slice 8 says who does).
 **For slice 5:** the writer refuses a row whose record another batch landed (`RowOwnedByOtherBatch`). Such rows have to be reported before the approval, or a delta is approved with rows the load refuses; decide it together with 037's update by record id.
-**Open with the owner (2026-12-28):** a refused or missing main contact of an organization (`sprk_primarycontact1` to `3`): refuse the organization, or load it without the contact and list it.
+**Decided by the owner (2026-12-29, D-ON-30):** an organization whose main contact is refused or missing loads without that contact, and the report lists it as a warning.
+
+**D-ON-30 as built.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
+- *The job refuses to start* when an optional lookup is not of the second pass, or files the row.
+- *Which rows.* The parent is missing, more than one, or rejected by any check, the cascade included. A row that is loaded has a warning with the code that would reject it otherwise; its reason ends with "The row is loaded without it."
+- *Decision list:* a line `without` with `column` and `from`. The accepted row has no such member, so the hash covers it, and an update leaves what the record has. Only a loaded row has such a line. A lookup that names a dropped contact moves to the row that stands for it, and is left out when that one is rejected.
+- *Section `referential`:* `loadedWithout` counts the lines per table and column.
+- *Record rules.* A row is judged without an optional lookup that has no parent.
+- *Known limits:* a main contact whose value does not fit the column, or whose mapping rule failed, still rejects the organization in the schema check. One filled by `user_ref` with a source user who cannot be taken does so too; that never goes unseen, because `unresolvedUsers` holds the whole batch until the users map is put right. A `required` rule on a main contact asks for a value in the source only, so such a row can still load without the contact. The load (037) reads the lines through `AcceptedRows` only and does not look for the parent again.
 
 ### Slice 5: dedupe
 **Delivers:** `Checks/DedupeCheck.cs`, `Dedupe/DedupeKeyBuilder.cs`, and the actions `drop`, `repoint`, `match` and `skip` in the accepted rows.
@@ -180,9 +188,9 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Cut into three pull requests (2026-12-29):**
 - **8a. Row values and double numbers.** `JOB/Stages/Rows/RowBinder.cs` and `BatchParentId.cs`; `SchemaCheck` uses the binder, so there is one conversion. A matter or project number twice in the batch rejects its rows (`invariant.I-11.number_duplicate_in_batch`).
 - **8b. Record rules.** The registry with its loaders, `InvariantCheck`, the U1 tests, `checkedAtVerify`. uac-r2's one read.
-- **8c. Field-mapping report, rule warnings, circles.** Built, not merged.
+- **8c. Field-mapping report, rule warnings, circles.**
 
-8a and 8b are on master (PR #4886, merge commit ba511eff6d).
+8a and 8b are on master (PR #4886, merge commit ba511eff6d), and 8c (PR #4896, merge commit a1dd845f91).
 
 **Rules of the field-mapping report and the circles (8c):**
 - *Counts.* `FilingParentFill` comes from the judgement the check already makes: a nullable `Fill` on `DerivationResult` and `InvariantRowDecision`, additive. No decision, code or derived value changes. It is left out of `ToString`, never logged or serialized; the report takes it only through `FilingParentFillSummary`. The writer keeps filling from `DerivedValues` alone (test: a `Fill` without `DerivedValues` writes nothing). A rejected row may carry one, for the counts of refused rows.
@@ -669,7 +677,7 @@ A first load asks little: tops name no parent, so their questions differ by crea
 
 **U5. Validated back to Staged (task 042).** Only through 042's start. One write on the row version clears report hash, mapping version, policy and any approval. An approval never counts again, also when the new report has the same hash. The person who starts it counts as a stager: neither they nor the first stager may approve or confirm a match.
 
-**U6. Role and automations (slice 9, task 037).** 037 asks both again directly before the first write and refuses on a gap, on a right too many, and on "could not be checked". No load is possible before that refusal exists. The report says "not checked" in words where the approver sees it.
+**U6. Role and automations (slice 9, task 037).** 037 asks both again directly before the first write and refuses on a gap, on a right too many, and on "could not be checked". No load is possible before that refusal exists. The report says "not checked" in words where the approver sees it. Added on 2026-12-29: `environment.role` also proves Read at organization depth for the job's identity on `sprk_recordtype_ref`, `sprk_fieldmappingprofile` and `sprk_fieldmappingrule`; less is a refusal, not a warning. 037 refuses every load without a fresh answer of that section. 037 compares the hash of the mapping rules with the approved report's directly before its first write; none, or another one, refuses.
 
 **uac-r2 reads, each at the full SHA:** slice 3's BFF part (one Opus pass before), slice 7 (one), slice 8 (one, with the U1 tests), slice 10 (two), and the rate policy with whichever comes first.
 

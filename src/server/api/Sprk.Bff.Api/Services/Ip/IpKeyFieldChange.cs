@@ -93,7 +93,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// the row nothing is written: 503 <see cref="IpErrorCodes.ChangeNotAvailable"/> without exactly one owner team, 500 otherwise.</para>
 /// <para><b>Another parent</b> (<see cref="MoveParentAsync"/>). A change that sets, replaces or clears the parent sends that transaction inside the ONE reparent, so
 /// the right's owner follows in the same request, and then runs the step after a re-file. Where the owner could not be settled after the write, the answer is 409
-/// <see cref="RecordOwnerUnsettledException.ReasonCode"/> and says that the change may or may not be saved. A change that names no other parent runs no reparent.</para>
+/// <see cref="RecordOwnerUnsettledException.ReasonCode"/> and says that the change may or may not be saved. A change that names no other parent runs no reparent.
+/// The new parent is neither the right itself nor a right filed below it (<see cref="ParentChainRefusalAsync"/>): 400 <see cref="IpErrorCodes.ParentNotPossible"/>.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the generic update paths (the child-records PATCH, the chat
 /// update tool, the playbook writers), which now refuse these columns. Extension: none of them can run the IP checks without a new
 /// update hook, which the owner rejected (E1, option A3). Cost of doing nothing: a right's office, number or family could never be
@@ -534,6 +535,11 @@ internal static partial class IpKeyFieldChange
 
             if (await CallerMayMakeChangeAsync(id, change, stored.Values, rightColumns.Keys, person, user, logger, traceId, ct).ConfigureAwait(false) is { } notAllowed)
                 return notAllowed;
+            if (Changed(change, stored.Values, IpClassificationRules.ParentColumn) && change[IpClassificationRules.ParentColumn] is Guid newParent
+                && await ParentChainRefusalAsync(id, newParent, entities, logger, traceId, ct).ConfigureAwait(false) is { } notPossible)
+            {
+                return notPossible;
+            }
 
             var (changeRow, rowRefusal) = await IpBaseDateChange.ChangeRowAsync(
                 "[IP-KEY-CHANGE]", id, changeId, facts, filingDate.Changes ? phase!.StoredFilingDate : null, person, entities, configuration, logger, traceId, ct)

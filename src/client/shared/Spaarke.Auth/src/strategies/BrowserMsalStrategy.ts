@@ -9,7 +9,13 @@ import type {
 } from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
-import { POPUP_CALLER_WAIT_MS, beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
+import {
+  POPUP_CALLER_WAIT_MS,
+  beforeMsal5,
+  isMsal5OrLater,
+  limitMsal5PopupLock,
+  popupTimeoutOptions,
+} from '../msalCompat';
 import { dataverseUserObjectId, normalizeObjectId, peekDataverseUserObjectId } from '../dataverseUser';
 
 /** How long a sign-in click waits for the Dataverse user lookup before treating the user as unverified. */
@@ -297,7 +303,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
       return none;
     }
     if (this._openPopups > 0) {
-      // MSAL would refuse with `interaction_in_progress`. The silent steps above have run, so a sign-in completed in that
+      // It may still be in use, and MSAL refuses a second one only while it holds its lock (`limitMsal5PopupLock`). The silent steps above have run, so a sign-in completed in that
       // popup (or in another tab) has been picked up by now if there was one.
       console.info('[BrowserMsalStrategy] silent acquisition exhausted; an earlier sign-in popup is still pending');
       return none;
@@ -359,7 +365,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
    * Taking over (msal-browser 5): MSAL 5 does not notice a closed popup and holds its
    * `interaction_in_progress` lock until the popup times out, so the click passes
    * `overrideInteractionInProgress`. MSAL then drops the lock and usually rejects the older call, but
-   * not always (it tracks one waiting popup or iframe, not all of them), so an older call that ends
+   * not always (it tracks one waiting popup or iframe, and cancels it only while the lock is there), so an older call that ends
    * after a newer click is ignored here: it sets no page account, and does not ask for the account
    * picker. msal-browser 3/4 have no such option and need none: they report a closed popup at once.
    */
@@ -451,9 +457,11 @@ export class BrowserMsalStrategy implements AuthStrategy {
     request: Parameters<PublicClientApplication['acquireTokenPopup']>[0]
   ): Promise<AuthenticationResult> {
     this._openPopups++;
+    const endLockLimit = this._msal5 ? limitMsal5PopupLock('overrideInteractionInProgress' in request) : undefined;
     try {
       return await msal.acquireTokenPopup(request);
     } finally {
+      endLockLimit?.();
       this._openPopups--;
     }
   }
@@ -529,6 +537,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
   }
 
   private async _signOutByPopup(msal: PublicClientApplication, account: AccountInfo | undefined): Promise<void> {
+    const endLockLimit = this._msal5 ? limitMsal5PopupLock(false) : undefined;
     try {
       // msal-browser 5: the popup ends on the post-logout page, which has to be the redirect bridge page; the default is
       // the current page, i.e. the whole app loaded again in the popup. What MSAL does with it depends on the version:
@@ -550,6 +559,8 @@ export class BrowserMsalStrategy implements AuthStrategy {
       } catch {
         /* best-effort */
       }
+    } finally {
+      endLockLimit?.();
     }
   }
 

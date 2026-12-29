@@ -412,7 +412,7 @@ public static class ExpectedRenewal
     private static ExpectedRenewalResult Reason(string slot, EvaluationContext evaluation, OutcomePlan plan, List<CompiledRule> applying)
     {
         // Could not plan goes before any "nothing due": an answer that is not certain is not "nothing due".
-        // A period passed over is said beside the answer and is never the reason for it.
+        // A period passed over is said beside the answer and is never the reason for it; nor is a block's Task that a person left out (none is passed here).
         var diagnostics = plan.Diagnostics
             .Where(diagnostic => diagnostic.IsAboutTheOutcome())
             .Select(diagnostic => (Diagnostic: diagnostic, Code: CodeOf(diagnostic.Kind)))

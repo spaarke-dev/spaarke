@@ -122,7 +122,8 @@ public interface IContextEventEmitter
     /// <summary>
     /// Emits <c>context.upload_started</c>. Called by
     /// <see cref="Api.Ai.ChatDocumentEndpoints.UploadDocumentAsync"/> after validation passes
-    /// and BEFORE text extraction begins.
+    /// and BEFORE text extraction begins; after extraction when the upload may keep the id of an entry that
+    /// the session already has for the same stored document, so that one upload reports one file id.
     /// </summary>
     /// <param name="sessionId">Chat session GUID (may be null when emitter is invoked outside chat).</param>
     /// <param name="fileId">Deterministic file identifier (GUID/N).</param>

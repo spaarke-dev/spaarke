@@ -1,0 +1,12 @@
+Outcome plan for the Action US.PAT.INTERVIEW.HELD (Action id action-0010)
+As of: 8 Dec 2026
+Release: test-release.1
+Engine version: 1.0.0
+Calendars: none
+Assurance: draft - not counsel-verified (no outcome was decided, so no rule version is named)
+
+Outcomes: none
+
+Tasks not planned after a person left out a Task, information only (2):
+  1. Not planned, because its task block is not open and a person left out a Task of it (information only, not for review) (rule US-PAT-OA-NONFINAL, member report). No outcome is created for it.
+  2. Not planned, because its task block is not open and a person left out a Task of it (information only, not for review) (rule US-PAT-OA-NONFINAL, member second). No outcome is created for it.

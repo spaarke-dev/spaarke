@@ -84,6 +84,7 @@ public partial class IpKeyFieldChangeTests
             .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => ListedAsApplication(query, RightId,
                 [.. (IEnumerable<Dictionary<string, object?>>)(_caller.Rows["sprk_iprights"]["value"] as Dictionary<string, object?>[] ?? []),
                     .. Enumerable.Range(1, UnopenedChildren).Select(n => new Dictionary<string, object?> { ["sprk_iprightid"] = Unopened(n).ToString("D") })]));
+        ApplicationReadsTheParentsAbove();
         // The right's creating Actions, at its ids: none by default.
         _appOnly.Setup(e => e.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => new EntityCollection());

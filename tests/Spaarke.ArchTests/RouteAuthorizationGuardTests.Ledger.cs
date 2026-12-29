@@ -3197,6 +3197,7 @@ public partial class RouteAuthorizationGuardTests
             + "columns (ApplicationColumns, IpKeyFieldApplicationWriteGuardTests) with sprk_keychangebyid, the change request row and, for a validation whose parent alone changes, its creating Action's "
             + "sprk_basedate (ActionToTakeAlongAsync, the shared decision and trust check). A change with another parent runs that transaction inside the ONE reparent (MoveParentAsync, IRecordOwnershipResolver.ReparentAsync, after the caller's "
             + "Read and AppendTo on the new parent), which settles the owner app-only; its refusal is one fixed text (403, or 500 when it could not be decided), nothing written; an owner that was not settled after the write is 409 record_owner_unsettled, "
+            + "(before that reparent and after the caller's rights the parents above the new parent are read app-only, ParentChainRefusalAsync: a parent that is the right itself or is filed below it is 400 ip_parent_not_possible, one fixed text without an id; parents not followed to the top are 500 ip_check_failed) "
             + "after which the Action's date is set by the right as it is then and a second change request is recorded (OwnerUnsettledAsync). A transaction Dataverse refused is 500 ip_check_failed, nothing changed; a fault without a known outcome is 503 ip_save_not_confirmed. The stored base dates are the application's read, "
             + "after the caller's own read of the right. A parent the filing date comes from is read AS THE CALLER; when they opened it and it shows no filing date, whether one is stored is read app-only by primary key "
             + "(IpInternationalFilingDateRule.ParentAsync), and one that is stored is the refusal of a parent they can't open, which names no date; the parent's filing type goes the same way (StoredTypeReads). The rights filed under the right are listed app-only with their "
@@ -3393,8 +3394,8 @@ public partial class RouteAuthorizationGuardTests
             + "IImpersonatedCommunicationQuery, :164): a record the caller cannot read is never listed."),
         new HandlerDecision("POST /api/compose/active-document", "RegisterActiveDocument", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (was UNOWNED-NEW): the body session must be the caller's (ResolveOwnedSessionAsync, "
-            + "ComposeActiveDocumentEndpoints.cs:424), and a STORED document is recorded only when the caller can read its row "
-            + "through IDataverseUserClient (:279-285) — the pointer recorded is that row's, never the body's."),
+            + "ComposeActiveDocumentEndpoints.cs:431), and a STORED document is recorded only when the caller can read its row "
+            + "through IDataverseUserClient (:286-292) — the pointer recorded is that row's, never the body's."),
         new HandlerDecision("GET /api/reporting/embed-token", "GetEmbedToken", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (sweep S-71): the sprk_report row is read AS THE CALLER (ReadCatalogRowAsync over IDataverseUserClient, "
             + "ReportingEndpoints.cs:234); an unreadable row is the uniform 404 before Power BI is asked, the workspace comes "
@@ -4300,10 +4301,10 @@ public partial class RouteAuthorizationGuardTests
         // ---------- P:CallerScopedOnly ----------
         Permanent("GET /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Reads the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1667-1676). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1848-1857). Takes no id."),
         Permanent("PUT /api/ai/chat/event-rules/opt-out", PermanentBasis.CallerScopedOnly, "167",
             "Writes the caller's own opt-out flag keyed by the tid + oid claims "
-            + "(ChatDocumentEndpoints.cs:1691-1700). Takes no id."),
+            + "(ChatDocumentEndpoints.cs:1872-1881). Takes no id."),
         Permanent("GET /api/ai/chat/sessions", PermanentBasis.CallerScopedOnly, "167",
             "Lists only sessions whose owner is the caller: ListRecentSessionsAsync(tenantId, ownerOid) with "
             + "ownerOid from the token (ChatEndpoints.cs:2234-2247, issue #863). Takes no id."),
