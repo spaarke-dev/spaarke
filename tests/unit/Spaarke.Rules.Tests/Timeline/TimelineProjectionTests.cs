@@ -580,7 +580,7 @@ public sealed class TimelineProjectionTests
         Assert.Equal(
             [
                 PlanDiagnosticKind.NotStarted, PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned,
-                PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched,
+                PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched, PlanDiagnosticKind.LeftOutByPerson,
             ],
             TimelineProjector.DiagnosticKinds.Where(entry => entry.Value is null).Select(entry => entry.Key).Order());
 

@@ -48,8 +48,8 @@ public sealed class CompiledRuleIndex
 
     /// <summary>
     /// The rules to evaluate an Action of type <paramref name="actionTypeCode"/> with, given the open blocks the evaluation gets
-    /// (<see cref="ActionRuleLookup.For"/>): the same plan as with every rule of the release.
+    /// and, when it gets them, the left-out Tasks (<see cref="ActionRuleLookup.For"/>): the same plan as with every rule of the release.
     /// </summary>
-    public IReadOnlyList<CompiledRule> RulesForAction(string actionTypeCode, IReadOnlyList<OpenBlock> openBlocks) =>
-        _lookup.For(actionTypeCode, openBlocks);
+    public IReadOnlyList<CompiledRule> RulesForAction(string actionTypeCode, IReadOnlyList<OpenBlock> openBlocks, IReadOnlyList<LeftOutBlock>? leftOut = null) =>
+        _lookup.For(actionTypeCode, openBlocks, leftOut);
 }

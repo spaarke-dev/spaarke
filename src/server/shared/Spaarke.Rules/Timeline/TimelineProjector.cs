@@ -45,6 +45,9 @@ public static class TimelineProjector
         [PlanDiagnosticKind.SeriesComplete] = null,
         [PlanDiagnosticKind.OutsideRuleRange] = null,
         [PlanDiagnosticKind.RuleNotMatched] = null,
+
+        // Information about the Tasks a person left out: the projection gets none, and shows none.
+        [PlanDiagnosticKind.LeftOutByPerson] = null,
     };
 
     /// <summary>Projects the right's timeline and lists its possible next steps (see the remarks).</summary>
