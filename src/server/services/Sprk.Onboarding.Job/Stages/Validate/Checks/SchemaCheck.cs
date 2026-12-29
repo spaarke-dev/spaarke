@@ -1,14 +1,13 @@
 using System.Text.Json.Nodes;
-using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Bulk;
 using Spaarke.Dataverse.FieldMapping;
-using Spaarke.Dataverse.Onboarding;
 using Sprk.Onboarding.Job.Mapping;
 using Sprk.Onboarding.Job.Mapping.Transforms;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Registry.QualityRules;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Rows;
 
 namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
@@ -20,8 +19,9 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// <remarks>
 /// <para>One read of the column metadata per table and one pass over its rows. Whether a parent key names a row is another check's question,
 /// and so is every other quality rule (<see cref="PlausibilityCheck"/>).</para>
-/// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="MappedValueFit"/> judges one value, and this asks it. Extension:
-/// it knows no staged row. Cost of doing nothing: a value Dataverse refuses is found out while the load writes.</para>
+/// <para>A value is converted and judged as the load converts it (<see cref="RowBinder"/>).</para>
+/// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="RowBinder"/> converts one value, and this asks it. Extension:
+/// it counts nothing and makes no findings. Cost of doing nothing: a value Dataverse refuses is found out while the load writes.</para>
 /// </remarks>
 internal sealed class SchemaCheck(
     IGenericEntityService dataverse, MappedRowReader rows, TableDescriptorRegistry descriptors, QualityRuleRegistry rules) : IValidationCheck
@@ -71,7 +71,7 @@ internal sealed class SchemaCheck(
                 var column = member[MappedRowMembers.Error(string.Empty).Length..];
                 yield return (column, (string)value!, $"The source gives no usable value for {column}.");
             }
-            else if (member[0] != '$' && value is not null && Refusal(member, value, columns, lookups.GetValueOrDefault(member), IsContact(row, member)) is { } code)
+            else if (member[0] != '$' && value is not null && RowBinder.Refusal(row, member, value, columns, lookups.GetValueOrDefault(member)) is { } code)
             {
                 yield return (member, code, $"{member}: {Words(code)}");
             }
@@ -86,40 +86,6 @@ internal sealed class SchemaCheck(
             }
         }
     }
-
-    /// <summary>Whether a person column holds the id of a contact and not the key of a row.</summary>
-    private static bool IsContact(IReadOnlyDictionary<string, object?> row, string column) =>
-        row.GetValueOrDefault(MappedRowMembers.UserKind(column)) is string kind && kind == MappedRowMembers.ContactKind;
-
-    /// <summary>Why the column does not take the staged value, or null when it does.</summary>
-    private static string? Refusal(string column, object value, IReadOnlyDictionary<string, ColumnMetadata> columns, ParentLookup? lookup, bool isContact)
-    {
-        // A value that has no form for the column's type stays as it is, and is then of the wrong type.
-        var type = columns.GetValueOrDefault(column)?.AttributeType;
-        var date = type is "DateTime" ? TransformValues.Moment(value) : null;
-        var bound = lookup is not null ? Reference(value, lookup.TargetTable, isId: lookup.Reference || isContact)
-            : type is "Picklist" or "State" or "Status" ? value is long and >= int.MinValue and <= int.MaxValue ? new OptionSetValue((int)(long)value) : value
-            : date?.DateTime ?? value;
-        if (date is { } moment && !IsInDateRange(moment))
-        {
-            return FieldMappingReason.ValueOutOfRange;
-        }
-
-        // A parent key is a text that names the row; its lookup is judged by the table it points at.
-        return MappedValueFit.Check(columns, column, bound, MappedValueOperation.Create).Refusal;
-    }
-
-    private static object Reference(object value, string table, bool isId) =>
-        value is string { Length: > 0 } text && (!isId || Guid.TryParseExact(text, "D", out _)) ? new EntityReference(table) : value;
-
-    /// <summary>
-    /// Whether the date is in the range of Dataverse. A date-only column takes the day shown, any other column the moment, and the metadata
-    /// read here does not say which the column is: both have to be in the range.
-    /// </summary>
-    private static bool IsInDateRange(DateTimeOffset date) =>
-        IsInRange(DateOnly.FromDateTime(date.DateTime)) && IsInRange(DateOnly.FromDateTime(date.UtcDateTime));
-
-    private static bool IsInRange(DateOnly day) => day >= TriggerPolicyRequest.MinDate && day <= TriggerPolicyRequest.MaxDate;
 
     private static string Words(string code) => code switch
     {

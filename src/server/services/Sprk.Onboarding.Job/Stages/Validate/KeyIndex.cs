@@ -11,7 +11,7 @@ using Sprk.Onboarding.Job.Registry;
 namespace Sprk.Onboarding.Job.Stages.Validate;
 
 /// <summary>
-/// A column whose value names one row of a table: the source id, the record number of a table without a key on it, or a column that a
+/// A column whose value names one row of a table: the source id, the record number, or a column that a
 /// relationship matches on. It says which value a row has there and when two values are one.
 /// </summary>
 /// <remarks>Component justification (CLAUDE.md section 11): Existing: <see cref="SourceKey.Comparer"/> and
@@ -24,11 +24,17 @@ internal sealed record KeyColumn(string Table, string Column)
             ? (compare, options)
             : throw new InvalidOperationException("The comparison of source keys gives no sort key.");
 
+    private static readonly string[] NumberColumns =
+        [RecordColumnSets.MatterNumberColumn, RecordColumnSets.ProjectNumberColumn, RecordColumnSets.EventNumberColumn];
+
     public static KeyColumn SourceIdOf(string table) => new(table, LandingColumns.SourceId);
 
-    /// <summary>The record number of <paramref name="table"/>, or null when Dataverse itself keeps it unique or the table has none.</summary>
+    /// <summary>
+    /// The record number of <paramref name="table"/>, or null when the table has none. A number column is named after its table; the shared
+    /// map of each table's columns is not read here, because only reviewed refusals may read it.
+    /// </summary>
     public static KeyColumn? NumberOf(string table) =>
-        RecordColumnSets.R1RecordNumberTablesWithoutKey.Contains(table) ? new KeyColumn(table, RecordColumnSets.EventNumberColumn) : null;
+        NumberColumns.FirstOrDefault(column => column == $"{table}number") is { } number ? new KeyColumn(table, number) : null;
 
     public bool IsSourceId => Column == LandingColumns.SourceId;
 

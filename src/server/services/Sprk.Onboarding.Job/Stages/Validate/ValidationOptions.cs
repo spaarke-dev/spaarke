@@ -32,7 +32,8 @@ public sealed class ValidationOptions
     /// <summary>Upper bound for <see cref="MaxAnswerCalls"/>.</summary>
     public const int MaxMaxAnswerCalls = 10_000;
 
-    /// <summary>The most calls one check makes to an answer route of the BFF (<c>Validation:MaxAnswerCalls</c>).</summary>
+    /// <summary>The most calls that one validation makes to an answer route of the BFF (<c>Validation:MaxAnswerCalls</c>); the checks
+    /// that ask about owners share them.</summary>
     public int MaxAnswerCalls { get; set; } = 200;
 }
 
