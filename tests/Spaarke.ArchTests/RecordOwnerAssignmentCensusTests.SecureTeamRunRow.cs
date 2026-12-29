@@ -69,7 +69,7 @@ public partial class RecordOwnerAssignmentCensusTests
             "a row of the application's own store, created before the change it is about"),
         new RunRowLine("IpProcessingJobStore.cs", "RowForTransaction", RunRowRoute.InTheTransactionOfTheChange, [ProcessingJobType.IpFactsChanged],
             [new RunRowCaller("IpBaseDateChange.cs", "ChangeRowAsync")],
-            "in the transaction of the date change it is about (the base-date change, a key-field change with another filing date, a late move of a creating Action)"),
+            "in the transaction of the date change it is about"),
     };
 
     private const string RunRowTable = "sprk_processingjob";
