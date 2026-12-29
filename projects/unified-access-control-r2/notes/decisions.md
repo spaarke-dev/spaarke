@@ -3822,3 +3822,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 rules 405ap S3, design question answered: a person's change to a Task stays visible after an engine write, before the switch goes on. Whole S3 to come with its full SHA.
 - 2026-12-29 onboarding 034 slice 8b: four guard entries agreed (one a little narrower). The AGREE on the slice comes at its full SHA.
 - 2026-12-29 system alerts: PR 4872 LANDED 28fdba1338fb9fc3edfa7e78c440575d65ab9ef6 (compared, identical to the agreed head c6ee5dada9). Not deployed; SystemAlerts:Enabled stays off.
+- 2026-12-29 consolidation-r1 #4636, PR 4884: AGREE at 4aeb5d57924d3364dba0f782a96706ec7f6bbb86 (replaces 7617f32913; by reading). Owner said yes to the PR in that session (reported). Landed SHA to come.
