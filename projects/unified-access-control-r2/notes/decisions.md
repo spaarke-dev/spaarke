@@ -3827,3 +3827,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 build with PR 4884, order settled: Console first, then the server, one window; way back: server first, then the Console. The AGREE on the build waits for its exact SHA and for the rollback answer of consolidation-r1.
 - 2026-12-29 build with PR 4884, way back settled for dev: fix forward first; a step back is the server only and needs uac-r2, the Console stays (replaces the line above on the way back). Compose drafts are saved as documents before the update.
 - 2026-12-29 messaging-r4, PR 4887 (#4824, #4825, #4834): AGREE at 121cef83167552c52f98fb548c764685c8be1dda, guard entry for the daily send count included (by reading). Landed SHA to come.
+- 2026-12-29 consolidation-r1, rollback question on PR 4884: acceptable on dev without a change; an environment with customer data needs its own answer first.
