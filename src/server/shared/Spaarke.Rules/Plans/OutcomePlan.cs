@@ -111,6 +111,13 @@ public enum PlanDiagnosticKind
     /// (<c>firstTermOnOrAfter</c>). It stands beside a planned period, a complete series or a period outside the rule's range, and is never the reason nothing is planned.
     /// </summary>
     RenewalPeriodPassedOver,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the Action would have added a Task to a block, but the block is not open and a person left out a
+    /// Task of it when recording an earlier Action (<see cref="Evaluation.EvaluationContext.LeftOut"/>), so nobody can say whether the block still runs. One for
+    /// each such Task, with its rule and member key and with no message. It stands beside the plan and is never the reason a rule planned nothing.
+    /// </summary>
+    LeftOutByPerson,
 }
 
 /// <summary>
@@ -122,7 +129,7 @@ public sealed record PlanDiagnostic
     /// <summary>What happened.</summary>
     public required PlanDiagnosticKind Kind { get; init; }
 
-    /// <summary>A short explanation, in English, for a log or a preview.</summary>
+    /// <summary>A short explanation, in English, for a log or a preview. Empty for <see cref="PlanDiagnosticKind.LeftOutByPerson"/>, and for no other kind.</summary>
     public required string Message { get; init; }
 
     /// <summary>The rule concerned, when one is.</summary>
@@ -147,10 +154,10 @@ public sealed record PlanDiagnostic
     public IReadOnlyList<string>? StartStageCodes { get; init; }
 
     /// <summary>
-    /// False for a kind that only stands beside the plan (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>): never read it as the reason a rule planned nothing, or
+    /// False for a kind that only stands beside the plan (<see cref="PlanDiagnosticKind.RenewalPeriodPassedOver"/>, <see cref="PlanDiagnosticKind.LeftOutByPerson"/>): never read it as the reason a rule planned nothing, or
     /// as a rule that did not finish planning. A method, so that it is no part of the stored plan.
     /// </summary>
-    public bool IsAboutTheOutcome() => Kind != PlanDiagnosticKind.RenewalPeriodPassedOver;
+    public bool IsAboutTheOutcome() => Kind is not (PlanDiagnosticKind.RenewalPeriodPassedOver or PlanDiagnosticKind.LeftOutByPerson);
 }
 
 /// <summary>
@@ -290,7 +297,15 @@ public sealed record OutcomePlan
         {
             var pointer = "/diagnostics/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var diagnostic = Diagnostics[i];
-            RequireText(diagnostic.Message, pointer + "/message");
+            if (diagnostic.Kind != PlanDiagnosticKind.LeftOutByPerson)
+            {
+                RequireText(diagnostic.Message, pointer + "/message");
+            }
+            else if (diagnostic.Message is not "")
+            {
+                throw new PlanModelException(pointer + "/message", "A LeftOutByPerson diagnostic has an empty message.");
+            }
+
             if (diagnostic.Kind == PlanDiagnosticKind.MissingFact && diagnostic.MissingFacts.Count == 0)
             {
                 throw new PlanModelException(pointer + "/missingFacts", "A missing-fact diagnostic names at least one fact.");
@@ -301,10 +316,10 @@ public sealed record OutcomePlan
             if (diagnostic.Kind is PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned or PlanDiagnosticKind.SeriesComplete
                 or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched
                 or PlanDiagnosticKind.ReinstatementNotTrusted or PlanDiagnosticKind.ReinstatementDesignItems
-                or PlanDiagnosticKind.FirstApplicationTypeNotCounted or PlanDiagnosticKind.RenewalPeriodPassedOver)
+                or PlanDiagnosticKind.FirstApplicationTypeNotCounted or PlanDiagnosticKind.RenewalPeriodPassedOver or PlanDiagnosticKind.LeftOutByPerson)
             {
                 RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
-                if (diagnostic.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver)
+                if (diagnostic.Kind is PlanDiagnosticKind.RenewalPeriodPassedOver or PlanDiagnosticKind.LeftOutByPerson)
                 {
                     RequireText(diagnostic.MemberKey, pointer + "/memberKey");
                 }

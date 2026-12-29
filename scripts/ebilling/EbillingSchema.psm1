@@ -202,7 +202,7 @@ function Invoke-Dv {
             if ($status -eq 401 -and $attempt -eq 1) { $script:Token = $null; continue }
             if ($attempt -lt $max -and (Test-Transient $status $text)) {
                 $delay = [Math]::Min(60, 5 * [Math]::Pow(2, $attempt - 1))
-                Write-Host "    transient failure (HTTP $status), retry $attempt/$($max - 1) in ${delay}s: $text" -ForegroundColor DarkYellow
+                Write-Host "    transient failure (HTTP $status), retry $attempt/$($max - 1) in ${delay}s" -ForegroundColor DarkYellow
                 Start-Sleep -Seconds $delay
                 continue
             }
@@ -739,7 +739,7 @@ function Invoke-WithTransientRetry([scriptblock]$Action, [int]$MaxAttempts = 4) 
             $text = Get-ErrorText $_
             if ($attempt -lt $MaxAttempts -and (Test-Transient $status $text)) {
                 $delay = [Math]::Min(60, 5 * [Math]::Pow(2, $attempt - 1))
-                Write-Host "    transient failure (HTTP $status), retry $attempt/$($MaxAttempts - 1) in ${delay}s: $text" -ForegroundColor DarkYellow
+                Write-Host "    transient failure (HTTP $status), retry $attempt/$($MaxAttempts - 1) in ${delay}s" -ForegroundColor DarkYellow
                 Start-Sleep -Seconds $delay
                 continue
             }

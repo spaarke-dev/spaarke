@@ -132,6 +132,22 @@ public sealed class ActionRuleLookupTests
         Assert.Empty(plan.Intents);
     }
 
+    [Fact(DisplayName = "408b-2: the rule of a block with a left-out Task is selected although the block is not open and the Action does not trigger it")]
+    public void RuleOfABlockWithALeftOutTask_IsSelected()
+    {
+        const string later = "US.PAT.INTERVIEW.HELD";
+        CompiledRule[] rules = [Compile(Variant(NonFinal(), NonFinalKey, r => r["members"]![1]!["activation"] = JsonNode.Parse("{ \"on\": \"action\", \"actionTypeCode\": \"" + later + "\" }")))];
+        LeftOutBlock[] leftOut = [new() { BlockId = "block-1", RuleKey = NonFinalKey, RuleVersion = 1, Members = [new LeftOutMember { MemberKey = "bar" }] }];
+        OutcomePlan Plan(IReadOnlyList<CompiledRule> read) => Evaluator.Evaluate(Context(Action(later, Mailed), UsPatent(), read, leftOut: leftOut));
+
+        var selected = ActionRuleLookup.Build(rules).For(later, [], leftOut);
+
+        Assert.Single(selected);
+        Assert.Equal(PlanDiagnosticKind.LeftOutByPerson, Assert.Single(Plan(rules).Diagnostics).Kind);
+        Assert.Equal(PlanJson.Canonical(Plan(rules)), PlanJson.Canonical(Plan(selected)));
+        Assert.Empty(ActionRuleLookup.Build(rules).For(later, [])); // the control: only the left-out Task brings the rule in
+    }
+
     [Fact(DisplayName = "4435 (negative): an unknown Action type selects nothing, and an empty one is refused")]
     public void UnknownAndEmptyActionType()
     {

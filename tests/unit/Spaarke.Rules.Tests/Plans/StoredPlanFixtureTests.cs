@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Xunit;
@@ -45,7 +46,7 @@ public sealed class StoredPlanFixtureTests
     public void TheFixturesShowEachStandingDecision(string name, string value) =>
         Assert.Equal(value, Assert.Single(PlanFixtures.Plan(name).Intents.OfType<RaiseRenewalIntent>()).StandingDecision);
 
-    [Fact(DisplayName = "Together the fixtures show the nine kinds, both alternatives and a Task created closed")]
+    [Fact(DisplayName = "Together the fixtures show the ten kinds, both alternatives and a Task created closed")]
     public void TheFixturesShowTheNewContent()
     {
         var plans = PlanFixtures.Names().Select(PlanFixtures.Plan).ToList();
@@ -54,7 +55,7 @@ public sealed class StoredPlanFixtureTests
         Assert.Equal(
             [PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned, PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched,
                 PlanDiagnosticKind.ReinstatementNotTrusted, PlanDiagnosticKind.ReinstatementDesignItems, PlanDiagnosticKind.FirstApplicationTypeNotCounted,
-                PlanDiagnosticKind.RenewalPeriodPassedOver],
+                PlanDiagnosticKind.RenewalPeriodPassedOver, PlanDiagnosticKind.LeftOutByPerson],
             plans.SelectMany(p => p.Diagnostics).Select(d => d.Kind).Distinct().Order());
         Assert.Contains(tasks, t => t.Alternative == PlanAlternative.DoNotPayRecord && t.ClosedOutcome == ContentCompletionOutcome.Abandoned);
         Assert.Contains(tasks, t => t.Alternative == PlanAlternative.OpenTasks && t.ClosedOutcome is null);
@@ -76,5 +77,39 @@ public sealed class StoredPlanFixtureTests
 
         Assert.False(PlanJson.TryParse(json.Replace(known, unknown, StringComparison.Ordinal), out _, out var error));
         Assert.NotNull(error);
+    }
+
+    [Fact(DisplayName = "408b-2: a build that does not know LeftOutByPerson cannot read a plan that holds it: the whole plan is refused, not only the diagnostic")]
+    public void AnOlderReader_RefusesAPlanWithLeftOutByPerson()
+    {
+        // The kinds as that build has them, read with the options every plan is read with.
+        Assert.Equal(Enum.GetNames<PlanDiagnosticKind>().Except([nameof(PlanDiagnosticKind.LeftOutByPerson)]), Enum.GetNames<OlderKind>());
+        Assert.Equal(OlderKind.RenewalPeriodPassedOver, JsonSerializer.Deserialize<OlderKind>("\"RenewalPeriodPassedOver\"", PlanJson.Options));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<OlderKind>("\"LeftOutByPerson\"", PlanJson.Options));
+
+        // One unknown kind and the reader gives no plan: a name this build does not know stands for the new one.
+        var json = PlanFixtures.Json("408b2-left-out-by-person");
+        Assert.True(PlanJson.TryParse(json, out _, out _));
+        Assert.False(PlanJson.TryParse(json.Replace("LeftOutByPerson", "KindOfALaterBuild", StringComparison.Ordinal), out var plan, out var error));
+        Assert.Null(plan);
+        Assert.Equal("/diagnostics/0/kind", error!.Pointer);
+    }
+
+    private enum OlderKind
+    {
+        MissingFact,
+        HitPolicyConflict,
+        OutsideCalendarCoverage,
+        ContentDefect,
+        NotStarted,
+        ScopeOff,
+        Abandoned,
+        SeriesComplete,
+        OutsideRuleRange,
+        RuleNotMatched,
+        ReinstatementNotTrusted,
+        ReinstatementDesignItems,
+        FirstApplicationTypeNotCounted,
+        RenewalPeriodPassedOver,
     }
 }

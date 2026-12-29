@@ -57,6 +57,8 @@ BeforeAll {
             BooleanColumns = @('sprk_communication.sprk_isinternalonly'); BooleanRetries = 0
             # HTTP status of the refused Boolean PUT without its OptionSet, and of every call that adds a writer member.
             BooleanRefusalStatus = 0; MemberFailStatus = 0
+            # 'table.column' -> HTTP status (0 for none) of the first read of that column.
+            ColumnReadStatus = @{}
             StrayGrants = @{}
             Writes = [System.Collections.Generic.List[string]]::new()
             PublishXml = $null
@@ -194,7 +196,10 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
                 $key = "$($Matches[1]).$($Matches[2])"
                 if ($key -notin $w.Pairs) { throw "Test: no such column $key" }
                 if ($Matches[4] -eq 'IsSecured') { return [pscustomobject]@{ IsSecured = $w.Secured[$key] } }
-                if ($Matches[4] -eq 'LogicalName') { return [pscustomobject]@{ LogicalName = $Matches[2] } }
+                if ($Matches[4] -eq 'LogicalName') {
+                    if ($w.ColumnReadStatus.ContainsKey($key)) { throw (New-CallFailure $w.ColumnReadStatus[$key]) }
+                    return [pscustomobject]@{ LogicalName = $Matches[2] }
+                }
                 $type = if ($key -in $w.BooleanColumns) { '#Microsoft.Dynamics.CRM.BooleanAttributeMetadata' } else { '#Microsoft.Dynamics.CRM.PicklistAttributeMetadata' }
                 return [pscustomobject]@{ '@odata.type' = $type; LogicalName = $Matches[2]; IsSecured = $w.Secured[$key] }
             }
@@ -466,6 +471,23 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Error | Should -Match "^step \(a0\), the profile 'Spaarke Access Marker Writers' and its members failed: HTTP 403$"
             foreach ($s in $script:Secrets) { "$($r.Output) $($r.Error)" | Should -Not -Match ([regex]::Escape($s)) }
             @($global:AccessMarkerTestWorld.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be 0
+        }
+
+        It 'a column whose first read ends with status <Status> is reported as <Says>' -ForEach @(
+            @{ Status = 404; Says = 'does not exist in this environment' }
+            @{ Status = 403; Says = 'could not be read \(HTTP 403\)' }
+            @{ Status = 503; Says = 'could not be read \(HTTP 503\)' }
+            @{ Status = 0; Says = 'could not be read \(no answer\)' }
+        ) {
+            $global:AccessMarkerTestWorld.AllowWrites = $true
+            $global:AccessMarkerTestWorld.ColumnReadStatus['sprk_communicationthread.sprk_privacystate'] = $Status
+            $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
+            $r.Output | Should -Match "FAIL\s+\(p7\) sprk_communicationthread\.sprk_privacystate $Says"
+            if ($Status -ne 404) { $r.Output | Should -Not -Match 'does not exist' }
+            $r.Output | Should -Not -Match 'every column to lock exists'
+            foreach ($s in $script:Secrets) { "$($r.Output) $($r.Error)" | Should -Not -Match ([regex]::Escape($s)) }
+            $r.ExitCode | Should -Be 1
+            $global:AccessMarkerTestWorld.Writes.Count | Should -Be 0
         }
 
         It 'reverts a column outside sprk_document when its grant fails, and publishes that table' {
