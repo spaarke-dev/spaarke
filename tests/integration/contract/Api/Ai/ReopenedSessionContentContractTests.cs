@@ -1145,6 +1145,54 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhatIsSavedToTheSessionWhileTheMessagesOfATurnAreRecorded_StaysTogetherWithThem()
+    {
+        await LedgerAsync(session => session with { DocumentId = Document().ToString("D") });
+        var next = Document();
+        _host.Repo.Setup(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()))
+            .Returns((ChatMessage message, CancellationToken _) => _host.ChangeSessionAsync(_session, session => message.Role == ChatMessageRole.User
+                ? session with { UploadedFiles = [new ChatSessionFile("file-1", "Acme.docx", "text/plain", 1, "", DateTimeOffset.UnixEpoch)] }
+                : session with
+                {
+                    DocumentId = next.ToString("D"),
+                    Outputs = [Summary("sum@t1") with { DocumentRef = SessionLedger.NoDocument }],
+                }));
+
+        await SendMessageAsync();
+
+        var stored = (await _host.ReadSessionAsync(_session))!;
+        stored.UploadedFiles.Should().ContainSingle(file => file.FileId == "file-1");
+        stored.DocumentId.Should().Be(next.ToString("D"));
+        stored.Outputs.Should().ContainSingle(output => output.Key == "sum@t1");
+        stored.Title.Should().Be("Shorter, please.");
+        stored.Messages.Select(message => (message.SequenceNumber, message.Role, message.Content)).Should().Equal(
+            (1, ChatMessageRole.User, "Shorter, please."), (2, ChatMessageRole.Assistant, ChatAgentRouteProofFixture.AgentAnswer));
+    }
+
+    [Fact]
+    public async Task ATurn_RunsOnTheDocumentItStartedWith_WhenTheSessionIsSwitchedWhileItsMatterIsRecorded()
+    {
+        var (before, after) = (Document(), Document());
+        await LedgerAsync(session => session with
+        {
+            DocumentId = before.ToString("D"),
+            HostContext = new ChatHostContext("matter", _host.Readable(MatterSet).ToString("D")),
+        });
+        _host.Repo.Setup(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()))
+            .Returns((ChatMessage message, CancellationToken _) => message.Role == ChatMessageRole.System
+                ? _host.ChangeSessionAsync(_session, session => session with { DocumentId = after.ToString("D") })
+                : Task.CompletedTask);
+
+        await SendMessageAsync();
+
+        _agents.CreatedFor.Should().Equal(before.ToString("D"));
+        var stored = (await _host.ReadSessionAsync(_session))!;
+        stored.DocumentId.Should().Be(after.ToString("D"));
+        stored.Messages.Select(message => (message.SequenceNumber, message.Role)).Should().Equal(
+            (1, ChatMessageRole.System), (2, ChatMessageRole.User), (3, ChatMessageRole.Assistant));
+    }
+
+    [Fact]
     public async Task ASessionThatIsGoneAtTheEndOfATurn_IsNotCreatedAgain()
     {
         _agents.DuringTurn = () =>
@@ -1444,7 +1492,8 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
 
         var response = await host.SendAsync(ActionOver("sum@t1"));
 
-        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCodeAsync(response)).Should().Be("session.store-unavailable");
         VerifyNothingSaved(host);
     }
 

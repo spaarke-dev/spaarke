@@ -243,37 +243,46 @@ public class ChatSessionManager
 
     /// <summary>
     /// The session as it is stored now, for a caller that ends longer work: it adds its own result to this session and saves it at
-    /// once (<see cref="UpdateSessionCacheAsync"/>), so what was saved while the work ran stays.
+    /// once (<see cref="UpdateSessionCacheAsync"/>), so what was saved while the work ran stays. Only the deleted-session marker
+    /// (<see cref="DeletedSessionMarker"/>) says that a session is deleted: a session that is not found is one that cannot be read now.
     /// </summary>
     /// <param name="tenantId">Tenant ID (multi-tenant isolation).</param>
     /// <param name="sessionId">Session ID to look up.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <exception cref="SdapProblemException">
-    /// The session is deleted or no longer stored (<see cref="DeletedSessionMarker.SessionDeletedCode"/>, 404), or it could not be
-    /// read (<see cref="SessionPersistenceService.StoreUnavailableCode"/>, 503).
+    /// The session is not there and marked as deleted (<see cref="DeletedSessionMarker.SessionDeletedCode"/>, 404), or not there or not
+    /// readable without that mark (<see cref="SessionPersistenceService.StoreUnavailableCode"/>, 503).
     /// </exception>
     internal async Task<ChatSession> GetSessionToSaveAsync(
         string tenantId,
         string sessionId,
         CancellationToken ct = default)
     {
-        ChatSession? stored;
+        Exception? fault = null;
         try
         {
-            stored = await GetSessionReportingFaultsAsync(tenantId, sessionId, ct).ConfigureAwait(false);
+            if (await GetSessionReportingFaultsAsync(tenantId, sessionId, ct).ConfigureAwait(false) is { } stored)
+            {
+                return stored;
+            }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex,
-                "Session {SessionId} could not be read before a save (tenant={TenantId}, code={Code})",
-                sessionId, tenantId, SessionPersistenceService.StoreUnavailableCode);
-            throw new SdapProblemException(
-                SessionPersistenceService.StoreUnavailableCode, "Service Unavailable",
-                "The session could not be read right now, so nothing was saved. Try again shortly.",
-                StatusCodes.Status503ServiceUnavailable, innerException: ex);
+            fault = ex;
         }
 
-        return stored ?? throw DeletedSessionMarker.SessionDeleted();
+        if (await DeletedSessionMarker.IsSetAsync(_cache, _logger, tenantId, sessionId).ConfigureAwait(false))
+        {
+            throw DeletedSessionMarker.SessionDeleted();
+        }
+
+        _logger.LogWarning(fault,
+            "Session {SessionId} could not be read before a save (tenant={TenantId}, code={Code})",
+            sessionId, tenantId, SessionPersistenceService.StoreUnavailableCode);
+        throw new SdapProblemException(
+            SessionPersistenceService.StoreUnavailableCode, "Service Unavailable",
+            "The session could not be read right now, so nothing was saved. Try again shortly.",
+            StatusCodes.Status503ServiceUnavailable, innerException: fault);
     }
 
     /// <summary>

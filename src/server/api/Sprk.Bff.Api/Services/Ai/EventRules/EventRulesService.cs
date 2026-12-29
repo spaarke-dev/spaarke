@@ -78,6 +78,7 @@ public sealed class EventRulesService : IEventRulesService
     private readonly EventRulesOptions _options;
     private readonly ILogger<EventRulesService> _logger;
     private readonly TimeProvider _timeProvider;
+    private readonly IHttpContextAccessor? _httpContextAccessor;
 
     public EventRulesService(
         ChatSessionManager sessionManager,
@@ -91,7 +92,8 @@ public sealed class EventRulesService : IEventRulesService
         Sprk.Bff.Api.Telemetry.AiTelemetry aiTelemetry,
         IOptions<EventRulesOptions> options,
         ILogger<EventRulesService> logger,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IHttpContextAccessor? httpContextAccessor = null)
     {
         _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
         _consumerRouting = consumerRouting ?? throw new ArgumentNullException(nameof(consumerRouting));
@@ -108,6 +110,8 @@ public sealed class EventRulesService : IEventRulesService
         // Task.Delay — optional, defaults to TimeProvider.System (production/DI); tests
         // inject a FakeTimeProvider for deterministic probe-delay assertions.
         _timeProvider = timeProvider ?? TimeProvider.System;
+        // The request that fires the rule: its results also belong to what that request used (SessionContentRestore.UseSources).
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <inheritdoc />
@@ -168,6 +172,8 @@ public sealed class EventRulesService : IEventRulesService
         var batchFiles = ResolveBatchFiles(request.FileIds, session.UploadedFiles);
         if (request.FileIds is { Count: > 0 } && batchFiles.Count < request.FileIds.Count)
         {
+            // The results belong to the session the event was fired in, and to the one the files are read from.
+            SessionContentRestore.UseSources(_httpContextAccessor?.HttpContext, [SessionLedger.DocumentRefOf(session)]);
             for (var attempt = 1; attempt <= _options.ReadinessProbeAttempts; attempt++)
             {
                 // Track-B hygiene sweep (R9, task 073): TimeProvider-driven delay (per

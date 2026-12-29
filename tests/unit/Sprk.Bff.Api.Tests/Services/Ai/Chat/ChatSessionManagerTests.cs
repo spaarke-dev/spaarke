@@ -791,6 +791,7 @@ public class ChatSessionManagerTests
     [InlineData("changed")]
     [InlineData("deleted")]
     [InlineData("unreadable")]
+    [InlineData("missing")]
     public async Task PromoteSessionToAnalysisAsync_AddsTheAnalysisToTheSessionAsItIsStoredWhenTheBindEnds(string meanwhile)
     {
         var cache = new TrackingTenantCache();
@@ -810,6 +811,10 @@ public class ChatSessionManagerTests
                     _persistenceMock
                         .Setup(p => p.LoadSessionReportingFaultsAsync(TenantId, "session-promote", It.IsAny<CancellationToken>()))
                         .ThrowsAsync(new TimeoutException());
+                }
+                else if (meanwhile == "missing")
+                {
+                    await cache.RemoveAsync(TenantId, CacheResource, "session-promote", CacheVersion);
                 }
                 else
                 {

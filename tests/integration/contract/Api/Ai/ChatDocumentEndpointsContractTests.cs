@@ -29,6 +29,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Graph;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
@@ -201,15 +202,73 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ASessionThatIsGoneWhenItsFileIsRead_Is404_AndNothingIsSaved(bool archive)
+    public async Task ASessionThatIsMarkedDeletedAndGoneWhenItsFileIsRead_Is404_AndNothingIsSaved(bool archive)
     {
         _fx.Reset();
         _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        await using var deleted = await _fx.MarkDeletedAsync(TestTenantId, TestSessionId);
 
         var response = await AddFileAsync(archive, whileItIsRead: () => _fx.Sessions.Session = null);
 
         await ShouldHaveKeptNothingAsync(response);
         _fx.Sessions.PersistedSession.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASessionThatIsNotFoundWhenItsFileIsRead_AndNotMarkedDeleted_Is503_AndEveryFileOfTheSessionStays(bool archive)
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        await _fx.DurableFileStore.WriteAsync(TestTenantId, TestSessionId, "file-1", BinaryData.FromString("The lease."), "text/plain");
+
+        var response = await AddFileAsync(archive, whileItIsRead: () => _fx.Sessions.Session = null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.store-unavailable");
+        _fx.Sessions.PersistedSession.Should().BeNull();
+        (await _fx.DurableFileStore.ReadAsync(TestTenantId, TestSessionId, "file-1")).Should().NotBeNull();
+        _fx.CacheWrites.Should().Contain(write => write.Resource == "doc-upload-binary");
+        foreach (var (resource, id) in _fx.CacheWrites)
+        {
+            (await _fx.Cache.GetAsync<JsonElement?>(TestTenantId, resource, id, 1)).Should().NotBeNull($"{resource} stays");
+        }
+
+        _fx.CleanupSignal.Verify(s => s.SignalSessionEnded(It.IsAny<string>(), It.IsAny<string>()), Times.Never());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUploadedFile_BecomesTheActiveDocument_UnlessAnotherDocumentWasOpenedMeanwhile(bool openedMeanwhile)
+    {
+        var opened = new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceStored, SprkDocumentId: "doc-later");
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null) with
+        {
+            ActiveDocument = new ActiveDocumentIdentity(ActiveDocumentIdentity.SourceStored, SprkDocumentId: "doc-start"),
+        };
+
+        var response = await AddFileAsync(archive: false, whileItIsRead: () =>
+        {
+            if (openedMeanwhile)
+            {
+                _fx.Sessions.Session = _fx.Sessions.Session! with { ActiveDocument = opened };
+            }
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        var saved = _fx.Sessions.PersistedSession!;
+        var file = saved.UploadedFiles.Should().ContainSingle().Subject;
+        if (openedMeanwhile)
+        {
+            saved.ActiveDocument.Should().Be(opened);
+        }
+        else
+        {
+            saved.ActiveDocument!.SessionFileId.Should().Be(file.FileId);
+        }
     }
 
     [Theory]
@@ -495,6 +554,24 @@ public class ChatDocumentEndpointsContractTests : IClassFixture<ChatDocumentEndp
         var body = await response.Content.ReadAsStringAsync();
         body.Should().Contain("ai.event-rules.disabled",
             "clients switch on the stable errorCode to render feature-disabled UX");
+    }
+
+    [Fact]
+    public async Task FireDocumentUploadedEvent_WhenTheSessionStoreCannotBeRead_Returns503WithItsErrorCode()
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, uploadedFiles: null);
+        var rules = new Mock<Sprk.Bff.Api.Services.Ai.EventRules.IEventRulesService>();
+        rules
+            .Setup(r => r.FireAsync(It.IsAny<Sprk.Bff.Api.Services.Ai.EventRules.SurfaceEventRequest>(), It.IsAny<CancellationToken>()))
+            .Throws(new SdapProblemException(SessionPersistenceService.StoreUnavailableCode, "Service Unavailable", null, 503));
+        _fx.EventRules = rules.Object;
+
+        var response = await _fx.CreateAuthenticatedClient().PostAsJsonAsync(
+            $"/api/ai/chat/sessions/{TestSessionId}/events/document-uploaded", new { fileIds = new[] { "file-1" } });
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.store-unavailable");
     }
 
     [Fact]
@@ -935,6 +1012,9 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
     /// <summary>The signal that has the search chunks of a session removed.</summary>
     public Mock<ISessionFilesCleanupSignal> CleanupSignal { get; } = new();
 
+    /// <summary>Takes the place of the production Null-Object event rules when set.</summary>
+    public Sprk.Bff.Api.Services.Ai.EventRules.IEventRulesService? EventRules { get; set; }
+
     /// <summary>The resource and id of every cache entry written.</summary>
     public IReadOnlyList<(string Resource, string Id)> CacheWrites => _recordingCache.Written;
     public Mock<ITextExtractor> TextExtractorMock { get; } = new();
@@ -1139,8 +1219,9 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         //    contract without wiring the full AI graph.
         //  - IEventPathUserState: the REAL implementation over the fixture's recording
         //    ITenantCache — the opt-out roundtrip contract tests exercise it end-to-end.
-        builder.Services.AddScoped<Sprk.Bff.Api.Services.Ai.EventRules.IEventRulesService,
-            Sprk.Bff.Api.Services.Ai.EventRules.NullEventRulesService>();
+        builder.Services.AddScoped<Sprk.Bff.Api.Services.Ai.EventRules.NullEventRulesService>();
+        builder.Services.AddScoped<Sprk.Bff.Api.Services.Ai.EventRules.IEventRulesService>(sp =>
+            EventRules ?? sp.GetRequiredService<Sprk.Bff.Api.Services.Ai.EventRules.NullEventRulesService>());
         builder.Services.AddSingleton<IOptions<Sprk.Bff.Api.Services.Ai.EventRules.EventRulesOptions>>(
             Options.Create(new Sprk.Bff.Api.Services.Ai.EventRules.EventRulesOptions()));
         builder.Services.AddScoped<Sprk.Bff.Api.Services.Ai.EventRules.IEventPathUserState,
@@ -1173,6 +1254,7 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         Sessions.DeletedMeanwhile = false;
         Sessions.WriteFault = null;
         Sessions.ReadFault = null;
+        EventRules = null;
         TextExtractorMock.Reset();
         AuthMock.Reset();
         SessionFilesSearchClientMock.Reset();

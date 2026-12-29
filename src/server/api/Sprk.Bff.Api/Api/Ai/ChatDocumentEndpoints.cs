@@ -797,7 +797,7 @@ public static class ChatDocumentEndpoints
                     RegisteredAt: DateTimeOffset.UtcNow);
 
                 // The file is added to the session as it is stored now, with everything that was saved to it while the file was
-                // read and indexed.
+                // read and indexed. A document that was opened meanwhile stays the active one.
                 var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
                 var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>())
                     .Append(newFile)
@@ -805,7 +805,7 @@ public static class ChatDocumentEndpoints
                 var updatedSession = storedSession with
                 {
                     UploadedFiles = updatedFiles,
-                    ActiveDocument = activeDocument,
+                    ActiveDocument = storedSession.ActiveDocument == session.ActiveDocument ? activeDocument : storedSession.ActiveDocument,
                 };
 
                 // Persist via UpdateSessionCacheAsync (decision D-06: Redis hot tier +
@@ -1610,6 +1610,12 @@ public static class ChatDocumentEndpoints
                     await WriteEventProblemAsync(response, 404, "Not Found",
                         "The chat session was not found.", "event-rules.session-not-found",
                         correlationId, cancellationToken);
+                    return;
+                case SdapProblemException { Code: SessionPersistenceService.StoreUnavailableCode } unavailable:
+                    logger.LogWarning(
+                        "[EVENT-RULES] Session store unavailable. errorCode={ErrorCode} tenant={TenantId} session={SessionId}",
+                        unavailable.Code, tenantId, sessionId);
+                    await SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext).ExecuteAsync(httpContext);
                     return;
                 case ArgumentException:
                     logger.LogWarning(earlyFailure.SourceException,

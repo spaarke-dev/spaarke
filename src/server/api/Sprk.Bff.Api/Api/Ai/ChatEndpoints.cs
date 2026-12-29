@@ -633,7 +633,9 @@ public static class ChatEndpoints
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
                 SequenceNumber: session.Messages.Count + 1);
-            session = await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+            // The turn goes on with the session it started from.
+            await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+            session = session with { Messages = [.. session.Messages, markerMessage] };
 
             // Emit matter_context_change SSE event before the turn is processed.
             // The client uses this to notify the user that prior document references are gone.
@@ -674,7 +676,9 @@ public static class ChatEndpoints
                     TokenCount: 0,
                     CreatedAt: DateTimeOffset.UtcNow,
                     SequenceNumber: session.Messages.Count + 1);
-                session = await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+                // The turn goes on with the session it started from.
+                await historyManager.AddMessageAsync(session, markerMessage, cancellationToken);
+                session = session with { Messages = [.. session.Messages, markerMessage] };
             }
         }
         // === End AIPU2-028 ===
@@ -1161,7 +1165,7 @@ public static class ChatEndpoints
                 Content: fullResponse.ToString(),
                 TokenCount: 0,
                 CreatedAt: DateTimeOffset.UtcNow,
-                SequenceNumber: seqBase + 2);
+                SequenceNumber: updatedSession.Messages.Count + 1);
 
             await historyManager.AddMessageAsync(updatedSession, assistantMessage, CancellationToken.None);
 

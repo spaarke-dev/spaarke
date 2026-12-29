@@ -1,4 +1,5 @@
 using System.Text;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.Text;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai;
@@ -105,18 +106,20 @@ public sealed class ChatHistoryManager
     /// Adds a message to the session history.
     ///
     /// Execution order:
-    ///   1. Persist message to Dataverse (<c>sprk_aichatmessage</c>).
-    ///   2. Append message to the session's in-memory list.
+    ///   1. Persist message to Dataverse (<c>sprk_aichatmessage</c>); make the title of a session's first user message.
+    ///   2. Append message to the session as it is stored then, so what was saved to it meanwhile stays.
     ///   3. Update the Redis cache with the new message and last-activity timestamp.
     ///   4. Update session activity in Dataverse (message count).
     ///   5. Trigger summarisation if threshold reached.
     ///   6. Trigger archive if approaching max.
     /// </summary>
-    /// <param name="session">The session to add the message to.  Passed by reference — the
-    /// updated session (with the new message) is returned.</param>
+    /// <param name="session">The session to add the message to, as the caller has it. The stored session
+    /// with the new message is returned.</param>
     /// <param name="message">The message to add.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The updated <see cref="ChatSession"/> with the new message appended.</returns>
+    /// <exception cref="SdapProblemException">The session is deleted or cannot be read now
+    /// (<see cref="ChatSessionManager.GetSessionToSaveAsync"/>); it is not saved.</exception>
     public async Task<ChatSession> AddMessageAsync(
         ChatSession session,
         ChatMessage message,
@@ -139,14 +142,6 @@ public sealed class ChatHistoryManager
                 session.SessionId);
         }
 
-        // 2. Rebuild session with new message appended
-        var updatedMessages = new List<ChatMessage>(session.Messages) { message };
-        var updatedSession = session with
-        {
-            Messages = updatedMessages.AsReadOnly(),
-            LastActivity = DateTimeOffset.UtcNow
-        };
-
         // FR-D4 (task 032): session.Messages.Count is the PRE-append count — Count == 0 means
         // `message` is minting messages[0] (the very first message of a brand-new session). When
         // that first message is from the user, seed the stored, human-readable session title here
@@ -159,13 +154,24 @@ public sealed class ChatHistoryManager
         // client (see ChatEndpoints.SendMessageAsync) — the stream is over from the caller's
         // perspective, so an awaited cheap completion here adds NO perceived latency to the turn,
         // even though it does extend how long the underlying request handler keeps running.
+        string? title = null;
         if (session.Messages.Count == 0 &&
             message.Role == ChatMessageRole.User &&
-            string.IsNullOrWhiteSpace(updatedSession.Title))
+            string.IsNullOrWhiteSpace(session.Title))
         {
-            var title = await GenerateSessionTitleAsync(message.Content, ct);
-            updatedSession = updatedSession with { Title = title };
+            title = await GenerateSessionTitleAsync(message.Content, ct);
         }
+
+        // 2. Append the message to the session as it is stored now, with everything that was saved to it while the
+        // message was written and the title was made. A title it has by now stays.
+        var stored = await _sessionManager.GetSessionToSaveAsync(session.TenantId, session.SessionId, ct);
+        var updatedMessages = new List<ChatMessage>(stored.Messages) { message };
+        var updatedSession = stored with
+        {
+            Messages = updatedMessages.AsReadOnly(),
+            LastActivity = DateTimeOffset.UtcNow,
+            Title = string.IsNullOrWhiteSpace(stored.Title) ? title ?? stored.Title : stored.Title,
+        };
 
         // 3. Refresh the Redis hot cache with the updated session.
         //

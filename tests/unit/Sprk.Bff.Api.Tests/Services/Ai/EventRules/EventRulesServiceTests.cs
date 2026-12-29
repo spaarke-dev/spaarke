@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -13,6 +14,7 @@ using Sprk.Bff.Api.Services.Ai.EventRules;
 using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Sessions;
+using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.EventRules;
@@ -114,18 +116,22 @@ public class EventRulesServiceTests
             .ReturnsAsync(ParseJson(json));
     }
 
+    /// <summary>The request the rule runs in.</summary>
+    private readonly HttpContextAccessor _request = new() { HttpContext = new DefaultHttpContext() };
+
     private EventRulesService CreateSut() => new(
         _sessionManager,
         _routing.Object,
         _scopeResolver.Object,
         _actionRunner.Object,
         _textSource.Object,
-        new OutputRouter(_sessionManager, Mock.Of<ILogger<OutputRouter>>()), // REAL router — ledger-before-render proven, not mocked
+        new OutputRouter(_sessionManager, Mock.Of<ILogger<OutputRouter>>(), httpContextAccessor: _request), // REAL router — ledger-before-render proven, not mocked
         _userState.Object,
         _telemetry,
         new Sprk.Bff.Api.Telemetry.AiTelemetry(),
         Options.Create(_options),
-        Mock.Of<ILogger<EventRulesService>>());
+        Mock.Of<ILogger<EventRulesService>>(),
+        httpContextAccessor: _request);
 
     private Task<List<ChatSseEvent>> FireAsync(
         IReadOnlyList<string>? fileIds = null, string? typedCommand = null)
@@ -610,8 +616,22 @@ public class EventRulesServiceTests
     }
 
     [Fact]
+    public async Task FireAsync_AFileThatIsWaitedFor_TheResultBelongsToTheStartAndToWhatItWasReadFrom()
+    {
+        var before = BuildSession() with { DocumentId = "doc-start" };
+        _sessionManager.SessionQueue.Enqueue(before);
+        _sessionManager.SessionToReturn = BuildSession(BuildFile("file-1", "first.pdf")) with { DocumentId = "doc-later" };
+
+        await FireAsync(new[] { "file-1" });
+
+        _sessionManager.SessionToReturn.Outputs.Should().ContainSingle().Which.DocumentRef.Should().Be(SessionLedger.Join(
+            [SessionLedger.DocumentRefOf(before), SessionLedger.DocumentRefOf(BuildSession() with { DocumentId = "doc-later" })]));
+    }
+
+    [Fact]
     public async Task FireAsync_ASessionDeletedMeanwhile_IsReportedAsNotFound_AndNothingIsSaved()
     {
+        await DeletedSessionMarker.SetAsync(_sessionManager.Cache, TenantId, SessionId, DeletedSessionMarker.RunningDeleteTtl);
         DuringTheRun(() => _sessionManager.SessionToReturn = null);
 
         var fire = () => FireAsync(new[] { "file-1" });
@@ -620,10 +640,16 @@ public class EventRulesServiceTests
         _sessionManager.PersistedSessions.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task FireAsync_ASessionThatCannotBeReadWhenTheResultIsSaved_Fails_AndIsNotReportedAsNotFound()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FireAsync_ASessionThatCannotBeReadWhenTheResultIsSaved_Fails_AndIsNotReportedAsNotFound(bool fault)
     {
-        DuringTheRun(() => _sessionManager.ReadFault = new TimeoutException());
+        DuringTheRun(() =>
+        {
+            _sessionManager.SessionToReturn = null;
+            _sessionManager.ReadFault = fault ? new TimeoutException() : null;
+        });
 
         var fire = () => FireAsync(new[] { "file-1" });
 
@@ -746,14 +772,21 @@ public class EventRulesServiceTests
     /// </summary>
     private sealed class RecordingChatSessionManager : ChatSessionManager
     {
-        public RecordingChatSessionManager() : base(
-            cache: Mock.Of<ITenantCache>(),
+        public RecordingChatSessionManager() : this(new InMemoryTenantCache())
+        {
+        }
+
+        private RecordingChatSessionManager(ITenantCache cache) : base(
+            cache: cache,
             dataverseRepository: Mock.Of<IChatDataverseRepository>(),
             logger: Mock.Of<ILogger<ChatSessionManager>>(),
             persistence: null,
             cleanupSignal: null)
         {
+            Cache = cache;
         }
+
+        public ITenantCache Cache { get; }
 
         public ChatSession? SessionToReturn { get; set; }
 

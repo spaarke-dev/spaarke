@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using FluentAssertions;
@@ -243,6 +244,30 @@ public class SummarizeSessionEndpointContractTests : IClassFixture<SummarizeSess
             "ADR-019: stable errorCode for missing session");
         raw.Should().NotContain(TestSessionId,
             "ADR-019: do not echo sensitive identifiers in error detail strings (defense-in-depth)");
+    }
+
+    [Fact]
+    public async Task Post_ASessionThatCannotBeFoundWhenTheResultIsSaved_AndIsNotMarkedDeleted_Returns503_WithErrorCode()
+    {
+        _fx.Reset();
+        _fx.Sessions.Session = BuildSession(TestSessionId, fileId: "file-001");
+        _fx.OpenAi.GateBeforeReturn = _ =>
+        {
+            _fx.Sessions.Session = null;
+            return Task.CompletedTask;
+        };
+
+        try
+        {
+            var response = await _fx.CreateAuthenticatedClient().PostAsJsonAsync($"/api/ai/chat/sessions/{TestSessionId}/summarize", new { });
+
+            response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+            (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.store-unavailable");
+        }
+        finally
+        {
+            _fx.OpenAi.GateBeforeReturn = null;
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
