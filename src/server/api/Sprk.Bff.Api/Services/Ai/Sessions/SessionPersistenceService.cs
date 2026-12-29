@@ -643,6 +643,8 @@ public class SessionPersistenceService : ISessionPersistenceService
                 SizeBytes = file.SizeBytes,
                 SearchDocumentIdsCsv = file.SearchDocumentIdsCsv,
                 UploadedAt = file.UploadedAt,
+                SourceDocumentId = file.SourceDocumentId,
+                ContentHash = file.ContentHash,
                 SummaryText = file.SummaryText,
                 ClassifiedDocType = file.ClassifiedDocType,
                 ClassifiedConfidence = file.ClassifiedConfidence,
@@ -692,6 +694,8 @@ public class SessionPersistenceService : ISessionPersistenceService
                 SearchDocumentIdsCsv: s.SearchDocumentIdsCsv,
                 UploadedAt: s.UploadedAt)
             {
+                SourceDocumentId = s.SourceDocumentId,
+                ContentHash = s.ContentHash,
                 SummaryText = s.SummaryText,
                 ClassifiedDocType = s.ClassifiedDocType,
                 ClassifiedConfidence = s.ClassifiedConfidence,

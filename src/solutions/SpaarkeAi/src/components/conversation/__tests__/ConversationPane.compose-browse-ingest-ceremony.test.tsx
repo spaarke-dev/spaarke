@@ -233,6 +233,80 @@ describe('post-Compose-register: requiresAttachments follow-on cards are enabled
   });
 });
 
+describe('a stored document that is registered (sourceDocumentId)', () => {
+  const register = async (sourceDocumentId?: string, byteLength = 4) => {
+    await act(async () => {
+      await bridgeRef.current!.registerActiveDocument({
+        docxBytes: new Uint8Array(byteLength).buffer,
+        fileName: 'browse-brief.docx',
+        documentSessionId: DOC_SESSION,
+        sourceDocumentId,
+      });
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+    await act(async () => {
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+  };
+  const sentForm = () => (uploadCalls()[0] as unknown as [string, { body: FormData }])[1].body;
+
+  it('is named in the upload', async () => {
+    renderPane();
+    await register('drive-item-1');
+    expect(sentForm().get('sourceDocumentId')).toBe('drive-item-1');
+  });
+
+  it('sends no sourceDocumentId field for a file mounted through Browse', async () => {
+    renderPane();
+    await register(undefined);
+    expect(sentForm().has('sourceDocumentId')).toBe(false);
+  });
+
+  it('is sent again when its earlier bytes return after other bytes of it were sent', async () => {
+    // A new id for every upload, as when the server replaces the file.
+    const standard = authenticatedFetchMock.getMockImplementation()!;
+    let sent = 0;
+    authenticatedFetchMock.mockImplementation(async (url: string) =>
+      url.includes('/documents')
+        ? ({ ok: true, status: 200, json: async () => ({ documentId: `file-${++sent}` }) } as unknown as Response)
+        : standard(url)
+    );
+    try {
+      renderPane();
+
+      await register('drive-item-1', 4);
+      await register('drive-item-1', 5);
+      await register('drive-item-1', 4);
+
+      expect(uploadCalls()).toHaveLength(3);
+    } finally {
+      authenticatedFetchMock.mockImplementation(standard);
+    }
+  });
+
+  it('is neither announced nor classified when the session already holds it, and is still made active', async () => {
+    authenticatedFetchMock.mockImplementationOnce(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({ documentId: SESSION_FILE_ID, alreadyInSession: true }),
+        }) as unknown as Response
+    );
+    renderPane();
+
+    await register('drive-item-1');
+
+    expect(contents()).not.toContain(PROSE_FOR_BRIEF);
+    expect(contents()).not.toContain('I have your file: browse-brief.docx');
+    expect(runEventSpy).not.toHaveBeenCalled();
+    const [, pointer] = authenticatedFetchMock.mock.calls.find(([u]) =>
+      String(u).includes('/compose/active-document')
+    ) as unknown as [string, { body: string }];
+    expect(JSON.parse(pointer.body).sessionFileId).toBe(SESSION_FILE_ID);
+  });
+});
+
 describe('manual Browse ingest ceremony — first register brings the file to Assistant parity', () => {
   it('emits "I have your file" AND fires the classify Event path for the promoted file', async () => {
     renderPane();

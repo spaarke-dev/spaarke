@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -53,6 +54,9 @@ public static class ChatDocumentEndpoints
     /// Graceful 504 returned if exceeded. NFR-02 target is 15s for docs under 50 pages.
     /// </summary>
     private const int ProcessingTimeoutSeconds = 30;
+
+    /// <summary>A longer <c>sourceDocumentId</c> form field is ignored.</summary>
+    private const int MaxSourceDocumentIdLength = 256;
 
     /// <summary>
     /// Allowed file extensions for upload.
@@ -135,6 +139,54 @@ public static class ChatDocumentEndpoints
 
     private static string DocCacheId(string sessionId, string documentId)
         => SessionUploadCacheKeys.CacheId(sessionId, documentId);
+
+    private static string ContentHashOf(string extractedText)
+        => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(extractedText)));
+
+    /// <summary>
+    /// The entry that already holds this text, of this stored document or of no stored document: the one with
+    /// <paramref name="preferredFileId"/> first, then one of this document.
+    /// </summary>
+    private static ChatSessionFile? FindSameContent(
+        IEnumerable<ChatSessionFile>? files, string sourceDocumentId, string contentHash, string? preferredFileId = null)
+        => files?
+            .Where(f => f.ContentHash == contentHash
+                && (f.SourceDocumentId is null || f.SourceDocumentId == sourceDocumentId))
+            .OrderByDescending(f => f.FileId == preferredFileId)
+            .ThenByDescending(f => f.SourceDocumentId == sourceDocumentId)
+            .FirstOrDefault();
+
+    /// <summary>
+    /// Removes what is stored for a file the session does not list: its durable copy, search chunks and upload caches.
+    /// Best effort and not tied to the request: a removal that fails is logged, and the upload stands.
+    /// </summary>
+    private static async Task RemoveUnlistedFileAsync(
+        string tenantId,
+        string sessionId,
+        string fileId,
+        SessionFileBlobStore durableFileStore,
+        RagIndexingPipeline ragIndexingPipeline,
+        ITenantCache cache,
+        ILogger logger)
+    {
+        await RemoveAsync("durable-copy", () => durableFileStore.DeleteAsync(tenantId, sessionId, fileId, CancellationToken.None));
+        await RemoveAsync("search-chunks", () => ragIndexingPipeline.DeleteSessionFileChunksAsync(fileId, tenantId, sessionId, CancellationToken.None));
+        await RemoveAsync("upload-cache", () => SessionFileEraser.EvictUploadCachesAsync(cache, tenantId, sessionId, [fileId], logger, CancellationToken.None));
+
+        async Task RemoveAsync(string copy, Func<Task> remove)
+        {
+            try
+            {
+                await remove();
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(
+                    "Unlisted session file not removed: SessionId={SessionId}, FileId={FileId}, Copy={Copy}, Fault={Fault}",
+                    sessionId, fileId, copy, ex.GetType().Name);
+            }
+        }
+    }
 
     /// <summary>
     /// Registers chat document upload endpoints on the provided route builder.
@@ -349,16 +401,24 @@ public static class ChatDocumentEndpoints
         // 2a. R5 task 032 — defense-in-depth NFR-02 per-session cap (20 files).
         // Frontend enforces too (chat composer + slash command); this mirrors
         // SummarizeSessionEndpoint's pattern (ADR-019: stable errorCode `summarize.too-many-files`).
-        // Reject BEFORE reading the multipart form, extracting text, or writing any Redis state
-        // so the session manifest is NOT mutated when the 21st upload arrives.
+        // Reject BEFORE extracting text or writing any Redis state so the session manifest is NOT
+        // mutated when the 21st upload arrives. At the cap, only an upload of a stored document that
+        // already has an entry goes on, so the form is read only when some entry names one.
         var existingFileCount = session.UploadedFiles?.Count ?? 0;
-        if (existingFileCount >= ChatSession.MaxUploadedFiles)
+        var atCap = existingFileCount >= ChatSession.MaxUploadedFiles;
+
+        IResult RefuseAtCap()
         {
             logger.LogWarning(
                 "Document upload rejected: session {SessionId} already has {ExistingFileCount} files (cap={MaxFiles}) — NFR-02 defense-in-depth",
                 sessionId, existingFileCount, ChatSession.MaxUploadedFiles);
 
             return TooManyFiles(existingFileCount);
+        }
+
+        if (atCap && (!httpContext.Request.HasFormContentType || session.UploadedFiles!.All(f => f.SourceDocumentId is null)))
+        {
+            return RefuseAtCap();
         }
 
         // 3. Read multipart form data
@@ -418,6 +478,18 @@ public static class ChatDocumentEndpoints
             return Results.StatusCode(499);
         }
 
+        // Browser input: it only chooses among the entries of this session. Blank or over-long is treated as absent.
+        var sourceDocumentId = form["sourceDocumentId"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(sourceDocumentId) || sourceDocumentId.Length > MaxSourceDocumentIdLength)
+        {
+            sourceDocumentId = null;
+        }
+
+        if (atCap && (sourceDocumentId is null || !session.UploadedFiles!.Any(f => f.SourceDocumentId == sourceDocumentId)))
+        {
+            return RefuseAtCap();
+        }
+
         var file = form.Files.GetFile("file");
 
         if (file == null || file.Length == 0)
@@ -464,11 +536,6 @@ public static class ChatDocumentEndpoints
         // 7. Generate document ID
         var documentId = Guid.NewGuid().ToString("N");
 
-        logger.LogInformation(
-            "Processing document upload: DocumentId={DocumentId}, Filename={Filename}, " +
-            "Size={SizeBytes} bytes, Extension={Extension}, SessionId={SessionId}",
-            documentId, filename, file.Length, extension, sessionId);
-
         // chat-routing-redesign-r1 task 074 — emit context.upload_started.
         // ADR-015 Tier 1 SAFE: deterministic IDs + contentType + numeric size only.
         //
@@ -479,12 +546,29 @@ public static class ChatDocumentEndpoints
         // must not be able to disagree about what a file is.
         var sessionFileContentType = ResolveContentType(extension, file);
 
-        contextEventEmitter.UploadStarted(
-            sessionId: sessionGuidForEmit,
-            fileId: documentId,
-            contentType: sessionFileContentType,
-            fileSizeBytes: file.Length,
-            tenantId: tenantId);
+        void ReportStarted()
+        {
+            logger.LogInformation(
+                "Processing document upload: DocumentId={DocumentId}, Filename={Filename}, " +
+                "Size={SizeBytes} bytes, Extension={Extension}, SessionId={SessionId}",
+                documentId, filename, file.Length, extension, sessionId);
+
+            contextEventEmitter.UploadStarted(
+                sessionId: sessionGuidForEmit,
+                fileId: documentId,
+                contentType: sessionFileContentType,
+                fileSizeBytes: file.Length,
+                tenantId: tenantId);
+        }
+
+        // An upload of a stored document may keep the id of an entry with the same text, which is known only once the
+        // text is extracted: only then is the start reported after extraction, with the id the upload goes on with.
+        var mayKeepAnId = sourceDocumentId is not null && session.UploadedFiles?.Any(f => f.ContentHash is not null
+            && (f.SourceDocumentId is null || f.SourceDocumentId == sourceDocumentId)) == true;
+        if (!mayKeepAnId)
+        {
+            ReportStarted();
+        }
 
         // 8. Read original binary into memory for both extraction and optional SPE persistence (R2-014)
         byte[] originalBinary;
@@ -552,6 +636,16 @@ public static class ChatDocumentEndpoints
                 title: "Unprocessable Entity",
                 detail: extractionResult.ErrorMessage
                     ?? "No text could be extracted from the uploaded document");
+        }
+
+        // 8b. A stored document that is in the session with the same text keeps that entry's id. Everything below is
+        // written again under it, since caches, durable copy and search chunks expire. Settled before the first write.
+        var contentHash = ContentHashOf(extractionResult.Text);
+        var repeated = sourceDocumentId is null ? null : FindSameContent(session.UploadedFiles, sourceDocumentId, contentHash);
+        if (mayKeepAnId)
+        {
+            documentId = repeated?.FileId ?? documentId;
+            ReportStarted();
         }
 
         // 9. Store extracted text in Redis with session-scoped TTL (ADR-009, NFR-06 + FR-05)
@@ -699,6 +793,9 @@ public static class ChatDocumentEndpoints
         // the Redis writes to succeed and the file to be discoverable via the legacy path.
         var ragIndexingPipeline = httpContext.RequestServices.GetService<RagIndexingPipeline>();
         var sessionHoldsFile = false;
+        // The id the answer names and whether the session already held the document: settled again at the save.
+        var heldFileId = documentId;
+        var alreadyInSession = repeated is not null;
         if (ragIndexingPipeline is null)
         {
             // AI off (or RagIndexingPipeline missing) — log and continue. The endpoint
@@ -781,7 +878,70 @@ public static class ChatDocumentEndpoints
                     UploadedAt: DateTimeOffset.UtcNow)
                 {
                     ExtractedText = extractionResult.Text,
+                    SourceDocumentId = sourceDocumentId,
+                    ContentHash = contentHash,
                 };
+
+                // Wave 2 (UAT-R3 Test #2 fix): a chat upload also becomes the session's ACTIVE
+                // document — most-recent-upload-wins. This is the "which document is the user acting
+                // on?" fact SendWorkspaceArtifactHandler.ResolveActiveDocumentAsync reads when the LLM
+                // supplies no explicit pointer, so "open this file" mounts the just-uploaded file
+                // (source=session-upload → compose.upload seed) instead of a blank Compose tab.
+                // Pointer only (ADR-015 Tier 3 identifiers): SessionFileId is the same GUID used as the
+                // ChatSessionFile.FileId / doc-upload cache documentId. DocumentSessionId is left null
+                // (fail-soft) — a later compose active-document registration fills it if one is created.
+                // The file is added to the session as it is stored now, with everything that was saved to it while the file was
+                // read and indexed. A document that was opened, or a file whose upload started, after this one stays the active document.
+                var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
+                var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>()).ToList();
+
+                // A stored document is matched again on the session as it is stored now, so another send of it that ended
+                // first leaves one entry: the same text is that entry, other text of the same document gives way to this file.
+                var sameContent = sourceDocumentId is null
+                    ? null
+                    : FindSameContent(updatedFiles, sourceDocumentId, contentHash, preferredFileId: documentId);
+                var olderCopy = sourceDocumentId is null || sameContent is not null
+                    ? null
+                    : updatedFiles.FirstOrDefault(f => f.SourceDocumentId == sourceDocumentId);
+                // The file whose stored copies nothing lists once the session is saved.
+                string? unlistedFileId = null;
+
+                if (sameContent is not null && sameContent.FileId == documentId)
+                {
+                    // Written again under its own id: the entry keeps its source and what was learned about it.
+                    updatedFiles[updatedFiles.IndexOf(sameContent)] = sameContent with
+                    {
+                        FileName = newFile.FileName,
+                        ContentType = newFile.ContentType,
+                        SizeBytes = newFile.SizeBytes,
+                        SearchDocumentIdsCsv = newFile.SearchDocumentIdsCsv,
+                        UploadedAt = newFile.UploadedAt,
+                        ExtractedText = newFile.ExtractedText,
+                    };
+                }
+                else if (sameContent is not null)
+                {
+                    // Another send added it under another id while this one ran: that entry stands, this copy is not listed.
+                    unlistedFileId = documentId;
+                }
+                else if (olderCopy is not null)
+                {
+                    updatedFiles[updatedFiles.IndexOf(olderCopy)] = newFile;
+                    unlistedFileId = olderCopy.FileId == documentId ? null : olderCopy.FileId;
+                }
+                else if (updatedFiles.Count >= ChatSession.MaxUploadedFiles)
+                {
+                    logger.LogInformation(
+                        "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, FileCount={FileCount}",
+                        sessionId, documentId, updatedFiles.Count);
+                    return TooManyFiles(updatedFiles.Count);
+                }
+                else
+                {
+                    updatedFiles.Add(newFile);
+                }
+
+                var listedFileId = sameContent?.FileId ?? documentId;
 
                 // Wave 2 (UAT-R3 Test #2 fix): a chat upload also becomes the session's ACTIVE
                 // document — most-recent-upload-wins. This is the "which document is the user acting
@@ -793,24 +953,10 @@ public static class ChatDocumentEndpoints
                 // (fail-soft) — a later compose active-document registration fills it if one is created.
                 var activeDocument = new ActiveDocumentIdentity(
                     Source: ActiveDocumentIdentity.SourceSessionUpload,
-                    SessionFileId: documentId,
+                    SessionFileId: listedFileId,
                     FileName: filename,
                     RegisteredAt: startedAt);
 
-                // The file is added to the session as it is stored now, with everything that was saved to it while the file was
-                // read and indexed. A document that was opened, or a file whose upload started, after this one stays the active document.
-                var storedSession = await sessionManager.GetSessionToSaveAsync(tenantId, sessionId, httpContext.RequestAborted);
-                if (storedSession.UploadedFiles is { Count: >= ChatSession.MaxUploadedFiles } files)
-                {
-                    logger.LogInformation(
-                        "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, FileCount={FileCount}",
-                        sessionId, documentId, files.Count);
-                    return TooManyFiles(files.Count);
-                }
-
-                var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>())
-                    .Append(newFile)
-                    .ToList();
                 var updatedSession = storedSession with
                 {
                     UploadedFiles = updatedFiles,
@@ -821,6 +967,15 @@ public static class ChatDocumentEndpoints
                 // fire-and-forget Cosmos write-through). Internal virtual; same-assembly access.
                 await sessionManager.UpdateSessionCacheAsync(updatedSession, httpContext.RequestAborted);
                 sessionHoldsFile = true;
+                heldFileId = listedFileId;
+                alreadyInSession = sameContent is not null;
+
+                // Only after the save: a save that fails leaves the older copy as it was.
+                if (unlistedFileId is not null)
+                {
+                    await RemoveUnlistedFileAsync(
+                        tenantId, sessionId, unlistedFileId, durableFileStore, ragIndexingPipeline, cache, logger);
+                }
 
                 logger.LogInformation(
                     "R5 session-files indexing + manifest update complete: DocumentId={DocumentId}, " +
@@ -879,12 +1034,15 @@ public static class ChatDocumentEndpoints
         // 11. Return 202 Accepted with document metadata
         // Processing is synchronous in R2, so status is always "ready"
         var response = new DocumentUploadResponse(
-            DocumentId: documentId,
+            DocumentId: heldFileId,
             Filename: filename,
             Status: "ready",
             PageCount: 0, // Page count not available from simple extraction; 0 for native text
             TokenEstimate: tokenEstimate,
-            WasTruncated: wasTruncated);
+            WasTruncated: wasTruncated)
+        {
+            AlreadyInSession = alreadyInSession,
+        };
 
         logger.LogInformation(
             "Document upload complete: DocumentId={DocumentId}, Filename={Filename}, " +
@@ -901,7 +1059,7 @@ public static class ChatDocumentEndpoints
             tenantId: tenantId);
 
         return Results.Accepted(
-            uri: $"/api/ai/chat/sessions/{sessionId}/documents/{documentId}",
+            uri: $"/api/ai/chat/sessions/{sessionId}/documents/{heldFileId}",
             value: response);
     }
 

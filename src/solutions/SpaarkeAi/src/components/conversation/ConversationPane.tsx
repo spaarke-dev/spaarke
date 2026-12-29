@@ -2013,6 +2013,9 @@ export function ConversationPane(): React.JSX.Element {
   // wins) — reuses the cached sessionFileId and re-POSTs the active-document POINTER only (no duplicate
   // ChatSessionFile, no redundant upload). Cleared per-session by the session-created reset below.
   const activeDocUploadCacheRef = React.useRef<Map<string, string>>(new Map());
+  // Stored document → the cache key its bytes were last sent under. The server replaces a document's file when its
+  // text changes, so the id cached for the earlier bytes is dropped and those bytes are sent again if they return.
+  const activeDocCacheKeyBySourceRef = React.useRef<Map<string, string>>(new Map());
 
   // spaarkeai-compose-r2 (concurrent same-file dedup): `activeDocUploadCacheRef` is written only AFTER
   // the `/documents` upload resolves, so two registrations for the SAME file firing in the SAME tick
@@ -2084,11 +2087,14 @@ export function ConversationPane(): React.JSX.Element {
       docxBytes,
       fileName,
       documentSessionId,
+      sourceDocumentId,
       visible,
     }: {
       docxBytes: ArrayBuffer;
       fileName?: string;
       documentSessionId?: string;
+      // The stored document the bytes were loaded from; the server keeps one entry per stored document.
+      sourceDocumentId?: string;
       // R3 ("Visible to assistant"): omitted / true = register visible (every auto-register path);
       // false = the toggle turned OFF → withdraw (POST active-document with visible:false so the
       // sibling server agent clears ChatSession.ActiveDocument).
@@ -2140,13 +2146,23 @@ export function ConversationPane(): React.JSX.Element {
                   name
                 );
                 form.append("filename", name);
+                if (sourceDocumentId) form.append("sourceDocumentId", sourceDocumentId);
                 const uploadResp = await authenticatedFetch(
                   `${bffBaseUrl}/api/ai/chat/sessions/${encodeURIComponent(capturedSessionId)}/documents`,
                   { method: "POST", body: form }
                 );
-                const uploaded = (await uploadResp.json()) as { documentId?: string };
+                const uploaded = (await uploadResp.json()) as { documentId?: string; alreadyInSession?: boolean };
                 const id = uploaded?.documentId;
                 if (id) activeDocUploadCacheRef.current.set(cacheKey, id);
+                if (id && sourceDocumentId) {
+                  const earlierKey = activeDocCacheKeyBySourceRef.current.get(sourceDocumentId);
+                  if (earlierKey && activeDocUploadCacheRef.current.get(earlierKey) !== id) {
+                    activeDocUploadCacheRef.current.delete(earlierKey);
+                  }
+                  activeDocCacheKeyBySourceRef.current.set(sourceDocumentId, cacheKey);
+                }
+                // The session already held this document with this text: it was announced and classified then.
+                if (id && uploaded.alreadyInSession) composeIngestCeremonyFiredRef.current.add(id);
                 return id;
               } finally {
                 // Drop the in-flight entry once settled; on failure a later re-register retries fresh.
@@ -2641,6 +2657,7 @@ export function ConversationPane(): React.JSX.Element {
       activeSourceDocRef.current = null;
       setChatUploadedFile(null);
       activeDocUploadCacheRef.current.clear();
+      activeDocCacheKeyBySourceRef.current.clear();
       activeDocUploadInFlightRef.current.clear();
       // #2 double-classify fix: the cross-path promoted-id registry is session-scoped.
       promotedFileIdsByNameRef.current.clear();

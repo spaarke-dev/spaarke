@@ -525,6 +525,18 @@ public sealed partial class RagIndexingPipeline
     }
 
     /// <summary>
+    /// Removes the session-files-index chunks of one file of a session and returns how many deletes the index accepted.
+    /// </summary>
+    internal Task<int> DeleteSessionFileChunksAsync(
+        string documentId,
+        string tenantId,
+        string sessionId,
+        CancellationToken cancellationToken) =>
+        DeleteSessionFileChunksAsync(
+            _searchIndexClient.GetSearchClient(_aiSearchOptions.SessionFilesIndexName),
+            documentId, tenantId, sessionId, cancellationToken);
+
+    /// <summary>
     /// R5 (spec §4.2 / FR-09 / ADR-014): deletes all existing session-files-index chunks
     /// for the <c>(documentId, tenantId, sessionId)</c> triple by searching for them with
     /// an OData filter then calling <see cref="SearchClient.DeleteDocumentsAsync"/>.

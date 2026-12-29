@@ -58,6 +58,14 @@ public class StoredUploadedFile
     [JsonPropertyName("uploadedAt")]
     public DateTimeOffset UploadedAt { get; set; }
 
+    /// <summary>Mirrors <c>ChatSessionFile.SourceDocumentId</c>.</summary>
+    [JsonPropertyName("sourceDocumentId")]
+    public string? SourceDocumentId { get; set; }
+
+    /// <summary>Mirrors <c>ChatSessionFile.ContentHash</c>.</summary>
+    [JsonPropertyName("contentHash")]
+    public string? ContentHash { get; set; }
+
     // -------------------------------------------------------------------------
     // 8 chat-routing-redesign-r1 enrichment fields (additive — all nullable / default-init)
     // -------------------------------------------------------------------------
