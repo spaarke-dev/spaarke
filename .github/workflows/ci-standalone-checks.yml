@@ -731,6 +731,7 @@ jobs:
             src/dataverse/solutions/SpaarkeMaster/WebResources
             src/dataverse/solutions/SpaarkeMaster/Other
             src/client/webresources/js
+            src/server/api/Sprk.Bff.Api/Models
             src/server/api/Sprk.Bff.Api/Services/RecordCreation
             src/server/api/Sprk.Bff.Api/Services/Ip
             src/server/shared/Spaarke.Dataverse/Ip
