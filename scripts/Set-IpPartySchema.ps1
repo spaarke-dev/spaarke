@@ -1190,7 +1190,10 @@ function Invoke-MaskCheck {
             $nonInTeam = @((Invoke-Dv "teams($($teams[0].teamid))/teammembership_association?`$select=systemuserid").value | Where-Object { $_.systemuserid -eq $non.systemuserid }).Count -gt 0
             if ($nonInTeam -or $nonRoles -contains 'System Administrator') { throw "$NonMemberUserEmail is a team member or a System Administrator; pick another non-member with -NonMemberUserEmail." }
             $denied = $null; $row = $null
-            try { $row = Invoke-Dv -Path "$set($id)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid" -ExtraHeaders @{ MSCRMCallerID = "$($non.systemuserid)" } -NoRetry } catch { $denied = Get-DvFailure $_ }
+            $script:Step = "-MaskCheck: reading the test row of $Inventor as the non-member"
+            # Only a refusal (403) says that the row can't be read; any other failure stops the check.
+            try { $row = Invoke-Dv -Path "$set($id)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid" -ExtraHeaders @{ MSCRMCallerID = "$($non.systemuserid)" } -NoRetry }
+            catch { if ($_.Exception.Data['Status'] -ne 403) { throw }; $denied = Get-DvFailure $_ }
             if ($denied) { $results.Add("PASS  non-member $($non.fullname) (roles: $($nonRoles -join ', '); no IP role, not in the team) cannot read the row at all: $denied") }
             elseif (@($row.sprk_nationality, $row.sprk_residence, $row.sprk_mailingaddress, $row.sprk_employeeid | Where-Object { $_ }).Count -eq 0) { $results.Add("PASS  non-member $($non.fullname) reads the four secured columns as empty") }
             else { $failed = $true; $results.Add("FAIL  non-member $($non.fullname) read a secured value") }

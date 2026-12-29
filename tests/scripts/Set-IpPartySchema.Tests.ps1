@@ -875,6 +875,13 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
         $r.ExitCode | Should -Be 1
     }
 
+    It '-MaskCheck: a read of the other user that fails with HTTP <Status> is no refusal' -ForEach @(@{ Status = 404 }, @{ Status = 503 }) {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @(New-Fail ' as non$' $Status)
+        $r.Output | Should -Match "FAIL  mask check stopped: -MaskCheck: reading the test row of sprk_ipinventor as the non-member failed: HTTP $Status"
+        $r.Output | Should -Not -Match 'cannot read the row at all'
+        $r.Output | Should -Match 'MASK CHECK FAIL'
+    }
+
     It '-MaskCheck: a test row that cannot be written' {
         $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @(New-Fail '^POST sprk_ipinventors' 403)
         $r.Output | Should -Match 'FAIL  mask check stopped: -MaskCheck: writing the test row in sprk_ipinventor failed: HTTP 403'
