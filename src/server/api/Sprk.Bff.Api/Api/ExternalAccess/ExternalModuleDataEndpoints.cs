@@ -129,6 +129,7 @@ public static class ExternalModuleDataEndpoints
         data.MapPost("/fetch", ExecuteScopedFetchAsync)
             .WithName("ExternalModuleFetch")
             .WorkforceCeilingInHandler("Read on the requested module's table, decided at the seam before the read (the table is in the body).")
+            .ReadsRootTypesOfFetchedModule()
             .WithSummary("Execute a module read (FetchXML), Tier-2-scoped to the caller's accessible records")
             .Produces<FetchResponseDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -141,6 +142,7 @@ public static class ExternalModuleDataEndpoints
         data.MapGet("/record/{entityLogicalName}/{id:guid}", GetScopedRecordAsync)
             .WithName("ExternalModuleRecord")
             .WorkforceCeilingInHandler("Read on the requested module's table, decided at the seam before the read.")
+            .ReadsRootTypesOfRouteModule("entityLogicalName")
             .WithSummary("Read one module record by id, denied unless it is in the caller's Tier-2 set")
             .Produces<IReadOnlyDictionary<string, object?>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -151,6 +153,7 @@ public static class ExternalModuleDataEndpoints
         data.MapGet("/metadata/{entityLogicalName}", GetMetadataAsync)
             .WithName("ExternalModuleMetadata")
             .ExemptFromWorkforceCeiling("Schema only (column metadata); no record data. The rows are read through /fetch, which is checked.")
+            .ReadsNoRootTypes()
             .WithSummary("Projected entity metadata for a module DataGrid (schema only)")
             .Produces<EntityMetadataDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -162,6 +165,7 @@ public static class ExternalModuleDataEndpoints
         data.MapGet("/savedquery/{savedQueryId:guid}", GetSavedQueryAsync)
             .WithName("ExternalModuleSavedQuery")
             .ExemptFromWorkforceCeiling("A registered view definition; no record data. The rows are read through /fetch, which is checked.")
+            .ReadsNoRootTypes()
             .WithSummary("Saved query payload for a module DataGrid (a registered view only)")
             .Produces<SavedQueryDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -173,6 +177,7 @@ public static class ExternalModuleDataEndpoints
         data.MapGet("/savedqueries/{entityLogicalName}", GetSavedQueriesAsync)
             .WithName("ExternalModuleSavedQueries")
             .ExemptFromWorkforceCeiling("Registered view definitions; no record data. The rows are read through /fetch, which is checked.")
+            .ReadsNoRootTypes()
             .WithSummary("Registered saved queries for a module entity (view definitions only)")
             .Produces<IReadOnlyList<SavedQuerySummaryDto>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -410,6 +415,10 @@ public static class ExternalModuleDataEndpoints
                 var resolved = await resolve(dimension.Source, principal, ct).ConfigureAwait(false);
                 ids[dimension.Attribute] = resolved.Ids ?? new HashSet<Guid>();
                 truncated |= resolved.Truncated || resolved.Ids is null;
+            }
+            catch (RootTypeNotComposedException)
+            {
+                throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -693,10 +702,11 @@ public static class ExternalModuleDataEndpoints
             .ToList();
 
         // NFR-03 (task 036): rows scoped through an accessible set known to be incomplete may be missing records the caller
-        // can read, so the response says so. A dimension is a lambda over the principal, so which root types this module's
-        // scope reads is not knowable here: ANY truncated root set marks the response (over-reporting "may be incomplete" is
-        // the safe direction; a silent cap is not).
-        var scopeTruncated = principal.TruncatedRootEntityTypes.Count > 0 || perRequestTruncated;
+        // can read, so the response says so. #4817 rule 9: the sets asked are the root types this module reads (its statement,
+        // else all three), the ones composed for this request; a set the module does not read says nothing about its rows. The
+        // per-request dimensions carry their own flag, and so do the narrowing and invoice steps below.
+        var truncatedRootTypes = module.RootTypesRead.Where(principal.IsRootSetTruncated).Order().ToList();
+        var scopeTruncated = truncatedRootTypes.Count > 0 || perRequestTruncated;
         if (scopeTruncated)
         {
             // D-57 review F2: the per-request dimensions' flag is logged on its own, so a request-path-only truncation does not read
@@ -704,7 +714,7 @@ public static class ExternalModuleDataEndpoints
             logger.LogWarning(
                 "[EXT-MODULE] Fetch module={Module} entity={Entity}: the caller's accessible set is truncated (root types: [{RootTypes}]; " +
                 "per-request dimensions truncated={PerRequestTruncated}); the response is flagged truncated (NFR-03).",
-                module.Name, module.RecordEntity, string.Join(",", principal.TruncatedRootEntityTypes), perRequestTruncated);
+                module.Name, module.RecordEntity, string.Join(",", truncatedRootTypes.Select(ExternalGrantRoot.LogicalNameFor)), perRequestTruncated);
         }
 
         if (scopeDimensions.Count == 0)
@@ -911,6 +921,10 @@ public static class ExternalModuleDataEndpoints
         {
             throw;
         }
+        catch (RootTypeNotComposedException)
+        {
+            throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "[EXT-MODULE] Fetch failed for module {Module}.", module.Name);
@@ -973,6 +987,10 @@ public static class ExternalModuleDataEndpoints
             try
             {
                 decision = await hideInvoices(principal, asked, ct).ConfigureAwait(false);
+            }
+            catch (RootTypeNotComposedException)
+            {
+                throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -1199,6 +1217,10 @@ public static class ExternalModuleDataEndpoints
                     module.RecordEntity, new[] { stripped }, principal, hideInvoices, logger, ct)
                 .ConfigureAwait(false);
             return Results.Ok(redacted[0]);
+        }
+        catch (RootTypeNotComposedException)
+        {
+            throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
         }
         catch (RecordNotFoundException)
         {

@@ -1374,11 +1374,13 @@ public record LookupNavigationMetadata
 /// not stated, which a reader treats as "not audited" (fail closed): the core-pair report reads no change history of a column
 /// that is not audited and would otherwise report "no change".</param>
 /// <param name="IsValidForCreate">Whether a create may set the column; <c>null</c> when not stated, which counts as not.</param>
+/// <param name="DateTimeBehavior">How a date column stores a date (<c>DateOnly</c>, <c>UserLocal</c>, <c>TimeZoneIndependent</c>);
+/// <c>null</c> for any other column, or when not stated.</param>
 public sealed record ColumnMetadata(
     string LogicalName, string? AttributeType, bool? IsValidForUpdate, bool? IsSecured, int? MaxLength,
     decimal? MinValue = null, decimal? MaxValue = null, IReadOnlyList<string>? Targets = null,
     IReadOnlyList<int>? OptionValues = null, int? ColumnNumber = null, bool? IsAuditEnabled = null,
-    bool? IsValidForCreate = null);
+    bool? IsValidForCreate = null, string? DateTimeBehavior = null);
 
 /// <summary>
 /// A table's audit facts as its metadata declares them (<see cref="IGenericEntityService.GetTableAuditMetadataAsync"/>). A

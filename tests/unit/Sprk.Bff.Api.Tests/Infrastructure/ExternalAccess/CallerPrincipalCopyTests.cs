@@ -34,7 +34,8 @@ public sealed class CallerPrincipalCopyTests
             .Should().BeEquivalentTo(
                 "Plane", "ContactId", "SystemUserId", "ContactUnreadable", "Email", "Oid", "ProjectAccess", "MatterAccess",
                 "WorkAssignmentAccess", "UndatedAccessTermEntityTypes", "DataverseConfirmsWrites",
-                "LinkedContactGrantsOpenRecords", "LinkedContactOnlyRights", "TruncatedRootEntityTypes");
+                "LinkedContactGrantsOpenRecords", "LinkedContactOnlyRights", "TruncatedRootEntityTypes",
+                "ComposedRootTypes", "HasSeparateLinkedHomeContact");
     }
 
     private static readonly Guid OtherProject = Guid.Parse("a3154200-0000-4000-8000-000000000005");
@@ -60,6 +61,7 @@ public sealed class CallerPrincipalCopyTests
         WorkAssignmentAccess = new Dictionary<Guid, AccessRights> { [WorkAssignment] = Collaborate, [OtherWorkAssignment] = AccessRights.Read },
         UndatedAccessTermEntityTypes = new HashSet<string> { "sprk_matter" },
         DataverseConfirmsWrites = true,
+        HasSeparateLinkedHomeContact = true,
         LinkedContactGrantsOpenRecords = tabs,
         LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
         {
@@ -97,6 +99,39 @@ public sealed class CallerPrincipalCopyTests
         {
             property.GetValue(copy).Should().BeEquivalentTo(property.GetValue(original), property.Name);
         }
+    }
+
+    /// <summary>#4817 rule 1: the copy keeps the list of composed root types, and copying reads no refused view.</summary>
+    [Fact]
+    public void TheCopyOfAPrincipalThatComposedProjectsOnly_StillRefusesTheOtherRootTypes()
+    {
+        var original = new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = Guid.Parse("a3154200-0000-4000-8000-0000000000c1"),
+            SystemUserId = Guid.Parse("a3154200-0000-4000-8000-000000000051"),
+            ComposedRootTypes = ExternalRootTypes.Of(ExternalGrantRootType.Project),
+            ProjectAccess = new[]
+            {
+                new CallerProjectAccess { ProjectId = Project, Rights = Collaborate },
+                new CallerProjectAccess { ProjectId = OtherProject, Rights = Collaborate },
+            },
+            LinkedContactGrantsOpenRecords = true,
+            LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+            {
+                [(ExternalGrantRootType.Project, Project)] = Collaborate,
+            },
+        };
+        original.HoldsLinkedContactTerm.Should().BeTrue();
+
+        var copy = original.WithoutLinkedContactOnlyRights();
+
+        copy.Should().NotBeSameAs(original);
+        copy.ComposedRootTypes.Should().BeEquivalentTo(new[] { ExternalGrantRootType.Project });
+        copy.ProjectAccess.Select(p => p.ProjectId).Should().Equal(OtherProject);
+        ((Func<object>)(() => copy.MatterAccess)).Should().Throw<RootTypeNotComposedException>();
+        ((Func<object>)(() => copy.WorkAssignmentAccess)).Should().Throw<RootTypeNotComposedException>();
+        ((Func<object>)(() => copy.LinkedContactGrantsOpenRecords)).Should().Throw<RootTypeNotComposedException>();
     }
 
     [Fact]

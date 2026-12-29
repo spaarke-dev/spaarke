@@ -151,8 +151,15 @@ public sealed class UsersMapResolver(PersonAnswersClient people, IStagingStore s
     private Dictionary<string, UserOutcome> Prepared() =>
         _outcomes ?? throw new InvalidOperationException("The users map is used before its users were asked for.");
 
+    /// <summary>What is asked about the contact whose id <c>user_ref</c> gives for an entry: under a placeholder the placeholder stands for
+    /// a person who left.</summary>
+    internal static PersonQuestion? ValueQuestionOf(UsersMap users, MappedUser user) =>
+        user.Kind == MappedUserKind.Departed && users.Departed.PlaceholderUpn?.Trim() is { } placeholder
+            ? PersonQuestion.User(placeholder)
+            : QuestionOf(user);
+
     /// <summary>What is asked for an entry, or null for a departed person without a key.</summary>
-    private static PersonQuestion? QuestionOf(MappedUser user) => user switch
+    internal static PersonQuestion? QuestionOf(MappedUser user) => user switch
     {
         { Kind: MappedUserKind.SystemUser } => PersonQuestion.User(user.Key!.Trim()),
         { Key: { } key } => PersonQuestion.Contact(key),

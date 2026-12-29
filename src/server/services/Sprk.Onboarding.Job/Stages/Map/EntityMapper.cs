@@ -39,6 +39,10 @@ internal static class MappedRowMembers
     /// <summary>What the value of <paramref name="column"/> is when <c>user_ref</c> gave one: <see cref="ContactKind"/> or <see cref="ParentKind"/>.</summary>
     public static string UserKind(string column) => $"$userkind.{column}";
 
+    /// <summary>The parent's column that holds the value of <paramref name="column"/>, when it is not the one by which the mapping names the parent.
+    /// Only an accepted row has it, never a mapped one.</summary>
+    public static string ParentBy(string column) => $"$parentby.{column}";
+
     /// <summary>What gave the value of <paramref name="column"/> on this row (<see cref="TransformResult.RuleDetail"/>); absent when the
     /// mapping version alone tells it.</summary>
     public static string Rule(string column) => $"$rule.{column}";

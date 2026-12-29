@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages.Map;
+using Sprk.Onboarding.Job.Stages.Validate.Checks;
 using Sprk.Onboarding.Job.Staging;
 using Sprk.Onboarding.Job.Tests.Mapping.CodeLists;
 using Sprk.Onboarding.Job.Tests.Sources;
@@ -25,7 +26,7 @@ internal sealed class ValidateSample : IDisposable
     public static readonly Guid Team = Guid.Parse("03400000-0000-4000-8000-0000000000a1");
 
     /// <summary>The sections whose checks later slices build.</summary>
-    public static readonly string[] NotBuilt = ["dedupe", "owners", "people", "invariants", "fieldMapping"];
+    public static readonly string[] NotBuilt = ["invariants", "fieldMapping"];
 
     /// <summary>Matters may lose a row; people may not.</summary>
     public const string Definition = """
@@ -86,6 +87,8 @@ internal sealed class ValidateSample : IDisposable
 
     public const string Persons = "PERSON_ID,LAST_NAME\n21,Ibis-Name\n22,Vole-Name\n";
 
+    public const string Firms = "CLIENT_ID\n10\n11\n";
+
     /// <summary>Synthetic values and names of the source and the map; none may stand in a log line, a run row or the reason of a finding.</summary>
     public static readonly string[] Planted =
         ["Zebra", "Walrus", "Lynx", "Otter", "Ibis", "Vole", "Yak", "Gnu", "Newt", "example.test", "CASES", "CASE_ID", "99123"];
@@ -98,6 +101,12 @@ internal sealed class ValidateSample : IDisposable
     public Dictionary<string, IValidationCheck> StandIns { get; } =
         NotBuilt.ToDictionary(name => name, name => (IValidationCheck)new StandInCheck(name));
 
+    /// <summary>Whether the job's own check of duplicates and records is registered.</summary>
+    public bool HasDedupeCheck { get; set; } = true;
+
+    /// <summary>The records Dataverse has.</summary>
+    public StoredParents Stored { get; } = new();
+
     public ReadOnlyDataverse Schema => Job.Tables.Reference!;
 
     public Entity Batch => Job.Tables[OnboardingTables.Batches, StageFixture.BatchId];
@@ -106,19 +115,21 @@ internal sealed class ValidateSample : IDisposable
 
     public Guid MapRun { get; private set; }
 
-    public static async Task<ValidateSample> MappedAsync(string cases = Cases, string persons = Persons, string definition = Definition)
+    public static async Task<ValidateSample> MappedAsync(
+        string cases = Cases, string persons = Persons, string definition = Definition, string firms = Firms)
     {
-        var sample = await ExtractedAsync(cases, persons, definition);
+        var sample = await ExtractedAsync(cases, persons, definition, firms);
         (await sample.MapAsync()).Should().BeNull();
         return sample;
     }
 
-    public static async Task<ValidateSample> ExtractedAsync(string cases = Cases, string persons = Persons, string definition = Definition)
+    public static async Task<ValidateSample> ExtractedAsync(
+        string cases = Cases, string persons = Persons, string definition = Definition, string firms = Firms)
     {
         var sample = new ValidateSample();
         sample.Routes.People.Resolved("yak@example.test", Guid.NewGuid(), Guid.NewGuid());
         sample.Routes.Team = new OwnerAnswersFallbackTeam(Team, "Sample team", 3);
-        var schema = sample.Job.Tables.Reference = new ReadOnlyDataverse();
+        var schema = sample.Job.Tables.Reference = new ReadOnlyDataverse { Reads = sample.Stored.Answer };
         foreach (var table in new[] { Clients, People, Matters })
         {
             schema.Column(table, Text("sprk_sourceid", 100));
@@ -131,7 +142,7 @@ internal sealed class ValidateSample : IDisposable
         schema.Column(Matters, new ColumnMetadata("sprk_assignedlawfirm1", "Lookup", true, false, null, Targets: [Clients], IsValidForCreate: true));
         sample.Job.Settings["Onboarding:Bff:BaseUrl"] = "https://bff.example.test";
         sample.Job.Settings["Onboarding:Bff:Scope"] = "api://sample/.default";
-        sample.Job.Files.Add("CASES.csv", cases).Add("CLIENTS.csv", "CLIENT_ID\n10\n11\n").Add("PEOPLE.csv", persons);
+        sample.Job.Files.Add("CASES.csv", cases).Add("CLIENTS.csv", firms).Add("PEOPLE.csv", persons);
         sample.Job.Tables.Granted.UnionWith(["sprk_triggerpolicyrequest", "sprk_fallbackteam"]);
         sample.Change("sprk_triggerpolicyrequest", """{"preset":"initial-import","recordCutoff":"2026-01-01"}""");
         sample.Change("sprk_fallbackteam", new EntityReference("team", Team));
@@ -173,6 +184,11 @@ internal sealed class ValidateSample : IDisposable
         var exit = await Job.JobAsync("validate", run, services =>
         {
             Register(services);
+            if (!HasDedupeCheck)
+            {
+                services.Remove(services.Single(service => service.ImplementationType == typeof(DedupeCheck)));
+            }
+
             foreach (var check in StandIns.Values.Concat(more))
             {
                 services.AddSingleton(check);
@@ -198,21 +214,21 @@ internal sealed class ValidateSample : IDisposable
     /// <summary>The report the last validation wrote, from the bytes under its hash; null when none was written.</summary>
     public (string Hash, byte[] Bytes, JsonObject Json)? Report()
     {
-        if (Stored("validation-latest.json") is not { } latest)
+        if (File("validation-latest.json") is not { } latest)
         {
             return null;
         }
 
         var hash = JsonNode.Parse(latest)!["reportHash"]!.GetValue<string>();
-        var bytes = Stored($"validation-{hash}.json")!;
+        var bytes = File($"validation-{hash}.json")!;
         return (hash, bytes, JsonNode.Parse(bytes)!.AsObject());
     }
 
-    public byte[]? Stored(string report) => Job.Staging.Inner.Stored($"{StageFixture.BatchId:D}/reports/{report}");
+    public byte[]? File(string report) => Job.Staging.Inner.Stored($"{StageFixture.BatchId:D}/reports/{report}");
 
     /// <summary>The lines of the list of rejected and warned rows, without the heading.</summary>
     public string[] Rows() =>
-        System.Text.Encoding.UTF8.GetString(Stored(Report()!.Value.Json["rowsCsv"]!["name"]!.GetValue<string>())!).Split('\n', StringSplitOptions.RemoveEmptyEntries)[1..];
+        System.Text.Encoding.UTF8.GetString(File(Report()!.Value.Json["rowsCsv"]!["name"]!.GetValue<string>())!).Split('\n', StringSplitOptions.RemoveEmptyEntries)[1..];
 
     public Task<MappingSummary?> MappingAsync() => new MappingSummaryReader(Job.Staging.Inner).ReadAsync(StageFixture.BatchId, CancellationToken.None);
 

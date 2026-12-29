@@ -165,6 +165,13 @@ public class TableDescriptorMetadataTests
             .Should().ContainSingle().Which.Should().StartWith($"sprk_event.{LandingColumns.Source}:");
     }
 
+    /// <summary>A map that could fill one of these would need it among the guarded columns of the dedupe section.</summary>
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public void Descriptor_HoldsNoRegardingPair(string table) =>
+        Descriptor(table).Columns.Concat(Descriptor(table).ParentLookups.Select(lookup => lookup.Column))
+            .Should().NotContain([RecordColumnSets.RegardingPairIdColumn, RecordColumnSets.RegardingPairTypeColumn]);
+
     [Theory]
     [InlineData("sprk_matter", "sprk_containerid")]
     [InlineData("sprk_event", "sprk_rulekey")]
