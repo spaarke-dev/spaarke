@@ -15,7 +15,9 @@ internal readonly record struct FoundParents(int Count, int Row);
 /// <summary>
 /// The parents that Dataverse has. A source id is looked for as <see cref="BulkRecordWriter"/> looks for a row's record: by source system and
 /// source id, in any state, and two records with one key are no answer. A column that a relationship matches on is looked for in Dataverse
-/// also when the batch has the value, because a second record would make the parent ambiguous.
+/// also when the batch has the value, because a second record would make the parent ambiguous. A record that the batch has a row for keeps
+/// its value only when that row states none there, as a write leaves a column whose value is blank; it then counts as that row. A row that
+/// states a value is counted by that value alone.
 /// </summary>
 /// <remarks>
 /// <para>Each key is asked once in a run, in chunks per table and column. The keys asked are held; those of parents in the batch are not
@@ -104,9 +106,19 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
             foreach (var record in await ReadAsync(column, system, keys, ct).ConfigureAwait(false))
             {
                 var key = TransformValues.Trimmed(record.GetAttributeValue<object>(column.Column)) ?? throw new InvalidDataException("A record came without its key.");
-                if (parents.TryGetValue(key, out var found))
+                if (!parents.TryGetValue(key, out var found))
                 {
-                    found.Add(RowOf(record) is >= 0 and var row ? (row, Guid.Empty) : (-1, record.Id));
+                    continue;
+                }
+
+                var row = RowOf(record);
+                if (row < 0)
+                {
+                    found.Add((-1, record.Id));
+                }
+                else if (!index.States(column, row)) // a row that states a value is counted by the index, or gives the record another
+                {
+                    found.Add((row, Guid.Empty));
                 }
             }
 
@@ -119,7 +131,7 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
             throw new StageRefusedException(StageCodes.ParentsUndecided);
         }
 
-        // A record the batch also has a row for is that row.
+        // The row of the batch that a record is loaded from, or -1.
         int RowOf(Entity record) =>
             !column.IsSourceId && record.GetAttributeValue<string>(LandingColumns.SourceSystem) == system
             && record.GetAttributeValue<string>(LandingColumns.SourceId) is { } id

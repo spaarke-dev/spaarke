@@ -3,8 +3,8 @@ using System.Text.Json.Nodes;
 namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
 /// <summary>What a check counts of one table: its rows, the rejected ones, and the findings by field and code.</summary>
-/// <remarks>Component justification (CLAUDE.md section 11): Existing: <see cref="SchemaCheck"/> counts the same in its own loop. Extension:
-/// the counts there are locals. Cost of doing nothing: three more copies of one form of the report.</remarks>
+/// <remarks>Component justification (CLAUDE.md section 11): Existing: none. Extension: none. Cost of doing nothing: each check has its own copy
+/// of one form of the report.</remarks>
 /// <param name="rows">How many rows the table has.</param>
 internal sealed class FindingCounts(long rows)
 {

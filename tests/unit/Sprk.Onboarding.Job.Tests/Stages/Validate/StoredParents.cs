@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 
@@ -5,7 +6,7 @@ namespace Sprk.Onboarding.Job.Tests.Stages.Validate;
 
 /// <summary>
 /// The records of Dataverse that a row can name as its parent, found as Dataverse finds them: text without regard to case, a long answer in
-/// pages. It answers several queries at one time.
+/// pages that follow the paging cookie. It answers several queries at one time.
 /// </summary>
 internal sealed class StoredParents
 {
@@ -22,6 +23,9 @@ internal sealed class StoredParents
 
     /// <summary>Each query waits here for the others.</summary>
     public Barrier? Meeting { get; set; }
+
+    /// <summary>Runs before a query is answered, with the keys asked for.</summary>
+    public Action<string[]>? Holding { get; set; }
 
     /// <summary>Stands in for the answer.</summary>
     public Func<EntityCollection?>? Fault { get; set; }
@@ -49,6 +53,7 @@ internal sealed class StoredParents
         }
 
         Meeting?.SignalAndWait(TimeSpan.FromSeconds(30));
+        Holding?.Invoke([.. keys.Values.Cast<string>()]);
         lock (_records)
         {
             _running--;
@@ -66,7 +71,12 @@ internal sealed class StoredParents
 
         var found = _records.Where(record => record.LogicalName == query.EntityName && query.Criteria.Conditions.All(condition =>
             condition.Values.Cast<string>().Contains(record.GetAttributeValue<string>(condition.AttributeName), StringComparer.OrdinalIgnoreCase))).ToList();
-        var page = query.PageInfo.PageNumber;
+        var page = query.PageInfo.PagingCookie is { } cookie ? int.Parse(cookie.Split(' ')[^1], CultureInfo.InvariantCulture) + 1 : 1;
+        if (page != query.PageInfo.PageNumber)
+        {
+            throw new NotSupportedException("The page asked for does not follow the paging cookie.");
+        }
+
         var answer = new EntityCollection { MoreRecords = found.Count > page * RowsPerPage, PagingCookie = $"page {page}" };
         answer.Entities.AddRange(found.Skip((page - 1) * RowsPerPage).Take(RowsPerPage).Select(record => Asked(record, query.ColumnSet)));
         return answer;

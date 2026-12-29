@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -27,9 +28,9 @@ internal sealed record KeyColumn(string Table, string Column)
 
     /// <summary>The record number of <paramref name="table"/>, or null when Dataverse itself keeps it unique or the table has none.</summary>
     public static KeyColumn? NumberOf(string table) =>
-        RecordColumnSets.R1RecordNumberTablesWithoutKey.Contains(table) && RecordColumnSets.R1TableColumnPolicies[table].AutonumberColumn is { } number
-            ? new KeyColumn(table, number)
-            : null;
+        !RecordColumnSets.R1RecordNumberTablesWithoutKey.Contains(table) ? null
+        : table == "sprk_event" ? new KeyColumn(table, RecordColumnSets.EventNumberColumn)
+        : throw new InvalidOperationException($"The record number of '{table}' has no column here.");
 
     public bool IsSourceId => Column == LandingColumns.SourceId;
 
@@ -69,7 +70,8 @@ internal readonly record struct KeyHash(ulong High, ulong Low);
 
 /// <summary>
 /// Which row of the batch has which key, for every table of one map run. A row is known by its number over all tables, in load order; the
-/// index holds the hash of a key and that number, and no text but the keys that several rows share.
+/// index holds the hash of a key and that number, and no text but the keys that several rows share. For a column other than the source id it
+/// also holds one bit per row: whether the row states a value there.
 /// </summary>
 /// <remarks>
 /// <para><b>Passes.</b> One over all rows; one more over the tables in which two rows have one hash, to compare the keys themselves.</para>
@@ -83,6 +85,7 @@ internal sealed class KeyIndex
     private readonly Dictionary<string, TableRows> _tables = new(StringComparer.Ordinal);
     private readonly Dictionary<KeyHash, int> _rowByHash;
     private readonly Dictionary<KeyHash, List<SharedKey>> _shared = [];
+    private readonly Dictionary<KeyColumn, BitArray> _stated = [];
 
     private KeyIndex(int rows, Func<KeyColumn, string, KeyHash> hashOf)
     {
@@ -115,6 +118,11 @@ internal sealed class KeyIndex
         foreach (var name in context.Tables)
         {
             var table = index._tables[name] = new TableRows(next, ColumnsOf(context, name));
+            foreach (var column in table.Columns.Where(column => !column.IsSourceId))
+            {
+                index._stated[column] = new BitArray(index.Rows);
+            }
+
             await foreach (var row in reader.ReadAsync(context.BatchId, context.Mapping, name, ct).ConfigureAwait(false))
             {
                 index.Add(name, table, row, next++);
@@ -142,6 +150,9 @@ internal sealed class KeyIndex
             : _rowByHash.TryGetValue(hash, out var row) ? (row, 1)
             : (-1, 0);
     }
+
+    /// <summary>Whether the row with the number <paramref name="row"/> states a value in <paramref name="column"/>, not the source id.</summary>
+    public bool States(KeyColumn column, int row) => _stated[column][row];
 
     /// <summary>The number of the first row of <paramref name="table"/>; its rows follow each other in the order they are read.</summary>
     public int FirstOf(string table) => _tables[table].First;
@@ -194,6 +205,11 @@ internal sealed class KeyIndex
                 }
 
                 continue;
+            }
+
+            if (!column.IsSourceId)
+            {
+                _stated[column][number] = true;
             }
 
             var hash = _hashOf(column, key);

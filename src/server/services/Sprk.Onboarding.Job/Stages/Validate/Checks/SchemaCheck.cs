@@ -45,32 +45,19 @@ internal sealed class SchemaCheck(
     {
         var columns = await dataverse.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
         var lookups = descriptors.Find(table)!.ParentLookups.ToDictionary(lookup => lookup.Column, StringComparer.Ordinal);
-        long checkedRows = 0;
-        long rejected = 0;
-        var counts = new Dictionary<(string Field, string Code), long>();
+        var counts = new FindingCounts(context.Mapping.Tables!.Single(summary => summary.Table == table).Rows); // the reader holds them to it
         await foreach (var row in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
         {
-            checkedRows++;
-            var isRejected = false;
+            counts.NextRow();
             var sourceId = TransformValues.Text(row.Values.GetValueOrDefault(LandingColumns.SourceId));
             foreach (var (field, code, reason) in Defects(row.Values, columns, lookups, context.Definition))
             {
-                isRejected = true;
-                counts[(field, code)] = counts.GetValueOrDefault((field, code)) + 1;
+                counts.Reject(field, code);
                 await report(new RowFinding(table, row.Position, sourceId, RowFindingSeverity.Rejected, code, reason)).ConfigureAwait(false);
             }
-
-            rejected += isRejected ? 1 : 0;
         }
 
-        return new JsonObject
-        {
-            ["rows"] = checkedRows,
-            ["rejected"] = rejected,
-            ["findings"] = new JsonArray([.. counts
-                .OrderBy(count => count.Key.Field, StringComparer.Ordinal).ThenBy(count => count.Key.Code, StringComparer.Ordinal)
-                .Select(count => (JsonNode)new JsonObject { ["field"] = count.Key.Field, ["code"] = count.Key.Code, ["count"] = count.Value })]),
-        };
+        return counts.ToJson();
     }
 
     /// <summary>What is wrong with a row: the column or the rule's name in the mapping, the code and the reason.</summary>

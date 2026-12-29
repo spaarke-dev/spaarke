@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Stages.Validate;
 using Xunit;
 using static Sprk.Onboarding.Job.Tests.Stages.Validate.ParentScene;
@@ -101,5 +102,16 @@ public class SourceKeyCheckTests
         column.Comparer.Equals(one, other).Should().Be(same);
         (column.HashOf(one) == column.HashOf(other)).Should().Be(same);
         column.HashOf(one).Should().NotBe(KeyColumn.SourceIdOf(People).HashOf(one));
+    }
+
+    [Fact]
+    public void TheRecordNumber_IsKnownForEveryTableWithoutAKeyOnIt()
+    {
+        foreach (var table in RecordColumnSets.R1RecordNumberTablesWithoutKey)
+        {
+            KeyColumn.NumberOf(table)!.Column.Should().Be(RecordColumnSets.R1TableColumnPolicies[table].AutonumberColumn);
+        }
+
+        KeyColumn.NumberOf("sprk_matter").Should().BeNull();
     }
 }

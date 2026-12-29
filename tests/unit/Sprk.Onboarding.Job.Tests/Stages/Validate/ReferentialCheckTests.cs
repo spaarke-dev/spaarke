@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Sprk.Onboarding.Job.Registry;
 using Sprk.Onboarding.Job.Stages;
 using Xunit;
 using static Sprk.Onboarding.Job.Tests.Stages.Validate.ParentScene;
@@ -240,6 +241,100 @@ public class ReferentialCheckTests
             .CheckAsync();
 
         scene.Lines.Should().Equal(NotUnique(Events, 1, "h1", "sprk_regardingmatter", Matters));
+    }
+
+    [Fact]
+    public async Task ARecordThatItsRowRenames_IsNamedByTheNewValue_AndNotByTheOldOne()
+    {
+        var scene = new ParentScene();
+        scene.Records.Add(Matters, "m1", columns: ("sprk_mattername", "Old"));
+        await scene
+            .With(Matters, Row("matters", "m1", ("sprk_mattername", "New")))
+            .With(Events, Hearing("h1", "Old"), Hearing("h2", "New"))
+            .CheckAsync();
+
+        scene.Lines.Should().Equal(Missing(Events, 1, "h1", "sprk_regardingmatter", Matters));
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public async Task AValueThatOneRecordLosesAndAnotherRowTakes_NamesThatRow(int rejected, bool childGoes)
+    {
+        var scene = new ParentScene();
+        scene.Records.Add(Matters, "m1", columns: ("sprk_mattername", "Lynx"));
+        scene.With(Matters, Row("matters", "m1", ("sprk_mattername", "Vole")), Row("matters", "m2", ("sprk_mattername", "Lynx")))
+            .With(Events, Hearing("h1", "Lynx"));
+        scene.Later.Add(new RowFinding(Matters, new StagedRowPosition(0, rejected), "x", RowFindingSeverity.Rejected, "sample-code", "Sample reason."));
+        await scene.CheckAsync();
+
+        scene.Rejected.Should().Equal(childGoes ? [$"{Matters}:{rejected}", $"{Events}:1"] : [$"{Matters}:{rejected}"]);
+        scene.Lines.Should().NotContain(line => line.Contains("ONBOARDING_PARENT_NOT_UNIQUE"));
+    }
+
+    [Fact]
+    public async Task ARowWithoutAValue_LeavesTheRecordItsOwn_AndAnEqualValueCountsOnce()
+    {
+        var scene = new ParentScene { RowsPerPart = 9 };
+        foreach (var (id, name) in new[] { ("m1", "Lynx"), ("m2", "Vole"), ("m3", "Newt"), ("m5", "Ibis") })
+        {
+            scene.Records.Add(Matters, id, columns: ("sprk_mattername", name));
+        }
+
+        scene.With(Matters,
+                Row("matters", "m1", ("sprk_mattername", "  ")), Row("patents", "m2"), Row("matters", "m3", ("sprk_mattername", null)),
+                Row("matters", "m4", ("sprk_mattername", "Newt")), Row("matters", "m5", ("sprk_mattername", "ibis ")))
+            .With(Events, Hearing("h1", "Lynx"), Hearing("h2", "Vole"), Hearing("h3", "Newt"), Hearing("h4", "Ibis"));
+        foreach (var row in new[] { 1, 2, 5 })
+        {
+            scene.Later.Add(new RowFinding(Matters, new StagedRowPosition(0, row), "x", RowFindingSeverity.Rejected, "sample-code", "Sample reason."));
+        }
+
+        await scene.CheckAsync();
+
+        // Each child of a rejected row falls with it, so the row was its parent; "Newt" is kept by m3 and taken by m4.
+        scene.Lines.Where(line => line.StartsWith(Events, StringComparison.Ordinal)).Select(line => string.Join(' ', line.Split(' ').Skip(3).Take(4)))
+            .Should().Equal(
+                "h1 referential rejected ONBOARDING_PARENT_REJECTED",
+                "h2 referential rejected ONBOARDING_PARENT_REJECTED",
+                "h3 referential rejected ONBOARDING_PARENT_NOT_UNIQUE",
+                "h4 referential rejected ONBOARDING_PARENT_REJECTED");
+    }
+
+    [Fact]
+    public async Task ChunksAnsweredInReverseOrder_GiveTheSameReport()
+    {
+        async Task<string> ReportAsync(bool isReversed)
+        {
+            var scene = new ParentScene();
+            (scene.Options.DataverseChunkSize, scene.Options.DataverseParallelism) = (1, 2);
+            scene.Records.Add(Matters, "b");
+            scene.Records.Add(Matters, "B");
+            using var thirdAsked = new ManualResetEventSlim();
+            var isHeld = false;
+
+            // The third chunk is asked for only when the second is answered and noted, so the first answer is then the later one.
+            scene.Records.Holding = keys =>
+            {
+                if (keys[0] == "c")
+                {
+                    thirdAsked.Set();
+                }
+                else if (keys[0] == "a" && isReversed)
+                {
+                    isHeld = thirdAsked.Wait(TimeSpan.FromSeconds(30));
+                }
+            };
+            await scene.With(Events, [.. "abc".Select(id => Row("events", $"e{id}", ("sprk_regardingmatter", $"{id}")))]).CheckAsync();
+
+            isHeld.Should().Be(isReversed);
+            return string.Join('\n', scene.Findings.Sections.Select(section => $"{section.Key} {section.Value.ToJsonString()}").Concat(scene.Lines));
+        }
+
+        var inOrder = await ReportAsync(isReversed: false);
+
+        (await ReportAsync(isReversed: true)).Should().Be(inOrder);
+        inOrder.Should().Contain("ONBOARDING_PARENT_MISSING").And.Contain("ONBOARDING_PARENT_NOT_UNIQUE");
     }
 
     // ---- a row with two filings in the second pass ----
