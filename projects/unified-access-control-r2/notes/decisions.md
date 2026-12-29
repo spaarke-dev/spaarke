@@ -3772,3 +3772,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 intake PR 4866, new head d487e49703b9a78b4c7d01dae06ac743e968e8ab (two test files only, on top of 8017b75b97): AGREE holds; merge on clean checks, landed SHA to uac-r2.
 - 2026-12-29 rules 405ap S2 part 1 (InstructionWalk, 0d9390833e79ef5646909a2a06d23019ef672b9d on aa6224cca5, nothing calls it): read, nothing against it. The joined head with IP's part and planner number 8 comes to uac-r2 after two Opus passes.
 - 2026-12-29 IP base date lock: two build points answered by message (yes, with conditions). Full SHA comes after two Opus passes and the complete run; -Apply is the owner's go per environment.
+- 2026-12-29 IP: a second lock target for two more columns of sprk_ipright agreed as the next slice (conditions by message). Outside dev both targets go on together; each -Apply is the owner's go.
