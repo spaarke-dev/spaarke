@@ -17,8 +17,17 @@ internal static class RequiredChecks
     /// <summary>The section of the source users that were not taken. After a stop of the map at an undecided user its check still runs.</summary>
     public const string UnresolvedUsers = "unresolvedUsers";
 
+    /// <summary>The section of the parents that rows name. <see cref="ParentCascade"/> adds the children of rejected rows to it.</summary>
+    public const string Referential = "referential";
+
+    /// <summary>The section of the source ids and record numbers that rows share.</summary>
+    public const string SourceKeys = "sourceKeys";
+
     /// <summary>The section that decides which rows take an existing record.</summary>
     public const string Dedupe = "dedupe";
+
+    /// <summary>The section of the quality rules of the mapping, <c>required</c> apart, and of the rows that a later pass loads.</summary>
+    public const string Plausibility = "plausibility";
 
     /// <summary>What the report says of a section of <see cref="NotBlocking"/> that no check gives.</summary>
     public const string NotChecked = "not checked: the load refuses until this is asked again";
@@ -31,10 +40,10 @@ internal static class RequiredChecks
         UnresolvedUsers,
         "volume",
         TriggerPolicy,
-        "referential",
-        "sourceKeys",
+        Referential,
+        SourceKeys,
         Dedupe,
-        "plausibility",
+        Plausibility,
         "owners",
         "people",
         "invariants",

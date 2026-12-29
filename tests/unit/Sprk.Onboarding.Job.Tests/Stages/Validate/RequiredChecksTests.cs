@@ -52,6 +52,33 @@ public class RequiredChecksTests
         Rule.Judge(new Dictionary<string, object?>(), ["sprk_mattername", "sprk_matternumber"]).Should().Be("There is no value for sprk_mattername, sprk_matternumber.");
 
     [Theory]
+    [InlineData("DataverseChunkSize", null, 500)]
+    [InlineData("DataverseChunkSize", "1", 1)]
+    [InlineData("DataverseChunkSize", "2000", 2000)]
+    [InlineData("DataverseChunkSize", "0", null)]
+    [InlineData("DataverseChunkSize", "2001", null)]
+    [InlineData("DataverseParallelism", null, 4)]
+    [InlineData("DataverseParallelism", "52", 52)]
+    [InlineData("DataverseParallelism", "0", null)]
+    [InlineData("DataverseParallelism", "53", null)]
+    public void WhatOneQueryAndOneRunAskOfDataverse_IsBounded(string option, string? configured, int? expected)
+    {
+        using var services = new ServiceCollection().AddOnboardingValidation(
+            new ConfigurationBuilder().AddInMemoryCollection(configured is null ? [] : [new($"Validation:{option}", configured)]).Build()).BuildServiceProvider();
+
+        var read = () => services.GetRequiredService<IOptions<ValidationOptions>>().Value;
+
+        if (expected is null)
+        {
+            read.Should().Throw<OptionsValidationException>().WithMessage($"*Validation:{option} must be between*").Which.Message.Should().NotContain($" {configured}.");
+        }
+        else
+        {
+            (option == "DataverseChunkSize" ? read().DataverseChunkSize : read().DataverseParallelism).Should().Be(expected);
+        }
+    }
+
+    [Theory]
     [InlineData("0", false)]
     [InlineData("-1", false)]
     [InlineData("1", true)]

@@ -18,6 +18,16 @@ public sealed class ValidationOptions
 
     /// <summary>The most mapped rows of a batch that are validated (<c>Validation:MaxRowsPerBatch</c>).</summary>
     public long MaxRowsPerBatch { get; set; } = 10_000_000;
+
+    /// <summary>Upper bounds for <see cref="DataverseChunkSize"/> and <see cref="DataverseParallelism"/>.</summary>
+    public const int MaxDataverseChunkSize = 2_000;
+    public const int MaxDataverseParallelism = 52;
+
+    /// <summary>The most keys one query to Dataverse asks for (<c>Validation:DataverseChunkSize</c>).</summary>
+    public int DataverseChunkSize { get; set; } = 500;
+
+    /// <summary>The most queries to Dataverse at one time (<c>Validation:DataverseParallelism</c>).</summary>
+    public int DataverseParallelism { get; set; } = 4;
 }
 
 /// <summary>Validates <see cref="ValidationOptions"/> at start. A failure names the option, never its value.</summary>
@@ -27,5 +37,9 @@ public sealed class ValidationOptionsValidator : IValidateOptions<ValidationOpti
         options.MaxReportBytes is not (>= 1 and <= ValidationOptions.MaxMaxReportBytes)
             ? ValidateOptionsResult.Fail($"{ValidationOptions.SectionName}:MaxReportBytes must be between 1 and {ValidationOptions.MaxMaxReportBytes}.")
             : options.MaxRowsPerBatch < 1 ? ValidateOptionsResult.Fail($"{ValidationOptions.SectionName}:MaxRowsPerBatch must be at least 1.")
+            : options.DataverseChunkSize is not (>= 1 and <= ValidationOptions.MaxDataverseChunkSize)
+            ? ValidateOptionsResult.Fail($"{ValidationOptions.SectionName}:DataverseChunkSize must be between 1 and {ValidationOptions.MaxDataverseChunkSize}.")
+            : options.DataverseParallelism is not (>= 1 and <= ValidationOptions.MaxDataverseParallelism)
+            ? ValidateOptionsResult.Fail($"{ValidationOptions.SectionName}:DataverseParallelism must be between 1 and {ValidationOptions.MaxDataverseParallelism}.")
             : ValidateOptionsResult.Success;
 }

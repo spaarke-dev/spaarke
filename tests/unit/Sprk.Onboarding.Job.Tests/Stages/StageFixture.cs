@@ -202,6 +202,9 @@ internal sealed class HookedStagingStore : IStagingStore
     /// <summary>Every write through the stages: rows, reports and removals.</summary>
     public List<string> Writes { get; } = [];
 
+    /// <summary>The part asked for by each read of rows.</summary>
+    public List<(string Table, int? Part)> RowReads { get; } = [];
+
     /// <summary>The entry asked for by each ledger read; null for a read of every entry.</summary>
     public List<string?> LedgerReads { get; } = [];
 
@@ -268,8 +271,11 @@ internal sealed class HookedStagingStore : IStagingStore
         return Inner.RemoveRawTableAsync(batchId, table, ct);
     }
 
-    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Guid batchId, StagingArea area, string table, int? part = null, CancellationToken ct = default) =>
-        Inner.ReadRowsAsync(batchId, area, table, part, ct);
+    public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(Guid batchId, StagingArea area, string table, int? part = null, CancellationToken ct = default)
+    {
+        RowReads.Add((table, part));
+        return Inner.ReadRowsAsync(batchId, area, table, part, ct);
+    }
 
     public Task<BinaryData?> GetReportAsync(Guid batchId, StagingReportName name, CancellationToken ct = default) =>
         name == Missing ? Task.FromResult<BinaryData?>(null) : Inner.GetReportAsync(batchId, name, ct);

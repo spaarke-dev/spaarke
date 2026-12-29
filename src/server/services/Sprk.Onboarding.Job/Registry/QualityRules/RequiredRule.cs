@@ -7,11 +7,16 @@ namespace Sprk.Onboarding.Job.Registry.QualityRules;
 /// not say whether a column must be filled. Cost of doing nothing: no mapping can ask for a value.</remarks>
 internal sealed class RequiredRule : IQualityRule
 {
-    public string Name => "required";
+    /// <summary>The rule's name. The section <c>schema</c> runs this rule, and the section <c>plausibility</c> every other one.</summary>
+    public const string RuleName = "required";
+
+    public string Name => RuleName;
 
     public IReadOnlyList<string> CheckArguments(TableDescriptor table, IReadOnlyList<string> arguments) =>
         arguments.Count == 0 ? ["it takes at least one column of the table"]
-        : [.. arguments.Where(column => !table.Holds(column)).Select(column => $"the table has no column '{column}'")];
+        : [.. RuleValues.Missing(table, arguments)];
+
+    public IReadOnlyList<string> ColumnsOf(IReadOnlyList<string> arguments) => arguments;
 
     public string? Judge(IReadOnlyDictionary<string, object?> row, IReadOnlyList<string> arguments) =>
         arguments.Where(column => TransformValues.Trimmed(row.GetValueOrDefault(column)) is null).ToList() is { Count: > 0 } missing
