@@ -21,6 +21,7 @@
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
+| DEF-66 | A person can change the decision on a renewal period (Pay, Hold, Do not pay) without an open Task. **Before `Rules:IpRenewals:Enabled` goes on anywhere** | IP module, with the renewal screens (064c-5) | #4925 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
@@ -914,3 +915,7 @@ rules-engine-r1, 2026-12-28. `sprk_name` is written on create only; an update th
 ## DEF-65 (#4905): the parent list leaves out the right itself and the rights below it
 
 2026-12-29. The list in the key details dialog comes by filing type, family and office; the server refuses such a parent on save with its own text. The list takes the right being changed and leaves out that right and the rights below it. With the next change to that dialog (DEF-55, DEF-56).
+
+## DEF-66 (#4925): a person can change the decision on a renewal period
+
+2026-12-29, with rules-engine-r1. Owner D-21a lets a person change the decision until the period is paid or the right has lapsed, away from "Do not pay" only until the lapse date. The decision writer (W5) has the rule; needed are a typed route and an action on the renewal period, with a preview, a reason for "Do not pay" and the line about a payment under way. Tell rules-engine-r1 when it lands: the text of `rules.exec.period_abandonment_kept` then points to it.
