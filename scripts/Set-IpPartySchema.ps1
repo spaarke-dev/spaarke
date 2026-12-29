@@ -1051,11 +1051,15 @@ function Read-Checks {
 
     Write-Host '  -- negative checks (no plugin)' -ForegroundColor White
     foreach ($t in $Tables) {
+        $script:Step = "checking the plugin steps of $($t.Name)"
+        $query = "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'"
         try {
-            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$($t.Name)'" -Retries 1
+            # One re-read. Only a list that was returned can say that no step is registered.
+            try { $steps = Invoke-Dv $query } catch { Start-Sleep -Seconds 3; $steps = Invoke-Dv $query }
+            if ($null -eq $steps.value) { Report 'FAIL' "$($t.Name): the plugin-step query returned no list"; continue }
             $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
             if ($custom.Count -gt 0) { Report 'FAIL' "$($t.Name) has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$($t.Name): no plugin step registered" }
-        } catch { Report 'INFO' "$($t.Name): plugin-step query not available ($(Get-DvFailure $_))" }
+        } catch { Report 'FAIL' (Get-DvFailure $_ $script:Step) }
     }
 
     Write-Host '  -- roles' -ForegroundColor White
@@ -1116,8 +1120,10 @@ function Invoke-Probe {
         $r = Invoke-Dv -Path $sets[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
         $id = $r."${Table}id"; $created.Add("$Table|$($sets[$Table])($id)"); return $id
     }
-    # Returns the refusal's own message, which the checks read; $script:Refusal is what is printed of it.
-    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:Refusal = Get-DvFailure $_; return $_.Exception.Message } }
+    # Returns the refusal's own message, which the checks read; $script:Refusal is what is printed of it, $script:RefusalStatus its HTTP status.
+    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { $script:Refusal = Get-DvFailure $_; $script:RefusalStatus = $_.Exception.Data['Status']; return $_.Exception.Message } }
+    # An alternate key refuses a duplicate with HTTP 412 or platform code 0x80060892.
+    function Test-KeyRefusal([string]$Message) { $Message -and ($script:RefusalStatus -eq 412 -or $Message -match '0x80060892') }
     try {
         $fam = Add-Row $Family @{ sprk_name = 'IP014 PROBE family'; sprk_iptype = $patent.Value }
         $inv = Add-Row $Inventor @{ sprk_name = 'IP014 PROBE inventor'; sprk_nationality = 'ZZ'; sprk_residence = 'ZZ'; sprk_mailingaddress = 'probe address'; sprk_employeeid = 'PROBE-1'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'inv-1' }
@@ -1125,18 +1131,21 @@ function Invoke-Probe {
         $back = Invoke-Dv "$($sets[$Inventor])($inv)?`$select=sprk_nationality,sprk_residence,sprk_mailingaddress,sprk_employeeid"
         if ($back.sprk_nationality -eq 'ZZ' -and $back.sprk_employeeid -eq 'PROBE-1') { $results.Add('PASS  an administrator wrote and read the four secured inventor columns') } else { $failed = $true; $results.Add('FAIL  the administrator did not read the secured inventor columns back') }
         $dup = Test-Refused { Add-Row $Inventor @{ sprk_name = 'IP014 PROBE inventor dup'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'inv-1' } }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add('PASS  a second inventor with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate inventor source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
+        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second inventor with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate inventor source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $lnk = Add-Row $Link @{ sprk_name = 'IP014 PROBE link'; 'sprk_InventorId@odata.bind' = "/$($sets[$Inventor])($inv)"; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)"
             'sprk_RegardingIPFamily@odata.bind' = "/$($sets[$Family])($fam)"; sprk_sortorder = 1; sprk_asfiledaddress = 'probe'; sprk_asfilednationality = 'ZZ'; sprk_inheritedfromfamily = $true; sprk_sharepercent = 50; sprk_sourcesystem = 'probe'; sprk_sourceid = 'lnk-1' }
         $results.Add('PASS  an inventor link on a family with order, share, as-filed values and the inherited flag was written')
         $dup = Test-Refused { Add-Row $Link @{ sprk_name = 'IP014 PROBE link dup'; 'sprk_InventorId@odata.bind' = "/$($sets[$Inventor])($inv)"; sprk_sourcesystem = 'probe'; sprk_sourceid = 'lnk-1' } }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add('PASS  a second inventor link with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate link source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
+        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second inventor link with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate link source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $own = Add-Row $Ownership @{ sprk_name = 'IP014 PROBE ownership'; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)"; 'sprk_RegardingIPFamily@odata.bind' = "/$($sets[$Family])($fam)"; sprk_fromdate = '2026-01-01'; sprk_inheritedfromfamily = $false; sprk_sourcesystem = 'probe'; sprk_sourceid = 'own-1' }
         $results.Add('PASS  an ownership row on a family with a from date was written (organisation and contact are both optional columns; the BFF enforces exactly one)')
         $dup = Test-Refused { Add-Row $Ownership @{ sprk_name = 'IP014 PROBE ownership dup'; sprk_sourcesystem = 'probe'; sprk_sourceid = 'own-1' } }
-        if ($dup -and $dup -match '0x80060892|412|duplicate') { $results.Add('PASS  a second ownership row with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate ownership source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
+        if (Test-KeyRefusal $dup) { $results.Add('PASS  a second ownership row with the same source system and id was refused') } else { $failed = $true; $results.Add("FAIL  a duplicate ownership source key was not refused (message: $(if ($dup) { $script:Refusal }))") }
         $noInv = Test-Refused { Add-Row $Link @{ sprk_name = 'IP014 PROBE link no inventor'; 'sprk_FamilyId@odata.bind' = "/$($sets[$Family])($fam)" } }
-        if ($noInv) { $results.Add('PASS  an inventor link without an inventor was refused (SystemRequired)') } else { $failed = $true; $results.Add('FAIL  an inventor link without an inventor was accepted') }
+        # The platform refuses a missing required value with HTTP 400; a failure of any other kind shows nothing about the column.
+        if ($noInv -and $script:RefusalStatus -eq 400) { $results.Add('PASS  an inventor link without an inventor was refused (SystemRequired)') }
+        elseif ($noInv) { $failed = $true; $results.Add("FAIL  an inventor link without an inventor was not shown to be refused (message: $script:Refusal)") }
+        else { $failed = $true; $results.Add('FAIL  an inventor link without an inventor was accepted') }
     }
     catch { $failed = $true; $results.Add("FAIL  probe stopped: $(Get-DvFailure $_ $script:Step)") }
     finally {
@@ -1189,6 +1198,10 @@ function Invoke-MaskCheck {
             $nonRoles = @((Invoke-Dv "systemusers($($non.systemuserid))/systemuserroles_association?`$select=name").value | ForEach-Object { $_.name })
             $nonInTeam = @((Invoke-Dv "teams($($teams[0].teamid))/teammembership_association?`$select=systemuserid").value | Where-Object { $_.systemuserid -eq $non.systemuserid }).Count -gt 0
             if ($nonInTeam -or $nonRoles -contains 'System Administrator') { throw "$NonMemberUserEmail is a team member or a System Administrator; pick another non-member with -NonMemberUserEmail." }
+            # A refused or an empty read counts only when the same header is shown to act as the non-member.
+            $script:Step = '-MaskCheck: the control read (WhoAmI) as the non-member'
+            $who = Invoke-Dv -Path 'WhoAmI' -ExtraHeaders @{ MSCRMCallerID = "$($non.systemuserid)" } -NoRetry
+            if ([string]$who.UserId -ne [string]$non.systemuserid) { throw "The control read (WhoAmI) as the non-member did not return the non-member's id; the read of the test row is not judged." }
             $denied = $null; $row = $null
             $script:Step = "-MaskCheck: reading the test row of $Inventor as the non-member"
             # Only a refusal (403) says that the row can't be read; any other failure stops the check.
