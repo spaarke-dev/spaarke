@@ -177,6 +177,20 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 **Tests, must fire:** a planted violation per registered check; a fact kind without a loader rejects; a table closed to loads blocks. **Must not fire:** a clean row of each table. One query per fact kind, table and chunk.
 **Needs:** slices 4, 5 and 7, and the ruling on U1.
 
+**Cut into three pull requests (2026-12-29):**
+- **8a. Row values and double numbers.** `JOB/Stages/Rows/RowBinder.cs` and `BatchParentId.cs`; `SchemaCheck` uses the binder, so there is one conversion. A matter or project number twice in the batch rejects its rows (`invariant.I-11.number_duplicate_in_batch`).
+- **8b. Record rules.** The registry with its loaders, `InvariantCheck`, the U1 tests, `checkedAtVerify`. uac-r2's one read.
+- **8c. Field-mapping report, rule warnings, circles.**
+
+**Rules of the binder (8a):**
+- Input: the table, the staged values, the column metadata, the descriptor's lookups, and a function that finds a parent. Output: the bound columns, the batch parents apart, the deferred lookups apart, and refusals (column and code). It reads nothing, logs nothing, and never makes a reference by alternate key.
+- Blank values are left out. `$` members and landing columns are not bound.
+- A decimal, double or money column takes a decimal or a whole number; a whole-number column takes a whole decimal.
+- A date-only column gets the day as written; a user-local column the moment in UTC; a time-zone-independent column the wall-clock value as written. A column whose behaviour the metadata does not state is refused, and so is a multi-select choice.
+- A lookup to a row of the batch gives a `BatchParentId`, a type of its own without a conversion to `Guid` and without its number in `ToString`.
+
+**Decided by the main session:** a matter or project number that Spaarke already has rejects the row at validate, as the load would (8b). Rows on a circle of filing lookups are rejected and listed (8c). Rows under an event that Spaarke already has are rejected until task 037 brings the walk above an event; the section counts them on a line of their own (8b). A row that updates a record is not judged; it is counted and blocks until task 037.
+
 ### Slice 9: checks of the environment
 **Delivers:** the role check and the list of automations (sections 1.1 and 3.4).
 **Needs:** task 021's one derivation of the needed privileges.
