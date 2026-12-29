@@ -45,7 +45,7 @@ internal sealed record UnmappedCode(string Code, int Count, DateOnly FirstSeen, 
 /// right's window again. Events are resubmitted with the same source reference and candidate key, so the intake creates nothing new; only
 /// events older than the new window would not be offered again.</para>
 /// <para><b>Answers that could not be written.</b> One list per connector of the rights concerned (<see cref="ReadUnwrittenAsync"/>), with the day it first
-/// happened, so that a right that waits for long can be found. It holds no number and no reason. Losing the cache starts each right's time again.</para>
+/// happened, so that a right that waits for long is shown (<c>ReviewQueueService</c>). It holds no number and no reason. Losing the cache starts each right's time again.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>RecordSyncJob</c>'s watermark in the distributed cache and the
 /// per-instance job cursors (<c>SecureRootInheritanceJob</c>). (2) Extension: a per-instance cursor is lost on every restart and a connector
 /// cursor must survive one; the store is <see cref="ITenantCache"/> itself, this only names the keys. (3) Cost of doing nothing: every poll

@@ -1,5 +1,8 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.DataProtection;
+using Sprk.Bff.Api.Services.Rules.Connectors;
+using Sprk.Bff.Api.Services.Rules.Connectors.Odp;
+using Sprk.Bff.Api.Services.Rules.Connectors.Tsdr;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -40,23 +43,31 @@ internal sealed class ReviewQueueService
     /// <summary>The most rights asked about at once.</summary>
     internal const int RightsPerAsk = FactResolverCandidateAccess.RightsPerQuery;
 
+    /// <summary>A right is listed when more than this many days have passed since the first day its office's answer could not be written.</summary>
+    internal const int OfficeAnswerWaitDays = 7;
+
+    /// <summary>The office connectors, switched on or not: an answer that waits stays listed.</summary>
+    private static readonly string[] Connectors = [OdpPollerJob.Feed.ConnectorId, TsdrPollerJob.Feed.ConnectorId];
+
     /// <summary>The listing a continuation of the attention list is bound to. No scope and filter of the queue give this one.</summary>
     private const string AttentionListing = "attention";
 
     private readonly ICandidateStore _store;
     private readonly ICandidateAccess _access;
     private readonly ReviewQueueRelease _release;
+    private readonly ConnectorCursorStore _connectors;
     private readonly IDataProtector _protector;
     private readonly TimeProvider _time;
     private readonly ILogger<ReviewQueueService> _logger;
 
     public ReviewQueueService(
-        ICandidateStore store, ICandidateAccess access, ReviewQueueRelease release, IDataProtectionProvider dataProtection, TimeProvider time,
-        ILogger<ReviewQueueService> logger)
+        ICandidateStore store, ICandidateAccess access, ReviewQueueRelease release, ConnectorCursorStore connectors, IDataProtectionProvider dataProtection,
+        TimeProvider time, ILogger<ReviewQueueService> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _access = access ?? throw new ArgumentNullException(nameof(access));
         _release = release ?? throw new ArgumentNullException(nameof(release));
+        _connectors = connectors ?? throw new ArgumentNullException(nameof(connectors));
         ArgumentNullException.ThrowIfNull(dataProtection);
         _protector = dataProtection.CreateProtector(ReviewQueueCursor.Purpose);
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -219,7 +230,7 @@ internal sealed class ReviewQueueService
     /// <summary>
     /// One page of the cases whose right the caller can read (task 500b; docketing administrators only: the route's gate), or null for a continuation that is not
     /// this caller's. All rights are asked before a page is cut, so <see cref="AttentionPage.NotAllShown"/> does not depend on the page. The order is the candidate's
-    /// id, so nothing about a candidate can be read from its place.
+    /// id, or the right's where a case has no candidate, so nothing about a candidate can be read from its place.
     /// </summary>
     internal async Task<AttentionPage?> AttentionAsync(int pageSize, string? continuation, ClaimsPrincipal caller, CancellationToken ct)
     {
@@ -229,20 +240,46 @@ internal sealed class ReviewQueueService
             return null;
 
         var found = await _store.CasesAsync(ct).ConfigureAwait(false);
+        var (waiting, unread) = await OfficeAnswersWaitingAsync(ct).ConfigureAwait(false);
+        List<CandidateCase> cases = [.. found.Cases, .. waiting];
         var readable = new Dictionary<Guid, bool?>();
-        foreach (var rights in found.Cases.Select(c => c.RightId).Distinct().Chunk(RightsPerAsk))
+        foreach (var rights in cases.Select(c => c.RightId).Distinct().Chunk(RightsPerAsk))
             await AskAsync(rights, caller, readable, ct).ConfigureAwait(false);
         if (readable.Count > 0 && readable.Values.All(allowed => allowed is null))
             throw new CandidateUnavailableException("No read check answered.");
 
-        var shown = found.Cases.Where(c => readable[c.RightId] == true).ToList();
-        var following = shown.Where(c => after is null || c.CandidateId.CompareTo(after.Id) > 0)
-            .GroupBy(c => c.CandidateId).OrderBy(g => g.Key).Take(pageSize + 1).ToList();
+        var shown = cases.Where(c => readable[c.RightId] == true).ToList();
+        var following = shown.GroupBy(c => c.CandidateId ?? c.RightId).Where(g => after is null || g.Key.CompareTo(after.Id) > 0).OrderBy(g => g.Key).Take(pageSize + 1).ToList();
         var page = following.Take(pageSize).ToList();
         var next = following.Count > page.Count
             ? ReviewQueueCursor.Issue(_protector, holder, AttentionListing, new CandidatePosition(DateOnly.MinValue, page[^1].Key), _time.GetUtcNow())
             : null;
-        return new AttentionPage([.. page.SelectMany(g => g.OrderBy(c => c.Kind, StringComparer.Ordinal))], next, found.LeftOut || shown.Count < found.Cases.Count);
+        return new AttentionPage([.. page.SelectMany(g => g.OrderBy(c => c.Kind, StringComparer.Ordinal))], next, found.LeftOut || unread || shown.Count < cases.Count);
+    }
+
+    /// <summary>
+    /// The rights whose office answer could not be written for more than <see cref="OfficeAnswerWaitDays"/> days, one case each. <c>Unread</c>: a connector's list could
+    /// not be read, so there may be others.
+    /// </summary>
+    private async Task<(IReadOnlyList<CandidateCase> Cases, bool Unread)> OfficeAnswersWaitingAsync(CancellationToken ct)
+    {
+        var lastDay = Today.AddDays(-OfficeAnswerWaitDays);
+        var rights = new HashSet<Guid>();
+        var unread = false;
+        foreach (var connector in Connectors)
+        {
+            try
+            {
+                rights.UnionWith((await _connectors.ReadUnwrittenAsync(connector, ct).ConfigureAwait(false)).Where(e => e.Since < lastDay).Select(e => e.RightId));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                unread = true;
+                _logger.LogWarning("[RULES-REVIEW] a list of office answers that wait could not be read ({ExceptionType}).", ex.GetType().Name);
+            }
+        }
+
+        return ([.. rights.Select(right => new CandidateCase(null, CandidateCaseKind.OfficeAnswerWaiting, null, right))], unread);
     }
 
     // The routes refuse a caller without these claims before a read starts.

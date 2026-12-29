@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
@@ -7,7 +8,7 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue;
 
-// Task 500b: the cases a docketing administrator has to look at.
+// Task 500b: the cases a docketing administrator has to look at; task 502 adds the office answers that wait.
 public sealed partial class ReviewQueueTests
 {
     private CandidateCase Case(string kind = CandidateCaseKind.Deleted, Guid? candidate = null, Guid? right = null, string? reason = null)
@@ -92,7 +93,7 @@ public sealed partial class ReviewQueueTests
         pages.Select(p => p.Cases.Count).Should().Equal(4, 4, 2);
         pages.Should().OnlyContain(p => p.NotAllShown);
         pages.SelectMany(p => p.Cases).Select(c => (c.CandidateId, c.Kind)).Should()
-            .Equal(ids.Order().SelectMany(id => new[] { (id, CandidateCaseKind.EventNotTold), (id, CandidateCaseKind.ReviewerCannotRead) }));
+            .Equal(ids.Order().SelectMany(id => new[] { ((Guid?)id, CandidateCaseKind.EventNotTold), (id, CandidateCaseKind.ReviewerCannotRead) }));
     }
 
     [Fact(DisplayName = "500b must-fire: a continuation of the attention list belongs to its caller and to this list")]
@@ -115,5 +116,90 @@ public sealed partial class ReviewQueueTests
         _access.Faults = true;
 
         await FluentActions.Awaiting(() => AttentionAsync()).Should().ThrowAsync<CandidateUnavailableException>();
+    }
+
+    private const string Odp = "uspto-odp";
+    private const string Tsdr = "uspto-tsdr";
+
+    /// <summary>A right whose office answer could not be written since <paramref name="days"/> days ago, in the list of one connector.</summary>
+    private async Task WaitsAsync(Guid right, int days, string connector = Odp)
+    {
+        var lists = new ConnectorCursorStore(_cache);
+        List<ConnectorUnwritten> now = [.. await lists.ReadUnwrittenAsync(connector, CancellationToken.None), new ConnectorUnwritten(right, Today.AddDays(-days))];
+        await lists.WriteUnwrittenAsync(connector, now, CancellationToken.None);
+    }
+
+    private static CandidateCase Waiting(Guid right) => new(null, "officeAnswerWaiting", null, right);
+
+    [Theory(DisplayName = "502: a right whose office answer could not be written is listed when more than seven days have passed since the first one")]
+    [InlineData(Odp, 7, false)]
+    [InlineData(Odp, 8, true)]
+    [InlineData(Tsdr, 7, false)]
+    [InlineData(Tsdr, 8, true)]
+    public async Task Attention_ListsAnOfficeAnswerThatWaits_AfterSevenDays(string connector, int days, bool isListed)
+    {
+        await WaitsAsync(Cand.Right, days, connector);
+
+        var page = await AttentionAsync();
+
+        page.Should().BeEquivalentTo(new AttentionPage(isListed ? [Waiting(Cand.Right)] : [], null, false));
+        JsonSerializer.Serialize(page, JsonSerializerOptions.Web).Should().NotContain(connector).And.NotContain($"{Today.AddDays(-days):yyyy-MM-dd}");
+    }
+
+    [Fact(DisplayName = "502: a right that waits in the lists of both connectors is one case, beside the cases of its candidates")]
+    public async Task Attention_ListsARightOfBothConnectorsOnce()
+    {
+        await WaitsAsync(Cand.Right, 8);
+        await WaitsAsync(Cand.Right, 30, Tsdr);
+        var other = Case();
+
+        (await AttentionAsync())!.Cases.Should().BeEquivalentTo([other, Waiting(Cand.Right)]);
+    }
+
+    [Theory(DisplayName = "502 must-not-fire: an office answer that waits for a right the caller cannot read, or that has no answer to the check, is only said to be there")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Attention_OfAnotherRightsOfficeAnswer_IsOneFlag(bool faults)
+    {
+        await WaitsAsync(Cand.Right, 8);
+        await WaitsAsync(Cand.OtherRight, 8);
+        (faults ? _access.FaultedRights : _access.Walled).Add(Cand.OtherRight);
+
+        (await AttentionAsync()).Should().BeEquivalentTo(new AttentionPage([Waiting(Cand.Right)], null, true));
+    }
+
+    [Theory(DisplayName = "502 must-fire: when a connector's list cannot be read the other cases are shown, the flag is set and the log has the exception's type only")]
+    [InlineData(Odp, Tsdr)]
+    [InlineData(Tsdr, Odp)]
+    public async Task Attention_WhenAListCannotBeRead_ShowsTheOthers(string failing, string other)
+    {
+        var shown = Case();
+        await WaitsAsync(Cand.Right, 8, other);
+        await WaitsAsync(Cand.OtherRight, 8, failing);
+        _cache.FailGet = key => key.StartsWith(failing, StringComparison.Ordinal);
+
+        var page = await AttentionAsync();
+
+        page!.Cases.Should().BeEquivalentTo([shown, Waiting(Cand.Right)]);
+        page.NotAllShown.Should().BeTrue();
+        _log.Lines.Should().ContainSingle().Which.Should().Contain(nameof(TimeoutException)).And.NotContain(failing);
+    }
+
+    [Fact(DisplayName = "502 must-fire: the pages go on from a candidate's case to a right's and back, each once")]
+    public async Task Attention_PagesAcrossCandidatesAndRights()
+    {
+        // In the order of the list: a candidate, a right, a candidate, a right.
+        var ids = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).Order().ToList();
+        Case(CandidateCaseKind.EventNotTold, ids[0]);
+        await WaitsAsync(ids[1], 8);
+        Case(CandidateCaseKind.EventNotTold, ids[2]);
+        await WaitsAsync(ids[3], 8, Tsdr);
+        var pages = new List<AttentionPage>();
+        do
+            pages.Add((await AttentionAsync(1, pages.LastOrDefault()?.Continuation))!);
+        while (pages[^1].Continuation is not null && pages.Count < 10);
+
+        pages.Select(p => p.Cases.Single()).Select(c => (c.CandidateId ?? c.RightId, c.CandidateId is null)).Should()
+            .Equal((ids[0], false), (ids[1], true), (ids[2], false), (ids[3], true));
     }
 }

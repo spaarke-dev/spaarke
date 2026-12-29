@@ -22,11 +22,13 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Connectors;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue;
 using Xunit;
@@ -90,6 +92,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         builder.Services.AddSingleton<IClaimsTransformation>(new CallerClaims(() => Caller));
         builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
         builder.Services.AddRulesModule();
+        builder.Services.AddSingleton(FeedWorld.NewCache()); // the office connectors' lists
         Sources.AddTo(builder.Services);
 
         if (!standIns)
@@ -1487,6 +1490,31 @@ public sealed class ReviewQueueAttentionAuthTests : IClassFixture<RulesHostFixtu
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await response.Content.ReadAsStringAsync()).Should().Contain(GateCodes.Unavailable).And.NotContain("\"cases\"");
+    }
+
+    [Fact(DisplayName = "502: an office answer that waits is answered with its candidate id written as null, and with the kind and the right only")]
+    public async Task AnOfficeAnswerThatWaits_HasANullCandidateId()
+    {
+        _fixture.Candidates = new InMemoryCandidateStore();
+        _fixture.CandidateAccess = new FakeCandidateAccess();
+        var right = Guid.NewGuid();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var lists = scope.ServiceProvider.GetRequiredService<ConnectorCursorStore>();
+        await lists.WriteUnwrittenAsync("uspto-odp", [new ConnectorUnwritten(right, DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-9))], CancellationToken.None);
+        try
+        {
+            var response = await client.GetAsync(Url);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            JsonDocument.Parse(body).RootElement.GetProperty("cases").GetRawText().Should()
+                .Be($"[{{\"candidateId\":null,\"kind\":\"officeAnswerWaiting\",\"reason\":null,\"rightId\":\"{right:D}\"}}]");
+        }
+        finally
+        {
+            await lists.WriteUnwrittenAsync("uspto-odp", [], CancellationToken.None);
+        }
     }
 
     [Theory(DisplayName = "500b must-fire: a page size or continuation the route does not take is 400")]

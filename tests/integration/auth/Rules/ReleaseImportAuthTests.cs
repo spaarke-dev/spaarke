@@ -53,6 +53,9 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
     /// <summary>The docket candidate store of this test (task 501); null = the one the host registers.</summary>
     internal ICandidateStore? Candidates { get; set; }
 
+    /// <summary>The read check of this test (task 502); null = the one the host registers.</summary>
+    internal ICandidateAccess? CandidateAccess { get; set; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
@@ -61,6 +64,9 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
             var registeredCandidates = RegisteredDefault.Of<ICandidateStore>(services);
             services.RemoveAll<ICandidateStore>();
             services.AddScoped(sp => Candidates ?? registeredCandidates(sp));
+            var registeredAccess = RegisteredDefault.Of<ICandidateAccess>(services);
+            services.RemoveAll<ICandidateAccess>();
+            services.AddScoped(sp => CandidateAccess ?? registeredAccess(sp));
             services.RemoveAll<ReleaseImporter>();
             services.RemoveAll<RuleStore>();
             services.AddScoped(_ => Rig.Importer);
@@ -93,6 +99,7 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
         SettingsRows = new RuleSetFake();
         CallerSystemUser = RulesStoreRig.ActingUser;
         Candidates = null;
+        CandidateAccess = null;
         Probe.Reset();
         Roles = DirectAdministrator();
         Reset();
