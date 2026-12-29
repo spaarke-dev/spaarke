@@ -9,7 +9,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Agreed at this commit:** uac-r2, intake, rules-engine (with rre-414, rre-408b), word-add-in, data-onboarding, ai-consolidation, ontology, mcp-r3, admin monitoring.
 - **Deploy:** `-SkipBuild` from `C:\wtbffe-edbca08cb3`, 02:17:16Z to 02:19:07Z. Read-back 02:19:14Z: commit matches, on master, healthz 200, dataverse 200, anonymous 401; 245 settings; RQST-0031 unchanged.
 - **Rollback:** 108, snapshot `C:\wtbffe-edbca08cb3\deploy\rollback\wwwroot-20261229T015313Z`, only for a real fault, `CommunicationPostSend` empty first, and ONLY when no intake run is held at Return with "ad" or "wd" in `sprk_processingjob.sprk_stagestatus`, RQST-0031 is not between approval and Returned, onboarding's three batch columns are not on dev and `FiledEmailContainerSince` is unset.
-- **Open:** the watch to 02:50Z; mcp-r3 (Copilot), ai-consolidation (two browser checks), intake (read-only look); one Outlook save with an attachment ending Completed; tomorrow: nightly signal jobs recorded (ontology).
+- **Passed:** intake's read-only look (02:20Z); ai-consolidation's Analysis check (earlier conversation returns; playbook run status NOT checked live, no screen calls it).
+- **Open:** the watch to 02:50Z; mcp-r3 (Copilot); a return on this build (RQST-0031); one Outlook save with an attachment ending Completed; tomorrow: nightly signal jobs recorded (ontology).
 
 ## 2026-12-28 — Console and four wizard pages from `f74ba49091ef93b806aa8fa190e9bbd376b710a5`: LIVE on dev
 
