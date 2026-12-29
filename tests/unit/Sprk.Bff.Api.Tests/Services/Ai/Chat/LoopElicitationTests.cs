@@ -1,10 +1,12 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
@@ -199,6 +201,10 @@ public class LoopElicitationTests
         var dispatcher = new RecordingDispatchOrchestrator();
         var tool = CreateTool(session.SessionId, dispatcher, BindingCaptureMode.LoopElicitation,
             out var binding);
+        const string document = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        var request = new DefaultHttpContext();
+        _ = new HttpContextAccessor { HttpContext = request };
+        SessionContentRestore.UseSources(request, [document]);
 
         var result = await tool.InvokeAsync(new AIFunctionArguments { ["title"] = "Review NDA issues" });
 
@@ -222,6 +228,7 @@ public class LoopElicitationTests
         pending!.Kind.Should().Be(PendingPlanManager.GateKindElicitation);
         pending.ToolId.Should().Be(tool.Name);
         pending.ArgsJson.Should().Contain("Review NDA issues");
+        pending.DocumentRef.Should().Be(document, "the turn that wrote the arguments uses that document");
     }
 
     [Fact]
@@ -458,6 +465,7 @@ public class LoopElicitationTests
         services.AddScoped(_ => dispatcher);
         services.AddScoped(_ => _pendingManager);
         services.AddScoped(_ => _sessionManager);
+        services.AddHttpContextAccessor();
 
         return new BindingCapabilityTool(
             binding,

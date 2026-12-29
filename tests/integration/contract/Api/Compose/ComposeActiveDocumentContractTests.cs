@@ -136,6 +136,55 @@ public sealed class ComposeActiveDocumentContractTests : IClassFixture<ComposeAc
         after.ActiveDocument.FileName.Should().Be("Row Name.docx");
     }
 
+    [Fact]
+    public async Task PostActiveDocument_AStoredDocument_IsRecordedOnItsDocumentSession_AndAnUploadedFileClearsIt()
+    {
+        const string fileId = "uploaded-file-of-the-chat";
+        var sessionId = await SeedOwnedSessionAsync();
+        var chat = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, sessionId);
+        await _fixture.Sessions.UpdateSessionCacheAsync(chat! with
+        {
+            UploadedFiles = [new ChatSessionFile(fileId, "browse.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 64, $"{fileId}_s_0", DateTimeOffset.UtcNow)],
+        });
+        var documentSessionId = Guid.NewGuid().ToString("D");
+        var documentId = Guid.NewGuid();
+        CallerReadOf(documentId, DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+        {
+            sprk_documentid = documentId.ToString("D"),
+            sprk_graphitemid = "item-of-the-row",
+            sprk_graphdriveid = "drive-of-the-row",
+        })));
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        (await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, documentId = documentId.ToString("D"), documentSessionId }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var documentSession = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId);
+        SessionLedger.DocumentRefOf(documentSession!).Should().Be(documentId.ToString("D"), "its drafts belong to the document just read as the caller");
+
+        (await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, sessionFileId = fileId, documentSessionId }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        documentSession = await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId);
+        SessionLedger.DocumentRefOf(documentSession!).Should().Be(SessionLedger.NoDocument);
+    }
+
+    [Fact]
+    public async Task PostActiveDocument_ForADocumentSessionThatIsDeleted_Is404_AndTheDocumentSessionStaysDeleted()
+    {
+        var sessionId = await SeedOwnedSessionAsync();
+        var documentSessionId = await SeedOwnedSessionAsync();
+        await _fixture.Sessions.DeleteSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId);
+        using var client = _fixture.CreateAuthenticatedClient();
+
+        var response = await client.PostAsJsonAsync("/api/compose/active-document", new { sessionId, sessionFileId = "file", documentSessionId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.deleted");
+        (await _fixture.Sessions.GetSessionAsync(ComposeActiveDocumentFixture.TenantId, documentSessionId)).Should().BeNull();
+    }
+
     public static TheoryData<string> UnreadableOutcomes => new() { "not-found", "forbidden", "read-fault", "read-throws" };
 
     [Theory]

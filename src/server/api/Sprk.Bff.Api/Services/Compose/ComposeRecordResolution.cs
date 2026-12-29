@@ -22,6 +22,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Documents;
 
 namespace Sprk.Bff.Api.Services.Compose;
@@ -117,7 +118,18 @@ internal sealed class ComposeRecordResolution
             LastActivity = DateTimeOffset.UtcNow,
         };
 
-        await _sessions!.UpdateSessionCacheAsync(rebound, ct).ConfigureAwait(false);
+        try
+        {
+            await _sessions!.UpdateSessionCacheAsync(rebound, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
+        {
+            // As a missing session (b): the document is saved, and there is no session to bind it to.
+            _logger.LogWarning(
+                "Compose: session {SessionId} was deleted during the rebind (tenant={TenantId})", sessionId, tenantId);
+            return null;
+        }
+
         return rebound;
     }
 

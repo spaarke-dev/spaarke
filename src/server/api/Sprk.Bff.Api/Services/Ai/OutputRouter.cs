@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -132,6 +133,7 @@ public sealed class OutputRouter : IOutputRouter
     private readonly IEmailDispositionSender? _emailSender;
     private readonly IWorkProductRecordPersister? _workProductPersister;
     private readonly PublicContracts.IActionSeam? _actionSeam;
+    private readonly IHttpContextAccessor? _httpContextAccessor;
 
     /// <param name="sessionManager">Session persistence seam (the ledger write path).</param>
     /// <param name="logger">Logger (identifiers only per NFR-07).</param>
@@ -155,18 +157,24 @@ public sealed class OutputRouter : IOutputRouter
     /// when null (bare test construction), the notification leg fails LOUDLY at routing
     /// time — never a silent skip.
     /// </param>
+    /// <param name="httpContextAccessor">
+    /// The request that writes the entry: the entry also belongs to what that request used
+    /// (<see cref="SessionContentRestore.DocumentRefOfNewRow"/>).
+    /// </param>
     public OutputRouter(
         ChatSessionManager sessionManager,
         ILogger<OutputRouter> logger,
         IEmailDispositionSender? emailSender = null,
         IWorkProductRecordPersister? workProductPersister = null,
-        PublicContracts.IActionSeam? actionSeam = null)
+        PublicContracts.IActionSeam? actionSeam = null,
+        IHttpContextAccessor? httpContextAccessor = null)
     {
         _sessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _emailSender = emailSender;
         _workProductPersister = workProductPersister;
         _actionSeam = actionSeam;
+        _httpContextAccessor = httpContextAccessor;
     }
 
     /// <inheritdoc />
@@ -201,6 +209,7 @@ public sealed class OutputRouter : IOutputRouter
             Disposition = binding.Disposition.ToLedgerValue(),
             Payload = capped.Payload,
             SourceRefs = sourceRefs is { Count: > 0 } ? sourceRefs : null,
+            DocumentRef = SessionContentRestore.DocumentRefOfNewRow(_httpContextAccessor?.HttpContext, session),
             CreatedAt = DateTimeOffset.UtcNow,
         };
 

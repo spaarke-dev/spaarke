@@ -36,9 +36,13 @@ import {
   DismissCircle16Filled,
   WarningRegular,
 } from "@fluentui/react-icons";
-import { WidgetErrorBoundary } from "@spaarke/ui-components";
-import type { WorkspaceTab } from "./WorkspaceTabManager";
+import { EmptyState, WidgetErrorBoundary } from "@spaarke/ui-components";
+import { ContentStateMessage } from "@spaarke/ui-components/components/ContentStateMessage";
+import { ComposeDraftTabContext, ComposeUnsavedWorkContext, NO_DRAFT_TAB } from "@spaarke/compose-components/context/composeDraftTab";
+import { distinctTabId, type WorkspaceTab } from "./WorkspaceTabManager";
+import { RestoredSearchTab } from "./RestoredSearchTab";
 import { withSearchHitOpener } from "./searchHitOpener";
+import { isGeneratedType } from "./sessionTabContentRules";
 import type { WorkspaceWidgetProps } from "@spaarke/ai-widgets";
 
 // NOTE (task 098 — 2026-05-22): the per-tab pin button was removed from
@@ -291,6 +295,8 @@ const useStyles = makeStyles({
 // ---------------------------------------------------------------------------
 
 export interface WorkspaceTabManagerComponentProps {
+  /** The chat session the tabs are open in, when there is one. */
+  sessionId?: string | null;
   /** Current ordered list of tabs from WorkspaceTabManager.getSnapshot(). */
   tabs: WorkspaceTab[];
   /** Id of the currently active tab, or null if no tabs exist. */
@@ -307,6 +313,15 @@ export interface WorkspaceTabManagerComponentProps {
    * (e.g. isolated unit tests).
    */
   onTabDataChange?: (tabId: string, patch: unknown) => void;
+
+  /** Called when a widget has loaded its content and knows the title of it (see `WorkspaceWidgetProps.onTitleChange`). */
+  onTabTitleChange?: (tabId: string, title: string) => void;
+  /** Called when a Compose editor in the tab, also one inside a layout, starts or stops to hold unsaved work. */
+  onTabUnsavedWorkChange?: (tabId: string, hasUnsavedWork: boolean, shownDraftId?: string) => void;
+  /** Asks the server again for a tab it returned without content. */
+  onTabTryAgain?: (tabId: string) => void;
+  /** The tabs for which such a request is under way. */
+  tryingTabIds?: readonly string[];
 
   /**
    * When true, suppress the tab-bar strip and render only the active
@@ -343,6 +358,7 @@ export interface WorkspaceTabManagerComponentProps {
 // ---------------------------------------------------------------------------
 
 interface ActiveWidgetContentProps {
+  sessionId?: string | null;
   tab: WorkspaceTab;
   styles: ReturnType<typeof useStyles>;
   /**
@@ -353,19 +369,72 @@ interface ActiveWidgetContentProps {
   isActiveTab?: boolean;
   /** Task 025 (FR-09) — see WorkspaceTabManagerComponentProps.onTabDataChange. */
   onTabDataChange?: (tabId: string, patch: unknown) => void;
+  onTabTitleChange?: (tabId: string, title: string) => void;
+  onTabUnsavedWorkChange?: (tabId: string, hasUnsavedWork: boolean, shownDraftId?: string) => void;
+  onTabTryAgain?: (tabId: string) => void;
+  isTrying?: boolean;
+}
+
+/** The question of a restored search tab, which holds no results. */
+function questionToRunAgain(tab: WorkspaceTab): string | null {
+  if (tab.widgetType !== "SearchResults") return null;
+  const query = (tab.widgetData as { query?: unknown } | null)?.query;
+  return typeof query === "string" && query.trim().length > 0 ? query : null;
 }
 
 function ActiveWidgetContent({
+  sessionId,
   tab,
   styles,
   isActiveTab = true,
   onTabDataChange,
+  onTabTitleChange,
+  onTabUnsavedWorkChange,
+  onTabTryAgain,
+  isTrying,
 }: ActiveWidgetContentProps): React.JSX.Element {
+  const tabId = tab.id;
+  const reportUnsavedWork = React.useCallback(
+    (hasUnsavedWork: boolean, shownDraftId?: string): void => onTabUnsavedWorkChange?.(tabId, hasUnsavedWork, shownDraftId),
+    [tabId, onTabUnsavedWorkChange]
+  );
+
+  // The server returned the tab without its content.
+  if (tab.state) {
+    return (
+      <div className={styles.loadingState}>
+        <ContentStateMessage
+          state={tab.state}
+          onTryAgain={onTabTryAgain ? () => onTabTryAgain(tab.id) : undefined}
+          isTrying={isTrying}
+        />
+      </div>
+    );
+  }
+
   // Loading — registry promise not yet resolved.
   if (tab.isLoading || tab.Component === null) {
     return (
       <div className={styles.loadingState}>
         <Spinner size="medium" label={`Loading ${tab.displayName}…`} />
+      </div>
+    );
+  }
+
+  // A generated result is not kept with a tab: a search runs again, any other result is run again by the person.
+  if (tab.restored && isGeneratedType(tab.widgetType)) {
+    const query = questionToRunAgain(tab);
+    return (
+      <div className={styles.loadingState}>
+        {query && onTabDataChange ? (
+          <RestoredSearchTab query={query} onResults={(data) => onTabDataChange(tab.id, data)} />
+        ) : (
+          <EmptyState
+            size="compact"
+            heading="This result is not kept"
+            description="Run it again from the Assistant to see it. You can close this tab."
+          />
+        )}
       </div>
     );
   }
@@ -393,19 +462,27 @@ function ActiveWidgetContent({
   // and blanks the whole SpaarkeAi page.
   return (
     <div className={styles.widgetWrapper}>
+      {/* Each tab has its own boundary and widget: the failure or the state of one tab never shows in another. */}
       <WidgetErrorBoundary
+        key={tab.id}
         widgetType={tab.widgetType}
         displayName={tab.displayName}
         surface="SpaarkeAi"
       >
-        <Widget
-          data={widgetData}
-          widgetType={tab.widgetType}
-          isLoading={false}
-          tabId={tab.id}
-          isActiveTab={isActiveTab}
-          onDataChange={onDataChange}
-        />
+        {/* An editor in the tab, also one inside a layout, gets back only the unsaved text written in this tab. */}
+        <ComposeDraftTabContext.Provider value={distinctTabId(tab.id, sessionId) ?? NO_DRAFT_TAB}>
+          <ComposeUnsavedWorkContext.Provider value={reportUnsavedWork}>
+            <Widget
+              data={widgetData}
+              widgetType={tab.widgetType}
+              isLoading={false}
+              tabId={tab.id}
+              isActiveTab={isActiveTab}
+              onDataChange={onDataChange}
+              onTitleChange={onTabTitleChange ? (title: string): void => onTabTitleChange(tab.id, title) : undefined}
+            />
+          </ComposeUnsavedWorkContext.Provider>
+        </ComposeDraftTabContext.Provider>
       </WidgetErrorBoundary>
     </div>
   );
@@ -423,11 +500,16 @@ function ActiveWidgetContent({
  * onTabClose) so WorkspacePane can update the manager and pass new props down.
  */
 export function WorkspaceTabManagerComponent({
+  sessionId,
   tabs,
   activeTabId,
   onTabChange,
   onTabClose,
   onTabDataChange,
+  onTabTitleChange,
+  onTabUnsavedWorkChange,
+  onTabTryAgain,
+  tryingTabIds = [],
   hideTabBar = false,
   composeReviewRunning = false,
 }: WorkspaceTabManagerComponentProps): React.JSX.Element {
@@ -744,10 +826,15 @@ export function WorkspaceTabManagerComponent({
               aria-hidden={!isActiveComposeTab}
             >
               <ActiveWidgetContent
+                sessionId={sessionId}
                 tab={composeTab}
                 styles={styles}
                 isActiveTab={isActiveComposeTab}
                 onTabDataChange={onTabDataChange}
+                onTabTitleChange={onTabTitleChange}
+                onTabUnsavedWorkChange={onTabUnsavedWorkChange}
+                onTabTryAgain={onTabTryAgain}
+                isTrying={tryingTabIds.includes(composeTab.id)}
               />
             </div>
           );
@@ -755,10 +842,15 @@ export function WorkspaceTabManagerComponent({
 
         {activeTab !== null && !activeIsCompose ? (
           <ActiveWidgetContent
+            sessionId={sessionId}
             tab={activeTab}
             styles={styles}
             isActiveTab
             onTabDataChange={onTabDataChange}
+            onTabTitleChange={onTabTitleChange}
+            onTabUnsavedWorkChange={onTabUnsavedWorkChange}
+            onTabTryAgain={onTabTryAgain}
+            isTrying={tryingTabIds.includes(activeTab.id)}
           />
         ) : activeTab === null ? (
           <div className={styles.errorState}>

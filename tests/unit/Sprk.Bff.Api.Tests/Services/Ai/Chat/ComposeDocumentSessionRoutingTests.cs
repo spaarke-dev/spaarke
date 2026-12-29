@@ -68,6 +68,25 @@ public class ComposeDocumentSessionRoutingTests
             "the compose dispatch must NOT land in the chat session when a document session is registered");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvokeAsync_ComposeDispositionBinding_DispatchesToADocumentSessionOfTheSameOwnerOnly(bool sameOwner)
+    {
+        var (chatSessionId, documentSessionId) = (Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        await SeedSessionAsync(documentSessionId, activeDocument: null, owner: sameOwner ? TestSessionOwner.Oid : Guid.NewGuid().ToString("D"));
+        await SeedSessionAsync(chatSessionId, new ActiveDocumentIdentity(
+            Source: ActiveDocumentIdentity.SourceComposeDirect,
+            SessionFileId: "file-1",
+            DocumentSessionId: documentSessionId));
+        var dispatcher = new RecordingDispatchOrchestrator();
+
+        await CreateTool(chatSessionId, dispatcher, BindingDisposition.Compose)
+            .InvokeAsync(new AIFunctionArguments { ["revisionIntent"] = "improve-clarity" });
+
+        dispatcher.LastRequest!.SessionId.Should().Be(sameOwner ? documentSessionId : chatSessionId);
+    }
+
     [Fact]
     public async Task InvokeAsync_ComposeDispositionBindingWithNoDocumentSessionRegistered_FailsSoftToChatSession()
     {
@@ -162,7 +181,7 @@ public class ComposeDocumentSessionRoutingTests
     // Helpers
     // =========================================================================
 
-    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument)
+    private async Task SeedSessionAsync(string sessionId, ActiveDocumentIdentity? activeDocument, string? owner = null)
     {
         var now = DateTimeOffset.UtcNow;
         var session = new ChatSession(
@@ -174,7 +193,7 @@ public class ComposeDocumentSessionRoutingTests
             LastActivity: now,
             Messages: new List<Sprk.Bff.Api.Models.Ai.Chat.ChatMessage>())
         {
-            OwnerOid = TestSessionOwner.Oid,
+            OwnerOid = owner ?? TestSessionOwner.Oid,
             ActiveDocument = activeDocument,
         };
         await _sessionManager.UpdateSessionCacheAsync(session);

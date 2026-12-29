@@ -21,7 +21,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.Chat;
 /// - Archive triggers when message count &gt;= 50 (<see cref="ChatHistoryManager.ArchiveThreshold"/>).
 /// - <see cref="ChatHistoryManager.GetHistoryAsync"/> returns from the Redis hot path.
 /// - Ledger-output digest coverage (ADR-040 / FR-P0-02): compaction digests include
-///   per-output summaries with preserved <c>{bindingId}@t{n}</c> keys, on both the
+///   one line per output (key, disposition, use-case id; nothing of the payload) with preserved <c>{bindingId}@t{n}</c> keys, on both the
 ///   summarisation and archive paths; sessions without outputs keep the pre-ledger
 ///   digest shape unchanged.
 /// - Confirmed-vs-fire-and-forget Cosmos write selection (FR-D2, task 030): messages[0]
@@ -382,7 +382,7 @@ public class ChatHistoryManagerTests
     // =========================================================================
 
     [Fact]
-    public async Task TriggerSummarisationAsync_WithLedgerOutputs_DigestIncludesOutputKeysDispositionsAndSnippets()
+    public async Task TriggerSummarisationAsync_WithLedgerOutputs_DigestHasKeyDispositionAndUseCaseOfEachOutput_AndNothingOfItsPayload()
     {
         // Arrange — session at summarisation size with two ledger outputs
         var session = CreateTestSession(messageCount: 15) with
@@ -401,15 +401,15 @@ public class ChatHistoryManagerTests
         await _sut.TriggerSummarisationAsync(session);
 
         // Assert — each output line preserves the addressable {bindingId}@t{n} key
-        // and carries disposition + uc id + content snippet
+        // and carries disposition + uc id, and nothing of the payload
         capturedSummary().Should().NotBeNull();
         var digest = capturedSummary()!;
         digest.Should().Contain("summarize-binding@t1");
         digest.Should().Contain("[work_product]");
-        digest.Should().Contain("Key obligations: renewal auto-extends unless cancelled.");
+        digest.Should().NotContain("Key obligations");
         digest.Should().Contain("loop@t3");
         digest.Should().Contain("[informational]");
-        digest.Should().Contain("The venue clause favors the counterparty.");
+        digest.Should().NotContain("venue clause");
         digest.Should().Contain("uc.test.capability");
     }
 
@@ -432,7 +432,7 @@ public class ChatHistoryManagerTests
     }
 
     [Fact]
-    public async Task AddMessageAsync_AtSummarisationThreshold_PersistedDigestIncludesOutputSummaries()
+    public async Task AddMessageAsync_AtSummarisationThreshold_PersistedDigestNamesTheOutputs()
     {
         // Arrange — full public path: 14 messages + one ledger output; the 15th
         // message triggers compaction, and the persisted digest must keep the
@@ -456,7 +456,7 @@ public class ChatHistoryManagerTests
         digest.Should().NotBeNull();
         digest.Should().Contain("draft-binding@t2");
         digest.Should().Contain("[email]");
-        digest.Should().Contain("Draft to opposing counsel");
+        digest.Should().NotContain("opposing counsel");
     }
 
     [Fact]
@@ -481,34 +481,7 @@ public class ChatHistoryManagerTests
         digest.Should().NotBeNull();
         digest.Should().StartWith("[ARCHIVED");
         digest.Should().Contain("summarize-binding@t7");
-        digest.Should().Contain("Archived-session summary output.");
-    }
-
-    [Fact]
-    public async Task TriggerSummarisationAsync_WithOversizedOutputPayload_SnippetIsCappedNotFullPayload()
-    {
-        // Arrange — the digest summarizes; the ledger entry remains the full payload.
-        // A payload far beyond the snippet cap must not be embedded verbatim.
-        var longText = new string('x', 5000);
-        var session = CreateTestSession(messageCount: 15) with
-        {
-            Outputs = new[]
-            {
-                CreateTestOutput("summarize-binding", turn: 1, disposition: "work_product",
-                    payloadJson: JsonSerializer.Serialize(new { summary = longText }))
-            }
-        };
-        var capturedSummary = SetupRepoDefaultsCapturingSummary();
-
-        // Act
-        await _sut.TriggerSummarisationAsync(session);
-
-        // Assert — key preserved, payload capped
-        var digest = capturedSummary();
-        digest.Should().NotBeNull();
-        digest.Should().Contain("summarize-binding@t1");
-        digest.Should().NotContain(longText);
-        digest!.Length.Should().BeLessThan(1000);
+        digest.Should().NotContain("Archived-session");
     }
 
     // Task 053 (FR-B-04): the live-turn ledger-outputs context tests moved to
