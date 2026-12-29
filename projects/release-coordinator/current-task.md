@@ -1,14 +1,14 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~15:50Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-29 ~17:05Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing is being deployed. Build 110 `314d0cb403` LIVE since 12:13Z, watch passed; Console and ten pages from `edbca08cb3` |
-| **Next action** | The owner's answer on the Docketing row, then the Console publish; RQST-0031 (then the engine image swap); spa-r4's second walk |
+| **Active** | Preparing server build 111 at `a8c6a2a492`. Build 110 `314d0cb403` LIVE; Console `ae92ff8e48` with the Docketing row LIVE since 16:58Z; ten pages from `edbca08cb3` |
+| **Next action** | Build 111 with the Console of the same commit (#4884 conditions): gates, AGREEs, a time told to the owner first. The look at Docketing after the owner's sign-in in this pane. RQST-0031 (then the engine image swap) |
 | **Not to do** | Nothing at ACME. No ACME cut commit before #4482's fix is merged and checked on dev; no build with it to an environment without the nine columns (dev has them). No antivirus change |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -16,7 +16,7 @@
 ## Queue, in this order
 
 1. After build 110: the status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in); spa-r4's second walk (owner's yes and portal sign-in).
-2. **Docketing as a workspace** (rre-601): both merged, #4871 `63a6025c54` and #4874 `ae92ff8e48`; client only. HELD until the owner answers on the layout row (item 25), because a Console without the row leaves Docketing with no way in. Then publish the Console at `ae92ff8e48` or later (gate met: full tests green on `8da470be79`, only client changes after it, all push runs on `ae92ff8e48` green; its Console bundle is built), the row directly after it; steps and checklist in `notes/conditions.md`. The look at the PCF forms still needs the owner's sign-in here.
+2. **Docketing as a workspace**: LIVE 16:58Z (Console `ae92ff8e48` and the row). Open: the look, items 1 to 6 in `notes/conditions.md`; it needs the owner's sign-in in this session's browser pane, as does the look at the PCF forms.
 3. **Engine image swap** (owner's yes here 2026-12-24, after the NDA test passed): only on intake's word that the test has ended and passed; command, digests and steps in `notes/conditions.md`; tell contracts-r2's successor specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b` and intake.
 4. **PCFs:** all eight live since 16:51Z; the look at a Document, Message and Matter form waits for the owner's sign-in in this session's browser pane (`recs.py` in scratch prints links).
 5. **Server build 111**, not dated. Cut it from a SHA BEFORE IP's branch merges (conditions.md, last section); planned: `a8c6a2a492` (contains everything below, none of IP's branch). Merged since 110: #4881 `9bc45a2114` (rre-408b), #4872 `28fdba1338` (system alerts part 2b, `SystemAlerts:Enabled` stays unset), #4885 `32948d8c62` (mcp-r3: wording of the update tool); #4880 and #4886 `ba511eff6d` only the onboarding job. Full unit tests on `58a80c01f2` were still running at 15:47Z. #4884 `58a80c01f2` (ai-consolidation, deploy requested 14:5xZ; conditions in `notes/conditions.md`, "Reopened chat sessions"). From #4884 on, a build waits for the Console, so for the owner's answer on item 25. A build without it can only be cut at `28fdba1338` or `32948d8c62`. #4887 `a8c6a2a492` (messaging: three email fixes, server only, no setting; tell it build number and commit when live). Coming, not in this cut unless it merges before IP's branch: #4841 (ebilling, after its publish test; no restart during that test), IP's branch (stop condition: count creating Actions first; timeline widget before the server or together with it). `Rules:Interpreter:*` stays unset. Tell intake before every restart while RQST-0031 is open.
@@ -46,7 +46,8 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | BFF | Build 110 `314d0cb4033b2c3bdbbc6a0a051af965693a23b7`, since 2026-12-29 12:13Z, 245 settings | Build 109, `C:/wtbffe-314d0cb403/deploy/rollback/wwwroot-20261229T115534Z`; conditions in the deploy log |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-bd39b306fe`, 2026-12-28 10:37:05Z | Tag `external-spa-dev-rollback-604e525e59` |
-| Console and ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
+| Console | `ae92ff8e48`, 2026-12-29 16:58Z, `05da6126723a` | `sprk_spaarkeai-20261229T025329Z.html` and delete the row "Docketing" |
+| Ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
 | Control plane (API and Worker) | `2b99622153`, 2026-12-26 16:54Z | Only while no run has started with it (H7b version 19): swap the API slots back (staging holds `8e32dd6d35`), redeploy the Worker at `8e32dd6d35`. After a run, fix forward |
@@ -86,7 +87,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 The rest of task 511 waits for RQST-0031 too.
 
 24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: #4872 merged on the owner's yes (13:41Z). New: start building the admin commands for held emails (list, send again, remove)? (recommend yes; building only). messaging fixes its three email bugs ("Yes fix it", 13:41Z).
-25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: may the Docketing entry go into the workspace list on dev, seen by everybody there, right after the Console publish (recommend yes; without it Docketing has neither a button nor an entry).
+25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: ANSWERED "Yes, add it" (16:55Z), done.
 26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: ANSWERED 13:39Z: its branch goes to master after the filing type and parent protection; then the notes in conditions.md on the timeline widget and the creating-Action count apply.
 27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: done: #4884 merged 14:56Z (`58a80c01f2`), waits for build 111.
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.

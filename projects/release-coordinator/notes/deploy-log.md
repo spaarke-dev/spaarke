@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-29 — Console from `ae92ff8e4876e9fbb71a651ce4cbfb64bd332ae6` and the "Docketing" workspace row: LIVE on dev, look OPEN
+
+- **Asked by:** rre-601 (#4871, #4874). The owner's yes to the row, "Yes, add it", 16:55Z in rre-601's session, read in its transcript.
+- **Content:** Docketing is a workspace in the list; the header button is gone. NOT #4884.
+- **Checks:** full unit tests success on `8da470be79`, only client files after it; all push runs on `ae92ff8e48` success; sign-in pages present; dry run of the row BEFORE the publish: 16 skipped, 1 new, no schema change.
+- **Published** 16:58:36Z, live hash = build `05da6126723a` (artifact of run 52475924679). **Row** created 16:58:51Z without `-Force`; a second dry run skips all 17.
+- **Way back:** Console `sprk_spaarkeai-20261229T025329Z.html` in the restore points AND delete the row "Docketing" (made by this deploy): the older Console does not know that section.
+- **Open:** the look (list in `conditions.md`, items 1 to 6; item 7 not possible on dev): this session's browser pane needs the owner's sign-in.
+
 ## 2026-12-29 — Dev pages from `edbca08cb350c2261a9d7a1342e52104f6896fd5`: Console and ten pages, LIVE
 
 - **Published 02:53:15Z to 02:54:06Z**, live hash = build for all eleven: Console `83ff68bea675` (artifact of run 52420067138), matter `c59400de8f1d`, project `722d1e7ffc1d`, summarize files `07d8e093adcc`, work assignment `c0977ecc2cf9`, invoice `95f02d8da1e7`, report card `b7d365595a78`, event `adc611d99925`, to do `bd52c76e806f`, document upload `17ba774748d0`, communication reconciliation `755b0f3746f8`. LegalWorkspace is part of the Console, not a page.
