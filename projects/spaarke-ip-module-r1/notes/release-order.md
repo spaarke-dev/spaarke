@@ -114,3 +114,8 @@ Notes:
 - **Until the first build in which the creating Action has its id from the right, the trigger and the code:** no IP right is created or imported in a customer environment, test records included. Right before that build, the number of creating Actions there is 0.
 - **Before IP is opened to users in an environment:** its SpaarkeMaster release has the IP forms, views and menu entries that `Deploy-IpMatterManagementUi.ps1` specifies, and that script's `-Verify` passes there.
 - **Renewal outcome `CANCELLED`:** no code writes it. Before anything does, its meaning is agreed in the fact contract, and the next period never follows it by itself. An import of renewal rows (OQ-7) refuses or translates it.
+
+## Added 2026-12-29
+
+- **Stamps of Signals and Decision Records**, in every environment, before its first renewal row and before moving a right to another family is offered there: look at the report of the stamp reconciliation job for these two tables, then set `CoreAncestor:StampReconciliation:ReportOnlyTables` so that the job also repairs them. With the owner's go for that environment.
+- **DEF-66 (#4925)**, changing the decision on a renewal period, is a condition for `Rules:IpRenewals:Enabled`.
