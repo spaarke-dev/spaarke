@@ -67,6 +67,9 @@ internal sealed class CyclePeriod
     internal int OffsetDays { get; }
 
     internal bool Contains(int term) => FirstTerm <= term && term <= LastTerm;
+
+    /// <summary>The terms of this payment from <paramref name="term"/> on, with its due date and all that its other dates count from.</summary>
+    internal CyclePeriod From(int term) => new(term, LastTerm, Due, Accumulated, Trace, Anchor, AnchorTrace, OffsetMonths, OffsetDays);
 }
 
 /// <summary>
@@ -84,6 +87,9 @@ internal sealed class CyclePeriod
 /// series is known, so the stop does not move: a count still counts from <c>firstTermNumber</c>. The anniversary is the base plus the offset, not the due
 /// date: a month-end move or a roll must not bring back a year that began before the date. Counted from 29 February it is compared as 1 March in a year without that
 /// day (<see cref="Compared"/>).</para>
+/// <para><b>The payment after the grant</b> (parameter 11, mode toGrantDate). With <c>through: dueDay</c> it takes the terms whose anniversary is on or before the grant
+/// plus <c>dueOffset</c>: both sides before any month-end move, so an anniversary later in that month is a term of its own (Patents Rules 2007, rules 37(3) and
+/// 38(3)(a)). <c>endOfMonth</c> moves the due day alone: the grace end still counts from the grant (task 405am).</para>
 /// </remarks>
 internal static class CycleSeries
 {
@@ -123,25 +129,34 @@ internal static class CycleSeries
         var next = 0;
         if (cycle.AccumulatedAtGrant is { } accumulated && grant is { } grantDate)
         {
-            // Working reading of mode toGrantDate (owner question Q-109-3): every term due on or before the grant date is payable
-            // together at grant + dueOffset. The other three Helios modes are refused by the planner.
-            var before = terms.TakeWhile(term => term.Due <= grantDate).ToList();
+            var offset = Period(accumulated.DueOffset.Text, out defect);
+            if (defect is not null)
+            {
+                return [];
+            }
+
+            // Mode toGrantDate (owner question Q-109-3): the terms due on or before the grant date, or with through dueDay those whose anniversary is on or before
+            // grant + dueOffset, are payable together at grant + dueOffset. The other three Helios modes are refused by the planner.
+            var due = DateOperators.Plus(grantDate, offset!);
+            var before = accumulated.Through == ParametersCycleAccumulatedThrough.DueDay
+                ? terms.TakeWhile(term => term.Anniversary <= due).ToList()
+                : terms.TakeWhile(term => term.Due <= grantDate).ToList();
             if (before.Count > 0)
             {
-                var offset = Period(accumulated.DueOffset.Text, out defect);
-                if (defect is not null)
+                var grantTrace = new DateTraceStep(DateTraceStep.AnchorOperator, "asset.dates.grant", null, grantDate);
+                var trace = new List<DateTraceStep> { grantTrace, new("plus", offset!.ToString(), null, due) };
+                if (accumulated.EndOfMonth)
                 {
-                    return [];
+                    due = DateOperators.EndOfMonth(due);
+                    trace.Add(new DateTraceStep("endOfMonth", null, null, due));
                 }
 
-                var due = DateOperators.Plus(grantDate, offset!);
-                var grantTrace = new DateTraceStep(DateTraceStep.AnchorOperator, "asset.dates.grant", null, grantDate);
                 periods.Add(new CyclePeriod(
                     before[0].Number,
                     before[^1].Number,
                     due,
                     accumulated: true,
-                    [grantTrace, new DateTraceStep("plus", offset!.ToString(), null, due)],
+                    trace,
                     grantDate,
                     [grantTrace],
                     offset.TotalMonths,

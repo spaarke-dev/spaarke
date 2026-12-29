@@ -22,8 +22,8 @@ Each file has one extra top-level key, `_fixture` (`id`, `covers`, `synthetic`, 
 | `trademark-us-application.json` | `US-TM-APP`, pending | **Trademark**; two classes with per-class filing basis `US-1A` and `US-1B`; use dates present and null |
 | `design-eu-registered.json` | `EM-DES-RCD`, in force | **Design**; three design items, one surrendered; cross-type priority link to a utility model |
 | `pct-family-wo-international.json` | `WO-PAT-PCT`, pending | **PCT family**; international application; a claimed and an unclaimed priority link |
-| `pct-family-us-national-phase.json` | `US-PAT-NS`, pending | **PCT family**; national stage; parent = the PCT right; outgoing benefit link; incoming terminal disclaimer |
-| `pct-family-ep-regional-phase.json` | `EP-PAT-EPCT`, pending | **PCT family**; Euro-PCT regional phase |
+| `pct-family-us-national-phase.json` | `US-PAT-NS`, pending | **PCT family**; national stage; filing date = the international filing date, with the entry date beside it (contract 1.11.0); parent = the PCT right; outgoing benefit link; incoming terminal disclaimer |
+| `pct-family-ep-regional-phase.json` | `EP-PAT-EPCT`, pending | **PCT family**; Euro-PCT regional phase; filing date and entry date as above |
 | `renewal-due-trademark-us.json` | `US-TM-APP`, in force | **Renewal due**; current-term expiry and next renewal date 2027-02-14; renewal state: period 1 open, none recorded; default instruction `ASK`; no parent |
 | `renewal-due-patent-gb-validation.json` | `XX-PAT-VAL`, in force | **Renewal due**; annuity; standing instruction `PAY_AUTO` from the family with `fromPeriod` and `serviceStartDate`; parent `lastPaidPeriod`; renewal state: periods 5-6 paid, period 7 open; `parentChain` = the EP right; annuity provider set; outside priority claim |
 | `renewal-due-patent-us-reinstated.json` | `US-PAT-UTIL`, in force | **Renewal due**, **reinstated** (contract 1.9.0): period 1 lapsed and is recorded as abandoned, `skippedThroughPeriod` 1; period 2 is due and in grace; no parent |

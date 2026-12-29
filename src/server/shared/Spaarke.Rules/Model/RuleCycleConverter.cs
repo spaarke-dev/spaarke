@@ -116,6 +116,16 @@ internal sealed class RuleCycleConverter : JsonConverter<ParametersCycleSchedule
             writer.WriteString("mode", ContentEnumNames.ToSchemaName(accumulated.Mode));
             writer.WriteString("dueOffset", accumulated.DueOffset.Text);
             WriteOptional(writer, "termCount", accumulated.TermCount);
+            if (accumulated.Through is { } through)
+            {
+                writer.WriteString("through", ContentEnumNames.ToSchemaName(through));
+            }
+
+            if (accumulated.EndOfMonth)
+            {
+                writer.WriteBoolean("endOfMonth", true);
+            }
+
             writer.WriteEndObject();
         }
 

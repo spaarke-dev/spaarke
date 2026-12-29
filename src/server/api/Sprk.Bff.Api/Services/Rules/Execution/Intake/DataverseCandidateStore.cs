@@ -178,7 +178,7 @@ internal sealed class DataverseCandidateStore : ICandidateStore
                 refused.Add(entity.Id);
             else if (!verdict.Row.Candidate.IsFinished)
                 open.Add(entity.Id);
-            if (verdict.Row?.Candidate is { IsFinishing: true, StopReason: { } reason } stopped)
+            if (verdict.Row?.Candidate is { IsStopped: true, StopReason: { } reason } stopped)
                 cases.Add(new CandidateCase(stopped.Id, CandidateCaseKind.ConfirmationStopped, reason, stopped.RightId));
         }, ct).ConfigureAwait(false);
 
@@ -318,7 +318,7 @@ internal sealed class DataverseCandidateStore : ICandidateStore
         return query.Scope switch
         {
             CandidateQueryScope.Corrected => candidate.State == CandidateState.Corrected,
-            CandidateQueryScope.Finishing => candidate.IsFinishing,
+            CandidateQueryScope.Finishing => candidate.IsFinishing || candidate.IsStopped,
             _ => !candidate.IsFinished,
         }
                && (query.OwnerId is not { } owner || candidate.OwnerId == owner)

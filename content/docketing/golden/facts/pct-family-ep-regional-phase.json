@@ -3,7 +3,7 @@
     "id": "pct-family-ep-regional-phase",
     "covers": ["pct-family", "patent", "regional-phase", "euro-pct"],
     "synthetic": true,
-    "description": "Euro-PCT: regional phase at the EPO. Parent is the PCT right; priority claimed to the US provisional.",
+    "description": "Euro-PCT: regional phase at the EPO. Parent is the PCT right. The filing date is the international filing date, the filing date of the PCT right; the entry into the regional phase is dates.nationalPhaseEntry (contract 1.11.0). Priority claimed to the US provisional.",
     "derivedFrom": "tests/fixtures/ip-module/patent-family.json (pat-ep-epct; stage changed from Granted to Examination: the IP fixture grants a right 'filed' four months earlier)",
     "nullCases": [
       "entitySize is null: US-only fact.",
@@ -12,7 +12,7 @@
       "parentChain holds the PCT, the root."
     ]
   },
-  "contractVersion": "1.3.0",
+  "contractVersion": "1.11.0",
   "asOf": "2026-12-08T09:00:00Z",
   "referenceRelease": "ip-ref-fixture.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000114",
@@ -41,10 +41,13 @@
     "st27State": "ACTIVE"
   },
   "dates": {
-    "filing": "2026-07-10",
+    "filing": "2025-01-10",
+    "filingBasis": "PCT_RECORDED",
     "earliestPriority": "2024-01-15",
     "publication": null,
     "grant": null,
+    "allowance": null,
+    "nationalPhaseEntry": "2026-07-10",
     "registration": null,
     "designation": null,
     "expiry": null,

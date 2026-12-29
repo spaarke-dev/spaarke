@@ -38,7 +38,7 @@ describe('no client write (ADR-002)', () => {
   it('every BFF URL the page builds is under /api/ip/admin', () => {
     const api = code(path.join(SRC, 'services', 'ipAdminApi.ts'));
     const urls = [...api.matchAll(/`\$\{root\}[^`]*`/g)].map(m => m[0]);
-    expect(urls.length).toBe(4); // numbering (read and set), filing types, renumber
+    expect(urls.length).toBe(5); // numbering (read and set), filing types, renumber, unfinished (read)
     expect(api).toContain("`${baseUrl.replace(/\\/+$/, '')}/api/ip/admin`");
     for (const f of files.filter(f => path.basename(f) !== 'ipAdminApi.ts')) expect(code(f)).not.toMatch(/\/api\//);
   });

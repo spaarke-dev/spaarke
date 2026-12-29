@@ -847,6 +847,27 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         _fixture.Data.EventUpdates.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405d must-fire: the external PATCH cannot complete a notice on a right: 409 under its own code and words, which do not speak of a renewal; nothing is written")]
+    [InlineData(false, "This task cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.")]
+    [InlineData(true, "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.")]
+    public async Task Patch_ARightNotice_IsNotCompletedHere(bool actionGone, string expected)
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.MemberKeys[Event] = "notice:sample-a:s1";
+        if (actionGone)
+            _fixture.RenewalStamps.ActionGone.Add(Event);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Code(response, "errorCode")).Should().Be("rules.close.use_closure_route.notice");
+        (await Code(response, "title")).Should().Be("Task closed in the docket");
+        (await Code(response, "detail")).Should().Be(expected);
+        _fixture.Data.EventUpdates.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "405b (uac-r2, 2026-12-23): the external 409 says where a renewal Task is completed, or, when its Action was deleted, that it can't be closed any more and who can delete it")]
     [InlineData(false, "This renewal task cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.")]
     [InlineData(true, "This renewal task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.")]
@@ -877,7 +898,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
             .Should().Contain([409, 503]);
     }
 
-    [Fact(DisplayName = "405b switch off: the external PATCH completes a renewal Task as before, and its stamps are never read")]
+    [Fact(DisplayName = "405b switch off: the external PATCH completes a renewal Task as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]
     public async Task Patch_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
     {
         _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
@@ -890,7 +911,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
         _fixture.Data.EventUpdates.Should().ContainSingle();
-        _fixture.RenewalStamps.Asked.Should().BeEmpty();
+        _fixture.RenewalStamps.Asked.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "405b fail closed: the external PATCH to Completed whose stamp read faults is 503 and writes nothing")]

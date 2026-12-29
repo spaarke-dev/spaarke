@@ -61,6 +61,15 @@ public partial class RecordOwnerAssignmentCensusTests
         new RunRowLine("RunRecorder.Candidate.cs", "OpenCandidateAsync", RunRowRoute.AloneBeforeTheChange,
             [ProcessingJobType.RulesEvaluation], [new RunRowCaller("CandidateEventCreator.cs", "OpenEntryAsync")],
             "a row of the application's own store, created before the candidate it is about"),
+        // spaarke-rules-engine-r1 task 405an: the mark that a person deleted an Action, or the Action of a renewal period.
+        new RunRowLine("RunRecorder.Deletion.cs", "DeletionMarkRequest", RunRowRoute.InTheTransactionOfTheChange,
+            [ProcessingJobType.RulesEvaluation], [new RunRowCaller("ActionDeletion.cs", "PrepareAsync")], "in the delete's own transaction"),
+        new RunRowLine("IpProcessingJobStore.cs", "KeepBeforeChangeAsync", RunRowRoute.AloneBeforeTheChange, [ProcessingJobType.IpFactsChanged],
+            [new RunRowCaller("IpKeyFieldChange.ParentMove.cs", "RecordSecondChangeAsync")],
+            "a row of the application's own store, the second change request of a parent change whose owner was not settled"),
+        new RunRowLine("IpProcessingJobStore.cs", "RowForTransaction", RunRowRoute.InTheTransactionOfTheChange, [ProcessingJobType.IpFactsChanged],
+            [new RunRowCaller("IpBaseDateChange.cs", "ChangeRowAsync")],
+            "in the transaction of the change it is about"),
     };
 
     private const string RunRowTable = "sprk_processingjob";

@@ -145,6 +145,22 @@ public class ParametersCycleScheduleTests
         Assert.Equal("UNKNOWN-PROPERTY", Only(Helios, c => c["until"]!["plus"] = "P20Y"));
     }
 
+    [Fact(DisplayName = "405am: which terms the payment after the grant takes, and its month end, load typed; both are optional and stay absent")]
+    public void PaymentAfterTheGrantLoads()
+    {
+        ParametersCycleAccumulatedAtGrant Load(string json) => ParametersCycleScheduleLoader.Load(EditCycle(Maintenance, c => c["accumulatedAtGrant"] = JsonNode.Parse(json))).Value!.AccumulatedAtGrant!;
+
+        var both = Load("{\"mode\":\"toGrantDate\",\"dueOffset\":\"P3M\",\"through\":\"dueDay\",\"endOfMonth\":true}");
+        Assert.Equal((ParametersCycleAccumulatedThrough.DueDay, true), (both.Through, both.EndOfMonth));
+        Assert.Equal(ParametersCycleAccumulatedThrough.Grant, Load("{\"mode\":\"toGrantDate\",\"dueOffset\":\"P3M\",\"through\":\"grant\"}").Through);
+        var neither = Load("{\"mode\":\"toGrantDate\",\"dueOffset\":\"P3M\"}");
+        Assert.Equal((null, false), (neither.Through, neither.EndOfMonth));
+
+        Assert.Equal("UNKNOWN-VALUE", Only(Helios, c => c["accumulatedAtGrant"]!["through"] = "later"));
+        Assert.Equal("TYPE-MISMATCH", Only(Helios, c => c["accumulatedAtGrant"]!["through"] = true));
+        Assert.Equal("CONST", Only(Helios, c => c["accumulatedAtGrant"]!["endOfMonth"] = false));
+    }
+
     [Fact(DisplayName = "Negative: a cycle with no stop is not loaded (legacy G6: no unbounded series), at the rule file's own pointer")]
     public void CycleWithoutUntilFails()
     {

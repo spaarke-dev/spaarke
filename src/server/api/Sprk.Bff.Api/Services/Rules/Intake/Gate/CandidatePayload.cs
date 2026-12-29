@@ -72,8 +72,8 @@ internal static class CandidatePayload
     /// <summary>
     /// Whether the candidate's stored form fits <see cref="MaxLength"/>, whatever its version becomes. It is measured at its longest: the answer is the same for
     /// either right match and for either of the two reasons the review card shows as one, and for a candidate from an office feed also for either band. What
-    /// is written later is counted in as well, whether it is there yet or not: the reviewer, the decision with its person and time, the Action's id, the tries and the
-    /// stop. So a candidate that was taken in can always be decided and finished.
+    /// is written later is counted in as well, whether it is there yet or not: the reviewer, the decision with its person and time, the Action's id, the tries, the
+    /// stop with its confirmation, and the begun create. So a candidate that was taken in can always be decided and finished.
     /// </summary>
     internal static bool Fits(DocketCandidate candidate) => SerializeStored(Longest(candidate) with
     {
@@ -85,6 +85,9 @@ internal static class CandidatePayload
         ActionEventId = Guid.Empty,
         FinishTries = 99,
         StopReason = new string('x', DocketCandidate.StopReasonMaxLength),
+        StoppedConfirmation = new StoppedConfirmation(Guid.Empty, DateTimeOffset.MaxValue),
+        ActionEntry = DocketCandidate.MaxActionEntries,
+        ActionBegun = DateTimeOffset.MaxValue,
     }).Length <= MaxLength;
 
     private static readonly CandidateState LongestState = Enum.GetValues<CandidateState>().MaxBy(s => s.ToString().Length);
@@ -114,6 +117,8 @@ internal static class CandidatePayload
         && Enum.IsDefined(candidate.RightMatch)
         && Enum.IsDefined(candidate.Resolution.Method)
         && candidate.Sources.All(s => Enum.IsDefined(s.Channel))
+        && candidate.ActionEntry is >= 1 and <= DocketCandidate.MaxActionEntries
+        && candidate.StoppedConfirmation?.By != Guid.Empty
         && KnownActionsAreDefined(candidate)
         && (candidate.Original is null || IsDefined(candidate.Original));
 

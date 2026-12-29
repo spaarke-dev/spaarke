@@ -36,10 +36,15 @@ internal static class IpRuleFactAdapters
         siblings is null ? null : new IpClassDesignSiblings(siblings.Invoke);
 
     /// <summary>The loaders of a BFF check: read as the caller through <paramref name="read"/>, one key at a time, in the order the core asks.</summary>
+    /// <param name="storedType">Whether a parent the caller opened without a filing type has one stored
+    /// (<see cref="IpInternationalFilingDateRule.StoredTypeReads"/>). <c>null</c>: nobody can say, so such a parent is one the caller can't open.</param>
     internal static IpRuleFactLoaders Loaders(
         InvoiceFamilyCoreRecordGuard.RecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings,
-        IpClassDesignRules.Siblings? classRows = null) =>
-        new(read.ToShared(), siblings, classRows.ToShared(), WritePath);
+        IpClassDesignRules.Siblings? classRows = null, IpFilingTypeReader.StoredFilingType? storedType = null) =>
+        new(read.ToShared(), siblings, classRows.ToShared(), WritePath, storedType ?? NotKnown);
+
+    /// <summary>The answer without anyone to ask: whether a filing type is stored is not known.</summary>
+    internal static readonly IpFilingTypeReader.StoredFilingType NotKnown = (_, _) => Task.FromResult<bool?>(null);
 
     /// <summary>The numbering loaders of a BFF write: the app-only reads, and "now" for the clock fact.</summary>
     internal static IpNumberingFactLoaders NumberingLoaders(IpNumberReads reads, DateTimeOffset now) => new(reads, now, AppOnly);

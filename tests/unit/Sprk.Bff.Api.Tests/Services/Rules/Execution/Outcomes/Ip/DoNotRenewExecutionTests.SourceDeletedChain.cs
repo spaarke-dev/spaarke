@@ -10,6 +10,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -18,6 +19,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Closures;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 
@@ -35,9 +37,11 @@ public sealed partial class DoNotRenewExecutionTests
     /// <summary>
     /// Runs the two periods after paid period 1 from <paramref name="completion"/>, its completion Action as a create stored it, and the job that create
     /// submitted. Period 2 is paid by a person who closes its Task (<paramref name="closedByAPerson"/>), or by another channel, and is raised by IP either way.
-    /// Gives what each step answered.
+    /// Gives what each step answered. With <paramref name="mistake"/> (task 405an) the raise of the other channel never came: a person states that period 2 was closed by
+    /// mistake and then records that it was paid, each through the real correction intake.
     /// </summary>
-    internal static async Task<IReadOnlyList<string>> TheTwoPeriodsAfterAsync(Entity completion, JobContract submitted, bool closedByAPerson)
+    internal static async Task<IReadOnlyList<string>> TheTwoPeriodsAfterAsync(
+        Entity completion, JobContract submitted, bool closedByAPerson, bool mistake = false)
     {
         var test = new DoNotRenewExecutionTests();
         var world = test._world;
@@ -85,11 +89,19 @@ public sealed partial class DoNotRenewExecutionTests
         {
             ReleaseSource = (_, _) => Task.FromResult(new ReleaseContentRead(ReleaseContentState.Found, content)),
         };
-        var intake = new IpRenewalCompletionIntake(close.Dataverse.Object, close.Writer(), actions, options, NullLogger<IpRenewalCompletionIntake>.Instance);
-        var raised = await intake.RaiseAsync(
-            new IpRenewalCompletion("1.6.0", IpRenewalRowId.RowIdOf(Right, null, 2), Right, null, 2, IpRenewalOutcomeKind.Completed, "PAID", new LocalDate(2027, 1, 15),
-                "USER", null, Instant.FromUtc(2027, 1, 20, 12, 0)), "corr-405h", CancellationToken.None);
-        steps.Add($"raise period 2: {raised.Code ?? raised.State.ToString()}");
+        var intake = new IpRenewalCompletionIntake(close.Dataverse.Object, close.Writer(), actions, MistakeRecords.None(), RightNoticeSamples.EndsOnly(close.Dataverse.Object, close.Writer()), options, NullLogger<IpRenewalCompletionIntake>.Instance);
+        if (mistake)
+        {
+            await CorrectPeriodTwoAsync();
+        }
+        else
+        {
+            var raised = await intake.RaiseAsync(
+                new IpRenewalCompletion("1.6.0", IpRenewalRowId.RowIdOf(Right, null, 2), Right, null, 2, IpRenewalOutcomeKind.Completed, "PAID", new LocalDate(2027, 1, 15),
+                    "USER", null, Instant.FromUtc(2027, 1, 20, 12, 0)), "corr-405h", CancellationToken.None);
+            steps.Add($"raise period 2: {raised.Code ?? raised.State.ToString()}");
+        }
+
         steps.Add($"{SecondDueMember} is {StatusOf(SecondDueMember)}");
         Share();
 
@@ -100,6 +112,30 @@ public sealed partial class DoNotRenewExecutionTests
         steps.Add($"{ThirdDueMember} is {StatusOf(ThirdDueMember)}");
         steps.Add($"completion Actions of period 3: {world.Rows.Values.Count(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == CompletionActionKey.For(Right, FeePaid, 3))}");
         return steps;
+
+        async Task CorrectPeriodTwoAsync()
+        {
+            close.Dataverse.Setup(d => d.RetrieveAsync("sprk_ipright", Right, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Entity("sprk_ipright", Right));
+            var renewal = world.RenewalOf(2);
+            renewal[IpRenewalDecisionRules.OutcomeColumn] = new OptionSetValue((int)IpFactCodes.OutcomePaidOtherChannel);
+            renewal[IpRenewalDecisionRules.DecidedOnColumn] = new DateTime(2027, 1, 18, 14, 30, 0, DateTimeKind.Utc);
+            var records = new MistakeRecords(() => [renewal]);
+            var notices = RightNoticeSamples.EndsOnly(close.Dataverse.Object, close.Writer());
+            var correction = new IpRenewalCorrectionIntake(close.Dataverse.Object, records.Statements(), notices, actions,
+                new IpRenewalCompletionIntake(close.Dataverse.Object, close.Writer(), actions, records.Statements(), notices, options, NullLogger<IpRenewalCompletionIntake>.Instance),
+                options, path.Rig.Time, NullLogger<IpRenewalCorrectionIntake>.Instance);
+
+            var statement = records.State(renewal, createdOn: "2027-01-19");
+            var raise = new IpClosedByMistakeRaise("1.9.0", statement.RenewalId, Right, null, 2, statement.RecordId, StatementId: null, OutcomeCode: null,
+                new DateOnly(2027, 1, 31), new DateOnly(2027, 7, 31), new DateTimeOffset(2027, 1, 19, 9, 0, 0, TimeSpan.Zero));
+            var stated = await correction.RaiseAsync(raise, "corr-405an", CancellationToken.None);
+            steps.Add($"state the mistake: {stated.Code ?? stated.State.ToString()}");
+
+            var answer = records.Settle(renewal, statement, IpRenewalDecisionKey.OutcomePaid, at: "2027-01-20T10:00:00Z");
+            var settled = await correction.RaiseAsync(
+                raise with { DecisionRecordId = answer, StatementId = statement.RecordId, OutcomeCode = IpRenewalDecisionKey.OutcomePaid }, "corr-405an", CancellationToken.None);
+            steps.Add($"record the true outcome: {settled.Code ?? settled.State.ToString()}, an Action: {settled.ActionEventId is not null}");
+        }
 
         async Task EvaluateAsync(string whose, JobContract job)
         {
@@ -145,7 +181,7 @@ public sealed partial class DoNotRenewExecutionTests
                 close.ConfirmRuns.Add(row.Id, row);
                 return row.Id;
             });
-        close.Register = services => services.AddSingleton(options).AddSingleton<TimeProvider>(path.Rig.Time).AddSingleton(_ => new IpRenewalDecisionWriter(
+        close.Register = services => services.AddSingleton(options).AddSingleton<TimeProvider>(path.Rig.Time).AddSingleton(_ => MistakeRecords.None()).AddSingleton(_ => new IpRenewalDecisionWriter(
             world.Entities.Object, new ProcessLocalScheduledJobLease(),
             new EngineRenewalTaskConfirmation(close.Dataverse.Object, close.Runs(), options, NullLogger<EngineRenewalTaskConfirmation>.Instance),
             _ => throw new InvalidOperationException("the outcome entry reads no decision record"),

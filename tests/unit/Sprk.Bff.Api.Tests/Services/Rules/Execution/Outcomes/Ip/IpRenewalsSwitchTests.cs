@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.DI;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
@@ -75,6 +76,22 @@ public sealed class IpRenewalsSwitchTests
             using var other = services.CreateScope();
             other.ServiceProvider.GetRequiredService<IpRenewalCompletionIntake>().Should().NotBeSameAs(intake);
         }
+    }
+
+    [Theory(DisplayName = "405ad: the real registration builds the correction intake (scoped, one concrete class), and it does not ask the switch: in both positions an invalid raise is refused as invalid")]
+    [InlineData("true")]
+    [InlineData("false")]
+    public async Task TheCorrectionIntake_IsRegistered_AndDoesNotAskTheSwitch(string value)
+    {
+        using var services = Services(Configured(value));
+        using var scope = services.CreateScope();
+        var intake = scope.ServiceProvider.GetRequiredService<IpRenewalCorrectionIntake>();
+
+        var result = await intake.RaiseAsync(
+            new IpClosedByMistakeRaise("1.9.0", Guid.Empty, Guid.Empty, null, 1, Guid.Empty, null, null, default, default, default), "corr", CancellationToken.None);
+
+        result.Should().Be(new IpRenewalCorrectionResult(IpRenewalCorrectionState.Refused, IpRenewalCorrectionCodes.InvalidRequest));
+        scope.ServiceProvider.GetRequiredService<IpRenewalCorrectionIntake>().Should().BeSameAs(intake);
     }
 
     private static Dictionary<string, string?> Configured(string value) => new() { ["Rules:IpRenewals:Enabled"] = value };

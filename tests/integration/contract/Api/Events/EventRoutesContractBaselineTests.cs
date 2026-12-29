@@ -415,6 +415,25 @@ public sealed class EventRoutesContractBaselineTests
         NotCompleted(host);
     }
 
+    [Fact(DisplayName = "405d must-fire: completing a notice on a right is 409 under its own code, title and words, which do not speak of a renewal; nothing is written")]
+    public async Task Complete_ARightNotice_Is409()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read | AccessRights.Write);
+        host.Events.Setup(e => e.GetEventAsync(FirstEvent, It.IsAny<CancellationToken>())).ReturnsAsync(Event(FirstEvent, "Notice"));
+        host.RenewalStamps.MemberKeys[FirstEvent] = "notice:sample-a:s1";
+
+        var observed = await SendAsync(host, Complete(FirstEvent));
+
+        observed.Status.Should().Be(409, observed.Body);
+        var problem = JsonDocument.Parse(observed.Body).RootElement;
+        problem.GetProperty("reasonCode").GetString().Should().Be("rules.close.use_closure_route.notice");
+        problem.GetProperty("title").GetString().Should().Be("Task closed in the docket");
+        problem.GetProperty("detail").GetString().Should().Be(
+            "The event was not completed: this task is completed in the docket task list with Close, so that its close is recorded.");
+        NotCompleted(host);
+    }
+
     [Theory(DisplayName = "405b must-not-fire: another engine Task completes on this route as before (the general case is #4428)")]
     [InlineData(TestInfrastructure.RenewalStampReads.RenewalInstruction)]
     [InlineData(TestInfrastructure.RenewalStampReads.BlockMember)]
@@ -429,7 +448,7 @@ public sealed class EventRoutesContractBaselineTests
         (await SendAsync(host, Complete(FirstEvent))).Status.Should().Be(200);
     }
 
-    [Fact(DisplayName = "405b switch off: completing a renewal Task on this route is 200 as before, and its stamps are never read")]
+    [Fact(DisplayName = "405b switch off: completing a renewal Task on this route is 200 as before; its stamps are read once, for whether it is a notice on a right (task 405d)")]
     public async Task Complete_ARenewalTask_WhileRenewalsAreOff_Is200()
     {
         await using var host = await EventsAuthHost.StartAsync();
@@ -441,7 +460,7 @@ public sealed class EventRoutesContractBaselineTests
 
         (await SendAsync(host, Complete(FirstEvent))).Status.Should().Be(200);
 
-        host.RenewalStamps.Asked.Should().BeEmpty();
+        host.RenewalStamps.Asked.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "405b fail closed: a stamp read that faults is 503 and nothing is written")]

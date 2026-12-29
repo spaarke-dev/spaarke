@@ -27,7 +27,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
 /// that none of it runs while the switch is off. The real service, writer, recorder, enqueuer, W5 and Task confirmation
 /// (<see cref="RenewalClosureTestRig"/>).
 /// </summary>
-public sealed class RenewalClosureTests
+public sealed partial class RenewalClosureTests
 {
     private readonly RenewalClosureTestRig _r = new();
 
@@ -1078,9 +1078,10 @@ public sealed class RenewalClosureTests
         _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Closed);
     }
 
-    private void OnlyAnOrdinaryClose()
+    /// <param name="stateReads">How often IP's row was read (task 405ad: whether the period was closed by mistake is asked with the switch off too).</param>
+    private void OnlyAnOrdinaryClose(int stateReads = 0)
     {
-        _r.StateReads.Should().BeEmpty();
+        _r.StateReads.Should().HaveCount(stateReads);
         _r.Rig.ConfirmRuns.Should().BeEmpty();
         (_r.Rig.Transactions, _r.WriterAsked, _r.IpReads, _r.IpWrites).Should().Be((0, 0, 0, 0));
     }
@@ -1303,7 +1304,7 @@ public sealed class RenewalClosureTests
 
     // ── The switch ──
 
-    [Theory(DisplayName = "405b switch off: Completed and Abandoned close as before, and a repeat re-records; nothing read at IP, no record, no word to it; the Action still carries the period's key")]
+    [Theory(DisplayName = "405b switch off: Completed and Abandoned close as before, and a repeat re-records; IP's row is only looked at for an outcome, no record, no word to it; the Action still carries the period's key")]
     [InlineData("Completed")]
     [InlineData("Abandoned")]
     public async Task SwitchOff_ClosesAsBefore_WithThePeriodKey(string outcome)
@@ -1313,7 +1314,8 @@ public sealed class RenewalClosureTests
         (await _r.CloseAsync(DueTask, outcome)).Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
         (await _r.CloseAsync(DueTask, outcome)).Value!.Repeated.Should().BeTrue();
 
-        OnlyAnOrdinaryClose();
+        OnlyAnOrdinaryClose(stateReads: 2);
+        _r.Mistakes.Asked.Should().Be(0, "an open period is not asked about");
         _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
     }
 
@@ -1374,6 +1376,12 @@ public sealed class RenewalClosureTests
     [InlineData("period:3/Due", null)]
     [InlineData("Period:3/due", null)]
     [InlineData("period:99999999999/due", null)]
+    [InlineData("period:3~4051ee00aaaa4000800000000000c105/due", 3)] // task 405ah: a period with a mark
+    [InlineData("period:12~4051ee00aaaa4000800000000000c105/grace", 12)]
+    [InlineData("period:3~4051ee00aaaa4000800000000000c105/instruction", null)]
+    [InlineData("period:0~4051ee00aaaa4000800000000000c105/due", null)]
+    [InlineData("period:3~/due", null)]
+    [InlineData("period:3~4051EE00AAAA4000800000000000C105/due", null)]
     [InlineData("renewal", null)]
     [InlineData("", null)]
     [InlineData(null, null)]

@@ -281,7 +281,7 @@ public partial class IpStageChangeTests
 
         var result = await ChangeAndSignal(To(Granted), ct: request.Token);
 
-        Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed).ProblemDetails.Detail.Should().Be(
+        Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed).ProblemDetails.Detail.Should().Be(
             "The change could not be confirmed. Reload the record to see whether it was saved before trying again.");
         secondRead.Should().Equal(CancellationToken.None);
         _reopens.Should().HaveCount(signalled ? 1 : 0);
@@ -299,7 +299,7 @@ public partial class IpStageChangeTests
         var reads = 0;
         TheWriteHasNoKnownOutcome(() => reads = _caller.Reads.Count);
 
-        Problem(await ChangeAndSignal(To(Granted)), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        Problem(await ChangeAndSignal(To(Granted)), StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed);
 
         _caller.Reads.Should().HaveCount(reads);
         _reopens.Should().BeEmpty();

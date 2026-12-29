@@ -153,7 +153,7 @@ public sealed class OnboardingApprovalServiceTests
                 .Returns((QueryExpression query, CancellationToken _) =>
                 {
                     query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_importbatch" && Equals(c.Values[0], Batch));
-                    query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_jobtype");
+                    query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_jobtype" && c.Operator == ConditionOperator.Equal && Equals(c.Values[0], 8), "only a stage run is counted");
                     RunQueries.Add(query);
                     return Task.FromResult(new EntityCollection(Runs.ToList()));
                 });

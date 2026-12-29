@@ -30,7 +30,7 @@ internal static class IpRenewalHistoryCases
     /// <summary>A user the world does not hold: the read completes and finds none.</summary>
     internal static readonly Guid MissingUser = Guid.Parse("a0630000-0000-4000-8000-0000000000e9");
     internal static readonly Guid OtherRight = IpFactsScenario.ReadableTarget;
-    private static readonly Guid Item = Guid.Parse("a0630000-0000-4000-8000-0000000000b1");
+    internal static readonly Guid Item = Guid.Parse("a0630000-0000-4000-8000-0000000000b1");
     private static readonly Guid AnotherId = Guid.Parse("a0630000-0000-4000-8000-0000000000b2");
     private const long Paid = 100000000;
 

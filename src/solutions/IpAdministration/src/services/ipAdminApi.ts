@@ -1,5 +1,5 @@
 /**
- * IP Administration API client (spaarke-ip-module-r1 task 044, FR-27): the four calls this page makes to the BFF, all under `/api/ip/admin`
+ * IP Administration API client (spaarke-ip-module-r1 task 044, FR-27): the five calls this page makes to the BFF, all under `/api/ip/admin`
  * (task 027), through `authenticatedFetch` (ADR-028). Every WRITE the page makes is one of these calls and nothing else (ADR-002): the page
  * has no `Xrm.WebApi` write, and `ipAdminReads.ts` has no write method (a test scans the source for both).
  *
@@ -7,6 +7,7 @@
  *   - PUT   /api/ip/admin/numbering                         -> NumberingSetting   (pattern, scope; an invalid pattern is 400 with the reason)
  *   - PATCH /api/ip/admin/filing-types/{id}                 -> 204               (only the three firm columns; the BFF refuses the rest)
  *   - POST  /api/ip/admin/{families|rights}/{id}/renumber   -> RenumberResult    (the old number is kept in the alias)
+ *   - GET   /api/ip/admin/unfinished                        -> UnfinishedList     (what stays unfinished on IP rights; nothing is changed)
  *
  * The wire shapes are task 027's (`IpAdminService.NumberingSetting`, `RenumberResult`), camelCase. `authenticatedFetch` THROWS on a non-2xx
  * (`ApiError` with the parsed ProblemDetails) and on an exhausted 401; each method catches that and returns `{ ok: false, failure }`.
@@ -45,11 +46,44 @@ export interface FilingTypeChange {
 /** The three firm columns, which are the only keys this client ever sends for a filing type. */
 export const FIRM_COLUMNS = { firmName: 'sprk_firmnameoverride', hidden: 'sprk_ishidden', firmSuffix: 'sprk_firmsuffixoverride' } as const;
 
+/** The kinds of the unfinished follow-ups (`IpUnfinishedList.Kinds`), in the order the server gives them. */
+export const UNFINISHED_KINDS = [
+  'CHANGE_OPEN',
+  'CHANGE_NOT_USABLE',
+  'OTHER_FILING_DATE',
+  'ENGINE_REFUSED',
+  'MISTAKE_NOT_TRUSTED',
+  'SETTLEMENT_NOT_TRUSTED',
+  'ANSWERS_DIFFER',
+  'FILING_TYPE_ACTION',
+] as const;
+
+/** One entry; `kind` and `code` are the server's own, so a newer server's are kept as they are. */
+export interface UnfinishedEntry {
+  kind: string;
+  /** Null when the entry is not about one right. */
+  right: { id: string; name: string | null } | null;
+  code: string | null;
+  /** ISO time; null when it is not known. */
+  since: string | null;
+}
+
+export interface UnfinishedList {
+  entries: UnfinishedEntry[];
+  /** There are also entries for rights the administrator can't open. */
+  othersExist: boolean;
+  /** The kinds whose source could not be read, or not all of it. */
+  notRead: string[];
+  /** There are more entries than the list goes through. */
+  notComplete: boolean;
+}
+
 export interface IpAdminApi {
   getNumbering(): Promise<ApiResult<NumberingSetting>>;
   setNumbering(pattern: string, scope: NumberScope): Promise<ApiResult<NumberingSetting>>;
   changeFilingType(id: string, change: FilingTypeChange): Promise<ApiResult<null>>;
   renumber(kind: RenumberKind, id: string, number: string): Promise<ApiResult<RenumberResult>>;
+  getUnfinished(): Promise<ApiResult<UnfinishedList>>;
 }
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -82,6 +116,27 @@ export function readRenumber(body: unknown): RenumberResult | null {
   const o = body as Record<string, unknown>;
   const referenceNumber = text(o.referenceNumber);
   return referenceNumber ? { referenceNumber, alias: text(o.alias) } : null;
+}
+
+/**
+ * The unfinished follow-ups of a body, or null when it is not one. An entry that can't be understood makes the whole body unreadable:
+ * leaving it out would show less than the server said. Exported for the tests.
+ */
+export function readUnfinished(body: unknown): UnfinishedList | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
+  const o = body as Record<string, unknown>;
+  if (!Array.isArray(o.entries) || !Array.isArray(o.notRead) || typeof o.othersExist !== 'boolean' || typeof o.notComplete !== 'boolean') return null;
+  if (!o.notRead.every(kind => text(kind) !== null)) return null;
+  const entries: UnfinishedEntry[] = [];
+  for (const raw of o.entries as unknown[]) {
+    const e = (raw ?? {}) as Record<string, unknown>;
+    const kind = text(e.kind);
+    const right = e.right as Record<string, unknown> | null | undefined;
+    const id = bare(text(right?.id) ?? '');
+    if (!kind || (right && !GUID.test(id))) return null;
+    entries.push({ kind, right: right ? { id, name: text(right.name) } : null, code: text(e.code), since: text(e.since) });
+  }
+  return { entries, othersExist: o.othersExist, notRead: o.notRead as string[], notComplete: o.notComplete };
 }
 
 /** The alias text as a list of earlier numbers. The BFF joins them with a comma (`IpReferenceNumberAllocator.AppendAlias`). */
@@ -142,6 +197,16 @@ export function createIpAdminApi(authenticatedFetch: AuthenticatedFetchFn, baseU
         const res = await authenticatedFetch(`${root}/${segment}/${bare(id)}/renumber`, jsonInit('POST', { number }));
         const result = readRenumber((await res.json()) as unknown);
         return result ? { ok: true, value: result } : malformed('the renumber');
+      } catch (err) {
+        return { ok: false, failure: toFailure(err) };
+      }
+    },
+
+    async getUnfinished() {
+      try {
+        const res = await authenticatedFetch(`${root}/unfinished`, { method: 'GET' });
+        const list = readUnfinished((await res.json()) as unknown);
+        return list ? { ok: true, value: list } : { ok: false, failure: { status: 0, errorCode: null, detail: null, signInFailed: false } };
       } catch (err) {
         return { ok: false, failure: toFailure(err) };
       }

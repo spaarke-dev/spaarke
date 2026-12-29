@@ -197,7 +197,7 @@ public static partial class RulesEndpoints
     {
         { UniformNotFound: true } => new TaskBulkCloseItemResult(taskId, "notFound", StatusCodes.Status404NotFound, ClosureCodes.NotFound, null),
         { Status: StatusCodes.Status403Forbidden } => new TaskBulkCloseItemResult(taskId, "forbidden", refusal.Status, refusal.ErrorCode, null),
-        _ => new TaskBulkCloseItemResult(taskId, "failed", refusal.Status, refusal.ErrorCode, null),
+        _ => new TaskBulkCloseItemResult(taskId, "failed", refusal.Status, refusal.ErrorCode, null, refusal.ReasonCode),
     };
 
     /// <summary>The person closing: their systemuserid (set by filter 1), today in their time zone, and their own Write check on another row.</summary>

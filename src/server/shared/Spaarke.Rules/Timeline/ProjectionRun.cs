@@ -88,6 +88,11 @@ internal sealed class ProjectionRun
             }
         }
 
+        if (NoRenewalRule() is { } noRenewalRule)
+        {
+            _diagnostics.Add(noRenewalRule);
+        }
+
         if (_limit)
         {
             _diagnostics.Add(new ProjectionDiagnostic
@@ -115,6 +120,34 @@ internal sealed class ProjectionRun
             NextSteps = nextSteps,
             Diagnostics = _diagnostics,
         };
+    }
+
+    /// <summary>
+    /// Said when no renewal rule is found for a patent right that is pending or in force, or whose lifecycle is not known (task 405am). Not said with a renewal
+    /// period projected, with the renewal scope off, without a known office or filing type, or for a filing type that owes no renewal fee. The note speaks of what
+    /// was found for the reader.
+    /// </summary>
+    private ProjectionDiagnostic? NoRenewalRule()
+    {
+        if (_items.Any(item => item.Kind == ProjectedItemKind.RenewalPeriod)
+            || Code("asset.ipType") != ContentEnumNames.ToSchemaName(ContentIpType.Patent)
+            || Code("asset.office.st3Code") is not { } office
+            || Code("asset.filingType.code") is not { } filingType
+            || ExpectedRenewal.FilingTypesWithoutRenewalFee.ContainsKey(filingType)
+            || Code(CyclePlanner.ScopeFact) == CyclePlanner.ScopeOffCode
+            || Code(ExpectedRenewal.LifecycleFact) is not (null or ExpectedRenewal.PendingCode or ExpectedRenewal.InForceCode)
+            || !ExpectedRenewal.NoRuleApplies(ExpectedRenewal.For(_context)))
+        {
+            return null;
+        }
+
+        return new ProjectionDiagnostic
+        {
+            Kind = ProjectionDiagnosticKind.NoRenewalRule,
+            Message = "No renewal rule was found for this right (" + office + ", " + filingType + "), so no renewal dates are projected. Please check with the office whether a renewal fee is due.",
+        };
+
+        string? Code(string fact) => _context.Facts.TryGet(fact, out var value) ? value.Text : null;
     }
 
     // ── starts ─────────────────────────────────────────────────────────────────────────────────────────────────────

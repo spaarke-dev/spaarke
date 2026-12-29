@@ -29,7 +29,7 @@ internal sealed class NoEngineGateway : IIpRulesEngineGateway
         Task.FromResult(IpRaiseOutcome.NoEngine);
 
     /// <inheritdoc />
-    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false, EndsLaterPeriod: false);
+    public IpRulesEngineCapabilities Capabilities => new(TakesClosedByMistake: false, TakesNotPayable: false);
 
     /// <inheritdoc />
     public Task<IpRaiseOutcome> RaisePeriodCompletedAsync(IpPeriodClosedRaise raise, Guid actingUserId, CancellationToken ct) =>
@@ -42,4 +42,15 @@ internal sealed class NoEngineGateway : IIpRulesEngineGateway
     /// <inheritdoc />
     public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
         Task.FromResult(IpRaiseOutcome.NoEngine);
+
+    /// <inheritdoc />
+    public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpFactsChangedOutcome.Unavailable);
+
+    /// <summary>With no engine there is no mark of a deletion: <see cref="IpActionDeletedAnswer.NotDeleted"/>, and an empty id cannot be told, as with one.</summary>
+    /// <remarks>This holds while the engine's entry point is registered without a condition. If its registration ever depends on a setting, marks from before could exist, and
+    /// this answer must become <see cref="IpActionDeletedAnswer.CannotTell"/>.</remarks>
+    public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>>(actionIds.Distinct().ToDictionary(
+            id => id, id => id == Guid.Empty ? IpActionDeletedAnswer.CannotTell : IpActionDeletedAnswer.NotDeleted));
 }
