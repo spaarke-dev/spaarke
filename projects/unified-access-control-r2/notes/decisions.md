@@ -3845,3 +3845,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 intake request status tool: the calls as a test user on dev build 110 are accepted. An output is listed only when the caller may read it; a change there comes back.
 - 2026-12-29 spa-r4 #4817 measured on dev build 110 for a licensed user: accepted (1,172 to 979 calls, no scope or standing-grant warnings). Contacts not yet measured; same two log checks at the first real sign-in of each kind.
 - 2026-12-29 IP PR 4888 (IP branch to master): AGREE at a662c959f02122879b07623bbfc9ebbcb7d7cbc2 (one checkout line, a note, clean merge of master); replaces cf444d0e11. Landed SHA to come.
+- 2026-12-29 consolidation-r1 PR 4890: AGREE at 19f6e9fa52de510946494b640794d7dbb9e2278d (the 20-file limit is checked again before a file is added, clean merge of master); replaces 1439b95b0b. Landed SHA to come.
