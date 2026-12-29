@@ -88,7 +88,8 @@ internal static class EvaluationFixtures
         IEnumerable<CompiledRule> rules,
         IReadOnlyList<OpenBlock>? openBlocks = null,
         IReadOnlyList<ParametersDocument>? parameters = null,
-        CatalogSet? catalog = null) => new()
+        CatalogSet? catalog = null,
+        IReadOnlyList<LeftOutBlock>? leftOut = null) => new()
         {
             Catalog = catalog,
             Action = action,
@@ -100,6 +101,7 @@ internal static class EvaluationFixtures
             AsOf = new LocalDate(2026, 12, 8),
             CalendarKnownAt = KnownAt,
             OpenBlocks = openBlocks ?? [],
+            LeftOut = leftOut ?? [],
         };
 
     /// <summary>The context of the non-final rejection mailed on 2026-11-30 for a US patent, with only that rule.</summary>

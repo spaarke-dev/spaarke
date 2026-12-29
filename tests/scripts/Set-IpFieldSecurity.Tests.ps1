@@ -264,7 +264,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                     "^EntityDefinitions\(LogicalName='([^']+)'\)/Attributes\(LogicalName='([^']+)'\)" {
                         $key = "$($Matches[1]).$($Matches[2])"
                         $column = $Matches[2]
-                        if ($key -in $w.Missing) { throw '404 no such column' }
+                        if ($key -in $w.Missing) { throw (New-CallFailure 404) }
                         $answer = @{ '@odata.type' = '#Microsoft.Dynamics.CRM.PicklistAttributeMetadata'; LogicalName = $Matches[2]; MetadataId = "id-$key"; IsSecured = [bool]$w.Secured[$key] }
                         if ($w.Lookups[$key]) { $answer['@odata.type'] = '#Microsoft.Dynamics.CRM.LookupAttributeMetadata'; $answer.Targets = @($w.Lookups[$key]); $answer.Format = 'None' }
                         if ($path -match 'select=.*IsSecured') {
@@ -1489,6 +1489,24 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             foreach ($pattern in @($Says | Where-Object { $_ })) { $r.Output | Should -Match $pattern }
             if ($Throws) { $r.ExitCode | Should -Be -1; $r.Error | Should -Match $Throws }
             else { $r.Error | Should -BeNullOrEmpty; $r.ExitCode | Should -Be $Code }
+        }
+        It 'a column whose first read ends with status <Status> is reported as <Says>' -ForEach @(
+            @{ Status = 404; Says = 'does not exist in this environment' }
+            @{ Status = 403; Says = 'could not be read \(HTTP 403\)' }
+            @{ Status = 503; Says = 'could not be read \(HTTP 503\)' }
+            @{ Status = 0; Says = 'could not be read \(no answer\)' }
+        ) {
+            foreach ($mode in 'Apply', 'Verify') {
+                $w = Reset-World 'IpRightStatus' $(if ($mode -eq 'Apply') { 'Before' } else { 'Locked' })
+                $w.HttpFail["^Get EntityDefinitions.*'sprk_stageid'\)\?\`$select=LogicalName`$"] = $Status
+                $r = if ($mode -eq 'Apply') { Invoke-Apply 'IpRightStatus' } else { Invoke-Script 'IpRightStatus' @{ Verify = $true } }
+                $r.Output | Should -Match "FAIL\s+\(p7\) sprk_ipright\.sprk_stageid $Says"
+                if ($Status -ne 404) { $r.Output | Should -Not -Match 'does not exist' }
+                $r.Output | Should -Not -Match 'every column to lock exists'
+                foreach ($s in $script:Secrets) { "$($r.Output) $($r.Error)" | Should -Not -Match ([regex]::Escape($s)) }
+                $r.ExitCode | Should -Be 1
+                $w.Writes.Count | Should -Be 0
+            }
         }
         It 'the made-up failure holds the three values that the cases look for' {
             $record = New-CallFailure 403

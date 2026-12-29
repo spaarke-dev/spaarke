@@ -13,7 +13,9 @@ namespace Spaarke.ArchTests;
 /// same of the environment before it writes (<c>CallerMayMakeChangeAsync</c>), with the same list (<see cref="IpKeyFieldChange.DecidedHere"/>).
 /// When the right's owner can't be settled after another parent was written, every column the change wrote on the right is put back with it, the person's alone excepted: the
 /// list is the attributes of the row the transaction sends (<see cref="IpKeyFieldChange.AttachColumnsOf"/>), never a list of its own.
-/// Enforced by: this guard (ArchTests, Stop hook and CI), with controls for a column that is added, one that is missing, one that is secured and a list of its own.
+/// Another parent is checked against the rights below the right (<c>ParentChainRefusalAsync</c>) after the person's rights and before the change request and the write.
+/// Enforced by: this guard (ArchTests, Stop hook and CI), with controls for a column that is added, one that is missing, one that is secured, a list of its own, and
+/// a check of the new parent that is missing, too late, too early or without effect.
 /// </summary>
 /// <remarks>That the write goes through the set, and that a column outside it has no row, is the behaviour tests' (<c>IpKeyFieldChangeTests.ApplicationWrite</c>).</remarks>
 public class IpKeyFieldApplicationWriteGuardTests
@@ -103,6 +105,62 @@ public class IpKeyFieldApplicationWriteGuardTests
         Assert.Single(ListProblems(code.Replace("AttachColumnsOf(right)", "[\"sprk_filingdate\"]", StringComparison.Ordinal)));
         Assert.Single(ListProblems(code.Replace("change.Requests[0]", "change.Requests[1]", StringComparison.Ordinal)));
         Assert.Single(ListProblems(code.Replace("ExecuteTransactionAsync(change.Requests,", "ExecuteTransactionAsync(others,", StringComparison.Ordinal)));
+    }
+
+    private static readonly string Change =
+        Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "Ip", "IpKeyFieldChange.cs");
+
+    /// <summary>The check of the new parent, with its condition and its return: asked of another parent only, and its refusal ends the change.</summary>
+    private static readonly Regex ParentCheck = new(
+        @"if \(Changed\(change, stored\.Values, IpClassificationRules\.ParentColumn\) && change\[IpClassificationRules\.ParentColumn\] is Guid newParent\s*"
+        + @"&& await ParentChainRefusalAsync\(id, newParent, [^)]*\)\.ConfigureAwait\(false\) is \{ \} notPossible\)\s*\{\s*return notPossible;\s*\}",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>What is wrong with where <paramref name="code"/> checks the new parent: once, after the person's rights, before the change request and the reparent.</summary>
+    private static List<string> ParentCheckProblems(string code)
+    {
+        var checks = ParentCheck.Matches(code);
+        if (checks.Count != 1)
+            return ["the new parent is not checked once"];
+
+        int Only(string call) => code.IndexOf(call, StringComparison.Ordinal) is >= 0 and var at && code.IndexOf(call, at + 1, StringComparison.Ordinal) < 0 ? at : -1;
+        List<string> problems = [];
+        var at = checks[0].Index;
+        if (Only("await CallerMayMakeChangeAsync(") is var asked && (asked < 0 || asked > at))
+            problems.Add("the new parent is not checked after the person's rights");
+        foreach (var later in (string[])["await IpBaseDateChange.ChangeRowAsync(", "await MoveParentAsync("])
+        {
+            if (Only(later) < at)
+                problems.Add($"the new parent is not checked before {later}");
+        }
+
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP key-field change: a new parent is checked against the rights below the right, after the person's rights and before the change request and the reparent")]
+    public void TheNewParentIsCheckedBeforeTheReparent()
+    {
+        var code = SourceScan.CodeText(SourceScan.ReadLines(Change));
+        Assert.Empty(ParentCheckProblems(code));
+
+        // Must fire: the check is missing, asked twice, without effect, after the change request, after the reparent, or before the person's rights.
+        var check = ParentCheck.Match(code).Value;
+        var without = code.Replace(check, string.Empty, StringComparison.Ordinal);
+        string Before(string statement) => without.Replace(statement, check + "\n" + statement, StringComparison.Ordinal);
+        const string rights = "if (await CallerMayMakeChangeAsync(", request = "var (changeRow, rowRefusal) = await IpBaseDateChange.ChangeRowAsync(",
+            transaction = "asApplication = [new UpdateRequest", written = "written = DataverseUserResponse.Ok(";
+        Assert.All([rights, request, transaction, written], s => Assert.Equal(2, without.Split(s).Length));
+        Assert.Single(ParentCheckProblems(without));
+        Assert.Single(ParentCheckProblems(code.Replace(check, check + "\n" + check, StringComparison.Ordinal)));
+        Assert.Single(ParentCheckProblems(code.Replace("return notPossible;", "logger.LogWarning(\"x\");", StringComparison.Ordinal)));
+        Assert.Single(ParentCheckProblems(Before(transaction)));
+        Assert.Equal(2, ParentCheckProblems(Before(written)).Count);
+        Assert.Single(ParentCheckProblems(Before(rights)));
+
+        // Must not fire: the check at the same place after another statement, and laid out on other lines.
+        Assert.Empty(ParentCheckProblems(Before(request)));
+        Assert.Empty(ParentCheckProblems(code.Replace(check, "_ = traceId;\n" + check, StringComparison.Ordinal)));
+        Assert.Empty(ParentCheckProblems(code.Replace(check, Regex.Replace(check, @"\s*&& await", "\n && await"), StringComparison.Ordinal)));
     }
 
     [Fact(DisplayName = "IP key-field change controls: an added, a missing and a secured column fire; a secured one it decides does not")]
