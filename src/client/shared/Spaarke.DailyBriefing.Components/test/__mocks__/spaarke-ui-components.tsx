@@ -495,6 +495,7 @@ export const SECTION_METADATA_CATALOG: ReadonlyArray<{ id: string; widthPreferen
   { id: 'analysis' },
   { id: 'communications' },
   { id: 'ip' },
+  { id: 'docketing' },
 ];
 
 // Drift guard (task 092, 2026-10-04, added per reviewer request after this

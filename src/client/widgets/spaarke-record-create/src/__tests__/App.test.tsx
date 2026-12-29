@@ -18,7 +18,7 @@ import * as React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import { END_MESSAGES, STEP_LABELS } from '../progress/PrefillProgress';
-import { SECURE_REFUSED, commitUnknownDetail } from '../adapters/recordCreateFetch';
+import { RECHECK, SECURE_REFUSED } from '../adapters/recordCreateFetch';
 import { MESSAGES } from '../App';
 import { McpHostContext, type McpHostConnection } from '../../../shared/mcp/mcpHostContext';
 import { _resetNavPropCacheForTests } from '@spaarke/ui-components/services/PolymorphicResolverService';
@@ -453,7 +453,7 @@ describe('Create', () => {
     });
   });
 
-  it('a commit the host never answers says the record may exist, and a second Finish replays the commit and succeeds', async () => {
+  it('a commit the host does not answer is asked again by the form: one Finish, no error shown, one create told', async () => {
     let attempt = 0;
     const host = scriptedHost({
       drafts: [validMatterDraft()],
@@ -468,24 +468,30 @@ describe('Create', () => {
     await toEnterInfo();
     fireEvent.click(finishButton());
 
-    expect(
-      await screen.findByText(new RegExp(commitUnknownDetail('matter').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-    ).toBeInTheDocument();
-    expect(screen.queryByText('The host did not answer.')).toBeNull();
+    await screen.findByText('MAT-0042 · Acme dispute', {}, { timeout: RECHECK.everyMs + 3_000 });
+    const commits = host.calls.filter(c => c.name === 'spaarke_commit_record_create');
+    expect(commits.map(c => c.args.action)).toEqual(['commit', 'commit']);
+    expect(commits[1].args).toEqual(commits[0].args);
+    expect(host.told).toHaveLength(1);
+    expect(host.told[0]).toMatch(/is created in Spaarke/);
+  }, 15_000);
+
+  it('an outcome the server cannot tell is told as unknown, never as created or as not created (#4850)', async () => {
+    const message = 'Spaarke could not confirm whether the matter was created.';
+    const host = scriptedHost({
+      drafts: [validMatterDraft()],
+      commit: () => toolError('record.create_outcome_unknown', message, 500),
+    });
+    renderApp(host);
+    await toEnterInfo();
+    fireEvent.click(finishButton());
+
+    expect(await screen.findByText(new RegExp(message))).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open in Spaarke' })).toBeNull();
-    // An unknown outcome is told as unknown, never as created or as not created (#4850).
     expect(host.told).toHaveLength(1);
     expect(host.told[0]).toMatch(/did not confirm/);
     expect(host.told[0]).toMatch(/do not start another create .* an empty search proves nothing/);
     expect(host.told[0]).not.toContain('needs no check');
-
-    await waitFor(() => expect(finishButton()).not.toBeDisabled());
-    fireEvent.click(finishButton());
-    await screen.findByText('MAT-0042 · Acme dispute');
-    const commits = host.calls.filter(c => c.name === 'spaarke_commit_record_create');
-    expect(commits).toHaveLength(2);
-    expect(commits.map(c => c.args.action)).toEqual(['commit', 'commit']);
-    expect(commits[1].args).toEqual(commits[0].args);
   });
 
   it('refuses a Secure Project create before any commit call', async () => {
