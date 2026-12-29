@@ -57,16 +57,11 @@ export function getNotificationsClient(): NotificationsClient {
 }
 
 /**
- * Registers the proof-of-wiring handlers for the three ACTIVE kinds and
- * starts the client. Call once, after auth is initialized (`ensureAuthInitialized`
- * in `main.tsx`'s bootstrap) so the negotiate call has a valid token to send.
- *
- * Non-fatal: on failure, `NotificationsClient.start()` has already activated
- * poll-fallback internally (NFR-04) before rejecting — this function only
- * logs the rejection so a degraded notifications connection never blocks the
- * rest of SpaarkeAi's bootstrap.
+ * Registers the proof-of-wiring handlers for the three ACTIVE kinds at once, and connects the
+ * client when `authSettled` resolves. Call once, from `main.tsx`'s bootstrap; `authSettled` is the
+ * end of the first auth initialisation, whatever its outcome, and must not reject.
  */
-export async function initNotificationsClient(): Promise<void> {
+export async function initNotificationsClient(authSettled: Promise<void>): Promise<void> {
   const client = getNotificationsClient();
 
   client.registerHandler("communication-arrived", (event: NotificationEventLite) => {
@@ -89,12 +84,40 @@ export async function initNotificationsClient(): Promise<void> {
     client.registerHandler("communication-arrived", onArrival),
   );
 
-  try {
-    await client.start();
-  } catch (err) {
-    console.warn(
-      "[SpaarkeAi] Notifications client failed to connect (poll-fallback is active in the background):",
-      err instanceof Error ? err.message : String(err),
-    );
-  }
+  await authSettled;
+  await connectNotifications();
+}
+
+/** Connection attempts run one after another. */
+let _connecting: Promise<void> = Promise.resolve();
+/** No attempt has been made yet, or the last one failed for want of a sign-in: another one can succeed. */
+let _connectDue = true;
+
+/**
+ * Connects the shared client. `<App>` also calls this when the user turns out to be signed in: an
+ * attempt made without a token fails, and the client does not try again by itself. Does nothing
+ * when the client is connected, or when it failed for a reason a sign-in does not change (e.g.
+ * SignalR disabled in this environment).
+ *
+ * Non-fatal: on failure, `NotificationsClient.start()` has already activated
+ * poll-fallback internally (NFR-04) before rejecting — this function only
+ * logs the rejection so a degraded notifications connection never blocks the
+ * rest of SpaarkeAi.
+ */
+export function connectNotifications(): Promise<void> {
+  _connecting = _connecting.then(async () => {
+    if (!_connectDue) return;
+    _connectDue = false;
+    try {
+      await getNotificationsClient().start();
+    } catch (err) {
+      // By name: any AuthError counts (no token, 401 after retries, provider not created yet).
+      _connectDue = err instanceof Error && err.name === "AuthError";
+      console.warn(
+        "[SpaarkeAi] Notifications client failed to connect (poll-fallback is active in the background):",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  });
+  return _connecting;
 }

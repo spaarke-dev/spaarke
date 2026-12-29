@@ -407,6 +407,31 @@ const idsWithoutDraft = (
     )
     .map(tab => tab.id);
 
+const COMPOSE_LAYOUT_NAME = 'Compose';
+
+/**
+ * The workspace `layout` is open, so it is not opened again at the start. The Compose layout opens as a tab of the type `compose`:
+ * it is open when a Compose tab has neither a document nor text in its data. A tab that came back without its content does not
+ * count. A tab whose typed text is only in the browser does: it comes back with that text, and no empty tab opens beside it.
+ */
+export function isLayoutOpen(
+  tabs: readonly Pick<SerializableWorkspaceTab, 'widgetType' | 'widgetData' | 'state'>[],
+  layout: { id: string; name: string }
+): boolean {
+  return tabs.some(tab => {
+    if (tab.widgetType === 'workspace') {
+      return (tab.widgetData as { layoutId?: string } | null)?.layoutId === layout.id;
+    }
+    return (
+      layout.name === COMPOSE_LAYOUT_NAME &&
+      tab.widgetType === 'compose' &&
+      !tab.state &&
+      composeTabInstanceKey(tab) === undefined &&
+      unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) === null
+    );
+  });
+}
+
 /**
  * An open tab shows the same thing as a saved one, so the saved one is not opened beside it. A drafted answer or an upload in which the
  * person typed is another thing than the same answer in another tab: the text is found under the id of its own tab.
@@ -1726,13 +1751,8 @@ export function WorkspacePane({
     const manager = managerRef.current;
 
     // Skip if this layout is already open (e.g. NFR-09 tab restore brought
-    // it back from the last session). Match by widgetData.layoutId.
-    const existingTab = manager.getSnapshot().tabs.find(t => {
-      if (t.widgetType !== 'workspace') return false;
-      const data = t.widgetData as { layoutId?: string } | null;
-      return data?.layoutId === layoutForAutoInstall.id;
-    });
-    if (existingTab) return;
+    // it back from the last session).
+    if (isLayoutOpen(manager.getSnapshot().tabs, layoutForAutoInstall)) return;
 
     // Skip if the default is in the pinned list — the pin auto-open effect
     // below will open it; we don't want to double-dispatch.
@@ -2320,8 +2340,7 @@ export function WorkspacePane({
   // Duplicate guard: if a pinned workspace is already open (e.g. user
   // refreshes the page mid-session and tab restore via NFR-09 restored that
   // workspace), we skip the auto-open dispatch to avoid stacking duplicate
-  // tabs. The match is by `widgetData.layoutId` since `widgetType` is the
-  // generic `'workspace'` string for every workspace tab.
+  // tabs (`isLayoutOpen`).
   //
   // Subscription-race fix (task 101 — operator feedback):
   //   The `usePaneEvent('workspace', ...)` subscription below is registered
@@ -2359,21 +2378,11 @@ export function WorkspacePane({
     const pinned = prunePinnedToKnown(knownLayoutIds);
     if (pinned.length === 0) return;
 
-    const manager = managerRef.current;
-    const openLayoutIds = new Set<string>(
-      manager
-        .getSnapshot()
-        .tabs.filter(t => t.widgetType === 'workspace')
-        .map(t => {
-          const data = t.widgetData as { layoutId?: string } | null;
-          return data?.layoutId ?? '';
-        })
-        .filter((id): id is string => id.length > 0)
-    );
+    const openTabs = managerRef.current.getSnapshot().tabs;
 
     // Filter to the pins that actually need opening so we can log + skip
     // cleanly if there's nothing to do.
-    const pinsToOpen = pinned.filter(pin => !openLayoutIds.has(pin.layoutId));
+    const pinsToOpen = pinned.filter(pin => !isLayoutOpen(openTabs, { id: pin.layoutId, name: pin.layoutName }));
     if (pinsToOpen.length === 0) return;
 
     // Defer dispatch to a macrotask so usePaneEvent's subscription effect
@@ -2570,7 +2579,8 @@ export function WorkspacePane({
       // The menu selection carries no document → empty Compose editor.
       const isComposeLayoutLoad =
         widgetType === 'workspace' &&
-        ((widgetData as { layoutName?: string } | null)?.layoutName === 'Compose' || event.displayName === 'Compose');
+        ((widgetData as { layoutName?: string } | null)?.layoutName === COMPOSE_LAYOUT_NAME ||
+          event.displayName === COMPOSE_LAYOUT_NAME);
       const effectiveWidgetType = isComposeLayoutLoad ? 'compose' : widgetType;
 
       // ── Compose DIRECT widget — single-tab reuse (spaarkeai-compose-r2) ─────

@@ -17,6 +17,15 @@ public class JobOutcome
     /// </summary>
     public string? DeadLetterReason { get; set; }
 
+    /// <summary>
+    /// Why an inbound e-mail is held: a fixed code the queue job writes on the dead-lettered message (<c>HeldEmail.ReasonProperty</c>), or
+    /// null. Only <c>CommunicationJobProcessor</c> reads it.
+    /// </summary>
+    public string? HeldReason { get; set; }
+
+    /// <summary>The communication that a held inbound e-mail is filed as, when it is known. Written and read with <see cref="HeldReason"/>.</summary>
+    public Guid? HeldCommunicationId { get; set; }
+
     public int Attempt { get; set; }
     public DateTimeOffset CompletedAt { get; set; } = DateTimeOffset.UtcNow;
 

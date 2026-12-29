@@ -961,6 +961,14 @@ public class OpenAiClient : IOpenAiClient
                     $"Structured raw completion returned empty content for schema '{schemaName}'.");
             }
 
+            if (response.Value.FinishReason == ChatFinishReason.Length)
+            {
+                // The JSON is cut, so the caller's parse fails; without this line the log shows only a parse error.
+                _logger.LogWarning(
+                    "Structured raw completion was cut at the output limit. Model={Model}, Schema={Schema}, MaxOutputTokens={MaxOutputTokens}, ResponseLength={Length}",
+                    deploymentName, schemaName, isReasoning ? null : effectiveMaxTokens, content.Length);
+            }
+
             _logger.LogDebug(
                 "Structured raw completion finished. Model={Model}, Schema={Schema}, ResponseLength={Length}",
                 deploymentName, schemaName, content.Length);
