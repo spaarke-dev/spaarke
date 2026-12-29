@@ -78,6 +78,56 @@ public sealed class SystemAlertCode
             + "the application log. Correct the cause and send each message again there, or file the e-mail by hand; then remove the original "
             + "message. The alert closes by itself when none is left. The number affected is counted up to 100, so 100 means 100 or more.");
 
+    // The codes of fired Azure alerts (FR-26): no subject and no link. AzureAlertReader says which alert rule has which code.
+
+    public static readonly SystemAlertCode AzureAiFailureRate = Azure(
+        "ai-failure-rate", SystemAlertSeverity.Critical, "AI requests are failing often", "Check the AI service and the application log.");
+
+    public static readonly SystemAlertCode AzureCircuitBreakerOpen = Azure(
+        "circuit-breaker-open", SystemAlertSeverity.Critical, "A connected service is being skipped after errors",
+        "Find the failing service in the application log.");
+
+    public static readonly SystemAlertCode AzureSearchSlow = Azure(
+        "search-slow", SystemAlertSeverity.Warning, "Document search is slow", "Check the load on the search service.");
+
+    public static readonly SystemAlertCode AzureToolFailures = Azure(
+        "tool-failures", SystemAlertSeverity.Warning, "AI tool runs have changed sharply", "Check the application log for failed tool runs.");
+
+    public static readonly SystemAlertCode AzureCacheMissSpike = Azure(
+        "cache-miss-spike", SystemAlertSeverity.Warning, "The cache is missing more than usual", "Check for a recent release or cache restart.");
+
+    public static readonly SystemAlertCode AzureTokenUsageHigh = Azure(
+        "token-usage-high", SystemAlertSeverity.Warning, "AI token use is unusually high", "Check recent AI activity and cost.");
+
+    public static readonly SystemAlertCode AzureOntologyWriterFailures = Azure(
+        "ontology-writer-failures", SystemAlertSeverity.Critical, "Signals or decision records could not be written",
+        "Check the application log for the writer's reason.");
+
+    public static readonly SystemAlertCode AzureOntologyEvaluatorStalled = Azure(
+        "ontology-evaluator-stalled", SystemAlertSeverity.Critical, "No successful signal check in 24 hours",
+        "Check the signal re-evaluation job.");
+
+    public static readonly SystemAlertCode AzureRedisHitRateLow = Azure(
+        "redis-hit-rate-low", SystemAlertSeverity.Warning, "The cache hit rate is low", "Check cache key versions and lifetimes.");
+
+    public static readonly SystemAlertCode AzureRedisSlow = Azure(
+        "redis-slow", SystemAlertSeverity.Warning, "Cache calls are slow", "Check the cache size and network.");
+
+    public static readonly SystemAlertCode AzureRedisMemoryHigh = Azure(
+        "redis-memory-high", SystemAlertSeverity.Warning, "The cache is running out of memory", "Consider the next cache size.");
+
+    public static readonly SystemAlertCode AzureNotificationTotalFailure = Azure(
+        "notification-total-failure", SystemAlertSeverity.Critical, "A notification failed for every user",
+        "Check the application log for the failing playbook.");
+
+    public static readonly SystemAlertCode AzureNotificationAllSkipped = Azure(
+        "notification-all-skipped", SystemAlertSeverity.Warning, "A notification was skipped for every user",
+        "Check the role and the query the playbook needs.");
+
+    /// <summary><c>azure:other</c>: a fired alert of a rule that has no code of its own. The rule's name is in the log only.</summary>
+    public static readonly SystemAlertCode AzureOther = Azure(
+        "other", SystemAlertSeverity.Warning, "Azure reported an alert", "See which rule fired.");
+
     private SystemAlertCode(
         SystemAlertArea area, string kind, SystemAlertSeverity severity, AlertSubjectKind subjectKind, string title, string whatToDo, string? link)
     {
@@ -112,6 +162,15 @@ public sealed class SystemAlertCode
     public string? Link { get; }
 
     public override string ToString() => Name;
+
+    private static SystemAlertCode Azure(string kind, SystemAlertSeverity severity, string title, string firstStep) => Define(
+        SystemAlertArea.Azure,
+        kind,
+        severity,
+        AlertSubjectKind.None,
+        title,
+        firstStep + " Open Azure Monitor alerts for this environment for details. "
+            + "The alert closes by itself when Azure reports it resolved.");
 
     private static SystemAlertCode Define(
         SystemAlertArea area,

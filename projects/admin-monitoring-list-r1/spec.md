@@ -103,7 +103,7 @@ Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical
 17. **FR-17**: On the form, only status, handled by and note can be edited. Under the note stands "Don't enter client or matter names". The "affected" number carries the text "may include records you can't open". - Acceptance: checked on dev.
 18. **FR-18**: One role covers this table alone: Read and Write in the whole organization, plus the rights needed to fill the user lookup "Handled by". It has no Create, Delete, Assign or Share. No existing Spaarke role for people gets the table. The application's own role gets Create, Read, Write and what the lookup needs, but not Delete. - Acceptance: the role's complete privilege set is pinned in `FeatureRolePrivilegeGuardTests`, and the guard fails when a privilege is added; a user without the role cannot read the table.
 19. **FR-19**: Nothing in the product decides anything from this table. - Acceptance: a source guard fails when code outside the service names `sprk_systemalert`, with a control that must fire and one that must not.
-20. **FR-20**: One setting turns the writing on per environment. It is off by default, so an environment without the table logs no errors. The service is always registered. - Acceptance: with the setting off, a failed job writes no row and sends no bell, and its run is recorded as today.
+20. **FR-20**: One setting turns the writing on per environment. It is off by default, so an environment without the table logs no errors. The service is always registered. A second setting, `SystemAlerts:AzureResourceGroupId`, turns on the read of Azure alerts (FR-26); it is empty by default, and without it nothing is read. - Acceptance: with the setting off, a failed job writes no row and sends no bell, and its run is recorded as today.
 
 **Step 2** (each producer can ship on its own after step 1 is on master)
 
@@ -126,7 +126,24 @@ Areas: Jobs, Queues, Rules, Communications, Documents, Azure. Severity: Critical
 
 **Step 3**
 
-26. **FR-26**: The sweep reads fired alerts from Azure Monitor and shows them as rows. Known rule names map to alert codes; an unknown one gets a general text. A row is resolved when Azure reports the alert resolved. No inbound route is added, and the Azure e-mail stays. - Acceptance: tests for known, unknown and resolved; a failed read changes no row.
+26. **FR-26**: The sweep reads fired alerts from Azure Monitor and shows them as rows. Known rule names map to the alert codes below; all unknown ones share `azure:other` with a general text, and the rule's own name goes to the log only. One row per code: "affected" is the number of alerts fired, the correlation id is that of the newest one. A row is resolved when Azure returns alerts of its kind and none is still fired; an answer without an alert of that kind changes nothing. A read that is refused, fails, has another form or is not complete changes no Azure row. No inbound route is added, and the Azure e-mail stays. - Acceptance: tests for known, unknown and resolved; a failed read changes no row.
+
+| Alert rule (`*` is the prefix or environment set at deployment) | Code | Severity |
+|---|---|---|
+| `*-ai-failure-rate` | `azure:ai-failure-rate` | Critical |
+| `*-circuit-breaker-open` | `azure:circuit-breaker-open` | Critical |
+| `*-rag-high-latency` | `azure:search-slow` | Warning |
+| `*-tool-failures` | `azure:tool-failures` | Warning |
+| `*-cache-miss-spike` | `azure:cache-miss-spike` | Warning |
+| `*-high-token-usage` | `azure:token-usage-high` | Warning |
+| `*-ontology-writer-failures` | `azure:ontology-writer-failures` | Critical |
+| `*-ontology-evaluator-stalled` | `azure:ontology-evaluator-stalled` | Critical |
+| `redis-cache-hit-rate-low-*` | `azure:redis-hit-rate-low` | Warning |
+| `redis-cache-p95-latency-high-*` | `azure:redis-slow` | Warning |
+| `redis-cache-memory-high-*` | `azure:redis-memory-high` | Warning |
+| `notification-playbook-total-failure-*` | `azure:notification-total-failure` | Critical |
+| `notification-playbook-every-user-skipped-*` | `azure:notification-all-skipped` | Warning |
+| Any other | `azure:other` | Warning |
 
 ### Non-Functional Requirements
 - **NFR-01 (no names)**: rows, bells, e-mails and logs hold fixed texts, codes, technical ids and totals. Never the name of a client, matter, person or document, an exception's message, or content. A total is never split by matter, client or person. Keys and links never hold a business record's id.
@@ -267,8 +284,8 @@ Details the design leaves open. Each is a default that can still be changed chea
 
 ## Unresolved Questions
 
-None blocks step 1. To be answered during later steps:
-- [ ] Which Azure rule names map to which alert codes? - Blocks: FR-26 only
+None blocks step 1.
+- [x] Which Azure rule names map to which alert codes? - Answered: the table under FR-26 (`notes/030-azure-alerts.md`).
 
 ---
 

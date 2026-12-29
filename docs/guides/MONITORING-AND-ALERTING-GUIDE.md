@@ -322,6 +322,35 @@ Alerts in the code today:
 
 This covers every job on the scheduler, without code in the job. A skipped or cancelled run changes nothing. A run that is stopped because it took longer than `MaxRunDuration` (2 hours) counts as failed. If two servers finish runs of one job at almost the same moment, the row can show the older result until the job's next run.
 
+#### Fired Azure alerts
+
+Where `SystemAlerts:AzureResourceGroupId` is set, `system-alert-sweep` also reads the alerts of the last 30 days on the resources of that group from Azure Monitor. A rule's name decides its code (`*` is the prefix or environment set at deployment):
+
+| Alert rule | Code | Severity |
+|---|---|---|
+| `*-ai-failure-rate` | `azure:ai-failure-rate` | Critical |
+| `*-circuit-breaker-open` | `azure:circuit-breaker-open` | Critical |
+| `*-rag-high-latency` | `azure:search-slow` | Warning |
+| `*-tool-failures` | `azure:tool-failures` | Warning |
+| `*-cache-miss-spike` | `azure:cache-miss-spike` | Warning |
+| `*-high-token-usage` | `azure:token-usage-high` | Warning |
+| `*-ontology-writer-failures` | `azure:ontology-writer-failures` | Critical |
+| `*-ontology-evaluator-stalled` | `azure:ontology-evaluator-stalled` | Critical |
+| `redis-cache-hit-rate-low-*` | `azure:redis-hit-rate-low` | Warning |
+| `redis-cache-p95-latency-high-*` | `azure:redis-slow` | Warning |
+| `redis-cache-memory-high-*` | `azure:redis-memory-high` | Warning |
+| `notification-playbook-total-failure-*` | `azure:notification-total-failure` | Critical |
+| `notification-playbook-every-user-skipped-*` | `azure:notification-all-skipped` | Warning |
+| Any other rule | `azure:other` | Warning. The rule's name is in the application log, not on the row |
+
+- **One row per code**, however many alerts or resources. "Affected" is the number of alerts fired now; "Correlation Id" is the id of the newest one.
+- **Opens or counts one more** on each run while an alert of the code is fired. A row that a person closed opens again at the next run.
+- **Closes** when Azure returns alerts of the code and all are resolved. An answer without an alert of the code leaves the row as it is.
+- **A read that is refused, fails or is not complete** changes no Azure row. The queue checks still run, and the run of the job fails.
+- An alert that fires and is resolved between two runs gets no row.
+
+A new alert rule shows as `azure:other` until it has its own entry in `AzureAlertReader` and a code in `SystemAlertCodes.cs`.
+
 ### The Three Statuses
 
 | Status | Meaning | Set by |
@@ -334,7 +363,7 @@ A closed problem that comes back opens the same row again: the counter restarts 
 
 ### Who Gets the Bell and the E-mail
 
-A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. Today that is `communications:held`.
+A bell is a notification in the app with the alert's title, what to do, and a button that opens the row. An alert of severity Critical also goes by e-mail, with the same texts and a link to the row. The Critical codes are `communications:held`, `azure:ai-failure-rate`, `azure:circuit-breaker-open`, `azure:ontology-writer-failures`, `azure:ontology-evaluator-stalled` and `azure:notification-total-failure`. For the Azure codes this e-mail is in addition to the one Azure sends.
 
 - **Who**: members of the administrator group who, at that moment, are enabled, internal and able to read the list. Nobody else, and there is no replacement recipient. Being in the group gives no access to the list.
 - **When**: once per opening, at the first occurrence. A job that runs more often than once a day rings at its second failure in a row. Alerts of severity Information never ring.
@@ -354,6 +383,9 @@ The order matters: the table first, the setting last. Changes to a live environm
 |---|---|---|
 | `SystemAlerts:AdministratorTeamId` | `SystemAlerts__AdministratorTeamId` | The team's id. Empty: rows are written and nobody gets a bell or an e-mail |
 | `SystemAlerts:Enabled` | `SystemAlerts__Enabled` | `true`. Default `false`: the BFF reads and writes nothing |
+| `SystemAlerts:AzureResourceGroupId` | `SystemAlerts__AzureResourceGroupId` | Optional. `/subscriptions/{subscription id}/resourceGroups/{name}` of the resource group that holds the monitored resources. Empty: nothing is read from Azure |
+
+Before setting `SystemAlerts__AzureResourceGroupId`, the BFF's managed identity needs the right to read alerts on that resource group (action `Microsoft.AlertsManagement/alerts/read`). A value in another form does not stop the start; each run of `system-alert-sweep` then fails.
 
 To switch the list off, set `SystemAlerts__Enabled` to `false`. Existing rows stay as they are and are not closed.
 

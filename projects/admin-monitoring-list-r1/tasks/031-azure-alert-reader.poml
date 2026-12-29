@@ -4,7 +4,7 @@
     <title>Read fired Azure alerts in the sweep</title>
     <phase>4 Azure alerts</phase>
     <gate>after 020, 030</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -94,6 +94,8 @@
     <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
     <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
   </acceptance-criteria>
+  <notes>Choices, deviations and known limits in notes/031-azure-alert-reader.md. Not checked against Azure; that is task 032.
+rework: none task 031</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
