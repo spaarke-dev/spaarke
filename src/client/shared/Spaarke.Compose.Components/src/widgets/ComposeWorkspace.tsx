@@ -201,11 +201,12 @@ import {
   composeSeedKey,
   draftsOfTab,
   draftToReopen,
+  ledgerSourceOf,
   type ComposeTabDraft,
 } from './composeIdentity';
 // FR-03 (task 040): CLIENT-ONLY local draft store for draft-safe autosave (localStorage; no BFF).
 import { saveComposeDraft, clearComposeDraft } from './composeDraftStore';
-import { ComposeTabDraftNotice } from './ComposeTabDraftNotice';
+import { ComposeTabDraftNotice, DRAFT_NOT_KEPT_MESSAGE } from './ComposeTabDraftNotice';
 import { ComposeUnsavedWorkContext, useComposeDraftTab } from '../context/composeDraftTab';
 // FR-03/FR-07 (task 010): the canonical identity accessor = the draft-store key. Value import (the
 // sibling `import type` block below is type-only).
@@ -1132,6 +1133,13 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   );
 }
 
+/** One row of a session's ledger, as far as a drafted document needs it. */
+interface LedgerDraftRow {
+  key?: string;
+  payload?: { body_html?: string; title?: string } | null;
+  state?: ContentState;
+}
+
 interface ComposeDocumentViewProps extends ComposeWorkspaceProps {
   /** The draft of the tab to show in place of what the tab was opened with. */
   openedDraft: ComposeTabDraft | null;
@@ -1290,6 +1298,39 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   /** The draft this editor was opened for was returned without its text. */
   const [heldBackSeed, setHeldBackSeed] = React.useState<ContentState | null>(null);
   const [seedAttempt, setSeedAttempt] = React.useState(0);
+  /** The seeds of the ledger rows that the server returned to the person without a state. */
+  const [readableSeeds, setReadableSeeds] = React.useState<ReadonlySet<string>>(() => new Set());
+  /** The sessions whose ledger rows were asked for. */
+  const askedSessionsRef = React.useRef(new Set<string>());
+  /** The rows of a session's ledger, as the server returns them to the person now. Rejects as `authenticatedFetch` does. */
+  const readLedgerRows = React.useCallback(
+    async (sessionId: string, signal?: AbortSignal): Promise<LedgerDraftRow[]> => {
+      askedSessionsRef.current.add(sessionId);
+      const url = `${bffBaseUrl}/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/compose-outputs`;
+      const keepReadable = (readable: string[]): void =>
+        setReadableSeeds(
+          seeds => new Set([...[...seeds].filter(seed => ledgerSourceOf(seed)?.sessionId !== sessionId), ...readable])
+        );
+      const response = await authenticatedFetch(url, { method: 'GET', signal }).catch((err: unknown) => {
+        // The session is gone, and its rows with it.
+        if (err instanceof ApiError && err.status === 404 && !signal?.aborted) keepReadable([]);
+        throw err;
+      });
+      // GET /compose-outputs → ComposeLedgerOutputDto[]: { key, bindingId, turn, disposition, payload }.
+      // The nested `payload` is passed through opaquely (snake_case body_html preserved).
+      const outputs = (await response.json()) as LedgerDraftRow[];
+      const rows = Array.isArray(outputs) ? outputs : [];
+      if (!signal?.aborted) {
+        keepReadable(
+          rows
+            .filter(row => row?.key && !row.state)
+            .map(row => composeSeedKey({ draft: { sessionId, ledgerRef: row.key } }))
+        );
+      }
+      return rows;
+    },
+    [bffBaseUrl]
+  );
 
   const hostCallbacksRef = React.useRef({ onDocumentLoaded, onDraftSaved });
   hostCallbacksRef.current = { onDocumentLoaded, onDraftSaved };
@@ -4295,7 +4336,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
     if (!id || speDriveItemId || typeof html !== 'string') return false;
     saveComposeDraft(id, html, fileName);
     keepDraftNoted(id, draftTabRef.current);
-    reportUnsavedWorkRef.current?.(true);
+    reportUnsavedWorkRef.current?.(true, id);
     return isInDrafts(html);
   }, []);
 
@@ -4387,7 +4428,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       // A stored document is found by its own id; any other text only by the note that ties it to the tab.
       if (logicalId === documentRefRef.current?.composeLogicalId) {
         keepDraftNoted(logicalId, draftTabRef.current);
-        reportUnsavedWorkRef.current?.(true);
+        reportUnsavedWorkRef.current?.(true, logicalId);
       }
     }, COMPOSE_DRAFT_AUTOSAVE_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
@@ -4774,6 +4815,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   // the same: the doors for drafted text and the blank tab mount that draft, and their own content only when there is none. The
   // recovered logical id is reused, so the draft keeps its identity. An uploaded file is always mounted itself: a draft is HTML,
   // and a save from HTML makes a new document without the file's formatting (ADR-049). `ComposeTabDraftNotice` offers the draft.
+  // A draft that was started from a ledger row is mounted only after the server has returned that row.
   const mountOwnDraft = (sessionId?: string): boolean => {
     const drafts = draftsOfTab(draftTabRef.current);
     const draft = openedDraft
@@ -4961,7 +5003,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
     if (state.status !== 'empty' && state.status !== 'error') return;
 
     // Part B: inline html — mount directly, no fetch.
-    if (mountOwnDraft(initialDraftRef.html ? undefined : initialDraftRef.sessionId)) return;
+    if (!ledgerSourceOf(seedKeyRef.current) && mountOwnDraft()) return;
     if (typeof initialDraftRef.html === 'string' && initialDraftRef.html.length > 0) {
       setSearchResolvedDriveId(null);
       // Item 6 (UAT round-4): mint a document session id so a later "Draft alternative" (or any
@@ -5003,19 +5045,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
 
     (async () => {
       try {
-        const url = `${bffBaseUrl}/api/ai/chat/sessions/${encodeURIComponent(draftSessionId)}/compose-outputs`;
-        const response = await authenticatedFetch(url, { method: 'GET', signal: ac.signal });
-        // FR-S09 sweep (r8 task 016): the unreachable "defensive" guard is DELETED — the catch below
-        // already carries the 404 copy, and two descriptions of one contract drift apart.
-
-        // GET /compose-outputs → ComposeLedgerOutputDto[]: { key, bindingId, turn, disposition, payload }.
-        // The nested `payload` is passed through opaquely (snake_case body_html preserved).
-        const outputs = (await response.json()) as Array<{
-          key?: string;
-          payload?: { body_html?: string; title?: string } | null;
-          state?: ContentState;
-        }>;
-        const match = Array.isArray(outputs) ? outputs.find(o => o?.key === ledgerRef) : undefined;
+        const match = (await readLedgerRows(draftSessionId, ac.signal)).find(row => row?.key === ledgerRef);
         const bodyHtml = match?.payload?.body_html;
         if (ac.signal.aborted) return;
         if (match?.state) {
@@ -5023,6 +5053,8 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           dispatch({ kind: 'loadFailed', errorMessage: CONTENT_STATE_MESSAGES[match.state] });
           return;
         }
+        // The source is readable: what the person has written since comes before the drafted text.
+        if (match && mountOwnDraft(draftSessionId)) return;
         if (typeof bodyHtml !== 'string' || bodyHtml.length === 0) {
           dispatch({
             kind: 'loadFailed',
@@ -5066,8 +5098,9 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
           });
           return;
         }
-        const message = err instanceof Error ? err.message : String(err);
-        dispatch({ kind: 'loadFailed', errorMessage: `Failed to load the drafted document: ${message}` });
+        // Whether the source is readable is not known: nothing of the draft is shown until the server has answered.
+        setHeldBackSeed('try-again');
+        dispatch({ kind: 'loadFailed', errorMessage: CONTENT_STATE_MESSAGES['try-again'] });
       }
     })();
 
@@ -5187,23 +5220,47 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   const hasSaveConfiguration = bffBaseUrl.length > 0 && !!tenantId;
   const hasUnsavedWorkToSave = isDirty || hasTransientDraft;
   const canSaveNow = !isSavingNow && hasSaveConfiguration && hasUnsavedWorkToSave;
+  const openDraftId = state.documentRef?.composeLogicalId;
+  const shownDraftId = state.documentRef?.speDriveItemId ? undefined : openDraftId;
   React.useEffect(() => {
-    reportUnsavedWorkRef.current?.(hasUnsavedWorkToSave);
+    reportUnsavedWorkRef.current?.(hasUnsavedWorkToSave, shownDraftId);
     return () => reportUnsavedWorkRef.current?.(false);
-  }, [hasUnsavedWorkToSave]);
+  }, [hasUnsavedWorkToSave, shownDraftId]);
 
   // Unsaved text of this tab that is not in the editor: written before the tab was opened with something else.
-  const openDraftId = state.documentRef?.composeLogicalId;
   const otherDrafts = React.useMemo(
     () => {
       const ownDraftId =
         canGoBack && !isTextOfUpload(tabSeed) && tabSeed !== '' ? draftToReopen(draftTab, tabSeed)?.logicalId : null;
-      return draftsOfTab(draftTab).filter(({ logicalId }) => logicalId !== openDraftId && logicalId !== ownDraftId);
+      return draftsOfTab(draftTab).filter(
+        ({ logicalId, seed }) =>
+          logicalId !== openDraftId && logicalId !== ownDraftId && (!ledgerSourceOf(seed) || readableSeeds.has(seed))
+      );
     },
     // The list is read again when the editor shows something else, and after a save.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draftTab, openDraftId, state.status, canGoBack, tabSeed]
+    [draftTab, openDraftId, state.status, canGoBack, tabSeed, readableSeeds]
   );
+  // A draft of the tab that was started from a ledger row is offered once the server has returned that row.
+  React.useEffect(() => {
+    if (!bffBaseUrl || state.status === 'loading') return;
+    const asked = askedSessionsRef.current;
+    const sessions = new Set(draftsOfTab(draftTab).flatMap(({ seed }) => ledgerSourceOf(seed)?.sessionId ?? []));
+    const unasked = [...sessions].filter(sessionId => !asked.has(sessionId));
+    if (unasked.length === 0) return;
+    const ac = new AbortController();
+    const open = new Set(unasked);
+    for (const sessionId of unasked) {
+      readLedgerRows(sessionId, ac.signal).then(
+        () => open.delete(sessionId),
+        () => asked.delete(sessionId) // asked again when the editor shows something else
+      );
+    }
+    return () => {
+      ac.abort();
+      open.forEach(sessionId => asked.delete(sessionId));
+    };
+  }, [draftTab, bffBaseUrl, state.status, readLedgerRows]);
   // A file from the person's computer is not kept: after a reload the editor shows the text that was typed in it.
   const isShownAsText = !!openDraftId && state.docxBytes === null && !state.documentRef?.speDriveItemId;
   const textOfBrowsedFile = React.useMemo(
@@ -5213,10 +5270,28 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
       null,
     [draftTab, openDraftId, isShownAsText]
   );
-  const [isDraftSwitchBlocked, setIsDraftSwitchBlocked] = React.useState(false);
-  const showDraft = (draft: ComposeTabDraft | null): void => {
+  /** Why the last draft that was asked for is not shown. */
+  const [draftSwitchProblem, setDraftSwitchProblem] = React.useState<string | null>(null);
+  /** The source of a draft that was asked for is being read: what is asked for meanwhile is not done. */
+  const isAskingForDraftRef = React.useRef(false);
+  const showDraft = async (draft: ComposeTabDraft | null): Promise<void> => {
+    if (isAskingForDraftRef.current) return;
+    const source = draft && ledgerSourceOf(draft.seed);
+    if (source) {
+      isAskingForDraftRef.current = true;
+      const rows = await readLedgerRows(source.sessionId).catch((err: unknown) =>
+        err instanceof ApiError && err.status === 404 ? [] : null
+      );
+      isAskingForDraftRef.current = false;
+      const row = rows?.find(({ key }) => key === source.ledgerRef);
+      const state = rows ? (row ? row.state : 'unavailable') : 'try-again';
+      if (state) {
+        setDraftSwitchProblem(CONTENT_STATE_MESSAGES[state]);
+        return;
+      }
+    }
     const isKept = keepAsDraftOfTab();
-    setIsDraftSwitchBlocked(!isKept);
+    setDraftSwitchProblem(isKept ? null : DRAFT_NOT_KEPT_MESSAGE);
     if (isKept) onShowDraft(draft);
   };
   // ...and the disabled button explains itself rather than just being grey.
@@ -5276,6 +5351,7 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   // Render
   // -------------------------------------------------------------------------
   const showEditor = state.status === 'loaded' || state.status === 'saving';
+  const isOpenedWithContent = !!(initialDocumentRef || initialUploadRef || initialDraftRef);
 
   return (
     <div
@@ -5314,16 +5390,16 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
         tabIndex={-1}
       />
 
-      {state.status === 'loaded' || state.status === 'saving' || state.status === 'error' ? (
+      {state.status === 'loaded' || state.status === 'saving' || state.status === 'error' || !isOpenedWithContent ? (
         <ComposeTabDraftNotice
           drafts={otherDrafts}
           openedDraft={canGoBack ? openedDraft : textOfBrowsedFile}
           canGoBack={canGoBack}
           isOpenedDraftSaved={!!state.documentRef?.speDriveItemId}
-          isBlocked={isDraftSwitchBlocked}
+          problem={draftSwitchProblem}
           isDisabled={isSavingNow}
-          onOpen={showDraft}
-          onGoBack={() => showDraft(null)}
+          onOpen={draft => void showDraft(draft)}
+          onGoBack={() => void showDraft(null)}
         />
       ) : null}
 

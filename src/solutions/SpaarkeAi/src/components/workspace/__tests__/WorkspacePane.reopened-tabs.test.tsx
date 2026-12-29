@@ -1016,6 +1016,7 @@ describe('unsaved drafts in the browser', () => {
       const tabId = await openBlank();
       typeIn(tabId, '<p>Typed</p>');
       await change(1);
+      await waitFor(() => expect(saves).toHaveLength(2));
       await waitFor(() => expect(localStorage.getItem(HOME_KEY)).toContain('<p>Typed</p>'));
       saveAnswer = null;
       await change(2);
@@ -1165,14 +1166,17 @@ describe('the unsaved drafts of a conversation that was deleted', () => {
       await wait(300);
       expect(screen.getAllByRole('tab', { name: /blank|compose/i })).toHaveLength(1);
 
-      await reload(unmount, null);
-      fireEvent.click(screen.getByRole('tab', { name: /compose/i }));
+      // That conversation has the tab now, and returns it.
+      stored = lastSave().tabs as Tab[];
+      unmount();
+      bus = new PaneEventBus();
+      renderPane();
+      await wait(300);
+      fireEvent.click(screen.getByRole('tab', { name: /blank/i }));
       await screen.findByTestId('stub-compose');
       expect(draftsOfTab(tabId).map((d) => d.html)).toEqual(['<p>Typed text, and more</p>']);
-      if (!entityContext) {
-        const data = JSON.parse(screen.getByTestId('stub-compose').querySelector('span')!.textContent!);
-        expect(draftToReopen(tabId, composeSeedKey(data.compose))?.html).toBe('<p>Typed text, and more</p>');
-      }
+      const data = JSON.parse(screen.getByTestId('stub-compose').querySelector('span')!.textContent!);
+      expect(draftToReopen(tabId, composeSeedKey(data?.compose ?? {}))?.html).toBe('<p>Typed text, and more</p>');
     });
 
     it('leave the browser when the person closes the tab', async () => {

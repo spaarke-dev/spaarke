@@ -71,9 +71,11 @@ it('keeps a draft whose tab is not open, until the server has confirmed its text
   writeLocalTabCopy(KEY, { tabs: [], activeTabId: null }, 'session-2', never);
   expect(raw()).toContain('Synthetic draft');
 
-  dropStoredDrafts(KEY, (id, html) => id === 'd' && html === '<p>another text</p>');
+  dropStoredDrafts(KEY, (id, html) => id === 'd' && html === '<p>another text</p>', 'session-1');
   expect(raw()).toContain('Synthetic draft');
-  dropStoredDrafts(KEY, (id, html) => id === 'd' && html === HTML);
+  dropStoredDrafts(KEY, (id, html) => id === 'd' && html === HTML, 'session-2');
+  expect(raw()).toContain('Synthetic draft');
+  dropStoredDrafts(KEY, (id, html) => id === 'd' && html === HTML, 'session-1');
   expect(raw()).not.toContain('Synthetic draft');
 });
 
@@ -92,6 +94,38 @@ it('offers a draft only to the session it was opened in, or to any session when 
   localStorage.clear();
   writeLocalTabCopy(KEY, { tabs: [draft('d')], activeTabId: 'd' }, null, never);
   expect(localTabsOf(readLocalTabCopy(KEY), 'session-2')).toHaveLength(1);
+});
+
+describe('a tab with a drafted answer in which the person typed', () => {
+  const SESSION = '22222222-2222-4222-8222-222222222222';
+  const drafted = {
+    id: 'a',
+    widgetType: 'compose',
+    widgetData: { compose: { draft: { ledgerRef: 'loop@t1', sessionId: SESSION } } },
+    displayName: 'Synthetic answer.docx',
+    isTextHere: true as const,
+  };
+
+  it('is held with its ids, for its session, until the server holds the tab', () => {
+    writeLocalTabCopy(KEY, { tabs: [drafted], activeTabId: 'a' }, SESSION, never);
+    expect(raw()).not.toContain('Synthetic');
+    expect(localTabsOf(readLocalTabCopy(KEY), SESSION)).toMatchObject([{ id: 'a', widgetData: drafted.widgetData }]);
+    expect(localTabsOf(readLocalTabCopy(KEY), 'session-2')).toEqual([]);
+
+    // It stays while another session has other tabs open, and what that session has stored says nothing about it.
+    writeLocalTabCopy(KEY, { tabs: [viewer], activeTabId: 'viewer' }, 'session-2', () => true);
+    dropStoredDrafts(KEY, () => true, 'session-2');
+    expect(localTabsOf(readLocalTabCopy(KEY), SESSION).map((t) => t.id)).toContain('a');
+
+    dropStoredDrafts(KEY, (_id, html) => html === null, SESSION);
+    expect(readLocalTabCopy(KEY)?.tabs.some((t) => t.isTextHere)).toBe(false);
+  });
+
+  it('is not held for any other session once its own was deleted', () => {
+    writeLocalTabCopy(KEY, { tabs: [drafted], activeTabId: 'a' }, SESSION, never);
+    keepDraftsOfDeletedSession(KEY, SESSION, []);
+    expect(readLocalTabCopy(KEY)?.tabs.some((t) => t.isTextHere)).toBe(false);
+  });
 });
 
 describe('when a session was deleted', () => {
@@ -176,4 +210,46 @@ it('removes the drafts of a copy that names no person 30 days after it was first
   } finally {
     now.mockRestore();
   }
+});
+
+describe('a text that is elsewhere', () => {
+  const SESSION = '22222222-2222-4222-8222-222222222222';
+  const elsewhere = ({ id }: { id: string }): boolean => id === 'a';
+  const answer = {
+    id: 'a',
+    widgetType: 'compose',
+    widgetData: { compose: { draft: { ledgerRef: 'loop@t1', sessionId: SESSION } } },
+    displayName: 'Compose',
+  };
+  const kept = () => readLocalTabCopy(KEY)?.tabs.filter((t) => t.id === 'a').map((t) => [t.sessionId, t.isTextHere]);
+
+  it('stays marked when another window writes its tabs, with or without that tab, or closes it', () => {
+    writeLocalTabCopy(KEY, { tabs: [{ ...answer, isTextHere: true } as typeof answer], activeTabId: 'a' }, null, never);
+    writeLocalTabCopy(KEY, { tabs: [answer, viewer], activeTabId: 'a' }, SESSION, never, elsewhere);
+    expect(kept()).toEqual([[undefined, true]]);
+    removeLocalTab(KEY, 'a', elsewhere);
+    expect(kept()).toEqual([[undefined, true]]);
+    removeLocalTab(KEY, 'a');
+    expect(kept()).toEqual([]);
+  });
+
+  it('is marked, for its session, when another window leaves out the tab the server has', () => {
+    writeLocalTabCopy(KEY, { tabs: [answer], activeTabId: 'a' }, SESSION, () => true);
+    expect(kept()).toEqual([[SESSION, undefined]]);
+    writeLocalTabCopy(KEY, { tabs: [viewer], activeTabId: null }, 'session-2', never, elsewhere);
+    expect(kept()).toEqual([[SESSION, true]]);
+  });
+
+  it('is not replaced by the tab without it', () => {
+    writeLocalTabCopy(KEY, { tabs: [draft('a')], activeTabId: 'a' }, null, never);
+    writeLocalTabCopy(KEY, { tabs: [answer], activeTabId: 'a' }, SESSION, never, elsewhere);
+    expect(raw()).toContain('Synthetic draft');
+    writeLocalTabCopy(KEY, { tabs: [draft('a', '<p>Second</p>')], activeTabId: 'a' }, SESSION, never, elsewhere);
+    expect(raw()).toContain('<p>Second</p>');
+    expect(kept()).toEqual([[undefined, undefined]]);
+    writeLocalTabCopy(KEY, { tabs: [viewer], activeTabId: null }, SESSION, () => true);
+    expect(kept()).toHaveLength(1);
+    keepDraftsOfDeletedSession(KEY, SESSION, [], elsewhere);
+    expect(kept()).toHaveLength(1);
+  });
 });

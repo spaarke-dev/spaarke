@@ -1161,13 +1161,21 @@ public sealed class ReopenedSessionContentContractTests : IAsyncLifetime
         _host.Repo.Verify(r => r.AddMessageAsync(It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>()), Times.Never());
     }
 
-    [Fact]
-    public async Task AStoreThatCannotBeReadAtTheEndOfATurn_FailsTheTurn_AndIsNotReportedAsADeletedSession()
+    [Theory]
+    [InlineData("answers 503")]
+    [InlineData("times out")]
+    [InlineData("cancels the read itself")]
+    public async Task AStoreThatCannotBeReadAtTheEndOfATurn_FailsTheTurn_AndIsNotReportedAsADeletedSession(string store)
     {
         await using var host = await StartWithAStoredSessionAsync();
         _agents.DuringTurn = async () =>
         {
-            WarmStoreAnswers(host, new CosmosException("test", HttpStatusCode.ServiceUnavailable, 0, "", 0));
+            WarmStoreAnswers(host, store switch
+            {
+                "times out" => new TaskCanceledException("test", new TimeoutException()),
+                "cancels the read itself" => new OperationCanceledException("test"),
+                _ => new CosmosException("test", HttpStatusCode.ServiceUnavailable, 0, "", 0)
+            });
             var redis = new HttpContextAccessor().HttpContext!.RequestServices.GetRequiredService<ITenantCache>();
             await redis.RemoveAsync(Tenant, "session", _session, 1);
             await redis.RemoveAsync(Tenant, "stored-session", _session, 1);

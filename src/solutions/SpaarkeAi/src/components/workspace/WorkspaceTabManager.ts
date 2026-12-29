@@ -444,12 +444,20 @@ export class WorkspaceTabManager {
    *                      enhancements-r2 Phase 0 Fix 2), e.g. the full Compose
    *                      document filename when `displayName` is a truncated
    *                      form of it. Omit when `displayName` is already complete.
+   * @param ownId       - Optional id the tab had before; used when no open tab has it.
    * @returns The new tab's stable id, or null when there is no room for it.
    */
-  addTab(widgetType: string, widgetData: unknown, displayName?: string, tooltip?: string): string | null {
+  addTab(
+    widgetType: string,
+    widgetData: unknown,
+    displayName?: string,
+    tooltip?: string,
+    ownId?: string
+  ): string | null {
     if (!this._makeRoom()) return null;
 
-    const id = `wstab-${++this._nextSeq}-${widgetType}`;
+    const isOwnIdFree = !!ownId && !this._tabs.some((t) => t.id === ownId);
+    const id = isOwnIdFree ? ownId : `wstab-${++this._nextSeq}-${widgetType}`;
 
     const newTab: WorkspaceTab = {
       id,

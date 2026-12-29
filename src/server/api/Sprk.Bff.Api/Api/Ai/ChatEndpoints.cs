@@ -1173,10 +1173,11 @@ public static class ChatEndpoints
             // sessions remain discoverable via GET /api/ai/chat/sessions/by-analysis/{id} (task 031).
             // See notes/task-064-chathistory-read-drop.md.
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Client disconnected — clean close without typing_end or error event.
             // The client is already gone so there is no receiver for further frames.
+            // A timeout of a store or the model while the client is still there is an error like any other, below.
             logger.LogInformation(
                 "Client disconnected during SendMessage: session={SessionId}", sessionId);
         }
@@ -1345,7 +1346,7 @@ public static class ChatEndpoints
                 "RefineText completed: session={SessionId}, resultLen={ResultLen}",
                 sessionId, fullResponse.Length);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             logger.LogInformation(
                 "Client disconnected during RefineText: session={SessionId}", sessionId);

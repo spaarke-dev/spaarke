@@ -147,6 +147,17 @@ export const isTextOfUpload = (seed: string): boolean => seed.startsWith('upload
 /** The draft with this seed was typed in a file. As HTML it does not hold the file's original formatting. */
 export const isTextOfFile = (seed: string): boolean => seed === BROWSED_FILE_SEED || isTextOfUpload(seed);
 
+const LEDGER_SEED = /^ledger:([^:]+):(.+)$/;
+
+/**
+ * The session and ledger reference the draft with this seed was started from, or null. Such a text goes with its source: it is
+ * shown, and named, only after the server has returned that row to the person.
+ */
+export function ledgerSourceOf(seed: string): { sessionId: string; ledgerRef: string } | null {
+  const [, sessionId, ledgerRef] = LEDGER_SEED.exec(seed) ?? [];
+  return sessionId && ledgerRef ? { sessionId, ledgerRef } : null;
+}
+
 /** An unsaved draft that was started in a tab. */
 export interface ComposeTabDraft extends ComposeDraftEntry {
   /** The {@link composeSeedKey} of what the tab was opened with. */
@@ -172,9 +183,12 @@ export function draftsOfTab(tabId: string | null): ComposeTabDraft[] {
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
-/** The draft to open in `tabId` when it is opened with `seed` ('' for nothing: then any draft of the tab), or null. */
+/**
+ * The draft to open in `tabId` when it is opened with `seed` ('' for nothing: then any draft of the tab whose source need not be
+ * asked for), or null.
+ */
 export function draftToReopen(tabId: string | null, seed: string): ComposeTabDraft | null {
-  return draftsOfTab(tabId).find(draft => seed === '' || draft.seed === seed) ?? null;
+  return draftsOfTab(tabId).find(draft => (seed === '' ? !ledgerSourceOf(draft.seed) : draft.seed === seed)) ?? null;
 }
 
 /** Note `id` as a draft started in `tabId`, which was opened with `seed`. Drafts of the tab that have text stay noted. Never throws. */

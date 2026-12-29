@@ -36,14 +36,15 @@ export interface ComposeTabDraftNoticeProps {
   canGoBack: boolean;
   /** {@link openedDraft} was saved as a document. */
   isOpenedDraftSaved: boolean;
-  /** What is in the editor could not be kept in the browser, so it stays there. */
-  isBlocked: boolean;
+  /** Why the text that was asked for is not shown. */
+  problem: string | null;
   isDisabled: boolean;
   onOpen: (draft: ComposeTabDraft) => void;
   onGoBack: () => void;
 }
 
-const BLOCKED = 'What is open here cannot be kept in this browser. Save it as a document first.';
+/** What is in the editor could not be kept in the browser, so it stays there. */
+export const DRAFT_NOT_KEPT_MESSAGE = 'What is open here cannot be kept in this browser. Save it as a document first.';
 
 function openedText(draft: ComposeTabDraft, isSaved: boolean): string {
   if (isSaved) return 'It is saved as a document.';
@@ -70,26 +71,29 @@ export function ComposeTabDraftNotice({
   openedDraft,
   canGoBack,
   isOpenedDraftSaved,
-  isBlocked,
+  problem,
   isDisabled,
   onOpen,
   onGoBack,
 }: ComposeTabDraftNoticeProps): React.JSX.Element | null {
   const styles = useStyles();
   const id = React.useId();
-  if (!openedDraft && drafts.length === 0) return null;
+  const isAboutText = openedDraft !== null || drafts.length > 0;
+  if (!isAboutText && !problem) return null;
   return (
     <MessageBar
-      intent={isBlocked ? 'warning' : 'info'}
+      intent={problem ? 'warning' : 'info'}
       layout="multiline"
       data-testid="compose-tab-draft-notice"
       aria-live="polite"
     >
       <MessageBarBody>
-        <MessageBarTitle>
-          {openedDraft ? 'This is earlier text of this tab' : 'This tab has earlier unsaved text'}
-        </MessageBarTitle>
-        {isBlocked ? BLOCKED : openedDraft ? openedText(openedDraft, isOpenedDraftSaved) : null}
+        {isAboutText ? (
+          <MessageBarTitle>
+            {openedDraft ? 'This is earlier text of this tab' : 'This tab has earlier unsaved text'}
+          </MessageBarTitle>
+        ) : null}
+        {problem ? problem : openedDraft ? openedText(openedDraft, isOpenedDraftSaved) : null}
         {openedDraft && drafts.length > 0 ? ' The tab has more unsaved text:' : null}
         {drafts.map(draft => (
           <div key={draft.logicalId} className={styles.draft}>

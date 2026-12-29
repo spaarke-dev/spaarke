@@ -291,6 +291,18 @@ export function unsavedDraftHtmlOf(widgetType: string, widgetData: unknown): str
   return isSavedElsewhere ? null : draft.html;
 }
 
+/** The session whose ledger holds the drafted text a tab was opened with, or null. */
+export function ledgerSessionOf(widgetData: unknown): string | null {
+  const draft = asObject(asObject(asObject(widgetData)?.compose)?.draft);
+  return isPresent(draft?.ledgerRef) && typeof draft?.sessionId === 'string' ? draft.sessionId : null;
+}
+
+/** The session of the upload a tab was opened with, or null. */
+export function uploadSessionOf(widgetData: unknown): string | null {
+  const upload = asObject(asObject(asObject(widgetData)?.compose)?.upload);
+  return typeof upload?.sessionId === 'string' ? upload.sessionId : null;
+}
+
 /** A tab's data with `html` as its unsaved draft text. */
 export function withDraftHtml(widgetData: JsonObject | null, html: string): JsonObject {
   const compose = asObject(widgetData?.compose);

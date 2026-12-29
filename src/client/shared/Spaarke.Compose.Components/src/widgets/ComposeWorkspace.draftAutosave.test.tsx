@@ -14,7 +14,7 @@
  */
 
 import * as React from 'react';
-import { fireEvent, render, screen, act, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, act, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { saveComposeDraft, getComposeDraft } from './composeDraftStore';
 import { draftsOfTab, persistActiveComposeLogicalId } from './composeIdentity';
@@ -118,7 +118,12 @@ import { httpError } from '../__tests__/helpers/httpError';
 type Props = Partial<React.ComponentProps<typeof ComposeWorkspace>>;
 
 const unsavedWork: boolean[] = [];
-const reportUnsavedWork = (hasUnsavedWork: boolean): void => void unsavedWork.push(hasUnsavedWork);
+/** The logical id of the draft in the editor, as the host was told last. */
+let shownDraftId: string | undefined;
+const reportUnsavedWork = (hasUnsavedWork: boolean, id?: string): void => {
+  unsavedWork.push(hasUnsavedWork);
+  shownDraftId = id;
+};
 
 const workspace = (props: Props = {}, tab: string | null = 'tab-1', report = reportUnsavedWork) => (
   <FluentProvider theme={webLightTheme}>
@@ -324,6 +329,95 @@ describe('ComposeWorkspace — FR-03 draft-safe autosave (client-only)', () => {
     await act(() => jest.advanceTimersByTimeAsync(0));
     expect(editorProps.initialHtml).toBe(DRAFT_HTML);
     expect(screen.queryByTestId('compose-tab-draft-notice')).toBeNull();
+  });
+
+  describe('text that was written in a drafted answer of a session', () => {
+    let row: { payload: { body_html: string } | null; state?: string } | Error;
+    const DRAFTED = { payload: { body_html: '<p>drafted by AI</p>' } };
+    const UNAVAILABLE = 'This content is no longer available to you';
+    const TRY_AGAIN = 'This content could not be loaded just now';
+    beforeEach(() => {
+      answerSeeds();
+      const answer = authenticatedFetchMock.getMockImplementation()!;
+      row = DRAFTED;
+      authenticatedFetchMock.mockImplementation(async (url: string) => {
+        if (!url.endsWith('/compose-outputs')) return answer(url);
+        if (row instanceof Error) throw row;
+        return { ok: true, json: async () => [{ key: 'b1@t1', ...row }] };
+      });
+    });
+    const openTab = async (props: Props): Promise<void> => {
+      renderWorkspace(props, 'tab-1');
+      await act(() => jest.advanceTimersByTimeAsync(0));
+    };
+
+    it.each([
+      ['is not available', { payload: null, state: 'unavailable' }, UNAVAILABLE],
+      ['cannot be loaded just now', { payload: null, state: 'try-again' }, TRY_AGAIN],
+      ['is not answered for', httpError(503), TRY_AGAIN],
+      ['is not reached', new TypeError('Failed to fetch'), TRY_AGAIN],
+    ])('is not shown or mentioned while the answer %s, and stays', async (_name, held, message) => {
+      await writeDraftIn('tab-1', LEDGER_SEED);
+      row = held;
+      await openTab(LEDGER_SEED);
+      expect(editorProps.initialHtml).toBeUndefined();
+      expect(screen.getByText(new RegExp(message))).toBeInTheDocument();
+      expect(screen.queryByTestId('compose-tab-draft-notice')).toBeNull();
+      expect(draftsOfTab('tab-1')).toHaveLength(1);
+      if (message === TRY_AGAIN) {
+        row = DRAFTED;
+        await click('Try again');
+        expect(editorProps.initialHtml).toBe(DRAFT_HTML);
+      }
+    });
+
+    it.each([
+      ['another text', OTHER_SEED],
+      ['nothing', {}],
+    ])('is offered in a tab that is opened with %s only while the answer is available', async (_name, props) => {
+      const WRITTEN = '<p>written in the answer</p>';
+      typed.html = WRITTEN;
+      await writeDraftIn('tab-1', LEDGER_SEED);
+      typed.html = DRAFT_HTML;
+      row = { payload: null, state: 'unavailable' };
+      await openTab(props);
+      expect(screen.queryByTestId('compose-tab-draft-notice')).toBeNull();
+      expect(editorProps.initialHtml).not.toBe(WRITTEN);
+      cleanup();
+
+      row = DRAFTED;
+      await openTab(props);
+      expect(editorProps.initialHtml).not.toBe(WRITTEN);
+      // The answer is asked for once more before the text is shown.
+      row = { payload: null, state: 'unavailable' };
+      await click('Open it');
+      expect(editorProps.initialHtml).not.toBe(WRITTEN);
+      expect(screen.getByTestId('compose-tab-draft-notice')).toHaveTextContent(UNAVAILABLE);
+      expect(screen.queryByRole('button', { name: 'Open it' })).toBeNull();
+      cleanup();
+
+      row = DRAFTED;
+      await openTab(props);
+      await click('Open it');
+      expect(editorProps.initialHtml).toBe(WRITTEN);
+    });
+
+    it('is asked for once at a time, and is not offered any more when the session is gone', async () => {
+      await writeDraftIn('tab-1', LEDGER_SEED);
+      await openTab(OTHER_SEED);
+      let refuse = (): void => undefined;
+      authenticatedFetchMock.mockClear();
+      authenticatedFetchMock.mockImplementation(
+        () => new Promise((_, reject) => (refuse = () => reject(httpError(404))))
+      );
+      await click('Open it');
+      await click('Open it');
+      expect(authenticatedFetchMock).toHaveBeenCalledTimes(1);
+      await act(async () => refuse());
+      expect(screen.getByTestId('compose-tab-draft-notice')).toHaveTextContent(UNAVAILABLE);
+      expect(screen.queryByRole('button', { name: 'Open it' })).toBeNull();
+      expect(editorProps.initialHtml).toBe('<p>another seed</p>');
+    });
   });
 
   it('mounts an uploaded file itself, and offers the text written in it as one without its formatting', async () => {
@@ -558,6 +652,22 @@ describe('ComposeWorkspace — FR-03 draft-safe autosave (client-only)', () => {
     expect(unsavedWork[unsavedWork.length - 1]).toBe(true);
     seeded.unmount();
     expect(unsavedWork[unsavedWork.length - 1]).toBe(false);
+  });
+
+  it('tells the host which draft of the tab the editor shows, and none for a document', async () => {
+    answerSeeds();
+    await writeDraftIn('tab-1');
+    const [{ logicalId: earlier }] = draftsOfTab('tab-1');
+    renderWorkspace(OTHER_SEED, 'tab-1');
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    const own = draftsOfTab('tab-1').find(({ logicalId }) => logicalId !== earlier)!.logicalId;
+    expect(shownDraftId).toBe(own);
+    await click('Open it');
+    expect(shownDraftId).toBe(earlier);
+    await act(() => jest.advanceTimersByTimeAsync(15000));
+    expect(shownDraftId).toBe(earlier);
+    await save();
+    expect(shownDraftId).toBeUndefined();
   });
 
   it('gives a host without tabs its text back in the same browser tab only', async () => {

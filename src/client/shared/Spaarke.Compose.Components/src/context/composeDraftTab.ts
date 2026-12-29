@@ -17,10 +17,13 @@ ComposeDraftTabContext.displayName = 'ComposeDraftTabContext';
 
 /**
  * Called by an editor when it starts or stops to hold work that is not saved as a document, and with `true` each time it has
- * written the text of the tab's unsaved draft, so that a host with tabs can keep a tab that has some. Null for a host that does
- * not ask.
+ * written the text of the tab's unsaved draft, so that a host with tabs can keep a tab that has some. `shownDraftId` is the logical
+ * id of the unsaved draft that the editor shows, which is one of several when the person opened an earlier text of the tab; there
+ * is none for a stored document. Null for a host that does not ask.
  */
-export const ComposeUnsavedWorkContext = React.createContext<((hasUnsavedWork: boolean) => void) | null>(null);
+export const ComposeUnsavedWorkContext = React.createContext<
+  ((hasUnsavedWork: boolean, shownDraftId?: string) => void) | null
+>(null);
 ComposeUnsavedWorkContext.displayName = 'ComposeUnsavedWorkContext';
 
 export function useComposeDraftTab(): string | null {

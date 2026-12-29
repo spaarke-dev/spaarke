@@ -8,6 +8,7 @@ import {
   composeSeedKey,
   draftsOfTab,
   draftToReopen,
+  ledgerSourceOf,
   persistActiveComposeLogicalId,
   clearActiveComposeLogicalId,
   uniquifyForkFileName,
@@ -63,6 +64,25 @@ describe('composeIdentity — mint + persistence (FR-07b)', () => {
     expect(draftToReopen('tab-1', drafted)?.logicalId).toEqual(fromDraft);
     expect(draftToReopen('tab-1', composeSeedKey({ draft: { html: '<p>two</p>' } }))).toBeNull();
     expect(draftToReopen('tab-2', uploaded)).toBeNull();
+  });
+
+  it('gives a tab that is opened with nothing no text that was started from an answer of a session', () => {
+    const ledgerRef = 'loop@t1';
+    const seed = composeSeedKey({ draft: { sessionId: 'session-1', ledgerRef } });
+    persistActiveComposeLogicalId('blank', 'tab-1');
+    saveComposeDraft('blank', '<p>blank</p>');
+    persistActiveComposeLogicalId('answer', 'tab-1', seed);
+    saveComposeDraft('answer', '<p>answer</p>');
+    expect(ledgerSourceOf(seed)).toEqual({ sessionId: 'session-1', ledgerRef });
+    expect(draftToReopen('tab-1', '')?.logicalId).toBe('blank');
+    expect(draftToReopen('tab-1', seed)?.logicalId).toBe('answer');
+    for (const other of [
+      '',
+      'file',
+      'upload:session-1:file-1',
+      composeSeedKey({ draft: { html: '<p>ledger:a:b</p>' } }),
+    ])
+      expect(ledgerSourceOf(other)).toBeNull();
   });
 
   it('tells what tabs are opened with apart, without the text of a draft', () => {
