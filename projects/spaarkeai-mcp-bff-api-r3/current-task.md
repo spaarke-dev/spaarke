@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-28
+> **Last Updated**: 2026-12-29
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
@@ -10,12 +10,13 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Close-out: 049 (live checks), then 080 and 090. Build 109 (`edbca08cb3`) is LIVE on DEV, server and pages. |
-| **Step** | Branch `task/mcp-r3-closeout-2` from master. Build 109 is LIVE on DEV. Merged and waiting for build 110: PR #4863 (`cb3b9d1ca5`, Copilot wording) and PR #4870 (`ba36244ca9`, lost file and the form's wait). The coordinator and uac-r2 have the SHAs; mcp-r2 has the measured 30 MB time. |
-| **Next Action** | (1) After the LIVE of build 110, in Cowork: save a change and ask "Is that change saved?"; repeat the 30 MB create (START/DONE to the coordinator; all 5 files must be saved, one Finish). (2) Routing eval with the owner. (3) Write up 049, 080 done, 090 (project CLAUDE.md section 2, notes from the old work branch, /test-diet, worktrees). High contrast is done, see below. |
+| **Task** | Close-out: 049 (live checks), then 080 and 090. Build 110 (`314d0cb403`) is LIVE on DEV with PR #4863 and PR #4870. |
+| **Step** | Branch `task/mcp-r3-closeout-2`. Both build 110 checks PASSED 2026-12-29 (row below); START and DONE sent to the coordinator. |
+| **Next Action** | (1) Owner question below. (2) Routing eval with the owner. (3) Write up 049, 080 done, 090 (project CLAUDE.md section 2, notes from the old work branch, /test-diet, worktrees). Merge master first: the branch is behind. |
+| **Build 110 checks 2026-12-29 07:15-07:25 local** | Wording PASS: after Save, "Is that change saved?" is answered yes with the new value and a note that search lags. 30 MB create PASS on files: host hung up at 29.6 s (499), server saved 5 of 5, the form asked again (86 ms), one Finish, PRJ-000059 `ed604f27-b22d-4644-b785-375e3e9c6d2b`. Time still about 30 s. No-file create PRJ-000060 `3a9587c9-c8b4-4491-b630-a07bccb0214c`, 1.2 s. Seen once, cause unknown: Copilot opened the decisions list twice with no user message after the 30 MB create (#4883); not repeated on the short create. |
 | **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
 | **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |
-| **Owner question** | Moving file saves to a background job (so that a create answers within 30 s): not needed for correctness after the two fixes; recommend no. |
+| **Owner question** | May a create with about 30 MB of files take longer than the 30 s target (NFR-01)? Recommend accept: all files are now kept. Alternative: save the files in a background job. Asked, not answered. |
 
 DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055, PRJ-000057.
 The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
