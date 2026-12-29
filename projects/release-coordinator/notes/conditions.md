@@ -113,3 +113,16 @@ First server build containing `58a80c01f2`, every environment:
 6. Way back: prefer a fix forward. Server only, new Console stays; uac-r2's agreement first unless dev is down; people save Compose text as documents first. The Console is not put back. If dev is down: go back at once and tell uac-r2 directly after. Going up again afterwards is a new question to uac-r2, with the time dev was on the old build. Agreed for dev only; an environment with customer data needs uac-r2's own answer for each step. Read the full answer before any rollback: `release-coordinator-4884-rollback.md` in the shared notes folder outside the repo.
 7. After it: tell ai-consolidation the build number and time; it runs the access checks in a browser and reports to uac-r2.
 8. uac-r2: not a condition for ACME; its AGREE is still needed on the exact SHA of the build.
+
+## First master SHA with IP's branch (rules-engine, 2026-12-29): NOT deployable to dev until all of these hold
+
+Applies to every later master SHA too, whatever project asks for the build. Work of others that waits for dev is better taken from a SHA before the merge. IP sends the merged SHA.
+
+1. Job type 10: done on dev (2026-12-28). Every other environment needs it before its first build with this code.
+2. Read-only count just before the build (IP or uac-r2): no creating Action at an old id on dev. One found: no deploy, ask the owner.
+3. IP's gate 10: `sprk_ipfilingtype_ref.sprk_creatingactioncode` and the codes of the 50 filing types on dev. Not known whether done: ask IP or uac-r2. Schema and data steps are not mine to run.
+4. The seal column readable by the server, as before; 0 IP rights, renewals and engine rows, or tell rules-engine first.
+5. Off or absent by name: `Rules:Interpreter:*`, `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled`, `Rules:ReminderSweep:Enabled`, `Rules:DocketCandidates:Enabled`, `Rules:Connectors:Odp:Enabled`, `Rules:Connectors:Tsdr:Enabled`, `Ip:PctFilingDateCorrection`; its job `ip-facts-changed` disabled.
+6. EventDetailSidePane and the timeline widget (Console) from the same SHA or before the server. Order of IP's own screens: ask IP.
+7. No rules release or import without telling rules-engine first.
+8. Rollback: rules-engine names the safe builds when the deploy is planned. Until then 109 and 110 are not assumed safe after it.
