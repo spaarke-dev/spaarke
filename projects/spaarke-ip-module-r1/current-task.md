@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master |
-| **Step** | PR #4888 is on master as 973580ff5cac4eaa90a46df67703cc8f29723f4b (2026-12-29); uac-r2, the Release coordinator, provisioning-r1 and data-onboarding-r1 have the SHA. `DecidedOn` is merged into this branch |
-| **Next Action** | PR #4900 is on master as f3f7cdefc1 (all told). Read the reports of the slices in work (below); for each one Opus pass, fixes, full SHA to uac-r2, then its own PR to master |
+| **Step** | On master 2026-12-29: PR #4888 (973580ff5c), #4900 `DecidedOn` (f3f7cdefc1), #4906 script reports (f4b9651412), #4907 step after a family move (e43d72e43f). Open: #4911, #4912; two slices being built |
+| **Next Action** | (1) PR #4911 no parent loop, head 2ba79062de, uac-r2 AGREED: merge pinned when green and the unit logs are read; SHA to uac-r2. (2) PR #4912 script read errors, head aa6084f688: wait for uac-r2's AGREE and green, then the same; its Pester suites pass locally (one old eBilling test fails on master too, #4913). (3) Read the two slice reports below |
 | **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
 | **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
@@ -56,7 +56,9 @@ No question open. Later: should a correction of the closed reason be refused whe
 - `C:\wt\iptypes`, branch `ip-r1/script-reports`, 418b6baca9: the two script reports for uac-r2. Pester 604 passed; the ArchTests that read the scripts still to be read. SHA to uac-r2, with the places found that also print raw error text (OntologyWriterUnit.ps1, Set-IpPartySchema.ps1, Set-SecureFlag-, Set-ThreadFlag- and Set-RegardingPairFieldSecurity.ps1).
 - Family change and loop of parents: `ip-family-change-and-parent-loop-2026-12-29.md` and uac-r2's answer beside it (PRIVATE; its conditions win). Order: the access fix, the loop check, then the application write (two passes), the lock last.
 - For the first DEV build with this code (after build 111, no date yet) the Release coordinator needs from us: the count of creating Actions at an old id for that moment (0, else stop), which pages or Console parts go out before or with the server, and the safe rollback builds (with rules-engine-r1).
-- In work, each with one Opus pass and the SHA to uac-r2: `C:\wt\iptype` `ip-r1/family-move-access` (from a662c959f0); `C:\wt\ipmerge` `ip-r1/no-parent-loop` (from a662c959f0); `C:\wt\ipfacts` `ip-r1/renewal-facts-rights` (from master 2a0efe2a6b, own PR, before either switch and before the first renewal row anywhere).
+- In work: `C:\wt\ipfacts` `ip-r1/renewal-facts-rights` (renewal facts follow the caller's rights; one Opus pass, own PR; then its SHA also to rules-engine-r1 and Rules engine task 414). `C:\wt\ipstamp` `ip-r1/stamp-on-version` (a stamp is written only on the row version it was planned from; TWO Opus passes, a complete run, SHA to uac-r2).
+- After that: `sprk_iprenewal` entry (note `uac-r2-stamp-write-and-renewal-rows-2026-12-29.md`, D2); A1, the application writes the family move, with the parent move's rule from section F (note `ip-family-change-and-parent-loop-2026-12-29.md`, C to F win); then the follow-up job for the renewals setting (section E), the lock (A3), A4.
+- Free worktrees after their PRs: `C:\wt\iptype` (merged, reuse for A1), `C:\wt\ipmerge`, `C:\wt\iptypes`.
 - Order on master agreed with rules-engine-r1 and task 414: PR #4900 and the renewal facts fix, then 405ap S3, then 414's pure move, then the rest. The priority claim fact and slice A of the lapse design wait for the move.
 - Master's own run on 973580ff5c was green.
 - No owner question is open. Owner, 2026-12-29: "merge when completed and then continue with next work items". Asked of uac-r2: section D of the family note (the follow-up job also runs with `Rules:IpRenewals:Enabled`).
