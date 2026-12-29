@@ -2,6 +2,8 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Moq;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Xunit;
@@ -39,7 +41,20 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             ["_sprk_officeid_value"] = IpOffice.ToString("D"),
             ["sprk_filingdate"] = recorded,
         };
+        ParentAsStored(recorded);
     }
+
+    /// <summary>The parent's filing date as the application reads it; the caller's read of it is the scripted row.</summary>
+    private void ParentAsStored(string? date) =>
+        _readBack.Setup(e => e.RetrieveAsync(IpFamilyInvariant.RightTable, IpPctApplication,
+                It.Is<string[]>(c => c.SequenceEqual(new[] { "sprk_filingdate", "versionnumber" })), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                var row = new Entity(IpFamilyInvariant.RightTable, IpPctApplication) { ["versionnumber"] = 3L };
+                if (date is not null)
+                    row["sprk_filingdate"] = DateTime.ParseExact(date, "yyyy-MM-dd", null);
+                return row;
+            });
 
     private static (string, object?) UnderThePct => ("sprk_ParentRightId_bind", $"/sprk_iprights({IpPctApplication:D})");
 
@@ -138,6 +153,80 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _creates.Should().BeEmpty();
         _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains(IpInternationalFilingDateRule.RuleCode, StringComparison.Ordinal))
             .Which.Message.Should().Contain(IpInternationalFilingDateRule.ReadFaultCode).And.NotContain("10.0.0.7");
+    }
+
+    /// <summary>The caller opens the parent, and its filing date is stored but not in their read: the check could not be completed, and nothing says why.</summary>
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(false, "2023-06-01")]
+    [InlineData(false, "2024-08-31")]
+    [InlineData(true, null)]
+    [InlineData(true, "2024-08-31")]
+    public async Task UnderAParentWithAStoredDateTheCallersReadDoesNotHold_IsCheckFailed_AndNothingIsWritten(bool part, string? given)
+    {
+        if (part)
+            PartCreateWorld(recorded: null);
+        else
+            PhaseCreateWorld(recorded: null);
+        ParentAsStored("2023-06-01");
+
+        (string, object?)[] more = given is null ? [UnderThePct, EntryDate] : [UnderThePct, EntryDate, ("sprk_filingdate", given)];
+        var outcome = await CreatePhaseRight(IpStageDraftPlanned, more);
+
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        var problem = Problem(outcome, IpFamilyInvariant.RightTable);
+        problem.Status.Should().Be(StatusCodes.Status500InternalServerError);
+        JsonSerializer.Serialize(problem).Should().NotContain("2023-06-01").And.NotContain(IpPctApplication.ToString("D"));
+        _logger.Entries.Should().NotContain(e => e.Message.Contains("2023-06-01", StringComparison.Ordinal));
+        _creates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UnderAParentTheApplicationCannotRead_IsCheckFailed_AndNothingIsWritten()
+    {
+        PhaseCreateWorld(recorded: null);
+        _readBack.Setup(e => e.RetrieveAsync(IpFamilyInvariant.RightTable, IpPctApplication, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("down"));
+
+        (await CreatePhaseRight(IpStageDraftPlanned, UnderThePct, EntryDate)).Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        _creates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(659490012)]
+    public async Task ARightWhoseFilingTypeHasNoKnownRoute_IsCheckFailed_AndNothingIsWritten(int? route)
+    {
+        PhaseCreateWorld();
+        _scripted.RowValues[IpPhaseType]["sprk_route"] = route;
+
+        var outcome = await CreatePhaseRight(IpStageFiled, UnderThePct, EntryDate, ("sprk_filingdate", "2024-08-31"));
+
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        Problem(outcome, IpFamilyInvariant.RightTable).Status.Should().Be(StatusCodes.Status500InternalServerError);
+        _creates.Should().BeEmpty();
+    }
+
+    /// <summary>A right with no filing type, and one with an ordinary national type, are created under either parent with the person's own date.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ARightWithNoFilingType_OrAnOrdinaryOne_UnderAPctApplicationOrAEuropeanPatent_KeepsTheDateGiven(bool ordinary, bool european)
+    {
+        if (european)
+            PartCreateWorld();
+        else
+            PhaseCreateWorld();
+        _scripted.RowValues[IpPhaseType]["sprk_route"] = 659490000;
+
+        var outcome = await Service().CreateAsync(
+            ActiveRightRequest(IpStageDraftPlanned, ordinary ? IpPhaseType : null, IpExistingFamily, null, UnderThePct, ("sprk_filingdate", "2024-09-01")),
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        CreatedFilingDate().Should().Be("2024-09-01", "the parent's is 2023-06-01, and the right's own is allowed");
     }
 
     [Fact]

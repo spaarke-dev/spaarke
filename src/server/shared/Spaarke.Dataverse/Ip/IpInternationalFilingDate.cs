@@ -132,19 +132,30 @@ public static class IpInternationalFilingDate
     /// <summary>Filing type route: national part of a European patent (validation).</summary>
     public const long ValidationRoute = 659490006;
 
+    /// <summary>Every route a filing type can have: the option set <c>sprk_ipfilingtype_ref.sprk_route</c>.</summary>
+    public static IReadOnlySet<long> Routes { get; } = new long[]
+    {
+        659490000, 659490001, NationalPhaseRoute, 659490003, RegionalPhaseRoute, UnitaryRoute, ValidationRoute,
+        659490007, 659490008, 659490009, 659490010, 659490011,
+    }.ToFrozenSet();
+
     /// <summary>The filing type codes of a European patent: filed at the office, entered from the PCT, or divided out of another one.</summary>
     public static IReadOnlySet<string> EuropeanPatentCodes { get; } = new[] { "EP-PAT-APP", "EP-PAT-EPCT", "EP-PAT-DIV" }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Whether a filing type's route enters a phase of a PCT application.</summary>
     public static bool IsPhaseRoute(long? route) => OriginOf(route) == IpFilingDateOrigin.PctApplication;
 
-    /// <summary>Where the filing date of a right on <paramref name="route"/> comes from.</summary>
+    /// <summary>Where the filing date of a right on <paramref name="route"/> comes from. A write asks <see cref="KnownOriginOf"/>.</summary>
     public static IpFilingDateOrigin OriginOf(long? route) => route switch
     {
         NationalPhaseRoute or RegionalPhaseRoute => IpFilingDateOrigin.PctApplication,
         UnitaryRoute or ValidationRoute => IpFilingDateOrigin.EuropeanPatent,
         _ => IpFilingDateOrigin.Own,
     };
+
+    /// <summary>Where the filing date of a right with a filing type on <paramref name="route"/> comes from, for a write; <c>null</c> when the type names no
+    /// route or one that is not in <see cref="Routes"/>: it is not known, which is never "from the right itself".</summary>
+    public static IpFilingDateOrigin? KnownOriginOf(long? route) => route is { } value && Routes.Contains(value) ? OriginOf(value) : null;
 
     /// <summary>Whether a parent with the filing type <paramref name="filingTypeCode"/> is what <paramref name="origin"/> names.</summary>
     public static bool IsOrigin(IpFilingDateOrigin origin, string? filingTypeCode) => origin switch

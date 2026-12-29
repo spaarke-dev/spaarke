@@ -26,13 +26,13 @@ public sealed partial class IpBaseDateChangeTests
     }
 
     [Theory]
-    [InlineData(null)]
     [InlineData(659490000L)]
     [InlineData(659490001L)]
     [InlineData(659490002L)]
     [InlineData(659490003L)]
     [InlineData(659490004L)]
-    public async Task ChangeRequest_AnotherFilingDate_OnEveryRoute_IsStoredWithItsRow_InOneTransaction(long? route)
+    [InlineData(659490011L)]
+    public async Task ChangeRequest_AnotherFilingDate_OnEveryRoute_IsStoredWithItsRow_InOneTransaction(long route)
     {
         PhaseWorld(stored: "2022-01-31", route: 0);
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_route"] = route;

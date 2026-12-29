@@ -190,7 +190,7 @@ internal static class IpBaseDateChange
 
         // ── The filing date of a right on a phase route comes from its PCT application, that of a part of a European patent from the patent ──
         clock ??= TimeProvider.System;
-        var (limit, filingDateRefusal) = await PhaseFilingDateAsync(id, stored!, change!, user, clock, logger, traceId, ct).ConfigureAwait(false);
+        var (limit, filingDateRefusal) = await PhaseFilingDateAsync(id, stored!, change!, user, entities, clock, logger, traceId, ct).ConfigureAwait(false);
         if (filingDateRefusal is not null)
             return filingDateRefusal;
 
@@ -429,12 +429,13 @@ internal static class IpBaseDateChange
 
     /// <summary>
     /// The filing date rule on the right as it will be (<see cref="IpInternationalFilingDate"/>); no refusal = allowed, or the date is the
-    /// right's own. The route and the stored parent are read as the caller; the parent is never read as the application. A right that takes its date from
-    /// a parent is written within the limit that starts before the parent is read.
+    /// right's own. The route and the stored parent are read as the caller; of a parent they opened without a date the application is asked whether one is
+    /// stored (<see cref="IpInternationalFilingDateRule.ParentAsync"/>). A right that takes its date from a parent is written within the limit that starts before the
+    /// parent is read.
     /// </summary>
     private static async Task<(WriteTimeLimit? Limit, IResult? Refusal)> PhaseFilingDateAsync(
-        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, TimeProvider clock, ILogger logger, string traceId,
-        CancellationToken ct)
+        Guid id, IpKeyFieldChange.StoredRow stored, Change change, IDataverseUserClient user, IGenericEntityService entities, TimeProvider clock, ILogger logger,
+        string traceId, CancellationToken ct)
     {
         WriteTimeLimit? limit = null;
         IResult CheckFailed() => IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
@@ -454,7 +455,10 @@ internal static class IpBaseDateChange
             var parentId = stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?;
             if (parentId is not null)
                 limit = WriteTimeLimit.Starting(clock, IpInternationalFilingDateRule.MaxParentAge);
-            parent = await IpInternationalFilingDateRule.ParentAsync(read, parentId, ct).ConfigureAwait(false);
+            parent = origin is { } known
+                ? await IpInternationalFilingDateRule.ParentAsync(
+                    read, IpInternationalFilingDateRule.ApplicationReads(entities), known, parentId, ct).ConfigureAwait(false)
+                : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

@@ -54,6 +54,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             ["sprk_iptype"] = 659490000,
             ["sprk_officecodes"] = null,
             ["sprk_treatygroup"] = 659490005,
+            ["sprk_route"] = 659490000,
             ["sprk_parentrule"] = parentRight is null ? 659490000 : 659490001, // none, or optional
             ["sprk_parentsameoffice"] = false,
             [IpIdentity.FilingTypeDiscriminatorColumn] = "UP",

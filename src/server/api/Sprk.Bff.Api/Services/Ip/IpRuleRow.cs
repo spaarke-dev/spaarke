@@ -117,6 +117,13 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     /// </summary>
     internal IpClassDesignRules.Siblings? ClassDesignSiblings { get; init; }
 
+    /// <summary>
+    /// The application's read of the filing date a right holds (<see cref="IpInternationalFilingDateRule.ApplicationReads"/>), for the one check that asks whether
+    /// a parent the caller opened without a date has one stored. <c>null</c> = none: that check then fails closed. The create path sets it from the pre-write
+    /// row's application reader (<see cref="Rule"/>).
+    /// </summary>
+    internal IpInternationalFilingDateRule.StoredFilingDate? StoredFilingDate { get; init; }
+
     /// <summary>The clock of a check whose answer holds for a limited time (<see cref="PreWriteResult.Limit"/>): the create's, or the system's.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -154,6 +161,7 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
                 FilingTypeSiblings = row.Caller is null ? null : IpCallerFilingTypeReads.CallerSiblings(row.Caller),
                 PartySiblings = row.Caller is null ? null : IpPartyChange.CallerSiblings(row.Caller),
                 ClassDesignSiblings = row.Caller is null ? null : IpClassDesignRules.CallerSiblings(row.Caller),
+                StoredFilingDate = row.Entities is null ? null : IpInternationalFilingDateRule.ApplicationReads(row.Entities),
                 Clock = row.Clock ?? TimeProvider.System,
             }, row.Records, ct));
     }

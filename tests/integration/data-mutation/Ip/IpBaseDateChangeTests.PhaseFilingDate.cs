@@ -13,7 +13,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// <summary>
 /// spaarke-ip-module-r1: the filing date of a right on a phase route through the typed base-date change. It is the one recorded on the right's PCT
 /// application; with none recorded, a day before the entry date. A person who can't open the parent changes no filing date, whatever the body
-/// says. The parent is read as the caller only (the application's mock is strict: any other read of it throws).
+/// says. The parent is read as the caller; of one they opened without a date the application is asked whether one is stored (its mock is strict: any other
+/// read of it throws).
 /// </summary>
 public sealed partial class IpBaseDateChangeTests
 {
@@ -36,6 +37,7 @@ public sealed partial class IpBaseDateChangeTests
             ["_sprk_filingtypeid_value"] = PctFilingType.ToString("D"),
             ["_sprk_officeid_value"] = null,
             ["sprk_filingdate"] = recorded,
+            ["versionnumber"] = 3L,
         };
         _caller.Rows[$"sprk_ipfilingtype_refs({PctFilingType:D})"] = new Dictionary<string, object?> { ["sprk_code"] = "WO-PAT-PCT" };
     }
@@ -194,8 +196,113 @@ public sealed partial class IpBaseDateChangeTests
 
     [Theory]
     [InlineData(null)]
+    [InlineData(659490012L)]
+    [InlineData(1L)]
+    [InlineData("a route")]
+    public async Task ARightWhoseFilingTypeHasNoKnownRoute_IsCheckFailed_AndNothingIsWritten(object? route)
+    {
+        PhaseWorld();
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_route"] = route;
+
+        foreach (var body in new[] { """{"sprk_filingdate":"2023-06-01"}""", """{"sprk_filingdate":"2024-06-01"}""", """{"sprk_nationalphaseentrydate":"2025-02-01"}""" })
+        {
+            Problem(await Change(body), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+                .ProblemDetails.Detail.Should().Be("A check could not be completed, so nothing was changed.");
+        }
+
+        NothingWritten();
+        _caller.Reads.Should().NotContain(r => r.StartsWith(PctPath, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARightWithNoFilingType_HasADateOfItsOwn()
+    {
+        PhaseWorld();
+        StoredRight["_sprk_filingtypeid_value"] = null;
+
+        (await Change("""{"sprk_filingdate":"2024-06-01"}""")).Should().BeOfType<NoContent>();
+        Written().Should().ContainKey("sprk_filingdate");
+    }
+
+    // ── A parent whose filing date is not in the caller's read ────────────────────────────────────────────────────────
+
+    /// <summary>The caller opens the parent, and its filing date is stored but not in their read: the answer of a parent they can't open, for every date.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AParentWithAStoredDateTheCallersReadDoesNotHold_IsTheRefusalOfAParentTheyCantOpen_NeverNoneRecorded(bool part)
+    {
+        foreach (var hidden in new[] { true, false })
+        {
+            if (part)
+                PartWorld(stored: "2024-02-02");
+            else
+                PhaseWorld(stored: "2024-02-02");
+            _caller.MaskedOn.Clear();
+            _caller.Denied.Clear();
+            if (hidden)
+                _caller.MaskedOn.Add((PctPath, "sprk_filingdate"));
+            else
+                _caller.Denied.Add(PctPath);
+
+            var answers = new List<string>();
+            foreach (var body in new[] { """{"sprk_filingdate":"2023-06-01"}""", """{"sprk_filingdate":"2023-06-02"}""", """{"sprk_filingdate":null}""" })
+                answers.Add(Text(Problem(await Change(body), StatusCodes.Status400BadRequest, part ? "ip_filing_date_from_european" : "ip_filing_date_from_pct")));
+
+            answers.Distinct().Should().ContainSingle("the answer does not tell what is stored");
+            answers[0].Should().NotContain("2023").And.NotContain("2024").And.NotContain(PctRight.ToString("D"));
+            NothingWritten();
+            AskedOfTheParentAsTheApplication(hidden ? 3 : 0); // never of a parent the caller could not open
+        }
+    }
+
+    /// <summary>The caller is asked first; only a parent they opened without a date is asked of the application.</summary>
+    [Fact]
+    public async Task AParentWithNoDateAnywhere_IsNoneRecorded_AfterTheApplicationWasAskedOnce_AndOneOfAnotherTypeIsNotAsked()
+    {
+        PhaseWorld(recorded: null, stored: null);
+        (await Change("""{"sprk_filingdate":"2024-06-01"}""")).Should().BeOfType<NoContent>();
+        AskedOfTheParentAsTheApplication(1);
+        _caller.Reads.FindLastIndex(r => r == IpKeyFieldChangeTests.ApplicationRead)
+            .Should().BeGreaterThan(_caller.Reads.FindIndex(r => r.StartsWith(PctPath, StringComparison.Ordinal)));
+
+        PhaseWorld(recorded: null, stored: null);
+        _caller.Rows[$"sprk_ipfilingtype_refs({PctFilingType:D})"]["sprk_code"] = "US-PAT-UTIL";
+        (await Change("""{"sprk_filingdate":"2024-06-01"}""")).Should().BeOfType<NoContent>();
+        AskedOfTheParentAsTheApplication(0);
+    }
+
+    [Theory]
+    [InlineData("fault")]
+    [InlineData("no row")]
+    [InlineData("not a date")]
+    public async Task AParentTheApplicationCannotRead_IsCheckFailed_AndNothingIsWritten(string what)
+    {
+        PhaseWorld(recorded: what == "not a date" ? "1 June" : "2023-06-01");
+        _caller.MaskedOn.Add((PctPath, "sprk_filingdate"));
+        if (what != "not a date")
+        {
+            _app.Setup(a => a.RetrieveAsync("sprk_ipright", PctRight, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns(() => what == "fault" ? Task.FromException<Entity>(new TimeoutException("down")) : Task.FromResult<Entity>(null!));
+        }
+
+        Problem(await Change("""{"sprk_filingdate":"2023-06-01"}"""), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        NothingWritten();
+    }
+
+    /// <summary>The application's reads of the parent since the last look: its filing date and version, and nothing else.</summary>
+    private void AskedOfTheParentAsTheApplication(int times)
+    {
+        var asked = _app.Invocations.Where(i => i.Method.Name == nameof(Spaarke.Dataverse.IGenericEntityService.RetrieveAsync) && Equals(i.Arguments[1], PctRight)).ToList();
+        asked.Should().HaveCount(times);
+        asked.Should().NotContain(i => !((string[])i.Arguments[2]).SequenceEqual(new[] { "sprk_filingdate", "versionnumber" }));
+        _app.Invocations.Clear();
+    }
+
+    [Theory]
     [InlineData(659490000L)]
     [InlineData(659490001L)]
+    [InlineData(659490011L)]
     public async Task ARightOnAnotherRoute_IsUnchanged_AndItsParentIsNotRead(long? route)
     {
         PhaseWorld();

@@ -369,7 +369,7 @@ internal static partial class IpKeyFieldChange
                 // From before the first read of a parent to the write, whatever the route: the change request row is stored before the write, and the
                 // follow-up counts on the write not coming later than this after it (IpFactsChangedJob.LateAfter).
                 limit = WriteTimeLimit.Starting(clock ?? TimeProvider.System, IpInternationalFilingDateRule.MaxParentAge);
-                (phase, var phaseRefusal) = await PhaseBeforeAsync(id, stored, named.Named, named.Date, user, logger, traceId, ct).ConfigureAwait(false);
+                (phase, var phaseRefusal) = await PhaseBeforeAsync(id, stored, named.Named, named.Date, user, entities, logger, traceId, ct).ConfigureAwait(false);
                 if (phaseRefusal is not null)
                     return phaseRefusal;
             }
@@ -455,7 +455,7 @@ internal static partial class IpKeyFieldChange
         var filingDate = FilingDateWrite.Kept;
         if (phase is not null)
         {
-            (filingDate, var filingDateRefusal) = await FilingDateAfterAsync(id, values, phase, user, logger, traceId, ct).ConfigureAwait(false);
+            (filingDate, var filingDateRefusal) = await FilingDateAfterAsync(id, values, phase, user, entities, logger, traceId, ct).ConfigureAwait(false);
             if (filingDateRefusal is not null)
                 return filingDateRefusal;
         }
@@ -987,7 +987,8 @@ internal static partial class IpKeyFieldChange
 
     /// <summary>
     /// The right's version and its base date in <paramref name="column"/> now, by the application's read, for a write that goes by the date the right holds
-    /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>, <see cref="IpLateActionMove.MoveLateActionAsync"/>). <c>null</c>: no row, no version, or what is
+    /// (<see cref="IpPctFilingDateCorrection.CopyAsync"/>, <see cref="IpLateActionMove.MoveLateActionAsync"/>), and for whether a parent has a filing date
+    /// (<see cref="IpInternationalFilingDateRule.ParentAsync"/>). <c>null</c>: no row, no version, or what is
     /// stored is not a date. A fault is thrown. It reaches no answer to the caller.
     /// </summary>
     internal static async Task<(long Version, DateOnly? Date)?> StoredBaseDateAsApplicationAsync(
@@ -1029,13 +1030,13 @@ internal static partial class IpKeyFieldChange
             needed |= AccessRights.Append;
 
         string? fault = null;
+        var asked = new CallerQuestions(user);
         try
         {
             var me = await CallerWriteAuthorization.WhoAmIAsync(asked, ct).ConfigureAwait(false);
             if (me.Failure is null)
             {
                 var rights = await CallerWriteAuthorization.RightsOnAsync(asked, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
-        var asked = new CallerQuestions(user);
                     .ConfigureAwait(false);
                 if (rights.HasFlag(needed))
                     return (me.SystemUserId, null);
@@ -1207,7 +1208,8 @@ internal static partial class IpKeyFieldChange
     /// change (<see cref="IpInternationalFilingDateRule.CantOpen"/>); a read that faults, or a stored date that is not one, is 500.
     /// </summary>
     private static async Task<(PhaseChange? Phase, IResult? Refusal)> PhaseBeforeAsync(
-        Guid id, StoredRow stored, bool named, DateOnly? namedDate, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+        Guid id, StoredRow stored, bool named, DateOnly? namedDate, IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId,
+        CancellationToken ct)
     {
         IpFilingDateOrigin? originBefore;
         IpPctParent? parent = IpPctParent.None;
@@ -1216,10 +1218,10 @@ internal static partial class IpKeyFieldChange
             var read = IpInternationalFilingDateRule.CallerReads(user);
             originBefore = await IpInternationalFilingDateRule.OriginAsync(
                 read, stored.Values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
-            if (originBefore is not (null or IpFilingDateOrigin.Own))
+            if (originBefore is { } from and not IpFilingDateOrigin.Own)
             {
                 parent = await IpInternationalFilingDateRule.ParentAsync(
-                    read, stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
+                    read, IpInternationalFilingDateRule.ApplicationReads(entities), from, stored.Values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -1227,9 +1229,9 @@ internal static partial class IpKeyFieldChange
             return (null, FilingDateUndecided(id, ex.GetType().Name, logger, traceId));
         }
 
-        if (originBefore is { } from && parent?.State == IpPctParentState.Unreadable)
+        if (originBefore is { } origin && parent?.State == IpPctParentState.Unreadable)
         {
-            var (code, detail) = IpInternationalFilingDateRule.CantOpen(from);
+            var (code, detail) = IpInternationalFilingDateRule.CantOpen(origin);
             return (null, FilingDateRefused(id, code, detail, logger, traceId));
         }
 
@@ -1282,8 +1284,8 @@ internal static partial class IpKeyFieldChange
     /// (<see cref="IpFilingDateOrigin"/>) asks the change to name it.
     /// </summary>
     private static async Task<(FilingDateWrite Write, IResult? Refusal)> FilingDateAfterAsync(
-        Guid id, IReadOnlyDictionary<string, object?> values, PhaseChange change, IDataverseUserClient user, ILogger logger, string traceId,
-        CancellationToken ct)
+        Guid id, IReadOnlyDictionary<string, object?> values, PhaseChange change, IDataverseUserClient user, IGenericEntityService entities, ILogger logger,
+        string traceId, CancellationToken ct)
     {
         IpFilingDateOrigin? originAfter;
         IpPctParent? parent = IpPctParent.None;
@@ -1292,10 +1294,10 @@ internal static partial class IpKeyFieldChange
             var read = IpInternationalFilingDateRule.CallerReads(user);
             originAfter = await IpInternationalFilingDateRule.OriginAsync(
                 read, values.GetValueOrDefault(IpIdentity.FilingTypeColumn) as Guid?, ct).ConfigureAwait(false);
-            if (originAfter is not (null or IpFilingDateOrigin.Own))
+            if (originAfter is { } from and not IpFilingDateOrigin.Own)
             {
                 parent = await IpInternationalFilingDateRule.ParentAsync(
-                    read, values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
+                    read, IpInternationalFilingDateRule.ApplicationReads(entities), from, values.GetValueOrDefault(IpClassificationRules.ParentColumn) as Guid?, ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
