@@ -91,27 +91,26 @@ public class UploadFinalizationAttachmentsNotSavedTests
         FailUploads(world, "nothing", times: 0);
         (await world.Worker.ProcessAsync(message with { Attempt = message.MaxAttempts }, CancellationToken.None)).IsSuccess.Should().BeTrue();
         world.Children().Select(c => c.FileName).Should().BeEquivalentTo(S.SameName, Other);
+        Artifacts(world).Should().Be(1, "the email's own record is not made again");
+        world.JobUpdates[^1].Status.Should().Be(Completed);
     }
 
-    [Fact(DisplayName = "#4848: a first save whose attachments have no owner team fails and is retried; nothing is created without an owner")]
+    [Fact(DisplayName = "#4848: a first save whose attachments have no owner team fails with their names; nothing is created without an owner")]
     public async Task NoOwnerTeam_FailsTheFirstSave()
     {
         var world = TwoAttachments();
-        world.OwnerTeams.TeamId = null;
+        var asked = 0; // only the attachments' question has no answer; the email artifact's own has one
+        world.OwnerTeams.AnswerFor = _ => asked++ == 0 ? new RecordOwnerResolution(RecordOwnerOutcome.Refused, null, RecordOwnerRefusal.SecureParentNotIsolated, null) : null;
         var payload = JsonSerializer.SerializeToNode(world.Payload(selection: null))!.AsObject();
         payload["OwningTeamId"] = null;
         var message = world.Message(JsonSerializer.SerializeToElement(payload));
 
-        var first = await world.Worker.ProcessAsync(message, CancellationToken.None);
-        first.IsSuccess.Should().BeFalse();
-        first.Retryable.Should().BeTrue();
-        world.Created.Should().BeEmpty();
+        var outcome = await world.Worker.ProcessAsync(message with { MaxAttempts = 1 }, CancellationToken.None);
 
-        world.Pointers.Rows[("sprk_document", S.EmlDocumentId)]["ownerid"] = null;
-        var last = await world.Worker.ProcessAsync(message with { Attempt = message.MaxAttempts }, CancellationToken.None);
-        last.IsSuccess.Should().BeFalse();
+        outcome.IsSuccess.Should().BeFalse();
+        world.Created.Should().BeEmpty();
         world.JobUpdates[^1].Status.Should().Be(Failed);
-        world.JobUpdates.Should().NotContain(u => u.Status == Completed);
+        world.JobUpdates[^1].ErrorMessage.Should().Contain(Other).And.Contain(S.SameName);
     }
 
     [Fact(DisplayName = "#4848: an attachment whose document exists is not reported as missing when a step after its create failed")]
@@ -133,11 +132,10 @@ public class UploadFinalizationAttachmentsNotSavedTests
         var (world, message) = await FailedOnceAsync();
         var row = Row(world);
         var newTeam = Guid.NewGuid();
-        var project = Guid.NewGuid();
-        world.Pointers.AddOrdinaryRecord("project", project);
+        var project = OrdinaryProject(world);
         row["ownerid"] = new EntityReference("team", newTeam);
         row["sprk_matter"] = null;
-        row["sprk_project"] = new EntityReference("sprk_project", project);
+        row["sprk_project"] = project;
         row["sprk_accesspermission"] = new OptionSetValue(InheritedAccessPermission.Restricted);
         row["sprk_accessinheritance"] = "{\"now\":1}";
 
@@ -147,7 +145,7 @@ public class UploadFinalizationAttachmentsNotSavedTests
         var child = world.Created[1];
         child.OwningTeamId.Should().Be(newTeam);
         child.Association!.Field.LogicalName.Should().Be("sprk_project");
-        child.Association.RecordId.Should().Be(project);
+        child.Association.RecordId.Should().Be(project.Id);
         child.AccessPermission.Should().Be(InheritedAccessPermission.Restricted);
         child.AccessInheritanceRecord.Should().Be("{\"now\":1}");
         child.RelatedCommunicationId.Should().Be(S.World.SavedCommunication);
@@ -177,10 +175,59 @@ public class UploadFinalizationAttachmentsNotSavedTests
 
         var child = world.Created.Should().HaveCount(2).And.Subject.Last();
         child.AccessPermission.Should().Be(InheritedAccessPermission.Restricted);
+        child.RelatedCommunicationId.Should().Be(linked ? S.World.SavedCommunication : null);
         (child.Association?.RecordId).Should().Be(filed ? S.World.PickedMatter : null, "it is filed as the email is now");
     }
 
-    public static TheoryData<string> Undecidable => new() { "gone", "unreadable", "no team", "two direct records", "unknown level" };
+    [Theory(DisplayName = "#4848: an email saved to a To Do keeps it on an attachment its retry saves")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARetry_KeepsAToDo(bool linked)
+    {
+        var (world, message) = await FailedOnceAsync();
+        var todo = Guid.NewGuid();
+        world.Pointers.AddOrdinaryRecord("todo", todo);
+        var row = Row(world);
+        row["sprk_matter"] = null;
+        row["sprk_relatedtodo"] = new EntityReference("sprk_todo", todo);
+        if (!linked)
+        {
+            row["sprk_relatedcommunication"] = null;
+        }
+
+        (await world.Worker.ProcessAsync(message, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var child = world.Created.Should().HaveCount(2).And.Subject.Last();
+        child.Association!.Field.LogicalName.Should().Be("sprk_relatedtodo");
+        child.Association.RecordId.Should().Be(todo);
+    }
+
+    [Fact(DisplayName = "#4848: a retry of a save filed like its communication still checks whether it was re-filed meanwhile")]
+    public async Task ARetry_StillRunsTheAfterCreateCheck()
+    {
+        const string afterCreate = "no filing mirror is composed here"; // the step's own line in a host without the mirror
+        var log = new ListLogger();
+        var world = TwoAttachments(log);
+        FailUploads(world, Other, times: 1);
+        var payload = JsonSerializer.SerializeToNode(world.Payload(selection: null))!.AsObject();
+        var link = new RecordLinkPayload { Column = "sprk_matter", LogicalName = "sprk_matter", Id = S.World.PickedMatter };
+        payload["EmailFilingDecision"] = JsonSerializer.SerializeToNode(new EmailFilingDecisionPayload
+        {
+            Outcome = EmailFilingDecisionOutcome.Filed,
+            Targets = [link],
+            PlannedOn = new CommunicationFilingSnapshotPayload { Regarding = [] },
+        });
+        var message = world.Message(JsonSerializer.SerializeToElement(payload));
+        await world.Worker.ProcessAsync(message, CancellationToken.None);
+        log.Lines.Clear();
+
+        (await world.Worker.ProcessAsync(message with { Attempt = 2 }, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        world.Created.Should().HaveCount(2);
+        log.Lines.Should().ContainSingle(l => l.Contains(afterCreate));
+    }
+
+    public static TheoryData<string> Undecidable => new() { "to do beside a filing", "related link without a communication", "gone", "unreadable", "no team", "two direct records", "unknown level" };
 
     [Theory(DisplayName = "#4848: when a retry cannot create the attachment like the email is now, nothing is created and the job says so")]
     [MemberData(nameof(Undecidable))]
@@ -190,10 +237,20 @@ public class UploadFinalizationAttachmentsNotSavedTests
         var row = Row(world);
         switch (why)
         {
+            case "to do beside a filing":
+                var todo = Guid.NewGuid();
+                world.Pointers.AddOrdinaryRecord("todo", todo);
+                row["sprk_relatedtodo"] = new EntityReference("sprk_todo", todo);
+                break;
+            case "related link without a communication":
+                row["sprk_relatedcommunication"] = null;
+                row["sprk_matter"] = null;
+                row["sprk_relatedmatter"] = new EntityReference("sprk_matter", S.World.PickedMatter);
+                break;
             case "gone": world.Pointers.Rows.Remove(("sprk_document", S.EmlDocumentId)); break;
             case "unreadable": row["ownerid"] = "not a reference"; break;
             case "no team": row["ownerid"] = new EntityReference("systemuser", Guid.NewGuid()); break;
-            case "two direct records": row["sprk_project"] = new EntityReference("sprk_project", Guid.NewGuid()); break;
+            case "two direct records": row["sprk_project"] = OrdinaryProject(world); break;
             default: row["sprk_accesspermission"] = new OptionSetValue(1); break;
         }
 
@@ -229,6 +286,13 @@ public class UploadFinalizationAttachmentsNotSavedTests
         var message = world.Message(world.Payload(selection: null));
         (await world.Worker.ProcessAsync(message, CancellationToken.None)).Retryable.Should().BeTrue();
         return (world, message with { Attempt = 2 });
+    }
+
+    private static EntityReference OrdinaryProject(S.World world)
+    {
+        var project = Guid.NewGuid();
+        world.Pointers.AddOrdinaryRecord("project", project);
+        return new EntityReference("sprk_project", project);
     }
 
     private static Entity Row(S.World world) => world.Pointers.Rows[("sprk_document", S.EmlDocumentId)];

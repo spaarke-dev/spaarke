@@ -78,6 +78,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// </summary>
     internal const string ProcessedMarkResource = "office-upload-processed";
 
+    /// <summary>
+    /// #4848: the key of a second <see cref="ProcessedMarkResource"/> mark, for a first save that ended without all its attachments: the
+    /// email itself is done, its artifact included. The save's own mark stays unset, so the message can be sent again.
+    /// </summary>
+    internal static string EmailItselfDoneKey(string messageKey) => $"{messageKey}:email-itself";
+
     /// <summary>The schema version of the <see cref="ProcessedMarkResource"/> mark.</summary>
     internal const int ProcessedMarkVersion = 1;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -371,18 +377,21 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     cancellationToken);
             }
 
-            // Step 7.5: Create artifact records (EmailArtifact or AttachmentArtifact)
-            await CreateArtifactRecordsAsync(
-                payload,
-                documentId,
-                message.UserId,
-                cancellationToken);
+            // Step 7.5: Create artifact records (EmailArtifact or AttachmentArtifact). #4848: not again when an earlier run of this
+            // message made them and ended without all attachments.
+            if (!await IsAlreadyProcessedAsync(EmailItselfDoneKey(message.IdempotencyKey), cancellationToken))
+            {
+                await CreateArtifactRecordsAsync(
+                    payload,
+                    documentId,
+                    message.UserId,
+                    cancellationToken);
+            }
 
             // Step 8: Mark as processed (idempotency). Not without its attachments: a dead-lettered message sent again must run.
-            if (attachmentsNotSaved is null)
-            {
-                await MarkAsProcessedAsync(message.IdempotencyKey, documentId, cancellationToken);
-            }
+            await MarkAsProcessedAsync(
+                attachmentsNotSaved is null ? message.IdempotencyKey : EmailItselfDoneKey(message.IdempotencyKey),
+                documentId, cancellationToken);
 
             // Step 9: Update job status to uploaded
             await UpdateJobStatusAsync(
@@ -1552,8 +1561,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             _logger.LogError(ex,
                 "Error processing attachments for document {DocumentId}",
                 parentDocumentId);
-            // Don't rethrow - attachment failures should not fail the main job. Task 145 (review S1): an add that stopped here
-            // reports every hashed pick it was queued with as not created (the name check cannot see a repeated name's).
+            // Don't rethrow: an add's failures are its own outcome (a first save's are rethrown, #4848). Task 145 (review S1): an add that
+            // stopped here reports every hashed pick it was queued with as not created (the name check cannot see a repeated name's).
             return NotCreatedNames(notCreated.Concat(hashedPicks));
         }
     }
@@ -1665,7 +1674,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// was stored at <c>{parentDocumentId:N}_{sanitized name}</c>, and two names can sanitize to one. Such an attachment takes the
     /// next free name instead, so the add never writes over a saved child's file. An item at the path that no child points at (an
     /// upload whose create failed) is reused. A lookup that throws leaves that attachment without a name: it is not created (and is
-    /// reported), never uploaded over a child. A first save makes no lookup.
+    /// reported), never uploaded over a child. A first save makes no lookup; a retry of one does.
     /// </remarks>
     private async Task<Dictionary<EmailAttachmentInfo, string>> StoredNamesAsync(
         IReadOnlyList<EmailAttachmentInfo> saveable,

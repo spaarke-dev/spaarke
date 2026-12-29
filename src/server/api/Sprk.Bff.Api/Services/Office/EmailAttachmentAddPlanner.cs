@@ -559,6 +559,17 @@ public class EmailAttachmentAddPlanner
             id: messageKey,
             version: UploadFinalizationWorker.ProcessedMarkVersion,
             ct: cancellationToken);
+        if (string.IsNullOrEmpty(mark))
+        {
+            // #4848: a first save that ended without all its attachments has finished too, and a re-save may add them at once.
+            mark = await _cache.GetAsync<string>(
+                UploadFinalizationWorker.TenantIdForCache(_configuration),
+                resource: UploadFinalizationWorker.ProcessedMarkResource,
+                id: UploadFinalizationWorker.EmailItselfDoneKey(messageKey),
+                version: UploadFinalizationWorker.ProcessedMarkVersion,
+                ct: cancellationToken);
+        }
+
         if (!string.IsNullOrEmpty(mark))
         {
             return false;
@@ -1285,6 +1296,17 @@ public class EmailAttachmentAddPlanner
         return targets;
     }
 
+    private static List<(string Column, Microsoft.Xrm.Sdk.EntityReference Record)> PicksBesideTheFilingOf(Microsoft.Xrm.Sdk.Entity emlRow) =>
+        DocumentLinkFields.All
+            .Where(field => !EmailDocumentFilingMap.OwnedColumns.Contains(field.LogicalName, StringComparer.OrdinalIgnoreCase)
+                && string.Equals(
+                    DocumentAssociationMap.AssociationFieldFor(field.TargetEntityLogicalName)?.LogicalName, field.LogicalName,
+                    StringComparison.OrdinalIgnoreCase))
+            .Select(field => (field.LogicalName, Record: emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(field.LogicalName)))
+            .Where(link => link.Record is { } record && record.Id != Guid.Empty)
+            .Select(link => (link.LogicalName, link.Record!))
+            .ToList();
+
     private static Guid? OwnerTeamOf(Microsoft.Xrm.Sdk.Entity emlRow) =>
         emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(OwnerColumn) is { LogicalName: "team" } owner && owner.Id != Guid.Empty
             ? owner.Id
@@ -1308,8 +1330,22 @@ public class EmailAttachmentAddPlanner
 
         var targets = TargetsOf(row);
         var communication = CommunicationOf(row);
-        if (!EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = "probe", ContainerId = "probe" }, targets)
-            || (communication is null && targets.Count > 1)) // without a communication a create names one record
+        if (!EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = "probe", ContainerId = "probe" }, targets))
+            return null;
+
+        // What the create writes as the save's pick, not as the communication's filing: a pick the filing map does not own (a To Do),
+        // and any filing when there is no communication. It names one record, in the column the pick's map gives its table.
+        var picks = PicksBesideTheFilingOf(row);
+        if (communication is null)
+        {
+            picks.AddRange(targets.Select(target => (target.Key, target.Value!)));
+            targets.Clear();
+        }
+
+        if (picks.Count > 1
+            || (picks.Count == 1 && targets.Count > 0)
+            || picks.Any(pick => !string.Equals(
+                DocumentAssociationMap.AssociationFieldFor(pick.Record.LogicalName)?.LogicalName, pick.Column, StringComparison.OrdinalIgnoreCase)))
         {
             return null;
         }
@@ -1320,16 +1356,24 @@ public class EmailAttachmentAddPlanner
             return null; // no known level
 
 
-        var only = communication is null ? targets.Values.SingleOrDefault() : null;
+        var pick = picks.Select(p => p.Record).SingleOrDefault();
+
+        // The after-create check (re-filed meanwhile?) of a save filed like its communication still runs, against the communication as
+        // the save planned it: a change since then marks the new document for the alignment pass.
+        var plannedOn = targets.Count > 0 && communication == payload.RelatedCommunicationId
+            && payload.EmailFilingDecision is { Outcome: EmailFilingDecisionOutcome.Filed, PlannedOn: { } planned }
+                ? planned
+                : null;
         return payload with
         {
             OwningTeamId = team,
-            AssociationType = only?.LogicalName,
-            AssociationId = only?.Id,
+            AssociationType = pick?.LogicalName,
+            AssociationId = pick?.Id,
             RelatedCommunicationId = communication,
             EmailFilingDecision = communication is null ? null : new EmailFilingDecisionPayload
             {
-                Outcome = EmailFilingDecisionOutcome.Pick,
+                Outcome = plannedOn is null ? EmailFilingDecisionOutcome.Pick : EmailFilingDecisionOutcome.Filed,
+                PlannedOn = plannedOn,
                 Targets = targets
                     .Select(target => new RecordLinkPayload
                     {

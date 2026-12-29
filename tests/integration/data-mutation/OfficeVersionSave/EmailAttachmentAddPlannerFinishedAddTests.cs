@@ -13,6 +13,8 @@ using Sprk.Bff.Api.Services.Email;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Auth.SpeAdmin;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.Infrastructure.Cache;
+using Sprk.Bff.Api.Workers.Office;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -63,6 +65,32 @@ public class EmailAttachmentAddPlannerFinishedAddTests
 
         (await Planner(Mock.Of<ITenantCache>()).IsFinalizationPendingAsync(job, "idem-141", CancellationToken.None))
             .Should().BeTrue("unchanged: the worker has not finished");
+    }
+
+    [Fact]
+    public async Task AFirstSaveThatEndedWithoutAllItsAttachments_IsNotPending()
+    {
+        const string key = "idem-4848";
+        var cache = new InMemoryTenantCache();
+        var job = new JobStatusResponse
+        {
+            JobId = Guid.NewGuid(),
+            Status = JobStatus.Completed,
+            JobType = JobType.EmailSave,
+            Progress = 100,
+            CompletedPhases = new List<CompletedPhase>(),
+            CreatedAt = DateTimeOffset.UtcNow.AddSeconds(-40),
+        };
+        (await Planner(cache).IsFinalizationPendingAsync(job, key, CancellationToken.None)).Should().BeTrue("no attempt has ended it yet");
+
+        // The mark the worker sets on its last attempt (UploadFinalizationAttachmentsNotSavedTests runs the worker's side).
+        await cache.SetAsync(
+            UploadFinalizationWorker.TenantIdForCache(new ConfigurationBuilder().Build()), UploadFinalizationWorker.ProcessedMarkResource,
+            UploadFinalizationWorker.EmailItselfDoneKey(key), UploadFinalizationWorker.ProcessedMarkVersion, Guid.NewGuid().ToString(),
+            TimeSpan.FromMinutes(1), ct: CancellationToken.None);
+
+        (await Planner(cache).IsFinalizationPendingAsync(job, key, CancellationToken.None))
+            .Should().BeFalse("saving again may add the missing attachment at once");
     }
 
     private static EmailAttachmentAddPlanner Planner(ITenantCache cache)
