@@ -36,6 +36,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private readonly ApprovedSenderValidator _senderValidator;
     private readonly ICommunicationDataverseService _communicationService;
     private readonly IGenericEntityService _genericEntityService;
+    private readonly RegardingDisplayReader _regardingDisplay;
     private readonly IDocumentDataverseService _documentService;
     // SpeFileStore is Scoped; this service is a Singleton (consumed by singleton callers such as
     // RegistrationEmailService / DemoProvisioningService), so it is resolved per-operation from
@@ -152,6 +153,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         _senderValidator = senderValidator;
         _communicationService = communicationService;
         _genericEntityService = genericEntityService;
+        _regardingDisplay = new RegardingDisplayReader(communicationService, genericEntityService, logger);
         _documentService = documentService;
         _accountService = accountService;
         _jobSubmissionService = jobSubmissionService;
@@ -4034,7 +4036,50 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
+        // #4898: last, so it feeds none of the decisions above and a refused send reads nothing for it.
+        await FillRegardingDisplayAsync(communication, ct);
         return owner;
+    }
+
+    /// <summary>
+    /// #4898: completes the ADR-024 resolver fields of an outgoing communication (record type, name, number, url), as incoming
+    /// association does, so the form's Related Record box shows its record. Covers every way a send is filed: an association, a
+    /// target thread, and a reply whose source lacks the type.
+    /// </summary>
+    /// <remarks>
+    /// <para>Written only when a typed regarding lookup of the row names the record its <c>sprk_regardingrecordid</c> names. Readers of
+    /// the pair settle such a row by that lookup and never ask the type (<c>RecordContainerResolver</c>, rule 3), so where its files
+    /// go is unchanged. An association of a table with no lookup keeps its id alone, as before.</para>
+    /// <para>Never fails the send. With no record type (no catalog row, or a failed read) the row stays as it was. A name that cannot
+    /// be read leaves the one the row has.</para>
+    /// </remarks>
+    private async Task FillRegardingDisplayAsync(DataverseEntity communication, CancellationToken ct)
+    {
+        if (!Guid.TryParse(communication.GetAttributeValue<string>("sprk_regardingrecordid"), out var recordId)
+            || recordId == Guid.Empty
+            || RegardingLookupMap.FirstOrDefault(m =>
+                communication.GetAttributeValue<EntityReference>(m.Value.LookupField)?.Id == recordId).Key is not { } table)
+        {
+            return;
+        }
+
+        // A reply copied them from its source.
+        if (communication.GetAttributeValue<EntityReference>("sprk_regardingrecordtype") is not null
+            && !string.IsNullOrWhiteSpace(communication.GetAttributeValue<string>("sprk_regardingrecordname")))
+        {
+            return;
+        }
+
+        var display = await _regardingDisplay.ReadAsync(table, recordId, ct);
+        if (display.RecordType is not { } recordType)
+            return;
+
+        communication["sprk_regardingrecordtype"] = recordType;
+        communication["sprk_regardingrecordurl"] = Dataverse.InvoiceFamilyCoreRecordGuard.CanonicalRecordUrl(table, recordId);
+        if (display.Name is { } name)
+            communication["sprk_regardingrecordname"] = name;
+        if (display.Number is { } number)
+            communication["sprk_regardingrecordnumber"] = number;
     }
 
     /// <summary>

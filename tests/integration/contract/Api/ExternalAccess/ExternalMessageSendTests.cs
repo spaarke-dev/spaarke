@@ -336,6 +336,8 @@ public class ExternalMessageSendTests
     {
         _emailSender.Calls.Should().Be(0, "no email is sent (FR-11)");
         _messageSender.Calls.Should().Be(0, "no chat/ACS send either");
+        // #4898: the row names its record's type, read once from the catalog. Nothing else is asked of this service.
+        _communicationDataverse.Verify(s => s.QueryRecordTypeRefAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.AtMostOnce());
         _communicationDataverse.VerifyNoOtherCalls();
     }
 

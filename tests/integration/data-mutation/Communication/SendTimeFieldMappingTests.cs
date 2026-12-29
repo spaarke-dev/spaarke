@@ -570,9 +570,9 @@ public class SendTimeFieldMappingTests
 
         await Sut().SendAsync(Email(subject: "", body: "", Analysed()), Http());
 
-        var read = asked.Should().ContainSingle().Subject;
-        read.Id.Should().Be(AnalysisId);
-        read.Columns.Should().BeEquivalentTo(
+        asked.Should().HaveCount(2).And.OnlyContain(r => r.Id == AnalysisId);
+        asked[1].Columns.Should().Equal(["sprk_name"], "#4898: the sent row's own record name, after the mapping");
+        asked[0].Columns.Should().BeEquivalentTo(
             new[] { "sprk_name", "sprk_description" }.Concat(Sprk.Bff.Api.Services.RecordCreation.MappingSourceCopyGate.SourceGateColumns("sprk_analysis")).Distinct());
     }
 

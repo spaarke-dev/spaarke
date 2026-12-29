@@ -2670,22 +2670,24 @@ public partial class ChildRecordContainerResolutionTests
     // Task 155 f5 — the row the OUTBOUND sender actually writes; rule 3 reads the row's typed PARTY regarding
     // ============================================================================================
 
-    [Theory(DisplayName = "Task 155 f5: an outbound email regarding a person / organization / account — the row the REAL sender writes (typed party + pair id, NO type) — keeps the ARCHIVE; nothing but its own row is read")]
-    [InlineData("contact", "sprk_regardingperson")]
-    [InlineData("sprk_organization", "sprk_regardingorganization")]
-    [InlineData("account", "sprk_regardingaccount")]
-    public async Task OutboundEmail_RegardingAParty_AsTheSenderWritesIt_KeepsTheArchive(string partyEntity, string typedColumn)
+    [Theory(DisplayName = "Task 155 f5: an outbound email regarding a person / organization / account — the row the REAL sender writes (typed party + pair id, with the type since #4898, without it before) — keeps the ARCHIVE; nothing but its own row is read")]
+    [InlineData("contact", "sprk_regardingperson", false)]
+    [InlineData("contact", "sprk_regardingperson", true)]
+    [InlineData("sprk_organization", "sprk_regardingorganization", false)]
+    [InlineData("sprk_organization", "sprk_regardingorganization", true)]
+    [InlineData("account", "sprk_regardingaccount", false)]
+    [InlineData("account", "sprk_regardingaccount", true)]
+    public async Task OutboundEmail_RegardingAParty_AsTheSenderWritesIt_KeepsTheArchive(string partyEntity, string typedColumn, bool typed)
     {
         // f4 refused this 409 container_ancestor_unresolved (permanent): the pair id named no followed link and carried
         // no type. Every ArchiveToSpe send regarding a person, organization or account lost its .eml (live d3516503).
-        var written = await OutboundCommunicationRow.WriteAsync(partyEntity, ContactId);
+        var written = await OutboundCommunicationRow.WriteAsync(partyEntity, ContactId, typed);
 
         var typedParty = written.GetAttributeValue<EntityReference>(typedColumn);
         typedParty.Should().NotBeNull($"the sender writes the typed {typedColumn}");
         typedParty!.Id.Should().Be(ContactId);
         written.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(ContactId.ToString());
-        written.Contains("sprk_regardingrecordtype").Should().BeFalse(
-            "MapAssociationFieldsAsync never writes the pair's type — this IS the shape the resolver must place");
+        written.Contains("sprk_regardingrecordtype").Should().Be(typed, "both shapes exist, and the resolver must place both");
 
         var world = new World().WithCommunicationRow(written).WithBusinessUnit(BusinessUnitContainer);
 
@@ -2697,10 +2699,13 @@ public partial class ChildRecordContainerResolutionTests
         world.TotalReads().Should().Be(2, "the communication row once per call: no type read, no party read, no BU");
     }
 
-    [Fact(DisplayName = "Task 155 f5: an outbound email regarding a SECURE matter — the row the REAL sender writes — routes to the MATTER's container (the writer-shape harness reaches the walk)")]
-    public async Task OutboundEmail_RegardingASecureMatter_AsTheSenderWritesIt_RoutesToTheMattersContainer()
+    [Theory(DisplayName = "Task 155 f5: an outbound email regarding a SECURE matter — the row the REAL sender writes — routes to the MATTER's container (the writer-shape harness reaches the walk)")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OutboundEmail_RegardingASecureMatter_AsTheSenderWritesIt_RoutesToTheMattersContainer(bool typed)
     {
-        var written = await OutboundCommunicationRow.WriteAsync("sprk_matter", MatterId);
+        var written = await OutboundCommunicationRow.WriteAsync("sprk_matter", MatterId, typed);
+        written.Contains("sprk_regardingrecordtype").Should().Be(typed);
 
         var world = new World()
             .WithCommunicationRow(written)
@@ -2719,7 +2724,7 @@ public partial class ChildRecordContainerResolutionTests
         // Live: 4971a3c2 (the to-do wizard's follow-on email) and ab302254 (a document). The writer logs "Unknown entity
         // type" and writes only the pair id. Nothing on the row says what the id is, and either type can hang off a root,
         // so the archive would be a guess — the brief's "archive only when no root can be involved" does not hold.
-        var written = await OutboundCommunicationRow.WriteAsync(entityType, ChildId);
+        var written = await OutboundCommunicationRow.WriteAsync(entityType, ChildId, recordTypeKnown: true);
 
         written.Contains("sprk_regardingrecordtype").Should().BeFalse();
 
