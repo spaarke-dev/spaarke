@@ -40,7 +40,7 @@ public class OptionalParentTests
         scene.Without.Should().Equal($"{Clients}:1:{Main}:gone");
         scene.Lines.Should().Equal($"{Clients} 0 1 f1 referential warned ONBOARDING_PARENT_MISSING {Main}: neither the batch nor Dataverse has this {People}. {End}");
         scene.Findings.Sections["referential"].ToJsonString().Should().Be(
-            """{"tables":{"sprk_organization":{"rows":3,"rejected":0,"findings":[{"field":"sprk_primarycontact1","code":"ONBOARDING_PARENT_MISSING","count":1}]}"""
+            """{"tables":{"sprk_organization":{"rows":3,"rejected":0,"findings":[]}"""
             + ""","sprk_matter":{"rows":1,"rejected":0,"findings":[]}},"rejectedParents":{"tables":{}},"loadedWithout":{"tables":{"sprk_organization":{"sprk_primarycontact1":1}}}}""");
         scene.Findings.Warned(Clients).Should().Be(1);
     }
@@ -102,6 +102,7 @@ public class OptionalParentTests
 
         scene.Rejected.Should().Equal($"{Clients}:1", $"{People}:1", $"{Matters}:1");
         scene.Without.Should().BeEmpty("a rejected row has the line that rejects it and no other");
+        scene.Lines.Should().NotContain(line => line.Contains(End, StringComparison.Ordinal), "the firm is not loaded");
     }
 
     [Fact]
@@ -141,6 +142,7 @@ public class OptionalParentTests
     [InlineData(true)]
     public async Task AContactMatchedByName_IsLeftOut_WhenTheRowThatDecidesItIsRefused(bool isRefused)
     {
+        // No mapping can match a person by a column today; this holds the rule for a table that can be.
         // The record of p1 has the name too; the row p1 takes it away, so that p2 alone has it.
         var scene = Scene();
         scene.MoreEntities.Add(ValidationContexts.Entity("firms", Clients));
@@ -168,5 +170,6 @@ public class OptionalParentTests
 
         scene.Decided.Survivors.Should().HaveCount(1);
         scene.Without.Should().BeEmpty("a dropped row has the line that drops it and no other");
+        scene.Lines.Should().NotContain(line => line.Contains(End, StringComparison.Ordinal), "the firm is not loaded");
     }
 }

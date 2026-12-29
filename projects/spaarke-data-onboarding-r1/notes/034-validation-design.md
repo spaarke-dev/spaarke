@@ -90,11 +90,11 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 **D-ON-30 as built.** A lookup of a descriptor can be `optional`: `sprk_primarycontact1` and `sprk_primarycontact2` of the organization are, and no other.
 - *The job refuses to start* when an optional lookup is not of the second pass, or files the row.
-- *Which rows.* The parent is missing, more than one, or rejected by any check, the cascade included. The row stays and has a warning with the code that would reject it otherwise; its reason ends with "The row is loaded without it."
+- *Which rows.* The parent is missing, more than one, or rejected by any check, the cascade included. A row that is loaded has a warning with the code that would reject it otherwise; its reason ends with "The row is loaded without it."
 - *Decision list:* a line `without` with `column` and `from`. The accepted row has no such member, so the hash covers it, and an update leaves what the record has. Only a loaded row has such a line. A lookup that names a dropped contact moves to the row that stands for it, and is left out when that one is rejected.
 - *Section `referential`:* `loadedWithout` counts the lines per table and column.
 - *Record rules.* A row is judged without an optional lookup that has no parent.
-- *Known limits:* a main contact whose value does not fit the column, or whose mapping rule failed, still rejects the organization in the schema check. The load (037) reads the lines through `AcceptedRows` only and does not look for the parent again.
+- *Known limits:* a main contact whose value does not fit the column, or whose mapping rule failed, still rejects the organization in the schema check. One filled by `user_ref` with a source user who cannot be taken does so too; that never goes unseen, because `unresolvedUsers` holds the whole batch until the users map is put right. A `required` rule on a main contact asks for a value in the source only, so such a row can still load without the contact. The load (037) reads the lines through `AcceptedRows` only and does not look for the parent again.
 
 ### Slice 5: dedupe
 **Delivers:** `Checks/DedupeCheck.cs`, `Dedupe/DedupeKeyBuilder.cs`, and the actions `drop`, `repoint`, `match` and `skip` in the accepted rows.

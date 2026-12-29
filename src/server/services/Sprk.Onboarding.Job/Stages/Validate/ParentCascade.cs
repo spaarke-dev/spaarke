@@ -38,7 +38,7 @@ public sealed class ParentCascade(
     internal const string WithoutMember = "loadedWithout";
 
     /// <summary>What the reason of such a lookup ends with.</summary>
-    internal const string LoadedWithout = "The row is loaded without it.";
+    private const string LoadedWithout = "The row is loaded without it.";
 
     /// <returns>Per table the lookups of its loaded rows that get another parent key or are left out.</returns>
     /// <exception cref="StageRefusedException">A check rejected a row that is not there, or the mapped rows are not those of the summary.</exception>
@@ -214,8 +214,7 @@ public sealed class ParentCascade(
 
     /// <summary>Hands over each lookup of the table that names a rejected row, whose parent a rejected row decides, or that a drop makes end on
     /// its own row. The reason holds the parent's source id, and of a parent that is matched on another column no value. Each optional lookup of
-    /// a loaded row that is left out goes to <paramref name="without"/> and <paramref name="lines"/>; that its parent is missing or more than
-    /// one was said by <see cref="ReferentialCheck"/>.</summary>
+    /// a loaded row that is left out gets a warning, and goes to <paramref name="without"/> and <paramref name="lines"/>.</summary>
     private async Task<JsonObject> ReportAsync(
         ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, string table, BitArray rejected,
         ValidationFindings findings, HashSet<(int Row, string Column)> without, List<RowDecision> lines, CancellationToken ct)
@@ -243,12 +242,10 @@ public sealed class ParentCascade(
                 {
                     if (!decided.Gone[number] && !rejected[number] && (isRejected || records.IsUnclear(index, parent)))
                     {
+                        var (code, why) = isRejected ? (StageCodes.ParentRejected, reason) : records.WhyUnclear(parent);
                         without.Add((number, parent.Lookup.Column));
                         lines.Add(RowDecision.Without(row.Position, parent.Lookup.Column, TransformValues.Text(row.Values[parent.Lookup.Column])!));
-                        if (isRejected)
-                        {
-                            await GiveAsync(RowFindingSeverity.Warned, StageCodes.ParentRejected, $"{reason} {LoadedWithout}").ConfigureAwait(false);
-                        }
+                        await GiveAsync(RowFindingSeverity.Warned, code, $"{why} {LoadedWithout}").ConfigureAwait(false);
                     }
                 }
                 else if (isRejected)

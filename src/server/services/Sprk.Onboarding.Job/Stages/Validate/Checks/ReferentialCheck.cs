@@ -9,8 +9,8 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 
 /// <summary>
 /// The section <c>referential</c>: every parent a row names is one row of the batch or one record of Dataverse. A row that names none, or a
-/// key that several have, is rejected; when the lookup is <see cref="ParentLookup.Optional"/>, the row loads without it and has a warning, and
-/// <see cref="ParentCascade"/> decides so. A row whose filing is ambiguous, because it fills two lookups of the second pass that both file it, is
+/// key that several have, is rejected, unless the lookup is <see cref="ParentLookup.Optional"/>: <see cref="ParentCascade"/> says what becomes
+/// of it, when it is known which rows are loaded. A row whose filing is ambiguous, because it fills two lookups of the second pass that both file it, is
 /// listed with a warning.
 /// </summary>
 /// <remarks>
@@ -81,22 +81,11 @@ internal sealed class ReferentialCheck(
         await foreach (var row in rows.ReadAsync(context.BatchId, context.Mapping, table, ct).ConfigureAwait(false))
         {
             counts.NextRow();
-            foreach (var parent in keys.Of(table, row.Values).Where(parent => records.IsUnclear(index, parent)))
+            foreach (var parent in keys.Of(table, row.Values).Where(parent => !parent.Lookup.Optional && records.IsUnclear(index, parent)))
             {
-                var (column, target) = (parent.Lookup.Column, parent.Lookup.TargetTable);
-                var (code, reason) = records.Find(parent.Column, parent.Key)!.Value.Count == 0
-                    ? (StageCodes.ParentMissing, $"{column}: neither the batch nor Dataverse has this {target}.")
-                    : (StageCodes.ParentNotUnique, $"{column}: more than one {target} has this key.");
-                if (parent.Lookup.Optional)
-                {
-                    counts.Warn(column, code);
-                    await GiveAsync(row, RowFindingSeverity.Warned, code, $"{reason} {ParentCascade.LoadedWithout}").ConfigureAwait(false);
-                }
-                else
-                {
-                    counts.Reject(column, code);
-                    await GiveAsync(row, RowFindingSeverity.Rejected, code, reason).ConfigureAwait(false);
-                }
+                var (code, reason) = records.WhyUnclear(parent);
+                counts.Reject(parent.Lookup.Column, code);
+                await GiveAsync(row, RowFindingSeverity.Rejected, code, $"{parent.Lookup.Column}: {reason}").ConfigureAwait(false);
             }
 
             if (filings.Count > 1 && FiledBy(filings, row) is { Count: > 1 } filed)

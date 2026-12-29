@@ -49,6 +49,11 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
     /// <summary>Whether <paramref name="parent"/>, whose key was asked unless the batch has it, is missing or more than one.</summary>
     internal bool IsUnclear(KeyIndex index, NamedParent parent) => !IsInBatch(index, parent) && Find(parent.Column, parent.Key)!.Value.Count != 1;
 
+    /// <summary>The code and the reason of a parent for which <see cref="IsUnclear"/> holds.</summary>
+    internal (string Code, string Reason) WhyUnclear(NamedParent parent) => Find(parent.Column, parent.Key)!.Value.Count == 0
+        ? (StageCodes.ParentMissing, $"neither the batch nor Dataverse has this {parent.Lookup.TargetTable}.")
+        : (StageCodes.ParentNotUnique, $"more than one {parent.Lookup.TargetTable} has this key.");
+
     /// <summary>The row of the batch that is the parent, or -1. By source id it is the row that stands for the named one.</summary>
     internal int RowOf(KeyIndex index, DedupeResult found, NamedParent parent) =>
         !parent.Column.IsSourceId ? Find(parent.Column, parent.Key)?.Row ?? -1
@@ -197,7 +202,7 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
         var count = records.Count + Math.Max(0, batch.Count - 1);
         if (count != 1)
         {
-            return new FoundParents(count, -1); // its children are rejected as they are
+            return new FoundParents(count, -1); // it is no parent
         }
 
         // The row of the batch that has this key is the parent itself; every other row that stated a value takes this one away.
