@@ -836,16 +836,17 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
         ArgumentNullException.ThrowIfNull(accessibleSet);
         var composedTypes = rootTypes ?? ExternalRootTypes.All;
 
-        Task<AccessibleRecordSet>? Start(ExternalGrantRootType rootType, string entity) =>
-            composedTypes.Contains(rootType) ? accessibleSet.ComposeForCiamContactAsync(contactId, entity, ct) : null;
+        // Each call names its own table (AssignedAccessTablesGuardTests reads them); a type not needed is never started.
+        Task<AccessibleRecordSet>? Start(ExternalGrantRootType rootType, Func<Task<AccessibleRecordSet>> compose) =>
+            composedTypes.Contains(rootType) ? compose() : null;
 
         // #2845: the compositions run CONCURRENTLY (started in this order), sharing the request's memo of the
         // subject-level reads. Their results, and the first fault in project → matter → work-assignment order, are exactly
         // what the sequential awaits gave (AwaitInOrderAsync).
         var (accessibleProjects, accessibleMatters, accessibleWorkAssignments) = await AwaitInOrderAsync(
-                Start(ExternalGrantRootType.Project, AccessibleRecordSetService.ProjectEntity),
-                Start(ExternalGrantRootType.Matter, AccessibleRecordSetService.MatterEntity),
-                Start(ExternalGrantRootType.WorkAssignment, AccessibleRecordSetService.WorkAssignmentEntity))
+                Start(ExternalGrantRootType.Project, () => accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.ProjectEntity, ct)),
+                Start(ExternalGrantRootType.Matter, () => accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.MatterEntity, ct)),
+                Start(ExternalGrantRootType.WorkAssignment, () => accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.WorkAssignmentEntity, ct)))
             .ConfigureAwait(false);
 
         // Per-record rights, straight from the evaluator — as WorkforcePrincipalStrategy does. Only entries
@@ -1210,8 +1211,9 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
         ArgumentNullException.ThrowIfNull(principal);
         var composedTypes = rootTypes ?? ExternalRootTypes.All;
 
-        Task<AccessibleRecordSet>? Start(ExternalGrantRootType rootType, string entity) =>
-            composedTypes.Contains(rootType) ? accessibleSet.ComposeAsync(principal, entity, ct) : null;
+        // As in the CIAM strategy: each call names its own table; a type not needed is never started.
+        Task<AccessibleRecordSet>? Start(ExternalGrantRootType rootType, Func<Task<AccessibleRecordSet>> compose) =>
+            composedTypes.Contains(rootType) ? compose() : null;
 
         // Compose the Tier-2 record scope (task 022, generalized to polymorphic roots by task 028) — the
         // SAME common accessible-record-set the workforce download gate uses, now composed for EACH root
@@ -1222,9 +1224,9 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
         // #2845: concurrently, as the CIAM strategy does (CiamContactPrincipalStrategy.AwaitInOrderAsync): started in this
         // order, results and the first fault taken in this order.
         var (accessibleProjects, accessibleMatters, accessibleWorkAssignments) = await CiamContactPrincipalStrategy.AwaitInOrderAsync(
-                Start(ExternalGrantRootType.Project, ProjectEntity),
-                Start(ExternalGrantRootType.Matter, MatterEntity),
-                Start(ExternalGrantRootType.WorkAssignment, WorkAssignmentEntity))
+                Start(ExternalGrantRootType.Project, () => accessibleSet.ComposeAsync(principal, ProjectEntity, ct)),
+                Start(ExternalGrantRootType.Matter, () => accessibleSet.ComposeAsync(principal, MatterEntity, ct)),
+                Start(ExternalGrantRootType.WorkAssignment, () => accessibleSet.ComposeAsync(principal, WorkAssignmentEntity, ct)))
             .ConfigureAwait(false);
         var composedSets = new[] { accessibleProjects, accessibleMatters, accessibleWorkAssignments }
             .OfType<AccessibleRecordSet>()
