@@ -14,8 +14,10 @@ namespace Spaarke.ArchTests;
 /// rows, app-only; the access check of the person who recorded the period is IP's own, before its gateway raises. So its callers are pinned here, read
 /// from the COMPILED IL (<see cref="IlCallScan"/>), as <see cref="IpActionEntryCallerGuardTests"/> pins the creating Action's entry: no BFF method
 /// outside <see cref="AllowedCallers"/> references it, whether as a call, a method group or a delegate.
-/// <para><b>The allow-list holds one type</b>, IP's gateway to the engine (<see cref="RulesEngineIpGateway"/>). IP adds the method that calls it in its own
-/// task, so this pin does not ask that the call exists yet. Another caller is a uac-r2 review item.</para>
+/// <para><b>The allow-list holds two types.</b> IP's gateway to the engine (<see cref="RulesEngineIpGateway"/>): IP adds the method that calls it in its own
+/// task, so this pin does not ask that the call exists yet. And <see cref="IpRenewalCorrectionIntake"/> (task 405ad), which the same gateway calls with the true
+/// outcome of a period that was closed by mistake: it hands on the right, the period and the record of that raise, and the intake checks them against IP's own row
+/// as it does every raise. Another caller is a uac-r2 review item.</para>
 /// <para><b>Receivers.</b> A call through a subclass-typed receiver references the method itself, so it is seen. A call through an interface would
 /// reference the interface's method, so the intake implements none and no BFF type derives from it (both pinned here).</para>
 /// <para>Not visible to a scan: reflection, or a call assembled at run time.</para>
@@ -24,7 +26,7 @@ namespace Spaarke.ArchTests;
 /// </summary>
 public sealed class IpRenewalCompletionIntakeCallerGuardTests
 {
-    private static readonly Type[] AllowedCallers = [typeof(RulesEngineIpGateway)];
+    private static readonly Type[] AllowedCallers = [typeof(RulesEngineIpGateway), typeof(IpRenewalCorrectionIntake)];
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
@@ -38,12 +40,12 @@ public sealed class IpRenewalCompletionIntakeCallerGuardTests
             .OrderBy(t => t.FullName, StringComparer.Ordinal)
             .ToArray();
 
-    [Fact(DisplayName = "405b part 2: no BFF method calls IpRenewalCompletionIntake.RaiseAsync except IP's gateway to the engine")]
+    [Fact(DisplayName = "405b part 2: no BFF method calls IpRenewalCompletionIntake.RaiseAsync except IP's gateway to the engine and the intake of a corrected period")]
     public void OnlyTheIpGateway_RaisesARenewalCompletion()
     {
         var outside = CallersOutside(BffTypes.Value);
         Assert.True(outside.Length == 0,
-            "IpRenewalCompletionIntake.RaiseAsync is raised by IP's gateway after IP's own access check. Another caller needs uac-r2's review. Called by:\n"
+            "IpRenewalCompletionIntake.RaiseAsync is raised by IP's gateway after IP's own access check, or by the intake that gateway calls for a corrected period. Another caller needs uac-r2's review. Called by:\n"
             + string.Join("\n", outside.Select(o => o.FullName)));
         Assert.Contains(typeof(IpRenewalCompletionIntake), BffTypes.Value); // the scan reads the assembly the intake is in
         Assert.Empty(typeof(IpRenewalCompletionIntake).GetInterfaces());
@@ -103,8 +105,9 @@ internal static class RenewalIntakeControlNameOnly
 
 /// <summary>A subclass of the intake that only passes its constructor through (MUST NOT FIRE by itself).</summary>
 internal class RenewalIntakeControlSubclass(
-    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options, ILogger<IpRenewalCompletionIntake> logger)
-    : IpRenewalCompletionIntake(dataverse, writer, actions, options, logger);
+    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, RenewalMistakeStatements mistakes, RightNotice notices,
+    IOptions<IpRenewalsOptions> options, ILogger<IpRenewalCompletionIntake> logger)
+    : IpRenewalCompletionIntake(dataverse, writer, actions, mistakes, notices, options, logger);
 
 /// <summary>MUST FIRE: a call through a subclass-typed receiver.</summary>
 internal static class RenewalIntakeControlSubclassReceiver
@@ -120,8 +123,9 @@ internal interface IRenewalIntakeControlRaise
 
 /// <summary>MUST FIRE: a subclass bridging an interface to the intake (the type a call through an interface needs).</summary>
 internal sealed class RenewalIntakeControlInterfaceBridge(
-    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options, ILogger<IpRenewalCompletionIntake> logger)
-    : RenewalIntakeControlSubclass(dataverse, writer, actions, options, logger), IRenewalIntakeControlRaise
+    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, RenewalMistakeStatements mistakes, RightNotice notices,
+    IOptions<IpRenewalsOptions> options, ILogger<IpRenewalCompletionIntake> logger)
+    : RenewalIntakeControlSubclass(dataverse, writer, actions, mistakes, notices, options, logger), IRenewalIntakeControlRaise
 {
     Task<IpRenewalCompletionResult> IRenewalIntakeControlRaise.Raise(IpRenewalCompletion raise, CancellationToken ct) => RaiseAsync(raise, "c", ct);
 }

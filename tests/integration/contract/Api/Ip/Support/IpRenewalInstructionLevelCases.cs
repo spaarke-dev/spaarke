@@ -6,7 +6,7 @@ using Microsoft.Xrm.Sdk;
 namespace Sprk.Bff.Api.Tests.Shared.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.7.0, §1.12): the shared cases of <c>tests/fixtures/ip-renewal-instruction-levels/cases.json</c>,
+/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.13.0, §1.12): the shared cases of <c>tests/fixtures/ip-renewal-instruction-levels/cases.json</c>,
 /// which the rules engine's tests read too (its README states the fields). Loads them, says what is wrong with them
 /// (<see cref="Problems"/>) and stores a case's levels on rows. A member this reader does not know (the engine's <c>planner</c>) is ignored.
 /// </summary>
@@ -30,6 +30,18 @@ internal static partial class IpRenewalInstructionLevelCases
         }
 
         return sources;
+    }
+
+    /// <summary>The level that ends the look-up in the case: the one its document names (<c>endedBy</c>), or a top level whose from-period is below 1, which
+    /// the document does not name; null when none does.</summary>
+    internal static string? EndOf(Case c)
+    {
+        var document = c.ExpectedDocument;
+        if (document.TryGetProperty("endedBy", out var level))
+            return level.GetString();
+        return document.GetProperty("fromPeriod") is { ValueKind: JsonValueKind.Number } from && from.GetInt32() < 1
+            ? document.GetProperty("source").GetString()
+            : null;
     }
 
     internal sealed record Expected(string Code, string Source, DateOnly? ServiceStartDate, string Standing, string? Reason = null);

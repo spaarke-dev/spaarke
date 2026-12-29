@@ -1,16 +1,27 @@
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Timeline;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using ClaimTypes = System.Security.Claims.ClaimTypes;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Timeline;
 
@@ -280,6 +291,86 @@ internal sealed class FetchXmlEventStore
     }
 }
 
+/// <summary>
+/// What the application reads of the engine rows (task 405ad): the stored rows by id, each with only the columns the read asks for, as this application
+/// created them. Strict: any other call to Dataverse as the application fails the test.
+/// </summary>
+internal sealed class EngineRowsFake
+{
+    private static readonly Guid App = Guid.Parse("a99a0000-0000-4000-8000-000000405ad5");
+    private readonly Dictionary<Guid, Entity> _rows = [];
+
+    public EngineRowsFake()
+    {
+        Mock.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync((QueryExpression query, CancellationToken _) =>
+        {
+            query.EntityName.Should().Be("sprk_event");
+            var condition = query.Criteria.Conditions.Should().ContainSingle().Subject;
+            condition.AttributeName.Should().Be("sprk_eventid");
+            condition.Operator.Should().Be(ConditionOperator.In);
+            var ids = condition.Values.Cast<Guid>().ToList();
+            Reads.Add(ids);
+            return Fault is not null ? throw Fault
+                : new EntityCollection(ids.Where(_rows.ContainsKey).Select(id => _rows[id].To(query.ColumnSet)).ToList()) { MoreRecords = MoreRecords };
+        });
+    }
+
+    public Mock<IGenericEntityService> Mock { get; } = new(MockBehavior.Strict);
+
+    /// <summary>The ids each read asked for.</summary>
+    public List<IReadOnlyList<Guid>> Reads { get; } = [];
+
+    public Exception? Fault { get; set; }
+
+    public bool MoreRecords { get; set; }
+
+    /// <summary>
+    /// Stores <paramref name="row"/> as the engine created it for <paramref name="right"/>, sealed, and puts that right on the caller's row too (what the caller
+    /// reads of it). <paramref name="after"/> changes the stored row after it was sealed; <paramref name="before"/> before.
+    /// </summary>
+    public JsonObject Seal(JsonObject row, Guid? right, Action<Entity>? before = null, Action<Entity>? after = null)
+    {
+        string? Text(string column) => row[column]?.GetValue<string>();
+        EntityReference? Lookup(string column, string table) => Text("_" + column + "_value") is { } id ? new EntityReference(table, Guid.Parse(id)) : null;
+        var stored = new Entity("sprk_event", Guid.Parse(Text("sprk_eventid")!))
+        {
+            [EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue),
+            [EngineEventColumns.RuleKey] = Text("sprk_rulekey"),
+            [EngineEventColumns.RuleVersion] = Text("sprk_ruleversion"),
+            [EngineEventColumns.ReleaseId] = Text("sprk_releaseid"),
+            [EngineEventColumns.ContentHash] = Text("sprk_contenthash"),
+            [EngineEventColumns.MemberKey] = Text("sprk_memberkey"),
+            [EngineEventColumns.BlockId] = Text("sprk_blockid"),
+            [EngineEventColumns.IntentKey] = Text("sprk_intentkey"),
+            ["sprk_eventtypecode"] = Text("sprk_eventtypecode"),
+            [EngineEventColumns.SourceAction] = Lookup("sprk_sourceaction", "sprk_event"),
+            ["sprk_regardingipright"] = Lookup("sprk_regardingipright", "sprk_ipright"),
+            [EngineEventColumns.EngineRight] = right is { } id ? new EntityReference("sprk_ipright", id) : null,
+            [RunRecorder.CreatedByColumn] = new EntityReference("systemuser", App),
+        };
+        before?.Invoke(stored);
+        stored.Sealed();
+        after?.Invoke(stored);
+        _rows[stored.Id] = stored;
+        row["_sprk_engineright_value"] = stored.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id.ToString();
+        return row;
+    }
+}
+
+/// <summary>The lines a class logged.</summary>
+internal sealed class LogLines<T> : ILogger<T>
+{
+    public List<string> Lines { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Lines.Add(formatter(state, exception));
+}
+
 /// <summary>A family source that answers a fixed result and records the caller it was asked for.</summary>
 internal sealed class FamilySourceFake(FamilyMembersResult result) : IFamilyMemberSource
 {
@@ -312,21 +403,37 @@ internal sealed class TimelineHarness
 
     public UserClientFake User { get; } = new();
 
+    /// <summary>What the application reads of the engine rows; none by default, so no row is verified.</summary>
+    public EngineRowsFake EngineRows { get; } = new();
+
+    /// <summary>What the events reader logged.</summary>
+    public LogLines<ActualEventReader> ReaderLog { get; } = new();
+
     public RuleSetFake SettingsRows { get; } = new();
 
     public FamilySourceFake Families { get; set; } = new(FamilyMembersResult.Unavailable);
+
+    /// <summary>IP's settled mistakes (task 405ad); none by default.</summary>
+    public SettledMistakes Mistakes { get; } = new();
 
     /// <summary>The fixture-backed fact source behind <see cref="Facts"/>.</summary>
     public IFactResolver Inner { get; set; } = RulesFactTestSupport.FixtureReader();
 
     public static async Task<TimelineHarness> CreateAsync(bool importRelease = true) => new(await EvaluationRig.CreateAsync(importRelease));
 
+    public ActualEventReader Reader() => new(User, EngineRows.Mock.Object, ReaderLog);
+
     public TimelineService Service() => new(
         Facts,
         Rig.Store.Store,
-        new ActualEventReader(User, NullLogger<ActualEventReader>.Instance),
+        Reader(),
         new DocketingSettingsStore(SettingsRows.Service),
         Families,
+        new CorrectedCompletionActions(
+            Mistakes.ReadAsync,
+            new ReleaseRulesReader(Rig.Store.Store, new Sprk.Bff.Api.Services.Rules.Provenance.VerifiedReleaseCache(), NullLogger<ReleaseRulesReader>.Instance).ReadReleaseContentAsync,
+            Moq.Mock.Of<Sprk.Bff.Api.Services.Rules.Execution.IEngineEventCreator>(Moq.MockBehavior.Strict),
+            NullLogger<CorrectedCompletionActions>.Instance),
         Rig.Time,
         NullLogger<TimelineService>.Instance);
 
@@ -365,6 +472,7 @@ internal sealed class TimelineHarness
         row.Remove("_sprk_eventtype_ref_value");
         row.Remove("et.sprk_catalogkind"); // the engine writes the type CODE only, never the type lookup: the kind is found through the code
         row["act.sprk_regardingipright"] = actionRight.ToString();
+        row["actc.sprk_catalogkind"] = 100000000; // the Action's kind, through its code as well
         return row;
     }
 

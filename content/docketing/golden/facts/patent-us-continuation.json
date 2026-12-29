@@ -3,16 +3,16 @@
     "id": "patent-us-continuation",
     "covers": ["patent", "continuation", "terminal-disclaimer", "incoming-and-outgoing-links", "planning-facts"],
     "synthetic": true,
-    "description": "US continuation of the US national stage of a PCT. Pending, small entity. The procedural parent is the national stage right; the only link is an outgoing terminal disclaimer.",
+    "description": "US continuation of the US national stage of a PCT. Pending, small entity. The procedural parent is the national stage right; the only link is an outgoing terminal disclaimer. The national stage counts with the international filing date wherever its filing date is given: on parent, in parentChain and on the link (contract 1.11.0); the continuation keeps its own.",
     "derivedFrom": "tests/fixtures/ip-module/patent-family.json (pat-us-con)",
     "nullCases": [
       "dates.earliestPriority is null: the contract derives it only from claimed priority and benefit links and a continuation has none (its benefit rides on the procedural parent, which is not a link). No fallback to the filing date (contract 1.5). Contract 1.3.0 answers gap G-3 with parentChain: the national stage, then the PCT (the root), so a rule can anchor on an ancestor's filing date.",
       "renewal is null: the right has no renewal row (contract 1.3.0 section 1.12), which the engine reads as no renewal history; it is not missing.",
-      "dates.publication, grant, registration, designation, expiry, nextRenewal are null: not yet happened or not applicable (contract does not tell the two apart, gap G-1).",
+      "dates.publication, grant, allowance, nationalPhaseEntry, registration, designation, expiry, nextRenewal are null: not yet happened or not applicable (contract does not tell the two apart, gap G-1).",
       "markForm, kindOfMark are null: not applicable to patents."
     ]
   },
-  "contractVersion": "1.3.0",
+  "contractVersion": "1.11.0",
   "asOf": "2026-12-08T09:00:00Z",
   "referenceRelease": "ip-ref-fixture.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000113",
@@ -45,6 +45,8 @@
     "earliestPriority": null,
     "publication": null,
     "grant": null,
+    "allowance": null,
+    "nationalPhaseEntry": null,
     "registration": null,
     "designation": null,
     "expiry": null,
@@ -65,7 +67,7 @@
     "lifecycle": "PENDING",
     "stageCode": "EXAMINATION",
     "dates": {
-      "filing": "2026-07-15",
+      "filing": "2025-01-10",
       "earliestPriority": "2024-01-15",
       "publication": null,
       "grant": null,
@@ -79,7 +81,7 @@
       "rightId": "5b1c2d3e-0000-4000-8000-000000000112",
       "filingTypeCode": "US-PAT-NS",
       "officeSt3Code": "US",
-      "filingDate": "2026-07-15"
+      "filingDate": "2025-01-10"
     },
     {
       "rightId": "5b1c2d3e-0000-4000-8000-000000000111",
@@ -103,7 +105,7 @@
       "otherRightId": "5b1c2d3e-0000-4000-8000-000000000112",
       "otherFilingTypeCode": "US-PAT-NS",
       "outside": null,
-      "date": "2026-07-15",
+      "date": "2025-01-10",
       "claimed": true
     }
   ],

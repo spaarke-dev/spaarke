@@ -30,12 +30,14 @@ public static class TimelineMerger
     /// <param name="projection">The projection, or null when projected items were not asked for.</param>
     /// <param name="projectedItems">The canonical JSON of each projected item, in the order of <see cref="TimelineProjection.Items"/>; empty with no projection.</param>
     /// <param name="suppressedProjected">How many projected items were left out because a recorded engine Task has their rule and member.</param>
+    /// <param name="corrections">What to show on a recorded Action's <see cref="TimelineEntry.Correction"/>, by its id; null for none.</param>
     public static IReadOnlyList<TimelineEntry> Merge(
         Guid rightId,
         IReadOnlyList<ActualEvent> actual,
         TimelineProjection? projection,
         IReadOnlyList<System.Text.Json.JsonElement> projectedItems,
-        out int suppressedProjected)
+        out int suppressedProjected,
+        IReadOnlyDictionary<Guid, TimelineDiagnostic>? corrections = null)
     {
         ArgumentNullException.ThrowIfNull(actual);
         ArgumentNullException.ThrowIfNull(projectedItems);
@@ -44,7 +46,7 @@ public static class TimelineMerger
         var entries = new List<TimelineEntry>(actual.Count + (projection?.Items.Count ?? 0));
         foreach (var e in actual)
         {
-            entries.Add(ActualEntry(e));
+            entries.Add(ActualEntry(e) with { Correction = corrections?.GetValueOrDefault(e.EventId) });
         }
 
         if (projection is not null)

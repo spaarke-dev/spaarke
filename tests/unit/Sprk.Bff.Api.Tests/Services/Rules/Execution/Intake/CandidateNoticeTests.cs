@@ -35,13 +35,13 @@ public sealed partial class CandidateNoticeTests
 
     private CandidateActionRecorder Recorder() => new(
         (RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), _world.Mock.Object, _world.Store(),
-        (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), _world.Lease, NullLogger<CandidateActionRecorder>.Instance);
+        (JobSubmissionService)RuntimeHelpers.GetUninitializedObject(typeof(JobSubmissionService)), _world.Lease, _world.Clock, NullLogger<CandidateActionRecorder>.Instance);
 
     private CandidateDispositions Dispositions() => new(_world.Store(), _access, Recorder(), _world.Clock, NullLogger<CandidateDispositions>.Instance);
 
     /// <summary>One run of the resumer. No right is in the world, so a confirmation it tries is stopped: the right is gone.</summary>
     private Task<CandidateResumeRun> ResumeAsync() =>
-        new CandidateResumer(_world.Store(), Dispositions(), Recorder(), Notifier(), _world.Mock.Object, _world.Clock, NullLogger<CandidateResumer>.Instance)
+        new CandidateResumer(_world.Store(), Dispositions(), Recorder(), Notifier(), _world.Clock, NullLogger<CandidateResumer>.Instance)
             .RunAsync("run", default);
 
     private Task<bool> CheckAsync() =>
@@ -60,7 +60,7 @@ public sealed partial class CandidateNoticeTests
 
     /// <summary>What an earlier run stored when it stopped the confirmation.</summary>
     private static DocketCandidate Stopped(DocketCandidate confirmed) =>
-        confirmed with { FinishTries = CandidateResumer.MaxTries + 1, StopReason = CandidateResumer.RightClosed };
+        confirmed with { FinishTries = CandidateResumer.MaxTries + 1, StopReason = CandidateStop.RightClosed };
 
     private static string EnvelopeOf(string kind) =>
         $"{{\"kind\":\"rules-notice\",\"regardingRecordId\":\"{Cand.Right:D}\",\"regardingRecordType\":\"sprk_ipright\",\"ruleKey\":\"\",\"outcomeKind\":\"{kind}\"}}";
@@ -242,11 +242,13 @@ public sealed partial class CandidateNoticeTests
         await ResumeAsync();
         var stored = (await _world.Store().FindAsync(candidate.Id, default))!;
 
+        _world.Rights[Cand.Right] = new Entity("sprk_ipright", Cand.Right) { ["statecode"] = new OptionSetValue(0) };
         _world.Lease.Refuses = true; // the recording does not get through
         (await Dispositions().ConfirmAsync(candidate.Id, stored.Version, Cand.User(), Cand.Person, "corr", default)).Outcome.Should().Be(DispositionOutcome.Unavailable);
         (await ResumeAsync()).Stopped.Should().Be(0);
         _world.Outbox.Should().HaveCount(2, "it is being tried again");
         _world.Lease.Refuses = false;
+        _world.Rights.Clear();
         _world.Clock.Advance(TimeSpan.FromHours(1));
         (await ResumeAsync()).Stopped.Should().Be(1);
         await ResumeAsync();
@@ -282,7 +284,7 @@ public sealed partial class CandidateNoticeTests
 
         _world.Outbox.Should().BeEmpty();
         (await _world.Store().CasesAsync(default)).Cases.Should().Equal(
-            new CandidateCase(candidate.Id, CandidateCaseKind.ConfirmationStopped, CandidateResumer.RightGone, candidate.RightId));
+            new CandidateCase(candidate.Id, CandidateCaseKind.ConfirmationStopped, CandidateStop.RightGone, candidate.RightId));
     }
 
     [Fact(DisplayName = "500b must-fire: a run tells of a fixed number of stops, and stops nobody can be told of do not keep the later ones from their turn")]

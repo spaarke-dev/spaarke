@@ -114,6 +114,7 @@ public class IpCloseWriterCallSiteGuardTests
     private const string EntitiesType = "Spaarke.Dataverse.IGenericEntityService";
     private const string LoggerType = "Microsoft.Extensions.Logging.ILogger";
     private const string WriteAccessType = "Sprk.Bff.Api.Services.Ip.IpBaseDateChange/WriteAccess";
+    private const string MistakesType = "Sprk.Bff.Api.Services.Ip.IpClosedByMistakeReader";
     private const string ApplicationIdsType = "System.Collections.Generic.IReadOnlySet`1<System.Guid>";
 
     internal static readonly MemberSig CommitIpReinstate =
@@ -134,21 +135,21 @@ public class IpCloseWriterCallSiteGuardTests
         ApplicationIdsType, LoggerType, "System.String", "System.DateTimeOffset", Ct);
 
     internal static readonly MemberSig WriteReinstatement = Sig(StageChange, "WriteReinstatementAsync",
-        $"{StageChange}/CallerOnRight", $"{StageChange}/Reinstatement", UserClientType, EntitiesType, RecordsWriter, ApplicationIdsType, LoggerType,
+        $"{StageChange}/CallerOnRight", $"{StageChange}/Reinstatement", UserClientType, EntitiesType, MistakesType, RecordsWriter, ApplicationIdsType, LoggerType,
         "System.String", "System.DateTimeOffset", Ct);
 
     internal static readonly MemberSig Reinstate = Sig(StageChange, "ReinstateAsync",
-        "System.Guid", "System.Text.Json.JsonElement", UserClientType, EntitiesType, WriteAccessType, LoggerType, "System.String", Ct,
+        "System.Guid", "System.Text.Json.JsonElement", UserClientType, EntitiesType, WriteAccessType, MistakesType, LoggerType, "System.String", Ct,
         "System.TimeProvider", RecordsWriter, $"{StageChange}/ConfirmedRaise", "System.Func`1<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>",
         ApplicationIdsType);
 
     internal static readonly MemberSig PreviewReinstatement = Sig(StageChange, "PreviewReinstatementAsync",
-        "System.Guid", "System.String", UserClientType, EntitiesType, WriteAccessType, LoggerType, "System.String", Ct, "System.TimeProvider",
+        "System.Guid", "System.String", UserClientType, EntitiesType, WriteAccessType, MistakesType, LoggerType, "System.String", Ct, "System.TimeProvider",
         "System.Func`1<Sprk.Bff.Api.Services.Ip.Engine.IIpRulesEngineGateway>");
 
     internal static readonly MemberSig ReinstateEndpoint = Sig("Sprk.Bff.Api.Api.Ip.IpEndpoints", "ReinstateAsync",
         "System.Guid", "System.Text.Json.JsonElement", UserClientType, EntitiesType, RecordsWriter,
-        "Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe", "Microsoft.Extensions.Configuration.IConfiguration",
+        "Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe", MistakesType, "Microsoft.Extensions.Configuration.IConfiguration",
         "Microsoft.AspNetCore.Http.HttpContext", "Microsoft.Extensions.Logging.ILogger`1<Program>", Ct);
 
     /// <summary>Each pinned member (by full signature) and the source methods (by full signature) allowed to reference it: ONE each, except the
@@ -823,7 +824,7 @@ internal static class IpCloseGuardControlFixtures
 
     internal static Task SecondReinstateRoute(
         Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient user, Spaarke.Dataverse.IGenericEntityService entities, DecisionRecordWriter records) =>
-        Sprk.Bff.Api.Services.Ip.IpStageChange.ReinstateAsync(Guid.Empty, default, user, entities, null,
+        Sprk.Bff.Api.Services.Ip.IpStageChange.ReinstateAsync(Guid.Empty, default, user, entities, null, null!,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "t", CancellationToken.None, records: records);
 
     internal static Task IpTableUpdate(OntologyWriterDataverseClient w) =>

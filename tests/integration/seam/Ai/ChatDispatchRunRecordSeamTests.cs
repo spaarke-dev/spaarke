@@ -242,8 +242,9 @@ public sealed class ChatDispatchRunRecordSeamTests
     {
         var router = new Mock<IOutputRouter>();
         router
-            .Setup(r => r.RouteAsync(
-                It.IsAny<ChatSession>(), It.IsAny<Binding>(), It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.RouteToStoredSessionAsync(
+                It.IsAny<ChatSession>(), It.IsAny<Binding>(), It.IsAny<JsonElement>(), It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<Func<ChatSession, ChatSession>?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("the ledger is not available"));
         return router.Object;
     }

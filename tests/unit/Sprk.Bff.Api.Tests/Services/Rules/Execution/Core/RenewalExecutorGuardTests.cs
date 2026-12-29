@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -290,7 +291,7 @@ public sealed class RenewalExecutorGuardTests
     [Theory(DisplayName = "405n must-fire: a period whose row is finished when a Task is about to be created gets no Task, whatever W3 answered; one that is open or on hold gets them")]
     [InlineData(IpFactCodes.OutcomePaid, true)]
     [InlineData(IpRenewalDecisionRules.OutcomeNotPayable, true)]
-    [InlineData(IpRenewalDecisionRules.OutcomeCancelled, true)]
+    [InlineData(IpFactCodes.OutcomeNotPaid, true)]
     [InlineData(IpFactCodes.OutcomeOnHold, false)]
     [InlineData(null, false)]
     public async Task AFinishedPeriod_GetsNoTask(long? outcome, bool finished)
@@ -306,12 +307,47 @@ public sealed class RenewalExecutorGuardTests
         {
             result.Intents!.Should().HaveCount(3).And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled);
             _world.Members.Should().BeEmpty();
+            SaidOf(result, tasksOnly).Should().NotContain(d => d.Severity == RunDiagnosticSeverity.Review, "a settled period is information only");
         }
         else
         {
             _world.Members.Should().Equal(Instruction, Due, Grace);
         }
     }
+
+    [Theory(DisplayName = "Row 135: a period whose own row is cancelled is finished with no agreed meaning: nothing is claimed or created for it, its intents say that a person must look, and the rest of the plan runs, in both positions of the renewal switch")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelledPeriod_IsShown_AndNothingOfItIsMade(bool switchedOn)
+    {
+        await _world.RunAsync(_world.Make().Only(Raise), Run);
+        _world.Write(_world.Renewal, IpRenewalDecisionRules.OutcomeColumn, new OptionSetValue((int)IpRenewalDecisionRules.OutcomeCancelled));
+        _world.SwitchedOn = switchedOn;
+        var plan = _world.Make(version: 4, other: true); // made from the row as it is now
+        var (version, transactions, claims) = (_world.Renewal.RowVersion, _world.Transactions, Claims());
+
+        var result = await _world.RunAsync(plan, NewRun, finalDelivery: true);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        if (switchedOn)
+            result.Intents![0].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOutcomeUnknown);
+        else
+            result.Intents![0].State.Should().Be(nameof(IntentState.HeldNoHandler));
+        result.Intents!.Skip(1).Take(3).Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOutcomeUnknown);
+        result.Intents![4].State.Should().Be(nameof(IntentState.Applied));
+        _world.Members.Should().Equal(Reminder);
+        Claims().Should().Be(claims + 1, "only the other rule's Task is claimed");
+        (_world.Renewal.RowVersion, _world.Transactions, _world.Renewals.Count).Should().Be((version, transactions, 1));
+        var said = SaidOf(result, plan);
+        said.Should().ContainSingle(d => d.Severity == RunDiagnosticSeverity.Review)
+            .Which.Should().BeEquivalentTo(new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review));
+        RunDiagnostics.StatusOf(said).Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+
+        int Claims() => _world.Events.Values.Count(r => r.Contains(EngineEventColumns.IntentKey));
+    }
+
+    private static IReadOnlyList<RunDiagnostic> SaidOf(PlanExecutionResult result, RenewalWorld.MadePlan plan) =>
+        RunDiagnostics.WithExecution([], result.Intents, plan.Inputs, result.Reviews, out _);
 
     [Fact(DisplayName = "405n must-fire (uac-r2 2026-12-22): a period that stands abandoned under the standing instruction gets no Task from an ordinary plan, with a code of its own, though nobody asks W3 (asked: DoNotRenewExecutionTests)")]
     public async Task AnOrdinaryPlan_OverAStandingAbandonment_CreatesNothing()
@@ -763,6 +799,341 @@ public sealed class RenewalExecutorGuardTests
         _world.BeforeRead = null;
         (await _world.RunAsync(plan, Run)).State.Should().Be(PlanExecutionState.Executed);
         _world.Members.Should().BeEquivalentTo([Instruction, Due, Grace, Reminder]);
+    }
+
+    // ── 405ap: the period's open work, before a do-not-pay record ──
+
+    public static TheoryData<int, bool, bool> UnreadOpenWork()
+    {
+        var data = new TheoryData<int, bool, bool>();
+        foreach (var read in new[] { 1, 2 })
+            foreach (var faults in new[] { true, false })
+                foreach (var finalDelivery in new[] { false, true })
+                    data.Add(read, faults, finalDelivery);
+        return data;
+    }
+
+    [Theory(DisplayName = "405ap must-fire: the period's open work cannot be read, or there are more rows than one read returns, when the side is chosen or just before the record's create: neither side, and the run is retried; on the final delivery the rest of the plan runs and the execution ends Failed")]
+    [MemberData(nameof(UnreadOpenWork))]
+    public async Task OpenWorkThatIsNotRead_CreatesNeitherSide(int read, bool faults, bool finalDelivery)
+    {
+        var plan = Alternatives(_world.Make(other: true).Only(Raise, Due, Grace, Reminder));
+        ClientDoesNotRenew();
+        var reads = 0;
+        _world.BeforeRead = q => RenewalWorld.NameOf(q) == "tasks" && ++reads == read && faults ? throw new TimeoutException("dataverse") : Task.CompletedTask;
+        _world.HasMore = q => RenewalWorld.NameOf(q) == "tasks" && reads == read && !faults;
+
+        var first = await _world.RunAsync(plan, Run, finalDelivery);
+
+        reads.Should().Be(read, "the test's premise");
+        (first.State, first.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.PeriodTasksUnread));
+        first.Intents!.Skip(1).Take(3).Should().OnlyContain(i => i.State == nameof(IntentState.Failed) || i.State == nameof(IntentState.NotReached));
+        _world.Members.Should().Equal(finalDelivery ? [Reminder] : Array.Empty<string>());
+
+        (_world.BeforeRead, _world.HasMore) = (null, null);
+        (await _world.RunAsync(plan, Run)).State.Should().Be(PlanExecutionState.Executed);
+        _world.Members.Should().BeEquivalentTo([Record, Reminder]);
+    }
+
+    [Theory(DisplayName = "405ap must-not-fire: what is not the period's open work leaves the record to be made: an open Task of another right, of another period, or of another member with the same Task type; a closed Task of another version; a verified Task of another right under the plan's own key")]
+    [InlineData("another right")]
+    [InlineData("another right, under the plan's own key")]
+    [InlineData("another period")]
+    [InlineData("another member")]
+    [InlineData("completed")]
+    [InlineData("inactive")]
+    public async Task WhatIsNotThePeriodsOpenWork_DoesNotCount(string kind)
+    {
+        var ownKey = kind == "another right, under the plan's own key";
+        var row = await MadeAsync(Due, ownKey ? 4 : 3);
+        switch (kind)
+        {
+            case "another right" or "another right, under the plan's own key":
+                row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, RenewalWorld.OtherRight);
+                break;
+            case "another period": Rename(row, "period:5/due"); break;
+            case "another member": Rename(row, Reminder); break;
+            case "completed": _world.Write(row, EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Completed), RenewalWorld.Person); break;
+            case "inactive": _world.Write(row, EventStateColumns.StateCode, new OptionSetValue(1), RenewalWorld.Person); break;
+        }
+
+        row.Sealed();
+        var result = await AbandonedAsync();
+
+        RecordIsMade(result);
+    }
+
+    [Theory(DisplayName = "405ap must-fire: an open row of the period that is not verified, or a Task of the same rule and member with another Task type, gives neither side, with its own code, and is shown and left as it is")]
+    [InlineData("its release was changed", ExecutorCodes.PeriodTaskUnproven)]
+    [InlineData("its member was changed", ExecutorCodes.PeriodTaskUnproven)]
+    [InlineData("its right was changed", ExecutorCodes.PeriodAbandoned)]
+    [InlineData("its key is not the one of its rule and member", ExecutorCodes.PeriodTaskUnproven)]
+    [InlineData("another Task type", ExecutorCodes.PeriodTaskOtherType)]
+    public async Task AnOpenRowThatCannotBeTheOpenSide_GivesNeither(string kind, string code)
+    {
+        var row = await MadeAsync(Due);
+        switch (kind)
+        {
+            case "its release was changed": row[EngineEventColumns.ReleaseId] = "another-release"; break;
+            case "its member was changed": row[EngineEventColumns.MemberKey] = "period:5/due"; break;
+            case "its right was changed": row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, RenewalWorld.OtherRight); break;
+            case "its key is not the one of its rule and member":
+                row[EngineEventColumns.IntentKey] = new string('a', 64);
+                row.Sealed();
+                break;
+            case "another Task type":
+                row[CreateTaskHandler.TypeCodeColumn] = "PAT.OTHER";
+                row.Sealed();
+                break;
+        }
+
+        var before = Copy(row, row.Id);
+
+        var result = await AbandonedAsync();
+
+        if (code == ExecutorCodes.PeriodAbandoned) // Under another key, a row that names another right is that right's.
+            RecordIsMade(result);
+        else
+            NeitherSide(result, code, row);
+        row.Attributes.Should().BeEquivalentTo(before.Attributes);
+    }
+
+    [Theory(DisplayName = "405ap must-fire: a closed Task of one version beside an open Task, or beside an open row that is not verified, of another: the open one decides, whatever the order of the ids")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task OpenWorkDecidesBesideAClosedTask(bool verified, bool closedFirst)
+    {
+        var made = await MadeAsync(Due, 2);
+        _world.Events.Remove(made.Id);
+        Guid low = Guid.Parse("00000000-0000-4000-8000-000000000001"), high = Guid.Parse("ffffffff-ffff-4fff-bfff-ffffffffffff");
+        var closed = Copy(made, closedFirst ? low : high);
+        closed[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
+        var open = Copy(made, closedFirst ? high : low);
+        open[EngineEventColumns.RuleVersion] = "3";
+        open[EngineEventColumns.IntentKey] = IntentId.Compute(RenewalWorld.ActionId.ToString("D"), RenewalWorld.RuleOf(RenewalWorld.RuleKey, 3), IntentKind.CreateTask, Due);
+        _world.Events.Add(closed.Id, closed.Sealed());
+        _world.Events.Add(open.Id, open.Sealed());
+        if (!verified)
+            open[EngineEventColumns.ReleaseId] = "another-release";
+
+        var result = await AbandonedAsync();
+
+        NeitherSide(result, verified ? ExecutorCodes.PeriodOpenSideKept : ExecutorCodes.PeriodTaskUnproven, open);
+    }
+
+    [Theory(DisplayName = "405ap: every open Task of the period and its slot's rules counts, the plan's own rule or not: the instruction Task, a grace Task the plan does not hold, a Task under another mark, and one of another rule of the slot")]
+    [InlineData("instruction")]
+    [InlineData("grace")]
+    [InlineData("another mark")]
+    [InlineData("another rule of the slot")]
+    public async Task EveryOpenTaskOfThePeriod_Counts(string kind)
+    {
+        const string second = "EP-PAT-ANNUITY-REPORT";
+        var row = await MadeAsync(kind switch { "instruction" => Instruction, "grace" => Grace, _ => Due });
+        if (kind == "another mark")
+            Rename(row, "period:4~4051ee00aaaa4000800000000000c106/due");
+        else if (kind == "another rule of the slot")
+            Rename(row, Due, second, "PAT.ANNUITY.REPORT");
+        row.Sealed();
+
+        var result = await AbandonedAsync(plan => plan with
+        {
+            Inputs = plan.Inputs! with { Periods = [.. plan.Inputs.Periods, .. plan.Inputs.Periods.Select(p => p with { RuleKey = second })] },
+        });
+
+        NeitherSide(result, ExecutorCodes.PeriodOpenSideKept, row);
+    }
+
+    [Theory(DisplayName = "405ap (uac-r2, 2026-12-28): an open Task or held item of the period whose rule is in another slot of the content in force does not count, also with the part and Task type of a Task of the plan")]
+    [InlineData(Due, RenewalWorld.DeadlineType)]
+    [InlineData(Due, "PAT.OTHER")]
+    [InlineData(Grace, RenewalWorld.DeadlineType)]
+    [InlineData(Due, null)]
+    public async Task ATaskOfARuleInAnotherSlot_DoesNotCount(string member, string? type)
+    {
+        await OfRuleAsync(member, "EP-PAT-OTHER-SLOT", type);
+        _world.RuleSlots["EP-PAT-OTHER-SLOT"] = "ANOTHER";
+
+        var result = await AbandonedAsync();
+
+        RecordIsMade(result, others: type is null ? 0 : 1);
+    }
+
+    [Theory(DisplayName = "405ap (uac-r2, 2026-12-28): an open Task or held item of the period whose rule is in no slot of the content in force gives neither side and is shown, whatever its part and Task type; so does one of a rule of the slot that planned nothing now")]
+    [InlineData(Due, RenewalWorld.DeadlineType, false)]
+    [InlineData(Due, "PAT.OTHER", false)]
+    [InlineData(Grace, RenewalWorld.DeadlineType, false)]
+    [InlineData(Grace, "PAT.OTHER", false)]
+    [InlineData(Due, null, false)]
+    [InlineData(Grace, "PAT.OTHER", true)]
+    public async Task ATaskOfARuleThatLeftTheSlot_GivesNeitherSide(string member, string? type, bool ofTheSlot)
+    {
+        var row = await OfRuleAsync(member, "EP-PAT-ANNUITY-BEFORE", type);
+        if (ofTheSlot)
+            _world.RuleSlots["EP-PAT-ANNUITY-BEFORE"] = "RENEWAL";
+
+        var result = await AbandonedAsync();
+
+        NeitherSide(result, ExecutorCodes.PeriodOpenSideKept, row);
+    }
+
+    [Fact(DisplayName = "405ap must-fire: when the slot of an open Task's rule cannot be read now, neither side is made and the run is retried")]
+    public async Task ASlotThatIsNotRead_CreatesNeitherSide()
+    {
+        await OfRuleAsync(Due, "EP-PAT-ANNUITY-BEFORE", RenewalWorld.DeadlineType);
+        _world.RuleSlotsFault = new TimeoutException("content");
+
+        var result = await AbandonedAsync();
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.PeriodTasksUnread));
+        _world.Members.Should().Equal(Due);
+    }
+
+    [Fact(DisplayName = "405ap must-fire: a release is in force and cannot be loaded now: whose an open Task is cannot be told, so neither side is made and the run is retried; once the release loads, the run has its answer")]
+    public async Task AReleaseThatCannotBeLoaded_CreatesNeitherSide()
+    {
+        var row = await OfRuleAsync(Due, "EP-PAT-ANNUITY-BEFORE", RenewalWorld.DeadlineType);
+        var store = new Tests.Services.Rules.Store.RulesStoreRig();
+        (await store.ImportAsync()).Outcome.Should().Be(Sprk.Bff.Api.Services.Rules.Store.ReleaseImportOutcome.Applied);
+        store.Files.Dataverse.Rows.TryRemove(Tests.Services.Rules.Store.RulesStoreRig.ManifestFileId, out var manifest).Should().BeTrue();
+        store.Cache.Invalidate(EvaluateActionJobHandler.TenantKey);
+        _world.Rules = store.Store;
+
+        var unread = await AbandonedAsync();
+
+        (unread.State, unread.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.PeriodTasksUnread));
+        _world.Members.Should().Equal(Due);
+
+        store.Files.Dataverse.Rows[manifest!.Id] = manifest;
+        NeitherSide(await AbandonedAsync(), ExecutorCodes.PeriodOpenSideKept, row);
+    }
+
+    [Fact(DisplayName = "405ap: the slot of a rule is the one of the release in force: none before a release, then the release's own for each of its rules, and none for a rule it does not hold")]
+    public async Task TheSlotsAreTheOnesOfTheReleaseInForce()
+    {
+        var store = new Tests.Services.Rules.Store.RulesStoreRig();
+        var reader = new RenewalInputsReader(_world.Entities.Object, new ServiceCollection().AddSingleton(store.Store).BuildServiceProvider(), store.Time,
+            RenewalGuards.Switch(true), NullLogger<RenewalInputsReader>.Instance);
+        (await reader.ReadRuleSlotsAsync(CancellationToken.None)).Should().BeEmpty();
+
+        (await store.ImportAsync()).Outcome.Should().Be(Sprk.Bff.Api.Services.Rules.Store.ReleaseImportOutcome.Applied);
+
+        var slots = await reader.ReadRuleSlotsAsync(CancellationToken.None);
+        slots["US-PAT-MAINT-FEE"].Distinct().Should().ContainSingle().Which.Should().NotBeNullOrWhiteSpace();
+        slots["US-PAT-MAINT-FEE-DISCOUNTED"].Distinct().Should().Equal(slots["US-PAT-MAINT-FEE"].Distinct());
+        slots[RenewalWorld.RuleKey + "-OF-NO-RELEASE"].Should().BeEmpty();
+    }
+
+    /// <summary>An open Task of <paramref name="member"/>, or with no <paramref name="type"/> an open held item, that <paramref name="rule"/> made.</summary>
+    private async Task<Entity> OfRuleAsync(string member, string rule, string? type)
+    {
+        var row = await MadeAsync(member);
+        Rename(row, member, rule, type);
+        if (type is null)
+        {
+            row.Attributes.Remove(CreateTaskHandler.TypeCodeColumn);
+            row[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Pending);
+        }
+
+        return row.Sealed();
+    }
+
+    [Theory(DisplayName = "405ap with 405ag: an open Task whose own Action is about another right now, or about none, still counts, and is shown with that code too; an Action that cannot be read is a retry")]
+    [InlineData("moved", ExecutorCodes.PeriodTaskActionMoved)]
+    [InlineData("no right", ExecutorCodes.ActionWithoutRight)]
+    [InlineData("unread", null)]
+    public async Task AnOpenTaskWhoseActionIsElsewhere_Counts(string kind, string? code)
+    {
+        await _world.RunAsync(_world.Make(version: 3, action: RenewalWorld.OtherAction).Only(Due), Run);
+        var row = _world.TaskRow(Due);
+        if (kind == "unread")
+            _world.BeforeRow = (_, id) => id == RenewalWorld.OtherAction ? throw new TimeoutException("dataverse") : Task.CompletedTask;
+        else
+            _world.Events[RenewalWorld.OtherAction][EngineEventRegardingLock.RightColumn] = kind == "moved" ? new EntityReference("sprk_ipright", RenewalWorld.OtherRight) : null;
+
+        var result = await AbandonedAsync();
+
+        if (code is null)
+        {
+            (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.PeriodTasksUnread));
+            _world.Members.Should().Equal(Due);
+            return;
+        }
+
+        result.Intents!.Skip(1).Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodOpenSideKept && i.LookalikeEventId == row.Id);
+        result.Reviews!.Select(r => (r.Code, r.RowIds!.Single())).Should().BeEquivalentTo([(ExecutorCodes.PeriodOpenSideKept, row.Id), (code, row.Id)]);
+        _world.Members.Should().Equal(Due);
+    }
+
+    private const string Record = Raise + "/do-not-pay";
+
+    /// <summary>The Task of <paramref name="member"/>, made by an earlier evaluation under <paramref name="version"/> of the rule.</summary>
+    private async Task<Entity> MadeAsync(string member, int version = 3)
+    {
+        await _world.RunAsync(_world.Make(version: version).Only(member), Run);
+        return _world.TaskRow(member);
+    }
+
+    /// <summary>Gives <paramref name="row"/> another member, rule or Task type, with the key an evaluation would have given it. The caller seals it.</summary>
+    private static void Rename(Entity row, string member, string rule = RenewalWorld.RuleKey, string? type = null)
+    {
+        row[EngineEventColumns.MemberKey] = member;
+        row[EngineEventColumns.RuleKey] = rule;
+        row[CreateTaskHandler.TypeCodeColumn] = type ?? row[CreateTaskHandler.TypeCodeColumn];
+        row[EngineEventColumns.IntentKey] = IntentId.Compute(RenewalWorld.ActionId.ToString("D"), RenewalWorld.RuleOf(rule, 3), IntentKind.CreateTask, member);
+    }
+
+    private void ClientDoesNotRenew() => _world.Rights[RenewalWorld.RightId][IpRenewalDecisionWriter.InstructionColumn] = new OptionSetValue(659490002);
+
+    /// <summary>An evaluation under version 4 of the rule, whose plan has the due Task and the record as the period's alternatives, when IP confirms the abandonment.</summary>
+    private Task<PlanExecutionResult> AbandonedAsync(Func<RenewalWorld.MadePlan, RenewalWorld.MadePlan>? with = null)
+    {
+        ClientDoesNotRenew();
+        var plan = Alternatives(_world.Make(version: 4).Only(Raise, Due));
+        return _world.RunAsync(with is null ? plan : with(plan), NewRun);
+    }
+
+    private static RenewalWorld.MadePlan Alternatives(RenewalWorld.MadePlan plan)
+    {
+        var due = plan.Plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey == Due);
+        var record = due with
+        {
+            MemberKey = Record,
+            IntentId = IntentId.Compute(plan.Plan.Source!.ActionId, due.Rule, IntentKind.CreateTask, Record),
+            Alternative = PlanAlternative.DoNotPayRecord,
+            ClosedOutcome = ContentCompletionOutcome.Abandoned,
+        };
+        return plan with
+        {
+            Plan = plan.Plan with
+            {
+                Intents = plan.Plan.Intents.SelectMany(i => i switch
+                {
+                    RaiseRenewalIntent => new[] { i, record },
+                    CreateTaskIntent task when task.MemberKey.StartsWith(Raise + "/", StringComparison.Ordinal) => [task with { Alternative = PlanAlternative.OpenTasks }],
+                    _ => [i],
+                }).ToList(),
+            },
+        };
+    }
+
+    private void RecordIsMade(PlanExecutionResult result, int others = 1)
+    {
+        result.State.Should().Be(PlanExecutionState.Executed, result.Code);
+        result.Intents!.Skip(1).Select(i => (i.State, i.Code)).Should().Equal((nameof(IntentState.Applied), null), (nameof(IntentState.NotChosen), ExecutorCodes.PeriodAbandoned));
+        result.Reviews.Should().BeNull();
+        _world.Members.Should().HaveCount(1 + others).And.Contain(Record);
+    }
+
+    private void NeitherSide(PlanExecutionResult result, string code, Entity row)
+    {
+        result.State.Should().Be(PlanExecutionState.Executed, result.Code);
+        result.Intents!.Skip(1).Should().HaveCount(2).And.OnlyContain(i =>
+            i.State == nameof(IntentState.NotChosen) && i.Code == code && i.EventId == null && i.LookalikeEventId == row.Id);
+        result.Reviews!.Select(r => (r.Code, r.RowIds!.Single())).Should().Equal((code, row.Id));
+        _world.Members.Should().NotContain(Record);
     }
 
     // ── The lease ──

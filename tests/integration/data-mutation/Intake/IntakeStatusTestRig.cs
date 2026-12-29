@@ -110,6 +110,9 @@ internal sealed class IntakeStatusTestRig
 
         public Func<Exception?>? Fault { get; set; }
 
+        /// <summary>When set, a send that replies to a message fails with what this returns.</summary>
+        public Func<ChannelSendRequest, Exception>? ReplyFault { get; set; }
+
         /// <summary>When set, the send reports no provider message id (the Sent Items read-back found nothing).</summary>
         public bool WithoutMessageIds { get; set; }
 
@@ -118,6 +121,11 @@ internal sealed class IntakeStatusTestRig
             if (Fault?.Invoke() is { } fault)
             {
                 return Task.FromException<ChannelSendResult>(fault);
+            }
+
+            if (request.Communication.InReplyToMessageId is not null && ReplyFault is { } replyFault)
+            {
+                return Task.FromException<ChannelSendResult>(replyFault(request));
             }
 
             lock (Sent)

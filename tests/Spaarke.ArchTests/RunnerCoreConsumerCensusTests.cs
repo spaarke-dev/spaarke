@@ -77,6 +77,9 @@ public sealed class RunnerCoreConsumerCensusTests
         [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
+        ["Sprk.Bff.Api.Services.Ip.IpProcessingJobStore"] =
+            "the IP change request (job type 10, spaarke-ip-module-r1; owner decision 2026-12-27): its follow-up, a scheduled job, saves its place and status on "
+            + "the row version read; one repeatable follow-up per row, no run, no continuation",
     };
 
     /// <summary>Every writer of the table (see the type remarks), exact.</summary>
@@ -88,6 +91,9 @@ public sealed class RunnerCoreConsumerCensusTests
         ["Sprk.Bff.Api.Services.Onboarding.OnboardingStageRunCreator"] =
             "the onboarding stage run (job type 8, spaarke-data-onboarding-r1 task 036b): the only create of a stage run, one plain "
             + "IGenericEntityService create owned from its import batch; no row-version claim (adopt and complete are in Spaarke.Dataverse)",
+        ["Sprk.Bff.Api.Services.Ip.IpProcessingJobStore"] =
+            "the IP change request (job type 10, spaarke-ip-module-r1): one plain IGenericEntityService create, before the change it is about; "
+            + "its follow-up (IpFactsChangedJob, a scheduled job) updates the content and status under the row version read; no run",
         ["Sprk.Bff.Api.Services.Office.OfficeJobStatusService"] =
             "the Office save's job record (job types 0-6, FR-06b): creates the row and records each transition through IProcessingJobService",
         ["Sprk.Bff.Api.Workers.Office.IndexingWorkerHostedService"] =

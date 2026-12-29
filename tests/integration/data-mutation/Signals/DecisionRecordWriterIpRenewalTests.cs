@@ -235,11 +235,70 @@ public sealed class DecisionRecordWriterIpRenewalTests
     {
         DecisionActionCatalog.IpRenewalActions.Select(a => a.Code).Should().Equal(
             DecisionActionCatalog.IpRenewalPayCode, DecisionActionCatalog.IpRenewalAbandonCode, DecisionActionCatalog.IpRenewalHoldCode,
-            DecisionActionCatalog.IpRenewalDoNotRenewCode);
-        new[] { "ip-renewal-pay", "ip-renewal-abandon", "ip-renewal-hold", "ip-renewal-do-not-renew" }
+            DecisionActionCatalog.IpRenewalDoNotRenewCode, DecisionActionCatalog.IpRenewalStandingWithdrawnCode);
+        new[] { "ip-renewal-pay", "ip-renewal-abandon", "ip-renewal-hold", "ip-renewal-do-not-renew", "ip-renewal-standing-withdrawn" }
             .Should().Equal(DecisionActionCatalog.IpRenewalActions.Select(a => a.Code), "the codes agreed with rules-engine-r1");
         DecisionActionCatalog.All.Should().NotContain(a => a.Code.StartsWith("ip-renewal-", StringComparison.Ordinal));
         IpRenewalDecisionKey.StandingDecisions.Select(IpRenewalDecisionKey.StandingActionCodeOf)
-            .Should().OnlyContain(c => DecisionActionCatalog.IpRenewalActions.Any(a => a.Code == c));
+            .Should().OnlyContain(c => DecisionActionCatalog.IpRenewalActions.Any(a => a.Code == c))
+            .And.NotContain(IpRenewalDecisionKey.WithdrawalActionCode(), "no decision has the code of a withdrawal");
+    }
+
+    // =====================================================================================
+    // The withdrawal of a standing decision (task 064c-4)
+    // =====================================================================================
+
+    private static IpRenewalDecisionRecordRequest Withdrawal(
+        long? prior = IpRenewalDecisionRules.DecisionAbandon, DateTime? priorOn = null, string endedBy = "PARENT") =>
+        IpRenewalDecisionRecordRequest.Withdrawal(RenewalId, RightId, 4, endedBy, prior, priorOn ?? new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc), At);
+
+    [Theory]
+    [InlineData(IpRenewalDecisionRules.DecisionPay, "PAY", "PARENT")]
+    [InlineData(IpRenewalDecisionRules.DecisionAbandon, "ABANDON", "OTHER")]
+    public async Task AWithdrawal_IsRecordedAtItsOwnId_WithNoPerson_AndSaysOnlyTheEarlierDecisionAndTheKindOfLevel(long prior, string text, string endedBy)
+    {
+        var (h, writer) = World();
+
+        var result = await writer.WriteIpRenewalDecisionAsync(Withdrawal(prior, endedBy: endedBy), CancellationToken.None);
+        var again = await writer.WriteIpRenewalDecisionAsync(Withdrawal(prior, endedBy: endedBy), CancellationToken.None);
+
+        var row = h.Created.Should().ContainSingle().Subject;
+        row.Id.Should().Be(IpRenewalDecisionKey.WithdrawalRecordIdOf(RenewalId, prior, new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc)));
+        (result.RecordId, again.RecordId, again.AlreadyRecorded).Should().Be((row.Id, row.Id, true));
+        row.GetAttributeValue<EntityReference>("sprk_regardingipright").Should().Be(new EntityReference("sprk_ipright", RightId));
+        row.GetAttributeValue<string>("sprk_actioncode").Should().Be("ip-renewal-standing-withdrawn");
+        row.Contains("sprk_confirmedby").Should().BeFalse();
+        row.Contains("sprk_createdbyperson").Should().BeFalse();
+        Facts(row).EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()).Should().Equal(new Dictionary<string, string?>
+        {
+            ["renewalId"] = RenewalId.ToString("D"),
+            ["priorDecision"] = text,
+            ["priorDecidedOn"] = IpRenewalDecisionKey.PriorDecidedOnFact(new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc)),
+            ["endedBy"] = endedBy,
+        });
+        IpRenewalDecisionKey.WithdrawalRecordIdOfFacts(RenewalId, text, Facts(row).GetProperty("priorDecidedOn").GetString()!).Should().Be(row.Id);
+        row.Attributes.Values.OfType<string>().Should().NotContain(s => s.Contains("PAY_AUTO") || s.Contains("DO_NOT_RENEW") || s.Contains("fromPeriod"));
+    }
+
+    [Theory]
+    [InlineData("no earlier decision")]
+    [InlineData("an earlier hold")]
+    [InlineData("no earlier decided-on")]
+    [InlineData("another word for the level")]
+    public async Task AWithdrawalOfNothing_OrWithAFreeWord_IsRefused_AndNothingIsWritten(string invalid)
+    {
+        var (h, writer) = World();
+        var request = invalid switch
+        {
+            "no earlier decision" => Withdrawal(prior: null),
+            "an earlier hold" => Withdrawal(IpRenewalDecisionRules.DecisionHold),
+            "no earlier decided-on" => Withdrawal() with { PriorDecidedOn = null },
+            _ => Withdrawal(endedBy: "Parent right EP 1234"),
+        };
+
+        (await writer.Invoking(w => w.WriteIpRenewalDecisionAsync(request, CancellationToken.None)).Should().ThrowAsync<DecisionRecordRefusedException>())
+            .Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+
+        h.Created.Should().BeEmpty();
     }
 }

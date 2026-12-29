@@ -78,7 +78,7 @@ Order inside a formula is not a schema rule beyond "anchor first" (SV-04).
 | 8 | end-of-month | `endOfMonth` (required boolean) |
 | 9 | roll; keep unrolled; next from unrolled | `roll` (`rollSpec`); unrolled-date semantics stated in the field description (FR-04) |
 | 10 | start condition by stage | `startStageCodes` |
-| 11 | accumulated at grant | `accumulatedAtGrant` {`mode` toGrantDate/grantDateOnly/byTerms/yearBeforeGrant, `dueOffset`, `termCount` iff byTerms} `[Counsel]` |
+| 11 | accumulated at grant | `accumulatedAtGrant` {`mode` toGrantDate/grantDateOnly/byTerms/yearBeforeGrant, `dueOffset`, `termCount` iff byTerms; with toGrantDate only, RV083 (task 405am): optional `through` grant (the meaning when absent: terms due on or before the grant) / dueDay (terms whose anniversary is on or before grant + `dueOffset`, before any month-end move), and optional `endOfMonth` true (the payment's due day moves to its month end, the grace end does not)} `[Counsel]` |
 | 12 | blocks | `termsPerBlock` |
 | 13 | fee depends on | `feeDependsOn` (label only; fees out of scope) |
 | 14 | parent inheritance; paid by another channel before service start | `inheritPaidTermsFromParent`, `paidOtherChannelBeforeServiceStart` |

@@ -161,7 +161,8 @@ internal sealed class ClosureTestRig
         Dataverse.Setup(d => d.RetrieveAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string[], CancellationToken>((_, id, columns, _) =>
             {
-                RunReads++;
+                if (id == Run || ConfirmRuns.ContainsKey(id))
+                    RunReads++;
                 return id == Run && RunRow() is { } row
                     ? Task.FromResult(row.To(columns))
                     : ConfirmRuns.TryGetValue(id, out var confirmation) ? Task.FromResult(confirmation.To(columns))
@@ -219,6 +220,9 @@ internal sealed class ClosureTestRig
     public List<JobContract> Submitted { get; } = [];
 
     public ClaimStore Claims { get; } = new();
+
+    /// <summary>Task 405d: the kinds of notice on a right the close knows (production's, unless a test gives others).</summary>
+    public RightNoticeKinds NoticeKinds { get; set; } = RightNoticeKinds.Declared;
 
     /// <summary>When set, the next bulk write finds this row changed (the row version moved) and throws as Dataverse does.</summary>
     public Guid? ChangeBeforeWrite { get; set; }
@@ -346,7 +350,7 @@ internal sealed class ClosureTestRig
     /// <summary>The catalog of the small release.</summary>
     public CatalogSet Catalog { get; set; } = EventOutcomeTestData.Catalog();
 
-    /// <summary>How many run reads ran.</summary>
+    /// <summary>How many reads of a run's row ran. The question whether a deleted Action's mark is there (task 405an) asks for a row that is no run, and is not counted.</summary>
     public int RunReads { get; private set; }
 
     public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
@@ -437,6 +441,7 @@ internal sealed class ClosureTestRig
             RightSource = rightSource ?? ClosureRight.Over(Dataverse.Object, ServiceLogger),
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(release ?? Release()),
             AfterWriteLimit = AfterWriteLimit,
+            NoticeKinds = NoticeKinds,
         };
 
     /// <summary>Makes the source Action one a person recorded: none of the columns only the engine writes, and its right the link people set.</summary>

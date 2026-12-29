@@ -1216,6 +1216,40 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         Recorder.Recorded.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "500b must-fire: a confirm and a correct on a closed right are 422 with the stable code and write nothing")]
+    [InlineData("confirm")]
+    [InlineData("correct")]
+    public async Task AClosedRight_Is422(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Recorder.RightRefusal = GateCodes.RightClosed;
+
+        var answer = await DispositionAsync(candidate.Id, verb);
+
+        answer.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCodeOf(answer)).Should().Be("rules.candidate.right_closed");
+        Store.All.Single().Should().Be(candidate);
+        Recorder.Calls.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a candidate that waits again says why, on the card and in the list")]
+    [InlineData("action_deleted")]
+    [InlineData("action_not_found")]
+    [InlineData("right_closed")]
+    public async Task ACandidateThatWaitsAgain_SaysWhy(string reason)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Store.Mutate(candidate.Id, c => c with { StopReason = reason, StoppedConfirmation = new StoppedConfirmation(Person, DateTimeOffset.UnixEpoch) });
+
+        var card = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+        var row = (await JsonOf(await SendAsync("GET", Queue))).GetProperty("items").EnumerateArray().Single();
+
+        card.GetProperty("stopReason").GetString().Should().Be(reason);
+        (row.GetProperty("status").GetString(), row.GetProperty("stopReason").GetString()).Should().Be(("open", reason));
+    }
+
     [Theory(DisplayName = "500b must-fire: the card says why a finishing was stopped; only a decision on that card takes the confirmation over")]
     [InlineData("confirm", "right_changed", "right_changed")]
     [InlineData("confirm", "right_closed", "right_closed")]

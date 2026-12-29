@@ -35,7 +35,7 @@
                                            both ways to the BFF's InvoiceFamilyLockedWrite.LockedColumns). Only the BFF
                                            application user writes them: its caller paths check AS THE PERSON and write
                                            them AS THE APP (#2799 chunks 1-3). The task-133 profiles, like the first three.
-      -Target IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightLastChangedBy
+      -Target IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightBaseDates, IpRightTypeAndParent, IpRightLastChangedBy
                                          - the IP module's application-written columns (spaarke-ip-module-r1 DEF-40): the lists in
                                            scripts/common/IpRenewalExpectedSecuredColumns.psd1 (pinned both ways to
                                            RecordTableRules by IpFieldSecurityTargetsGuardTests). Requirements, order and
@@ -169,7 +169,7 @@
 
 .PARAMETER Target
     DocumentPointers (default), ReportCatalog, DocumentNarrowingLinks, AccessMarkerColumns, InvoiceFamilyLinks, or an IP target:
-    IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightLastChangedBy.
+    IpRenewalRow, IpRenewalInstruction, IpRightStatus, IpRightBaseDates, IpRightTypeAndParent, IpRightLastChangedBy.
 
 .PARAMETER SolutionUniqueName
     The unmanaged solution carrying the profiles and the table. Default SpaarkeCore; SpaarkeMaster for
@@ -205,12 +205,20 @@
 .PARAMETER BffStageChangeWritesAsApp
     IpRightStatus only: the operator's confirmation of the deployed build. Required with -Apply.
 
+.PARAMETER BffWritesBaseDatesAsApp
+    IpRightBaseDates only: the operator's confirmation of the deployed build. Required with -Apply.
+
+.PARAMETER BffWritesTypeAndParentAsApp
+    IpRightTypeAndParent only: the operator's confirmation of the deployed build. Required with -Apply.
+
 .PARAMETER BffWritesKeyChangePersonAsApp
     IpRightLastChangedBy only: the operator's confirmation of the deployed build. Required with -Apply.
 
 .PARAMETER OntologyWriterApplicationId
     IpRightStatus and IpRightLastChangedBy only: the application (client) id of the Ontology writer's Dataverse application user,
-    the second identity that writes these columns, through its own profile. Required with -Apply and -Verify.
+    the second identity that writes these columns, through its own profile. Required with -Apply and -Verify. IpRightBaseDates needs it
+    with -Verify, and IpRightTypeAndParent with -Apply and -Verify: the one identity that the two questions about every reader leave out, by
+    its id. It writes no column of these two targets.
 
 .PARAMETER BffStoppedDuringApply
     IP targets only: the operator's statement that the BFF is stopped while -Apply runs. -Apply needs it unless every BFF application
@@ -266,7 +274,7 @@ param(
     [Parameter(Mandatory)][string]$EnvironmentUrl,
     [Parameter(Mandatory)][string[]]$BffApplicationIds,
     [ValidateSet('DocumentPointers', 'ReportCatalog', 'DocumentNarrowingLinks', 'AccessMarkerColumns', 'InvoiceFamilyLinks',
-        'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightLastChangedBy')][string]$Target = 'DocumentPointers',
+        'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightLastChangedBy')][string]$Target = 'DocumentPointers',
     [string]$SolutionUniqueName = 'SpaarkeCore',
     [string]$ExternalBusinessUnitName,
     [string]$ExternalCollaboratorConfigPath,
@@ -277,6 +285,8 @@ param(
     [switch]$BffWritesRenewalRowAsApp,
     [switch]$BffRefusesGenericInstructionWrites,
     [switch]$BffStageChangeWritesAsApp,
+    [switch]$BffWritesBaseDatesAsApp,
+    [switch]$BffWritesTypeAndParentAsApp,
     [switch]$BffWritesKeyChangePersonAsApp,
     [string]$OntologyWriterApplicationId,
     [switch]$BffStoppedDuringApply,
@@ -298,9 +308,9 @@ if ($Target -in 'DocumentNarrowingLinks', 'AccessMarkerColumns' -and $ClientNoLo
 if ($Target -ne 'AccessMarkerColumns' -and ($ExternalBusinessUnitName -or $ExternalCollaboratorConfigPath -or $BffOmitsMarkersFromCallerCreates)) { throw '-ExternalBusinessUnitName, -ExternalCollaboratorConfigPath and -BffOmitsMarkersFromCallerCreates apply to -Target AccessMarkerColumns only.' }
 if ($Target -ne 'InvoiceFamilyLinks' -and $BffWritesInvoiceFamilyLinksAsApp) { throw '-BffWritesInvoiceFamilyLinksAsApp applies to -Target InvoiceFamilyLinks only.' }
 if ($Target -eq 'InvoiceFamilyLinks' -and $ClientNoLongerWritesPointers) { throw '-ClientNoLongerWritesPointers applies to -Target DocumentPointers only.' }
-$IsIpTarget = $Target -in 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightLastChangedBy'
+$IsIpTarget = $Target -in 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightLastChangedBy'
 if (-not $IsIpTarget -and ($Revert -or $OntologyWriterApplicationId -or $BffStoppedDuringApply)) { throw '-Revert, -OntologyWriterApplicationId and -BffStoppedDuringApply apply to the IP targets only.' }
-if ($IsIpTarget -and $Target -notin 'IpRightStatus', 'IpRightLastChangedBy' -and $OntologyWriterApplicationId) { throw '-OntologyWriterApplicationId applies to -Target IpRightStatus and IpRightLastChangedBy only: the Ontology writer writes no column of the other targets.' }
+if ($IsIpTarget -and $Target -notin 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightLastChangedBy' -and $OntologyWriterApplicationId) { throw '-OntologyWriterApplicationId applies to -Target IpRightStatus, IpRightBaseDates, IpRightTypeAndParent and IpRightLastChangedBy only: the Ontology writer writes no column of the other targets, and no question leaves it out.' }
 if ($IsIpTarget -and $ClientNoLongerWritesPointers) { throw '-ClientNoLongerWritesPointers applies to -Target DocumentPointers only.' }
 if ($IsIpTarget -and $ListSystemAdministrators) { throw '-ListSystemAdministrators does not apply to the IP targets: their output holds counts, never names.' }
 $OntologyWriterApplicationId = "$OntologyWriterApplicationId".Trim()
@@ -358,6 +368,19 @@ $Targets = @{
     IpRightStatus = @{
         Pairs = @(Get-IpPair 'IpRightStatus'); What = 'the right''s stage, lifecycle and closed reason'; NeedsOntologyWriter = $true; InPackage = $true
         Confirm = @{ Switch = 'BffStageChangeWritesAsApp'; Build = 'whose stage change checks as the person and writes the stage, lifecycle and closed reason as the application (7be44e7caf or later)' }
+    }
+    # ReadersOf = -Verify asks two more questions, about every enabled user who has Read on that table by any role.
+    # ReadBeforeApply = -Apply needs the proof, per column, that the BFF's application reads it (p12), and the Ontology writer's id.
+    # OnlyAppWrites = the reference table whose rows only System Administrators and the named application users may create, change or delete.
+    # CountOtherDates = the dry run and -Verify count the rights whose filing date is not the one of the parent that it comes from.
+    IpRightBaseDates = @{
+        Pairs = @(Get-IpPair 'IpRightBaseDates'); What = 'the right''s filing date and national phase entry date'; ReadersOf = 'sprk_ipright'
+        Confirm = @{ Switch = 'BffWritesBaseDatesAsApp'; Build = 'that takes the two base dates on a create, checks a later change as the person, reads and writes them as the application, and refuses them on every generic update and field mapping' }
+    }
+    IpRightTypeAndParent = @{
+        Pairs = @(Get-IpPair 'IpRightTypeAndParent'); What = 'the right''s filing type and parent'; ReadersOf = 'sprk_ipright'
+        ReadBeforeApply = $true; OnlyAppWrites = 'sprk_ipfilingtype_ref'; CountOtherDates = $true
+        Confirm = @{ Switch = 'BffWritesTypeAndParentAsApp'; Build = 'that takes the filing type and the parent on a create, checks a later change as the person, reads and writes both as the application, and refuses them on every generic update and field mapping' }
     }
     IpRightLastChangedBy = @{
         Pairs = @(Get-IpPair 'IpRightLastChangedBy'); What = 'the person who last changed the right'; NeedsOntologyWriter = $true
@@ -447,6 +470,41 @@ function Get-DvAll([string]$Path, [int]$PageSize = 250, [switch]$ListRequired) {
         @($page.value)
     }
 }
+# The list that a function's answer holds under $Name. No such list, or only its first part, is a failed read, not an empty one.
+function Get-DvAnswerList($Answer, [string]$Name) {
+    $list = if ($null -ne $Answer) { $Answer.PSObject.Properties[$Name] }
+    if ($null -eq $list -or $list.Value -isnot [array] -or $null -ne $Answer.PSObject.Properties['@odata.nextLink']) { throw 'the answer holds no complete list' }
+    $list.Value
+}
+# What the questions about every enabled user read. An answer that cannot be read throws; the caller says so, without its text: it can hold an id.
+# The table's privilege of each kind. The names come from its metadata: a name that does not exist would answer "nobody".
+function Get-DvPrivilegeName([string]$TableName, [string[]]$Kinds) {
+    $numbers = @{ Create = '1'; Read = '2'; Write = '3'; Delete = '4' }
+    $all = @(Get-DvAnswerList (Invoke-DvGet "EntityDefinitions(LogicalName='$TableName')?`$select=LogicalName,Privileges") 'Privileges')
+    foreach ($kind in $Kinds) {
+        $named = @($all | Where-Object { "$($_.PrivilegeType)" -in $kind, $numbers[$kind] } | ForEach-Object { "$($_.Name)" })
+        if ($named.Count -ne 1 -or -not $named[0]) { throw "the table names no $kind privilege" }
+        $named[0]
+    }
+}
+function Get-DvEnabledUser {
+    $people = @(Get-DvAll "systemusers?`$select=systemuserid,applicationid,_businessunitid_value&`$filter=isdisabled eq false" -ListRequired)
+    if ($people.Count -eq 0) { throw 'no enabled user was read' }
+    if (@($people | Where-Object { -not $_.systemuserid -or -not $_._businessunitid_value }).Count -gt 0) { throw 'a user was read without an id or a business unit' }
+    $people
+}
+# Which of the named privileges the user holds by any role, own or through a team, at any depth.
+function Get-DvHeldPrivilege([string]$UserId, [string[]]$Names) {
+    $asked = [Uri]::EscapeDataString((ConvertTo-Json -Compress -InputObject @($Names)))
+    $held = @(Get-DvAnswerList (Invoke-DvGet "systemusers($UserId)/Microsoft.Dynamics.CRM.RetrieveUserSetOfPrivilegesByNames(PrivilegeNames=@p1)?@p1=$asked") 'RolePrivileges')
+    if (@($held | Where-Object { -not $_.PrivilegeName }).Count -gt 0) { throw 'a privilege was answered without its name' }
+    @($held | ForEach-Object { "$($_.PrivilegeName)" } | Where-Object { $_ -in $Names } | Select-Object -Unique)
+}
+# The columns the platform says the user reads, by metadata id. It answers for secured columns; a System Administrator reads every column.
+function Get-DvReadableColumn([string]$UserId) {
+    @(Get-DvAnswerList (Invoke-DvGet "systemusers($UserId)/Microsoft.Dynamics.CRM.RetrievePrincipalAttributePrivileges()") 'AttributePrivileges' |
+            Where-Object { $_.CanRead -eq 4 -or $_.CanRead -eq $true } | ForEach-Object { "$($_.AttributeId)" })
+}
 # The column's IsSecured (and what else $Select names). IP targets: an answer without a true or false is unreadable, never "not secured".
 function Read-ColumnSecurity([string]$TableName, [string]$ColumnName, [string]$Select = 'IsSecured') {
     $answer = Invoke-DvGet "EntityDefinitions(LogicalName='$TableName')/Attributes(LogicalName='$ColumnName')?`$select=$Select"
@@ -465,7 +523,10 @@ function Invoke-DvWrite([string]$Method, [string]$Path, $Body, [hashtable]$Extra
     $json = if ($null -eq $Body) { $null } else { $Body | ConvertTo-Json -Depth 20 -Compress }
     Invoke-RestMethod -Uri "$Api/$Path" -Headers $h -Method $Method -Body $json
 }
-# Reads $Table from the calling scope, like Get-Permission and Grant-Permission below.
+# These two read $Table from the calling scope, like Grant-Permission below.
+function Get-Permission([string]$ProfileId, [string]$Column) {
+    @((Invoke-DvGet "fieldpermissions?`$select=fieldpermissionid,canread,cancreate,canupdate&`$filter=_fieldsecurityprofileid_value eq $ProfileId and entityname eq '$Table' and attributelogicalname eq '$Column'").value) | Select-Object -First 1
+}
 function Set-ColumnSecured([string]$Column, [bool]$Value) {
     $attrPath = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')"
     $typed = Invoke-DvGet $attrPath
@@ -638,11 +699,20 @@ foreach ($appId in $BffApplicationIds) {
 }
 $ontologyWriterUser = $null
 if ($OntologyWriterApplicationId) {
-    $ontologyWriterUser = @((Invoke-DvGet "systemusers?`$select=systemuserid&`$filter=applicationid eq $OntologyWriterApplicationId").value) | Select-Object -First 1
-    if (-not $ontologyWriterUser) { Report 'FAIL' '(p3) no application user for -OntologyWriterApplicationId in this environment' }
+    # Exactly one enabled application user, or nobody is taken for the Ontology writer. That it is none of -BffApplicationIds is checked above.
+    $found = @((Invoke-DvGet "systemusers?`$select=systemuserid,isdisabled&`$filter=applicationid eq $OntologyWriterApplicationId").value | Where-Object { $_ })
+    if ($found.Count -eq 0) { Report 'FAIL' '(p3) no application user for -OntologyWriterApplicationId in this environment' }
+    elseif ($found.Count -ne 1) { Report 'FAIL' "(p3) $($found.Count) application users for -OntologyWriterApplicationId in this environment; exactly one is required" }
+    elseif (-not $found[0].systemuserid -or $found[0].isdisabled -isnot [bool]) { Report 'FAIL' '(p3) whether the application user for -OntologyWriterApplicationId is enabled could not be read' }
+    elseif ($found[0].isdisabled) { Report 'FAIL' '(p3) the application user for -OntologyWriterApplicationId is disabled; an enabled one is required' }
+    else { $ontologyWriterUser = $found[0] }
 }
 elseif ($TargetSpec.NeedsOntologyWriter) {
     Report $(if ($Apply -or $Verify) { 'FAIL' } else { 'INFO' }) '(p3) -OntologyWriterApplicationId is required for -Apply and -Verify: the Ontology writer writes these columns too'
+}
+elseif ($TargetSpec.ReadersOf) {
+    $withApply = [bool]$TargetSpec.ReadBeforeApply
+    Report $(if ($Verify -or ($Apply -and $withApply)) { 'FAIL' } else { 'INFO' }) "(p3) -OntologyWriterApplicationId is required for $(if ($withApply) { '-Apply and ' })-Verify: its questions about every user leave out the Ontology writer, by its id"
 }
 # AccessMarkerColumns: who the writer profile must hold (internal default teams + BFF users), who it must never hold.
 $PendingWriterTeams = [System.Collections.Generic.List[object]]::new()
@@ -793,7 +863,8 @@ if ($TargetSpec.NeedsOntologyWriter) {
 }
 if ($IsIpTarget) {
     # (p10) as AccessMarkerColumns: between securing a column and its grants only a System Administrator reads it.
-    $adminCount = @($bffUsers | Where-Object { Test-DvSystemAdministrator $_.systemuserid }).Count
+    $adminBffIds = @($bffUsers | Where-Object { Test-DvSystemAdministrator $_.systemuserid } | ForEach-Object { "$($_.systemuserid)" })
+    $adminCount = $adminBffIds.Count
     $allAdmin = $bffUsers.Count -gt 0 -and $adminCount -eq $bffUsers.Count
     $have = "(p10) $adminCount of $($bffUsers.Count) BFF application user(s) hold System Administrator"
     if ($allAdmin) { Report 'OK' "$have, so the BFF reads the columns while -Apply secures them" }
@@ -1059,6 +1130,27 @@ elseif ($IsIpTarget) {
         }
     }
 
+    if ($TargetSpec.ReadBeforeApply -and -not $Verify) {
+        # (p12) Per column, before the first write: each BFF application user reads it. A System Administrator reads it before, while and after it is
+        # secured. Any other one reads it through the writer profile: that needs the membership, no row there without Read, and a stopped BFF until the
+        # row is made, because Dataverse takes a row only on a secured column. -Verify asks the platform instead (below).
+        $writerIds = @($writer.systemuserprofiles_association | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" })
+        foreach ($p in $Pairs) {
+            $Table = $p.Table   # Get-Permission reads it from this scope
+            $proved = 0; $why = 'no BFF application user was read'
+            foreach ($u in $bffUsers) {
+                if ("$($u.systemuserid)" -in $adminBffIds) { $proved++; continue }
+                if (-not $writer -or "$($u.systemuserid)" -notin $writerIds) { $why = "one is neither a System Administrator nor a member of '$WriterProfileName'"; continue }
+                if (-not $BffStoppedDuringApply) { $why = 'one is no System Administrator, and the BFF is not stated to be stopped (-BffStoppedDuringApply)'; continue }
+                $row = try { Get-Permission $writer.fieldsecurityprofileid $p.Column } catch { $why = "whether '$WriterProfileName' has a row on it could not be read"; continue }
+                if ($row -and $row.canread -ne 4) { $why = "'$WriterProfileName' has a row on it without Read"; continue }
+                $proved++
+            }
+            if ($bffUsers.Count -gt 0 -and $bffUsers.Count -eq $BffApplicationIds.Count -and $proved -eq $bffUsers.Count) { Report 'OK' "(p12) $Table.$($p.Column): each of the $proved BFF application user(s) reads it once it is secured" }
+            else { Report $(if ($Apply) { 'FAIL' } else { 'INFO' }) "(p12) $Table.$($p.Column): it is not proved that the BFF's application reads it once it is secured ($proved of $($BffApplicationIds.Count) application user(s)): $why. -Apply writes nothing without that proof" }
+        }
+    }
+
     # Columns a change compares with the caller's own read: a secured one reads empty to a caller, so -Verify names it.
     foreach ($c in $IpColumnList.ComparedOnTheCallersRead) {
         $state = try { if ((Read-ColumnSecurity 'sprk_ipright' $c).IsSecured) { 'is field-secured' } } catch { 'could not be read' }
@@ -1106,9 +1198,6 @@ if ($Apply -and $IsMarkerTarget) {
 
 # ── (a)+(b) SECURE, then grant at once ──────────────────────────────────────────────────────────────────────
 Write-Host "`n(a)+(b) Field-level security"
-function Get-Permission([string]$ProfileId, [string]$Column) {
-    @((Invoke-DvGet "fieldpermissions?`$select=fieldpermissionid,canread,cancreate,canupdate&`$filter=_fieldsecurityprofileid_value eq $ProfileId and entityname eq '$Table' and attributelogicalname eq '$Column'").value) | Select-Object -First 1
-}
 function Grant-Permission([string]$ProfileId, [string]$Column, [int]$Create, [int]$Update = $Create) {
     for ($attempt = 1; ; $attempt++) {
         try {
@@ -1125,6 +1214,17 @@ function Grant-Permission([string]$ProfileId, [string]$Column, [int]$Create, [in
             Start-Sleep -Seconds 5
         }
     }
+}
+# The platform's answer that each BFF application user that is no System Administrator reads the column, asked up to 12 times each.
+function Test-BffColumnRead([string]$Column) {
+    $columnId = "$((Read-ColumnSecurity $Table $Column 'MetadataId,IsSecured').MetadataId)"
+    foreach ($id in @($bffUsers | ForEach-Object { "$($_.systemuserid)" } | Where-Object { $_ -notin $adminBffIds })) {
+        for ($attempt = 1; -not $columnId -or $columnId -notin @(Get-DvReadableColumn $id); $attempt++) {
+            if ($attempt -ge 12) { return $false }
+            Start-Sleep -Seconds 5
+        }
+    }
+    return $true
 }
 function Write-MaskedRecovery([string]$Column, [string]$Cause) {
     Write-Host ''
@@ -1163,6 +1263,16 @@ foreach ($pairToLock in $Pairs) {
         if ($Apply) {
             try { foreach ($s in $specs) { if (-not (Get-Permission $s.P.fieldsecurityprofileid $column)) { Grant-Permission $s.P.fieldsecurityprofileid $column $s.Create $s.Update } } }
             catch { Write-MaskedRecovery $column "granting a missing profile permission on the already-secured column failed: $($_.Exception.Message)"; throw }
+            if ($TargetSpec.ReadBeforeApply) {
+                # Asked of an already secured column too. This run did not secure it, so it is never reverted here: the run stops.
+                # The error text of a question that failed is not printed: it can hold an id.
+                $unproved = try { if (-not (Test-BffColumnRead $column)) { 'the platform says that a BFF application user does not read it' } } catch { 'the platform could not be asked whether the BFF application users read it' }
+                if ($unproved) {
+                    Report 'FAIL' "$Table.$column is field-secured and granted, but $unproved. This run did not secure it and leaves it secured"
+                    Write-Host "  STOPPED. The columns that this run reported as DONE stay secured with their grants, not published yet: re-run -Apply (it finishes the rest and publishes), or run -Revert -Apply." -ForegroundColor Yellow
+                    exit 1
+                }
+            }
         }
     }
     elseif ($Verify) { if ($IsIpTarget) { $unsecuredColumns.Add("$Table.$column") }; Report 'MISSING' "$Table.$column is NOT field-secured$(if ($IsMarkerTarget) { ' — any user with Write can lower it' } elseif (-not $IsIpTarget) { ' — any user with Write can re-point a row' })" }
@@ -1179,6 +1289,10 @@ foreach ($pairToLock in $Pairs) {
                     if ($attempt -ge 12) { throw "$Table.$column was secured and granted, but still reads as not field-secured" }
                     Start-Sleep -Seconds 5
                 }
+            }
+            if ($TargetSpec.ReadBeforeApply) {
+                # The platform says so, too, for each BFF application user that is no System Administrator, before the next column is secured.
+                if (-not (Test-BffColumnRead $column)) { throw "$Table.$column was secured and granted, but the platform says that a BFF application user does not read it" }
             }
         } catch {
             $grantError = $_
@@ -1250,7 +1364,7 @@ if ($IsIpTarget -and $Verify) {
     # Without the System Administrators nobody can be told apart from them: that FAIL is reported above, and nobody is asked. An IP role
     # that was not counted has its FAIL above, too.
     $groups = @(if ($null -ne $admins) {
-            @{ Name = 'writer application users'; Ids = @(@($bffUsers) + @($ontologyWriterUser) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" } | Select-Object -Unique) }
+            @{ Name = 'writer application users'; Ids = @(@($bffUsers) + @(if ($TargetSpec.NeedsOntologyWriter) { $ontologyWriterUser }) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" } | Select-Object -Unique) }
             foreach ($roleName in 'Spaarke IP User', 'Spaarke IP Administrator') { if ($holdersOf.ContainsKey($roleName)) { @{ Name = "$roleName holders without System Administrator"; Role = $roleName; Ids = $holdersOf[$roleName] } } }
         })
     foreach ($g in $groups) {
@@ -1273,6 +1387,109 @@ if ($IsIpTarget -and $Verify) {
             }
         } catch { Report 'FAIL' "$($g.Name): the platform's answer could not be read, so Read is not proved"; continue }
         foreach ($k in @($securedIds.Keys | Sort-Object)) { Report $(if ($canRead[$k] -eq @($g.Ids).Count) { 'OK' } else { 'FAIL' }) "$k read by $($canRead[$k]) of $(@($g.Ids).Count) $($g.Name): $(if ($canRead[$k] -eq @($g.Ids).Count) { 'yes' } else { 'no' })" }
+    }
+
+    if ($TargetSpec.ReadersOf) {
+        # Two questions about EVERY enabled user, whatever role, own or through a team, gives the Read: (1) who can read the table reads each
+        # secured column; (2) nobody of a reserved unit can read the table. The Ontology writer is left out by its exact id, never by its unit:
+        # its code uses none of the target's columns. Enforced by: OntologyWriterBaseDateGuardTests.
+        # The platform answers per user. An answer that cannot be read is a FAIL; its error text is not printed: it can hold an id.
+        $readTable = $TargetSpec.ReadersOf
+        Write-Host "`nEvery enabled user with Read on $readTable (RetrieveUserSetOfPrivilegesByNames)"
+        $people = @(); $privilege = $null
+        try {
+            $privilege = Get-DvPrivilegeName $readTable 'Read'
+            $people = @(Get-DvEnabledUser)
+        } catch { $people = @(); Report 'FAIL' "the enabled users, or the Read privilege of $readTable, could not be read, so neither question about every user is proved" }
+
+        if ($people.Count -gt 0) {
+            $reservedIds = @($defaultTeamSplit.ReservedUnits | ForEach-Object { $_.BusinessUnitId } | Where-Object { $_ })
+            $readers = 0; $reservedReaders = 0; $unread = 0; $leftOut = 0
+            $canRead = @{}; foreach ($k in $securedIds.Keys) { $canRead[$k] = 0 }
+            foreach ($person in $people) {
+                $id = "$($person.systemuserid)"
+                if ($ontologyWriterUser -and $id -eq "$($ontologyWriterUser.systemuserid)") { $leftOut++; continue }
+                try {
+                    if (@(Get-DvHeldPrivilege $id $privilege).Count -eq 0) { continue }
+                    $readers++
+                    if ("$($person._businessunitid_value)" -in $reservedIds) { $reservedReaders++ }
+                    # As above, a System Administrator reads every column.
+                    $isAdmin = $null -ne $admins -and $admins.ContainsKey($id)
+                    $readable = if ($isAdmin) { @() } else { @(Get-DvReadableColumn $id) }
+                    foreach ($k in $securedIds.Keys) { if ($isAdmin -or ($securedIds[$k] -and $securedIds[$k] -in $readable)) { $canRead[$k]++ } }
+                } catch { $unread++ }
+            }
+            # While an answer is missing, only what is wrong is reported below: an OK would claim an answer for everyone.
+            $complete = $readers -gt 0 -and -not $unread -and (-not $ontologyWriterUser -or $leftOut -eq 1)
+            if ($leftOut -eq 1) { Report 'INFO' "1 account was left out of both questions: the Ontology writer, named by -OntologyWriterApplicationId. It does not use $(@($TargetSpec.Pairs | Sort-Object) -join ' or '): its code neither reads nor writes them" }
+            elseif ($ontologyWriterUser) { Report 'FAIL' "the Ontology writer is $leftOut time(s) among the enabled users that were read, not once, so neither question about every user is proved" }
+            if ($unread) { Report 'FAIL' "$unread of $($people.Count) enabled user(s) gave no answer that could be read, so neither question about every user is proved" }
+            # The BFF's own user has Read, so "nobody" is a wrong answer, not a good one.
+            if ($readers -eq 0) { Report 'FAIL' "no enabled user has Read on $readTable by any role, so neither question about every user is proved" }
+            else { foreach ($k in @($securedIds.Keys | Sort-Object)) { $all = $canRead[$k] -eq $readers; if ($all -and -not $complete) { continue }; Report $(if ($all) { 'OK' } else { 'FAIL' }) "$k read by $($canRead[$k]) of $readers enabled user(s) with Read on $readTable by any role: $(if ($all) { 'yes' } else { 'no' })" } }
+            if ($reservedReaders -or $complete) { Report $(if ($reservedReaders) { 'FAIL' } else { 'OK' }) "$reservedReaders enabled user(s) of the $($reservedIds.Count) reserved business unit(s) in this environment have Read on $readTable; none may, except the Ontology writer" }
+        }
+    }
+}
+
+# Who can create, change or delete a row of a table that only the application changes: every enabled user is asked, by any role, own or through a
+# team. Left out: the application users that this run names (the BFF's and the Ontology writer). Counts only. -Verify requires the answer 0; the dry
+# run says how far it is.
+function Test-DvOnlyAppWrites([string]$TableName) {
+    $state = if ($Verify) { 'FAIL' } else { 'INFO' }
+    $notMet = if ($Verify) { '' } else { ' (not yet met: -Verify requires it)' }
+    $question = "who can create, change or delete a row of $TableName"
+    try {
+        $names = @(Get-DvPrivilegeName $TableName 'Create', 'Write', 'Delete')
+        $people = @(Get-DvEnabledUser)
+    } catch { Report $state "the enabled users, or the privileges of $TableName, could not be read, so it is not proved $question$notMet"; return }
+    $named = @(@($bffUsers) + @($ontologyWriterUser) | Where-Object { $_ } | ForEach-Object { "$($_.systemuserid)" })
+    $admins = 0; $others = 0; $applications = 0; $unread = 0
+    foreach ($person in $people) {
+        $id = "$($person.systemuserid)"
+        if ($id -in $named) { continue }
+        try {
+            if (@(Get-DvHeldPrivilege $id $names).Count -eq 0) { continue }
+            if (Test-DvSystemAdministrator $id) { $admins++; continue }
+            $others++
+            if ($person.applicationid) { $applications++ }
+        } catch { $unread++ }
+    }
+    if ($unread) { Report $state "$unread of $($people.Count) enabled user(s) gave no answer that could be read, so it is not proved $question$notMet" }
+    # Every System Administrator holds them, so "nobody" is a wrong answer, not a good one.
+    if (-not $unread -and -not $others -and -not $admins) { Report $state "not even a System Administrator was answered to hold Create, Write or Delete on $TableName, so it is not proved $question$notMet" }
+    elseif ($others) { Report $state "$others enabled user(s), $applications of them application user(s), hold Create, Write or Delete on $TableName; only System Administrators and the application users that this run names may$notMet" }
+    elseif (-not $unread) { Report 'OK' "0 enabled users hold Create, Write or Delete on $TableName, except System Administrators and the application users that this run names" }
+}
+
+# Rights whose filing date is not the one of the parent that it comes from, as the administrators' list compares them (IpUnfinishedList.OtherDatesAsync):
+# a right on one of these routes against its parent of one of these filing types, when that one has a date. Enforced by: IpOtherFilingDateCountGuardTests.
+$FilingDateFrom = @{
+    '659490002' = @('WO-PAT-PCT'); '659490004' = @('WO-PAT-PCT')
+    '659490005' = @('EP-PAT-APP', 'EP-PAT-DIV', 'EP-PAT-EPCT'); '659490006' = @('EP-PAT-APP', 'EP-PAT-DIV', 'EP-PAT-EPCT')
+}
+function Get-OtherFilingDateCount {
+    $types = @{}; foreach ($t in @(Get-DvAll 'sprk_ipfilingtype_refs?$select=sprk_ipfilingtype_refid,sprk_code,sprk_route' 5000 -ListRequired)) { $types["$($t.sprk_ipfilingtype_refid)"] = $t }
+    $rights = @{}; foreach ($r in @(Get-DvAll 'sprk_iprights?$select=sprk_iprightid,sprk_filingdate,_sprk_filingtypeid_value,_sprk_parentrightid_value' 5000 -ListRequired)) { $rights["$($r.sprk_iprightid)"] = $r }
+    $count = 0
+    foreach ($r in $rights.Values) {
+        if (-not $r._sprk_filingtypeid_value -or -not $r._sprk_parentrightid_value) { continue }
+        $type = $types["$($r._sprk_filingtypeid_value)"]; $parent = $rights["$($r._sprk_parentrightid_value)"]
+        if (-not $type -or -not $parent) { throw 'a right names a filing type or a parent that was not read' }
+        $from = $FilingDateFrom["$($type.sprk_route)"]
+        if (-not $from -or -not $parent._sprk_filingtypeid_value -or -not $parent.sprk_filingdate) { continue }
+        $above = $types["$($parent._sprk_filingtypeid_value)"]
+        if (-not $above) { throw 'a right names a filing type that was not read' }
+        if ($above.sprk_code -cin $from -and "$($r.sprk_filingdate)" -ne "$($parent.sprk_filingdate)") { $count++ }
+    }
+    $count
+}
+if ($Verify -or $IsDryRun) {
+    if ($TargetSpec.OnlyAppWrites) { Write-Host "`nEvery enabled user and $($TargetSpec.OnlyAppWrites)"; Test-DvOnlyAppWrites $TargetSpec.OnlyAppWrites }
+    if ($TargetSpec.CountOtherDates) {
+        Write-Host "`nFiling dates (read only)"
+        try { Report 'INFO' "$(Get-OtherFilingDateCount) right(s) hold another filing date than the PCT application or European patent above them, or none while that one has a date; the administrators' list has them" }
+        catch { Report $(if ($Verify) { 'FAIL' } else { 'INFO' }) 'NOT COUNTED: the rights that hold another filing date than the PCT application or European patent above them could not be read. That is not 0' }
     }
 }
 
@@ -1305,7 +1522,7 @@ if ($Apply) {
 }
 
 if ($Verify -or $Apply) {
-    $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit's default team holds neither profile (OQ-1 (a))" } elseif ($ontologyWriterUser) { 'only the BFF and the Ontology writer (and System Administrator) can write them' } else { 'only the BFF (and System Administrator) can write them' }
+    $who = if ($IsMarkerTarget) { "only the internal business units' default teams and the BFF (and System Administrator) can write them; the '$ExternalBusinessUnitName' unit's default team holds neither profile (OQ-1 (a))" } elseif ($ontologyWriterUser -and $TargetSpec.NeedsOntologyWriter) { 'only the BFF and the Ontology writer (and System Administrator) can write them' } else { 'only the BFF (and System Administrator) can write them' }
     if ($gaps.Count -eq 0 -and $unheldRoles.Count -gt 0) {
         # IP targets, -Verify: no gap, and at least one IP role had nobody to ask.
         Write-Host "`nNOT COMPLETE (exit code 3): part 1 passed. Not checked, because the role has no holder to ask: $($unheldRoles -join ', ')." -ForegroundColor Yellow
@@ -1328,7 +1545,7 @@ if ($Verify -or $Apply) {
             Write-Host "`nSECURED WITHOUT PERMISSIONS: $($rowlessColumns -join ', ')." -ForegroundColor Red
             Write-Host "  These columns are still field-secured, but a profile has no row on them: without the reader's, users read them EMPTY; without a writer's, the application's writes can fail. A managed SpaarkeMaster import removes the rows that a script added. Repair it now." -ForegroundColor Red
         }
-        $command = ".\scripts\Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target $Target -BffApplicationIds <ids>$(if ($TargetSpec.NeedsOntologyWriter) { ' -OntologyWriterApplicationId <id>' })"
+        $command = ".\scripts\Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target $Target -BffApplicationIds <ids>$(if ($TargetSpec.NeedsOntologyWriter -or $TargetSpec.ReadersOf) { ' -OntologyWriterApplicationId <id>' })"
         Write-Host "`n  An import is finished only when -Verify passes. To repair either case, on the owner's go, run:" -ForegroundColor Red
         Write-Host "    $command -$($TargetSpec.Confirm.Switch) -Apply" -ForegroundColor Red
         Write-Host "    $command -Verify" -ForegroundColor Red

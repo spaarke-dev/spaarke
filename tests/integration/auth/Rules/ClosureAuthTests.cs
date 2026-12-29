@@ -23,6 +23,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Provenance;
@@ -462,6 +463,29 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         bulk.Skip(1).Select(i => i!["errorCode"]!.GetValue<string>()).Should().NotContain(ClosureCodes.SourceActionDeleted);
         _rig.Writes.Should().BeEmpty();
         _rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405an must-fire: a bulk close of a Task whose recorded Action a person deleted gives the reason a single close gives, beside the code; an item that closed names none")]
+    public async Task Bulk_TheReasonOfARefusedCompletion_IsGiven()
+    {
+        foreach (var id in new[] { E1, E2 })
+            Probe.Grant(id, AccessRights.Read | AccessRights.Write);
+        (await CloseAsync(E1)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var (key, claim) = _rig.Claims.Rows.Should().ContainSingle().Subject;
+        _rig.Claims.Rows.Clear();
+        var mark = RunRecorder.DeletionMarkRequest(
+            new ActionDeletionMark(claim.Id, ClosureTestRig.Right, null, [], null, NodaTime.Instant.FromUtc(2027, 1, 16, 9, 0)) { Outcome = new ActionDeletionOutcome(key, claim.Create.SourceActionId, RunId: null) },
+            ofPeriod: false, Guid.NewGuid()).Target;
+        mark["createdby"] = mark["modifiedby"] = new EntityReference("systemuser", ClosureTestRig.Engine);
+        _rig.ConfirmRuns[mark.Id] = mark;
+
+        var single = JsonNode.Parse(await (await CloseAsync(E1)).Content.ReadAsStringAsync())!;
+        var items = JsonNode.Parse(await (await BulkAsync(E1, E2)).Content.ReadAsStringAsync())!["items"]!.AsArray();
+
+        foreach (var answer in new[] { single, items[0]! })
+            (answer["errorCode"]!.GetValue<string>(), answer["reasonCode"]!.GetValue<string>()).Should().Be((ClosureCodes.CompletionRefused, "rules.completion.deleted_by_person"));
+        items[1]!["result"]!.GetValue<string>().Should().Be("succeeded");
+        items[1]!.AsObject().ContainsKey("reasonCode").Should().BeFalse();
     }
 
     [Fact(DisplayName = "409c: a bulk close mixing Tasks under an Action the caller cannot change with one they can closes only that one, and asks about the refused Action once")]

@@ -285,7 +285,7 @@ public sealed class RuleGoldenSuiteTests
               "facts": {
                 "asset.ipType": "PATENT", "asset.office.st3Code": "US", "asset.filingType.code": "US-PAT-UTIL", "asset.status.stageCode": "GRANTED",
                 "asset.entitySize": "LARGE", "asset.dates.grant": "2023-06-13", "asset.renewal": null,
-                "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null
+                "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.source": "DEFAULT", "asset.renewalInstruction.fromPeriod": null
               },
               "expect": {
                 "tasks": [ { "member": "period:1/due", "taskType": "PAT.MAINT.FEE", "class": "Mandatory", "computed": "2026-12-13", "due": "2026-12-14", "finalDue": "2027-06-14" } ],
@@ -541,6 +541,7 @@ public sealed class RuleGoldenSuiteTests
         {
             var item = root["cases"]![0]!.AsObject();
             item["facts"]!["asset.renewalInstruction.code"] = "DO_NOT_RENEW";
+            item["facts"]!["asset.renewalInstruction.source"] = "RIGHT";
             ExpectedRenewal(root)["standingDecision"] = "DO_NOT_RENEW";
             var tasks = item["expect"]!["tasks"]!.AsArray();
             var record = tasks[0]!.DeepClone().AsObject();
@@ -582,7 +583,11 @@ public sealed class RuleGoldenSuiteTests
     public void UnknownInstructionCode_ExitsOne()
     {
         using var content = WithCycleRule();
-        content.Edit(RenewalCaseFile, root => root["cases"]![0]!["facts"]!["asset.renewalInstruction.code"] = "PAY_ATUO");
+        content.Edit(RenewalCaseFile, root =>
+        {
+            var facts = root["cases"]![0]!["facts"]!;
+            (facts["asset.renewalInstruction.code"], facts["asset.renewalInstruction.source"]) = ("PAY_ATUO", "RIGHT");
+        });
 
         var run = Cli.Run("golden", content.Root);
 
