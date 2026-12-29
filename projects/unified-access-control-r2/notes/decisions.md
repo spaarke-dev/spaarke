@@ -3774,3 +3774,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 IP base date lock: two build points answered by message (yes, with conditions). Full SHA comes after two Opus passes and the complete run; -Apply is the owner's go per environment.
 - 2026-12-29 IP: a second lock target for two more columns of sprk_ipright agreed as the next slice (conditions by message). Outside dev both targets go on together; each -Apply is the owner's go.
 - 2026-12-29 consolidation-r1 #4636 at c6de25231a1cffdabe09368a2b996c6f706f49fb: changes asked by message (private); new SHA to uac-r2.
+- 2026-12-29 mcp-r3 PR 4870 (InternalPlaneDocumentNarrowing: an explicit CancellationToken.None is kept, the document check runs under the caller's token; no access decision changes): AGREE at 4adbea25500e8c27140b8695ab0839b1d674776a on green checks; landed SHA to uac-r2.
