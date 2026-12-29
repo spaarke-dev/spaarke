@@ -361,7 +361,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                         message.UserId,
                         message.JobId,
                         cancellationToken,
-                        isRetry: message.Attempt > 1);
+                        isRetry: message.MayHaveRunBefore);
                 }
                 catch (AttachmentsNotSavedException ex) when (message.Attempt >= message.MaxAttempts)
                 {
@@ -629,6 +629,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         return message.Length <= MaxLength ? message : message[..(MaxLength - 1)] + "…";
     }
 
+    /// <summary>#4868: the job in a received message, with the broker's own count of its deliveries.</summary>
+    internal static OfficeJobMessage? ReadMessage(ServiceBusReceivedMessage received) =>
+        JsonSerializer.Deserialize<OfficeJobMessage>(received.Body.ToString(), JsonOptions) is { } message
+            ? message with { DeliveryCount = received.DeliveryCount }
+            : null;
+
     private async Task ProcessMessageAsync(ProcessMessageEventArgs args)
     {
         _logger.LogWarning(
@@ -636,12 +642,11 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             args.Message.MessageId,
             args.Message.DeliveryCount);
 
-        var messageBody = args.Message.Body.ToString();
         OfficeJobMessage? message = null;
 
         try
         {
-            message = JsonSerializer.Deserialize<OfficeJobMessage>(messageBody, JsonOptions);
+            message = ReadMessage(args.Message);
             if (message == null)
             {
                 _logger.LogError("Failed to deserialize message, dead-lettering");
@@ -1440,13 +1445,16 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             var storedNames = await StoredNamesAsync(
                 saveable, filteredAttachments, existingChildren, parentDocumentId, driveId, speFileStore, cancellationToken);
 
-            // Tasks 171, 172: the save's container decision is asked again right before the write of every add. A record that
-            // became secure since then must not get a child in a shared container (SPE permissions are additive-only). #4848: and of
-            // every retry of a first save.
-            if ((payload.AttachmentsOnly || retriesFirstSave)
-                && !await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
+            // Tasks 171, 172, #4868: the save's container decision is asked again right before the write, of an add and of every first
+            // save. A record that became secure since then must not get a child in a shared container (SPE permissions are additive-only).
+            // A first save filed like its communication names no pick: its children are filed as the .eml is, whose row is read, and its
+            // container came from that filing. (A retry's association is already the .eml row's.)
+            var filedLikeCommunication = !payload.AttachmentsOnly
+                && CarriedEmailFiling(null, relatedCommunicationId, emailFiling, out _) is { IsFiled: true };
+            if (!await scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>()
                     .MayStillStoreBesideEmlAsync(
-                        parentDocumentId, driveId, payload.BesideArchivedEml, associationType, associationId,
+                        parentDocumentId, driveId, payload.BesideArchivedEml,
+                        filedLikeCommunication ? null : associationType, filedLikeCommunication ? null : associationId,
                         cancellationToken))
             {
                 _logger.LogWarning(
@@ -1457,7 +1465,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     att.Content?.Dispose(); // nothing below will consume them
                 }
 
-                if (retriesFirstSave)
+                if (!payload.AttachmentsOnly)
                 {
                     throw NotSaved(notSavedOnFirstSave.Concat(filteredAttachments.Select(a => a.FileName)));
                 }

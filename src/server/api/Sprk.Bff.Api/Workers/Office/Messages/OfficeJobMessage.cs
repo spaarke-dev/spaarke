@@ -48,6 +48,19 @@ public record OfficeJobMessage
     public int MaxAttempts { get; init; } = 3;
 
     /// <summary>
+    /// #4868: how many times the broker has delivered this message (Service Bus <c>DeliveryCount</c>), set by the worker that received
+    /// it. Not part of the message: a value in the body is not read, and a retry's message starts again at 1.
+    /// </summary>
+    [JsonIgnore]
+    public int DeliveryCount { get; init; } = 1;
+
+    /// <summary>
+    /// #4868: an earlier run of this job may have done part of it: a later attempt, or this message delivered again.
+    /// </summary>
+    [JsonIgnore]
+    public bool MayHaveRunBefore => Attempt > 1 || DeliveryCount > 1;
+
+    /// <summary>
     /// User ID who initiated the job.
     /// </summary>
     public required string UserId { get; init; }
