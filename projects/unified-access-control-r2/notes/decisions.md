@@ -3754,3 +3754,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 PR 4838 (system alerts, task 021) landed as 7855a98ccab7654102a5814313d026cbdcefa73f: after the agreed head 1ab32f6402 only the guide sentence I asked for and a clean merge of master. SystemAlerts:Enabled stays off.
 - 2026-12-28 rules: order of two planner numbers swapped: 405am S2b = 7, 405ap's planner slice = 8; the rules for older plans read "below 8".
 - 2026-12-28 intake: two follow-up rules for a regarding pair answered by message; one Opus pass over the difference, then the full SHA.
+- 2026-12-28 IP, European filing date landed on work/spaarke-ip-module-r1 as b404e0d4c5d0e153b7fe34f1454211a2f03dd90c: the agreed head 47165919c3 plus two notes files. Next: the base-date slice, exact head before it lands.
