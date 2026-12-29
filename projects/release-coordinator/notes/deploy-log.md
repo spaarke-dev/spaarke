@@ -21,6 +21,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Passed:** intake's read-only look (02:20Z); ai-consolidation's Analysis check (earlier conversation returns; playbook run status NOT checked live, no screen calls it).
 - **Watch 02:19Z to 02:50Z: PASS.** 213 requests, 0 5xx, 0 job failures; `system-alert-sweep` ran at 02:30Z and 02:45Z, success, 0 items; reconcile runs failed=0, moved=0; no OFFICE_012. Secure-census messages as on every day before. One known old error: `sprk_triggerphrases` missing (#3005, in the log since 12-15 at least).
 - **mcp-r3 in Copilot (server part): passed** (save, cancel, create, focus after Next); wording fix #4863 for the next build.
+- **mcp-r3's 30 MB test, 03:50Z to 03:54Z:** dev stayed healthy. Create from Copilot took 33.3 s, Copilot gave up at about 30 s: record and 4 of 5 files saved, the fifth cancelled. One 499 on `/mcp/legal-operations` and one [STAGED-DOC-SAVE] error at 03:52:43Z belong to it: a defect in mcp-r3's code, not of build 109.
 - **Open:** a return on this build (RQST-0031); one Outlook save with an attachment ending Completed; tomorrow: nightly signal jobs recorded (ontology).
 
 ## 2026-12-28 — Console and four wizard pages from `f74ba49091ef93b806aa8fa190e9bbd376b710a5`: LIVE on dev
