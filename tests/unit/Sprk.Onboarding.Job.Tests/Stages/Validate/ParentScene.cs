@@ -122,6 +122,9 @@ internal sealed class ParentScene
     /// <summary>The lookups that got another parent key, as "table:column:from:to", and ":" with the parent's column when the line names it.</summary>
     public string[] Repointed { get; private set; } = [];
 
+    /// <summary>The lookups that loaded rows leave out, as "table:row number over the parts:column:value".</summary>
+    public string[] Without { get; private set; } = [];
+
     /// <summary>A scene in which one store answers every question.</summary>
     public static ParentScene WithOneStore()
     {
@@ -254,9 +257,11 @@ internal sealed class ParentScene
         }
 
         Decided = await decisions.OfAsync(context, default);
-        var repointed = await new ParentCascade(indexes, decisions, records, reader, Tables, _logs.For<ParentCascade>())
+        var lookups = await new ParentCascade(indexes, decisions, records, reader, Tables, _logs.For<ParentCascade>())
             .RejectChildrenAsync(Guid.Empty, context, Findings, default);
-        Repointed = [.. repointed.SelectMany(table => table.Value.Select(line => $"{table.Key}:{line.Column}:{line.From}:{line.To}{(line.By is null ? null : $":{line.By}")}")).Order(StringComparer.Ordinal)];
+        Without = [.. lookups.SelectMany(table => table.Value.Where(line => line.Action is RowAction.Without)
+            .Select(line => $"{table.Key}:{(line.Position.Part * (long)RowsPerPart) + line.Position.RowNumber}:{line.Column}:{line.From}"))];
+        Repointed = [.. lookups.SelectMany(table => table.Value.Where(line => line.Action is RowAction.Repoint).Select(line => $"{table.Key}:{line.Column}:{line.From}:{line.To}{(line.By is null ? null : $":{line.By}")}")).Order(StringComparer.Ordinal)];
         var stored = Staging.Inner.Stored($"{MappedRowsFixture.Batch:D}/reports/{(await csv.WriteAsync(default)).File.Name}")!;
         Lines = [.. Encoding.UTF8.GetString(stored).Split('\n', StringSplitOptions.RemoveEmptyEntries)[1..].Select(line => line.Replace("\",\"", " ").Trim('"'))];
         return this;
