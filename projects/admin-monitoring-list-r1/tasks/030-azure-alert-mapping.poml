@@ -4,7 +4,7 @@
     <title>Azure alerts: names, codes and permission</title>
     <phase>4 Azure alerts</phase>
     <gate>after 017</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Explicit ADRs; prepares a permission</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -75,6 +75,8 @@
     <criterion testable="true">The permission is named with its scope and source.</criterion>
     <criterion testable="true">Nothing was changed on Azure.</criterion>
   </acceptance-criteria>
+  <notes>Result in notes/030-azure-alerts.md. All 13 rules checked against the templates by the main session. To check on dev in task 031: that the one-action role returns alerts, and that the call accepts a resource group as scope. The permission is asked per environment when 031 is ready to try.
+rework: none task 030</notes>
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
