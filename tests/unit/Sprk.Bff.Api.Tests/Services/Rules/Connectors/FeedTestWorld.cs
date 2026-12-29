@@ -158,7 +158,7 @@ internal abstract class FeedWorld : IDisposable
 
     private static readonly Dictionary<string, HashSet<string>> FilingColumns = new()
     {
-        ["sprk_event"] = [InheritedAccessPermission.Column, "sprk_engineright"],
+        ["sprk_event"] = [InheritedAccessPermission.Column, "sprk_regardingipright"],
         ["sprk_ipright"] = [InheritedAccessPermission.Column, "sprk_familyid", "sprk_regardingipfamily", "sprk_parentrightid"],
         ["sprk_ipfamily"] = [InheritedAccessPermission.Column],
     };

@@ -132,6 +132,22 @@ public sealed partial class CandidateNoticeTests
         (await SeenAsync()).Should().Contain(Joining.Key);
     }
 
+    [Theory(DisplayName = "502 must-not-fire: a person who may not read the right is not told of a joined event, the other one is")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APersonWhoMayNotReadTheRight_IsNotToldOfAJoinedEvent(bool isTheReviewer)
+    {
+        var (kept, told) = isTheReviewer ? (Cand.Reviewer, Cand.Person) : (Cand.Person, Cand.Reviewer);
+        _access.ReadableUsers.Remove(kept);
+        await DecidedAsync();
+
+        (await PollAsync()).NobodyTold.Should().Be(0);
+
+        _world.Told.Should().Equal(told);
+        _world.Outbox.SelectMany(o => o.Attributes.Values).Should().NotContain(v => $"{v}".Contains(kept.ToString()));
+        (await SeenAsync()).Should().Contain(Joining.Key);
+    }
+
     [Theory(DisplayName = "500b must-fire: when nobody can be told the event is seen only once its register entry says so; without an entry, or while the write fails, it stays unseen")]
     [InlineData("written", true)]
     [InlineData("no entry", false)]

@@ -4,6 +4,8 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Catalog;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
@@ -81,6 +83,74 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         fields.Keys.Should().NotContain(k => k.StartsWith("sprk_SourceDocument", StringComparison.OrdinalIgnoreCase) || k.StartsWith("sprk_AssignedTo", StringComparison.OrdinalIgnoreCase));
 
         (await CandidateStore().FindAsync(id, CancellationToken.None)).Should().BeEquivalentTo(result.Candidate, "the store accepts its own row");
+    }
+
+    private static readonly Guid CandidateSharee = Guid.Parse("500b0000-0000-4000-8000-0000000000fb");
+    private static readonly Guid CandidateParentRight = Guid.Parse("500b0000-0000-4000-8000-0000000000fc");
+    private static readonly Guid CandidateParentFamily = Guid.Parse("500b0000-0000-4000-8000-0000000000fd");
+
+    /// <summary>A family with a level and, when it is secure, a person it is shared with; in every world of the pipeline.</summary>
+    private void AFamily(Guid id, bool isSecure, int level)
+    {
+        _world.WithRecord("sprk_ipfamily", id, isSecure ? Directory.SecureBu : Directory.ChildBu, isSecure: isSecure,
+            owningTeam: isSecure ? Directory.SecureNamedTeam : Directory.ChildTeam);
+        _stamps.Row("sprk_ipfamily", id).Set("sprk_ipfamily", id, InheritedAccessPermission.Column, new OptionSetValue(level));
+        if (!isSecure)
+        {
+            _shareWorld.OrdinaryRoot("sprk_ipfamily", id);
+            return;
+        }
+
+        _shareWorld.SecureRoot("sprk_ipfamily", id);
+        _shareTable.Seed("sprk_ipfamily", id, DataversePrincipalRef.User(CandidateSharee), CollaborateMask);
+    }
+
+    /// <summary>A right with the level of its family; in every world of the pipeline.</summary>
+    private void ARight(Guid id, Guid family, bool isSecure, int level, Guid? parent = null)
+    {
+        List<(string Column, string Target, Guid Id)> filed =
+            [("sprk_familyid", "sprk_ipfamily", family), ("sprk_regardingipfamily", "sprk_ipfamily", family)];
+        if (parent is { } above)
+            filed.Add(("sprk_parentrightid", "sprk_ipright", above));
+        _world.WithRecord("sprk_ipright", id, isSecure ? Directory.SecureBu : Directory.ChildBu, isSecure: false,
+            owningTeam: isSecure ? Directory.SecureNamedTeam : Directory.ChildTeam,
+            extra: filed.ToDictionary(f => f.Column, f => (object)new EntityReference(f.Target, f.Id)));
+        _stamps.Row("sprk_ipright", id, [.. filed]).Set("sprk_ipright", id, InheritedAccessPermission.Column, new OptionSetValue(level));
+        if (isSecure)
+            _shareWorld.SecureChild("sprk_ipright", id, [.. filed]);
+        else
+            _shareWorld.OrdinaryChild("sprk_ipright", id, [.. filed]);
+    }
+
+    [Theory(DisplayName = "502 must fire: a candidate's row has the owner and the Access Permission of its right, and the share step ran for it")]
+    [InlineData("an ordinary right", false, InheritedAccessPermission.Standard)]
+    [InlineData("a right the secure team owns", true, InheritedAccessPermission.Standard)]
+    [InlineData("a Restricted right", false, InheritedAccessPermission.Restricted)]
+    [InlineData("a right of a secure family", true, InheritedAccessPermission.Restricted)]
+    [InlineData("a right below a parent right of a secure family", true, InheritedAccessPermission.Restricted)]
+    public async Task CandidateCreate_HasTheOwnerTheLevelAndTheSharesOfItsRight(string where, bool isSecure, int level)
+    {
+        var isBelowAParent = where.Contains("parent right", StringComparison.Ordinal);
+        var isShared = where.EndsWith("secure family", StringComparison.Ordinal);
+        _stamps.WithColumn("sprk_event", "sprk_regardingipright").WithColumn("sprk_event", "sprk_regardingipfamily");
+        AFamily(CandidateFamily, isSecure: isShared && !isBelowAParent, isBelowAParent ? InheritedAccessPermission.Standard : level);
+        if (isBelowAParent)
+        {
+            AFamily(CandidateParentFamily, isSecure: true, level);
+            ARight(CandidateParentRight, CandidateParentFamily, isSecure: true, level);
+        }
+
+        ARight(Cand.Right, CandidateFamily, isSecure, level, isBelowAParent ? CandidateParentRight : null);
+
+        var result = await CandidateStore().CreateAsync(Cand.Candidate(), CancellationToken.None);
+
+        result.Outcome.Should().Be(CandidateStoreOutcome.Created);
+        var (_, id, fields) = _creates.Should().ContainSingle().Subject;
+        Owner(fields).Should().Be(isSecure ? Directory.SecureNamedTeam : Directory.ChildTeam);
+        (_stamps.RowOf("sprk_event", id).GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value
+            ?? (fields.ContainsKey(InheritedAccessPermission.Column) ? IntOf(fields, InheritedAccessPermission.Column) : null)).Should().Be(level);
+        Journal().Should().ContainInOrder("owner", "create", "mirror");
+        _shareTable.MaskOf("sprk_event", id, DataversePrincipalRef.User(CandidateSharee)).Should().Be(isShared ? CollaborateMask : null);
     }
 
     [Theory(DisplayName = "500b: the row names its event type when the catalog holds it as a Task type; while the catalog cannot be read, nothing is written")]
