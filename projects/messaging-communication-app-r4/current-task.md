@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4824, #4825, #4834 (D31-D33) are fixed and on master: PR #4887, merge a8c6a2a492. uac-r2 agreed at the head. The dev deploy is requested from the release coordinator |
+| **Current step** | #4824, #4825, #4834 (D31-D33) are fixed and on master: PR #4887, merge a8c6a2a492. uac-r2 agreed at the head. The dev deploy is planned as build 111 (no date; waits for the Console of PR #4884). Branch now: work/messaging-communication-app-r4-closeout |
 | **Next action** | When the coordinator reports the build: note it here, open the small follow-up PR (order of one guard entry, these notes), tell the owner |
 
 ## Open
@@ -24,7 +24,7 @@
 - Two approved test messages passed and stay in place: d5c71f45-4701-f211-b017-002248359bb2, d9e04f0d-4a01-f211-b017-002248359bb2. No further sends are approved.
 - Not checked live: a send from the timeline's reply box, sending files from the form reply boxes (#3930, #3931), the wording of #4318 and #4505, CommunicationActions 1.3.36 (no form hosts it).
 
-Out of scope, not ours: #4236 (external SPA threads).
+Handed off 2026-12-29: #4236 (external SPA threads) to spa-r4.
 
 ## Rules
 - No deploys: send requests to the release coordinator. No live Dataverse/Azure change without the owner's go here. Any test send needs a new go. No `python -` heredocs in Bash. Every agent names a model. Never bare `git stash`.
