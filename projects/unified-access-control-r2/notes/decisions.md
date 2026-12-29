@@ -3785,3 +3785,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4874 (rules task 609, a typed docket correction survives a tab switch): not yet at a050ff68ea378a0f273e3a09f247625060cdad3c, one change: a correction that can no longer be edited shows only what the person changed. New SHA to come.
 - 2026-12-29 PR 4874: AGREE at c982219b49317b5d71e99e57e758218191008676, by reading the difference from a050ff68ea; merge after PR 4871 on green checks, landed SHA to come.
 - 2026-12-29 PR 4871 landed 63a6025c54adfb33ca5f3b46ee4f03026eeb534d; content identical to the agreed head merged into master (compared).
+- 2026-12-29 intake PR 4875 (task 044, status half: MCP tool spaarke_get_request_status): AGREE at 3c0b06b4669c1870b241cc6a0e31f95046454919 on clean checks, by reading. "Not approved" without a reason is right for every caller with Read, said about the run only. The submit half comes as a short design first. Landed SHA to come.
