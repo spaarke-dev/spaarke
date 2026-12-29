@@ -789,6 +789,32 @@ public class FrontDoorReturnTests
     }
 
     [Theory]
+    [InlineData(false, false, InheritedAccessPermission.Limited)]
+    [InlineData(false, true, InheritedAccessPermission.Limited)]
+    [InlineData(true, false, InheritedAccessPermission.Restricted)]
+    [InlineData(true, true, InheritedAccessPermission.Restricted)]
+    public async Task ReturnAsync_WithASubjectLinkedToAStricterMatterThanTheRequest_Holds_AndEndsEitherWay(bool console, bool withoutDocuments, int level)
+    {
+        var matter = Guid.NewGuid();
+        _world.OrdinaryRoot("sprk_matter", matter);
+        _world.Set("sprk_matter", matter, InheritedAccessPermission.Column, new OptionSetValue(level));
+        _world.Set(Document, SourceDocument, "sprk_matter", new EntityReference("sprk_matter", matter));
+        IntakeDoorReturnBase door = console ? ConsoleDoor() : Door();
+
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled);
+        NothingReturned(await DeliverAsync(door), CoreAncestorResolver.ReturnReleaseHoldCodes.LooserWhereFiled);
+        _markers.Should().BeEmpty();
+
+        if (!withoutDocuments)
+            _world.Set("sprk_matter", matter, InheritedAccessPermission.Column, new OptionSetValue(Standard));
+        (await DeliverAsync(door, withoutDocuments)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        _transactions.Should().HaveCount(withoutDocuments ? 0 : 1);
+        StoredLevel(External).Should().Be(withoutDocuments ? Restricted : Standard);
+        Told(console).Should().ContainSingle().Which.Contains("No documents are returned", StringComparison.Ordinal).Should().Be(withoutDocuments);
+    }
+
+    [Theory]
     [InlineData(false, InheritedAccessPermission.Limited)]
     [InlineData(false, InheritedAccessPermission.Restricted)]
     [InlineData(true, InheritedAccessPermission.Limited)]

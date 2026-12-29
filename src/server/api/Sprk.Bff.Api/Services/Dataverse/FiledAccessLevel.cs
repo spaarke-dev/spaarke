@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Access;
@@ -14,7 +15,8 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// rules answer it (<see cref="RecordContainerResolver"/>), or <c>SecureChildShareSynchronizer.SecureRootsAboveEachAsync</c>. Read as the app;
 /// every call reads again.</para>
 /// <para><b>Complete or not.</b> The answer says when a record that a row names was not read (<see cref="Answer.Told.IsComplete"/>). A citation is
-/// no filing: the matter an IP right cites is neither read nor reported. A table without an Access Permission counts as Standard.</para>
+/// no filing: the matter an IP right cites is neither read nor reported. Neither is a person: a regarding pair that names one is not
+/// reported. A table without an Access Permission counts as Standard.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="InheritedAccessPermission.ResolveAsync"/> answers what a row takes
 /// from its parents, and its filing map ends at a service request; <see cref="SourceDocumentAccessPermission"/> reads one document only; the
 /// container rules' own walk (<c>RecordContainerResolver.LevelOfEmailAsync</c>) answers for an email only, and only whether it is stricter
@@ -24,6 +26,16 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 internal static class FiledAccessLevel
 {
     private const string RequestTable = "sprk_servicerequest";
+    private const string DocumentTable = "sprk_document";
+    private const string ThreadTable = "sprk_communicationthread";
+    private const string ProjectTable = "sprk_project";
+
+    /// <summary>A person too, but not in the container rules' own list: a pair they cannot classify stays refused there.</summary>
+    private const string UserTable = "systemuser";
+
+    /// <summary>The type column of a communication thread's regarding pair; every other table has
+    /// <see cref="CoreAncestorResolver.RegardingRecordTypeColumn"/>.</summary>
+    private const string ThreadPairTypeColumn = "sprk_regardingrecordtype_ref";
 
     /// <summary>More levels than the walk follows.</summary>
     internal const string TooDeep = "too_deep";
@@ -54,11 +66,16 @@ internal static class FiledAccessLevel
         /// <param name="Above">Every record above the row that the walk followed.</param>
         /// <param name="RequestsNotRead">The service requests that a lookup of a record of the walk names and the walk did not follow. Each can be
         /// asked about in turn, and can name further ones.</param>
-        /// <param name="NamesUnreadRecord">A record of the walk names yet another record that was not read: in a link that is not followed, or in a
-        /// regarding pair that no lookup of the row repeats.</param>
+        /// <param name="NamingUnread">The records of the walk that name yet another record that was not read: in a link that is not followed, or
+        /// in a regarding pair that no lookup of the row repeats and that does not name a person.</param>
+        /// <param name="PairsWithoutRecord">Those of <paramref name="NamingUnread"/> whose regarding pair holds a record type and no record id: reading
+        /// them again changes nothing until the pair is completed or cleared.</param>
         internal sealed record Told(
-            int Level, IReadOnlyList<(string Table, Guid Id)> Above, IReadOnlyList<Guid> RequestsNotRead, bool NamesUnreadRecord) : Answer
+            int Level, IReadOnlyList<(string Table, Guid Id)> Above, IReadOnlyList<Guid> RequestsNotRead,
+            IReadOnlyList<(string Table, Guid Id)> NamingUnread, IReadOnlyList<(string Table, Guid Id)> PairsWithoutRecord) : Answer
         {
+            internal bool NamesUnreadRecord => NamingUnread.Count > 0;
+
             /// <summary>No record of the walk names a record that was not read, so <see cref="Level"/> is the whole answer.</summary>
             internal bool IsComplete => RequestsNotRead.Count == 0 && !NamesUnreadRecord;
         }
@@ -91,43 +108,104 @@ internal static class FiledAccessLevel
 
     private static readonly IReadOnlyList<string> Columns =
     [
-        InheritedAccessPermission.Column, CoreAncestorResolver.RegardingRecordIdColumn, CoreAncestorResolver.RegardingRecordTypeColumn,
+        InheritedAccessPermission.Column, CoreAncestorResolver.RegardingRecordIdColumn, CoreAncestorResolver.RegardingRecordTypeColumn, ThreadPairTypeColumn,
         .. RequestLookups.SelectMany(columns => columns)
             .Concat(OtherLinks.SelectMany(columns => columns))
             .Concat(Filing.Keys.SelectMany(table => ChildAncestorLinks.For(table)?.PartyRegardingColumns ?? []))
             .Distinct(StringComparer.OrdinalIgnoreCase),
     ];
 
+    /// <summary>
+    /// <see cref="ReadAsync"/> for <paramref name="self"/> and, in turn, for every service request the answers name: one answer over all of them, so
+    /// it names no request that was not read. More requests than the walk has levels are not told.
+    /// </summary>
+    /// <param name="dataverse">Reads as the app.</param>
+    /// <param name="columns">The columns a table has.</param>
+    /// <param name="self">The record asked about.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="documentLevels">The level a document counts with instead of the one it stores, by document id.</param>
+    internal static async Task<Answer> ReadThroughRequestsAsync(
+        IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self, CancellationToken ct,
+        IReadOnlyDictionary<Guid, int>? documentLevels = null)
+    {
+        var strictest = InheritedAccessPermission.Standard;
+        var read = new HashSet<(string Table, Guid Id)>();
+        var naming = new List<Naming>();
+        self.Table = self.Table.ToLowerInvariant();
+        var asked = new HashSet<(string Table, Guid Id)> { self };
+        var toAsk = new Queue<(string Table, Guid Id)>(asked);
+        for (var requests = 0; toAsk.TryDequeue(out var record); requests++)
+        {
+            if (requests > ParentLineageWalk.MaxDepth)
+                return new Answer.NotTold(TooDeep);
+
+            var (ended, level, requestsNotRead) = await WalkAsync(dataverse, columns, record, read, naming, documentLevels, ct).ConfigureAwait(false);
+            if (ended is not null)
+                return ended;
+            if (level == InheritedAccessPermission.Limited)
+                strictest = level;
+            foreach (var request in requestsNotRead.Select(id => (RequestTable, id)).Where(asked.Add))
+                toAsk.Enqueue(request);
+        }
+
+        return ToldOf(strictest, self, read, [], naming);
+    }
+
     /// <summary>The answer for <paramref name="self"/>. The stored level of every record on the way is ranked, an inherited one too. A read fault propagates.</summary>
     internal static async Task<Answer> ReadAsync(
         IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self, CancellationToken ct)
     {
+        self.Table = self.Table.ToLowerInvariant();
+        var read = new HashSet<(string Table, Guid Id)>();
+        var naming = new List<Naming>();
+        var (ended, level, requests) = await WalkAsync(dataverse, columns, self, read, naming, documentLevels: null, ct).ConfigureAwait(false);
+        return ended ?? ToldOf(level, self, read, requests, naming);
+    }
+
+    /// <summary>A record of the walk that names one the walk does not follow. <paramref name="Named"/> is null when it does not say which.</summary>
+    private readonly record struct Naming(string Table, Guid Id, Guid? Named, bool HasTypeOnly = false);
+
+    /// <summary>A record that names one which was read after all names nothing unread: a work assignment made from an email names that email back.</summary>
+    private static Answer.Told ToldOf(
+        int level, (string Table, Guid Id) self, HashSet<(string Table, Guid Id)> read, IReadOnlyCollection<Guid> requests,
+        IReadOnlyCollection<Naming> naming) =>
+        new(level, [.. read.Where(record => record != self)], [.. requests],
+            [.. naming.Where(row => !read.Any(record => record.Id == row.Named)).Select(row => (row.Table, row.Id)).Distinct()],
+            [.. naming.Where(row => row.HasTypeOnly).Select(row => (row.Table, row.Id)).Distinct()]);
+
+    /// <summary>One walk from <paramref name="self"/>: the answer that ended it, or its strictest level and the requests it names and did not read.
+    /// It adds the records it read to <paramref name="read"/>, and those that name another record to <paramref name="naming"/>.</summary>
+    private static async Task<(Answer? Ended, int Level, IReadOnlyCollection<Guid> RequestsNotRead)> WalkAsync(
+        IGenericEntityService dataverse, CoreAncestorResolver.EntityColumnProbe columns, (string Table, Guid Id) self,
+        HashSet<(string Table, Guid Id)> read, List<Naming> naming,
+        IReadOnlyDictionary<Guid, int>? documentLevels, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(columns);
-        self.Table = self.Table.ToLowerInvariant();
         if (!IsKnown(self.Table))
-            return new Answer.NotTold(TableUnknown);
+            return Ended(new Answer.NotTold(TableUnknown));
 
         var walk = new ParentLineageWalk(dataverse, columns, Columns, Filing);
         var strictest = InheritedAccessPermission.Standard;
-        var namesUnread = false;
         var requests = new HashSet<Guid>();
         var seen = new HashSet<(string Table, Guid Id)> { self };
         IReadOnlyList<(string Table, Guid Id)> level = [self];
         for (var depth = 0; level.Count > 0; depth++)
         {
             if (depth > ParentLineageWalk.MaxDepth)
-                return new Answer.NotTold(TooDeep);
+                return Ended(new Answer.NotTold(TooDeep));
 
             var next = new List<(string Table, Guid Id)>();
             foreach (var (table, id) in level)
             {
                 if ((await walk.RowsAsync(table, [id], ct).ConfigureAwait(false)).FirstOrDefault() is not { } row)
-                    return new Answer.NotTold(RecordMissing);
+                    return Ended(new Answer.NotTold(RecordMissing));
 
-                var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+                var stored = table == DocumentTable && documentLevels?.TryGetValue(id, out var counted) == true
+                    ? counted
+                    : row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
                 if (InheritedAccessPermission.RanksAsRestricted(stored))
-                    return new Answer.Restricted();
+                    return Ended(new Answer.Restricted());
                 if (stored == InheritedAccessPermission.Limited)
                     strictest = InheritedAccessPermission.Limited;
 
@@ -137,37 +215,90 @@ internal static class FiledAccessLevel
                 next.AddRange(parents.Where(seen.Add));
                 var (paired, isUnknown) = await PairParentOfAsync(dataverse, row, parents, ct).ConfigureAwait(false);
                 if (isUnknown)
-                    return new Answer.NotTold(PairUnknown);
+                    return Ended(new Answer.NotTold(PairUnknown));
                 if (paired is { } parent && seen.Add(parent))
                     next.Add(parent);
-                namesUnread |= !IsKnown(table) || NamesRecordNotRead(row, parents, paired?.Id);
+                var isFollowed = (Guid named) => named == paired?.Id || parents.Any(above => above.Id == named);
+                naming.AddRange(IsKnown(table) ? LinksNotRead(row, isFollowed).Select(named => new Naming(table, id, named)) : [new Naming(table, id, null)]);
+                if (HasTypeWithoutRecord(row))
+                    naming.Add(new Naming(table, id, null, HasTypeOnly: true));
+                else if (IsKnown(table) && NamesUnreadInItsPair(row, isFollowed) && !await PairNamesAPersonAsync(dataverse, row, ct).ConfigureAwait(false))
+                    naming.Add(new Naming(table, id, PairIdOf(row)));
             }
 
             level = next;
         }
 
         requests.RemoveWhere(request => seen.Contains((RequestTable, request)));
-        seen.Remove(self);
-        return new Answer.Told(strictest, [.. seen], [.. requests], namesUnread);
+        read.UnionWith(seen);
+        return (null, strictest, requests);
+
+        static (Answer?, int, IReadOnlyCollection<Guid>) Ended(Answer answer) => (answer, InheritedAccessPermission.Standard, []);
     }
 
     private static bool IsKnown(string table) =>
         Filing.ContainsKey(table) || ChildAncestorLinks.KindOf(table) == ChildAncestorLinks.RecordKind.Root;
 
-    /// <summary>Whether a link or the regarding pair of the row names a record that is neither followed nor one of its requests or parties.</summary>
-    private static bool NamesRecordNotRead(Entity row, IReadOnlyList<(string Table, Guid Id)> parents, Guid? paired)
+    /// <summary>What a link of the row names that is neither followed nor one of its requests.</summary>
+    private static IEnumerable<Guid> LinksNotRead(Entity row, Func<Guid, bool> isFollowed) =>
+        OtherLinks[row.LogicalName].Select(row.GetAttributeValue<EntityReference>).OfType<EntityReference>()
+            .Select(named => named.Id).Where(id => !isFollowed(id));
+
+    /// <summary>Whether the row's regarding pair names a record that is not followed and that no lookup of the row repeats.</summary>
+    private static bool NamesUnreadInItsPair(Entity row, Func<Guid, bool> isFollowed) =>
+        !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn))
+        && RecordContainerResolver.NamesARecordOnlyInItsPair(
+            row, id => isFollowed(id) || row.Attributes.Values.OfType<EntityReference>().Any(named => named.Id == id));
+
+    /// <summary>Whether the row's regarding pair holds a record type and no record id. A matter has a type column and no pair.</summary>
+    private static bool HasTypeWithoutRecord(Entity row) =>
+        (Filing.ContainsKey(row.LogicalName) || row.LogicalName == ProjectTable) && PairTypeOf(row) is not null
+        && string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn));
+
+    /// <summary>The type of the row's regarding pair, from whichever of the two columns holds one.</summary>
+    private static EntityReference? PairTypeOf(Entity row) =>
+        row.GetAttributeValue<EntityReference>(CoreAncestorResolver.RegardingRecordTypeColumn) ?? row.GetAttributeValue<EntityReference>(ThreadPairTypeColumn);
+
+    /// <summary>The record id of the row's regarding pair; null: it holds none, or none that is one.</summary>
+    private static Guid? PairIdOf(Entity row) =>
+        Guid.TryParse(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn), out var id) && id != Guid.Empty ? id : null;
+
+    /// <summary>Whether the row's regarding pair names a person, so it names no filing: its type says so, or it is the pair of a thread that holds
+    /// no type and a user has exactly its id.</summary>
+    private static async Task<bool> PairNamesAPersonAsync(IGenericEntityService dataverse, Entity row, CancellationToken ct) =>
+        PairIdOf(row) is { } id
+        && (PairTypeOf(row) is null
+            ? row.LogicalName == ThreadTable && await IsUserAsync(dataverse, id, ct).ConfigureAwait(false)
+            : IsPerson(await PairTableAsync(dataverse, row, ct).ConfigureAwait(false)));
+
+    /// <summary>Whether a user with this id exists, a disabled one too. A read fault propagates.</summary>
+    private static async Task<bool> IsUserAsync(IGenericEntityService dataverse, Guid id, CancellationToken ct)
     {
-        bool IsFollowed(Guid id) => id == paired || parents.Any(parent => parent.Id == id);
-        var hasPair = Filing.ContainsKey(row.LogicalName)
-            || !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(CoreAncestorResolver.RegardingRecordIdColumn));
-        return OtherLinks[row.LogicalName].Any(column => row.GetAttributeValue<EntityReference>(column) is { } named && !IsFollowed(named.Id))
-            || (hasPair && RecordContainerResolver.NamesARecordOnlyInItsPair(
-                row, id => IsFollowed(id) || row.Attributes.Values.OfType<EntityReference>().Any(named => named.Id == id)));
+        var query = new QueryExpression(UserTable) { ColumnSet = new ColumnSet(UserTable + "id"), TopCount = 1 };
+        query.Criteria.AddCondition(UserTable + "id", ConditionOperator.Equal, id);
+        return (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Count > 0;
+    }
+
+    private static bool IsPerson(string? table) =>
+        table == UserTable || (table is not null && ChildAncestorLinks.KindOf(table) == ChildAncestorLinks.RecordKind.Party);
+
+    /// <summary>The table that the type of the row's regarding pair names, read from the type's own row; null: no type, no such row, or a row
+    /// without a name. A read fault propagates.</summary>
+    private static async Task<string?> PairTableAsync(IGenericEntityService dataverse, Entity row, CancellationToken ct)
+    {
+        if (PairTypeOf(row) is not { } type)
+            return null;
+
+        var query = new QueryExpression(SecureRootInheritance.RecordTypeRefEntity) { ColumnSet = new ColumnSet("sprk_recordlogicalname"), TopCount = 1 };
+        query.Criteria.AddCondition(SecureRootInheritance.RecordTypeRefEntity + "id", ConditionOperator.Equal, type.Id);
+        var named = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault()
+            ?.GetAttributeValue<string>("sprk_recordlogicalname")?.Trim().ToLowerInvariant();
+        return string.IsNullOrEmpty(named) ? null : named;
     }
 
     /// <summary>
     /// The record a request's or a project's regarding pair names when no lookup repeats it, the two tables whose pair files a record on its
-    /// own. A request's pair without a type is not followed.
+    /// own. A request's pair without a type, or whose type names a person, is not followed.
     /// </summary>
     private static async Task<((string Table, Guid Id)? Parent, bool IsUnknown)> PairParentOfAsync(
         IGenericEntityService dataverse, Entity row, IReadOnlyList<(string Table, Guid Id)> typed, CancellationToken ct)
@@ -180,17 +311,16 @@ internal static class FiledAccessLevel
             return (parent is null ? null : (parent.EntityLogicalName, parent.RecordId), undetermined is not null);
         }
 
-        if (string.IsNullOrWhiteSpace(text) || type is not { } typeId)
+        if (string.IsNullOrWhiteSpace(text) || type is null)
             return (null, false);
         if (!Guid.TryParse(text.Trim(), out var id))
             return (null, true);
         if (typed.Any(p => p.Id == id))
             return (null, false);
 
-        var named = (await dataverse.RetrieveAsync(SecureRootInheritance.RecordTypeRefEntity, typeId, ["sprk_recordlogicalname"], ct).ConfigureAwait(false))
-            .GetAttributeValue<string>("sprk_recordlogicalname")?.Trim().ToLowerInvariant();
-        return string.IsNullOrEmpty(named) || ChildAncestorLinks.KindOf(named) is not { } kind
-            ? (null, true)
-            : (kind == ChildAncestorLinks.RecordKind.Party ? null : (named, id), false);
+        var named = await PairTableAsync(dataverse, row, ct).ConfigureAwait(false);
+        return IsPerson(named) ? (null, false)
+            : named is null || ChildAncestorLinks.KindOf(named) is null ? (null, true)
+            : ((named, id), false);
     }
 }

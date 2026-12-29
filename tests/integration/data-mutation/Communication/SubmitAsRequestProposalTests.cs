@@ -161,6 +161,7 @@ public sealed class SubmitAsRequestProposalTests
         ASecureEmail, ARestrictedEmail, AFilingNotComplete, AFilingNotWritten, AnIntakeMailboxReceivedIt, TheMailboxesNotTold,
         ADocumentRestrictedItself, ADocumentUnderASecureMatter, ADocumentUnderARestrictedMatter, ADocumentsFilingNotTold,
         ADocumentOfASecureEmail, ADocumentOfARestrictedRequest, ACopyOfASecureDocument, ADocumentOfAnActivity, ADocumentWhoseRegardingIsNotTold,
+        ARegardingTypeWithoutARecord,
         AlreadyDismissed, DismissedWhileTheFilesAreRead, TooManyFiles, AnAttachmentWithoutADocument, AttachmentsNotStored, AnInactiveDocument,
         AFileInAnotherPlace, AFilesPlaceNotTold, AFileThatIsGone, AFileNotRead, TheAttachmentsNotTold,
         NoStorage, TheStorageNotTold, APersonWhoMayNotStore, NoOwnerForTheRequest, NoOwnerForTheDecision, TheRequestNotTold,
@@ -191,6 +192,7 @@ public sealed class SubmitAsRequestProposalTests
     [InlineData(Refusal.ACopyOfASecureDocument, 409, SubmitAsRequestAccept.EmailRefusedCode)]
     [InlineData(Refusal.ADocumentOfAnActivity, 503, IntakeSubmitEndpoints.UnavailableCode)]
     [InlineData(Refusal.ADocumentWhoseRegardingIsNotTold, 503, IntakeSubmitEndpoints.UnavailableCode)]
+    [InlineData(Refusal.ARegardingTypeWithoutARecord, 409, SubmitAsRequestAccept.EmailRefusedCode)]
     [InlineData(Refusal.AlreadyDismissed, 409, "PROPOSAL_ALREADY_RESOLVED")]
     [InlineData(Refusal.DismissedWhileTheFilesAreRead, 409, "PROPOSAL_ALREADY_RESOLVED")]
     [InlineData(Refusal.TooManyFiles, 409, SubmitAsRequestAccept.FilesRefusedCode)]
@@ -326,6 +328,9 @@ public sealed class SubmitAsRequestProposalTests
                 break;
             case Refusal.AnAttachmentWithoutADocument:
                 world.Set(World.Attachment, world.Dataverse.All(World.Attachment)[0].Id, document, null);
+                break;
+            case Refusal.ARegardingTypeWithoutARecord:
+                world.Set(email, World.Email, "sprk_regardingrecordtype", new EntityReference("sprk_recordtype_ref", Guid.NewGuid()));
                 break;
             case Refusal.AttachmentsNotStored:
                 RemoveTheAttachments(world);
