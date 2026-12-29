@@ -97,6 +97,27 @@ public sealed class TokenProbabilitySeamTests : IDisposable
     private static readonly (string, double)[] Tokens =
         [("{\"note\":\"actionTypeCode\",\"actionTypeCode\":\"", -5), ("US", -0.1), (".A", -0.2), ("\",\"", -0.3), ("confidence\":1}", -7)];
 
+    /// <summary>Both calls send the shared ceiling unless the run's context asks for another limit (contracts-r2 task 043: a whole position plan).</summary>
+    [Theory]
+    [InlineData(null, ActionRunner.MaxOutputTokensCeiling)]
+    [InlineData(16000, 16000)]
+    public async Task TheOutputLimit_IsTheSharedCeiling_UnlessTheRunAsksForAnother(int? asked, int sent)
+    {
+        ServiceReturns(Tokens);
+        var context = Context with { MaxOutputTokens = asked };
+
+        await Runner().RunAsync(Action, Inputs, context, CancellationToken.None);
+        Limit().Should().Be(sent);
+        await Runner().RunScoredAsync(Action, Inputs, "actionTypeCode", context, CancellationToken.None);
+        Limit().Should().Be(sent);
+
+        int Limit()
+        {
+            var body = Sent();
+            return (body["max_completion_tokens"] ?? body["max_tokens"])!.GetValue<int>();
+        }
+    }
+
     [Fact]
     public async Task AScoredRun_ReturnsTheProbabilityOfTheFieldsValueAndItsClosingQuote()
     {
@@ -124,27 +145,6 @@ public sealed class TokenProbabilitySeamTests : IDisposable
         sentScored["logprobs"]!.GetValue<bool>().Should().BeTrue();
         sentScored.Remove("logprobs");
         JsonNode.DeepEquals(sentPlain, sentScored).Should().BeTrue();
-    }
-
-    /// <summary>Both calls send the shared ceiling unless the run's context asks for another limit (contracts-r2 task 043: a whole position plan).</summary>
-    [Theory]
-    [InlineData(null, ActionRunner.MaxOutputTokensCeiling)]
-    [InlineData(16000, 16000)]
-    public async Task TheOutputLimit_IsTheSharedCeiling_UnlessTheRunAsksForAnother(int? asked, int sent)
-    {
-        ServiceReturns(Tokens);
-        var context = Context with { MaxOutputTokens = asked };
-
-        await Runner().RunAsync(Action, Inputs, context, CancellationToken.None);
-        Limit().Should().Be(sent);
-        await Runner().RunScoredAsync(Action, Inputs, "actionTypeCode", context, CancellationToken.None);
-        Limit().Should().Be(sent);
-
-        int Limit()
-        {
-            var body = Sent();
-            return (body["max_completion_tokens"] ?? body["max_tokens"])!.GetValue<int>();
-        }
     }
 
     [Fact]
