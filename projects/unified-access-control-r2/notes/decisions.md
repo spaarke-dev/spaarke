@@ -3762,3 +3762,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-28 word-add-in PR 4859 (#4848): AGREE at 5fe213ce4da5b09ca427164c7e82d433c71c23e5 on clean checks (read only, no tests run by uac-r2). Follow-up, one small PR: a redelivered save is treated like a retry; one Opus pass, full SHA to uac-r2.
 - 2026-12-28 consolidation-r1 #4636: one design question answered by message; next is the full SHA to uac-r2.
 - 2026-12-28 word-add-in PR 4859: new head, AGREE at ef5afb08bfc9392b45f1d6faea428a70e286343d on clean checks (replaces 5fe213ce4d; refactoring only, read by difference).
+- 2026-12-28 dev build 109: AGREE for edbca08cb350c2261a9d7a1342e52104f6896fd5 (no setting, schema or role step; way back 108). ebilling's publish test may run on 108 or 109; no restart while it runs; PR 4841 goes into the build after.
