@@ -3875,3 +3875,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 PR 4907 (IP): AGREE at 8cd8e6a49750ac45176e4b04b5a6e367ab7b49c7 by reading: the step after a re-file also runs after a family move whose owner was not settled. Merge on green checks; landed SHA to come. The parent move takes the same rule with slice B or A1.
 - 2026-12-29 PR 4906 (IP) landed f4b96514129db15b5b9fd945901c78f339131a33, verified. The two remaining report texts follow as one small PR of IP.
 - 2026-12-29 PR 4896 (onboarding 034 slice 8c) landed a1dd845f91f9ec5dc5ea07da1f2f90dfd205a977, verified (exactly the agreed head).
+- 2026-12-29 Rules 408b-2: the evaluator PR may land without a SHA to uac-r2 also with one classification line in RunDiagnostics.cs; landed SHA to come.
