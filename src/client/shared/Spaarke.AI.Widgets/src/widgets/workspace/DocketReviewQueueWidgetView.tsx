@@ -11,7 +11,8 @@
  * does not wait for them and does not depend on them.
  *
  * While a decision is being sent there is no way out of the card from here (Back, Escape); should the view go anyway, a decision that
- * was not taken is said above the list. A typed correction is not dropped without asking.
+ * was not taken is said above the list. A typed correction is not dropped without asking, and its card
+ * is open again when the view comes back.
  *
  * A row whose reviewer no longer matches the reviewer filter is not listed. Where the open card cannot tell whether "Me" still matches, the
  * queue is read again on the way back.
@@ -69,6 +70,7 @@ import {
 import { useName, type ReviewNames } from './DocketReviewQueueWidgetNames';
 import { usePagedList, type PagedList } from './DocketReviewQueueWidgetPaging';
 import { DocketReviewCard, OPEN_RIGHT_LABEL, type NotSavedDecision, type ReviewHost } from './DocketReviewCard';
+import { forgetDraft, suggestionToResume } from './DocketReviewQueueWidgetDrafts';
 import { forgetNotSaved, keepNotSaved, useNotSaved } from './DocketReviewQueueWidgetNotSaved';
 import { NoticeList, useReviewNotices } from './DocketReviewQueueWidgetNotices';
 import { announceNoticesChanged } from './noticesChanged';
@@ -389,7 +391,7 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
   const { service, names, currentUserId } = host;
   const [filters, setFilters] = React.useState<ReviewFilters>(NO_FILTERS);
   const [tab, setTab] = React.useState<'queue' | 'attention'>('queue');
-  const [selected, setSelected] = React.useState<string | null>(null);
+  const [selected, setSelected] = React.useState<string | null>(suggestionToResume);
   const [attentionAllowed, setAttentionAllowed] = React.useState(false);
   /** True while the open card's decision is being sent. */
   const [sending, setSending] = React.useState(false);
@@ -463,6 +465,7 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
   /** True when the open card could not tell whether its row still matches the reviewer filter. */
   const recheck = React.useRef(false);
   const closeSuggestion = () => {
+    if (selected) forgetDraft(selected);
     if (recheck.current) list.reload();
     recheck.current = false;
     setAskLeave(false);
@@ -481,10 +484,13 @@ export const DocketReviewQueueWidgetView: React.FC<DocketReviewQueueWidgetViewPr
   const root = React.useRef<HTMLDivElement>(null);
   const back = React.useRef<HTMLButtonElement>(null);
   const opened = React.useRef<string | null>(null);
+  /** A card that is open again by itself takes no focus from where the person is. */
+  const resumed = React.useRef(selected !== null);
   React.useEffect(() => {
     if (!selected) return;
     opened.current = selected;
-    back.current?.focus();
+    if (!resumed.current) back.current?.focus();
+    resumed.current = false;
   }, [selected]);
   React.useEffect(() => {
     if (selected || !opened.current || reading) return;

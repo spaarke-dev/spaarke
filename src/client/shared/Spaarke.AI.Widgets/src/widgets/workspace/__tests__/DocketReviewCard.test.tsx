@@ -18,6 +18,7 @@ import userEvent from '@testing-library/user-event';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { RULE_ASSURANCE_NOT_VERIFIED } from '@spaarke/ui-components';
 import { DocketReviewCard, type ReviewHost } from '../DocketReviewCard';
+import { forgetAllDrafts } from '../DocketReviewQueueWidgetDrafts';
 import {
   CANDIDATE,
   COLLEAGUE,
@@ -40,7 +41,10 @@ import {
 } from './DocketReviewQueueWidget.fixtures';
 
 beforeAll(stubResizeObserver);
-beforeEach(() => jest.spyOn(console, 'warn').mockImplementation(() => {}));
+beforeEach(() => {
+  forgetAllDrafts();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+});
 afterEach(() => jest.restoreAllMocks());
 
 const ONE = `/${CANDIDATE}`;

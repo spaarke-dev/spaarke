@@ -26,7 +26,7 @@ export interface DocketReviewCardCorrectionProps {
   busy: boolean;
   /** True from the moment a decision is sent until it is done: the fields are then read-only and the form cannot be closed. */
   saving: boolean;
-  /** Another value moves keyboard focus back to the first field. */
+  /** Another value moves keyboard focus to the first field; none is moved before there is one. */
   focusKey?: number;
   onChange: (draft: CorrectionDraft) => void;
   onSubmit: () => void;
@@ -72,7 +72,9 @@ export const DocketReviewCardCorrection: React.FC<DocketReviewCardCorrectionProp
   const readOnly = !editable || saving;
   const labels = factLabels(draft.facts);
   const first = React.useRef<HTMLInputElement>(null);
-  React.useEffect(() => first.current?.focus(), [focusKey]);
+  React.useEffect(() => {
+    if (focusKey) first.current?.focus();
+  }, [focusKey]);
 
   return (
     <form

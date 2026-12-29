@@ -44,6 +44,7 @@ jest.mock('../../../providers/useAiSession', () => ({
 
 import { DocketReviewQueueWidgetView } from '../DocketReviewQueueWidgetView';
 import { DocketReviewQueueWidget } from '../DocketReviewQueueWidget';
+import { forgetAllDrafts } from '../DocketReviewQueueWidgetDrafts';
 import { forgetAllNotSaved } from '../DocketReviewQueueWidgetNotSaved';
 import { PaneEventBus } from '../../../events/PaneEventBus';
 import { PaneEventBusProvider } from '../../../events/PaneEventBusContext';
@@ -77,6 +78,7 @@ const scrollToEnd = async () => {
 beforeEach(() => {
   observers = [];
   forgetAllNotSaved();
+  forgetAllDrafts();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -484,6 +486,94 @@ describe('the queue and the card', () => {
     await click(screen.getByRole('button', { name: 'Leave without saving' }));
     expect(screen.queryByRole('article')).not.toBeInTheDocument();
     await waitFor(() => expect(within(rows()[0]).getByRole('button')).toHaveFocus());
+  });
+
+  describe('a typed correction, after the view was off the page', () => {
+    const typeDate = async (routes: Record<string, Reply | Reply[]>) => {
+      const first = setup(routes);
+      await waitFor(() => expect(rows()).toHaveLength(1));
+      await openRow();
+      await click(await screen.findByRole('button', { name: 'Correct' }));
+      fireEvent.change(screen.getByLabelText('Office date'), { target: { value: '2026-12-03' } });
+      return first;
+    };
+    const plain = { [QUEUE]: { body: page([item()]) }, [`GET ${ONE}`]: { body: card() } };
+    const save = () => click(screen.getByRole('button', { name: 'Save correction and record' }));
+
+    it('is there again, takes no focus, and is still asked about before it is dropped', async () => {
+      (await typeDate(plain)).unmount();
+
+      const second = setup(plain);
+      expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
+      expect(document.body).toHaveFocus();
+      await click(backButton());
+      expect(screen.getByRole('alertdialog')).toHaveTextContent('Drop what you typed?');
+      await click(screen.getByRole('button', { name: 'Leave without saving' }));
+      second.unmount();
+
+      setup(plain);
+      await waitFor(() => expect(rows()).toHaveLength(1));
+      expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    });
+
+    it('is not there when the person had put the first values back', async () => {
+      const first = await typeDate(plain);
+      fireEvent.change(screen.getByLabelText('Office date'), { target: { value: '2026-12-01' } });
+      first.unmount();
+
+      setup(plain);
+      await waitFor(() => expect(rows()).toHaveLength(1));
+    });
+
+    it('is not there once it was saved, also when the answer came later', async () => {
+      const { wait, release } = held();
+      const routes = { ...plain, [`POST ${ONE}/correct`]: { body: disposition({ status: 'corrected' }), wait } };
+      const first = await typeDate(routes);
+      await save();
+      first.unmount();
+      await release();
+
+      setup(routes);
+      await waitFor(() => expect(rows()).toHaveLength(1));
+      await openRow();
+      await screen.findByRole('article');
+      expect(screen.queryByLabelText('Office date')).not.toBeInTheDocument();
+    });
+
+    it('waits behind the message in the list when it was not saved', async () => {
+      const { wait, release } = held();
+      const routes = { ...plain, [`POST ${ONE}/correct`]: { ...problem(503, 'x'), wait } };
+      const first = await typeDate(routes);
+      await save();
+      first.unmount();
+      await release();
+
+      setup(routes);
+      expect(await screen.findByTestId('docket-review-not-saved')).toBeInTheDocument();
+      await waitFor(() => expect(rows()).toHaveLength(1));
+      await openRow();
+      expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
+    });
+
+    it('is there again after a save that failed on screen', async () => {
+      const routes = { ...plain, [`POST ${ONE}/correct`]: problem(503, 'x') };
+      const first = await typeDate(routes);
+      await save();
+      first.unmount();
+
+      setup(routes);
+      expect(await screen.findByLabelText('Office date')).toHaveValue('2026-12-03');
+    });
+
+    it('is not kept or asked about when the suggestion is not there for the person any more', async () => {
+      (await typeDate(plain)).unmount();
+
+      setup({ [QUEUE]: { body: page([]) }, [`GET ${ONE}`]: problem(404, 'sdap.access.deny.record_unavailable') });
+      expect(await screen.findByText('This suggestion is not available.')).toBeInTheDocument();
+      await click(backButton());
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(screen.queryByText('This suggestion is not available.')).not.toBeInTheDocument();
+    });
   });
 
   it('goes back without asking when nothing was typed', async () => {

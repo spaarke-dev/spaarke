@@ -6,6 +6,7 @@
  * It takes no mount data and decides no access: the routes answer as the caller, and records are read as the signed-in user.
  *
  * Suggested Actions is mounted on its first visit and stays, so that a correction typed there survives a look at the notices.
+ * With such a correction the workspace opens on it again.
  *
  * ADR-021: Fluent v9 and tokens only. ADR-028: the session's authenticated fetch. React 19, NOT PCF-safe.
  */
@@ -15,6 +16,7 @@ import { createXrmNavigationService, getXrm } from '@spaarke/ui-components';
 import { useAiSession } from '../../providers/useAiSession';
 import type { WorkspaceWidgetProps } from '../../types/widget-types';
 import { DocketReviewQueueWidget, DOCKET_REVIEW_QUEUE_WIDGET_TYPE } from './DocketReviewQueueWidget';
+import { hasKeptDraft } from './DocketReviewQueueWidgetDrafts';
 import { candidateNotices } from './DocketReviewQueueWidgetModel';
 import { createReviewQueueService } from './DocketReviewQueueWidgetService';
 import { DocketingNotices, type DocketingNoticesHost } from './DocketingNotices';
@@ -63,7 +65,7 @@ export const DocketingWidget: React.FC<WorkspaceWidgetProps<unknown>> = ({ class
   const styles = useStyles();
   const id = React.useId();
   const { authenticatedFetch, bffBaseUrl } = useAiSession();
-  const [view, setView] = React.useState<View>('notices');
+  const [view, setView] = React.useState<View>(() => (hasKeptDraft() ? 'suggested' : 'notices'));
   const suggestedVisited = React.useRef(false);
   if (view === 'suggested') suggestedVisited.current = true;
 
