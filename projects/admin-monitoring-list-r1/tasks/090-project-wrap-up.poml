@@ -13,7 +13,7 @@
     <parallel-group>none</parallel-group>
     <parallel-safe>false</parallel-safe>
     <parallel-reason>Last task</parallel-reason>
-    <deps>005, 018, 023, 024, 025, 026, 027, 028, 032</deps>
+    <deps>005, 018, 023d, 024, 025, 026, 027, 028, 032</deps>
     <tags>testing</tags>
     <estimated-effort>2-4 hours</estimated-effort>
   </metadata>
@@ -34,7 +34,7 @@
     <dependencies>
       <dependency task="005" status="pending">Bring the created parts into the SpaarkeMaster source</dependency>
       <dependency task="018" status="pending">Step 1 on dev</dependency>
-      <dependency task="023" status="pending">Held e-mail producer, then removal of the bell</dependency>
+      <dependency task="023d" status="pending">Held e-mail: remove the bells the row replaces</dependency>
       <dependency task="024" status="pending">Rules: runs that failed for good</dependency>
       <dependency task="025" status="pending">Rules: daily check not finished, rights without a paralegal</dependency>
       <dependency task="026" status="pending">Rules: Tasks nobody could be given, run stopped at its limit</dependency>
