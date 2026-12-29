@@ -220,6 +220,40 @@ public class ValidateDedupeTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Validate_ALookupByAColumnWithAValueThatADroppedRowAndAnotherRowHave_BlocksOnlyWhenTheLookupIsGuarded(bool isGuarded)
+    {
+        const string Fields = "sprk_sourceid: { fn: source_key, args: [CLIENT_ID] }\n";
+        var definition = Definition.ReplaceLineEndings("\n")
+            .Replace(Fields, Fields + "        sprk_organizationname: { fn: trim, args: [NAME] }\n        sprk_organization_number: { fn: trim, args: [CODE] }\n", StringComparison.Ordinal)
+            .Replace("sprk_assignedlawfirm1: { parent: clients, fn: parent_key,", "sprk_billingfirm: { parent: clients, matchOn: sprk_organizationname, fn: trim,", StringComparison.Ordinal)
+            .TrimEnd('\n') + "\n    clients:\n      dedupe:\n        by_code: { key: [sprk_organization_number], withinSource: keepFirst, againstDataverse: skip }\n";
+        using var sample = await ValidateSample.MappedAsync(definition: definition, firms: "CLIENT_ID,NAME,CODE\n91,10,7\n92,11,7\n93,11,8\n");
+        sample.Schema.Column(Clients, new ColumnMetadata("sprk_organizationname", "String", true, false, 100, IsValidForCreate: true));
+        sample.Schema.Column(Clients, new ColumnMetadata("sprk_organization_number", "String", true, false, 100, IsValidForCreate: true));
+        sample.Schema.Column(Matters, new ColumnMetadata("sprk_billingfirm", "Lookup", true, false, null, Targets: [Clients], IsValidForCreate: true));
+        if (isGuarded)
+        {
+            sample.Routes.Owners = response => response with
+            {
+                ConferringColumns = response.ConferringColumns!.ToDictionary(
+                    table => table.Key, table => table.Key == Matters ? (IReadOnlyList<string>)["sprk_billingfirm"] : table.Value),
+            };
+        }
+
+        (await sample.ValidateAsync()).Should().Be(isGuarded ? "ONBOARDING_VALIDATION_BLOCKED" : null);
+
+        Blocking(sample).Should().Equal(isGuarded ? ["dedupe"] : []);
+        SectionCodes(sample).Should().Equal(isGuarded ? ["ONBOARDING_MATCH_UNCONFIRMED"] : []);
+        var section = sample.Report()!.Value.Json["sections"]!["dedupe"]!;
+        (section["unconfirmedKinds"]!["moved"]!.GetValue<int>(), section["movedOther"]!.GetValue<int>()).Should().Be(isGuarded ? (1, 0) : (0, 1));
+        section["toConfirm"]!["entries"]!.AsArray().Select(pair => $"{pair!["table"]} {pair["row"]}>{pair["standingRow"]}")
+            .Should().Equal(isGuarded ? [$"{Clients} 2>1"] : []);
+        (await LinesAsync(sample, Matters)).Should().NotContain(line => line.Contains("Repoint", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("keepFirst", "2")]
     [InlineData("keepLast", "1")]
     public async Task Validate_AnAccessGivingLookupThatADropMoves_BlocksUnderDedupe(string withinSource, string matter)

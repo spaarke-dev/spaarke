@@ -45,6 +45,7 @@ internal sealed class ParentScene
             Parent("events", "sprk_regardingcommunication", "messages"), Parent("hearings", "sprk_regardingmatter", "matters", "sprk_mattername"),
             Parent("messages", "sprk_regardingmatter", "matters"), Parent("messages", "sprk_regardingevent", "events"),
             Parent("documents", "sprk_matter", "matters"), Parent("documents", "sprk_relatedevent", "events"),
+            Parent("patents", "sprk_assignedlawfirm1", "clients", "sprk_organizationname"), Parent("hearings", "sprk_regardingevent", "events", "sprk_eventname"),
         ],
     };
 

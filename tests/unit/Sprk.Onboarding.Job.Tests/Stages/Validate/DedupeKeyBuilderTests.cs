@@ -25,6 +25,9 @@ public class DedupeKeyBuilderTests
     [InlineData("Lynx.", "lynx")]
     [InlineData("a.gnu@example.test; b@example.test", "A.Gnu@example.test, B@EXAMPLE.test.")]
     [InlineData("Lynx @ Vole", "Lynx Vole")]
+    [InlineData("J.R.", "JR")]
+    [InlineData("j.r", "JR")]
+    [InlineData("I.B.M.", "IBM")]
     public void KeyOf_OneValueInTwoSpellings_IsOneKey(string one, string other) => KeyOf(one).Should().NotBeNull().And.Be(KeyOf(other));
 
     [Theory]
@@ -38,6 +41,13 @@ public class DedupeKeyBuilderTests
     [InlineData("a.gnu@example.test; b@example.test", "agnu@example.test; b@example.test")]
     [InlineData("Lynx <a.gnu@example.test>", "Lynx <agnu@example.test>")]
     [InlineData("b@example.test a@lynx.vole.test", "b@example.test a@lynxvole.test")]
+    [InlineData("jp.morgan.com", "jpmorgan.com")]
+    [InlineData("a.bc", "abc")]
+    [InlineData("ab.c", "abc")]
+    [InlineData("J.1", "J1")]
+    [InlineData("J..R", "JR")]
+    [InlineData(".J.R", "JR")]
+    [InlineData("a.b@c.d", "ab@cd")]
     public void KeyOf_TwoValues_AreTwoKeys(string one, string other) => KeyOf(one).Should().NotBe(KeyOf(other));
 
     [Theory]

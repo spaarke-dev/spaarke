@@ -17,7 +17,8 @@ namespace Sprk.Onboarding.Job.Stages.Validate;
 /// <remarks>
 /// <para>A row that names a dropped row is a child of the row that stands for it, and gets that row's source id
 /// (<see cref="RowAction.Repoint"/>), also when it names the parent by another column that no other row or record has the value in. A row that
-/// itself stands for the parent it names is rejected. A dropped row falls with the row that stands for it.</para>
+/// itself stands for the parent it names is rejected, also when it has the named value itself and so does a row that it stands for. A dropped
+/// row falls with the row that stands for it.</para>
 /// <para>A parent the batch rejects is not taken from Dataverse instead, also when a record with its key is there.</para>
 /// <para><b>Passes and memory.</b> Nothing when no row is rejected or dropped. Otherwise one pass over the tables that name parents, for eight bytes per
 /// child and parent or deciding row, and one over the tables with a child to reject. The rows in between are walked in memory, each once, so
@@ -115,18 +116,17 @@ public sealed class ParentCascade(
                         children.Add((named, row));
                     }
 
-                    if (!decided.Gone[row] && records.DroppedOf(index, decided, parent) is >= 0 and var dropped)
+                    if (!decided.Gone[row])
                     {
-                        var survivor = decided.Survivors[dropped];
-                        if (survivor.Row == row)
+                        if (IsOwnParentByDrop(index, decided, parent, row))
                         {
                             ownParents.Add(row);
                         }
-                        else
+                        else if (records.DroppedOf(index, decided, parent) is >= 0 and var dropped)
                         {
                             repoints.Add((row, TransformValues.Text(staged.Values.GetValueOrDefault(LandingColumns.SourceId)), RowDecision.Repoint(
-                                staged.Position, parent.Lookup.Column, TransformValues.Text(staged.Values[parent.Lookup.Column])!, survivor.SourceId,
-                                parent.Column.IsSourceId ? null : LandingColumns.SourceId)));
+                                staged.Position, parent.Lookup.Column, TransformValues.Text(staged.Values[parent.Lookup.Column])!,
+                                decided.Survivors[dropped].SourceId, parent.Column.IsSourceId ? null : LandingColumns.SourceId)));
                         }
                     }
 
@@ -143,6 +143,11 @@ public sealed class ParentCascade(
         children.Sort();
         return (children, repoints, ownParents);
     }
+
+    /// <summary>Whether the lookup of the row with the number <paramref name="row"/> ends on that row and it stands for a dropped row that has
+    /// the named key.</summary>
+    private bool IsOwnParentByDrop(KeyIndex index, DedupeResult decided, NamedParent parent, int row) =>
+        records.RowOf(index, decided, parent) == row && ParentRecords.DroppedWith(index, decided, parent).Any(one => decided.StandingFor(one) == row);
 
     /// <summary>The rows of the batch that take the parent's key away from another record.</summary>
     private int[] Deciding(NamedParent parent) =>
@@ -176,8 +181,8 @@ public sealed class ParentCascade(
         }
     }
 
-    /// <summary>Hands over each lookup of the table that names a rejected row, whose parent a rejected row decides, or that a drop moves to its
-    /// own row. The reason holds the parent's source id, and of a parent that is matched on another column no value.</summary>
+    /// <summary>Hands over each lookup of the table that names a rejected row, whose parent a rejected row decides, or that a drop makes end on
+    /// its own row. The reason holds the parent's source id, and of a parent that is matched on another column no value.</summary>
     private async Task<JsonObject> ReportAsync(
         ValidationContext context, KeyIndex index, DedupeResult decided, ParentKeys keys, string table, BitArray rejected,
         ValidationFindings findings, CancellationToken ct)
@@ -190,7 +195,7 @@ public sealed class ParentCascade(
             number++;
             foreach (var parent in keys.Of(table, row.Values))
             {
-                if (!decided.Gone[number] && records.DroppedOf(index, decided, parent) is >= 0 and var dropped && decided.StandingFor(dropped) == number)
+                if (!decided.Gone[number] && IsOwnParentByDrop(index, decided, parent, number))
                 {
                     await RejectAsync(StageCodes.ParentIsItself, "the parent is a duplicate, and this row stands for it.").ConfigureAwait(false);
                     continue;

@@ -254,7 +254,7 @@ public class DedupeCheckTests
         one.Rejected.Should().BeEmpty();
         one.Repointed.Should().BeEmpty("the lookup keeps the value it names");
         one.Answers.Find(new KeyColumn(Matters, "sprk_mattername"), "Lynx")!.Value.Row.Should().Be(1);
-        Codes(one).Should().BeEmpty();
+        Codes(one).Should().Equal(["ONBOARDING_MATCH_UNCONFIRMED"], "only the drop leaves one matter with the name, and the lookup files the event");
     }
 
     [Fact]
@@ -272,7 +272,7 @@ public class DedupeCheckTests
     }
 
     [Fact]
-    public async Task ALookupByAColumn_WithSeveralRowsThatStandForTheDroppedOnes_IsNotUnique_AndOneThatAStandingRowOrARecordHas_DoesNotMove()
+    public async Task ALookupByAColumn_WithSeveralRowsThatStandForTheDroppedOnes_IsNotUnique_AndOneThatAStandingRowOrARecordHas_IsConfirmed()
     {
         ParentScene Scene(string? standing) => new ParentScene()
             .Rule("matters", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_matternumber")
@@ -286,9 +286,117 @@ public class DedupeCheckTests
         record.Records.Add(Matters, null, columns: [("sprk_mattername", "Vole")]);
         await record.CheckAsync();
 
-        several.Lines.Should().ContainSingle(line => line.StartsWith(Events, StringComparison.Ordinal)).Which.Should().Contain("ONBOARDING_PARENT_NOT_UNIQUE");
+        several.Lines.Should().ContainSingle(line => line.Contains("referential", StringComparison.Ordinal)).Which.Should().Contain("ONBOARDING_PARENT_NOT_UNIQUE");
+        Kinds(several).Should().Be("""{"differs":0,"moved":1,"record":0}""");
+        List(several, "toConfirm")["entries"]!.AsArray().Select(pair => $"{pair!["part"]}/{pair["row"]}").Should().Equal("0/2", "1/2");
         row.Repointed.Concat(record.Repointed).Concat(row.Rejected).Concat(record.Rejected).Should().BeEmpty();
-        (row.Answers.Find(new KeyColumn(Matters, "sprk_mattername"), "Vole")!.Value.Row, Codes(row).Length, Codes(record).Length).Should().Be((4, 0, 0));
+        row.Answers.Find(new KeyColumn(Matters, "sprk_mattername"), "Vole")!.Value.Row.Should().Be(4);
+        foreach (var scene in new[] { row, record })
+        {
+            Codes(scene).Should().Equal("ONBOARDING_MATCH_UNCONFIRMED");
+            Kinds(scene).Should().Be("""{"differs":0,"moved":1,"record":0}""");
+        }
+    }
+
+    /// <summary>Client 1 stands for client 2, whose name the lookup of a patent holds. The name can also be on a third client or on a record.</summary>
+    [Theory]
+    [InlineData(true, "none", 1, 1, 0)]
+    [InlineData(true, "row", 1, 1, 0)]
+    [InlineData(true, "record", 1, 1, 0)]
+    [InlineData(true, "two rows", 1, 1, 0)]
+    [InlineData(false, "none", 0, 0, 1)]
+    [InlineData(false, "row", 0, 0, 1)]
+    [InlineData(false, "record", 0, 0, 1)]
+    [InlineData(false, "two rows", 0, 0, 0)]
+    public async Task ALookupByAColumnThatADroppedRowHasTheValueIn_IsConfirmedWhenGuarded_WhateverElseHasTheValue(
+        bool isGuarded, string other, int codes, int moved, int movedOther)
+    {
+        var scene = new ParentScene().Rule("clients", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_organization_number")
+            .With(Clients, [
+                Row("clients", "c1", (FirmName, "Lynx"), ("sprk_organization_number", "7")),
+                Row("clients", "c2", (FirmName, "Vole"), ("sprk_organization_number", "7")),
+                .. Enumerable.Range(3, other == "two rows" ? 2 : other == "row" ? 1 : 0).Select(id => Row("clients", $"c{id}", (FirmName, "Vole"))),
+            ])
+            .With(Matters, Row("patents", "m1", (Firm, "Vole")));
+        if (other == "record")
+        {
+            scene.Records.Add(Clients, null, columns: [(FirmName, "Vole")]);
+        }
+
+        if (isGuarded)
+        {
+            scene.Conferring[Matters] = [Firm];
+        }
+
+        await scene.CheckAsync();
+
+        Codes(scene).Should().Equal(codes == 0 ? [] : ["ONBOARDING_MATCH_UNCONFIRMED"]);
+        Kinds(scene).Should().Be($$"""{"differs":0,"moved":{{moved}},"record":0}""");
+        List(scene, "movedOther").GetValue<long>().Should().Be(movedOther);
+        List(scene, "toConfirm")["entries"]!.AsArray().Select(pair => $"{pair!["row"]}>{pair["standingRow"]}")
+            .Should().Equal(isGuarded ? ["2>1"] : []);
+        scene.Rejected.Should().Equal(other == "two rows" ? [$"{Matters}:1"] : []);
+    }
+
+    [Fact]
+    public async Task ALookupByAColumnThatNoDroppedRowHasTheValueIn_IsNotConfirmed()
+    {
+        var scene = new ParentScene().Rule("clients", "by_number", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_organization_number")
+            .With(Clients, Row("clients", "c1", (FirmName, "Lynx"), ("sprk_organization_number", "7")),
+                Row("clients", "c2", (FirmName, "Vole"), ("sprk_organization_number", "7")), Row("clients", "c3", (FirmName, "Newt")))
+            .With(Matters, Row("patents", "m1", (Firm, "Newt")));
+        scene.Conferring[Matters] = [Firm];
+        await scene.CheckAsync();
+
+        (Codes(scene).Length, List(scene, "movedOther").GetValue<long>(), scene.Rejected.Count()).Should().Be((0, 0, 0));
+    }
+
+    /// <summary>Hearing 1 names an event by a name that it has itself, and that a row it stands for has: directly, or through a second drop.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARowWhoseLookupByAColumnEndsOnItself_AndOnARowItStandsFor_IsRejected_WithItsChildren(bool isChain)
+    {
+        static Dictionary<string, object?> Hearing(string id, string name, string? code, string? mark, string? parent) =>
+            Row("hearings", id, ("sprk_eventname", name), ("sprk_code", code), ("sprk_mark", mark), ("sprk_regardingevent", parent));
+        var scene = new ParentScene { RowsPerPart = 9 }
+            .Rule("hearings", "by_code", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_code")
+            .Rule("hearings", "by_mark", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_mark")
+            .With(Events,
+            [
+                Hearing("h1", "Lynx", "7", null, "Lynx"),
+                Hearing("h2", isChain ? "Vole" : "Lynx", "7", "9", null),
+                .. isChain ? new[] { Hearing("h3", "Lynx", null, "9", null) } : [],
+                Hearing("h4", "Gnu", null, null, "Lynx"),
+            ])
+            .With(Documents, Row("documents", "d1", ("sprk_relatedevent", "h1")));
+        await scene.CheckAsync();
+
+        Dropped(scene).Should().Equal(isChain ? ["1:0", "2:0"] : ["1:0"]);
+        scene.Rejected.Should().Equal([.. Enumerable.Range(1, isChain ? 4 : 3).Select(row => $"{Events}:{row}"), $"{Documents}:1"], "a dropped row falls too");
+        scene.Repointed.Should().BeEmpty();
+        scene.Lines.Where(line => line.Contains("ITSELF", StringComparison.Ordinal)).Should().Equal(
+            "sprk_event 0 1 h1 referential rejected ONBOARDING_PARENT_IS_ITSELF sprk_regardingevent: the parent is a duplicate, and this row stands for it.");
+        scene.Lines.Where(line => line.Contains("UNCONFIRMED", StringComparison.Ordinal)).Should().ContainSingle(
+            "a lookup that is rejected anyway needs no confirmation").Which.Should().Contain(" h4 ");
+    }
+
+    [Fact]
+    public async Task ARowWhoseLookupByAColumnEndsOnItself_WithoutADroppedRowOfItsOwn_Stays()
+    {
+        var alone = await new ParentScene().Rule("hearings", "by_code", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_code")
+            .With(Events, Row("hearings", "h1", ("sprk_eventname", "Lynx"), ("sprk_regardingevent", "Lynx")))
+            .CheckAsync();
+        var another = await new ParentScene().Rule("hearings", "by_code", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, "sprk_code")
+            .With(Events, Row("hearings", "h1", ("sprk_eventname", "Lynx"), ("sprk_regardingevent", "Lynx")),
+                Row("hearings", "h2", ("sprk_eventname", "Vole"), ("sprk_code", "7")), Row("hearings", "h3", ("sprk_eventname", "Lynx"), ("sprk_code", "7")))
+            .CheckAsync();
+
+        alone.Rejected.Should().BeEmpty();
+        alone.Lines.Should().BeEmpty();
+        another.Rejected.Should().BeEmpty("the row does not stand for the dropped one");
+        another.Lines.Should().Contain(line => line.Contains(" h1 dedupe warned ONBOARDING_MATCH_UNCONFIRMED", StringComparison.Ordinal))
+            .And.NotContain(line => line.Contains("ITSELF", StringComparison.Ordinal));
     }
 
     [Fact]

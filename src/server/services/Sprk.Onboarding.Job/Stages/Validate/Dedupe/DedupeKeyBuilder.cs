@@ -22,8 +22,9 @@ internal readonly record struct DedupeKeyPart(string Column, string? DateTimeBeh
 /// <remarks>
 /// <para><b>Text</b> is compared without regard to case, to accents and other marks, to the form of a character, to punctuation and to the
 /// number of spaces. An apostrophe, and a full stop after a letter, are left out; any other punctuation is a space, so that <c>12-3</c> and
-/// <c>1-23</c> stay two keys. In a text without a space a full stop between two letters or digits stays. An address, a word with an at sign,
-/// keeps its punctuation, also among others; a space, a comma, a semicolon, a quotation mark or a bracket ends it.</para>
+/// <c>1-23</c> stay two keys. In a text without a space a full stop between two letters or digits stays, unless every part between full stops
+/// is one letter, as in initials. An address, a word with an at sign, keeps its punctuation, also among others; a space, a comma, a semicolon,
+/// a quotation mark or a bracket ends it.</para>
 /// <para><b>Dates.</b> A column of days takes the day that the staged date shows, any other date column its moment, as in the load.</para>
 /// <para><b>Blank.</b> A row or record with a blank part has no key.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="RecordNumberCheck.FoldForCollation"/>, which it calls first.
@@ -73,6 +74,7 @@ internal static class DedupeKeyBuilder
     {
         var folded = RecordNumberCheck.FoldForCollation(text).ToUpperInvariant();
         var isOneWord = !folded.Any(char.IsWhiteSpace);
+        var keepsFullStops = isOneWord && !IsInitials(folded);
         var key = new StringBuilder(folded.Length);
         var isApart = false;
         var next = 0; // where the word at hand ends
@@ -88,7 +90,7 @@ internal static class DedupeKeyBuilder
             }
 
             var isKept = at < end
-                && (isAddress || (isOneWord && character == '.' && at > 0 && at + 1 < folded.Length
+                && (isAddress || (keepsFullStops && character == '.' && at > 0 && at + 1 < folded.Length
                     && char.IsLetterOrDigit(folded[at - 1]) && char.IsLetterOrDigit(folded[at + 1])));
             if (isKept)
             {
@@ -113,6 +115,20 @@ internal static class DedupeKeyBuilder
         }
 
         return key.ToString();
+    }
+
+    /// <summary>Whether every part between full stops is one letter, with or without a full stop at the end.</summary>
+    private static bool IsInitials(string text)
+    {
+        for (var at = 0; at < text.Length; at++)
+        {
+            if (at % 2 == 0 ? !char.IsLetter(text[at]) : text[at] != '.')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Where the word that begins at <paramref name="start"/> ends, with and without the full stops at its end; <paramref name="start"/>

@@ -101,12 +101,12 @@ Paths: `JOB` = `src/server/services/Sprk.Onboarding.Job`, `SD` = `src/server/sha
 
 **As built:**
 - The decisions are made once per map run (`Dedupe/DedupeDecisions.cs`); the parent checks, the record-number check, the cascade and the stage use the same ones.
-- Key: folded text, punctuation as a space, a full stop inside a word or an address kept; a blank part matches nothing. Lookups, secured columns and dates of unknown behaviour in a key block the batch.
+- Key: folded text, punctuation as a space, a full stop kept inside an address and inside a text of one word (but not in initials: J.R. equals JR), and left out of a text with spaces; a blank part matches nothing. Lookups, secured columns and dates of unknown behaviour in a key block the batch.
 - Key matches read the key columns, the state and the row version of every record of the table that has a value in them, page by page, and fold them in the job.
-- **A dedupe key alone never decides access** (uac-r2, 2026-12-29). A row whose guarded lookup is moved by a key, or names a record tied by a key, holds the batch until a person confirms the pair (`ONBOARDING_MATCH_UNCONFIRMED`). Any key but the source id counts. Guarded: the access-giving columns of the owner-answers response, `RecordFilingLookups` and `OwnershipLookups`. The end of a chain is judged and both steps are listed. Moves in other columns are a warning.
+- **A dedupe key alone never decides access** (uac-r2, 2026-12-29). A row whose guarded lookup is moved by a key, or names a record tied by a key, holds the batch until a person confirms the pair (`ONBOARDING_MATCH_UNCONFIRMED`). Any key but the source id counts. Guarded: the access-giving columns of the owner-answers response, `RecordFilingLookups` and `OwnershipLookups`. The end of a chain is judged and both steps are listed. A `matchOn` value that a dropped row holds counts as moved, also when a standing row or a record holds it too; every such dropped row is listed. Moves in other columns are a warning.
 - A dropped row that differs from its survivor in Access Permission or the Secure flag holds the batch; the report names the column, and neither value is taken over.
 - A dropped row with a record of its own by source key is listed and holds the batch (`ONBOARDING_DROPPED_ROW_HAS_RECORD`). What its dedupe keys find counts for the survivor: more than one record, or one that only a dropped row is tied to, refuses the survivor.
-- A match with an inactive record is refused and listed (`ONBOARDING_RECORD_INACTIVE`). A row whose survivor is itself its parent is refused (`ONBOARDING_PARENT_IS_ITSELF`).
+- A match with an inactive record is refused and listed (`ONBOARDING_RECORD_INACTIVE`). A row that stands for the dropped row it names as its parent is refused (`ONBOARDING_PARENT_IS_ITSELF`), also through a `matchOn` value that both hold.
 - A row whose record another batch landed holds the batch until 037.
 - Rate policy U4: inside `job-submission` in `RateLimitingModule`.
 

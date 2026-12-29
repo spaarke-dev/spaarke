@@ -17,8 +17,9 @@ namespace Sprk.Onboarding.Job.Stages.Validate.Checks;
 /// to update a record tied by a dedupe key, because the load can write neither; a dropped row that has a record by its source id; and a pair
 /// that a person has to confirm.</para>
 /// <para><b>A dedupe key alone never decides access.</b> A person confirms the pair when a key ties the parent of a guarded lookup
-/// (<see cref="GuardedLookups"/>) to a record, or moves the lookup to another row, and when a dropped row and the one that stands for it differ
-/// in a column of <see cref="DedupeDecisions.AccessColumns"/>. <see cref="ReasonsToConfirm"/> holds the rule for a lookup.</para>
+/// (<see cref="GuardedLookups"/>) to a record, or moves the lookup to another row, when a dropped row has the value by which a guarded lookup
+/// names its parent in another column than the source id, whatever else has it, and when a dropped row and the one that stands for it differ in
+/// a column of <see cref="DedupeDecisions.AccessColumns"/>. <see cref="ReasonsToConfirm"/> holds the rule for a lookup.</para>
 /// <para>One pass over a table with something to say. The reasons and lists hold rules, columns, positions and record ids, never a value.</para>
 /// <para>Component justification (CLAUDE.md section 11): Existing: <see cref="DedupeDecisions"/>. Extension: it is asked before any check
 /// reports and by classes that report nothing of it. Cost of doing nothing: nobody sees which rows are left out or take a record.</para>
@@ -63,7 +64,7 @@ internal sealed class DedupeCheck(
         StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Why a person has to confirm the parent that a guarded lookup gets; empty when nobody has to.</summary>
-    /// <param name="isMoved">Whether a drop moves the lookup to another row.</param>
+    /// <param name="isMoved">Whether a dropped row has the key that the lookup names.</param>
     /// <param name="record">The record that the row it then names has, or null.</param>
     private static IEnumerable<(string Kind, string Reason)> ReasonsToConfirm(bool isMoved, ExistingRecord? record)
     {
@@ -129,24 +130,31 @@ internal sealed class DedupeCheck(
                 foreach (var parent in decided.Gone[row] ? [] : keys.Of(table, staged.Values))
                 {
                     var named = records.RowOf(index, decided, parent);
-                    var dropped = records.DroppedOf(index, decided, parent);
-                    if (named < 0 || (dropped >= 0 && (named == row || decided.Refused.ContainsKey(named))))
+                    var dropped = ParentRecords.DroppedWith(index, decided, parent);
+                    var isMoved = dropped.Any();
+                    if (isMoved && ((named >= 0 && decided.Refused.ContainsKey(named))
+                        || (named == row && dropped.Any(one => decided.StandingFor(one) == row))))
                     {
-                        continue; // no row of the batch, or a parent whose child is rejected
+                        continue; // a parent whose child is rejected
                     }
 
                     var column = parent.Lookup.Column;
                     if (!guarded.Contains(column))
                     {
-                        section.MovedOther += dropped >= 0 ? 1 : 0;
+                        // counted when the lookup has one parent; it may be a record, which is no row of the batch
+                        section.MovedOther += isMoved && (parent.Column.IsSourceId || records.Find(parent.Column, parent.Key)?.Count == 1) ? 1 : 0;
                         continue;
                     }
 
                     ExistingRecord? tied = decided.Records.TryGetValue(named, out var known) ? known : null;
-                    foreach (var (kind, reason) in ReasonsToConfirm(dropped >= 0, tied))
+                    foreach (var (kind, reason) in ReasonsToConfirm(isMoved, tied))
                     {
                         section.TakeUnconfirmed(table, staged.Position, column, kind);
-                        section.TakePair(kind == Section.Moved ? dropped : named);
+                        foreach (var pair in kind == Section.Moved ? dropped : [named])
+                        {
+                            section.TakePair(pair);
+                        }
+
                         await WarnAsync(column, StageCodes.MatchUnconfirmed, $"{column}: {reason}").ConfigureAwait(false);
                     }
                 }

@@ -55,6 +55,10 @@ public sealed class ParentRecords(IGenericEntityService dataverse, IOptions<Vali
         return found.Survivors.ContainsKey(row) ? row : -1;
     }
 
+    /// <summary>The dropped rows that have the key that <paramref name="parent"/> names, whatever else has it.</summary>
+    internal static IEnumerable<int> DroppedWith(KeyIndex index, DedupeResult found, NamedParent parent) =>
+        index.RowsWith(parent.Column, parent.Key).Where(found.Survivors.ContainsKey);
+
     /// <summary>Notes a key for the next <see cref="AskAsync"/>, unless it was noted before.</summary>
     internal void Want(KeyColumn column, string key)
     {
