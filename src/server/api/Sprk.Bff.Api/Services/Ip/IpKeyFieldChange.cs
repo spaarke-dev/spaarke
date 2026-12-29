@@ -615,8 +615,8 @@ internal static partial class IpKeyFieldChange
                 if (state.WriteAttempted)
                     await RestampRowsUnderAsync(entity, id, move.Restamper, logger, traceId).ConfigureAwait(false);
 
-                // The family was written and the owner step was not settled: the step after a re-file runs, as after a parent change
-                // (OwnerUnsettledAsync), unless the right is known to be back in the family it had. The answer stays as it is.
+                // The family was written and the owner step was not settled: the step after a re-file runs,
+                // unless the right is known to be back in the family it had. The answer stays as it is.
                 if (state is { Written: true, Resolution: null or { IsRefused: true } or { IsForbidden: true } }
                     && (await RightNowAsync(id, entities, clock ?? TimeProvider.System, logger, traceId).ConfigureAwait(false) is not { } now
                         || now.Family != stored.Values.GetValueOrDefault(IpFamilyInvariant.FamilyColumn) as Guid?))

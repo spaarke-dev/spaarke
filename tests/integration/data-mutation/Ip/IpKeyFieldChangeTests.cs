@@ -354,13 +354,21 @@ public partial class IpKeyFieldChangeTests
         _stamps.PatchesTo("sprk_event", EventUnderTheRight)
             .Select(p => p.Fields.TryGetValue(IpFamilyInvariant.StampColumn, out var v) && v is EntityReference r ? r.Id : Guid.Empty);
 
+    /// <summary>The stamp writes there were when the step after a re-file asked its first question.</summary>
+    private IReadOnlyList<Guid> _restampedBeforeTheStep = [];
+
     /// <summary>A real after-re-file step over an empty Dataverse: it runs and never throws (its own tests are the reconciler's).</summary>
     private Sprk.Bff.Api.Services.Access.SecureChildReconciler Children()
     {
         var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
         var entities = new Mock<IGenericEntityService>();
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Callback((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => _afterRefileQueries.Add(query))
+            .Callback((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) =>
+            {
+                if (_afterRefileQueries.Count == 0)
+                    _restampedBeforeTheStep = [.. EventRestamps()];
+                _afterRefileQueries.Add(query);
+            })
             .ReturnsAsync(new EntityCollection());
         var synchronizer = new Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer(entities.Object,
             new Sprk.Bff.Api.Tests.AccessControl.FakeRecordShareTable(),

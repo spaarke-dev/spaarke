@@ -338,6 +338,28 @@ public partial class IpKeyFieldChangeTests
         _afterRefileQueries.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task ApplyAsync_AFamilyMoveWhoseOwnerIsNotSettled_ReStampsTheRowsUnderTheRight_BeforeTheStepAfterARefile()
+    {
+        await AnswersAsBefore(FamilyMoveUnsettled("unsettled", OtherFamily), "unsettled");
+
+        _afterRefileQueries.Should().NotBeEmpty();
+        _restampedBeforeTheStep.Should().Equal([OtherFamily]);
+    }
+
+    /// <summary>Whether the family was written isn't known: the rows under the right are re-stamped by the right as it is, and the step after a re-file waits.</summary>
+    [Fact]
+    public async Task ApplyAsync_AFamilyWriteWhoseOutcomeIsNotKnown_RunsNoStepAfterARefile()
+    {
+        _caller.OnPatch = () => StoredRightRow["_sprk_familyid_value"] = OtherFamily.ToString("D");
+        _caller.PatchAnswer = DataverseUserResponse.Fail(503, DataverseUserClientErrorCodes.ServiceError, "Scripted.");
+
+        Problem(await SendTheWrite(familyMove: true), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.SaveNotConfirmed);
+
+        EventRestamps().Should().Equal([OtherFamily]);
+        _afterRefileQueries.Should().BeEmpty();
+    }
+
     /// <summary>Sent again once the right stands in the new family, the same change moves nothing: no reparent, and no second step.</summary>
     [Fact]
     public async Task ApplyAsync_TheSameFamilyMoveSentAgain_AfterAnUnsettledOwner_RunsNoSecondStep()
