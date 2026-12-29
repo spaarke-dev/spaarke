@@ -1,6 +1,6 @@
 # Current Task State — Spaarke Ontology Platform R1
 
-> **Last Updated**: 2026-12-28 (dev on build 108) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
+> **Last Updated**: 2026-12-29 (dev on build 109) (by context-handoff). Current state only. The previous version, verbatim, with all review detail up to
 > 2026-12-23: `notes/handoff-history/current-task-archive-2026-12-24.md`. Standing rules: [`CLAUDE.md`](CLAUDE.md) §3 and §6.
 > Decisions: `notes/decisions.md` (to D-243). Deferred work: `notes/defer-issues.md` (check the last DI number there before adding one).
 
@@ -15,10 +15,11 @@
 
 ## Dev BFF
 
-- **Live: build 108** = master `7d5e4db55a` (since 2026-12-28 19:50Z; watch passed, reported by the release coordinator). Previous: build
-  107 `c439983a87`. We agreed to 108 for our files: the fallback team in the import batch approval record (#4809) and four
-  `sprk_systemalert` rights on the role Spaarke Ontology Service (#4688).
-- **Waiting:** the coordinator checks on 2026-12-29 that the scheduled jobs recorded their runs overnight (#4688 wraps that store).
+- **Live: build 109** = master `edbca08cb3` (since 2026-12-29 02:19Z; watch passed, reported by the release coordinator). Previous: build
+  108 `7d5e4db55a`. No ontology-owned file changed in 109. The shared code we call was read; the intake, docketing, onboarding and
+  Outlook changes themselves were not reviewed.
+- **Waiting:** the coordinator checks on 2026-12-29 that the nightly signal jobs recorded their runs (#4688 wraps that store). The new
+  15-minute job `system-alert-sweep` logged success at 02:30Z and 02:45Z; its rows in the job run table have not been read yet.
 - Builds 101 to 107: the smaller ontology changes were read, no problem found. The large IP and onboarding additions to
   `DecisionRecordWriter.cs` were not reviewed in full at the build check.
 - #4566 needs the BFF **before** the Console and the rebuilt Create Matter / Create Project wizards. A BFF rollback to 99 or older must take
