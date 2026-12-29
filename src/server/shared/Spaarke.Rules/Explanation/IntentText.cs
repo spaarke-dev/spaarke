@@ -225,16 +225,18 @@ internal static class IntentText
     }
 
     /// <summary>
-    /// The standing instruction of the period, in plain words. <c>NONE</c> has several causes, so the text names none of them.
+    /// The standing instruction of the period, in plain words. <c>NONE</c> has several causes, so the text names none of them, but for a walk that ended at a
+    /// parent or family level: then it is what the period's Tasks say (<see cref="InstructionWalk.NotAppliedText"/>).
     /// Null is a plan stored before the plan carried the decision: not known, never the text of <c>NONE</c>. Pay automatically decides nothing for a
     /// period due before the service start, so the text then says from when it does; a period due on that date is in service.
     /// </summary>
     private static string StandingInstruction(RaiseRenewalIntent renewal) => renewal.StandingDecision switch
     {
         RenewalStandingDecision.PayAuto => "Standing instruction for this period: pay automatically"
-            + (CyclePlanner.TracedServiceStart(renewal) is { } start && start > renewal.DueDate ? ", from service start " + ExplanationFormat.Date(start) : string.Empty),
+            + (InstructionWalk.TracedServiceStart(renewal) is { } start && start > renewal.DueDate ? ", from service start " + ExplanationFormat.Date(start) : string.Empty),
         RenewalStandingDecision.DoNotRenew => "Standing instruction for this period: do not renew",
         RenewalStandingDecision.PaidOtherChannel => "Standing instruction for this period: paid by another channel",
+        RenewalStandingDecision.None when InstructionWalk.EndedAtRelatedLevel(renewal) => InstructionWalk.NotAppliedText,
         RenewalStandingDecision.None => "No standing instruction decides this period",
         null => "Standing instruction for this period: not known",
         _ => throw new ExplanationException("The standing decision is not one of the four the plan can hold."),

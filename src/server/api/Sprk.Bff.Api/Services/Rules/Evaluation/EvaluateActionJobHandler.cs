@@ -970,6 +970,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return await FailAsync(job, recorder, state, SettingsUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
         }
 
+        var earlier = state.Execution?.Intents; // Task 405ap: read before the next line replaces it.
         state.Execution = new RunExecution(ExecutionStarted);
 
         // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed. Task 405h: with what is written.
@@ -1001,7 +1002,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 // Task 411c R3 (uac-r2 ruling C): the job-verified right (the Action's own), which the executor stamps on every row it creates.
                 runId, payload.ActionEventId, rightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
                 FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones, RenewalInputs: state.RenewalInputs,
-                Caller: FactCaller.ForBackgroundRun()), ct).ConfigureAwait(false);
+                Caller: FactCaller.ForBackgroundRun(), EarlierIntents: earlier), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {

@@ -52,6 +52,7 @@ public sealed partial class DoNotRenewExecutionTests
     private static readonly Guid Run = Guid.Parse("405c0000-0000-4000-8000-0000000000a1");
     private static readonly Guid LaterRun = Guid.Parse("405c0000-0000-4000-8000-0000000000a2");
     private static readonly Guid Right = Guid.Parse("405c0000-0000-4000-8000-0000000000b1");
+    private static readonly Guid Parent = Guid.Parse("405c0000-0000-4000-8000-0000000000b0");
     private static readonly Guid Family = Guid.Parse("405c0000-0000-4000-8000-0000000000f1");
     private static readonly Guid App = Guid.Parse("405c0000-0000-4000-8000-0000000000ee");
     private static readonly Guid Person = Guid.Parse("405c0000-0000-4000-8000-0000000000cc");
@@ -733,8 +734,10 @@ public sealed partial class DoNotRenewExecutionTests
         return load.Index!.Content;
     }
 
-    /// <summary>The grant Action's plan for a large-entity US patent the client does not renew (the golden case <c>do-not-renew</c>'s facts).</summary>
-    private static OutcomePlan Plan(ReleaseBundleContent content, IReadOnlyList<OpenBlock>? openBlocks = null, int? lastRecordedPeriod = null)
+    /// <summary>The grant Action's plan for a large-entity US patent the client does not renew (the golden case <c>do-not-renew</c>'s facts), with <paramref name="instead"/>'s facts in
+    /// place of its own.</summary>
+    private static OutcomePlan Plan(
+        ReleaseBundleContent content, IReadOnlyList<OpenBlock>? openBlocks = null, int? lastRecordedPeriod = null, params (string Name, FactValue Value)[] instead)
     {
         var facts = new List<KeyValuePair<string, FactValue>>
         {
@@ -747,6 +750,7 @@ public sealed partial class DoNotRenewExecutionTests
             new("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
             new("asset.renewalInstruction.code", FactValue.OfText("DO_NOT_RENEW")),
             new("asset.renewalInstruction.fromPeriod", FactValue.Null),
+            new("asset.renewalInstruction.source", FactValue.OfText("RIGHT")),
         };
         facts.AddRange(lastRecordedPeriod is { } recorded
             ?
@@ -760,7 +764,7 @@ public sealed partial class DoNotRenewExecutionTests
         return Evaluator.Evaluate(new EvaluationContext
         {
             Action = new EvaluationAction { ActionId = Action.ToString("D"), TypeCode = "US.PAT.GRANTED", BaseDate = Grant },
-            Facts = FactSnapshot.Create(facts),
+            Facts = FactSnapshot.Create(facts.Where(f => instead.All(i => i.Name != f.Key)).Concat(instead.Select(i => KeyValuePair.Create(i.Name, i.Value)))),
             Rules = content.Rules.Where(r => r.Document.RuleKey == RuleKey).ToList(),
             Calendars = content.Calendars,
             Parameters = content.Parameters,
@@ -787,14 +791,16 @@ public sealed partial class DoNotRenewExecutionTests
     /// <param name="switchedOn">False: the switch is off, so the registry does not give the real handler (<c>HeldNoHandler</c>).</param>
     /// <param name="finalDelivery">The job's last delivery.</param>
     /// <param name="plannedNow">True: the plan was made from the renewal rows as they are now (task 405n), not before any row.</param>
+    /// <param name="check">The run is a check pass for this period.</param>
     private Task<PlanExecutionResult> ExecuteAsync(
         OutcomePlan plan, Guid run, IOutcomeHandler? renewal = null, ILogger<PlanExecutor>? log = null, bool switchedOn = true, bool finalDelivery = false,
-        bool plannedNow = false) =>
+        bool plannedNow = false, RenewalCheckPeriod? check = null) =>
         RenewalGuards.Executor(
                 new OutcomeHandlerRegistry([renewal ?? Handler(_world, switchedOn), new CreateTaskHandler()]),
                 _world, GateSettings.None, log, _world.Entities.Object, new RenewalInputsDouble(_world.Entities.Object, switchedOn), tasks: _world.Entities.Object)
             .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405c", plan, FinalDelivery: finalDelivery, OfficeZones: RenewalGuards.Zones,
-                RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right, n => plannedNow ? n with { Rows = _world.TrustedRenewals() } : n), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()), CancellationToken.None);
+                RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right, n => plannedNow ? n with { Rows = _world.TrustedRenewals() } : n), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun())
+            { CheckPeriod = check }, CancellationToken.None);
 
     /// <summary>
     /// The real RaiseRenewal handler over the real W3 and W5, counted. A <paramref name="standing"/> replaces the one in its answer; null leaves
@@ -882,6 +888,8 @@ public sealed partial class DoNotRenewExecutionTests
         private readonly ProcessLocalScheduledJobLease _lease = new();
         private readonly Dictionary<Guid, Entity> _renewals = [];
         private readonly Entity _right;
+        private Entity? _parent;
+        private Entity? _family;
         private readonly Entity _lapsed = new(IpStatusRules.ClosedReasonTable, Guid.NewGuid()) { ["sprk_code"] = IpRenewalDecisionWriter.LapsedClosedReasonCode };
 
         public World()
@@ -994,6 +1002,33 @@ public sealed partial class DoNotRenewExecutionTests
 
         public void SetInstruction(int choice) => _right[IpRenewalDecisionWriter.InstructionColumn] = new OptionSetValue(choice);
 
+        /// <summary>The right has no instruction of its own, and its parent's is <paramref name="choice"/>, from <paramref name="fromPeriod"/> on (null: no number).</summary>
+        public void SetParentInstruction(int choice, int? fromPeriod)
+        {
+            _right.Attributes.Remove(IpRenewalDecisionWriter.InstructionColumn);
+            _right[IpRenewalDecisionWriter.ParentColumn] = new EntityReference(IpRenewalPeriodWriter.RightTable, Parent);
+            _parent = new Entity(IpRenewalPeriodWriter.RightTable, Parent)
+            {
+                [IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(0),
+                [IpRenewalDecisionWriter.InstructionColumn] = new OptionSetValue(choice),
+                [IpRenewalDecisionWriter.FromPeriodColumn] = fromPeriod,
+            };
+        }
+
+        /// <summary>The same with the family in the parent's place.</summary>
+        public void SetFamilyInstruction(int choice, int? fromPeriod)
+        {
+            _right.Attributes.Remove(IpRenewalDecisionWriter.InstructionColumn);
+            _family = new Entity("sprk_ipfamily", Family)
+            {
+                [IpRenewalDecisionWriter.InstructionColumn] = new OptionSetValue(choice),
+                [IpRenewalDecisionWriter.FromPeriodColumn] = fromPeriod,
+            };
+        }
+
+        /// <summary>IP's clock.</summary>
+        public TimeProvider Clock { get; set; } = TimeProvider.System;
+
         /// <summary>The period row's outcome, as W5 left it.</summary>
         public int? RenewalOutcome() => _renewals.Values.Single().GetAttributeValue<OptionSetValue>("sprk_outcome")?.Value;
 
@@ -1022,7 +1057,7 @@ public sealed partial class DoNotRenewExecutionTests
         public IpRenewalPeriodWriter Writer() => new(
             Entities.Object, new RecordOwnershipResolverDouble(), _lease,
             new IpRenewalDecisionWriter(Entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriterIs),
-                Standing.WriteAsync, TimeProvider.System, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
+                Standing.WriteAsync, Clock, Shared.Ip.IpReinstatementSamples.NoneReader(), Shared.Ip.IpPeriodCloseSamples.NoStatements(), NullLogger<IpRenewalDecisionWriter>.Instance),
             Shared.Ip.IpReinstatementSamples.NoneReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
@@ -1072,11 +1107,11 @@ public sealed partial class DoNotRenewExecutionTests
         private IEnumerable<Entity> Table(string name) => name switch
         {
             EngineEventColumns.Table => Rows.Values,
-            IpRenewalPeriodWriter.RightTable => [_right],
+            IpRenewalPeriodWriter.RightTable => _parent is null ? [_right] : [_right, _parent],
             IpRenewalPeriodWriter.Table => _renewals.Values,
             IpRenewalDecisionWriter.RecordTable => Records.Values,
             IpStatusRules.ClosedReasonTable => [_lapsed],
-            "sprk_ipfamily" => [],
+            "sprk_ipfamily" => [_family ?? new Entity("sprk_ipfamily", Family)],
             _ => throw new InvalidOperationException($"Unexpected query of {name}"),
         };
 

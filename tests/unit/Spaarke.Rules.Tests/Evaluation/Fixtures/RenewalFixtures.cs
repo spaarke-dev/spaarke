@@ -82,12 +82,15 @@ internal static class RenewalFixtures
         ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
         ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
         ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+        ["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT"),
         ["asset.renewalInstruction.serviceStartDate"] = FactValue.Null,
         ["asset.renewalInstruction.belowFromPeriod.code"] = FactValue.Null,
         ["asset.renewalInstruction.belowFromPeriod.fromPeriod"] = FactValue.Null,
+        ["asset.renewalInstruction.belowFromPeriod.source"] = FactValue.Null,
         ["asset.renewalInstruction.belowFromPeriod.serviceStartDate"] = FactValue.Null,
         ["asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code"] = FactValue.Null,
         ["asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod"] = FactValue.Null,
+        ["asset.renewalInstruction.belowFromPeriod.belowFromPeriod.source"] = FactValue.Null,
         ["asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate"] = FactValue.Null,
         ["asset.renewal.lastRecordedPeriod"] = FactValue.Null,
         ["asset.renewal.lastPaidPeriod"] = FactValue.Null,
@@ -165,6 +168,11 @@ internal static class RenewalFixtures
         var facts = IpFactDocument.Read(document.RootElement).Facts;
         return facts.Names.ToDictionary(name => name, name => facts.TryGet(name, out var value) ? value : FactValue.Null, StringComparer.Ordinal);
     }
+
+    /// <summary>The facts with an instruction of the right's own, from a period on or for every period.</summary>
+    internal static Dictionary<string, FactValue> Instructed(this Dictionary<string, FactValue> facts, string code, long? from = null) =>
+        facts.With("asset.renewalInstruction.code", FactValue.OfText(code)).With("asset.renewalInstruction.source", FactValue.OfText("RIGHT"))
+            .With("asset.renewalInstruction.fromPeriod", from is { } period ? FactValue.OfInteger(period) : FactValue.Null);
 
     /// <summary>The facts with one replaced.</summary>
     internal static Dictionary<string, FactValue> With(this Dictionary<string, FactValue> facts, string name, FactValue value) =>

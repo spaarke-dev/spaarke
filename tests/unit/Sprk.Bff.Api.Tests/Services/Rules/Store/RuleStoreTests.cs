@@ -436,6 +436,7 @@ public sealed class RuleStoreTests
             ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
             ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
             ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT"),
             ["asset.renewalInstruction.serviceStartDate"] = FactValue.OfDate(new NodaTime.LocalDate(2040, 1, 1)),
             ["asset.dates.registration"] = FactValue.OfDate(new NodaTime.LocalDate(2026, 11, 3)),
             ["asset.renewal"] = FactValue.Null,

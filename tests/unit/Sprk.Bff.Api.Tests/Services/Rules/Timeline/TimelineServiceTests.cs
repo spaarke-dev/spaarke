@@ -212,7 +212,7 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
     [InlineData("period:1/do-not-pay", "", 2)]
     public async Task Right_DoNotRenew_ShowsBothAlternatives_UntilOneIsRecorded(string? recorded, string projected, int suppressed)
     {
-        using var fixtures = new GrantedPatentFixtures(document => document["renewalInstruction"]!["code"] = "DO_NOT_RENEW", (RightA, "2026-06-01"));
+        using var fixtures = new GrantedPatentFixtures(document => (document["renewalInstruction"]!["code"], document["renewalInstruction"]!["source"]) = ("DO_NOT_RENEW", "RIGHT"), (RightA, "2026-06-01"));
         var action = TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01");
         var h = recorded is null
             ? await GrantedAsync(fixtures, RightA, action)

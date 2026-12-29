@@ -106,6 +106,18 @@ public class RunDiagnosticsTests
         WithExecution(diagnostics, [new("i", "CreateTask", "Auto", "Applied", null)], null).Should().BeEmpty("a later delivery that applied it says so");
     }
 
+    [Fact(DisplayName = "405ap: a period that is not raised because an earlier planner made its plan is listed once, as the execution shows it, whatever the number of its intents; the run is completed with diagnostics")]
+    public void A_period_of_an_earlier_planner_is_listed_once()
+    {
+        const string code = "rules.exec.renewal_planner_too_old";
+        var shown = new RunDiagnostic(RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, "US-PAT-MAINT-FEE", "period:1", Code: code);
+
+        var kept = RunDiagnostics.WithExecution([], [new("i", "RaiseRenewal", "Auto", "NotChosen", code), new("j", "CreateTask", "Auto", "NotChosen", code)], null, [shown], out _);
+
+        kept.Should().Equal(shown);
+        RunDiagnostics.StatusOf(kept).Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+    }
+
     [Theory(DisplayName = "405ap: a Task that is not proven, or has another Task type, is listed once in a run: with its id when the execution shows the row; without one when no row, or only another one, is shown")]
     [InlineData("rules.exec.period_task_unproven")]
     [InlineData("rules.exec.period_task_other_type")]

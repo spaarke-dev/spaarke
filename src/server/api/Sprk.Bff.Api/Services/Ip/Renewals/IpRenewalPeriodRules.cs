@@ -61,9 +61,11 @@ internal enum IpRenewalDecisionKind
 /// (Warning <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>). <c>ZoneOnly</c>: an <see cref="IpRenewalDecisionKind.Update"/> of a row
 /// that differs in its office zone alone; the row's update then holds that column only. <c>SkippedOpen</c>: an
 /// <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a row that still has an open outcome and that a reinstatement left behind
-/// (<see cref="IpRenewalHistory.IsSkipped"/>): the period lapsed, and no standing instruction is applied to it.</remarks>
+/// (<see cref="IpRenewalHistory.IsSkipped"/>): the period lapsed, and no standing instruction is applied to it. <c>UpdatedOnceOpen</c>: the row is
+/// abandoned, so nothing of it is written, and it would be updated with this same period if it were open.</remarks>
 internal sealed record IpRenewalDecision(
-    IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false, bool ZoneOnly = false, bool SkippedOpen = false);
+    IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false, bool ZoneOnly = false, bool SkippedOpen = false,
+    bool UpdatedOnceOpen = false);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a): the pure rules of W3, the one-open-period invariant and the row identity. No I/O.
@@ -278,6 +280,11 @@ internal static class IpRenewalPeriodRules
         return row.Decision is null || !IpOfficeLocalDate.HasConfirmedZone(row.OfficeZoneId) ? sent : row.OfficeZoneId;
     }
 
+    /// <summary>Whether an OPEN <paramref name="row"/> already holds everything <paramref name="period"/> would write to it. THE comparison that tells a re-send
+    /// from an update.</summary>
+    internal static bool HoldsWhatIsSent(IpRenewalRow row, IpRenewalPeriod period) =>
+        EngineValuesMatch(row, period) && string.Equals(OfficeZoneAfter(row, period), row.OfficeZoneId, StringComparison.Ordinal);
+
     /// <summary>
     /// The W3 decision for <paramref name="period"/>, given the row at its id (if any) and the right's judged history, which holds that row when it
     /// counts. Both come from one read, as the application (<paramref name="me"/>). Shape is checked first (<see cref="ShapeProblem"/>), then the
@@ -304,7 +311,7 @@ internal static class IpRenewalPeriodRules
             var skipped = IpRenewalHistory.IsSkipped(atId, history.SkippedThroughPeriod);
             if (IpFactCodes.IsOpenOutcome(atId.Outcome) && !skipped)
             {
-                return matches && string.Equals(OfficeZoneAfter(atId, period), atId.OfficeZoneId, StringComparison.Ordinal)
+                return HoldsWhatIsSent(atId, period)
                     ? new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode)
                     : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode,
                         Restored: TouchedByOthers(atId, me) && (!matches || IpOfficeLocalDate.HasConfirmedZone(atId.OfficeZoneId)), ZoneOnly: matches);
@@ -312,14 +319,17 @@ internal static class IpRenewalPeriodRules
 
             // Not open (recorded, not payable, cancelled, or left behind by a reinstatement): history stays. The same values are a re-send; other
             // values are refused. A row that is not recorded (contract 1.3.0) makes a re-send of it the engine re-planning a dead period: said.
+            // An abandoned one can be opened again by the standing hand-off: whether it would then be updated is judged as for an open, undecided row.
+            var updatedOnceOpen = atId.Outcome == IpFactCodes.OutcomeAbandoned && !skipped && !HoldsWhatIsSent(atId with { Outcome = null, Decision = null }, period);
             if (matches)
             {
                 return new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode,
-                    ClosedReplanned: !IpFactCodes.IsRecordedOutcome(atId.Outcome), SkippedOpen: skipped && IpFactCodes.IsOpenOutcome(atId.Outcome));
+                    ClosedReplanned: !IpFactCodes.IsRecordedOutcome(atId.Outcome), SkippedOpen: skipped && IpFactCodes.IsOpenOutcome(atId.Outcome),
+                    UpdatedOnceOpen: updatedOnceOpen);
             }
 
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse,
-                IpFactCodes.IsRecordedOutcome(atId.Outcome) ? PeriodRecordedCode : PeriodNotOpenCode);
+                IpFactCodes.IsRecordedOutcome(atId.Outcome) ? PeriodRecordedCode : PeriodNotOpenCode, UpdatedOnceOpen: updatedOnceOpen);
         }
 
         // No row at the id: the invariant over the rows that count. The fact document is built from the same judgement, so the engine plans from

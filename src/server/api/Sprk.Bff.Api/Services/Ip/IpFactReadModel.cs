@@ -3,12 +3,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using NodaTime;
 using Spaarke.Dataverse.Ip;
+using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.12.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.13.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
 /// </summary>
@@ -24,7 +25,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// links, null with no claim (never the filing date). <c>dates.nationalPhaseEntry</c> is null on every route except
 /// <c>PCT_NATIONAL_PHASE</c> and <c>REGIONAL_PCT_PHASE</c> and never falls back to the filing date (1.4.0). <c>status.closedReasonContinued</c>
 /// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpPartyRules.CurrentOwners"/>: a right's own rows of a
-/// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>), by <see cref="IpFactCodes.InstructionChain"/> (1.6.0, task 064c-1: the resolver W5 also uses; <c>belowFromPeriod</c> is what resolves before the from-period). <c>renewalScope</c>
+/// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>), by <see cref="IpFactCodes.InstructionChain"/> (1.6.0, task 064c-1: the resolver W5 also uses; <c>belowFromPeriod</c> is what resolves before the from-period; <c>endedBy</c>, 1.13.0, is the parent or family level that ends the look-up). <c>renewalScope</c>
 /// (1.5.0, task 064h) resolves right, then family, then <c>ENGINE_MANAGED</c> (<c>DEFAULT</c>), by the helper W3 and W5 use; an unknown value is <c>OFF</c>.</para>
 /// <para><b>Filing dates (1.11.0, 1.12.0).</b> Every filing date of the document (<c>dates.filing</c>, <c>parent.dates.filing</c>, <c>parentChain[].filingDate</c>, a
 /// link's <c>date</c> and the earliest priority made from it) is the one <see cref="IpFilingDateFact.Judge"/> gives, never the stored column.
@@ -48,7 +49,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.12.0";
+    internal const string ContractVersion = "1.13.0";
 
     /// <summary>What <c>unavailableFacts</c> holds when the right's latest reinstatement record is not one to be used.</summary>
     internal const string ReinstatementPath = "renewal.reinstatement";
@@ -182,7 +183,7 @@ internal static class IpFactReadModel
                 ["filingBatchId"] = Text(right.FilingBatchId),
                 ["targetFilingDate"] = Date(right.TargetFilingDate),
             },
-            ["renewalInstruction"] = InstructionNode(InstructionChainOf(world)),
+            ["renewalInstruction"] = InstructionOf(world),
             ["renewalScope"] = RenewalScopeNode(world),
         };
 
@@ -427,6 +428,19 @@ internal static class IpFactReadModel
     }
 
     /// <summary>
+    /// The document's <c>renewalInstruction</c>: the levels as stored (<see cref="InstructionNode"/>) and, on the top object only, <c>endedBy</c>
+    /// (contract 1.13.0, §1.12), the parent or family level that ends the look-up. The member is left out when no such level does.
+    /// </summary>
+    private static JsonObject InstructionOf(IpFactWorld world)
+    {
+        var levels = InstructionLevelsOf(world);
+        var node = InstructionNode(IpFactCodes.InstructionChain(levels));
+        if (IpFactCodes.InstructionEnd(levels) is { } end && InstructionWalk.RelatedLevelThatEnds(end.Source, end.FromPeriod) is { } endedBy)
+            node["endedBy"] = endedBy;
+        return node;
+    }
+
+    /// <summary>
     /// Contract 1.6.0, §1.12 (task 064c-1): the standing instruction as <see cref="IpFactCodes.InstructionChain"/> resolves it, the SAME resolver W5 uses.
     /// The top is the first level (right, procedural parent, family) that holds an instruction, as in 1.5.0. <c>belowFromPeriod</c> is what resolves
     /// for the periods before its from-period, nested at most <see cref="IpFactCodes.MaxInstructionDepth"/> levels. Every level has the same members;
@@ -441,19 +455,19 @@ internal static class IpFactReadModel
         ["belowFromPeriod"] = c.BelowFromPeriod is { } below ? InstructionNode(below) : null,
     };
 
-    /// <summary>The instruction levels of the document's right as resolved: what the document gives, and what its reader logs about it.</summary>
-    internal static IpInstructionChain InstructionChainOf(IpFactWorld world)
+    /// <summary>The instruction levels of the document's right, in resolution order: what the document gives, and what its reader logs about them.</summary>
+    internal static IReadOnlyList<IpInstructionLevel> InstructionLevelsOf(IpFactWorld world)
     {
         ArgumentNullException.ThrowIfNull(world);
         var right = world.Subject;
         var parent = right.ParentId is { } parentId ? world.Rights.GetValueOrDefault(parentId) : null;
         var family = right.FamilyId is { } familyId ? world.Families.GetValueOrDefault(familyId) : null;
-        return IpFactCodes.InstructionChain(
+        return
         [
             new(IpFactCodes.InstructionSourceRight, right.RenewalInstruction, right.RenewalInstructionFromPeriod, right.RenewalServiceStartDate),
             new(IpFactCodes.InstructionSourceParent, parent?.RenewalInstruction, parent?.RenewalInstructionFromPeriod, parent?.RenewalServiceStartDate),
             new(IpFactCodes.InstructionSourceFamily, family?.RenewalInstruction, family?.RenewalInstructionFromPeriod, family?.RenewalServiceStartDate),
-        ]);
+        ];
     }
 
     /// <summary>
@@ -873,9 +887,9 @@ internal static class IpFactCodes
     };
 
     // The three levels a renewal instruction can sit on, in the order they are resolved (contract 1.6.0, §1.12), and the answer when none holds one.
-    internal const string InstructionSourceRight = "RIGHT";
-    internal const string InstructionSourceParent = "PARENT";
-    internal const string InstructionSourceFamily = "FAMILY";
+    internal const string InstructionSourceRight = InstructionWalk.Right;
+    internal const string InstructionSourceParent = InstructionWalk.Parent;
+    internal const string InstructionSourceFamily = InstructionWalk.Family;
     internal const string InstructionSourceDefault = "DEFAULT";
 
     /// <summary>The instruction a right resolves when no level holds one (<c>ASK</c>, source <c>DEFAULT</c>).</summary>
@@ -886,6 +900,9 @@ internal static class IpFactCodes
     /// instruction and covers its periods; it decides nothing. Not <c>ASK</c>, so a reader can tell it from a real one.
     /// </summary>
     internal const string InstructionUnknownCode = "UNKNOWN";
+
+    /// <summary>What the log says of a level that ends the look-up (<see cref="InstructionEnd"/>). Never a code of the document.</summary>
+    internal const string InstructionEndedCode = "LOOKUP_ENDED";
 
     /// <summary>
     /// The most levels a resolution (and so the fact document's <c>belowFromPeriod</c> nesting) ever holds: right, procedural parent, family. A
@@ -898,27 +915,47 @@ internal static class IpFactCodes
     /// W5's standing derivation, and the governed set and W3's cross-check of the later 064c slices all call it; no other code resolves the levels.
     /// For period N it takes the first level, in the order given (right, procedural parent, family), that holds an instruction whose from-period is
     /// null (it applies to every period) or at most N. A level that holds an instruction with N before its from-period passes the period to
-    /// the next level up. When no level qualifies the answer is <c>ASK</c> (<c>DEFAULT</c>). An unknown option value on a level is
+    /// the next level up. A level reached that ends the look-up (<see cref="InstructionWalk.EndsAt"/>, contract 1.13.0) is neither used nor passed. Then,
+    /// and when no level qualifies, the answer is <c>ASK</c> (<c>DEFAULT</c>) with no from-period and no service start date. An unknown option value on a level is
     /// <see cref="InstructionUnknownCode"/> with that level's source, from-period and service start date (it holds an instruction; it decides nothing).
     /// </summary>
     internal static IpInstructionAt InstructionFor(IReadOnlyList<IpInstructionLevel> levels, int period)
     {
+        return LookUp(levels, period) is { Level: { } level, Ends: false }
+            ? new IpInstructionAt(InstructionCodeOf(level.Instruction), level.Source, level.FromPeriod, level.ServiceStartDate)
+            : new IpInstructionAt(InstructionDefaultCode, InstructionSourceDefault, null, null);
+    }
+
+    /// <summary>
+    /// The level that ends the look-up for <paramref name="period"/> (contract 1.13.0, §1.12), as <see cref="InstructionFor"/> walks it; null when none does.
+    /// Without a period: the first level that ends it for any period, which is the one that ends it for the first.
+    /// </summary>
+    internal static IpInstructionLevel? InstructionEnd(IReadOnlyList<IpInstructionLevel> levels, int period = 1) =>
+        LookUp(levels, period) is { Ends: true } end ? end.Level : null;
+
+    /// <summary>The level where the look-up for <paramref name="period"/> stops, and whether it ends there or the level covers the period; no level when it
+    /// passes them all.</summary>
+    private static (IpInstructionLevel? Level, bool Ends) LookUp(IReadOnlyList<IpInstructionLevel> levels, int period)
+    {
         foreach (var level in HoldingInstruction(levels))
         {
+            if (InstructionWalk.EndsAt(level.Source, level.FromPeriod))
+                return (level, true);
             if (level.FromPeriod is not { } from || period >= from)
-                return new IpInstructionAt(InstructionCodeOf(level.Instruction), level.Source, level.FromPeriod, level.ServiceStartDate);
+                return (level, false);
         }
 
-        return new IpInstructionAt(InstructionDefaultCode, InstructionSourceDefault, null, null);
+        return (null, false);
     }
 
     /// <summary>
     /// The fact document's reading of the same rule for every period at once (contract 1.6.0): the first level holding an instruction (whatever its
     /// from-period), and, when that level starts after period 1, <see cref="IpInstructionChain.BelowFromPeriod"/> built the same way from the
-    /// levels above it. A level with no from-period, or from-period 1 (or less), applies to every period: nothing is below it, and the chain
+    /// levels above it. A level with no from-period, or from-period 1, applies to every period: nothing is below it (nor below a lower one), and the chain
     /// ends. Where the chain ends on a level that starts after period 1, the periods before it resolve <c>ASK</c> (<c>DEFAULT</c>) and the
     /// chain does not say so (the default is not a level). At most <see cref="MaxInstructionDepth"/> levels deep. Reading the chain at period
-    /// N (the first node that covers N, else ASK) is exactly <see cref="InstructionFor"/>.
+    /// N (the first node that covers N, unless a node reached before it ends the look-up, <see cref="InstructionWalk.EndsAt"/>; else ASK) is exactly
+    /// <see cref="InstructionFor"/>: the chain holds every level as stored, also one that ends the look-up and the levels behind it.
     /// </summary>
     internal static IpInstructionChain InstructionChain(IReadOnlyList<IpInstructionLevel> levels)
     {

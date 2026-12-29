@@ -106,10 +106,56 @@ public sealed class ExpectedRenewalTests
     [Fact(DisplayName = "Do not renew gives both sides of the period, each Task marked with its side")]
     public void DoNotRenew_BothSides()
     {
-        var fee = Of(Patent("2023-08-15").With("asset.renewalInstruction.code", "DO_NOT_RENEW"), PatentSlot);
+        var fee = Of(Patent("2023-08-15").Instructed("DO_NOT_RENEW"), PatentSlot);
         Assert.Equal(
             [("period:1/do-not-pay", (PlanAlternative?)PlanAlternative.DoNotPayRecord), ("period:1/due", PlanAlternative.OpenTasks)],
             fee.Tasks.Select(t => (t.MemberKey, t.Alternative)));
+    }
+
+    [Theory(DisplayName = "405ap: for a period whose walk ended at a parent or family level the expected period has the decision and the Tasks of the plan; asked twice of the same facts, it is the same period with the same fingerprint")]
+    [InlineData("PARENT", "DO_NOT_RENEW")]
+    [InlineData("PARENT", "PAY_AUTO")]
+    [InlineData("FAMILY", "DO_NOT_RENEW")]
+    [InlineData("FAMILY", "PAY_AUTO")]
+    public void AWalkThatEnded_ExpectsWhatIsPlanned(string source, string code)
+    {
+        var facts = Patent("2023-08-15").Instructed(code, 10).With("asset.renewalInstruction.source", source);
+        var rule = Variant(ContentRule("US-PAT-MAINT-FEE"), "US-PAT-MAINT-FEE-ASKED", r =>
+        {
+            r["cycle"]!["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+            r["cycle"]!["instructionLead"] = "P1M";
+            r["cycle"]!["instructionCloseMode"] = "confirm";
+        });
+        var right = Right(facts, [rule]);
+        var plan = Evaluator.Evaluate(Context(Action("US.PAT.GRANTED", Date("2023-08-15")), right.Facts, right.Rules));
+        var raise = Assert.Single(plan.Intents.OfType<RaiseRenewalIntent>());
+
+        var (first, second) = (Slot(ExpectedRenewal.For(right), PatentSlot), Slot(ExpectedRenewal.For(Right(facts, [rule])), PatentSlot));
+
+        foreach (var expected in new[] { first, second })
+        {
+            Assert.Equal((ExpectedRenewalStatus.Planned, 1, "NONE"), (expected.Status, expected.Period, expected.StandingDecision));
+            Assert.Equal((raise.PeriodNumber, raise.DueDate, raise.StandingDecision), (expected.Period, expected.DueDate, expected.StandingDecision));
+            Assert.Equal(["period:1/instruction", "period:1/due"], expected.Tasks.Select(t => t.MemberKey));
+            Assert.Equal(
+                plan.Intents.OfType<CreateTaskIntent>().Select(t => (t.MemberKey, t.TypeCode, (LocalDate?)t.DueDate, t.Alternative)),
+                expected.Tasks.Select(t => (t.MemberKey, t.TypeCode, (LocalDate?)t.DueDate, t.Alternative)));
+            Assert.Empty(expected.Review);
+        }
+
+        string Fingerprint() => RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+        {
+            Slot = PatentSlot,
+            ReleaseContentHash = "sha256:" + new string('a', 64),
+            Facts = Snapshot(facts),
+            RecordedDate = null,
+            Period = first.Period,
+            PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+            History = RenewalHistory.Of([]),
+            ParentHistoryUnreadable = false,
+        }).Value!;
+        Assert.NotNull(Fingerprint());
+        Assert.Equal(Fingerprint(), Fingerprint());
     }
 
     [Fact(DisplayName = "The dates a stand-in stands on are the dates every catalog, the drafts' too, says its Action records, for exactly the five milestones")]

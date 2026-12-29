@@ -62,6 +62,7 @@ public sealed class CycleScheduleTests
             ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
             ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
             ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT"),
             ["asset.renewalInstruction.serviceStartDate"] = FactValue.Null,
             ["asset.renewalInstruction.belowFromPeriod"] = FactValue.Null,
         };
@@ -195,6 +196,7 @@ public sealed class CycleScheduleTests
         ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
         ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
         ("asset.renewalInstruction.fromPeriod", FactValue.Null),
+        ("asset.renewalInstruction.source", FactValue.OfText("DEFAULT")),
     ]);
 
     [Fact(DisplayName = "AC-2: a US trademark gets its Section 8/15 declaration Task and its Section 8/9 renewal Task")]
@@ -361,7 +363,7 @@ public sealed class CycleScheduleTests
             c["instructionLead"] = "P1M";
             c["instructionCloseMode"] = "quick";
         });
-        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.code", FactValue.OfText("PAY_AUTO")), ("asset.renewalInstruction.fromPeriod", FactValue.OfInteger(1))]);
+        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.code", FactValue.OfText("PAY_AUTO")), ("asset.renewalInstruction.fromPeriod", FactValue.OfInteger(1)), (InstructionSource, FactValue.OfText("RIGHT"))]);
         var plan = Run(rule, facts);
         Assert.DoesNotContain("period:1/instruction", Tasks(plan).Keys);
         Assert.Equal(Date("2027-01-15"), Raise(plan).InstructionDeadline);
@@ -624,6 +626,7 @@ public sealed class CycleScheduleTests
         ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
         ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
         ("asset.renewalInstruction.fromPeriod", FactValue.Null),
+        ("asset.renewalInstruction.source", FactValue.OfText("DEFAULT")),
     ]);
 
     public static TheoryData<string?, string> TrademarkOrigins() => new()
@@ -1286,7 +1289,7 @@ public sealed class CycleScheduleTests
     private static FactSnapshot ServiceStartFacts(string serviceStart, string instruction)
     {
         const string Fact = "asset.renewalInstruction.serviceStartDate";
-        var facts = Patent(Date("2024-09-18"), 3, 3, extra: [(InstructionCode, FactValue.OfText(instruction))]);
+        var facts = Patent(Date("2024-09-18"), 3, 3, extra: [(InstructionCode, FactValue.OfText(instruction)), (InstructionSource, FactValue.OfText("RIGHT"))]);
         return serviceStart switch
         {
             "missing" => Without(facts, Fact),
@@ -1349,6 +1352,7 @@ public sealed class CycleScheduleTests
     private const string ScopeCode = "asset.renewalScope.code";
     private const string InstructionCode = "asset.renewalInstruction.code";
     private const string InstructionFrom = "asset.renewalInstruction.fromPeriod";
+    private const string InstructionSource = "asset.renewalInstruction.source";
 
     /// <summary>The maintenance rule with an instruction Task type, reminders and assignee roles: everything a closed record must not carry over.</summary>
     private static JsonObject Instructed() => Maintenance(c =>
@@ -1362,7 +1366,8 @@ public sealed class CycleScheduleTests
 
     private static FactSnapshot Scoped(string scope, string instruction = "ASK", long? from = null, long? lastRecorded = null, long? lastPaid = null, long? open = null) =>
         Patent(Date("2023-08-15"), lastRecorded, lastPaid, open,
-            [(ScopeCode, FactValue.OfText(scope)), (InstructionCode, FactValue.OfText(instruction)), (InstructionFrom, Int(from))]);
+            [(ScopeCode, FactValue.OfText(scope)), (InstructionCode, FactValue.OfText(instruction)), (InstructionFrom, Int(from)),
+                (InstructionSource, FactValue.OfText(instruction == "ASK" && from is null ? "DEFAULT" : "RIGHT"))]);
 
     private static IEnumerable<string> Members(OutcomePlan plan) => plan.Intents.Select(i => i.MemberKey);
 
@@ -1510,7 +1515,7 @@ public sealed class CycleScheduleTests
             var decision = "\"standingDecision\":\"" + (instruction == "ASK" ? "NONE" : instruction) + "\",";
             var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
             Assert.Contains(decision, json, StringComparison.Ordinal);
-            const string level = "{\"name\":\"asset.renewalInstruction.code\",\"value\":\"PAY_AUTO\"},{\"name\":\"asset.renewalInstruction.fromPeriod\"},";
+            const string level = "{\"name\":\"asset.renewalInstruction.code\",\"value\":\"PAY_AUTO\"},{\"name\":\"asset.renewalInstruction.fromPeriod\"},{\"name\":\"asset.renewalInstruction.source\",\"value\":\"RIGHT\"},";
             Assert.Equal(instruction == "ASK" ? 0 : plan.Intents.Count, json.Split(level).Length - 1);
             var before = json.Replace(decision, string.Empty, StringComparison.Ordinal).Replace(level, string.Empty, StringComparison.Ordinal);
             Assert.Equal(EligiblePlanHashBefore405f, HashOf(before));
@@ -1557,7 +1562,7 @@ public sealed class CycleScheduleTests
         Assert.Equal(["period:3", "period:3/due"], Members(Plan(2, 2, 3)));
 
         // A do-not-renew period that IP recorded as abandoned plans nothing more: the record Task is not planned twice.
-        Nothing(PlanDiagnosticKind.Abandoned, Run(Annuity(), Patent(Date("2024-09-18"), 3, 2, extra: [(InstructionCode, FactValue.OfText("DO_NOT_RENEW"))]), baseDate: Date("2024-09-18")));
+        Nothing(PlanDiagnosticKind.Abandoned, Run(Annuity(), Patent(Date("2024-09-18"), 3, 2, extra: [(InstructionCode, FactValue.OfText("DO_NOT_RENEW")), (InstructionSource, FactValue.OfText("RIGHT"))]), baseDate: Date("2024-09-18")));
     }
 
     // ── re-entry through the completion Action (task 108) ───────────────────────────────────────────────────────────

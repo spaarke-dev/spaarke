@@ -79,6 +79,12 @@ internal enum RenewalInputsAnswer
     /// has no agreed meaning for the next one. Nothing is written, in both positions of the renewal switch. Another read would say the same.
     /// </summary>
     CancelledBefore,
+
+    /// <summary>
+    /// The plan is of a planner before <see cref="RenewalInputsFingerprint.InstructionSourcePlanner"/>, which did not ask where an instruction comes from (task 405ap): no
+    /// renewal is raised from it. Another read would say the same.
+    /// </summary>
+    PlannerTooOld,
 }
 
 /// <summary>Which planner made a plan, next to this version's own.</summary>
@@ -473,7 +479,8 @@ internal class RenewalInputsReader
     /// <summary>
     /// What <see cref="PlanExecutionRequest.RenewalInputs"/> are worth now for one period of one rule, from one read, and what the period's own row says. A
     /// read that faults is thrown. A row with an outcome this build does not know is answered as such, and nothing is compared. A period after a cancelled one
-    /// that nothing settles is answered as such whatever the recorded inputs say; the period's own cancelled row answers by itself.
+    /// that nothing settles is answered as such whatever the recorded inputs say; the period's own cancelled row answers by itself. That no renewal is raised from the
+    /// plan of too old a planner is not said here: the pass before the raise has said it (task 405ap).
     /// </summary>
     /// <param name="request">The plan's run, its recorded inputs and the background run to read the facts as.</param>
     /// <param name="ruleKey">The rule whose plan holds the period.</param>
@@ -493,18 +500,25 @@ internal class RenewalInputsReader
         if (now is not null && row != IpRenewalPeriodRowState.Cancelled && CancelledBefore(now, period) is { } cancelled)
             return new RenewalInputsNow(row, RenewalInputsAnswer.CancelledBefore, UnknownRows: cancelled);
 
-        if (WithoutReading(request.RenewalInputs, ruleKey, period) is { } known)
+        if (WithoutReading(request.RenewalInputs, ruleKey, period, anyPlanner: true) is { } known)
             return known with { Row = row };
         var inputs = Compare(request.RenewalInputs, ruleKey, period, request.RightId, now).Inputs;
         return new RenewalInputsNow(row, inputs, UnknownRows: inputs == RenewalInputsAnswer.NeighbourUnknown ? UnknownNeighbours(now!, period) : null);
     }
 
     /// <summary>
-    /// The answer <paramref name="recorded"/> gives by itself for one period of one rule, whatever is read now: no entry, an entry in another text, or an
+    /// The answer <paramref name="recorded"/> gives by itself for one period of one rule, whatever is read now: a planner no renewal is raised from any more
+    /// (task 405ap), before every other answer about a recorded plan; no entry, an entry in another text, or an
     /// entry that says why it has no fingerprint. Null: the inputs of now decide. Its row state is not one: the caller reads it.
     /// </summary>
-    internal static RenewalInputsNow? WithoutReading(RenewalInputs? recorded, string ruleKey, int period)
+    /// <param name="recorded">What the plan recorded.</param>
+    /// <param name="ruleKey">The rule whose plan holds the period.</param>
+    /// <param name="period">The period.</param>
+    /// <param name="anyPlanner">True: the planner's number is no answer, and the inputs are compared under it. For every write that is not a raise.</param>
+    internal static RenewalInputsNow? WithoutReading(RenewalInputs? recorded, string ruleKey, int period, bool anyPlanner = false)
     {
+        if (!anyPlanner && recorded is { PlannerNumber: < RenewalInputsFingerprint.InstructionSourcePlanner })
+            return new RenewalInputsNow(default, RenewalInputsAnswer.PlannerTooOld);
         if (EntryOf(recorded, ruleKey, period) is not { } entry)
             return new RenewalInputsNow(default, RenewalInputsAnswer.Changed);
         if (!IsComparable(recorded!))
@@ -550,7 +564,7 @@ internal class RenewalInputsReader
 
     private static RenewalInputsAnswer InputsOf(RenewalInputs? recorded, string ruleKey, int period, Guid rightId, RenewalInputsRead? now)
     {
-        if (WithoutReading(recorded, ruleKey, period) is { } known)
+        if (WithoutReading(recorded, ruleKey, period, anyPlanner: true) is { } known)
             return known.Inputs;
         var planned = EntryOf(recorded, ruleKey, period)!;
         if (now is null

@@ -1,33 +1,35 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-29 (base date lock landed as 3783b8d92d; 064c-4 waits for the join).
+> **Last Updated**: 2026-12-29, evening (renewal step landed; `IpRightTypeAndParent` built and in review).
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | 064c-4 (numbered levels and withdrawal), then the lock target `IpRightTypeAndParent` |
-| **Step** | Base date lock LANDED: 3783b8d92d2d4b9587818648ffe3fe8db657d5b3 on origin (not on master, nothing on DEV). 064c-4: our part is 4143fa7912f9ba37d1e8f1c07d2c09cdb53285bf on `ip-r1/064c4-numbered-levels` (`C:\wt\ipeurev`, LOCAL ONLY), agreed by rules-engine-r1; its ArchTests filter writes to `C:\wt\ipw-arch.log` |
-| **Next Action** | (1) rules-engine-r1 joins (3783b8d92d + 4143fa7912 + its 5676ead920) and adds the joint test; then two Opus passes, one complete run, full SHA to uac-r2, land. (2) Meanwhile: next slice `IpRightTypeAndParent` (sections p, r, t; settle slice 4f with data-onboarding-r1) on a branch from the work branch. (3) Ask the owner when this branch goes to master: the lock on DEV needs a build with this code; merge origin/master first. Remove `C:\wt\ippct3` with the safe script |
-| **Plan** | Shared notes, both PRIVATE, later sections win: `ip-base-date-columns-lock-2026-12-28.md` (a to t), `064c4-smaller-first-version-2026-12-28.md` |
-| **Work branch** | `work/spaarke-ip-module-r1`: aa6224cca5 holds the European filing date (contract 1.12.0) and the joined head of rules-engine-r1 (405ap S1, 405am, planner 7; complete run clean, uac-r2 agreed, master up to ea08a26ec2). **Never rebase or force-push** |
+| **Task** | Lock target `IpRightTypeAndParent` |
+| **Step** | Built; both Opus passes on 5d6486530e are done, nothing serious. `C:\wt\iptype` (`ip-r1/type-and-parent-lock`, LOCAL ONLY). field-mapping-r1 agreed; uac-r2 answered the four questions (private note, section 13) |
+| **Next Action** | Merge this branch into `ip-r1/type-and-parent-lock`; fix list F1 to F11 (private note, section 14); re-check of the fix diff; one complete run with size, Pester and UI tests; full SHA to uac-r2; tell rules-engine-r1 before it lands. Nothing on DEV |
+| **Plan** | Shared notes, PRIVATE, later sections win: `ip-type-and-parent-lock-2026-12-29.md` (1 to 14), `ip-base-date-columns-lock-2026-12-28.md` (p, r, t) |
+| **Work branch** | `work/spaarke-ip-module-r1`: 3e3e553c89 holds the renewal step (contract 1.13.0, planner 8; complete run clean but one time-out that passes alone, uac-r2 agreed). **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7` |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
 | **Owner's go** | Finished pieces land on this branch without asking (2026-12-23). The move of this branch to master, deploys and live steps each need a go |
 
 ## Order of the next items
 1. The second lock target `IpRightTypeAndParent` with the rests of sections r and t (section p; settle slice 4f with data-onboarding-r1).
+1a. Right after it: `DecidedOn` on the renewal writers' standing answer, which rules-engine-r1 waits for (private note `064c4-smaller-first-version`, last section). Own branch, SHA to that session.
+1b. A right can't become its own parent, directly or in a circle: own small slice (private note, section 13), before the first IP role outside DEV.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Design to rules-engine-r1 and uac-r2 together, before uac-r2's delete route.
 4. Registration, publication and design numbers together with the grant and registration dates and the priority statement (`asset.priorityClaim.code`): `ip-registration-number-task-2026-12-28.md` (PRIVATE until rre-408b says 511 is through; then file it). Tell rre-408b and data-onboarding-r1 when it has landed.
 5. Slice A of the lapse design (with DEF-64, #4860), contract text first (it holds `ClosingsAsync`, which rules-engine-r1 waits for): list at the end of `lapse-ip-answer-two-writes-2026-12-25.md`; binding notes `405ah-*` (PRIVATE). Then routine close and reopen, chain, leases, delete entry, raise, dialog (optional day the right ended), answer route.
-6. 064c-4 (above; PRIVATE until the code lands): lands together with rules-engine-r1's planner 8 on one joined head, one complete run, two Opus passes, uac-r2 reads that head.
+6. How a right's family is changed is decided before the renewal switch goes on: a short shape to uac-r2 before code (private note, section 12).
 7. IpRenewalRow lock with the role lines for sprk_iprenewal and the two-way guard (DEF-51); 064c-2 with the shared check of renewal values (`ip-onboarding-renewal-values-2026-12-28.md`; tell data-onboarding-r1 its name before its slice 4f); 064c-3; 064c-5.
 8. Administrators' list step 2: own design, to uac-r2 and rules-engine-r1 first.
 9. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + 56; DEF-46 A to D; 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; DEF-63; page 043; task 031 (ask uac-r2 for the reasons of its two conditions first); #4023 before customers. On hold: 064f, 064g-2.
 10. Shared library `Spaarke.Rules.Data`: rre-t414 sends its list after S8 and slice A.
-11. Remove finished worktrees with the safe script: ippct3 after the lock, ipeurev after 064c-4. `C:\wt\ipzone` is an unusable partial checkout git no longer knows; `C:\wt\ipsrc` (12b654822c) is not on master: check whether its work arrived another way first.
+11. Remove finished worktrees with the safe script: iptypes and iptype after the lock. `C:\wt\ipzone` is an unusable partial checkout git no longer knows; `C:\wt\ipsrc` (12b654822c) is not on master: check whether its work arrived another way first.
 
 ## DEV and releases
 - All release conditions: `notes/release-order.md`. DEV runs build 106.
@@ -42,7 +44,7 @@
 Ask the owner. Tell rules-engine-r1, provisioning-r1 and the Release coordinator. Release note: with every switch off, accepting a held renewal date can answer "waiting"; recalculation, apply, rollback, acceptance and the timeline read the statements about renewal periods closed by mistake, and a read that fails stops or defers them. Hand close: never run in a browser or against a real BFF yet; reinstatement form: one run against a real BFF on DEV first.
 
 ## Open owner questions
-None open. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
+OPEN (asked 2026-12-29, asked anew after the renewal step landed): this branch to master 1. now (recommended), 2. after `IpRightTypeAndParent`. Later: should a correction of the closed reason be refused when the renewals show a lapsed period; is the date required when a right moves to granted or registered (proposed: remind only); who is told when renewal history can't be read (proposed: the paralegal); are renewal rows imported at all (OQ-7).
 
 ## Working rules
 - A complete run names every project: ArchTests, `Sprk.Bff.Api.Tests`, the five `tests/unit/Spaarke.*`, `Spe.Integration.Tests`, `Sprk.Bff.Api.IntegrationTests`, the Rules, Onboarding and ControlPlane test projects, size; UI tests when client code changes. `*LiveTests`, LoadTests and NightlyTests are left out; say so. A time-out whose class passes alone is accepted (#4512), nothing else.

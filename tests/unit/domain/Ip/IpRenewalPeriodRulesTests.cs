@@ -560,7 +560,7 @@ internal static class IpRenewalSamples
     /// <summary>A period as the engine raises it: by default year 4 of an annuity, basis grant date 2022-06-01, due 2026-06-01.</summary>
     internal static IpRenewalPeriod Period(
         int period, int? through = null, string? kind = "GRANT", LocalDate? due = null, string? designItem = null, bool? paidOtherChannel = null,
-        Guid? right = null, string ruleKey = "EP-PAT-ANNUITY", string? zone = null)
+        Guid? right = null, string ruleKey = "EP-PAT-ANNUITY", string? zone = null, LocalDate? grace = null)
     {
         var dueDate = due ?? new LocalDate(2026, 6, 1);
         var intent = new RaiseRenewalIntent
@@ -583,7 +583,7 @@ internal static class IpRenewalSamples
             BasisDate = new LocalDate(2022, 6, 1),
             BasisDateKind = kind,
             DueDate = dueDate,
-            GraceEnd = new LocalDate(2026, 12, 1),
+            GraceEnd = grace ?? new LocalDate(2026, 12, 1),
             InstructionDeadline = new LocalDate(2026, 4, 1),
             NextRenewalDate = dueDate,
             PaidOtherChannel = paidOtherChannel,

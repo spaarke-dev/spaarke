@@ -36,6 +36,8 @@ internal readonly record struct RenewalPass(RenewalWriteProof? Proof, RenewalInp
 /// <para><b>While the renewal switch is off</b> (<see cref="RenewalInputsReader.Decides"/>; uac-r2 2026-12-23) the comparison withholds and delays nothing: a pass
 /// gives a proof whatever the answer is, the answer goes with it for a person to look at, and a read of the inputs or of the period's row that faults is an
 /// answer, not a retry; a read of the right's reinstatements that faults is a retry, and so is a plan's read of its Action (task 405ag). The lease and the versions of named Tasks stay as they are. W3's state is not read: no period is raised.</para>
+/// <para><b>A plan of a planner before <see cref="Spaarke.Rules.Evaluation.Cycles.RenewalInputsFingerprint.InstructionSourcePlanner"/> (task 405ap).</b> While the comparison decides, the pass
+/// before a raise has <see cref="RenewalInputsAnswer.PlannerTooOld"/> and no proof. Every other write raises nothing, and its answers do not depend on that number.</para>
 /// <para><b>Accepted.</b> A fact that changes after the comparison and before the write, when no newer plan has written yet: that change starts its own
 /// evaluation, or the next daily check finds it. An outcome that lands after the last read of the period's row (<see cref="RenewalWriteProof.ReadPeriodRowAsync"/>) and before the
 /// Task is stored, while the create does its own reads: the daily check shows the Task. A create has no
@@ -153,13 +155,14 @@ internal sealed class RenewalRightGuard
         /// <param name="period">The period.</param>
         /// <param name="tasks">The existing Tasks the write will change; none for a create or the period's row.</param>
         /// <param name="ct">The caller's cancellation.</param>
+        /// <param name="raises">The write raises the period from the plan: never from one of too old a planner (task 405ap).</param>
         /// <exception cref="RenewalGuardUnavailableException">The lease, or a read, is not available now.</exception>
-        public async Task<RenewalPass> PassAsync(string ruleKey, int period, IReadOnlyCollection<Guid> tasks, CancellationToken ct)
+        public async Task<RenewalPass> PassAsync(string ruleKey, int period, IReadOnlyCollection<Guid> tasks, CancellationToken ct, bool raises = false)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(ruleKey);
             ArgumentNullException.ThrowIfNull(tasks);
             var decides = Decides;
-            if (decides && RenewalInputsReader.WithoutReading(_request.RenewalInputs, ruleKey, period) is { } known)
+            if (decides && RenewalInputsReader.WithoutReading(_request.RenewalInputs, ruleKey, period, anyPlanner: !raises) is { } known)
                 return NotApplied(ruleKey, period, known with { Row = await ReadPeriodRowAsync(period, ct).ConfigureAwait(false) }); // No read of the inputs would change the answer.
 
             await HoldLeaseAsync(ct).ConfigureAwait(false);
@@ -199,7 +202,7 @@ internal sealed class RenewalRightGuard
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(ruleKey);
             var decides = Decides;
-            if (decides && RenewalInputsReader.WithoutReading(_request.RenewalInputs, ruleKey, period) is { } known)
+            if (decides && RenewalInputsReader.WithoutReading(_request.RenewalInputs, ruleKey, period, anyPlanner: true) is { } known)
                 return (false, known with { Row = await ReadPeriodRowAsync(period, ct).ConfigureAwait(false) });
             try
             {
