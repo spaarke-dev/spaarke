@@ -200,7 +200,7 @@ public class DeadLetterQueueService
     /// </exception>
     public async Task<int> CountHeldEmailsAsync(CancellationToken ct = default)
     {
-        var (emails, complete) = await ReadHeldEmailsAsync(ct);
+        var (emails, complete) = await ReadHeldEmailsAsync(ct, enough: MaxHeldEmailCount);
         return emails.Count > 0 || complete
             ? Math.Min(emails.Count, MaxHeldEmailCount)
             : throw new InvalidOperationException($"No held e-mail among the first {MaxHeldEmailMessages} messages; the rest was not read.");
@@ -210,11 +210,13 @@ public class DeadLetterQueueService
     /// The held e-mails, oldest first, each once however many messages are about it (admin-monitoring-list-r1 FR-22, FR-27): what
     /// <see cref="CountHeldEmailsAsync"/> counts. A read that fails throws.
     /// </summary>
+    /// <param name="enough">Reads no further page once this many e-mails are found. Null to read on.</param>
     /// <returns>
     /// The e-mails among the first <see cref="MaxHeldEmailMessages"/> messages, and whether the queue was read to its end, that is, until a
     /// page came back empty. Only then is an e-mail that is not among them no longer held.
     /// </returns>
-    public async Task<(IReadOnlyList<HeldEmailMessages> Emails, bool Complete)> ReadHeldEmailsAsync(CancellationToken ct = default)
+    public async Task<(IReadOnlyList<HeldEmailMessages> Emails, bool Complete)> ReadHeldEmailsAsync(
+        CancellationToken ct = default, int? enough = null)
     {
         var queue = CommunicationQueueName ?? throw new InvalidOperationException("There is no separate communication queue.");
         await using var receiver = _serviceBusClient.CreateReceiver(
@@ -228,7 +230,7 @@ public class DeadLetterQueueService
         var held = new List<(string? MailboxMessageId, ServiceBusReceivedMessage Message)>();
         long? from = null;
         var complete = false;
-        for (var read = 0; read < MaxHeldEmailMessages;)
+        for (var read = 0; read < MaxHeldEmailMessages && !(enough <= held.Select(KeyOf).Distinct(StringComparer.Ordinal).Count());)
         {
             // A page can hold fewer messages than asked for; only an empty one is the end.
             var page = await receiver.PeekMessagesAsync(Math.Min(100, MaxHeldEmailMessages - read), from, ct);
@@ -244,12 +246,15 @@ public class DeadLetterQueueService
         }
 
         var emails = held
-            .GroupBy(item => item.MailboxMessageId ?? $"message {item.Message.SequenceNumber}", StringComparer.Ordinal) // upper and lower case are different in a mailbox message id
+            .GroupBy(KeyOf, StringComparer.Ordinal) // upper and lower case are different in a mailbox message id
             .Select(same => (same.First().MailboxMessageId, First: same.MinBy(item => item.Message.SequenceNumber).Message, Count: same.Count()))
             .OrderBy(email => email.First.SequenceNumber)
             .Select(email => new HeldEmailMessages(email.MailboxMessageId, MapToDlqMessage(email.First), email.Count))
             .ToList();
         return (emails, complete);
+
+        static string KeyOf((string? MailboxMessageId, ServiceBusReceivedMessage Message) item) =>
+            item.MailboxMessageId ?? $"message {item.Message.SequenceNumber}";
     }
 
     /// <summary>The subject id of a job message, or null when the message is not a job or has none.</summary>

@@ -171,7 +171,7 @@ public sealed class SystemAlertSweepJob : IScheduledJob
     /// the queue, and closes a row whose e-mail is no longer held. A row that is right is not written.
     /// </summary>
     /// <remarks>
-    /// Rows are matched by row id only, because a person can edit every column. They are read before the queue: an e-mail that had an open row
+    /// Rows are matched by row id only, so a column that has changed never decides which row it is. They are read before the queue: an e-mail that had an open row
     /// and is not in the queue afterwards is really gone, while a row that another server opens in between is not among those read here.
     /// </remarks>
     private async Task CheckHeldEmailListAsync(DeadLetterQueueService queues, CancellationToken ct)
@@ -191,6 +191,7 @@ public sealed class SystemAlertSweepJob : IScheduledJob
             held.Add(rowId);
 
             var isRight = rows.TryGetValue(rowId, out var row)
+                && row.Subject is not null
                 && (row.ReasonCode, row.CorrelationId, row.Affected) == (reason.Code, correlationId, email.Count);
             if (!isRight && written < MaxHeldEmailRowsPerRun)
             {

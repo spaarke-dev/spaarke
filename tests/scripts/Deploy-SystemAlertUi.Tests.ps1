@@ -10,13 +10,14 @@ Describe 'Deploy-SystemAlertUi: unpublished changes on the table' {
         $script:FormId = '33333333-3333-3333-3333-333333333333'
 
         # Dataverse as it is right after the table was created: its generated view and form, which the script rewrites.
-        function Invoke-DryRun([hashtable]$Saved = @{}) {
+        function Invoke-DryRun([hashtable]$Saved = @{}, [hashtable]$Mode = @{}) {
             $global:AlertUiFake = @{ TableId = $TableId; ViewId = $ViewId; FormId = $FormId; Saved = $Saved; Writes = 0 }
             function global:az { 'test-token' }
             function global:Invoke-RestMethod {
                 param($Method, $Uri, $Headers, $Body, $ContentType, $TimeoutSec)
                 $f = $global:AlertUiFake
                 if ("$Method" -ne 'Get') { $f.Writes++; return }
+                if ($Uri -match 'StringAttributeMetadata') { return [pscustomobject]@{ FormatName = [pscustomobject]@{ Value = $(if ($f.Saved.TextLink) { 'Text' } else { 'Url' }) } } }
                 $unpublished = $Uri -match 'RetrieveUnpublished'
                 $columns = 'sprk_name', 'sprk_severity', 'sprk_area', 'sprk_whattodo', 'sprk_link', 'sprk_alertstatus', 'sprk_handledby', 'sprk_note', 'sprk_firstseen',
                     'sprk_lastseen', 'sprk_timesseen', 'sprk_affected', 'sprk_reasoncode', 'sprk_correlationid', 'sprk_key'
@@ -43,7 +44,7 @@ Describe 'Deploy-SystemAlertUi: unpublished changes on the table' {
                 }
                 return [pscustomobject]@{ value = @($rows) }
             }
-            try { $output = & $Target -EnvironmentUrl 'https://example.test' *>&1 | Out-String; return @{ Exit = $LASTEXITCODE; Output = $output } }
+            try { $output = & $Target -EnvironmentUrl 'https://example.test' @Mode *>&1 | Out-String; return @{ Exit = $LASTEXITCODE; Output = $output } }
             finally { Remove-Item function:global:az, function:global:Invoke-RestMethod }
         }
     }
@@ -74,6 +75,17 @@ Describe 'Deploy-SystemAlertUi: unpublished changes on the table' {
         $source | Should -Match "Key = 'held-emails'; Name = 'Held e-mails'.*FixedId = \`$true"
         [regex]::Match($source, '(?s)function New-StableGuid.*?\n\}').Value | Invoke-Expression
         New-StableGuid 'view/held-emails' | Should -Be $inCode
+    }
+
+    It 'needs the link column to have the format URL' {
+        $dry = Invoke-DryRun @{ TextLink = $true }
+        $dry.Output | Should -Match "sprk_link is 'Text', expected Url"
+        $dry.Exit | Should -Be 0
+        $global:AlertUiFake.Writes | Should -Be 0
+        $verify = Invoke-DryRun @{ TextLink = $true } @{ Verify = $true }
+        $verify.Output | Should -Match "FAIL .*sprk_link is 'Text', expected Url"
+        $verify.Exit | Should -Be 1
+        (Invoke-DryRun).Output | Should -Not -Match 'expected Url'
     }
 
     It 'stops when another view has the name of the view the link opens' {

@@ -31,7 +31,7 @@ Nothing decides about an e-mail from a row: "send again" and "remove" read the q
 
 | Change | Why |
 |---|---|
-| A row is matched by its id only. It is closed only when its id is the one calculated from its own key, and the key starts with `communications:held-email:` | Administrators can edit every column |
+| A row is matched by its id only. It is closed only when its id is the one calculated from its own key, and the key starts with `communications:held-email:` | A column that has changed never decides which row it is. While the e-mail is held, the sweep writes a changed key back |
 | The rows are read before the queue | A row another server opens in between must not be closed |
 | "Affected" is the number of messages about the e-mail; the lowest number is shown | Two sources can queue the same e-mail; without a fixed rule every sweep would rewrite the row |
 | The list is a source of its own in the sweep, and reads the queue itself | When the rows cannot be read, the alert that rings is still raised |

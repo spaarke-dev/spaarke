@@ -376,6 +376,12 @@ function Get-MissingColumns {
     return @($FormFields.Keys | Where-Object { $have -notcontains $_ })
 }
 
+# The form's link control needs a column with the format URL, which the schema script sets.
+function Get-LinkFormatProblem {
+    $format = (Invoke-Dv "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='sprk_link')/Microsoft.Dynamics.CRM.StringAttributeMetadata?`$select=FormatName").FormatName.Value
+    if ($format -ne 'Url') { "the format of $Table.sprk_link is '$format', expected Url. Run scripts/Set-SystemAlertSchema.ps1 -Apply first." }
+}
+
 function Get-SiteMapLayers([string]$SiteMapId) {
     $query = "`$select=sitemapid,sitemapxml&`$filter=sitemapid eq $SiteMapId"
     $published = @(Get-Published 'sitemaps' $query)
@@ -502,6 +508,10 @@ try {
             Stop-Refused $text
         }
         Write-Ok "$($FormFields.Count) columns present"
+        $linkProblem = Get-LinkFormatProblem
+        if ($linkProblem) {
+            if ($Verify) { Add-Problem $linkProblem } elseif ($Apply) { Stop-Refused $linkProblem } else { Write-Warn $linkProblem }
+        }
     }
     $solution = @((Invoke-Dv "solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'").value | Where-Object { $_ }) | Select-Object -First 1
     if (-not $solution) { throw "Solution $SolutionUniqueName not found." }

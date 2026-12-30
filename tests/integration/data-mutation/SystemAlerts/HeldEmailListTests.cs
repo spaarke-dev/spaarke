@@ -117,6 +117,7 @@ public sealed class HeldEmailListTests
         StatusOf(row).Should().Be(Acknowledged);
         Text(row, "sprk_name").Should().Be("Inbound e-mail held: its request is not complete");
         Text(row, "sprk_correlationid").Should().Be($"message:{again.SequenceNumber}");
+        row.GetAttributeValue<DateTime>("sprk_firstseen").Should().Be(again.EnqueuedTime.UtcDateTime, "it is on the queue since then");
     }
 
     [Fact]
@@ -131,7 +132,7 @@ public sealed class HeldEmailListTests
         StatusOf(Row(RowIdOf("mail-1"))).Should().Be(Open);
     }
 
-    // A person can edit every column, so a row is known by its id only, and is closed only when its id is the one calculated from its key.
+    // A row is known by its id only, and is closed only when its id is the one calculated from its key.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -170,6 +171,45 @@ public sealed class HeldEmailListTests
 
         StatusOf(Row(RowIdOf("mail-1"))).Should().Be(Open);
         Text(Row(RowIdOf("mail-1")), "sprk_reasoncode").Should().Be("Poisoned");
+    }
+
+    [Theory]
+    [InlineData("other:held-email:1")]
+    [InlineData(KeyStart + "edited")]
+    public async Task Run_KeyOfTheRowChanged_WritesItBackOnceAndTheRowStillCloses(string changed)
+    {
+        _bed.Hold("mail-1");
+        await _bed.RunAsync();
+        var key = Text(Row(RowIdOf("mail-1")), "sprk_key");
+        await EditAsync(RowIdOf("mail-1"), "sprk_key", changed);
+
+        await _bed.RunAsync();
+        Text(Row(RowIdOf("mail-1")), "sprk_key").Should().Be(key);
+
+        var writes = ListWrites().Count();
+        await _bed.RunAsync();
+        ListWrites().Should().HaveCount(writes);
+
+        _bed.Bus.Reset();
+        await _bed.RunAsync();
+        StatusOf(Row(RowIdOf("mail-1"))).Should().Be(Closed);
+    }
+
+    // The count needs a hundred e-mails only, so a later page that cannot be read does not stop the alert that rings.
+    [Fact]
+    public async Task Run_AHundredHeldAndTheNextPageUnreadable_StillRaisesTheAlertThatRings()
+    {
+        for (var i = 0; i < 101; i++)
+        {
+            _bed.Hold($"mail-{i}");
+        }
+
+        _bed.Bus.PeekFault = from => from is null ? null : new ServiceBusException("unreachable", ServiceBusFailureReason.ServiceTimeout);
+
+        (await _bed.RunAsync()).Success.Should().BeFalse("the list was not read to its end");
+
+        Row(RingingRow).GetAttributeValue<int>("sprk_affected").Should().Be(100);
+        ListRows().Should().BeEmpty();
     }
 
     // Another server opens a row between the two reads of this run: it is not among the rows read, so this run does not close it.

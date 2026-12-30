@@ -102,10 +102,13 @@ public static class SystemAlertState
             columns[SystemAlertColumns.Note] = DBNull.Value;
         }
 
-        // The title of a held e-mail says why, and that can change while its row is open.
+        // A held e-mail can be sent again and held again while its row is open: then why and since when it is held change. The key is written
+        // too, because the row closes only while its key and id belong together.
         if (problem.Code.SubjectKind == AlertSubjectKind.HeldEmail)
         {
             columns[SystemAlertColumns.Title] = problem.Title;
+            columns[SystemAlertColumns.Key] = problem.Key;
+            columns[SystemAlertColumns.FirstSeen] = (firstSeen ?? now).UtcDateTime;
         }
 
         // These describe the latest occurrence, so one without a number, reason or id clears what the last one left.

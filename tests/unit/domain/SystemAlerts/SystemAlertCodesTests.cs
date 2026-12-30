@@ -118,11 +118,35 @@ public sealed class SystemAlertCodesTests
     [Fact]
     public void HeldEmail_EveryReasonCode_HasItsFixedText()
     {
+        var texts = new Dictionary<string, string>
+        {
+            ["RecordOwnerUnresolved"] = "its filing could not be decided",
+            ["StorageIncomplete"] = "not all files are stored",
+            ["LookupFailed"] = "a read failed",
+            ["NotStarted"] = "the run could not start",
+            ["NotCreated"] = "it could not be filed",
+            ["MessageGone"] = "it is no longer in the mailbox",
+            ["StateUnknown"] = "the state of its run could not be read",
+            ["TooOldToResume"] = "it is too old to continue",
+            ["LockNotAcquired"] = "another run was working on it",
+            ["IntakeIncomplete"] = "its request is not complete",
+            ["IntakeRefused"] = "its request must be completed by hand",
+            ["Other"] = "a step after filing failed",
+            ["InvalidPayload"] = "the message does not name an e-mail",
+            ["InvalidFormat"] = "the message could not be read",
+            ["WrongQueue"] = "the message is not about an e-mail",
+            ["Poisoned"] = "its run failed",
+            ["MaxRetriesExceeded"] = "its run failed on every try",
+            ["MaxDeliveryCountExceeded"] = "its run failed on every try",
+            ["ProcessingError"] = "an unexpected error",
+            ["TTLExpiredException"] = "the message waited too long",
+            ["Unknown"] = "reason not known",
+        };
         var codes = HeldEmail.HeldReasonCodes.Append(HeldEmail.UnknownReason).ToList();
 
-        codes.Should().OnlyHaveUniqueItems().And.HaveCount(21);
+        codes.Should().OnlyHaveUniqueItems().And.BeEquivalentTo(texts.Keys);
         codes.Should().AllSatisfy(code => SystemAlertReason.HeldEmail(code).Code.Should().Be(code));
-        codes.Should().AllSatisfy(code => SystemAlertReason.HeldEmail(code).Text.Should().NotBeNullOrWhiteSpace());
+        codes.Should().AllSatisfy(code => SystemAlertReason.HeldEmail(code).Text.Should().Be(texts[code]));
         codes.Should().AllSatisfy(code => AlertSubject.Reason(code).Should().BeNull("a reason of a held e-mail is not the subject of a rules alert"));
         SystemAlertReason.HeldEmail("counsel@firm.example").Code.Should().Be("Unknown");
     }

@@ -70,7 +70,7 @@ public sealed class AlertSubject
 
     /// <summary>
     /// The subject of the held e-mail row <paramref name="rowId"/> with <paramref name="key"/>. Null unless the id is the one calculated from
-    /// the key: a person can edit the key, and then it says nothing about the row.
+    /// the key: with another key it is not known which e-mail the row is about.
     /// </summary>
     internal static AlertSubject? HeldEmailOfRow(Guid rowId, string? key)
     {

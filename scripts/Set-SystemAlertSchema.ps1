@@ -156,7 +156,7 @@ function Set-ColumnSettings($c) {
         if ([int]$a.MaxLength -ne $c.Max) { throw "$Table.$($c.N) max length reads $($a.MaxLength), expected $($c.Max); $what not sent." }
     }
     $a.IsAuditEnabled.Value = $c.Audit
-    if ($c.Url) { $a.FormatName = @{ Value = 'Url' } }
+    if ($c.Url) { $a.FormatName = @{ Value = 'Url' }; $a.Format = 'Url' } # Format is the older name of the same setting
     Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
     $now = $null
     for ($i = 0; $i -lt 12; $i++) {
