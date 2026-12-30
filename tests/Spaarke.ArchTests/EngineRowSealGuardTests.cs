@@ -359,6 +359,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.Deletion.ActionDeletion..cctor", // task 405an: an Action and the rows that hang on it, each verified in the same method
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync", // task 405ah: with the row's state, so that a Task under the period's other form of key counts while it is open
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindHeldAsync", // task 405n: the period's items that are still held for a person
+            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindOpenAsync", // task 405ap: the right's open renewal Tasks, with the description each has
             Rules + "Execution.Intake.CandidateActionCheck..cctor", // task 500b: a confirmed candidate's Action, proven to be nobody's engine row before it is compared
             Rules + "Execution.EngineEventCreator.FindClaimAsync",
             Rules + "Execution.EngineEventWriter.PlanHeldItemAgainAsync", // task 405n: the read its one write is bound to
@@ -366,6 +367,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.EngineEventWriter.ReadForCloseAsync",
             Rules + "Execution.EngineEventWriter.ReadForConfirmAsync",
             Rules + "Execution.EngineEventWriter.ReplaceHeldChangesAsync", // task 405n: a recalculation's held change replaces the ones before it
+            Rules + "Execution.EngineEventWriter.SetNotAppliedTextAsync", // task 405ap: the read its one write, of the description, is bound to
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer..cctor",
             Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.OwnMissActionBesideAsync",
             Rules + "Execution.Intake.CandidateRow..cctor", // task 500b: the columns a candidate row is checked with

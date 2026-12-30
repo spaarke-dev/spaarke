@@ -129,7 +129,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
             }
             else
             {
-                var pass = await _guard.PassAsync(ruleKey, _period, [taskId], ct).ConfigureAwait(false);
+                var pass = await _guard.PassAsync(ruleKey, _period, [taskId], raises: false, ct).ConfigureAwait(false);
                 now = pass.Now;
                 if (pass.Proof is not { } proof)
                     return Left(item, CodeOf(now));
