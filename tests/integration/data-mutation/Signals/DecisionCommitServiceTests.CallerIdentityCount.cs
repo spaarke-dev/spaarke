@@ -46,6 +46,40 @@ public sealed partial class DecisionCommitServiceTests
         probe.PrincipalsAskedAbout.Should().OnlyContain(p => p == Caller);
     }
 
+    /// <summary>#5004, over the shipped probe, with the access window on and off: only an answer from Dataverse about the caller is a 403
+    /// (a denied record, one that does not exist); no answer is a 503. Neither writes anything.</summary>
+    [Theory]
+    [InlineData("429", false, true)]
+    [InlineData("429", false, false)]
+    [InlineData("503", false, true)]
+    [InlineData("503", false, false)]
+    [InlineData("exchange", false, true)]
+    [InlineData("throws", false, true)]
+    [InlineData("throws", false, false)]
+    [InlineData("403", true, true)]
+    [InlineData("403", true, false)]
+    [InlineData("404", true, true)]
+    [InlineData("404", true, false)]
+    public async Task I5004_OnTheWire_OnlyAnAnswerAboutTheCallerIsForbidden(string wire, bool answered, bool window)
+    {
+        var rig = new Rig
+        {
+            ProbeOverride = new WireCountingProbe(Caller) { Wire = wire },
+            Configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Signals:DecisionAccessWindow:Enabled"] = window ? "true" : "false",
+            }).Build(),
+        };
+
+        var result = await rig.CommitAsync(PathBReview());
+
+        result.Status.Should().Be(answered ? DecisionCommitStatus.Forbidden : DecisionCommitStatus.Unavailable);
+        StatusOf(result).Should().Be(answered ? StatusCodes.Status403Forbidden : StatusCodes.Status503ServiceUnavailable);
+        result.ReasonCode.Should().Be(answered ? DecisionCommitReasons.NotAuthorized : DecisionCommitReasons.AccessNotChecked);
+        rig.Writes.Should().BeEmpty();
+        rig.Records.Should().BeEmpty();
+    }
+
     /// <summary>The shipped probe with its wire steps answered in memory and counted; every record is granted.</summary>
     private sealed class WireCountingProbe : CallerRecordAccessProbe
     {
@@ -73,6 +107,12 @@ public sealed partial class DecisionCommitServiceTests
             _caller = caller;
         }
 
+        /// <summary>#5004: how the rights question is answered: null (granted), an HTTP status, "throws", or "exchange" (the token exchange fails).</summary>
+        /// <remarks>"exchange" fails after the first one: the commit resolves who the caller is before it asks any right.</remarks>
+        public string? Wire { get; init; }
+
+        private int _exchanges;
+
         public int WhoAmIs => Volatile.Read(ref _whoAmIs);
 
         public int RightsAsked => Volatile.Read(ref _rightsAsked);
@@ -97,18 +137,20 @@ public sealed partial class DecisionCommitServiceTests
             return base.GetCallerRightsAsync(callerBearerToken, entitySet, recordId, ct);
         }
 
-        /// <summary>ISS-010 part C: inside the decision commit's access window, FR-51 and the executors ask this form (an unknown
+        /// <summary>FR-51 and the executors ask this form (an unknown
         /// answer is kept apart, so it is never remembered). Counted like <see cref="GetCallerRightsAsync"/>: one per record.</summary>
-        public override Task<IReadOnlyList<AccessRights?>> GetCallerRightsForRecordsOrUnknownAsync(
-            string? callerBearerToken, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct = default)
+        public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
         {
             Interlocked.Increment(ref _callerQuestions);
-            Interlocked.Add(ref _rightsQuestions, targets.Count);
-            return base.GetCallerRightsForRecordsOrUnknownAsync(callerBearerToken, targets, ct);
+            Interlocked.Increment(ref _rightsQuestions);
+            return base.GetCallerRightsForAuthorizationGateOrUnknownAsync(callerBearerToken, entitySet, recordId, ct);
         }
 
         protected override Task<string?> ExchangeForDataverseTokenAsync(string callerBearerToken, string context, CancellationToken ct) =>
-            Task.FromResult<string?>($"{callerBearerToken}-dv");
+            Task.FromResult(Wire == "exchange" && Interlocked.Increment(ref _exchanges) > 1 ? null : $"{callerBearerToken}-dv");
+
+        protected override Task DelayAsync(TimeSpan delay, CancellationToken ct) => Task.CompletedTask;
 
         protected override Task<(HttpStatusCode Status, string Body)> SendWhoAmIRequestAsync(string dataverseToken, CancellationToken ct)
         {
@@ -121,6 +163,10 @@ public sealed partial class DecisionCommitServiceTests
         {
             Interlocked.Increment(ref _rightsAsked);
             PrincipalsAskedAbout.Add(Guid.Parse(url[(url.IndexOf("systemusers(", StringComparison.Ordinal) + "systemusers(".Length)..][..36]));
+            if (Wire == "throws")
+                throw new HttpRequestException("no answer");
+            if (int.TryParse(Wire, out var status))
+                return Task.FromResult(((HttpStatusCode)status, "{}"));
             return Task.FromResult((HttpStatusCode.OK,
                 "{\"AccessRights\":\"ReadAccess, WriteAccess, AppendAccess, AppendToAccess, CreateAccess, DeleteAccess, ShareAccess, AssignAccess\"}"));
         }

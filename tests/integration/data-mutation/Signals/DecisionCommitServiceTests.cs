@@ -102,22 +102,18 @@ public sealed partial class DecisionCommitServiceTests
     {
         /// <summary>
         /// ISS-010 part C: inside a decision commit's access window, FR-51 and the executors ask the probe's
-        /// <c>GetCallerRightsForRecordsOrUnknownAsync</c> and <c>CallerPrivilegeAnswerAsync</c> (so an unknown answer is never kept).
+        /// <c>GetCallerRightsForAuthorizationGateOrUnknownAsync</c> and <c>CallerPrivilegeAnswerAsync</c> (so an unknown answer is never kept).
         /// A Moq probe that scripts only <c>GetCallerRightsAsync</c> / <c>CallerHoldsPrivilegeAsync</c> answers those two from what it
         /// scripted (an answered <see cref="AccessRights"/> is a known answer; a held privilege is Held, otherwise NotHeld), so every
-        /// test's script, including a per-test override, still decides.
+        /// test's script, including a per-test override, still decides. #5004: a record in <paramref name="notAnswered"/> is one Dataverse
+        /// gives no answer about (null), which the plain question cannot say.
         /// </summary>
-        internal static void AnswerAccessWindowFormsFromThePlainQuestions(Mock<CallerRecordAccessProbe> probe)
+        internal static void AnswerAccessWindowFormsFromThePlainQuestions(Mock<CallerRecordAccessProbe> probe, IReadOnlySet<Guid>? notAnswered = null)
         {
-            probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
-                    It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
-                .Returns(async (string? token, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct) =>
-                {
-                    var answers = new List<AccessRights?>();
-                    foreach (var (set, id) in targets)
-                        answers.Add(await probe.Object.GetCallerRightsAsync(token, set, id, ct));
-                    return (IReadOnlyList<AccessRights?>)answers;
-                });
+            probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                    It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string? token, string set, Guid id, CancellationToken ct) =>
+                    notAnswered?.Contains(id) == true ? (AccessRights?)null : await probe.Object.GetCallerRightsAsync(token, set, id, ct));
             probe.Setup(p => p.CallerPrivilegeAnswerAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns(async (string? token, string privilege, CancellationToken ct) =>
                     await probe.Object.CallerHoldsPrivilegeAsync(token, privilege, ct) ? CallerPrivilegeAnswer.Held : CallerPrivilegeAnswer.NotHeld);
@@ -369,6 +365,9 @@ public sealed partial class DecisionCommitServiceTests
         public Dictionary<Guid, Guid> CallerSeesCore { get; } = new();
         public List<(string Set, Guid Id)> RightsAsked { get; } = new();
 
+        /// <summary>#5004: the records whose rights question Dataverse does not answer (a throttle, a 5xx, a failed token exchange).</summary>
+        public HashSet<Guid> RightsNotAnswered { get; } = new();
+
         public const AccessRights AllRights =
             AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo | AccessRights.Share | AccessRights.Delete;
 
@@ -491,7 +490,7 @@ public sealed partial class DecisionCommitServiceTests
                     RightsAsked.Add((set, id));
                     return Rights.TryGetValue((set, id), out var granted) ? granted : AllRights;
                 });
-            AnswerAccessWindowFormsFromThePlainQuestions(Probe);
+            AnswerAccessWindowFormsFromThePlainQuestions(Probe, RightsNotAnswered);
 
             var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose, Options.Create(new ServiceBusOptions { QueueName = "test" }),
                 NullLogger<JobSubmissionService>.Instance, new Mock<ServiceBusClient>().Object);
@@ -3212,6 +3211,102 @@ public sealed partial class DecisionCommitServiceTests
         var refused = act.Should().Throw<DecisionRecordRefusedException>().Which;
         refused.Reason.Should().Be(DecisionRecordRefusalReason.OwnerRefused, "the commit route maps it to Refused");
         refused.OwnerRefusalCode.Should().Be(RecordOwnerRefusal.ParentUndetermined);
+    }
+
+    [Fact]
+    public async Task I5004_ARightsQuestionDataverseDoesNotAnswer_Is503TryAgain_Not403_WritesNothing_AndFreesTheReviewId()
+    {
+        var rig = new Rig();
+        rig.AddSignal(DoSignal, DecisionLane.Do, Matter, DoVersion, subjectEntity: "sprk_todo", subjectId: ItemTodo);
+        rig.RightsNotAnswered.Add(ItemTodo);
+        var review = new DecisionReview { ReviewId = Guid.NewGuid(), Confirmed = true, Actions = [Take("mark-complete"), Skip("reschedule")] };
+
+        var result = await rig.CommitAsync(review, DoSignal);
+
+        result.Status.Should().Be(DecisionCommitStatus.Unavailable, "no answer is not \"you do not have permission\"");
+        StatusOf(result).Should().Be(StatusCodes.Status503ServiceUnavailable);
+        result.ReasonCode.Should().Be(DecisionCommitReasons.AccessNotChecked);
+        result.Detail.Should().Contain("nothing was done");
+        rig.Writes.Should().BeEmpty("it still refuses");
+        rig.Status(DoSignal).Should().Be(Open);
+
+        // Dataverse answers again: the same review goes through.
+        rig.RightsNotAnswered.Clear();
+        (await rig.CommitAsync(review, DoSignal)).Status.Should().Be(DecisionCommitStatus.Recorded);
+    }
+
+    [Fact]
+    public async Task I5004_AResumedReview_WhoseRightsQuestionIsNotAnswered_NeverSaysNothingWasDone_AndCanStillBeFinished()
+    {
+        // The budget revision and the service request landed; the email did not go out.
+        var rig = new Rig();
+        rig.Executors["send-budget-inquiry"].Result = InquiryFailed(DecisionSendFailure.NotSent);
+        var review = PathBReview();
+        (await rig.CommitAsync(review)).Resumable.Should().BeTrue();
+        rig.Executors["send-budget-inquiry"].Result = null;
+        rig.RightsNotAnswered.Add(Matter);
+
+        var retry = await rig.CommitAsync(review with { Retry = true });
+
+        retry.Status.Should().Be(DecisionCommitStatus.Unavailable);
+        retry.ReasonCode.Should().Be(DecisionCommitReasons.AccessNotChecked);
+        retry.Detail.Should().NotContain("nothing was done", "an earlier attempt's writes landed");
+        Count(rig, "execute:send-budget-inquiry").Should().Be(1);
+
+        rig.RightsNotAnswered.Clear();
+        (await rig.CommitAsync(review with { Retry = true })).Status.Should().Be(DecisionCommitStatus.Recorded);
+        Count(rig, "execute:revise-budget").Should().Be(1, "what landed is not written again");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task I5004_AnActionsOwnRightsQuestionThatIsNotAnswered_Is503_OrAfterAnEarlierStepLanded_AResumableFailure(bool atTheRoutesPreflight)
+    {
+        // The review's own rights are answered; only add-todo's question is not, at the route's preflight or when the step runs.
+        var rig = new Rig();
+        var todo = new ScriptedBaseExecutor("add-todo", rig);
+        if (!atTheRoutesPreflight)
+            todo.PreflightFaults.Enqueue(null); // the route's preflight is answered
+        todo.PreflightFaults.Enqueue(new CallerCheckNotAnsweredException());
+        rig.RealExecutors = rig.Executors.Values.Where(e => e.Code != "add-todo").Cast<IDecisionActionExecutor>().Append(todo).ToList();
+
+        var result = await rig.CommitAsync(PathBReview(inquiry: false));
+
+        rig.Records.Should().BeEmpty();
+        result.PossiblyLanded.Should().BeEmpty("nothing was sent, so nothing may have been applied");
+        if (atTheRoutesPreflight)
+        {
+            result.Status.Should().Be(DecisionCommitStatus.Unavailable);
+            result.ReasonCode.Should().Be(DecisionCommitReasons.AccessNotChecked);
+            result.ActionCode.Should().Be("add-todo");
+            rig.Writes.Should().BeEmpty();
+        }
+        else
+        {
+            result.Status.Should().Be(DecisionCommitStatus.Failed);
+            result.Resumable.Should().BeTrue();
+            result.Landed.Select(l => l.Entity).Should().Contain("sprk_budgetrevision");
+        }
+    }
+
+    [Fact]
+    public async Task I5004_AReplayRepair_WhoseRightsQuestionIsNotAnswered_SaysNotChecked_ClosesNothing_AndALaterReplayCloses()
+    {
+        var rig = new Rig();
+        FirstCloseFails(rig);
+        var review = PathBReview(inquiry: false, todo: false);
+        (await rig.CommitAsync(review)).Status.Should().Be(DecisionCommitStatus.Recorded);
+        rig.RightsNotAnswered.Add(Matter);
+
+        var replay = await rig.CommitAsync(review);
+
+        replay.Signals.Single().Should().Be(new DecisionCommitSignal(Primary, "Unchanged", "signal_close_not_checked"));
+        rig.Status(Primary).Should().Be(Open);
+
+        rig.RightsNotAnswered.Clear();
+        await rig.CommitAsync(review);
+        rig.Status(Primary).Should().NotBe(Open, "the next replay is answered and closes it");
     }
 
     [Fact]
