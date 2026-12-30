@@ -73,11 +73,12 @@ public sealed class H13AcceptanceOptions
     /// exactly one stamp.
     /// Re-derived 2026-10-06 from the Azure Retail Prices API (westus2, 730 h/month, list prices): App Service plan S1
     /// Linux $58.40 + AI Search Standard S1 (1 replica × 1 partition) $245.28 + Azure Managed Redis Balanced_B0 with
-    /// high availability (2 × $0.016/h) $23.36 + Service Bus Standard base $10.00 = $337.04 fixed. Cosmos DB
+    /// high availability (2 × $0.016/h) $23.36 + Service Bus Standard base $10.00 = $337.04 fixed. The alert
+    /// e-mails of a Model 1 stamp (modules/customer-alerts.bicep, 2026-12-29) add about $25, so about $362. Cosmos DB
     /// (serverless), Storage, Key Vault, Log Analytics / Application Insights, Azure OpenAI, Document Intelligence and
     /// Content Safety are consumption-billed and near zero while the stamp is empty; $400 leaves room for them.
     /// Re-derive when customer.bicep's SKUs change. Note the drift check is two-sided (|drift| &gt; threshold): an empty
-    /// stamp's fixed cost is about 16 % below the envelope, and Cost Management lags by up to a day, so a stamp checked
+    /// stamp's fixed cost is about 10 % (Model 2: 16 %) below the envelope, and Cost Management lags by up to a day, so a stamp checked
     /// on its first day can read far below — an advisory, not a fault (CostDriftFailsRun defaults to false). (Replaces Model1MarginalEnvelopeUsd — a "marginal share of a
     /// shared platform" that no longer exists — and Model2EmptyEnvelopeUsd.)
     /// </summary>
