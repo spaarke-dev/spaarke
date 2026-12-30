@@ -5301,22 +5301,23 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   const shownDraftId = state.documentRef?.speDriveItemId ? undefined : openDraftId;
 
   // Unsaved text of this tab that is not in the editor: written before the tab was opened with something else, or in another window.
-  const otherDrafts = React.useMemo(
+  // The draft that "Go back" leads to is not offered a second time, but it counts as more text of the tab.
+  const { otherDrafts, hasMoreText } = React.useMemo(
     () => {
       const ownDraftId =
-        canGoBack && !isTextOfUpload(tabSeed) && tabSeed !== '' ? draftToReopen(draftTab, tabSeed)?.logicalId : null;
-      return draftsOfTab(draftTab).filter(
+        canGoBack && !isTextOfUpload(tabSeed) && tabSeed !== '' ? draftToReopen(draftTab, tabSeed)?.logicalId : undefined;
+      const drafts = draftsOfTab(draftTab).filter(
         ({ logicalId, seed }) =>
-          (logicalId !== shownDraftId || ownDraft.isReplaced(logicalId)) &&
+          (logicalId !== shownDraftId || ownDraft.hasOther(logicalId)) &&
           logicalId !== ownDraftId &&
           (!ledgerSourceOf(seed) || readableSeeds.has(seed))
       );
+      return { otherDrafts: drafts, hasMoreText: ownDraftId !== undefined || drafts.length > 0 };
     },
     // The list is read again when the editor shows something else, after a save, and when a newer text was looked for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [draftTab, shownDraftId, state.status, canGoBack, tabSeed, readableSeeds, draftStoreChanges]
   );
-  const hasMoreText = otherDrafts.length > 0;
   React.useEffect(() => {
     reportUnsavedWorkRef.current?.(hasUnsavedWorkToSave, shownDraftId, hasMoreText);
     return () => reportUnsavedWorkRef.current?.(false, undefined, false);

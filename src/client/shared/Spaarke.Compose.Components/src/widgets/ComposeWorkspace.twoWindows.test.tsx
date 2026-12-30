@@ -392,6 +392,20 @@ describe('a window in which nobody typed, and in which something holds a place i
     expect(page.queryByTestId(NOTICE)).toBeNull();
   });
 
+  it('still offers the newer text when the person types over the one that is shown, and keeps both', async () => {
+    const page = await withNote();
+    saveComposeDraft(ID, NEWER);
+    come();
+    act(() => void page.editor.commands.insertContentAt(1, 'Typed here. '));
+    come();
+    expect(page.getByTestId(NOTICE)).toHaveTextContent('Open it');
+    fireEvent.click(within(page.getByTestId(NOTICE)).getByRole('button', { name: 'Open it' }));
+    await wait(200);
+    expect(page.getByRole('textbox')).toHaveTextContent('Newer text from the other window.');
+    expect(stored()).toBe(NEWER);
+    expect(Object.values({ ...localStorage }).join()).toContain('Typed here. ');
+  });
+
   it('offers a newer text with a suggestion that is not here', async () => {
     const page = await open();
     saveComposeDraft(

@@ -502,6 +502,22 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
     expect(textsOf(id)).toEqual(texts);
   });
 
+  it('a tab that shows another of its texts is closed only after a question about its own one', async () => {
+    const page = await openWindow();
+    await openAnswer(page);
+    await type(page, EDITS);
+    await openAnswer(page, CHAT, 2);
+    await type(page, '<p>Second answer with edits</p>');
+    fireEvent.click(await page.view.findByRole('button', { name: 'Open it' }));
+    expect(await page.view.findByRole('button', { name: 'Go back' })).toBeInTheDocument();
+    expect(page.view.queryByRole('button', { name: 'Open it' })).toBeNull();
+    const id = tabId(page);
+    await askToClose(page, id);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+    await wait(50);
+    expect(textsOf(id)).toEqual(['<p>Second answer with edits</p>', EDITS]);
+  });
+
   it('a tab with a text that the notice does not mention is closed without a question', async () => {
     deleted.add(OTHER_CHAT);
     const page = await openWindow();

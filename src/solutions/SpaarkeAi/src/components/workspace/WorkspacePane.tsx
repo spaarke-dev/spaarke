@@ -3278,7 +3278,8 @@ export function WorkspacePane({
   const handleTabCloseRequest = React.useCallback(
     (tabId: string): void => {
       const isNotShown = managerRef.current.getSnapshot().tabs.some(tab => tab.id === tabId && isContentNotShown(tab));
-      const hasMoreText = !isNotShown && moreTextTabsRef.current.has(tabId);
+      // What the editor says about its tab comes first: it knows that there is more text.
+      const hasMoreText = moreTextTabsRef.current.has(tabId);
       if (isNotShown || hasMoreText) setClosingTab({ id: tabId, hasMoreText });
       else handleTabClose(tabId);
     },
