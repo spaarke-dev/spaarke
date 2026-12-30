@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Tests.Integration.Seam.Ai;
 /// </summary>
 /// <remarks>
 /// The circuit breaker: a caller's deadline during the first attempt is not a failure to it. One during a later attempt is, because the library then throws an <see cref="AggregateException"/>
-/// (the timed-out attempt really did fail); the circuit opens only at five such calls within a minute.
+/// (the timed-out attempt really did fail); the circuit opens when at least five calls were made within a minute and at least half of them failed, so one slow call alone cannot open it.
 /// </remarks>
 public sealed class OpenAiClientRetrySeamTests : IDisposable
 {
@@ -106,7 +106,7 @@ public sealed class OpenAiClientRetrySeamTests : IDisposable
     public async Task ACallersDeadline_EndsTheLibrarysRetriesToo()
     {
         _server.Given(Request.Create().UsingPost()).RespondWith(Answer().WithDelay(TooSlow));
-        // The deadline falls in the second attempt: the first (1 s) has timed out by itself, and two more would follow.
+        // The deadline falls in the second attempt: the first has timed out by itself, and two more would follow.
         using var deadline = new CancellationTokenSource();
         var call = Client(ShortAttempt).GetCompletionAsync(Prompt, cancellationToken: deadline.Token);
         var waited = System.Diagnostics.Stopwatch.StartNew();
