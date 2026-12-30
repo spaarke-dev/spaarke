@@ -12,7 +12,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
 import { MAX_RETAINED_DRAFTS, clearComposeDraft, saveComposeDraft } from '@spaarke/compose-components/widgets/composeDraftStore';
-import { draftsOfTab } from '@spaarke/compose-components/widgets/composeIdentity';
+import { draftsOfTab, persistActiveComposeLogicalId } from '@spaarke/compose-components/widgets/composeIdentity';
 import { installBroadcastChannel } from '../../../__tests__/helpers/broadcastChannel';
 import { httpError } from '../../../__tests__/helpers/httpError';
 import { installWebLocks } from '../../../__tests__/helpers/webLocks';
@@ -429,6 +429,61 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
     const page = await openWindow();
     await openAnswer(page);
     fireEvent.click(page.view.getByRole('button', { name: /^close/i }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(composeTabs(page)).toHaveLength(0);
+  });
+
+  it('a tab with more unsaved text than the one shown is closed only after a question, and the text goes with it', async () => {
+    const page = await openWindow();
+    await openAnswer(page);
+    await type(page, EDITS);
+    await openAnswer(page, CHAT, 2);
+    const id = tabId(page);
+    const openTabs = (): HTMLElement[] => page.view.queryAllByTestId('workspace-compose-keepalive');
+    const askToClose = async (): Promise<void> => {
+      fireEvent.click(page.view.getByTestId(`workspace-tab-close-${id}`));
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+        'This tab has more unsaved text than the one shown. It is lost when you close the tab.'
+      );
+    };
+    await askToClose();
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep tab' }));
+    await wait(50);
+    expect(openTabs()).toHaveLength(1);
+    expect(draftsOfTab(id).map(({ html }) => html)).toEqual([EDITS]);
+
+    // Another tab keeps its text.
+    persistActiveComposeLogicalId('other-draft', 'other-tab');
+    saveComposeDraft('other-draft', '<p>Other</p>');
+    await askToClose();
+    fireEvent.click(await screen.findByRole('button', { name: 'Close tab' }));
+    await wait(50);
+    expect(openTabs()).toHaveLength(0);
+    expect(JSON.stringify({ ...localStorage })).not.toContain('with edits');
+    expect(draftsOfTab(id)).toEqual([]);
+    expect(draftsOfTab('other-tab')).toHaveLength(1);
+  });
+
+  it.each<[string, (page: Window) => Promise<void>]>([
+    ['a blank page', openBlankPage],
+    ['a drafted answer', page => openAnswer(page)],
+    [
+      'an upload',
+      async page => {
+        await page.open({
+          widgetData: { compose: { upload: { sessionId: CHAT, sessionFileId: FILE } } },
+          displayName: 'Letter',
+        });
+        await page.view.findByLabelText('editor');
+      },
+    ],
+  ])('%s that shows the only unsaved text of its tab is closed without a question', async (_name, openTab) => {
+    const page = await openWindow();
+    await openTab(page);
+    await type(page, EDITS);
+    expect(draftsOfTab(tabId(page))).toHaveLength(1);
+    fireEvent.click(page.view.getByRole('button', { name: /^close/i }));
+    await wait(50);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(composeTabs(page)).toHaveLength(0);
   });
@@ -1375,6 +1430,24 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
       fireEvent.click(again.view.getByRole('button', { name: 'Open it' }));
       await settle();
       expect(await textOf(again, id)).toBe(OTHER_TEXT);
+    });
+
+    it.each([
+      ['opened the tab first', 'editing', OTHER_TEXT],
+      ['opened the tab last', 'untouched', '<p>Typed last</p>'],
+    ] as const)('the window that %s closes it without a question, and the text of the other stays', async (_which, name, own) => {
+      const windows = await showInBoth();
+      const { editing, untouched, id } = windows;
+      await type(editing, OTHER_TEXT);
+      await type(untouched, '<p>Typed last</p>');
+      const texts = [OTHER_TEXT, '<p>Typed last</p>'];
+      expect(draftsOfTab(id).map(({ html }) => html).sort()).toEqual([...texts].sort());
+      fireEvent.click(windows[name].view.getByTestId(`workspace-tab-${id}`));
+      fireEvent.click(await windows[name].view.findByTestId(`workspace-tab-close-${id}`));
+      await wait(300);
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(idsIn(windows[name])).not.toContain(id);
+      expect(draftsOfTab(id).map(({ html }) => html)).toContain(texts.find(text => text !== own));
     });
   });
 

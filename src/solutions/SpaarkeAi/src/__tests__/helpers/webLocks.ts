@@ -26,7 +26,11 @@ export function installWebLocks(): { heldNames: () => string[]; restore: () => v
       queue.push(run);
       if (queue.length === 1) run();
     });
-  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+  const query = async (): Promise<LockManagerSnapshot> => ({
+    held: [...queues.keys()].map(name => ({ name })),
+    pending: [...queues].flatMap(([name, queue]) => queue.slice(1).map(() => ({ name }))),
+  });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request, query } });
   return {
     heldNames: () => [...queues.keys()],
     restore: () => void delete (navigator as { locks?: unknown }).locks,

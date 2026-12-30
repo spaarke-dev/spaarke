@@ -4383,23 +4383,22 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
   }, [writeDraftOfTab]);
 
   // Another window can have the same draft open. This one shows the newer text when it hears of it, or comes to the front, as long as
-  // nobody typed in it here. A file keeps its own content, because a draft is HTML without the file's formatting (ADR-049): its newer
-  // text is offered with the other drafts of the tab.
+  // nobody typed in it here. A file keeps its own content, because a draft is HTML without the file's formatting (ADR-049). A newer
+  // text that is not shown is offered with the other drafts of the tab.
   const [draftStoreChanges, setDraftStoreChanges] = React.useState(0);
   const canShowNewerRef = React.useRef(false);
   canShowNewerRef.current = state.status === 'loaded' && state.docxBytes === null && !state.documentRef?.speDriveItemId;
   React.useEffect(() => {
     const showNewerText = (): void => {
       if (canShowNewerRef.current) ownDraft.showNewer(documentRefRef.current?.composeLogicalId);
+      setDraftStoreChanges(count => count + 1);
     };
     const onVisibilityChange = (): void => {
       if (document.visibilityState === 'visible') showNewerText();
     };
     // The browser sends this event to every window but the one that wrote.
     const onStorage = ({ key }: StorageEvent): void => {
-      if (key !== null && !isDraftStorageKey(key)) return;
-      showNewerText();
-      setDraftStoreChanges(count => count + 1);
+      if (key === null || isDraftStorageKey(key)) showNewerText();
     };
     window.addEventListener('focus', showNewerText);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -5305,19 +5304,19 @@ function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element
     return () => reportUnsavedWorkRef.current?.(false);
   }, [hasUnsavedWorkToSave, shownDraftId]);
 
-  // Unsaved text of this tab that is not in the editor: written before the tab was opened with something else.
+  // Unsaved text of this tab that is not in the editor: written before the tab was opened with something else, or in another window.
   const otherDrafts = React.useMemo(
     () => {
       const ownDraftId =
         canGoBack && !isTextOfUpload(tabSeed) && tabSeed !== '' ? draftToReopen(draftTab, tabSeed)?.logicalId : null;
       return draftsOfTab(draftTab).filter(
         ({ logicalId, seed }) =>
-          (logicalId !== shownDraftId || (state.docxBytes !== null && ownDraft.isReplaced(logicalId))) &&
+          (logicalId !== shownDraftId || ownDraft.isReplaced(logicalId)) &&
           logicalId !== ownDraftId &&
           (!ledgerSourceOf(seed) || readableSeeds.has(seed))
       );
     },
-    // The list is read again when the editor shows something else, after a save, and when another window changed the drafts.
+    // The list is read again when the editor shows something else, after a save, and when a newer text was looked for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [draftTab, shownDraftId, state.status, canGoBack, tabSeed, readableSeeds, draftStoreChanges]
   );

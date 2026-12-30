@@ -74,8 +74,9 @@ import { usePaneCollapseContext, useComposeLaunch, useAnalysisLaunch } from '../
 // TipTap editor widgets — mirrors ConversationPane's deep-import rationale. Resolves in Vite + jest.
 import { useComposeVisibility } from '@spaarke/compose-components/context/composeActionBridge';
 import { NO_DRAFT_TAB } from '@spaarke/compose-components/context/composeDraftTab';
-import { MAX_RETAINED_DRAFTS, composeDraftKey } from '@spaarke/compose-components/widgets/composeDraftStore';
+import { MAX_RETAINED_DRAFTS, clearComposeDraft, composeDraftKey } from '@spaarke/compose-components/widgets/composeDraftStore';
 import {
+  clearActiveComposeLogicalId,
   composeSeedKey,
   draftsOfTab,
   ledgerSourceOf,
@@ -3264,19 +3265,53 @@ export function WorkspacePane({
     [dispatch, syncState, forgetTab]
   );
 
-  /** The tab the person asked to close and has to confirm: its content is not shown, so it may hold a draft. */
-  const [closingTabId, setClosingTabId] = React.useState<string | null>(null);
+  /** The tab the person asked to close and has to confirm: its content is not shown, or it has more unsaved text (`hasMoreText`). */
+  const [closingTab, setClosingTab] = React.useState<{ id: string; hasMoreText: boolean } | null>(null);
   /** The server returned the tab without content, or the editor does not show the drafted text the tab was opened with. */
   const isContentNotShown = React.useCallback(
     (tab: WorkspaceTab): boolean => !!tab.state || (isDraftedTab(tab) && !unsavedTabsRef.current.has(tab.id)),
     []
   );
+  /** The unsaved texts of the open tab beside the one its editor shows, by logical id. Without the tab they are out of reach. */
+  const moreTextOf = React.useCallback((tabId: string): { draftTab: string | null; ids: string[] } => {
+    const draftTab = distinctTabId(tabId, chatSessionIdRef.current);
+    const ids = draftTab ? draftsOfTab(draftTab).map(({ logicalId }) => logicalId) : [];
+    return { draftTab, ids: ids.filter(id => id !== unsavedTabsRef.current.get(tabId)) };
+  }, []);
   const handleTabCloseRequest = React.useCallback(
     (tabId: string): void => {
-      if (managerRef.current.getSnapshot().tabs.some(t => t.id === tabId && isContentNotShown(t))) setClosingTabId(tabId);
-      else handleTabClose(tabId);
+      const isOpenAnd = (check: (tab: WorkspaceTab) => boolean): boolean =>
+        managerRef.current.getSnapshot().tabs.some(tab => tab.id === tabId && check(tab));
+      if (isOpenAnd(isContentNotShown)) {
+        setClosingTab({ id: tabId, hasMoreText: false });
+        return;
+      }
+      const { draftTab, ids } = moreTextOf(tabId);
+      if (!draftTab || ids.length === 0) {
+        handleTabClose(tabId);
+        return;
+      }
+      // Another window that has the tab open too keeps the texts, so nothing is lost here.
+      void claimsRef.current.isOpenElsewhere(draftTab).then(isElsewhere => {
+        if (!isElsewhere) setClosingTab({ id: tabId, hasMoreText: true });
+        else if (isOpenAnd(() => true)) handleTabClose(tabId);
+      });
     },
-    [handleTabClose, isContentNotShown]
+    [handleTabClose, isContentNotShown, moreTextOf]
+  );
+  /** Close the tab, and take the unsaved texts that its editor does not show out of the browser. */
+  const closeWithMoreText = React.useCallback(
+    async (tabId: string): Promise<void> => {
+      const { draftTab, ids } = moreTextOf(tabId);
+      if (draftTab && !(await claimsRef.current.isOpenElsewhere(draftTab))) {
+        for (const id of ids) {
+          clearActiveComposeLogicalId(id, draftTab);
+          clearComposeDraft(id);
+        }
+      }
+      handleTabClose(tabId);
+    },
+    [handleTabClose, moreTextOf]
   );
 
   // ---------------------------------------------------------------------------
@@ -3494,18 +3529,23 @@ export function WorkspacePane({
         hideTabBar={isComposeLaunchMode}
       />
 
-      {/* The same text for every such tab: whether there is a draft in it is not known here. */}
+      {/* The same text for every tab whose content is not shown: whether there is a draft in it is not known here. */}
       <ConfirmModal
-        open={tabs.some(t => t.id === closingTabId && isContentNotShown(t))}
+        open={tabs.some(t => t.id === closingTab?.id && (closingTab.hasMoreText || isContentNotShown(t)))}
         title="Close this tab?"
-        message="The content of this tab is not shown. If it has an unsaved draft, the draft may be lost when you close the tab."
+        message={
+          closingTab?.hasMoreText
+            ? 'This tab has more unsaved text than the one shown. It is lost when you close the tab.'
+            : 'The content of this tab is not shown. If it has an unsaved draft, the draft may be lost when you close the tab.'
+        }
         confirmLabel="Close tab"
         cancelLabel="Keep tab"
         destructive
-        onClose={() => setClosingTabId(null)}
+        onClose={() => setClosingTab(null)}
         onConfirm={() => {
-          setClosingTabId(null);
-          if (closingTabId) handleTabClose(closingTabId);
+          setClosingTab(null);
+          if (closingTab?.hasMoreText) void closeWithMoreText(closingTab.id);
+          else if (closingTab) handleTabClose(closingTab.id);
         }}
       />
 

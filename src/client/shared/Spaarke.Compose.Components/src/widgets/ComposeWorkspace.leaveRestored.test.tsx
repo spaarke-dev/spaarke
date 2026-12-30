@@ -121,6 +121,7 @@ describe.each([
     await leave();
     expect(saves()).toBe(1);
     expect(stored()).toBe(NEWER);
+    expect(draftsOfTab(TAB)).toHaveLength(2);
     expect(draftsOfTab(TAB).map(({ html }) => html)).toEqual(
       expect.arrayContaining([NEWER, expect.stringContaining('X')])
     );

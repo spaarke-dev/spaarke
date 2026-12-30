@@ -1230,7 +1230,9 @@ export interface ComposeEditorHandle {
   /**
    * Show `html` in place of the text of an unsaved draft: the newer text of the same draft from another window. It counts as loaded,
    * not as an edit, the cursor stays at its position, and undo does not bring the former text back. False, and nothing changes,
-   * while the person is entering text: with an input method, in the instruction dialog, or for a comment.
+   * while the person is entering text (with an input method, in the instruction dialog, or for a comment), while an AI request for
+   * a place in the text is under way, while the person is asked where a suggestion goes, and when `html` does not have the same
+   * suggestions, or the place of every review note.
    */
   replaceDraftHtml(html: string): boolean;
 
@@ -2167,6 +2169,12 @@ function resolveDeterministicAnchorSpan(
 // ---------------------------------------------------------------------------
 // ComposeEditor — the component
 // ---------------------------------------------------------------------------
+
+/** The suggestions in the text `html`, as one string to compare. */
+function suggestionsIn(html: string): string {
+  const marks = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-ledger-ref]');
+  return [...new Set([...marks].map(mark => mark.getAttribute('data-ledger-ref')))].sort().join('\n');
+}
 
 /**
  * The Compose editor. See file-level JSDoc for the contract.
@@ -3546,7 +3554,12 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
         getDraftHtml: () => (editor ? editor.getHTML() : null),
         getLoadedHtml: () => loadedHtmlRef.current,
         replaceDraftHtml: html => {
-          if (!editor || editor.view.composing || instructionPrompt.open || pendingCommentRange) return false;
+          if (!editor || editor.view.composing || instructionPrompt.open) return false;
+          if (commentsOpen && pendingCommentRange) return false;
+          // These hold a place in the text that is shown.
+          if (redline.legacyProposal || redline.staleTarget || aiGenerateBookmark.activeCount > 0) return false;
+          if (advisoryComments.threads.some(({ id }) => !html.includes(id))) return false;
+          if (suggestionsIn(html) !== suggestionsIn(editor.getHTML())) return false;
           const { from } = editor.state.selection;
           editor
             .chain()
@@ -3666,7 +3679,9 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
         advisoryComments.threads,
         paraIdMap,
         instructionPrompt.open,
+        commentsOpen,
         pendingCommentRange,
+        aiGenerateBookmark,
       ]
     );
 
