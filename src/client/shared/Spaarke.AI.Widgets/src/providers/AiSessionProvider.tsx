@@ -45,7 +45,7 @@
  */
 
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { buildBffApiUrl, useAuth, type AuthenticatedFetchFn } from '@spaarke/auth';
+import { useAuth, type AuthenticatedFetchFn } from '@spaarke/auth';
 import { personalKey, personalStorage } from '@spaarke/ui-components';
 import { useDispatchPaneEvent } from '../events/useDispatchPaneEvent';
 import type { AiPaneEvent, EntityContext, StreamingCallbacks, StreamingState } from '../types/aiContext';
@@ -89,25 +89,6 @@ export function chatSessionKeyForContext(entityContext: EntityContext | null | u
     return `${AI_SESSION_CHAT_SESSION_KEY}__${entityType.toLowerCase()}:${entityId.toLowerCase()}`;
   }
   return AI_SESSION_CHAT_SESSION_KEY;
-}
-
-// ---------------------------------------------------------------------------
-// Context mapping type (from BFF GET /api/ai/chat/context-mappings/standalone)
-// ---------------------------------------------------------------------------
-
-/**
- * Response from the BFF context-mapping endpoint.
- * Provides the recommended playbook for the resolved entity context.
- */
-export interface AiContextMapping {
-  /** Recommended playbook ID for the resolved entity type and context */
-  playbookId: string;
-  /** Human-readable playbook name */
-  playbookName?: string;
-  /** Optional pre-seeded initial message for the chat session */
-  initialMessage?: string;
-  /** Whether the entity has indexed knowledge (for scope routing) */
-  hasEntityKnowledge: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -178,12 +159,6 @@ export interface AiSessionContextValue {
    */
   entityContext: EntityContext | null;
 
-  // ── Context Mapping (from BFF) ────────────────────────────────────────────
-  /** BFF-loaded context mapping (null while loading or on error) */
-  contextMapping: AiContextMapping | null;
-  /** Whether the context mapping is being fetched */
-  isLoadingContextMapping: boolean;
-
   // ── Streaming ─────────────────────────────────────────────────────────────
   /**
    * StreamingCallbacks for SprkChat's zero-serialisation SSE path.
@@ -206,10 +181,6 @@ export interface AiSessionContextValue {
    * Useful for session-level analytics and "empty state" detection.
    */
   turnCount: number;
-
-  // ── Aggregate ─────────────────────────────────────────────────────────────
-  /** True while context mapping is loading (entity resolution is synchronous in R2) */
-  isLoading: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,8 +196,7 @@ export interface AiSessionProviderProps {
    * Entity context resolved by the host shell.
    *
    * Pass null when operating in entityless mode (e.g. generic assistant mode
-   * without an entity record in scope). The provider fetches a context mapping
-   * only when entityContext is non-null and auth is ready.
+   * without an entity record in scope).
    */
   entityContext?: EntityContext | null;
 }
@@ -290,7 +260,6 @@ AiSessionContext.displayName = 'AiSessionContext';
  * AiSessionProvider — wraps the SpaarkeAi three-pane shell with shared session state.
  *
  * Composes:
- *   - BFF context mapping fetch: loads recommended playbook for the entity
  *   - Chat session state: chatSessionId + playbookId, persisted per signed-in person
  *   - Streaming state: SSE token lifecycle for output pane UI indicators
  *   - PaneEventBus routing: SSE pane events are fanned out to typed channels
@@ -327,73 +296,6 @@ export function AiSessionProvider({
   // The returned dispatch function is stable across re-renders (memoised in
   // useDispatchPaneEvent via useCallback([bus])).
   const dispatch = useDispatchPaneEvent();
-
-  // ── Context Mapping (BFF) ──────────────────────────────────────────────
-  const [contextMapping, setContextMapping] = useState<AiContextMapping | null>(null);
-  const [isLoadingContextMapping, setIsLoadingContextMapping] = useState<boolean>(false);
-
-  useEffect(() => {
-    // Only fetch context mapping when auth is ready and entity context is present.
-    // Entityless mode: skip the fetch (contextMapping stays null).
-    if (!isAuthenticated) return;
-    if (!entityContext) return;
-
-    let cancelled = false;
-    setIsLoadingContextMapping(true);
-
-    const fetchContextMapping = async (): Promise<void> => {
-      try {
-        const params = new URLSearchParams();
-        params.set('entityType', entityContext.entityType);
-        params.set('entityId', entityContext.entityId);
-        if (entityContext.matterId) params.set('matterId', entityContext.matterId);
-        if (entityContext.projectId) params.set('projectId', entityContext.projectId);
-        if (entityContext.documentId) params.set('documentId', entityContext.documentId);
-
-        // All BFF URL construction MUST use buildBffApiUrl() per auth.md constraint
-        const url = buildBffApiUrl(bffBaseUrl, `/ai/chat/context-mappings/standalone?${params}`);
-        const response = await authenticatedFetch(url);
-
-        if (!response.ok) {
-          console.warn(
-            `[AiSessionProvider] Context mapping fetch returned ${response.status} — operating without playbook recommendation`
-          );
-          return;
-        }
-
-        const mapping = (await response.json()) as AiContextMapping;
-
-        if (!cancelled) {
-          setContextMapping(mapping);
-
-          // Pre-populate playbookId from BFF recommendation only when no
-          // user-selected playbook is stored.
-          const existingPlaybook = readSession(AI_SESSION_PLAYBOOK_KEY);
-          if (!existingPlaybook && mapping.playbookId) {
-            setPlaybookIdState(mapping.playbookId);
-            writeSession(AI_SESSION_PLAYBOOK_KEY, mapping.playbookId);
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.warn('[AiSessionProvider] Context mapping fetch failed:', err);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingContextMapping(false);
-        }
-      }
-    };
-
-    void fetchContextMapping();
-    return () => {
-      cancelled = true;
-    };
-    // authenticatedFetch is a stable module-level function in @spaarke/auth and
-    // does not need to be a dep — including it would re-fire the effect on
-    // every render because useAuth() returns a new object each call.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bffBaseUrl, entityContext, isAuthenticated]);
 
   // ── Chat Session State (persisted per signed-in person) ───────
   // DEF-19 (DEF-UAT-2): the persisted key is namespaced by host context so each
@@ -586,9 +488,6 @@ export function AiSessionProvider({
     [routePaneEvent]
   );
 
-  // ── Aggregate loading state ────────────────────────────────────────────
-  const isLoading = isLoadingContextMapping;
-
   // ── Compose context value ──────────────────────────────────────────────
   const value: AiSessionContextValue = useMemo(
     (): AiSessionContextValue => ({
@@ -612,19 +511,12 @@ export function AiSessionProvider({
       // Entity
       entityContext,
 
-      // Context mapping
-      contextMapping,
-      isLoadingContextMapping,
-
       // Streaming
       streaming,
       streamingState,
 
       // Turn count
       turnCount,
-
-      // Aggregate
-      isLoading,
     }),
     [
       isAuthenticated,
@@ -639,12 +531,9 @@ export function AiSessionProvider({
       setPlaybookId,
       clearPlaybookId,
       entityContext,
-      contextMapping,
-      isLoadingContextMapping,
       streaming,
       streamingState,
       turnCount,
-      isLoading,
     ]
   );
 
