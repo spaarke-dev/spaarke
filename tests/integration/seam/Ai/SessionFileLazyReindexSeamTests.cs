@@ -304,16 +304,20 @@ public sealed class SessionFileLazyReindexSeamTests
     }
 
     [Fact]
-    public async Task SummaryText_NamesAFileThatCannotBeRead()
+    public async Task SummaryText_TakesEachFileFromWhereItIs_AndNamesTheOneThatCannotBeRead()
     {
         var lost = await UploadAsync(TenantA, DocumentText, writeDurableCopy: false, fileId: "lost", fileName: "lost.pdf");
+        var durable = await UploadAsync(TenantA, DocumentText.Replace("INDEMNIFICATION", "CONFIDENTIALITY"), fileId: "durable", fileName: "nda.pdf");
+        var justUploaded = lost with { FileId = "new", FileName = "new.pdf", SearchDocumentIdsCsv = "new_s_0", ExtractedText = "NOT SEARCHABLE YET" };
         _hotIndex.EvictSession(TenantA, SessionId);
-        var present = await UploadAsync(TenantA, DocumentText);
+        var indexed = await UploadAsync(TenantA, DocumentText);
 
         var text = await new SessionFileTextSource(BuildIndexBackedRagService(), NullLogger<SessionFileTextSource>.Instance, _rehydration)
-            .FetchAsync(TenantA, SessionId, [present, lost], CancellationToken.None);
+            .FetchAsync(TenantA, SessionId, [lost, durable, justUploaded, indexed], CancellationToken.None);
 
-        text.ExtractedText.Should().Contain("INDEMNIFICATION").And.MatchRegex(@"=== File: lost\.pdf ===\s+\[The text of this file could not be read\.\]");
+        text.ExtractedText.Should().MatchRegex(
+            @"^=== File: lost\.pdf ===\s+\[The text of this file could not be read\.\]\s+=== File: nda\.pdf ===[\s\S]*CONFIDENTIALITY[\s\S]*" +
+            @"=== File: new\.pdf ===\s+NOT SEARCHABLE YET\s+=== File: agreement\.pdf ===[\s\S]*INDEMNIFICATION");
     }
 
     // ─────────────────────────────────────────────────────────────────────────
