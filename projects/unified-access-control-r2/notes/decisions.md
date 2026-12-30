@@ -3974,3 +3974,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 onboarding PR 4972 (034 slice 10a): AGREE at 17b9f9f07433c73b51ceebbaae89bdc310569590 by reading. Landed SHA to come; 10b one Opus pass, full SHA.
 - 2026-12-30 rules 414c, move list of c1 (414c-final-list, base 8cbaf35210): AGREED with conditions, sent by message; the job stays unconnected. One Opus pass on c1 and c2, full SHA to uac-r2.
 - 2026-12-30 consolidation-r1 PR 4970: landed 5de494e39f853e85e2c5753df139fa344887e80a, tree equals a clean merge of the agreed head e1f9cee841. Their local Console suite at that head: 1935 passed (CI does not run the full Console suite). Look on dev after the next Console deploy.
+- 2026-12-30 onboarding PR 4972 (034 slice 10a): landed 9480c4d9cae887cd4732b90feda1d8d43dba576b, tree equals a clean merge of the agreed head 17b9f9f074. Not deployed.
