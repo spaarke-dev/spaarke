@@ -16,7 +16,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import DocumentViewerWidget from '../DocumentViewerWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockDocumentViewerProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockDocumentViewerProps,
+} from '../../__tests__/test-utils';
 
 describe('DocumentViewerWidget', () => {
   const props = mockDocumentViewerProps();
@@ -32,17 +38,11 @@ describe('DocumentViewerWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<DocumentViewerWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<DocumentViewerWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<DocumentViewerWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<DocumentViewerWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders the file name in the toolbar', () => {

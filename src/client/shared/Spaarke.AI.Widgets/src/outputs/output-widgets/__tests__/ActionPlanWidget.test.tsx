@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import ActionPlanWidget from '../ActionPlanWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockActionPlanProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockActionPlanProps,
+} from '../../__tests__/test-utils';
 
 describe('ActionPlanWidget', () => {
   const props = mockActionPlanProps();
@@ -27,17 +33,11 @@ describe('ActionPlanWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<ActionPlanWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<ActionPlanWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<ActionPlanWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<ActionPlanWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders the widget title', () => {

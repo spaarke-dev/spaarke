@@ -227,7 +227,8 @@ internal sealed class RenewalWorld : IEngineEventCreator
         Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
 
     public IpRenewalPeriodWriter Writer() => new(
-        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), ReinstatementReader(), NullLogger<IpRenewalPeriodWriter>.Instance);
+        Entities.Object, new RecordOwnershipResolverDouble(), Lease, Decisions(), ReinstatementReader(),
+        new Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, NullLogger<IpRenewalPeriodWriter>.Instance);
 
     /// <summary>IP's writer of a period's decision, and its answer about how a period stands, over the same rows and lease.</summary>
     public IpRenewalDecisionWriter Decisions() => new(
