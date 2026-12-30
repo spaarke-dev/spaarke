@@ -2,6 +2,17 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: Dev build 118, `8620de2d16eba529c5a7980023523e130fcf0b90`, server only
+
+- **Times:** started 23:22:00Z (two minutes after a job mark), deploy done 23:23:54Z, read back 23:24:00Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console unchanged, `ecece69571ee`. No page, setting, package or schema.
+- **New since 117:** #5007 (data-onboarding, store for import stages), #5025 and #5029 (mcp-r3, limit on large Copilot requests, create widget keeps polling), #5019 (IP, renewal routes follow the caller's rights), #5030 (ai-consolidation 063e, intake runs through the shared runner core), #5022 (ebilling, atomic job lock), #5038 (admin monitoring; its two scripts were NOT run).
+- **Gates:** full tests SUCCESS (run 52853515203, 15 "Passed!", no "Failed!"), CI green with the three ArchTests parts; AGREE of uac-r2 (with terms), rules-engine and IP; intake no objection; 247 setting names unchanged; the switches that must stay off are absent. Rights, renewals and families were not counted: the way back to 117 needs no count.
+- **Job lock:** old and new builds do not see each other's locks. Queues 0 active at 23:21:26Z, 23:22:46Z (before the overlap) and 23:24:11Z; no write request in the 6 minutes before; no file move.
+- **Dead letters before and right after, equal:** sdap-jobs 4116, sdap-communication 78, office-upload-finalization 14, sprk-provisioning-jobs 10, document-events 4, intake-engine-requests 2.
+- **Way back:** server 117 `1e85f4a259` alone (snapshot `C:/wtbffe-8620de2d16/deploy/rollback/wwwroot-20261230T223219Z`), nothing to count; ask uac-r2 first unless dev is down; same start between the job marks, queues empty, not within 10 minutes of 00:00Z, 05:00Z or 06:00Z.
+- **Looks open:** ebilling, intake, mcp-r3 (after the watch), uac-r2's list a to e.
+- **Watch:** running, 23:22Z to 23:54Z.
+
 ## 2026-12-30: Invoice date columns to Date Only on dev (#3859): DONE, one way
 
 - **What:** `sprk_invoice.sprk_invoicedate` and `sprk_billingevent.sprk_eventdate` from User Local to Date Only, with `scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1` from `1e85f4a259`, `-Apply` 21:40:43Z to 21:42:12Z, exit 0; both tables published. 19 invoice values (one form entry converted by a job, the rest already at midnight UTC) and 180 billing events: every value is the day it should be. `-Verify` 21:42:21Z: exit 0, VERIFY OK.
