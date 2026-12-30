@@ -3933,3 +3933,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29: PR 4929's two dev scripts applied by the Release coordinator, -Verify passes for both (reported by the system alerts session); SystemAlerts stays off.
 - 2026-12-29: 408b-2 (rules): the person's choice of Tasks is stored in the person's decision itself, then Action, choice row, submit: agreed as design with conditions (by message); two passes and the full SHA to come.
 - 2026-12-29: PR 4937 LANDED c4d2de14d7f076493a036ea64b8cf0c9741529ef, verified.
+- 2026-12-30: PR 4841 LANDED 5c23b8f816a6f68bf5a329bcf06571a756d86d80, verified; ebilling reports the marked publish test on build 111 passed and ProcedurePeople -Verify exit 0. 408b-2: storing place at the closing door agreed (by message).
