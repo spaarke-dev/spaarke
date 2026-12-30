@@ -434,7 +434,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
         return true;
     }
 
-    /// <summary>Stores what the row says now, on its version. False: somebody else changed the row, and this run leaves it.</summary>
+    /// <summary>Stores what the row says now, on its version. False: the row does not hold what this run wrote, and this run leaves it.</summary>
     private async Task<bool> KeepAsync(Pass pass, IpFactsChange change, ProcessingJobStatus status, Run run, CancellationToken ct)
     {
         if (pass.Lost)
@@ -444,7 +444,7 @@ public sealed class IpFactsChangedJob : IScheduledJob
             return true;
         if (await IpProcessingJobStore.MoveOnAsync(run.Entities, ProcessingJobType.IpFactsChanged, pass.Row, content, status, ct).ConfigureAwait(false) is not { } now)
         {
-            _logger.LogWarning("[IP-FACTS-CHANGED] change {ChangeId} was changed meanwhile and is left as it is", pass.Row.Id);
+            _logger.LogWarning("[IP-FACTS-CHANGED] change {ChangeId} does not hold what this run wrote and is left for the next run", pass.Row.Id);
             pass.Lost = true;
             return false;
         }

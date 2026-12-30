@@ -398,9 +398,11 @@ public static class IpProcessingJobStore
     }
 
     /// <summary>
-    /// Gives an open row its new content and status, conditional on the version of <paramref name="row"/>. The row as it is stored now, or <c>null</c> when
-    /// someone else changed it: nothing was written, or the row can't be used any more.
+    /// Gives an open row its new content and status, conditional on the version of <paramref name="row"/>. The row as it is stored now, or <c>null</c> when the
+    /// row does not hold what was sent; who changed it is not said. A row that can't be used (see the class remarks) counts as one that does not.
     /// </summary>
+    /// <remarks>The Dataverse client sends a write once more by itself, so a version conflict can come from this write itself, where an earlier send of it was
+    /// stored. After a conflict the row is read once: with exactly the content and the status that were sent, it is stored. A fault of that read is thrown.</remarks>
     /// <param name="row">The row as read: its status is Pending.</param>
     /// <param name="status">Pending, Completed or Failed.</param>
     /// <exception cref="ArgumentException">The row is not open, the status is another one, or the job type is not one of this store. Nothing was asked or written.</exception>
@@ -421,7 +423,8 @@ public static class IpProcessingJobStore
         }
         catch (Exception ex) when (ex is DBConcurrencyException || SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
-            return null;
+            var stored = (await ReadAsync(entities, jobType, row.Id, ct).ConfigureAwait(false)).Row;
+            return stored is not null && stored.Status == status && string.Equals(stored.Content, content, StringComparison.Ordinal) ? stored : null;
         }
 
         return (await ReadAsync(entities, jobType, row.Id, ct).ConfigureAwait(false)).Row;
