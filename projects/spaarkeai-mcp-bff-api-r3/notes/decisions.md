@@ -215,3 +215,9 @@ FR-18 allows a skill only if routing misses the bar. Run 2 met it for every tool
 ## #4242 — limit on large requests (owner, 2026-12-30)
 
 The owner chose "Add the limit". PR 5025 (`fe9f303b24`): two requests over 4 MiB at a time per instance, six more wait up to 15 s, then 429; 15 s for the body to arrive, else 408. Alternatives rejected: a rate-limiter policy (it runs before the body and would have to trust `Content-Length`); limiting pre-fill as well (already capped at 5 jobs). Known limits are in the PR and in `docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md`.
+
+## `Api/Mcp/**` state — mcp-r2's confirmation (2026-12-30, for task 090)
+
+mcp-r2, as owner of the Ask tools: "Api/Mcp/** on master is fine", no change needed before close. It read the source diff of PR 5025 (`fe9f303b24`) and the file list of PR 5029; it ran no tests, did not check DEV and did not re-review the record tools or earlier PRs. Not an owner approval.
+
+Known limit it named: `spaarke_send_email` has no cap of its own on the message body and a send may take up to 5 minutes, so a send over 4 MiB would hold one of the two large-request places that long, and its 408/429 text talks about files. No real case is known. Add it to "Known limits" when `McpLargeBodyLimit.cs` or the MCP architecture document is next edited.
