@@ -3615,6 +3615,7 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-085 — publishing, re-dating or retiring a Procedure version, or publishing a rate card, does not record who did it
 
 - **GitHub:** #4482. Found by uac-r2 reviewing PR #4460 (2026-12-22). Fix before a customer uses Procedures.
+- **Closed 2026-12-30.** PR #4841, checked on dev build 112. The person is stored, not shown on the Procedures page or the forms yet; no backfill.
 
 ## ISS-086 — dates, publish and retire of a Procedure version do not ask Read on the version
 

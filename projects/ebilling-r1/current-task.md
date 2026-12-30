@@ -1,17 +1,14 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-29 (#4841 merged; #4482 waits for a dev build that contains it)
+> **Last Updated:** 2026-12-30 (#4482 closed after the check on dev build 112)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
-## ACTIVE NOW (2026-12-29): #4482, who published / re-dated / retired is not recorded
+## ACTIVE NOW (2026-12-30): nothing in progress; #4482 is done
 
-- **Owner, 2026-12-28: "Yes, fix it first"** (before the ACME release). provisioning-r1 holds the ACME cut until it has the dev check below; it has the merge commit.
-- **PR #4841 is MERGED**: 5c23b8f816a6f68bf5a329bcf06571a756d86d80, 2026-12-30T03:48Z, at the reviewed head 1dc539da5a (uac-r2 and ontology-r1 AGREE). The landed SHA is sent to uac-r2, provisioning-r1 and the release coordinator.
-- **The publish test before the merge PASSED** on dev, build 111, as Test User 1: rates published, version 2 of "TEST AT Rate card 2026-12-23" published 2026-12-30T03:40:58Z, "Published On" written and readable with the lock in place, version 1 superseded. The person columns are empty, because build 111 does not write them. `-Verify` for ProcedurePeople with the merged script: exit 0.
-- Dev has the nine columns and the lock. DEV only; other environments follow the #4482 row in `SPAARKE-SOLUTION-RELEASE-PROCESS.md`.
-- **NEXT: the coordinator's LIVE notice of the first dev build that contains 5c23b8f816.** Then, as Test User 1 (check the user in the pane first; the owner signs in), with own marked records: publish rates, publish a version, change its dates, retire a version, retire a Procedure. Each must show the person and the time. Send START and DONE to the coordinator; result to uac-r2, provisioning-r1 and the coordinator; then close #4482 (reopened after the merge closed it) and update ISS-085 in `notes/defer-issues.md`. Tell the owner that the Procedures page and forms do not show the person yet.
-- **Follow-up PR #4939 is MERGED** (771bf933dce696608d9613c3d671b9700dc27bfa, ontology-r1 AGREE, CI clean); #4913 is closed. Both worktrees (`C:\wt4482`, `C:\wt4482m`) are done and removed with the safe script.
-- **Build 112 (5c23b8f816) is the next dev build**, not live yet. Told the coordinator, from the code: stepping back to 111 is possible; 111 records no person, a date change on 111 keeps the earlier name, and 111 lacks the three membership exclusions.
+- **#4482 (ISS-085) is CLOSED.** PR #4841 (5c23b8f816) is live on dev in build 112 since 2026-12-30T05:09Z. Checked 05:25Z to 05:29Z as Test User 1 on own records: change dates, publish a rate card, publish a version, retire a version, retire a Procedure each saved the person and the time. Result sent to uac-r2, provisioning-r1 and the coordinator; our hold on the ACME cut is lifted (not a go for ACME).
+- PR #4939 (771bf933dc, release order, CI step, closes #4913) is merged, not in build 112; nothing on dev needs it.
+- The Procedures page and the forms do not show the person yet. When shown, rows from before build 112 read "not recorded".
+- **NEXT:** the owner's choice under "Open owner questions" (four defects, or tidy the backlog).
 - **#3763, damaged AI instructions:** our five dev rows were restored 2026-12-29 19:31Z on the owner's go and read back equal to the repo files. Not tested: a real action run since. Dev line codes, firm notices and drafted rules from November until then were made without constraints; the 054 evaluation stands. 161 S1/S2 and 162 can use dev again.
 - Upload in the Procedures page from the browser pane: the page is in a frame, so set the file on a temporary input in the top page and hand it to the frame's own file input.
 - Browser check 2026-12-28 (read only): the Billing tab on PRJ-000055 is right in light mode; dark mode not checked.
@@ -20,13 +17,13 @@
 
 | Field | Value |
 |---|---|
-| **Task** | #4482 above; task 196 (Procedures page) is open for the ribbon only |
+| **Task** | Task 196 (Procedures page) is open for the ribbon only |
 | **Status** | PR #4642 merged and LIVE on dev (build 101, 2026-12-25). Browser check passed 2026-12-27: Procedures page, Invoice Review, Financials and Accruals sections on a matter (light mode) |
 | **Task 196** | #4570: both forms now show "Manage in Procedures page"; New, Deactivate and Delete are still offered on them. The coordinator knows. The owner said "later" about Regenerate ribbon metadata: do not ask again. Recheck forms, grid and subgrid with cleared site data on the coordinator's message; send uac-r2 the result; then close 196 (POML, TASK-INDEX, checklist, portfolio sync) |
 | **Next Action** | The NEXT line above |
 
 - **#4351 stays open.** Ours there: `SubmissionOverrideService` and `EbillingOverridePrivilege`. When `FinanceAuthorizationFilter` is next touched, add a test for the caller's cancellation at step 0 (uac-r2).
-- Test records on dev, ours: "TEST AT Guideline 2026-12-23", "TEST AT Rate card 2026-12-23" (version 2 7d19337a-3813-4a8c-9506-5121290846d7 Active from 2026-12-30, its card 69aac8fc-54fb-4496-b28c-cd34f3bd195c Published; version 1 Superseded; no assignments).
+- Test records on dev, ours: "TEST AT Guideline 2026-12-23", "TEST AT Rate card 2026-12-23" (Procedure Retired 2026-12-30; a new publish test needs a new marked Procedure).
 
 ## Open work
 
@@ -38,7 +35,7 @@
 - **ISS-083 (#4465) and ISS-084 (#4466)** CLOSED 2026-12-24 after the dev check. Known limits: a delete keeps the version's file and the Pending timekeepers; who deleted is only in the log; the template download and a new version of a Rate card Procedure with a published card were not checked in the browser. Other environments: the customer order in the #4470 line.
 - **ISS-095 (#4602):** OWNER CHOICE 2026-12-24: warn before publish (it concerns only the master rate card version, no other record). PR #4606.
 - **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
-- **Filed 2026-12-22:** ISS-085 (#4482, who published is not recorded; before a customer), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087). ISS-088 (#4489): a no-answer on the first rights question reads as a missing right; own PR, with #4351. ISS-089 (#4496): wrong text on a refused rate card publish.
+- **Filed 2026-12-22:** ISS-085 (#4482, closed 2026-12-30), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087). ISS-088 (#4489): a no-answer on the first rights question reads as a missing right; own PR, with #4351. ISS-089 (#4496): wrong text on a refused rate card publish.
 
 ## After uac-r2's LIVE notice
 
