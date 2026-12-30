@@ -29,6 +29,7 @@ const OTHER_CHAT = '22222222-2222-4222-8222-222222222222';
 const THIRD_CHAT = '33333333-3333-4333-8333-333333333333';
 const FILE = '44444444-4444-4444-8444-444444444444';
 const RECORD = { entityType: 'sprk_matter', entityId: '55555555-5555-4555-8555-555555555555' };
+const OTHER_RECORD = { entityType: 'sprk_matter', entityId: '66666666-6666-4666-8666-666666666666' };
 const ANSWER = '<p>Synthetic answer</p>';
 const EDITS = '<p>Synthetic answer with edits</p>';
 const UNAVAILABLE = 'This content is no longer available to you';
@@ -71,10 +72,13 @@ const mockFetch = jest.fn(async (url: string, init?: RequestInit): Promise<Respo
   if (route === 'tabs' && init?.method === 'PATCH') {
     if (holdSave) await holdSave;
     if (saveFault) throw saveFault;
-    const { tabs, closedTabIds = [], discardedDraftTabIds = [] } = JSON.parse(String(init.body)) as TabSaveBody;
+    // The server's merge: a stored tab that is left out stays when it holds a draft, or the window does not know it.
+    const { tabs, closedTabIds = [], discardedDraftTabIds = [], knownTabIds } = JSON.parse(String(init.body)) as TabSaveBody;
     const left = [...tabs.map(tab => tab.id), ...closedTabIds, ...discardedDraftTabIds];
     const kept = (tabsOf.get(chat) ?? []).filter(
-      tab => !left.includes(tab.id) && unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) !== null
+      tab =>
+        !left.includes(tab.id) &&
+        (unsavedDraftHtmlOf(tab.widgetType, tab.widgetData) !== null || knownTabIds?.includes(tab.id) === false)
     );
     tabsOf.set(chat, [...tabs, ...kept]);
     return answer({});
@@ -541,6 +545,38 @@ describe.each(surfaces)('on %s', (_surface, entityContext) => {
       expect(copies()).not.toContain('with edits');
       const again = await reload(held);
       expectNoHint(again);
+    });
+
+    it('the text that the copies of the other surfaces keep for it opens there in another chat', async () => {
+      saveFault = httpError(400, { title: 'x', errorCode: 'session.tab-reference-invalid' });
+      const others = [null, RECORD, OTHER_RECORD].filter(other => other !== entityContext);
+      const textOn = (index: number): string => `<p>Text of surface ${index}</p>`;
+      /** Each surface has its own text in the chat, and its window is closed. */
+      for (const [index, other] of others.entries()) {
+        mockSession.entityContext = other;
+        const page = await openWindow();
+        await openBlankPage(page);
+        await type(page, textOn(index));
+        await wait(300);
+        page.unmount();
+      }
+      mockSession.entityContext = entityContext;
+      const current = await openWindow();
+      await openBlankPage(current);
+      await type(current, EDITS);
+      await removeChat(current);
+      expect(current.view.getByText('The conversation was deleted')).toBeInTheDocument();
+      current.unmount();
+
+      mockSession.chatSessionId = OTHER_CHAT;
+      for (const [index, other] of [...others, entityContext].entries()) {
+        mockSession.entityContext = other;
+        const page = await openWindow();
+        await waitFor(() =>
+          expect(page.view.getByLabelText('editor')).toHaveValue(index < others.length ? textOn(index) : EDITS)
+        );
+        page.unmount();
+      }
     });
 
     it('from another chat, text that is open in a drafted answer of it stays', async () => {
@@ -1319,6 +1355,24 @@ describe.each(surfaces)('with two windows of one browser, on %s', (surface, enti
       untouched.unmount();
       expect(await textOf(await loadAgain(), id)).toBe('<p>Typed last</p>');
     });
+  });
+
+  it('a tab that one window opened is there after a save of the other and a reload', async () => {
+    const first = await windowIn(CHAT);
+    await settle();
+    const second = await windowIn(CHAT);
+    await settle();
+    await second.open({ widgetType: 'document-viewer', widgetData: { documentId: FILE }, displayName: 'Viewer' });
+    await wait(500);
+    const { id } = tabsOf.get(CHAT)!.find(tab => tab.widgetType === 'document-viewer')!;
+
+    await first.open({ widgetType: 'worklist', widgetData: {}, displayName: 'Worklist' });
+    await wait(500);
+    expect(tabsOf.get(CHAT)!.map(tab => tab.widgetType)).toEqual(expect.arrayContaining(['worklist', 'document-viewer']));
+
+    second.unmount();
+    const again = await reloadIn(first, CHAT);
+    expect(again.view.getByTestId(`workspace-tab-${id}`)).toBeInTheDocument();
   });
 
   if (isHome) {

@@ -6,6 +6,8 @@
  *     every open tab, so one that does not know the stored tabs would remove them.
  *   - The ids of tabs the person closed, and of drafts the person discarded or saved as a document, are sent with every save until
  *     one that carried them has succeeded. The server removes a stored unsaved draft for no other reason.
+ *   - Every save says which stored tabs this window knows: those it received and those it has saved. Another stored tab that the
+ *     save leaves out was added by another window, and stays.
  *   - A session can be opened with its stored tabs out of view. Every save then carries those tabs beside the open ones, unchanged,
  *     so they stay stored; they are never named as closed or discarded.
  *   - One save at a time, so an older list never arrives after a newer one.
@@ -49,6 +51,7 @@ export function retryDelay(failures: number): number {
 export interface TabSaveBody extends WorkspaceTabPersistenceSnapshot {
   closedTabIds?: string[];
   discardedDraftTabIds?: string[];
+  knownTabIds: string[];
 }
 
 export interface SessionTabSaverOptions {
@@ -74,6 +77,8 @@ interface SessionSaves {
   pending: WorkspaceTabPersistenceSnapshot | null;
   closed: Set<string>;
   discarded: Set<string>;
+  /** The stored tabs this window knows. */
+  known: Set<string>;
   timer: ReturnType<typeof setTimeout> | null;
   isSending: boolean;
   failures: number;
@@ -113,6 +118,7 @@ export class SessionTabSaver {
         pending: null,
         closed: new Set(),
         discarded: new Set(),
+        known: new Set(),
         timer: null,
         isSending: false,
         failures: 0,
@@ -146,6 +152,7 @@ export class SessionTabSaver {
     session.isDeleted = false;
     session.storedDrafts.clear();
     this._rememberStored(session, stored);
+    session.known = new Set(stored?.tabs.map((tab) => tab.id));
     // The server keeps a tab it returned without content by itself.
     session.unseen = visible ? (stored?.tabs ?? []).filter((tab) => !tab.state) : [];
     if (visible) this._separateUnseen(session, visible.tabs);
@@ -231,12 +238,14 @@ export class SessionTabSaver {
     const tabs = [...snapshot.tabs, ...session.unseen];
     const closed = [...session.closed];
     const discarded = [...session.discarded];
+    const known = [...session.known];
     session.pending = null;
     session.isSending = true;
     try {
       await this._options.send(sessionId, {
         ...snapshot,
         tabs,
+        knownTabIds: known,
         ...(closed.length > 0 ? { closedTabIds: closed } : {}),
         ...(discarded.length > 0 ? { discardedDraftTabIds: discarded } : {}),
       });
@@ -244,6 +253,7 @@ export class SessionTabSaver {
       session.failures = 0;
       closed.forEach((id) => session.closed.delete(id));
       discarded.forEach((id) => session.discarded.delete(id));
+      tabs.forEach((tab) => session.known.add(tab.id));
       this._rememberStored(session, { ...snapshot, tabs });
       this._options.onProblem?.(sessionId, null);
       this._options.onSaved?.(sessionId, tabs);

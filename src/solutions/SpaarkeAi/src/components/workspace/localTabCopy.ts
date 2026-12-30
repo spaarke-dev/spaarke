@@ -8,11 +8,13 @@
  * that text: the editor finds it under the id of the tab, once the server has returned the source.
  * Reading applies the same rule to whatever is found and writes the reduced copy back.
  * Every window of the record writes this one copy. A window keeps the text of a tab that it does not have (`IsTextElsewhere`).
+ * The copy is cut to the newest tabs with text, as many as the draft store has texts ({@link pruneLocalTabCopy}).
  */
 
 import { personalStorage } from '@spaarke/ui-components';
-import type { SerializableWorkspaceTab, WorkspaceTabPersistenceSnapshot } from './WorkspaceTabManager';
-import { noTextElsewhere, type IsTextElsewhere } from './openTabClaims';
+import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
+import { distinctTabId, type SerializableWorkspaceTab, type WorkspaceTabPersistenceSnapshot } from './WorkspaceTabManager';
+import { noTextElsewhere, type IsTextElsewhere, type OpenTabClaims } from './openTabClaims';
 import {
   generalTitleOf,
   ledgerSessionOf,
@@ -175,6 +177,40 @@ export function writeLocalTabCopy(
   replace(key, before, { tabs: [...open, ...drafts], activeTabId: snapshot.activeTabId }, isTextElsewhere);
 }
 
+/** The tabs with text beyond the {@link MAX_RETAINED_DRAFTS} newest, without those open in this window. */
+const oldTabsOf = (copy: LocalTabCopy | null, isOpenHere: (tabId: string) => boolean): LocalTab[] =>
+  (copy?.tabs ?? [])
+    .filter(isKeptHere)
+    .slice(MAX_RETAINED_DRAFTS)
+    .filter((tab) => !isOpenHere(tab.id));
+
+/**
+ * Cut the copy under `key` to the newest tabs with text, and those open in this window. A tab that another window has open
+ * stays. The copy holds no times: a write puts the open tabs first and leaves the others in their order, so a tab nearer the
+ * start was open more recently.
+ */
+export async function pruneLocalTabCopy(
+  key: string,
+  claims: Pick<OpenTabClaims, 'claim' | 'release'>,
+  isOpenHere: (tabId: string) => boolean,
+  isTextElsewhere: IsTextElsewhere
+): Promise<void> {
+  const old = oldTabsOf(readLocalTabCopy(key), isOpenHere);
+  if (old.length === 0) return;
+  const opener = {};
+  try {
+    // A claim is given only when no other window has the tab, and holds it until the copy is written.
+    const areFree = await Promise.all(old.map((tab) => claims.claim(distinctTabId(tab.id, tab.sessionId) ?? tab.id, opener)));
+    const freeIds = new Set(old.filter((_, index) => areFree[index]).map(({ id }) => id));
+    const copy = readLocalTabCopy(key);
+    const cut = new Set(oldTabsOf(copy, isOpenHere).filter(({ id }) => freeIds.has(id)));
+    if (!copy || cut.size === 0) return;
+    replace(key, copy, { ...copy, tabs: copy.tabs.filter((tab) => !cut.has(tab)) }, isTextElsewhere);
+  } finally {
+    claims.release(opener);
+  }
+}
+
 /** Remove a tab the person closed, with its draft text. */
 export function removeLocalTab(key: string, tabId: string, isTextElsewhere: IsTextElsewhere = noTextElsewhere): void {
   const copy = readLocalTabCopy(key);
@@ -199,8 +235,11 @@ export function keepDraftsOfDeletedSession(
     .filter((tab) => ledgerSessionOf(tab.widgetData) !== sessionId || (isKeptHere(tab) && tab.sessionId !== sessionId))
     .map((tab) => (tab.sessionId === sessionId ? withoutSession(tab) : tab))
     .filter((tab) => (isKeptHere(tab) && !!tab.sessionId) || !kept.some(({ id }) => id === tab.id));
+  // A tab keeps its place in the copy, which says how new it is; one that the copy did not have is the newest.
+  const placeOf = (tab: LocalTab): number => copy?.tabs.findIndex(({ id }) => id === tab.id) ?? -1;
   if (copy || kept.length > 0) {
-    replace(key, copy, { tabs: [...others, ...kept], activeTabId: copy?.activeTabId ?? null }, isTextElsewhere);
+    const tabs = [...others, ...kept].sort((a, b) => placeOf(a) - placeOf(b));
+    replace(key, copy, { tabs, activeTabId: copy?.activeTabId ?? null }, isTextElsewhere);
   }
   const written = (readLocalTabCopy(key)?.tabs ?? []).map((tab) => JSON.stringify(tab));
   return kept.every((tab) => written.includes(JSON.stringify(tab)));

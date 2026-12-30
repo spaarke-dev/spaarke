@@ -5,10 +5,17 @@ jest.mock('@spaarke/ui-components/utils/xrmContext', () => ({ getCurrentUserId: 
 jest.mock('@spaarke/ui-components', () => jest.requireActual('@spaarke/ui-components/utils/personalStorage'));
 
 // eslint-disable-next-line import/first
+import { MAX_RETAINED_DRAFTS } from '@spaarke/compose-components/widgets/composeDraftStore';
+// eslint-disable-next-line import/first
+import { installWebLocks } from '../../../__tests__/helpers/webLocks';
+// eslint-disable-next-line import/first
+import { OpenTabClaims } from '../openTabClaims';
+// eslint-disable-next-line import/first
 import {
   dropStoredDrafts,
   keepDraftsOfDeletedSession,
   localTabsOf,
+  pruneLocalTabCopy,
   readLocalTabCopy,
   removeLocalTab,
   writeLocalTabCopy,
@@ -262,5 +269,46 @@ describe('a text that is elsewhere', () => {
     expect(kept()).toHaveLength(1);
     keepDraftsOfDeletedSession(KEY, SESSION, [], elsewhere);
     expect(kept()).toHaveLength(1);
+  });
+});
+
+describe('the number of tabs with text', () => {
+  let locks: ReturnType<typeof installWebLocks>;
+  beforeEach(() => void (locks = installWebLocks()));
+  afterEach(() => locks.restore());
+
+  const idOf = (n: number): string => `wstab-${1_700_000_000_000_000 + n}-compose`;
+  const idsIn = (): string[] => readLocalTabCopy(KEY)!.tabs.map((t) => t.id);
+  /** Each tab is open once, so that a higher number is a newer tab. */
+  const writeTabs = (count: number): void => {
+    for (let n = 0; n < count; n += 1) {
+      writeLocalTabCopy(KEY, { tabs: [draft(idOf(n))], activeTabId: null }, null, never);
+    }
+  };
+
+  it('is that of the newest ones, and those open here or in another window', async () => {
+    writeTabs(MAX_RETAINED_DRAFTS + 3);
+    const other = new OpenTabClaims();
+    other.hold([idOf(1)]);
+    const claims = new OpenTabClaims();
+    const isOpenHere = (id: string): boolean => id === idOf(0);
+
+    await pruneLocalTabCopy(KEY, claims, isOpenHere, ({ id }) => !claims.has(id));
+
+    const newest = Array.from({ length: MAX_RETAINED_DRAFTS }, (_, age) => idOf(MAX_RETAINED_DRAFTS + 2 - age));
+    expect(idsIn()).toEqual([...newest, idOf(1), idOf(0)]);
+    // The claims taken to write the copy have ended: only the other window still has its tab.
+    await Promise.resolve();
+    expect(locks.heldNames()).toEqual([`spaarke-open-tab:${idOf(1)}`]);
+    other.releaseAll();
+  });
+
+  it('counts a kept tab of a deleted session where it was, and one that is new to the copy as the newest', () => {
+    writeLocalTabCopy(KEY, { tabs: [draft('first')], activeTabId: null }, 'gone', never);
+    writeLocalTabCopy(KEY, { tabs: [draft('second')], activeTabId: null }, 'gone', never);
+
+    expect(keepDraftsOfDeletedSession(KEY, 'gone', [draft('first'), draft('new')])).toBe(true);
+
+    expect(idsIn()).toEqual(['new', 'second', 'first']);
   });
 });

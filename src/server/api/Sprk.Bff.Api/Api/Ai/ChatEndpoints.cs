@@ -229,7 +229,7 @@ public static class ChatEndpoints
             .WithMetadata(new ReportsSessionStoreFaults())
             .WithName("SaveSessionTabs")
             .WithSummary("Persist workspace tabs and active tab id for a session (NFR-09)")
-            .WithDescription("Write-through persistence of non-Home workspace tabs and active selection. Used by SpaarkeAi WorkspacePane on every tab mutation (debounced ~200ms client-side). Home tab is recreated by ensureHomeTab() and is not persisted. The body lists every open tab. closedTabIds names every tab the person closed: a stored tab with an unsaved draft, or one the last read did not return in full, is removed only then. discardedDraftTabIds names tabs whose stored draft the person discarded or saved as a document. Nothing is stored on 400 session.too-many-tabs, 400 session.tab-reference-invalid (a draft that names its document or Analysis by something that is not an id), 413 session.tab-draft-too-large (one draft), 413 session.tabs-too-large (the whole session) and 503 session.store-unavailable (retry).")
+            .WithDescription("Write-through persistence of non-Home workspace tabs and active selection. Used by SpaarkeAi WorkspacePane on every tab mutation (debounced ~200ms client-side). Home tab is recreated by ensureHomeTab() and is not persisted. The body lists every open tab. closedTabIds names every tab the person closed: a stored tab with an unsaved draft, or one the last read did not return in full, is removed only then. discardedDraftTabIds names tabs whose stored draft the person discarded or saved as a document. knownTabIds names the stored tabs the saving window has received or saved: a stored tab without an unsaved draft that is left out and is not among them stays. Nothing is stored on 400 session.too-many-tabs, 400 session.tab-reference-invalid (a draft that names its document or Analysis by something that is not an id), 413 session.tab-draft-too-large (one draft), 413 session.tabs-too-large (the whole session) and 503 session.store-unavailable (retry).")
             .Produces(204)
             .ProducesProblem(400)
             .ProducesProblem(401)
@@ -2612,6 +2612,7 @@ public static class ChatEndpoints
                 request.ActiveTabId,
                 request.ClosedTabIds,
                 request.DiscardedDraftTabIds,
+                request.KnownTabIds,
                 cancellationToken);
         }
         catch (SdapProblemException ex)
@@ -4039,8 +4040,9 @@ public record ChatSessionMessageInfo(string Role, string Content, DateTimeOffset
 /// do not rename without coordinated update.
 /// </summary>
 /// <param name="Tabs">
-/// Every open non-Home tab, in display order. A stored tab that is absent was closed, except a tab with an unsaved draft and a tab
-/// the last read did not return in full: those stay until <paramref name="ClosedTabIds"/> names them.
+/// Every open non-Home tab, in display order. A stored tab that is absent was closed, except a tab with an unsaved draft, a tab
+/// the last read did not return in full and a tab that is not in <paramref name="KnownTabIds"/>: those stay until
+/// <paramref name="ClosedTabIds"/> names them.
 /// </param>
 /// <param name="ActiveTabId">Active tab id at save time. May be "home" or one of the Tabs entries' Id. Null = no active selection persisted.</param>
 /// <param name="ClosedTabIds">
@@ -4051,11 +4053,16 @@ public record ChatSessionMessageInfo(string Role, string Content, DateTimeOffset
 /// Optional. Tabs whose stored unsaved draft the person discarded, or saved as a document. Send it with the first save that
 /// carries the document: a stored draft that is not named stays, in a held tab of its own.
 /// </param>
+/// <param name="KnownTabIds">
+/// Optional. The ids of the stored tabs the saving window has received or saved. A stored tab without an unsaved draft that
+/// <paramref name="Tabs"/> leaves out and this list does not name was added by another window, and stays.
+/// </param>
 public record SessionTabsRequest(
     [property: System.Text.Json.Serialization.JsonPropertyName("tabs")] IReadOnlyList<SessionTabDto> Tabs,
     [property: System.Text.Json.Serialization.JsonPropertyName("activeTabId")] string? ActiveTabId,
     [property: System.Text.Json.Serialization.JsonPropertyName("closedTabIds")] IReadOnlyList<string>? ClosedTabIds = null,
-    [property: System.Text.Json.Serialization.JsonPropertyName("discardedDraftTabIds")] IReadOnlyList<string>? DiscardedDraftTabIds = null);
+    [property: System.Text.Json.Serialization.JsonPropertyName("discardedDraftTabIds")] IReadOnlyList<string>? DiscardedDraftTabIds = null,
+    [property: System.Text.Json.Serialization.JsonPropertyName("knownTabIds")] IReadOnlyList<string>? KnownTabIds = null);
 
 /// <summary>
 /// Response body for GET /api/ai/chat/sessions/{sessionId}/tabs (NFR-09, task 065).

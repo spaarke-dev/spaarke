@@ -100,6 +100,7 @@ import {
   keepDraftsOfDeletedSession,
   localTabsOf,
   readLocalTabCopy,
+  pruneLocalTabCopy,
   removeLocalTab,
   writeLocalTabCopy,
   type LocalTab,
@@ -841,6 +842,9 @@ export function WorkspacePane({
           )
         );
       }
+      // The copies of the other surfaces keep their text as they do for a chat that is not open. The one of this surface has no
+      // tab of the session any more, so it stays as it is.
+      keepTextOfDeletedChat(sessionId);
       // Of a tab whose content is not shown, nothing is said.
       const isAnyShown = drafts.some(tab => holdsDraft(tab) || unsavedTabsRef.current.has(tab.id));
       if (isAnyShown) setDeletedChatDrafts(isKept ? 'kept' : 'not-kept');
@@ -946,6 +950,9 @@ export function WorkspacePane({
         (tabId, html) => saver.isDraftStored(sessionId, tabId, html),
         isTextElsewhere
       );
+      const isOpenHere = (tabId: string): boolean =>
+        managerRef.current.getSnapshot().tabs.some(({ id }) => id === tabId);
+      void pruneLocalTabCopy(anchorKey, claimsRef.current, isOpenHere, isTextElsewhere);
     },
     [saver, sessionOfDrafts, isSessionDeleted, isTextElsewhere]
   );
