@@ -395,12 +395,17 @@ public class MatchConfirmationTests
     private static (string? Bar, MatchPair Pair) PairOf(ParentScene scene, string sourceId)
     {
         var pair = FileOf(scene).Pairs.Single(pair => pair.Row.SourceId == sourceId);
-        return (pair.Row.IsSecure is not false ? "secureOrNotDecided" : MatchPairs.BarOf(pair, null) is MatchPairBar.MoreRestricted ? "moreRestricted" : null, pair);
+        return (pair.Row.IsSecure is not false ? "secureOrNotDecided" : MatchPairs.BarOf(pair, null) switch
+        {
+            MatchPairBar.MoreRestricted => "moreRestricted",
+            MatchPairBar.AccessNotKnown => "accessNotKnown",
+            _ => null,
+        }, pair);
     }
 
     [Theory]
     [InlineData(true, null, "secureOrNotDecided")]
-    [InlineData(null, (long)Restricted, "moreRestricted")]
+    [InlineData(null, (long)Restricted, "accessNotKnown")]
     [InlineData(null, null, null)]
     public async Task ARowUnderADroppedRow_IsJudgedByWhatThatRowStandsUnder(object? isSecure, object? level, string? bar)
     {
@@ -419,7 +424,7 @@ public class MatchConfirmationTests
 
     [Theory]
     [InlineData(true, null, "secureOrNotDecided")]
-    [InlineData(null, (long)Restricted, "moreRestricted")]
+    [InlineData(null, (long)Restricted, "accessNotKnown")]
     [InlineData(null, null, null)]
     public async Task ARowUnderASkippedRow_IsJudgedByThatRowToo(object? isSecure, object? level, string? bar)
     {
@@ -556,6 +561,58 @@ public class MatchConfirmationTests
         await scene.CheckAsync();
 
         PairOf(scene, "h2").Pair.Columns.Single(column => column.Column == Matter).Should().BeEquivalentTo(new { Row = "m2", Standing = "m1" });
+    }
+
+    /// <summary>Two events of one name under matters named by name. The standing one's "Zebra" is the name of <paramref name="s"/>, which is left
+    /// out, and of the matter that is its parent: a row, or a record when <paramref name="hasRow"/> is false.</summary>
+    private static ParentScene NamedByName(Dictionary<string, object?> s, bool isSkipped, bool hasRow)
+    {
+        Dictionary<string, object?>[] matters = [s, Row("matters", "t", (MatterName, hasRow ? "Zebra" : "Ibis"), ("sprk_matternumber", isSkipped ? "8" : "7")),
+            Row("matters", "w", (MatterName, "Walrus"), (Level, (long)Limited))];
+        var scene = new ParentScene().Rule("hearings", "by_name", SourceDuplicate.KeepFirst, ExistingDuplicate.Flag, EventName)
+            .Rule("matters", "by_number", SourceDuplicate.KeepLast, isSkipped ? ExistingDuplicate.Skip : ExistingDuplicate.Flag, "sprk_matternumber")
+            .With(Matters, matters)
+            .With(Events, Row("hearings", "h1", (EventName, "Lynx"), (Matter, "Zebra")), Row("hearings", "h2", (EventName, "Lynx"), (Matter, "Walrus")));
+        scene.Schema.Column(Events, Lookup(Matter, Matters));
+        scene.Schema.Column(Events, Choice(Level));
+        scene.Schema.Column(Matters, Choice(Level));
+        scene.Schema.Column(Matters, new ColumnMetadata(MatterName, "String", true, false, null, IsValidForCreate: true));
+        scene.Pairs.Answer = question => new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, AnswersRoutes.OwnTeam, null, []);
+        if (isSkipped)
+        {
+            scene.Records.Answers(scene.Existing.Add(Matters, null, columns: [("sprk_matternumber", "7"), (MatterName, "Heron")]));
+        }
+
+        return scene;
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task ARowThatIsLeftOut_NeverRaisesTheLevelOfTheOneThatStands_AndIsNotShownAsItsParent(bool isSkipped, bool hasRow)
+    {
+        async Task<(string? Bar, MatchPair Pair, Guid Record)> PairAsync(object? level)
+        {
+            var scene = NamedByName(Row("matters", "s", (MatterName, "Zebra"), ("sprk_matternumber", "7"), (Level, level)), isSkipped, hasRow);
+            var record = hasRow ? null : scene.Records.Add(Matters, null, columns: [(MatterName, "Zebra")]);
+            if (record is not null)
+            {
+                scene.Existing.Answers(record);
+            }
+
+            await scene.CheckAsync();
+            var (bar, pair) = PairOf(scene, "h2");
+            return (bar, pair, record?.Id ?? Guid.Empty);
+        }
+
+        var (bar, pair, record) = await PairAsync((long)Restricted);
+
+        bar.Should().Be("accessNotKnown", "the parent of the row that stands is not the one that is left out");
+        pair.StandingRow!.AccessRank.Should().BeNull();
+        pair.Columns.Single(column => column.Column == Matter).Standing.Should().Be(hasRow ? "t" : record.ToString("D"));
+        (await PairAsync(null)).Bar.Should().Be("moreRestricted", "the level is then that of the parent");
     }
 
     [Fact]

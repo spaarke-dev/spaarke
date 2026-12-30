@@ -34,7 +34,7 @@ internal sealed record ReadRecord(int? AccessRank, IReadOnlyDictionary<string, s
 /// steps up, and an owner answer that is neither "owned" nor "Secure" each make it not known, and a pair with such a side cannot be
 /// confirmed.</para>
 /// <para><b>Every row with the named key counts</b> as standing above the side, also one that is dropped or skipped: what stands for it is the
-/// parent only if a person confirms that.</para>
+/// parent only if a person confirms that. Its level is not taken; when it is stricter than the parent, or not known, neither is the side's.</para>
 /// <para><b>The level</b> of a filed row is what the records above it give (<see cref="InheritedAccessPermissionCheck"/>). It is told for rows
 /// under rows of the batch and under the tables of <see cref="RecordColumnSets.R1SecureRootTables"/>, whose own column holds it. Another record
 /// takes its level from above, and what is above it is not read here.</para>
@@ -248,12 +248,20 @@ internal sealed class MatchSides(
         }
     }
 
-    /// <summary>The row that has the key itself, the dropped one first: two sides that name different rows then never read the same. -1: only a
-    /// record has it.</summary>
-    private int RowWithKey(KeyIndex index, DedupeResult decided, NamedParent parent) =>
-        records.DroppedOf(index, decided, parent) is >= 0 and var dropped ? dropped
-        : index.RowsWith(parent.Column, parent.Key) is { Count: > 0 } having ? having[0]
-        : -1;
+    /// <summary>The row by which a parent is shown: the loaded one that has the key, else the dropped or skipped one by which the parent is
+    /// found, else the parent. So two sides that name different rows do not read the same, and no row is shown that the parent has nothing to do
+    /// with. -1: the parent is a record.</summary>
+    private int RowWithKey(KeyIndex index, DedupeResult decided, NamedParent parent)
+    {
+        var having = index.RowsWith(parent.Column, parent.Key);
+        var found = records.RowOf(index, decided, parent);
+        var shown = having.Where(row => !decided.Gone[row]).Concat(having.Where(row => decided.StandingFor(row) == found)).FirstOrDefault(-1);
+        return shown >= 0 ? shown
+            : records.TargetOf(index, decided, parent).Record is not null ? -1
+            : found >= 0 ? found
+            : having.Count > 0 ? having[0]
+            : -1;
+    }
 
     private Node NodeOf(
         KeyIndex index, DedupeResult decided, int number, string table, IReadOnlyDictionary<string, object?> row, List<NamedParent> parents, BoundRow bound)
@@ -285,6 +293,7 @@ internal sealed class MatchSides(
             .Concat(columns.Where(named.ContainsKey).Select(column => named[column].Parent.Row?.Row).OfType<int>()).Distinct();
         bool IsHeld(string column) => bound.Columns.ContainsKey(column);
         List<BoundParent> levelParents = [.. levelBy.Where(named.ContainsKey).Select(column => named[column])];
+        List<int> levelRows = [.. levelParents.Select(parent => parent.Parent.Row?.Row).OfType<int>().Distinct()];
         return new Node(
             IsKnown: true,
             IsOwnSecure: bound.Columns.TryGetValue(RecordColumnSets.SecureFlagColumn, out var flag) && flag is not false,
@@ -301,7 +310,8 @@ internal sealed class MatchSides(
                 OptionSetValue stated => KnownRank(stated.Value),
                 _ => null,
             },
-            LevelRows: [.. RowsAbove(levelBy)],
+            LevelRows: levelRows,
+            OtherLevelRows: [.. RowsAbove(levelBy).Except(levelRows)],
             LevelRecords: [.. levelParents.Where(parent => parent.Parent.Record is not null && RecordColumnSets.R1SecureRootTables.Contains(parent.Table))
                 .Select(parent => (parent.Table, parent.Parent.Record!.Value))],
             IsLevelKnown: !IsHeld(RecordColumnSets.RegardingPairIdColumn) && !IsHeld(RecordColumnSets.RegardingPairTypeColumn)
@@ -311,11 +321,11 @@ internal sealed class MatchSides(
     /// <summary>What one row says of itself and names above itself.</summary>
     private sealed record Node(
         bool IsKnown, bool IsOwnSecure, bool IsSecureKnown, OwnerQuestion? Named, IReadOnlyList<int> SecureRows, bool StatesLevel, int? OwnRank, IReadOnlyList<int> LevelRows,
-        IReadOnlyList<(string Table, Guid Id)> LevelRecords, bool IsLevelKnown)
+        IReadOnlyList<int> OtherLevelRows, IReadOnlyList<(string Table, Guid Id)> LevelRecords, bool IsLevelKnown)
     {
-        public static Node NotKnown { get; } = new(false, false, false, null, [], false, null, [], [], false);
+        public static Node NotKnown { get; } = new(false, false, false, null, [], false, null, [], [], [], false);
 
-        public IEnumerable<int> Above => SecureRows.Concat(LevelRows);
+        public IEnumerable<int> Above => SecureRows.Concat(LevelRows).Concat(OtherLevelRows);
     }
 
     /// <summary>The facts of the rows, followed upwards. A row met again on the way up stands on a circle and is not known, and neither is one
@@ -393,7 +403,10 @@ internal sealed class MatchSides(
                     return node.OwnRank;
                 }
 
-                return given.Contains(null) || (node.StatesLevel && node.OwnRank != given.Max()) ? null : given.Max();
+                // A row that has the key but is not the parent never gives the rank.
+                var rank = given.Max();
+                return given.Contains(null) || (node.StatesLevel && node.OwnRank != rank)
+                    || node.OtherLevelRows.Select(RankOf).Any(other => other is null || other > rank) ? null : rank;
             }
         }
     }
