@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-30 (build 113 live on dev with #4934)
+> **Last Updated**: 2026-12-30 (paused for a PC restart; nothing running, nothing unsaved)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -9,9 +9,10 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
 | **Current step** | #4934 (D35) merged as 2e60f20634 (PR #4952), live on dev in build 113 since 2026-12-30 08:33Z, not tried live. #4898 merged as 8405fe0615 (PR #4927), live on dev in build 112, not tried live |
-| **Next action** | One test Message on dev for #4898 only on the owner's yes. #4953 (D36) is open, not started |
+| **Next action** | Paused until the system monitor session says the restart is done. Then wait for the owner's answers to two questions: (1) one test Message on dev for #4898, filed under the TEST 065 project; (2) the email display change (session notes folder, note of 2026-12-30). Start neither without a yes. #4953 (D36) is open, not started |
 
 ## Open
+- #4948 (spaarke-ip-module-r1) changes `CommunicationService.cs` on IP's branch, agreed 2026-12-30. Our conditions: a failing step never fails or repeats a send and the id is kept; at most about 2 s wait; tests for both, and for production DI. IP sends us the diff at its final head before the merge; uac-r2 reviews the same head. #4953 follows it.
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.
 - Told provisioning-r1 what ACME needs (2026-12-27); it reports back when ACME has the new BFF.
 - #4678 (D27), for a customer environment with a staging slot: no slot may keep running the previous BFF build on the same queue; it would enrich these posts. Before a rollback, let the CommunicationPostSend jobs run empty.
