@@ -119,3 +119,4 @@ Notes:
 
 - **Stamps of Signals and Decision Records**, in every environment, before its first renewal row and before moving a right to another family is offered there: look at the report of the stamp reconciliation job for these two tables, then set `CoreAncestor:StampReconciliation:ReportOnlyTables` so that the job also repairs them. With the owner's go for that environment.
 - **DEF-66 (#4925)**, changing the decision on a renewal period, is a condition for `Rules:IpRenewals:Enabled`.
+- **`Set-IpPartySchema.ps1 -Verify`**, where the IP tables are installed: a "NOT YET" line in the row census is not a pass. Run it again; if it stays, uac-r2 looks at it.
