@@ -37,6 +37,10 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
 
     private bool _failChunkWrite;
     private bool _failChunkDelete;
+    private bool _refuseChunks;
+
+    /// <summary>A search does not find what the index was sent a moment ago.</summary>
+    private bool _searchLags;
 
     public ChatDocumentSourceDocumentContractTests(ChatDocumentEndpointsTestFixture fx)
     {
@@ -153,13 +157,71 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
     }
 
     [Fact]
+    public async Task ARefreshThatIsRefused_LeavesTheCopiesOfTheEntry()
+    {
+        var fileId = (await SendAsync(Lease, Item)).DocumentId;
+        _fx.Sessions.ReadFault = new TimeoutException();
+
+        using var refused = await PostAsync(Lease, Item);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await DurableTextAsync(fileId)).Should().Be(Lease);
+        (await CachedAsync(fileId)).Should().BeTrue();
+        _chunks.Should().Equal($"{fileId}_s_0");
+    }
+
+    [Fact]
+    public async Task AFileWhoseChunksTheIndexRefuses_IsNotReportedAsAdded()
+    {
+        _refuseChunks = true;
+
+        using var refused = await PostAsync(Lease, Item);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be("session.file-not-added");
+        _fx.Sessions.PersistedSession.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ARefreshThatFails_AfterANewerFileTookItsPlace_IsNotReportedAsInTheSession()
+    {
+        await SendAsync(Lease, Item);
+        var beforeTheReplacement = _fx.Sessions.Session!;
+        var newer = (await SendAsync(AmendedLease, Item)).DocumentId;
+        var afterTheReplacement = _fx.Sessions.Session!;
+        _fx.Sessions.Session = beforeTheReplacement;
+        _failChunkWrite = true;
+
+        using var refused = await PostAsync(Lease, Item, whileItIsRead: () => _fx.Sessions.Session = afterTheReplacement);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        Files().Should().ContainSingle().Which.FileId.Should().Be(newer);
+    }
+
+    [Fact]
+    public async Task AFileThatIsRefusedAfterItWasIndexed_LeavesNoSearchChunks()
+    {
+        var other = (await SendAsync(Lease, Item)).DocumentId;
+        _searchLags = true;
+        _fx.Sessions.ReadFault = new TimeoutException();
+
+        using var refused = await PostAsync("A side letter.", source: null);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        _fx.SessionFilesSearchClientMock.Verify(c => c.MergeOrUploadDocumentsAsync(
+            It.IsAny<IEnumerable<KnowledgeDocument>>(), It.IsAny<IndexDocumentsOptions>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _chunks.Should().Equal($"{other}_s_0");
+    }
+
+    [Fact]
     public async Task WhenTheSaveFails_TheOlderFileStaysAsItWas()
     {
         var older = (await SendAsync(Lease, Item)).DocumentId;
         _fx.Sessions.WriteFault = new TimeoutException();
 
-        await SendAsync(AmendedLease, Item);
+        using var refused = await PostAsync(AmendedLease, Item);
 
+        refused.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         Files().Should().ContainSingle().Which.FileId.Should().Be(older);
         (await DurableTextAsync(older)).Should().NotBeNull();
         _chunks.Should().Contain($"{older}_s_0");
@@ -390,6 +452,10 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
             .ReturnsAsync((IEnumerable<KnowledgeDocument> docs, IndexDocumentsOptions _, CancellationToken _) =>
                 _failChunkWrite
                     ? throw new RequestFailedException(503, "unavailable")
+                    : _refuseChunks
+                    ? Response.FromValue(
+                        SearchModelFactory.IndexDocumentsResult(docs.Select(d => SearchModelFactory.IndexingResult(d.Id, "refused", false, 422))),
+                        null!)
                     : Indexed(docs.Select(d => d.Id).Where(id => _chunks.Add(id) || _chunks.Contains(id)).ToList()));
 
         _fx.SessionFilesSearchClientMock
@@ -398,7 +464,7 @@ public class ChatDocumentSourceDocumentContractTests : IClassFixture<ChatDocumen
             {
                 var fileId = Regex.Match(options.Filter!, "documentId eq '([^']+)'").Groups[1].Value;
                 var hits = _chunks
-                    .Where(id => id.StartsWith($"{fileId}_s_", StringComparison.Ordinal))
+                    .Where(id => !_searchLags && id.StartsWith($"{fileId}_s_", StringComparison.Ordinal))
                     .Select(id => SearchModelFactory.SearchResult(new KnowledgeDocument { Id = id }, 1, null))
                     .ToList();
                 return Response.FromValue(

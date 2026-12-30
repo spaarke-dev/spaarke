@@ -108,6 +108,22 @@ public static class ChatDocumentEndpoints
     private const string DurableStoreFailedErrorCode = "session.durable-store-failed";
 
     /// <summary>
+    /// ADR-019 stable errorCode for "the file was read, but could not be added to the conversation". A retry is
+    /// meaningful; the answer never reports such a file as added.
+    /// </summary>
+    private const string FileNotAddedErrorCode = "session.file-not-added";
+
+    private static IResult FileNotAdded(HttpContext httpContext) => Results.Problem(
+        statusCode: 500,
+        title: "Internal Server Error",
+        detail: "The file could not be added to the conversation. Please try again.",
+        extensions: new Dictionary<string, object?>
+        {
+            ["errorCode"] = FileNotAddedErrorCode,
+            ["correlationId"] = httpContext.TraceIdentifier
+        });
+
+    /// <summary>
     /// The single content-type resolver for a session upload (compose-r8 task 060). Used by the
     /// upload-started telemetry event, the durable blob's <c>Content-Type</c>, and the
     /// <see cref="ChatSessionFile"/> manifest entry — so those three can never disagree about what a
@@ -150,15 +166,16 @@ public static class ChatDocumentEndpoints
 
     /// <summary>
     /// Removes the search chunks of a file the session does not list, so a search in the conversation does not find them.
-    /// Its durable copy and upload caches stay until they expire or the conversation is erased. Best effort and not tied
-    /// to the request: a removal that fails is logged, and the upload stands.
+    /// Only the chunks: <see cref="ChatSessionManager.EraseRefusedUploadAsync"/> removes the other copies of a refused file.
+    /// Best effort and not tied to the request: a removal that fails is logged and does not change the answer.
     /// </summary>
     private static async Task RemoveUnlistedSearchChunksAsync(
-        string tenantId, string sessionId, string fileId, RagIndexingPipeline ragIndexingPipeline, ILogger logger)
+        string tenantId, string sessionId, string fileId, int justWrittenChunkCount, RagIndexingPipeline ragIndexingPipeline, ILogger logger)
     {
         try
         {
-            await ragIndexingPipeline.DeleteSessionFileChunksAsync(fileId, tenantId, sessionId, CancellationToken.None);
+            await ragIndexingPipeline.DeleteSessionFileChunksAsync(
+                fileId, tenantId, sessionId, CancellationToken.None, justWrittenChunkCount);
         }
         catch (Exception ex)
         {
@@ -651,6 +668,11 @@ public static class ChatDocumentEndpoints
                 "Failed to store uploaded document in Redis: CacheId={CacheId}, DocumentId={DocumentId}",
                 docCacheId, documentId);
 
+            if (repeated is null)
+            {
+                await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, documentId);
+            }
+
             return Results.Problem(
                 statusCode: 500,
                 title: "Internal Server Error",
@@ -708,7 +730,11 @@ public static class ChatDocumentEndpoints
         }
         catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested)
         {
-            await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId);
+            if (!await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId) && repeated is null)
+            {
+                await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, documentId);
+            }
+
             throw;
         }
         catch (Exception ex)
@@ -716,6 +742,11 @@ public static class ChatDocumentEndpoints
             if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId))
             {
                 return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
+
+            if (repeated is null)
+            {
+                await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, documentId);
             }
 
             // ADR-015: identifiers only — never the file name or the bytes.
@@ -773,6 +804,25 @@ public static class ChatDocumentEndpoints
         // the Redis writes to succeed and the file to be discoverable via the legacy path.
         var ragIndexingPipeline = httpContext.RequestServices.GetService<RagIndexingPipeline>();
         var sessionHoldsFile = false;
+        var saveBegun = false;
+        var sentChunkCount = 0;
+
+        // What a refused file stored goes with it. Not for an upload that kept an entry's id, whose copies are that
+        // entry's, nor once the save has begun: the session may then list the file, also when the save reports a fault.
+        async Task RemoveRefusedFileAsync()
+        {
+            if (repeated is not null || saveBegun)
+            {
+                return;
+            }
+
+            await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, documentId);
+            if (ragIndexingPipeline is not null)
+            {
+                await RemoveUnlistedSearchChunksAsync(tenantId, sessionId, documentId, sentChunkCount, ragIndexingPipeline, logger);
+            }
+        }
+
         // The id the answer names, whether the session already held the document and whether that entry is classified:
         // settled again at the save.
         var heldFileId = documentId;
@@ -820,6 +870,12 @@ public static class ChatDocumentEndpoints
                     speFileId: documentId,
                     cancellationToken: httpContext.RequestAborted);
                 indexingStopwatch.Stop();
+                sentChunkCount = indexingResult.KnowledgeChunksIndexed + indexingResult.SessionChunksRefused;
+                if (indexingResult.SessionChunksRefused > 0)
+                {
+                    throw new InvalidOperationException(
+                        $"The index refused {indexingResult.SessionChunksRefused} of {sentChunkCount} chunks of a session file.");
+                }
 
                 // chat-routing-redesign-r1 task 074 — emit context.upload_indexed.
                 // ADR-015 Tier 1 SAFE: chunkCount + durationMs only.
@@ -911,6 +967,7 @@ public static class ChatDocumentEndpoints
                     logger.LogInformation(
                         "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, FileCount={FileCount}",
                         sessionId, documentId, updatedFiles.Count);
+                    await RemoveRefusedFileAsync();
                     return TooManyFiles(updatedFiles.Count);
                 }
                 else
@@ -945,6 +1002,7 @@ public static class ChatDocumentEndpoints
 
                 // Persist via UpdateSessionCacheAsync (decision D-06: Redis hot tier +
                 // fire-and-forget Cosmos write-through). Internal virtual; same-assembly access.
+                saveBegun = true;
                 await sessionManager.UpdateSessionCacheAsync(updatedSession, httpContext.RequestAborted);
                 sessionHoldsFile = true;
                 heldFileId = listedFileId;
@@ -954,7 +1012,10 @@ public static class ChatDocumentEndpoints
                 // Only after the save: a save that fails leaves the older file as it was.
                 if (unlistedFileId is not null)
                 {
-                    await RemoveUnlistedSearchChunksAsync(tenantId, sessionId, unlistedFileId, ragIndexingPipeline, logger);
+                    await RemoveUnlistedSearchChunksAsync(
+                        tenantId, sessionId, unlistedFileId,
+                        justWrittenChunkCount: unlistedFileId == documentId ? sentChunkCount : 0,
+                        ragIndexingPipeline, logger);
                 }
 
                 logger.LogInformation(
@@ -971,9 +1032,13 @@ public static class ChatDocumentEndpoints
                 logger.LogDebug(
                     "Session-files indexing called while RAG feature disabled. ErrorCode={ErrorCode}, DocumentId={DocumentId}",
                     ex.ErrorCode, documentId);
-                return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId)
-                    ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
-                    : ex.AsFeatureDisabled503();
+                if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId))
+                {
+                    return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+                }
+
+                await RemoveRefusedFileAsync();
+                return ex.AsFeatureDisabled503();
             }
             catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
             {
@@ -989,20 +1054,43 @@ public static class ChatDocumentEndpoints
                 logger.LogWarning(
                     "Document upload not added to its session: SessionId={SessionId}, DocumentId={DocumentId}, Code={Code}",
                     sessionId, documentId, ex.Code);
-                return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId)
-                    ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
-                    : SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
+                if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId))
+                {
+                    return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+                }
+
+                await RemoveRefusedFileAsync();
+                return SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
             }
             catch (Exception ex)
             {
-                // Non-fatal: legacy Redis writes already succeeded. Log the failure and let
-                // the 202 response proceed — the file is at least discoverable via the
-                // R3 doc-upload Redis path, even if Summarize can't find it. This preserves
-                // back-compat for any consumer still on the legacy path.
+                if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, documentId))
+                {
+                    return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+                }
+
+                await RemoveRefusedFileAsync();
+                if (httpContext.RequestAborted.IsCancellationRequested)
+                {
+                    logger.LogInformation(
+                        "Document upload aborted by the client before it was added: SessionId={SessionId}, DocumentId={DocumentId}",
+                        sessionId, documentId);
+                    return Results.StatusCode(499);
+                }
+
                 logger.LogError(ex,
-                    "R5 session-files indexing OR manifest update failed for DocumentId={DocumentId}, SessionId={SessionId}. " +
-                    "Legacy Redis writes succeeded; the summarize dispatch path will not see this file in UploadedFiles.",
-                    documentId, sessionId);
+                    "Session-files indexing or the session save failed: SessionId={SessionId}, DocumentId={DocumentId}, " +
+                    "AlreadyInSession={AlreadyInSession}, SaveBegun={SaveBegun}",
+                    sessionId, documentId, repeated is not null, saveBegun);
+
+                // A document the session already held is still in it, with its text, unless a newer file took its place
+                // meanwhile. A file the session does not list is not reported as added.
+                if (repeated is null
+                    || await sessionManager.GetSessionAsync(tenantId, sessionId, CancellationToken.None) is not { UploadedFiles: { } listed }
+                    || !listed.Any(f => f.FileId == documentId))
+                {
+                    return FileNotAdded(httpContext);
+                }
             }
         }
 
@@ -1299,6 +1387,7 @@ public static class ChatDocumentEndpoints
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to store ingested archive binary in Redis: CacheId={CacheId}", docCacheId);
+            await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, fileId);
             return Results.Problem(statusCode: 500, title: "Internal Server Error", detail: "Failed to store the email archive. Please try again.");
         }
 
@@ -1320,7 +1409,11 @@ public static class ChatDocumentEndpoints
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId);
+            if (!await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId))
+            {
+                await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, fileId);
+            }
+
             throw;
         }
         catch (Exception ex)
@@ -1330,6 +1423,7 @@ public static class ChatDocumentEndpoints
                 return DeletedSessionMarker.SessionDeletedProblem(httpContext);
             }
 
+            await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, fileId);
             logger.LogError(ex,
                 "Durable byte-store write FAILED for ingested archive FileId={FileId}, SessionId={SessionId}.",
                 fileId, sessionId);
@@ -1356,7 +1450,9 @@ public static class ChatDocumentEndpoints
         }
 
         // 7. Append a ChatSessionFile manifest entry (raw .eml hand-off — no RAG index / extracted text).
-        //    Non-fatal: the binary + meta writes above already make the /content fetch work.
+        //    An archive that is not added is not reported as ingested. Its copies go with it, unless the save had begun:
+        //    the session may then list the file, also when the save reports a fault.
+        var saveBegun = false;
         try
         {
             var newFile = new ChatSessionFile(
@@ -1374,10 +1470,12 @@ public static class ChatDocumentEndpoints
                 logger.LogInformation(
                     "Ingested archive not added to its session: SessionId={SessionId}, FileId={FileId}, FileCount={FileCount}",
                     sessionId, fileId, files.Count);
+                await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, fileId);
                 return TooManyFiles(files.Count);
             }
 
             var updatedFiles = (storedSession.UploadedFiles ?? Array.Empty<ChatSessionFile>()).Append(newFile).ToList();
+            saveBegun = true;
             await sessionManager.UpdateSessionCacheAsync(storedSession with { UploadedFiles = updatedFiles }, ct);
         }
         catch (Exception ex) when (DeletedSessionMarker.IsSessionDeleted(ex))
@@ -1394,17 +1492,37 @@ public static class ChatDocumentEndpoints
             logger.LogWarning(
                 "Ingested archive not added to its session: SessionId={SessionId}, FileId={FileId}, Code={Code}",
                 sessionId, fileId, ex.Code);
-            return await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId)
-                ? DeletedSessionMarker.SessionDeletedProblem(httpContext)
-                : SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Session manifest update failed (non-fatal) for ingested archive FileId={FileId}, SessionId={SessionId}", fileId, sessionId);
             if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId))
             {
                 return DeletedSessionMarker.SessionDeletedProblem(httpContext);
             }
+
+            await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, fileId);
+            return SessionOwnershipFilterExtensions.SessionStoreUnavailable(httpContext);
+        }
+        catch (Exception ex)
+        {
+            if (await sessionManager.EraseUploadIfSessionDeletedAsync(tenantId, sessionId, fileId))
+            {
+                return DeletedSessionMarker.SessionDeletedProblem(httpContext);
+            }
+
+            if (!saveBegun)
+            {
+                await sessionManager.EraseRefusedUploadAsync(tenantId, sessionId, fileId);
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                logger.LogInformation(
+                    "Archive ingest aborted by the client before it was added: SessionId={SessionId}, FileId={FileId}", sessionId, fileId);
+                return Results.StatusCode(499);
+            }
+
+            logger.LogError(ex,
+                "Ingested archive not added to its session: SessionId={SessionId}, FileId={FileId}, SaveBegun={SaveBegun}",
+                sessionId, fileId, saveBegun);
+            return FileNotAdded(httpContext);
         }
 
         logger.LogInformation(
