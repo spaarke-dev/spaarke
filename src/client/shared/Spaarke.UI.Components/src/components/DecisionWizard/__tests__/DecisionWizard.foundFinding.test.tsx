@@ -42,13 +42,13 @@ describe('FoundStep leads with the finding', () => {
   it('puts the subject, then the timing, then the core record in the meta line, and not the rule short name', async () => {
     const found = await open(pathBItem);
     const meta = within(found).getByTestId('found-meta');
-    expect(meta.textContent).toBe('Invoice 4411 from Acme LLP · 3d · Matter: Acme v. Beta');
+    expect(meta.textContent).toBe('Invoice 4411 from Acme LLP · 3d · Matter: Acme v. Beta (MTR-00042)');
     expect(meta.textContent).not.toContain('Fee or scope change');
   });
 
   it('leaves the subject out of the meta line when it is the core record name', async () => {
     const found = await open({ ...pathBItem, row: { ...pathBRow, subjectName: matterCore.name } });
-    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Matter: Acme v. Beta');
+    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Matter: Acme v. Beta (MTR-00042)');
     expect(within(found).getByTestId('found-finding')).toHaveTextContent('Fee or scope change');
   });
 
@@ -61,7 +61,7 @@ describe('FoundStep leads with the finding', () => {
   it('does not repeat the subject in the meta line when the finding fell back to it', async () => {
     const found = await open({ ...pathBItem, row: { ...pathBRow, ruleShortName: null, title: null } });
     expect(within(found).getByTestId('found-finding')).toHaveTextContent('Invoice 4411 from Acme LLP');
-    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Matter: Acme v. Beta');
+    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Matter: Acme v. Beta (MTR-00042)');
   });
 
   it('still says "Not filed on a record" for an item with no core', async () => {
@@ -74,5 +74,69 @@ describe('FoundStep leads with the finding', () => {
   it('negative: the wizard title is still the subject name, not the finding', async () => {
     await open(pathBItem);
     expect(await screen.findByRole('dialog', { name: /Invoice 4411 from Acme LLP/ })).toBeInTheDocument();
+  });
+});
+
+describe('the record number', () => {
+  const request = {
+    recordType: 'sprk_servicerequest',
+    recordId: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+    typeLabel: 'Service Request',
+    name: 'Synthetic NDA',
+    number: 'RQST-0034',
+  };
+  const about = (core: typeof request | (Omit<typeof request, 'number'> & { number: string | null })) => ({
+    ...pathBItem,
+    core,
+    row: { ...pathBRow, subjectName: core.name },
+  });
+
+  it('leads the title and follows the name in the meta line when the item is about the record itself', async () => {
+    const found = await open(about(request));
+    expect(screen.getByRole('dialog', { name: /RQST-0034 · Synthetic NDA/ })).toBeInTheDocument();
+    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Service Request: Synthetic NDA (RQST-0034)');
+  });
+
+  it('is beside the link, not in it, when the host can open the record', async () => {
+    const item = about(request);
+    renderWizard({
+      service: makeService({ plans: { [item.row.signalId]: pathBPlan } }),
+      loadItem: makeLoader([item]),
+      itemIds: [item.row.signalId],
+      startItemId: item.row.signalId,
+      openRecord: jest.fn(),
+    });
+    const found = await screen.findByTestId('step-found');
+    expect(within(found).getByRole('button', { name: 'Synthetic NDA' })).toBeInTheDocument();
+    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Service Request: Synthetic NDA (RQST-0034)');
+  });
+
+  it('is not repeated when the name already contains it', async () => {
+    const found = await open(about({ ...request, name: 'rqst-0034 Synthetic NDA' }));
+    expect(screen.getByRole('dialog', { name: /rqst-0034 Synthetic NDA/ })).not.toHaveTextContent('RQST-0034');
+    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Service Request: rqst-0034 Synthetic NDA');
+  });
+
+  it.each([null, '  '])('shows the name alone when the number is %p', async number => {
+    const found = await open(about({ ...request, number }));
+    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Service Request: Synthetic NDA');
+    expect(screen.queryByRole('dialog', { name: /· Synthetic NDA/ })).toBeNull();
+  });
+
+  it('is shown when the name only contains it inside a longer number', async () => {
+    const found = await open(about({ ...request, name: '1000 Oaks', number: '100' }));
+    expect(screen.getByRole('dialog', { name: /100 · 1000 Oaks/ })).toBeInTheDocument();
+    expect(within(found).getByTestId('found-meta').textContent).toBe('3d · Service Request: 1000 Oaks (100)');
+  });
+
+  it('leads the title when the host was given the record name cut short', async () => {
+    const item = about({ ...request, name: 'Synthetic N…' });
+    await open({ ...item, row: { ...item.row, subjectName: 'Synthetic NDA' } });
+    expect(screen.getByRole('dialog', { name: /RQST-0034 · Synthetic NDA/ })).toBeInTheDocument();
+  });
+
+  it('negative: an item about something else on the record keeps its own title', async () => {
+    await open(pathBItem);
+    expect(screen.queryByRole('dialog', { name: /MTR-00042/ })).toBeNull();
   });
 });

@@ -191,6 +191,30 @@ public class SessionPersistenceServiceHistoryProjectionTests
     }
 
     // =========================================================================
+    // Which sessions are listed — the query itself, because the store applies it
+    // =========================================================================
+
+    [Fact]
+    public async Task ListRecentSessionsAsync_LeavesOutDocumentSessionsWithNothingInThem_AndKeepsTheOwnerFilter()
+    {
+        QueryDefinition? query = null;
+        _containerMock
+            .Setup(c => c.GetItemQueryIterator<SessionPersistenceService.RecentSessionProjection>(
+                It.IsAny<QueryDefinition>(), It.IsAny<string>(), It.IsAny<QueryRequestOptions>()))
+            .Callback<QueryDefinition, string, QueryRequestOptions>((q, _, _) => query = q)
+            .Returns(MockFeedIterator(new[] { BuildProjection() }).Object);
+
+        await _sut.ListRecentSessionsAsync(TenantId, TestSessionOwner.Oid, limit: 10);
+
+        query!.QueryText.Should().Contain(
+            "WHERE c.tenantId = @tenantId AND c.ownerOid = @ownerOid " +
+            "AND (NOT IS_DEFINED(c.documentId) OR IS_DEFINED(c.title) OR ARRAY_LENGTH(c.messages) > 0 " +
+            "OR ARRAY_LENGTH(c.tabs) > 0 OR ARRAY_LENGTH(c.outputs) > 0 OR ARRAY_LENGTH(c.uploadedFiles) > 0) " +
+            "ORDER BY");
+        query.GetQueryParameters().Should().Contain(("@ownerOid", TestSessionOwner.Oid));
+    }
+
+    // =========================================================================
     // Fixtures
     // =========================================================================
 

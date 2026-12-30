@@ -140,7 +140,14 @@ Describe 'Set-InvoiceFamilyFieldSecurity.ps1 (mocked Dataverse)' {
                 if ($Matches[1] -eq $w.BffAppId) { return @{ value = @([pscustomobject]@{ systemuserid = $ids.BffUser; fullname = 'BFF' }) } }
                 return @{ value = @() }
             }
-            if ($u -match "/roles\?.*name eq 'System Administrator'") { return @{ value = @([pscustomobject]@{ roleid = 'sysadmin-role' }) } }
+            # System Administrator by its template id under another name, and a role that only has the name.
+            if ($u -match '/roles\?\$select=roleid,_parentrootroleid_value,_roletemplateid_value$') {
+                return @{ value = @(
+                        [pscustomobject]@{ roleid = 'sysadmin-role'; name = 'Systemadministrator'; _parentrootroleid_value = 'sysadmin-role'; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201' }
+                        [pscustomobject]@{ roleid = 'named-role'; name = 'System Administrator'; _parentrootroleid_value = 'named-role'; _roletemplateid_value = $null }) }
+            }
+            if ($u -match '/roles\(named-role\)/systemuserroles_association\?') { return @{ value = @([pscustomobject]@{ fullname = 'Nora Named'; applicationid = $null; isdisabled = $false }) } }
+            if ($u -match '/roles\(named-role\)/teamroles_association\?') { return @{ value = @() } }
             if ($u -match '/roles\(sysadmin-role\)/systemuserroles_association\?') { return @{ value = @($w.SysAdminUsers) } }
             if ($u -match '/roles\(sysadmin-role\)/teamroles_association\?') { return @{ value = @($w.SysAdminTeams) } }
             if ($u -match '/roles\?') { return @{ value = @() } }
@@ -386,6 +393,7 @@ Describe 'Set-InvoiceFamilyFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-Script @{ Verify = $true; ListSystemAdministrators = $true }
             $r.ExitCode | Should -Be 0
             $r.Output | Should -Match "INFO\s+user 'Alice Admin'"
+            $r.Output | Should -Not -Match 'Nora Named' -Because 'the role is known by its template id, not by its name'
             $r.Output | Should -Match "INFO\s+user 'Spaarke BFF App' \(application user\)"
             $r.Output | Should -Match "INFO\s+TEAM 'Platform Ops Team' — every member"
             $r.Output | Should -Not -Match 'Retired Admin'

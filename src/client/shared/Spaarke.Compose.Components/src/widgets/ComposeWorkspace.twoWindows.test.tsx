@@ -232,6 +232,60 @@ describe('a window in which nobody typed', () => {
     expect(saved[0]).toContain('Newer text from the other window.');
   });
 
+  describe('when the other window saved the text as a document', () => {
+    const savedInOther = async (): Promise<Opened> => {
+      const page = await open();
+      const other = await open();
+      other.type('Theirs. ');
+      writeAll();
+      come();
+      expect(page.text()).toBe('Theirs. First text.');
+      await save(other);
+      other.unmount();
+      await wait(50);
+      expect(saved).toHaveLength(1);
+      expect(stored()).toBeUndefined();
+      tell();
+      return page;
+    };
+
+    it('says so, and is not saved again when it is left', async () => {
+      const page = await savedInOther();
+      expect(page.getByTestId(NOTICE)).toHaveTextContent('This text was saved as "Synthetic.docx" in another window.');
+      const leave = new Event('beforeunload', { cancelable: true });
+      act(() => void window.dispatchEvent(leave));
+      expect(leave.defaultPrevented).toBe(false);
+      page.unmount();
+      await wait(50);
+      expect(saved).toHaveLength(1);
+      expect(stored()).toBeUndefined();
+      expect(textsOfTab()).toEqual([]);
+    });
+
+    it('keeps what is typed after that, and is saved with it when it is left', async () => {
+      const page = await savedInOther();
+      page.type('Mine. ');
+      writeAll();
+      expect(stored()).toContain('Mine. Theirs. First text.');
+      expect(textsOfTab()).toEqual(['Mine. Theirs. First text.']);
+      tell();
+      expect(page.queryByTestId(NOTICE)).toBeNull();
+      page.unmount();
+      await wait(50);
+      expect(saved).toHaveLength(2);
+      expect(saved[1]).toContain('Mine. Theirs. First text.');
+    });
+
+    it('is saved with what was typed there when that was not written yet', async () => {
+      const page = await savedInOther();
+      page.type('Mine. ');
+      page.unmount();
+      await wait(50);
+      expect(saved).toHaveLength(2);
+      expect(saved[1]).toContain('Mine. ');
+    });
+  });
+
   it('is not changed while the storage cannot be read, and shows the newer text after that', async () => {
     const page = await open();
     saveComposeDraft(ID, NEWER);

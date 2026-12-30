@@ -7,7 +7,7 @@ namespace Sprk.Bff.Api.Tests.Auth.FieldMapping;
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22): the stage a new IP right starts in (<see cref="CallerWriteAuthorization.CheckCallerMayCreateAsync"/>) may be
 /// named on a create while its column is field-secured, as a locked invoice-family column may: AppendTo on the stage row is still asked AS THE PERSON.
-/// The right's two base dates may be named too. Every other secured column of the right, and a column of one of these names on any other table, is still
+/// The right's two base dates, its filing type, its parent and its family with the stamp may be named too. Every other secured column of the right, and a column of one of these names on any other table, is still
 /// refused.
 /// </summary>
 public partial class CallerChecksConcurrencyTests
@@ -68,15 +68,17 @@ public partial class CallerChecksConcurrencyTests
 
     /// <summary>The list, literally: a column is added to it by a decision of its own, never with another list.</summary>
     [Fact]
-    public void SecuredColumnsOfANewRight_AreExactlyTheStage_TheTwoDates_TheFilingTypeAndTheParent() =>
+    public void SecuredColumnsOfANewRight_AreExactlyTheStage_TheTwoDates_TheFilingType_TheParent_AndTheFamilyWithItsStamp() =>
         CallerWriteAuthorization.SecuredColumnsOfANewRight.Should().Equal(
-            "sprk_stageid", "sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid");
+            "sprk_stageid", "sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid", "sprk_familyid", "sprk_regardingipfamily");
 
     [Theory]
     [InlineData("sprk_filingdate", "sprk_applicationnumber")]
     [InlineData("sprk_nationalphaseentrydate", "sprk_nextrenewaldate")]
-    [InlineData("sprk_filingtypeid", "sprk_familyid")]
-    [InlineData("sprk_parentrightid", "sprk_regardingipfamily")]
+    [InlineData("sprk_filingtypeid", "sprk_iptype")]
+    [InlineData("sprk_parentrightid", "sprk_officeid")]
+    [InlineData("sprk_familyid", "sprk_title")]
+    [InlineData("sprk_regardingipfamily", "sprk_firstfiling")]
     public async Task AColumnOfTheList_BesideAnotherSecuredColumn_IsRefused_NamingThatOne(string listed, string other)
     {
         _caller.Secured.UnionWith([listed, other]);
@@ -100,7 +102,7 @@ public partial class CallerChecksConcurrencyTests
     [Fact]
     public async Task TheListedColumnsOfANewRight_WhileSecured_AreAllowed_AndTheOtherColumnsAreAsked()
     {
-        string[] listed = ["sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid"];
+        string[] listed = ["sprk_filingdate", "sprk_nationalphaseentrydate", "sprk_filingtypeid", "sprk_parentrightid", "sprk_familyid", "sprk_regardingipfamily"];
         _caller.Secured.UnionWith(listed);
 
         (await MayCreate(RightTable, StageCreate(RightTable, columns: ["sprk_name", .. listed]))).Succeeded.Should().BeTrue();
@@ -115,6 +117,8 @@ public partial class CallerChecksConcurrencyTests
     [InlineData("sprk_nationalphaseentrydate")]
     [InlineData("sprk_filingtypeid")]
     [InlineData("sprk_parentrightid")]
+    [InlineData("sprk_familyid")]
+    [InlineData("sprk_regardingipfamily")]
     public async Task AListedColumnOnAnotherTable_IsStillRefused(string column)
     {
         _caller.Secured.Remove(StageColumn);
