@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-30, 19:10Z.
+> **Last Updated**: 2026-12-30, 21:10Z.
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
-| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983 (fdd9ca884b), #4990 (3e1fbeae9e), #5003 (e81be54b7c, the family change by the application). Open: #5018 (038b) and the PR of the renewal routes (branch `ip-r1/renewal-routes-rights`) |
-| **Next Action** | 1. #5018 (038b, `C:\wt\ipstamp`, head c57f3221a1): when the agent's full report is in, send uac-r2 the full SHA with the five statements and its five extra points, and provisioning-r1 the head with test results (both: private note `ip-dev-check-build-112.md`, last sections). After uac-r2's yes to the diff: two dry runs on DEV, reads only (tell the Release coordinator first), plans into the private folder. uac-r2 asks the owner for `-Apply`, not we. 2. Renewal routes PR: complete ArchTests (`/tmp/d67-arch.log`, `next67.sh` waits for its turn), then full SHA with the limits to uac-r2. 3. Reports of the DEF-68 fix agent and of the status readers agent: read each diff, results, PR, SHA to uac-r2 (one independent pass for the script). 4. DEV test on build 116 after `-Apply` (private note). 5. The follow-up job slice (E) |
+| **Step** | On master since: #4900 to #4937, #4946, #4954, #4979, #4983, #4990, #5003 (e81be54b7c), #5019 (5fc1b3e6f5, renewal routes). Open: #5018 (038b), #5024 (after-create step, #4948), #5031 (status readers check) |
+| **Next Action** | 1. #5018 (`C:\wt\ipstamp`, c57f3221a1): uac-r2 and provisioning-r1 said yes to merge once our complete ArchTests and two guard take-outs are clean (`/tmp/arch18.sh`, log `/tmp/d18-arch.log`); numbers to provisioning-r1. `-Apply` on DEV: both said yes to the plan; needs the owner's go (uac-r2 asks and sends the words) AND the end of the watch of build 117; steps in the private note `ip-dev-check-build-112.md`. Then the DEV test. 2. #5024 (`C:\wt\ipmerge`, 0f433a2ac4): complete run and ArchTests, then full SHA to uac-r2; messaging-r4 and ontology-r1 agreed; landed SHA to both. 3. #5031 (`C:\wt\ipread`): the four text points of uac-r2 (end of `ip-type-and-parent-lock-2026-12-29.md`) and the findings of the running review in one commit, Pester, ArchTests, full SHA to uac-r2. 4. Read rules task 414's merge of `IpRenewalReadRights` before it lands. 5. The follow-up job slice (E) |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -21,7 +21,6 @@
 |---|---|---|---|
 | `C:\wt\iptype` | landed (#5003) | free: remove it, or use it for the follow-up job slice | |
 | `C:\wt\ipread` | `ip-r1/status-readers-check` | `-Verify` of the status target asks every enabled user who can read a right; an implementer builds it | Conditions: end of `ip-type-and-parent-lock-2026-12-29.md` |
-| `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` (b9bd1da707, master with #5003 merged in) | Renewal routes follow the caller's rights (DEF-67, #4943); diff read; complete run on c3fd66ae2c, IP tests on the merged head 18,522 passed; size 46.547 against 46.539 MB | ArchTests, AGREE of uac-r2, merge; limits: end of `ip-change-renewal-decision-shape-2026-12-29.md` |
 | `C:\wt\ipmerge` | `ip-r1/after-create-stamp` (2e064149d8, clean, local only) | DEF-68 (#4948): a row created directly runs the after-create step | Review done; an implementer makes the fixes (one shared bounded method, two more IP writers, true route budget). Then complete run, size, PR (name in it: route budget communication-send 12 to 13; the first stamp of a Signal, #1872). Diff at the final head to uac-r2, ontology-r1 (DecisionRecordWriter, SignalWriter) and messaging-r4 (CommunicationService) BEFORE the merge; tell rre-414 and data-onboarding-r1. File the issue for the two incoming mail writers (label messaging-communication-app-r4, it does them after ours) and for the sprk_analysis creates, which don't run the step |
 | `C:\wt\ipstamp` | `ip-r1/owner-team-provisioning` (c57f3221a1, PR #5018) | 038b; both reviewers read 747f8d5401 without a blocking finding; the addition of provisioning-r1 is in | See Next Action 1 |
 
