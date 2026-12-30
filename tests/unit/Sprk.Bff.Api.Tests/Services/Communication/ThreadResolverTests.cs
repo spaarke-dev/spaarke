@@ -322,6 +322,31 @@ public class ThreadResolverTests
         strategy.OnThreadCreatedCalls.Should().Be(0);
     }
 
+    /// <summary>
+    /// #4898: a message filed under an invoice also carries the invoice's matter. Its default thread is the matter's, so it takes the
+    /// matter's name and never the invoice's, which the message stores beside the invoice's id.
+    /// </summary>
+    [Fact]
+    public async Task ResolveAndAssignThreadAsync_MessageFiledUnderAChildRecord_NamesTheDefaultThreadAfterTheRecordItIsAnchoredTo()
+    {
+        var request = Request(CommunicationType.Message);
+        var matterId = Guid.NewGuid();
+        var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
+        SetMessageRegarding(communication, "sprk_invoice", Guid.NewGuid(), "INV-1007");
+        communication["sprk_regardingmatter"] = new EntityReference("sprk_matter", matterId) { Name = "Acme v Widgets" };
+        SetupRegardingRead(request.CommunicationId, communication);
+        SetupNoExistingDefaultThread();
+        SetupThreadCreateCapture(out var created);
+        var sut = CreateSut(new StubThreadKeyStrategy(CommunicationType.Message, ThreadKeyResolution.Skip));
+
+        await sut.ResolveAndAssignThreadAsync(request, CancellationToken.None);
+
+        var thread = created.Should().ContainSingle().Subject;
+        thread.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(matterId.ToString());
+        thread.GetAttributeValue<string>("sprk_regardingrecordname").Should().Be("Acme v Widgets");
+        thread.GetAttributeValue<string>("sprk_name").Should().Be("Acme v Widgets");
+    }
+
     [Fact]
     public async Task ResolveAndAssignThreadAsync_WhenSecondOrphanForSameRecord_JoinsSamePerRecordDefault()
     {

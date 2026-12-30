@@ -52,6 +52,9 @@ internal sealed class FakeDlqServiceBus
     /// <summary>The most messages one peek returns: the broker may return fewer than asked for.</summary>
     public int PeekPage { get; set; } = int.MaxValue;
 
+    /// <summary>Makes a peek from this sequence number on (null for the first page) fail.</summary>
+    public Func<long?, Exception?>? PeekFault { get; set; }
+
     /// <summary>Another receiver holds every message: a peek still shows them, a receive returns none.</summary>
     public bool LockedByAnother { get; set; }
 
@@ -95,6 +98,7 @@ internal sealed class FakeDlqServiceBus
         MarkerWritten = () => false;
         SendFault = null;
         PeekPage = int.MaxValue;
+        PeekFault = null;
         LockedByAnother = false;
         AnswerLost = null;
     }
@@ -163,7 +167,9 @@ internal sealed class FakeDlqServiceBus
 
         var receiver = new Mock<ServiceBusReceiver>();
         receiver.Setup(r => r.PeekMessagesAsync(It.IsAny<int>(), It.IsAny<long?>(), It.IsAny<CancellationToken>()))
-            .Returns((int max, long? from, CancellationToken _) => Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(
+            .Returns((int max, long? from, CancellationToken _) => PeekFault?.Invoke(from) is { } fault
+                ? Task.FromException<IReadOnlyList<ServiceBusReceivedMessage>>(fault)
+                : Task.FromResult<IReadOnlyList<ServiceBusReceivedMessage>>(
                 Messages().Where(m => m.SequenceNumber >= (from ?? 0)).OrderBy(m => m.SequenceNumber).Take(Math.Min(max, PeekPage)).ToList()));
 
         // A dead-lettered message is not a deferred one: the broker answers MessageNotFound (it does not return null), so a caller that

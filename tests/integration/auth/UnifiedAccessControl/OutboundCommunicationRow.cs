@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.AccessControl;
 /// <c>MapAssociationFieldsAsync</c>) with only Dataverse and Graph doubled, and returns the entity it handed to
 /// <c>CreateAsync</c>. The container-resolution tests then resolve THAT row, so the shape they defend is the writer's,
 /// not a hand-built approximation of it: the f4 round refused every email regarding a person, organization or account
-/// because a hand-built row carried a pair TYPE the writer never writes.</para>
+/// because a hand-built row carried a pair TYPE the writer did not write then.</para>
 ///
 /// <para>The writer's collaborators are built the way <c>AssociationMappingTests</c> builds them (the existing
 /// writer-shape suite). Graph answers 202 through a hand-written handler — a fake transport, not a
@@ -33,9 +33,21 @@ internal static class OutboundCommunicationRow
 {
     private const string Mailbox = "noreply@contoso.com";
 
-    /// <summary>Send one outbound email whose primary association is (<paramref name="entityType"/>, <paramref name="entityId"/>).</summary>
-    public static Task<Entity> WriteAsync(string entityType, Guid entityId) =>
-        WriteAsync(new SendCommunicationRequest
+    /// <summary>
+    /// Send one outbound email whose primary association is (<paramref name="entityType"/>, <paramref name="entityId"/>).
+    /// <paramref name="recordTypeKnown"/>: the record type catalog answers, so the send writes the pair's type beside a typed lookup
+    /// (#4898). Without it the row is the one written before #4898, and still written when the catalog cannot be read.
+    /// </summary>
+    public static Task<Entity> WriteAsync(string entityType, Guid entityId, bool recordTypeKnown = false)
+    {
+        var catalog = new Mock<ICommunicationDataverseService>();
+        if (recordTypeKnown)
+        {
+            catalog.Setup(c => c.QueryRecordTypeRefAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Entity("sprk_recordtype_ref", Guid.NewGuid()) { ["sprk_recorddisplayname"] = entityType });
+        }
+
+        return WriteAsync(new SendCommunicationRequest
         {
             To = ["recipient@example.com"],
             Subject = "Task 155 f5",
@@ -44,7 +56,8 @@ internal static class OutboundCommunicationRow
             CommunicationType = CommunicationType.Email,
             Associations = [new CommunicationAssociation { EntityType = entityType, EntityId = entityId, EntityName = "Primary" }],
             CorrelationId = "task-155-f5",
-        });
+        }, dataverse: catalog.Object);
+    }
 
     /// <summary>
     /// Ontology task 168 fix round (review findings 2 and 4): send <paramref name="request"/> exactly as a caller built it, through the
