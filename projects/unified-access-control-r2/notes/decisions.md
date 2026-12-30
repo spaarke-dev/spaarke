@@ -3928,3 +3928,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29: PR 4935 (#4877 part 1, the tab list of a conversation open in two windows) AGREED at 7eb5c97f7537b1bde120d838827657ea3bc77f03.
 - 2026-12-29: PR 4937 (Set-IpPartySchema: every list read goes to its last page and must be returned) AGREED at 882fce0a4648c189515bf97a68dcc5e057177e08. In an environment with the IP tables a NOT YET line in the row census is not a pass.
 - 2026-12-29: PR 4929 LANDED 332ffb4224185b0069be0c7fa760b587f2d6f74e, verified; its two dev scripts are run by the Release coordinator on the owner's yes in the system alerts session, results to come.
+- 2026-12-29: PRs 4928 (38c840e04947832806f7b38fee070068b137a648) and 4927 (8405fe06158a73829ae90c56f33e4759046cef1f) LANDED, verified. Owner (relayed by consolidation-r1): one-time ADR-052 exception for 4928; the move to the scheduler stays under #976.
