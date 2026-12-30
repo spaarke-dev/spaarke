@@ -105,7 +105,7 @@ namespace Sprk.Bff.Api.Services.ExternalAccess;
 ///
 /// <para><b>At most once per chunk</b> (ADR-036 A1 rule 3): "already applied?" → take an atomic claim → check
 /// again under the claim → write the chunk → write the completion marker → release.
-/// <see cref="IIdempotencyService"/>'s claim is check-then-set and fails open (#984); the second check closes
+/// The claim's store giving no answer stops the run as an error, the chunk counted failed (#4300); the second check closes
 /// the window between the first check and the claim, and the scheduler's lease (task 103) means no second run
 /// is normally in flight at all. Nothing is written for the lease or the slot guard here — that is the HOST's
 /// job (ADR-036 A1 rules 1, 2 and 7).</para>
@@ -611,7 +611,21 @@ public sealed class ExternalAccessReconciliationJob : IScheduledJob
                 continue;
             }
 
-            if (!await idempotency.TryAcquireProcessingLockAsync(key, ChunkClaimDuration, ct).ConfigureAwait(false))
+            var claimOwner = context.RunId.ToString("N");
+            bool claimed;
+            try
+            {
+                claimed = await idempotency.TryAcquireProcessingLockAsync(key, claimOwner, ChunkClaimDuration, ct).ConfigureAwait(false);
+            }
+            catch (ProcessingLockUnavailableException)
+            {
+                // #4300: not "held": the claims' store gave no answer, and the next chunk would wait for the same. Its rows count as failed,
+                // and the run stops here and ends as an error; the next run plans the same rows again.
+                rule.Failed += chunk.Length;
+                throw;
+            }
+
+            if (!claimed)
             {
                 // Under the host's lease no other run should be applying this chunk, so a held claim with no
                 // marker is a leftover from a release that failed. It expires on its own and the next run
@@ -625,7 +639,7 @@ public sealed class ExternalAccessReconciliationJob : IScheduledJob
 
             try
             {
-                // Check again UNDER the claim: the claim itself is check-then-set and fails open (#984).
+                // Check again UNDER the claim: another run may have applied the chunk between the first check and the claim.
                 if (await idempotency.IsEventProcessedAsync(key, ct).ConfigureAwait(false))
                 {
                     rule.AlreadyApplied += chunk.Length;
@@ -680,7 +694,7 @@ public sealed class ExternalAccessReconciliationJob : IScheduledJob
             {
                 try
                 {
-                    await idempotency.ReleaseProcessingLockAsync(key, CancellationToken.None).ConfigureAwait(false);
+                    await idempotency.ReleaseProcessingLockAsync(key, claimOwner, CancellationToken.None).ConfigureAwait(false);
                 }
                 // A claim that cannot be released expires on its own.
                 catch (Exception ex)

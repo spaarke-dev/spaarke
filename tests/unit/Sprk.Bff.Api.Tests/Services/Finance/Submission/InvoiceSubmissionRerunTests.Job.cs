@@ -127,6 +127,27 @@ public sealed partial class InvoiceSubmissionRerunTests
         ran.Should().Be(0);
     }
 
+    [Theory(DisplayName = "#4300: a submission lock whose store gives no answer is retried, and dead-lettered on the final delivery; the re-run never runs")]
+    [InlineData(false, JobStatus.Failed)]
+    [InlineData(true, JobStatus.Poisoned)]
+    public async Task ALockThatCannotBeAskedFor_IsRetried(bool final, JobStatus expected)
+    {
+        var ran = 0;
+        var job = new JobHarness((_, _, _, _) =>
+        {
+            ran++;
+            return Task.FromResult(Result(InvoiceSubmissionRerunStatus.Completed, InvoiceSubmissionRerunCodes.Completed));
+        });
+        job.Locks.Unavailable = true;
+
+        var outcome = await job.ProcessAsync(final);
+
+        outcome.Status.Should().Be(expected, "an outcome, never an exception out of the handler");
+        outcome.ErrorMessage.Should().Contain(InvoiceSubmissionRerunCodes.Unavailable);
+        ran.Should().Be(0);
+        job.Locks.Released.Should().BeEmpty("it never held the lock");
+    }
+
     [Fact(DisplayName = "095d-2b-1: BuildJob carries ids only, a deterministic key per submission and the correlation id")]
     public void BuildJob_IsDeterministic()
     {
@@ -387,8 +408,16 @@ public sealed partial class InvoiceSubmissionRerunTests
 
         public HashSet<string> BusyKeys { get; } = [];
 
+        /// <summary>True: the locks' store gives no answer (#4300).</summary>
+        public bool Unavailable { get; set; }
+
         public Task<bool> TryAcquireProcessingLockAsync(string key, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
+            if (Unavailable)
+            {
+                return Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"));
+            }
+
             if (BusyKeys.Contains(key))
             {
                 return Task.FromResult(false);
@@ -403,12 +432,6 @@ public sealed partial class InvoiceSubmissionRerunTests
             Released.Add(key);
             return Task.CompletedTask;
         }
-
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
-            TryAcquireProcessingLockAsync(eventId, "ownerless", lockDuration, cancellationToken);
-
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) =>
-            ReleaseProcessingLockAsync(eventId, "ownerless", cancellationToken);
 
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(false);
 

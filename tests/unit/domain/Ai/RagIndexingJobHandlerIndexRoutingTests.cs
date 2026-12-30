@@ -36,7 +36,7 @@ public sealed class RagIndexingJobHandlerIndexRoutingTests
     {
         _idempotency.Setup(i => i.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
         _idempotency
-            .Setup(i => i.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Setup(i => i.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _names.Setup(n => n.GetDefaultIndexName()).Returns(FilesIndex);
         _documents

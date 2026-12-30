@@ -1954,8 +1954,9 @@ public sealed class InvoiceApprovalService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // Fail closed: without the lock the one-at-a-time guarantee is gone.
-            return Unavailable(invoiceId, "lock", ex);
+            // Fail closed: without the lock the one-at-a-time guarantee is gone. No FailedStep (#4300): the page reads a 503 that names a step
+            // as "saved in part", and here nothing was written.
+            return Unavailable(invoiceId, "lock", ex) with { FailedStep = null };
         }
 
         return acquired

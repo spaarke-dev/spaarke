@@ -68,13 +68,13 @@ public class InsightsIngestJobHandlerTests
             .Setup(x => x.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
         _idempotencyServiceMock
-            .Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _idempotencyServiceMock
             .Setup(x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _idempotencyServiceMock
-            .Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.ReleaseProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
     }
 
@@ -163,10 +163,10 @@ public class InsightsIngestJobHandlerTests
         await _handler.ProcessAsync(job, CancellationToken.None);
 
         _idempotencyServiceMock.Verify(
-            x => x.TryAcquireProcessingLockAsync("insights-ingest-d-m", TimeSpan.FromMinutes(10), It.IsAny<CancellationToken>()),
+            x => x.TryAcquireProcessingLockAsync("insights-ingest-d-m", It.IsAny<string>(), TimeSpan.FromMinutes(10), It.IsAny<CancellationToken>()),
             Times.Once);
         _idempotencyServiceMock.Verify(
-            x => x.ReleaseProcessingLockAsync("insights-ingest-d-m", It.IsAny<CancellationToken>()),
+            x => x.ReleaseProcessingLockAsync("insights-ingest-d-m", It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -219,20 +219,24 @@ public class InsightsIngestJobHandlerTests
             Times.Never);
     }
 
-    [Fact]
-    public async Task ProcessAsync_LockNotAcquired_SkipsFacadeCall()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // #4300: the lock's store gave no answer
+    public async Task ProcessAsync_LockNotAcquired_IsRetried_WithoutTheFacadeCall(bool storeFault)
     {
         var job = CreateJob();
         _idempotencyServiceMock
             .Setup(x => x.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
         _idempotencyServiceMock
-            .Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
+            .Setup(x => x.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Returns(storeFault
+                ? Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"))
+                : Task.FromResult(false));
 
         var outcome = await _handler.ProcessAsync(job, CancellationToken.None);
 
-        outcome.Status.Should().Be(JobStatus.Completed);
+        outcome.Status.Should().Be(JobStatus.Failed, "a retry, never done or poisoned: the holder may be a dead attempt, or fail later");
         _insightsAiMock.Verify(
             x => x.RunIngestAsync(It.IsAny<InsightsIngestRequest>(), It.IsAny<CancellationToken>()),
             Times.Never);
@@ -357,7 +361,7 @@ public class InsightsIngestJobHandlerTests
         await _handler.ProcessAsync(job, CancellationToken.None);
 
         _idempotencyServiceMock.Verify(
-            x => x.ReleaseProcessingLockAsync("insights-ingest-dx-mx", It.IsAny<CancellationToken>()),
+            x => x.ReleaseProcessingLockAsync("insights-ingest-dx-mx", It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 

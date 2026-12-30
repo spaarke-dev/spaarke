@@ -810,7 +810,7 @@ All job processing is idempotent via `IIdempotencyService`:
 | Operation | Purpose | TTL |
 |-----------|---------|-----|
 | `IsEventProcessedAsync` | Check if job already completed | N/A |
-| `TryAcquireProcessingLockAsync` | Prevent concurrent processing | Lock duration |
+| `TryAcquireProcessingLockAsync` | Prevent concurrent processing (atomic; throws when Redis gives no answer) | Lock duration |
 | `MarkEventAsProcessedAsync` | Record successful completion | 7 days |
 | `ReleaseProcessingLockAsync` | Allow retries on failure | Immediate |
 
