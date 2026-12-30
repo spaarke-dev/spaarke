@@ -7,8 +7,8 @@
 | Field | Value |
 |-------|-------|
 | **Task** | #4858, #4868, #4916 all DONE and merged (05d57c9fa2, 346bb9f7e7, d006c5039d). Nothing is being built |
-| **Step** | Dev build 112 (5c23b8f816) is live since 2026-12-30 05:09Z with #4858 and #4868; #4916 goes out with a later build. uac-r2 and the Release coordinator have the SHAs |
-| **Next Action** | 1) OPEN OWNER QUESTION, asked 2026-12-30: run the live check on dev? Two test users each save the same marked made-up email (two small attachments) to one marked test record; both saves must finish and both get their own .eml with both attachments; leaves marked test documents and two job rows, to be listed for the owner. Choices "Yes, run it" / "Not now". Do NOT run it without that yes. Result to uac-r2. 2) C:\wt4916 removed with the safe script (check it is gone). 3) Later, on the owner's pick: #4857 (attachments' own details, profile and index jobs) |
+| **Step** | Dev build 113 (2e60f20634) is live since 2026-12-30 08:33Z with all three. Live check of #4858 PASSED 2026-12-30 17:27Z on owner go: two people saved one marked email to one new test matter, both saves Completed, each has an own .eml with both attachments, all 6 documents profiled and indexed. Result sent to uac-r2. #4868 and #4916 are covered by automated tests only |
+| **Next Action** | 1) Test leftovers on dev, kept unless the owner says delete: matter MAT-000132 (4981ca3c-7604-f211-b017-00224829aef9), communication a43aa741-7604-f211-b017-002248359bb2, its 6 documents, job rows b53aa741-... and b85abc47-.... 2) On the owner's pick: #4857 (attachments' own details, profile and index jobs) |
 
 ### Decided for #4848
 - No add-in change, no package: the pane already names missing attachments after a save and when the email is reopened (issue and notes corrected).
