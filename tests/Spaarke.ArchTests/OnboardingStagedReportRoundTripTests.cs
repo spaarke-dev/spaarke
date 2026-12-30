@@ -142,6 +142,13 @@ public class OnboardingStagedReportRoundTripTests
             return Task.FromResult(sha256);
         }
 
+        public Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+        {
+            var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.ToMemory().Span));
+            Blobs[StagingPaths.PairsFile(batchId, sha256)] = content.ToArray();
+            return Task.FromResult(sha256);
+        }
+
         public Task PutReportAsync(Guid batchId, StagingReportName name, BinaryData content, bool overwrite = false, CancellationToken ct = default)
         {
             Blobs[StagingPaths.Report(batchId, name)] = content.ToArray();
