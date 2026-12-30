@@ -741,6 +741,8 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
             New-Answer "^GET .*Attributes\(LogicalName=" $null
         )
         $script:ProbeAnswers = @(
+            # A deleted test row reads as gone.
+            New-Answer '\(row-\d\)\?\$select=createdon$' $null
             New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipfamily'\)\?" @{ EntitySetName = 'sprk_ipfamilys' }
             New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventor'\)\?" @{ EntitySetName = 'sprk_ipinventors' }
             New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventorlink'\)\?" @{ EntitySetName = 'sprk_ipinventorlinks' }
@@ -752,6 +754,8 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
             New-Answer '^DELETE ' @{}
         )
         $script:MaskAnswers = @(
+            # A deleted test row reads as gone.
+            New-Answer '\(row-\d\)\?\$select=createdon$' $null
             New-Answer "^GET EntityDefinitions\(LogicalName='sprk_ipinventor'\)\?" @{ EntitySetName = 'sprk_ipinventors' }
             New-Answer '\$count=true' @{ '@odata.count' = 0 }
             New-Answer '^GET teams\?' @{ value = @(@{ teamid = 'team-1' }) }
@@ -896,6 +900,41 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
         $r.ExitCode | Should -Be 1
     }
 
+    It '-Verify: a delete behaviour that is not returned is a FAIL, and nothing says that they match' {
+        $r = Invoke-PartyScript @{ Verify = $true } $script:VerifyToEndAnswers
+        foreach ($c in 'sprk_ipinventorlink\.sprk_inventorid', 'sprk_ipinventorlink\.sprk_familyid', 'sprk_ipownership\.sprk_rightid') { $r.Output | Should -Match "  - $c delete behaviour could not be read, expected Restrict" }
+        $r.Output | Should -Not -Match 'relationship delete behaviours match'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Verify: delete behaviours that are returned as specified are no FAIL (must not fire)' {
+        $answers = @(New-Answer '/ManyToOneRelationships' @{ value = @(@{ SchemaName = 'r'; CascadeConfiguration = @{ Delete = 'Restrict' } }) }) + $script:VerifyToEndAnswers
+        $r = Invoke-PartyScript @{ Verify = $true } $answers
+        $r.Output | Should -Match 'INFO\s+relationship delete behaviours match the specification'
+        $r.Output | Should -Not -Match 'delete behaviour (could|is)'
+    }
+
+    It '-Verify: a secured column whose security is not returned is a FAIL (<Case>)' -ForEach @(
+        @{ Case = 'not returned'; Body = $null; Fires = $true }
+        @{ Case = 'returned as secured'; Body = @{ IsSecured = $true }; Fires = $false }
+    ) {
+        $r = Invoke-PartyScript @{ Verify = $true } (@(New-Answer '/Attributes\(LogicalName=.*\$select=IsSecured,' $Body; New-Answer '^GET fieldpermissions\?' @{ value = @() }) + $script:VerifyToEndAnswers)
+        if ($Fires) { $r.Output | Should -Match '  - the column security of sprk_ipinventor\.sprk_nationality could not be read' }
+        else { $r.Output | Should -Not -Match 'the column security of' }
+        $r.Output | Should -Match 'FAIL \(\d+\):' -Because 'the run reaches its summary'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Verify: a role that is not returned at the solution check is a FAIL' {
+        $answers = @(New-Answer '^(GET)? solutions\?' @{ value = @(@{ solutionid = '00000000-0000-4000-8000-000000000001' }) }
+            New-Answer '^GET solutioncomponents\?' @{ value = @() }
+            New-Answer "^GET EntityDefinitions\(LogicalName='\w+'\)\?" @{ MetadataId = 'm'; EntitySetName = 'rows'; PrimaryIdAttribute = 'rowid'; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name' })
+        $first = @($script:VerifyToEndAnswers | Where-Object { $_.Match -in "^GET EntityDefinitions\(LogicalName='sprk_importbatch'\)", '/ManyToOneRelationships|/Keys\?', '/Attributes\(LogicalName=' })
+        $r = Invoke-PartyScript @{ Verify = $true } ($first + $answers + $script:VerifyToEndAnswers)
+        foreach ($role in 'Spaarke IP User', 'Spaarke IP Administrator') { $r.Output | Should -Match "  - role '$role' could not be read; its solution membership is not shown" }
+        $r.ExitCode | Should -Be 1
+    }
+
     It '-Verify: a call that does not go through the module' {
         $answers = @(New-Answer '^GET teams\?' @{ value = @(@{ teamid = 'team-1'; teamtype = 0; isdefault = $false; _businessunitid_value = 'unit-1' }) }
             New-Answer '^GET businessunits\?' @{ value = @(@{ businessunitid = 'root-1'; name = 'Root' }) }) + $script:VerifyAnswers
@@ -903,6 +942,42 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
         $r = Invoke-PartyScript @{ Verify = $true } $answers @(New-Fail '^GET businessunits\?\$select=businessunitid,name&' 403)
         $r.Output | Should -Match "ERROR: checking the team 'Spaarke IP Users' and the profile members failed: HTTP 403"
         $r.ExitCode | Should -Be 1
+    }
+
+    It '-Probe: nothing is written when the number of rows is not returned' {
+        $write = New-Fail '^POST ' 403
+        $r = Invoke-PartyScript @{ Probe = $true } (@(New-Answer '\$count=true' @{ value = @() }) + $script:ProbeAnswers) @($write)
+        $r.Output | Should -Match 'ERROR: the number of rows of sprk_ipfamilys was not returned; -Probe only runs on a table that is shown to be empty\.'
+        $write.Seen | Should -Be 0
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Probe: a write that returns no id is not reported as written (<Table>)' -ForEach @(
+        @{ Table = 'sprk_ipinventorlink'; Line = 'an inventor link on a family' }
+        @{ Table = 'sprk_ipownership'; Line = 'an ownership row on a family' }
+    ) {
+        $r = Invoke-PartyScript @{ Probe = $true } (@(New-Answer "^POST ${Table}s$" @{}) + $script:ProbeAnswers) @(New-ProbeFail -NoInventor 400)
+        $r.Output | Should -Match "FAIL  probe stopped: the write of a test row in $Table returned no id"
+        $r.Output | Should -Not -Match "PASS  $Line"
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-Probe: a test row reads as gone only with HTTP 404 (<Says>)' -ForEach @(
+        @{ Status = 404; Says = 'HTTP 404' }
+        @{ Status = 403; Says = 'HTTP 403' }
+        @{ Status = 503; Says = 'HTTP 503' }
+        @{ Status = 0; Says = 'no HTTP status' }
+        @{ Status = $null; Says = 'the row' }
+    ) {
+        $answers = if ($null -eq $Status) { @(New-Answer '\$select=createdon$' @{ createdon = 'x' }) + $script:ProbeAnswers } else { $script:ProbeAnswers }
+        $fail = @(if ($null -ne $Status) { New-Fail '\$select=createdon$' $Status }) + @(New-ProbeFail -NoInventor 400)
+        $r = Invoke-PartyScript @{ Probe = $true } $answers $fail
+        if ($Status -eq 404) { $r.Output | Should -Match 'PASS  every test row this probe wrote \(4\) was deleted and reads as gone' }
+        else {
+            $r.Output | Should -Match 'FAIL  4 test row\(s\) are not shown to be gone after cleanup'
+            $r.Output | Should -Not -Match 'reads as gone|every test row deleted'
+            $r.ExitCode | Should -Be 1
+        }
     }
 
     It '-Probe: a first write that fails' {
@@ -1038,6 +1113,30 @@ Describe 'Set-IpPartySchema: a failed call is reported by its step, table or col
         $r.Output | Should -Match 'MASK CHECK FAIL'
     }
 
+    It '-MaskCheck: nothing is written when the number of rows is not returned' {
+        $write = New-Fail '^POST ' 403
+        $r = Invoke-PartyScript @{ MaskCheck = $true } (@(New-Answer '\$count=true' @{ value = @() }) + $script:MaskAnswers) @($write)
+        $r.Output | Should -Match 'ERROR: the number of rows of sprk_ipinventors was not returned; -MaskCheck only runs on a table that is shown to be empty\.'
+        $write.Seen | Should -Be 0
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: a write that returns no id stops the check' {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } (@(New-Answer '^POST sprk_ipinventors' @{}) + $script:MaskAnswers)
+        $r.Output | Should -Match 'FAIL  mask check stopped: the write of the test row in sprk_ipinventor returned no id'
+        $r.ExitCode | Should -Be 1
+    }
+
+    It '-MaskCheck: the test row reads as gone only with HTTP 404 (<Status>)' -ForEach @(@{ Status = 404 }, @{ Status = 403 }, @{ Status = 503 }, @{ Status = 0 }) {
+        $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @((New-Fail $script:RowReadAsNon 403), (New-Fail '\$select=createdon$' $Status))
+        if ($Status -eq 404) { $r.Output | Should -Match 'PASS  the test row was deleted and reads as gone' }
+        else {
+            $r.Output | Should -Match 'FAIL  the test row is not shown to be gone after cleanup'
+            $r.Output | Should -Not -Match 'reads as gone|test row deleted'
+            $r.ExitCode | Should -Be 1
+        }
+    }
+
     It '-MaskCheck: a test row that cannot be written' {
         $r = Invoke-PartyScript @{ MaskCheck = $true } $script:MaskAnswers @(New-Fail '^POST sprk_ipinventors' 403)
         $r.Output | Should -Match 'FAIL  mask check stopped: -MaskCheck: writing the test row in sprk_ipinventor failed: HTTP 403'
@@ -1056,7 +1155,8 @@ Describe 'Set-IpPartySchema: the deferred entry of audit that cannot be enabled'
     BeforeAll {
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$tokens, [ref]$errors)
-        $text = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in 'Get-DvFailure', 'Set-TableAudit' } | ForEach-Object { $_.Extent.Text })
+        $text = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -eq 'Set-TableAudit' } | ForEach-Object { $_.Extent.Text })
+        . (Join-Path $script:RepoRoot 'scripts' 'common' 'IpSchemaChecks.ps1')
         . ([scriptblock]::Create($text -join "`n"))
         function Get-DvOrNull([string]$Path, [int]$Retries) { [pscustomobject]@{ IsAuditEnabled = [pscustomobject]@{ Value = $false } } }
         function Invoke-WhilePropagating([scriptblock]$Action) { & $Action }
