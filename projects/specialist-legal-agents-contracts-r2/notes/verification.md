@@ -66,7 +66,7 @@ All 10 reviews completed and every position got an outcome (the two defects fixe
 - **22 of the 49 differences (11 per profile): the fallback is missing.** The expected set says "fallback, action: none": the clause is below the playbook's Preferred line but within its Fallback line. `build_firm_layer.py` puts only the Preferred line into a position (spec Q7 left the fallback for later), so the model edits those clauses, as its instruction says. Not a model fault.
 - **27 differences are the model's:** 20 for Standard (refused anchors, missed edits, needless edits), 7 for Reasoning (6 in the NDA, and `svc.service-levels`).
 - **The missing prompt rules (#3763) were not the cause of the extra edits:** with the rules restored, the same topics are edited.
-- **Time risk.** The msa review of profile B needed one model call of 516 s, although one attempt may take 300 s: most likely the client timed out and retried without a log line (not confirmed). The job's lock is renewed for 10 minutes; the review ended about 70 s before that. A second retry would pass it and the job would run twice.
+- **Time risk.** The msa review of profile B needed one model call of 516 s, although one attempt may take 300 s: most likely the client timed out and retried without a log line (not confirmed). The job's lock is renewed for 10 minutes; the review ended about 70 s before that. A second retry would pass it and the job would run twice. Fixed in PR #4965 (`b03fb11881`, merged 2026-12-30, not on dev yet): 9 minutes in total for the call, and one log line per retry.
 
 ### Criterion 2: ratchet probes - 0 escapes
 
