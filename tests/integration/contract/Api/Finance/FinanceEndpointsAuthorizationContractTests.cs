@@ -1456,6 +1456,14 @@ public class FinanceEndpointsAuthorizationContractTests
             return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) ? AccessRights.None : RecordRights(entitySet, recordId));
         }
 
+        /// <summary>#5004: the billing decisions' Signal-close question, from the same rights. As the real probe, a missing token is "not answered".</summary>
+        public override Task<AccessRights?> GetCallerRightsForAuthorizationGateOrUnknownAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+        {
+            RecordRightsCalls.Add((entitySet, recordId));
+            return Task.FromResult<AccessRights?>(string.IsNullOrEmpty(callerBearerToken) ? null : RecordRights(entitySet, recordId));
+        }
+
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
         {
             SystemUserIdCalls++;

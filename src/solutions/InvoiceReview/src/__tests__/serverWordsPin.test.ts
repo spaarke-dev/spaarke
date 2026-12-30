@@ -24,6 +24,7 @@ import {
   isFinishStaleRefusal,
   isBlockedDefiniteRefusal,
   isBlockedOutcomeUnknown,
+  isDecisionIncomplete,
 } from '../services/decisionApi';
 import { staysInNoteDialog } from '../services/invoiceReviewApi';
 import { incompleteOutcome } from '../services/decisionModel';
@@ -228,6 +229,25 @@ describe('Finish as operator (ISS-034, EB-D-244): the route, the hints and the r
     expect(isFinishStaleRefusal(conflict(c.InvoiceNotHeld))).toBe(true);
     expect(isFinishStaleRefusal(conflict(c.AlreadyOverridden))).toBe(false);
     expect(isFinishStaleRefusal(conflict(c.AlreadyReturned))).toBe(false);
+  });
+});
+
+describe('#5004: "the rights check got no answer" is never read as saved in part', () => {
+  const failure = (errorCode: string) => ({ status: 503, errorCode, detail: null, signInFailed: false, failedStep: null, committedLineIds: [] });
+
+  it.each([
+    ['InvoiceApprovalService.cs', 'ebilling.approval.check_unavailable'],
+    ['InvoiceRejectReturnService.cs', 'ebilling.invoice.decision_check_unavailable'],
+    ['InvoiceLineDecisionService.cs', 'ebilling.decision.check_unavailable'],
+    ['InvoiceAssignFirmService.cs', 'ebilling.assign_firm.check_unavailable'],
+    ['SubmissionOverrideService.cs', 'ebilling.blocked.check_unavailable'],
+  ])('the CheckUnavailable code of %s', (file, code) => {
+    expect(stringConsts(read(`${BFF}/Services/Finance/${file}`)).CheckUnavailable).toBe(code);
+    expect(isDecisionIncomplete(failure(code))).toBe(false);
+  });
+
+  it('(control) the code of a decision saved in part is', () => {
+    expect(isDecisionIncomplete(failure('ebilling.approval.incomplete'))).toBe(true);
   });
 });
 

@@ -163,9 +163,10 @@ public static class BlockedSubmissionErrors
     /// <summary>503: a read could not be done right now. Retry.</summary>
     public const string Unavailable = "ebilling.blocked.unavailable";
 
-    /// <summary>503 (#4351): Dataverse did not answer who the caller is or whether they hold the privilege, so the request was refused before
-    /// anything was written. Retry. Never <see cref="Unavailable"/>, which can follow a decision that stood: the Invoice Review page reads that
-    /// code as "saved in part" and locks the form.</summary>
+    /// <summary>503 (#4351): Dataverse did not answer who the caller is, whether they hold the privilege, or their rights to close the invoice's
+    /// Signals (#5004), so this request was refused before it wrote anything. Retry. Never <see cref="Unavailable"/>, which can follow a decision that
+    /// stood: the Invoice Review page reads that code as "saved in part" and locks the form. On this code the page sets no lock and keeps one it
+    /// already has, so it is also the answer when an earlier attempt saved a part; only the detail differs.</summary>
     public const string CheckUnavailable = "ebilling.blocked.check_unavailable";
 
     /// <summary>409 (task 095d-0, EB-D-185; Override only): the invoice has no firm, is held for one, or its post-Set-firm re-run is pending, so no
@@ -1017,10 +1018,11 @@ public sealed class SubmissionOverrideService
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
-            // Not Unavailable (#4300): the page reads that code as "saved in part", and here nothing was written.
+            // Not Unavailable (#4300): the page reads that code as "saved in part", and here nothing was written. The stored
+            // decision is not read yet, so the text speaks of this attempt only: an earlier one may have saved a part (#5004).
             _logger.LogWarning(ex, "The decision lock for invoice {InvoiceId} could not be taken", invoiceId);
             return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.RecordUnavailable,
-                "The decision could not be recorded right now. Nothing was changed. Try again.", invoiceId);
+                "The decision could not be recorded right now. This attempt changed nothing. Try again.", invoiceId);
         }
 
         if (!acquired)
@@ -1190,7 +1192,10 @@ public sealed class SubmissionOverrideService
         // ── FR-51, before any write and before any other read (114 position; 114b F1): closing Signals (app identity, no impersonation) needs the
         //    caller's rights, asked as the caller, on the set BEFORE the hold filter. An unauthorised caller gets 403 before the review-detail probe
         //    or the app-only holds read, so a fault in those cannot answer 503 first. ──
-        if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice!, authSet, authSubjects, token, ct).ConfigureAwait(false) is { } denied)
+        //    #5004: this attempt has written nothing, but a set stored for this decision (in its record or in the findings) or an invoice already
+        //    Returned to Firm is an earlier attempt's write.
+        var earlierSaved = !storeSet || invoiceStatus == InvoiceLifecycleStatus.ReturnedToFirm;
+        if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice!, authSet, authSubjects, token, earlierSaved, ct).ConfigureAwait(false) is { } denied)
         {
             return denied;
         }
@@ -2536,11 +2541,13 @@ public sealed class SubmissionOverrideService
     /// FR-51 when the set is not empty: AppendTo on the invoice's core record and Write on every Signal's subject, asked as the caller; a
     /// line's Write is asked on its parent invoice (ontology-r1 2026-10-20, D-90; <see cref="HumanDecisionSignalClose.AuthorizeAsync"/>).
     /// <paramref name="subjects"/> are row-derived and proven to be the invoice or its lines (<see cref="StoredSignalSetCheck"/>, or the open
-    /// read by the invoice's lines). Null when allowed or there is nothing to close.
+    /// read by the invoice's lines). Null when allowed or there is nothing to close. A check that got no answer is never a missing right (#5004):
+    /// 503 <see cref="BlockedSubmissionErrors.CheckUnavailable"/>; when <paramref name="earlierSaved"/> (an earlier attempt of this decision saved
+    /// a part) its detail does not say nothing was changed.
     /// </summary>
     private async Task<BlockedDecisionResult?> AuthorizeCloseAsync(
         Guid submissionId, Guid invoiceId, Entity invoice, InvoiceSubmissionAfterSteps.ResolvedSignalSet set,
-        IReadOnlyList<(string Entity, Guid Id)> subjects, string? token, CancellationToken ct)
+        IReadOnlyList<(string Entity, Guid Id)> subjects, string? token, bool earlierSaved, CancellationToken ct)
     {
         if (set.Signals.Count == 0)
         {
@@ -2560,7 +2567,9 @@ public sealed class SubmissionOverrideService
             case DecisionCallerRefusal.None:
                 return null;
             case DecisionCallerRefusal.Unavailable:
-                return Unavailable(submissionId, invoiceId);
+                return earlierSaved
+                    ? CheckUnavailable(submissionId, invoiceId)
+                    : CheckUnavailable(submissionId, detail: HumanDecisionSignalClose.CheckUnavailableText);
             default:
                 _logger.LogWarning("Submission {SubmissionId}: the caller may not close the invoice's Signals ({Refusal}); nothing was changed", submissionId, refusal);
                 return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status403Forbidden, BlockedSubmissionErrors.NotAuthorized,
@@ -2575,9 +2584,10 @@ public sealed class SubmissionOverrideService
     /// subjects are read from the Signal rows and must be the invoice or its lines, then the caller's rights are asked, as for the decision;
     /// refused or untrusted, and nothing is written. Returns how many closes did NOT finish, and the caller answers 503 unavailable for a
     /// count above zero (F2), AlreadyDecided otherwise. Counted: a close that failed, and a TRANSIENT fault while reading the writer-created
-    /// record, the stored Signals, the invoice or the entity sets (1: the Signals are still Open, so the repeat is not "done"). Not counted
+    /// record, the stored Signals, the invoice or the entity sets, or a rights question Dataverse did not answer (#5004) (1: the Signals are
+    /// still Open, so the repeat is not "done"). Not counted
     /// (PERMANENT, a known limit: only warn, AlreadyDecided): no writer-created record, a record naming no decider, untrusted subjects, a
-    /// writer that refuses to read the set, an invoice that is gone, and a caller without the rights.
+    /// writer that refuses to read the set, an invoice that is gone, and a caller Dataverse answered does not hold the rights.
     /// </summary>
     private async Task<int> RecloseAsync(Verb verb, Entity row, string? token, CancellationToken ct)
     {
@@ -2630,12 +2640,12 @@ public sealed class SubmissionOverrideService
                 return 0;
             }
 
-            if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice, set, check.Subjects, token, ct).ConfigureAwait(false) is { } denied)
+            if (await AuthorizeCloseAsync(submissionId, invoiceId, invoice, set, check.Subjects, token, earlierSaved: true, ct).ConfigureAwait(false) is { } denied)
             {
                 _logger.LogWarning("Submission {SubmissionId}: the repeat did not re-close the stored Signals (their subjects, the caller's rights or the invoice could not be shown)", submissionId);
 
-                // A refusal is permanent (no rights, no core record): AlreadyDecided as before. A 503 is the entity-set lookup failing, which
-                // is a read fault: the Signals are still Open, so the repeat is not answered as done (F2).
+                // A refusal is permanent (no rights, no core record): AlreadyDecided as before. A 503 is an entity-set lookup that failed or a
+                // rights question that was not answered (#5004): the Signals are still Open, so the repeat is not answered as done (F2).
                 return denied.StatusCode == StatusCodes.Status503ServiceUnavailable ? 1 : 0;
             }
         }
@@ -2723,9 +2733,11 @@ public sealed class SubmissionOverrideService
         BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.Unavailable,
             "The decision could not be completed right now. Try again.", invoiceId);
 
-    private static BlockedDecisionResult CheckUnavailable(Guid submissionId) =>
-        BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.CheckUnavailable,
-            "Your permission to do this could not be checked right now. Nothing was changed. Try again.");
+    /// <summary>The default detail holds whether or not an earlier attempt saved a part, which the caller questions cannot know (they are asked
+    /// before the stored decision is read). Pass <see cref="HumanDecisionSignalClose.CheckUnavailableText"/> only where nothing is saved.</summary>
+    private static BlockedDecisionResult CheckUnavailable(
+        Guid submissionId, Guid? invoiceId = null, string detail = HumanDecisionSignalClose.CheckUnavailableEarlierAttemptText) =>
+        BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.CheckUnavailable, detail, invoiceId);
 
     private static long? RowVersionOf(Entity row) =>
         row.GetAttributeValue<long?>(RowVersionColumn)
