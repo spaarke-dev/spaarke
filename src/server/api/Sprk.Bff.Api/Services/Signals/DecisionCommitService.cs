@@ -2971,7 +2971,8 @@ public sealed class DecisionCommitService
     private static DecisionCommitResult AccessNotChecked(Guid reviewId, bool nothingDone, string? action = null) =>
         Unavailable(reviewId, DecisionCommitReasons.AccessNotChecked, nothingDone
             ? "Your access could not be checked right now; nothing was done. Try again shortly."
-            : "Your access could not be checked right now. Try again shortly.") with { ActionCode = action };
+            : "Your access could not be checked right now. Try again shortly.") with
+        { ActionCode = action };
 
     private static DecisionCommitResult Unavailable(Guid reviewId, string? reason = null, string? detail = null) =>
         new()
