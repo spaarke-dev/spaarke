@@ -23,7 +23,6 @@ public static class DurableRunDelivery
     {
         public const string LiveClaim = "a live claim holds it";
         public const string NoRowVersion = "no row version was read";
-        public const string Changed = "the row changed since it was read";
         public const string LiveClaimOnReread = "a live claim holds it (seen on the re-read)";
         public const string ChangedOnReread = "the row changed again on the re-read";
         public const string TakenOver = "the claim was taken over during the run";
@@ -98,13 +97,12 @@ public static class DurableRunDelivery
 
             // Decided before the claim: the claim write may stamp this delivery's claim on the run it was given.
             var claimedByAnother = steps.IsClaimedByAnother(run);
-            var hasRowVersion = steps.HasRowVersion(run);
             var freshIsTerminal = false;
             var freshClaimedByAnother = false;
             var claim = await ClaimWithOneRetryAsync(
                 run,
                 r => steps.TryClaim(r, ct),
-                mayReread: hasRowVersion && !claimedByAnother,
+                mayReread: !claimedByAnother && steps.HasRowVersion(run),
                 () => steps.Read(ct),
                 fresh => !(freshIsTerminal = steps.IsTerminal(fresh)) && !(freshClaimedByAnother = steps.IsClaimedByAnother(fresh))).ConfigureAwait(false);
 
@@ -112,7 +110,7 @@ public static class DurableRunDelivery
             {
                 if (!claim.Reread)
                 {
-                    return steps.Busy(claimedByAnother ? NotClaimed.LiveClaim : hasRowVersion ? NotClaimed.Changed : NotClaimed.NoRowVersion);
+                    return steps.Busy(claimedByAnother ? NotClaimed.LiveClaim : NotClaimed.NoRowVersion);
                 }
 
                 return claim.Fresh is not { } fresh ? steps.Gone()

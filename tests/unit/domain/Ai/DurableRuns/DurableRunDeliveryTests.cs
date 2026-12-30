@@ -138,6 +138,36 @@ public class DurableRunDeliveryTests
         caller.Log.Should().EndWith(["run s", outcome, "release"]);
     }
 
+    [Theory]
+    [InlineData(false, "again TaskCanceledException")]
+    [InlineData(true, "held TaskCanceledException")]
+    public async Task ATimeout_WhileTheDeliveryIsNotCancelled_IsAFault_NotACancellation(bool final, string outcome)
+    {
+        var caller = new Caller
+        {
+            Rows = Q<Row?>(new Row("a")),
+            Claims = Q<string?>("s"),
+            Work = (_, _) => throw new TaskCanceledException(),
+        };
+        (await caller.ProcessAsync(final)).Should().Be(outcome);
+        caller.Log.Should().EndWith(["run s", outcome, "release"]);
+    }
+
+    [Fact]
+    public async Task ADeliveryCancelledWhileItHolds_Throws_AndReleasesItsClaim()
+    {
+        using var cts = new CancellationTokenSource();
+        var caller = new Caller
+        {
+            Rows = Q<Row?>(new Row("a")),
+            Claims = Q<string?>("s"),
+            HoldFault = new OperationCanceledException(),
+            Work = async (_, _) => { await cts.CancelAsync(); throw new InvalidOperationException(); },
+        };
+        await caller.Invoking(c => c.ProcessAsync(final: true, cts.Token)).Should().ThrowAsync<OperationCanceledException>();
+        caller.Log.Should().Equal("read", "claim a", "run s", "release");
+    }
+
     [Fact]
     public async Task AHoldThatIsNotWritten_HasItsOwnOutcome_AndTheClaimIsReleased()
     {
