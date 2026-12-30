@@ -1,6 +1,6 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-30 (build 112 live on dev; #4934 in review)
+> **Last Updated**: 2026-12-30 (#4934 merged; waits for dev build 113)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md` and `notes/defer-issues.md`.
 
 ## Quick Recovery
@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | #4934 (D35), owner "Yes" 2026-12-29: committed on work/messaging-communication-app-r4-closeout. #4898 merged as 8405fe0615 (PR #4927); live on dev in build 112 |
-| **Next action** | #4934: PR open, uac-r2 AGREE at the exact head, green checks, then merge pinned (`--match-head-commit`), ask the coordinator for a build, tell the owner. |
+| **Current step** | #4934 (D35) merged as 2e60f20634 (PR #4952), asked for dev build 113. #4898 merged as 8405fe0615 (PR #4927), live on dev in build 112, not tried live |
+| **Next action** | Wait for the coordinator's LIVE notice for build 113 and record it. One test Message on dev for #4898 only on the owner's yes. #4953 (D36) is open, not started |
 
 ## Open
 - #4898: rows sent before the fix keep an empty box. Filling them is a data change and needs its own go from the owner.
