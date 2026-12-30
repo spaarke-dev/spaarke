@@ -258,7 +258,7 @@ public sealed class SubmitRequestToolsContractTests
         { IntakeDocumentSubmitOutcome.NotReviewable, "INTAKE_NOT_REVIEWABLE", 400, "Only Word (.docx) files can be sent for NDA review. Choose \"Let Spaarke decide\" and press Submit again." },
         { IntakeDocumentSubmitOutcome.FileRefused, "INTAKE_FILE_REFUSED", 422, "The file of this document cannot be used, so nothing was submitted." },
         { IntakeDocumentSubmitOutcome.FileTooLarge, "INTAKE_FILE_TOO_LARGE", 413, "The file is larger than 50 MB, so it cannot be submitted." },
-        { IntakeDocumentSubmitOutcome.KeyReused, "INTAKE_IDEMPOTENCY_KEY_REUSED", 409, "This card was already used with another request type. Nothing more was sent." },
+        { IntakeDocumentSubmitOutcome.KeyReused, "INTAKE_IDEMPOTENCY_KEY_REUSED", 409, "This card can no longer be used, and nothing more was sent. Ask Copilot to open the submit card again." },
         { IntakeDocumentSubmitOutcome.ContainerRefused, "INTAKE_CONTAINER_REFUSED", 422, "This document cannot be submitted as a request: no storage is available for it. Contact your administrator." },
         { IntakeDocumentSubmitOutcome.OwnerUnresolved, "INTAKE_OWNER_UNRESOLVED", 500, "The owning team could not be determined. Nothing was submitted; contact your administrator." },
         { (IntakeDocumentSubmitOutcome)99, "INTAKE_UNAVAILABLE", 503, "The request could not be submitted right now. Try again." },

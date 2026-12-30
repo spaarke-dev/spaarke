@@ -37,6 +37,7 @@ export const TEXT = {
 
 const SIGN_IN_REASON = 'DATAVERSE_USER_CONTEXT_REQUIRED';
 const NOT_REVIEWABLE_REASON = 'INTAKE_NOT_REVIEWABLE';
+const DISABLED_REASON = 'INTAKE_DISABLED';
 const IN_PROGRESS_REASON = 'mcp.idempotency_in_progress';
 
 export interface Opening {
@@ -137,6 +138,8 @@ export function parseSubmit(result: WidgetToolResult): SubmitOutcome {
   const reasonCode = isRecord(body) ? text(body.reasonCode) : null;
   if (!isRecord(body) || !reasonCode) return { status: 'retry', message: TEXT.unknown };
   const message = wordsOf(reasonCode, body, TEXT.failed);
+  // Switched off is a 503 too, but pressing again does not help.
+  if (reasonCode === DISABLED_REASON) return { status: 'final', message };
   if (body.status === 503 || reasonCode === IN_PROGRESS_REASON) return { status: 'retry', message };
   return { status: reasonCode === NOT_REVIEWABLE_REASON ? 'chooseAnother' : 'final', message };
 }

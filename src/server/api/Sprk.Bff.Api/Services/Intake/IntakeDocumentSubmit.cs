@@ -255,7 +255,13 @@ public class IntakeDocumentSubmit
                 return Refused(IntakeDocumentSubmitOutcome.Unavailable);
         }
 
-        switch (await _filing.AskDocumentAsync(documentId, ct).ConfigureAwait(false))
+        var filed = await _filing.AskDocumentAsync(documentId, ct).ConfigureAwait(false);
+        if (filed is IntakeFilingAnswer.No or IntakeFilingAnswer.Yes { Level: not InheritedAccessPermission.Standard })
+        {
+            await _submit.MakeNameNeutralAsync(person, key, requestType, ct).ConfigureAwait(false);
+        }
+
+        switch (filed)
         {
             case IntakeFilingAnswer.Yes:
                 break;

@@ -229,6 +229,7 @@ describe('an unknown outcome', () => {
 
 describe('a refusal', () => {
   it.each([
+    ['INTAKE_DISABLED', 503],
     ['INTAKE_DOCUMENT_REFUSED', 409],
     ['INTAKE_DOCUMENT_NOT_FOUND', 404],
     ['INTAKE_FORBIDDEN', 403],

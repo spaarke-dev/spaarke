@@ -555,29 +555,90 @@ public sealed class IntakeDocumentSubmitTests
     }
 
     [Theory]
-    [InlineData(null, InheritedAccessPermission.Limited, false)]
-    [InlineData(null, null, true)]
-    [InlineData(InheritedAccessPermission.Limited, InheritedAccessPermission.Limited, true)]
-    [InlineData(InheritedAccessPermission.Limited, null, true)]
-    public async Task Submit_AfterAStop_ACopyThatIsLooserThanItsSourceIsNow_IsNotUsed(int? whenCopied, int? now, bool goesOn)
+    [InlineData("nothing")]
+    [InlineData("the content")]
+    [InlineData("the level")]
+    public async Task Submit_AfterAStopThatLeftACopy_ThatCardIsOver_AndANewCardCopiesTheDocumentAsItIsNow(string changed)
     {
         var world = NewWorld();
-        void Level(int? level) => world.Set(
-            IntakeRunStore.DocumentEntity, Document, InheritedAccessPermission.Column, level is { } value ? new OptionSetValue(value) : null);
-        Level(whenCopied);
-        // The copy's row is made and the attempt stops there.
         world.Intake.DocumentUpdateFault = new TimeoutException("down");
         (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().Be(IntakeDocumentSubmitOutcome.Unavailable);
         world.Intake.DocumentUpdateFault = null;
-        world.Intake.DocumentCreates.Should().ContainSingle().Which.AccessPermission.Should().Be(whenCopied);
-        world.Runs.Should().BeEmpty();
-        Level(now);
+        world.Intake.DocumentCreates.Should().ContainSingle();
+        world.Intake.Uploads.Clear();
+        var corrected = System.Text.Encoding.UTF8.GetBytes("CORRECTED-CONTENT");
+        if (changed == "the content")
+        {
+            world.SizeOf = _ => corrected.Length;
+            world.Download = _ => new MemoryStream(corrected);
+        }
+        else if (changed == "the level")
+        {
+            SetLevel(world, Document, InheritedAccessPermission.Limited);
+        }
 
         var again = await world.SubmitDocumentAsync(Document, Card);
 
-        again.Outcome.Should().Be(goesOn ? IntakeDocumentSubmitOutcome.Submitted : IntakeDocumentSubmitOutcome.DocumentRefused);
-        world.Runs.Should().HaveCount(goesOn ? 1 : 0);
-        world.Intake.DocumentCreates.Should().ContainSingle();
+        again.Should().Be(new IntakeDocumentSubmitResult(IntakeDocumentSubmitOutcome.KeyReused));
+        world.Intake.Uploads.Should().BeEmpty();
+        world.Runs.Should().BeEmpty();
+
+        var anew = await world.SubmitDocumentAsync(Document, Guid.NewGuid());
+
+        anew.Outcome.Should().Be(IntakeDocumentSubmitOutcome.Submitted);
+        world.Runs.Should().ContainSingle();
+        var upload = world.Intake.Uploads.Should().ContainSingle().Subject;
+        if (changed == "the content")
+            upload.Bytes.Should().Equal(corrected);
+        world.Intake.DocumentCreates.Should().HaveCount(2);
+        world.Intake.DocumentCreates[1].AccessPermission.Should().Be(changed == "the level" ? InheritedAccessPermission.Limited : null);
+    }
+
+    [Theory]
+    [InlineData("deactivated")]
+    [InlineData("closed")]
+    public async Task Submit_AfterAStop_ARequestThatHasEnded_GetsNoCopyAndNoRun(string how)
+    {
+        var world = NewWorld();
+        var request = await LeaveARequestWithoutARunAsync(world);
+        if (how == "deactivated")
+            world.Set(IntakeRunStore.RequestEntity, request, "statecode", new OptionSetValue(1));
+        else
+            world.Set(IntakeRunStore.RequestEntity, request, IntakeRunStore.RequestIntakeStage, new OptionSetValue(IntakeRequestStages.Closed));
+
+        (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().Be(IntakeDocumentSubmitOutcome.KeyReused);
+
+        NothingIsCopied(world);
+    }
+
+    [Theory]
+    [InlineData(InheritedAccessPermission.Restricted)]
+    [InlineData(InheritedAccessPermission.Limited)]
+    public async Task Submit_AfterAStop_ADocumentThatIsNoLongerStandard_LeavesTheRequestANeutralName(int level)
+    {
+        var world = NewWorld();
+        await LeaveARequestWithoutARunAsync(world);
+        NameOf(world).Should().Contain(NameAsRequest);
+        SetLevel(world, Document, level);
+        // Also when nothing after the question goes on.
+        world.Set(IntakeRunStore.DocumentEntity, Document, "statecode", new OptionSetValue(1));
+
+        (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().NotBe(IntakeDocumentSubmitOutcome.Submitted);
+
+        NameOf(world).Should().StartWith("NDA Assessment request 20");
+        NothingIsCopied(world);
+    }
+
+    [Fact]
+    public async Task Submit_WhenACopyAppearsDuringItsOwnCreate_ItIsNotTakenOver_AndTheNextPressAsksAgain()
+    {
+        var world = NewWorld();
+        world.Intake.DocumentCreateFault = new InvalidOperationException("duplicate key");
+        world.Intake.DocumentCreateFaultLeavesRow = true;
+
+        (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().Be(IntakeDocumentSubmitOutcome.Unavailable);
+
+        world.Runs.Should().BeEmpty();
     }
 
     [Fact]

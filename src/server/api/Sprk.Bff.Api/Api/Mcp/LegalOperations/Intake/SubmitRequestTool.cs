@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Spaarke.Dataverse;
@@ -154,9 +155,17 @@ internal sealed class SubmitRequestTool : McpToolDefinition
             return argumentError!;
         }
 
-        if (!submit.IsOn)
+        try
         {
-            return DocumentToolSupport.Failure(Disabled, http);
+            if (!submit.IsOn)
+            {
+                return DocumentToolSupport.Failure(Disabled, http);
+            }
+        }
+        catch (OptionsValidationException)
+        {
+            logger.LogError("MCP tool {ToolName}: the intake options are not valid", ToolName);
+            return DocumentToolSupport.Failure(Unavailable, http);
         }
 
         switch (await submit.MayReadAsync(http!, person, token, input.DocumentId, cancellationToken))

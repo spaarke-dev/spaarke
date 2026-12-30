@@ -321,6 +321,13 @@ public class IntakeRequestSubmitService
                 return Result(repeat, created: created && repeat == IntakeSubmitOutcome.Accepted);
             }
 
+            // A stored document is not copied to a request that has ended meanwhile.
+            if (source is not null && request.IsEnded)
+            {
+                _logger.LogInformation("Submit: request {RequestId} has ended; nothing copied", requestId);
+                return Result(IntakeSubmitOutcome.KeyReused);
+            }
+
             // The container is decided before any byte is written.
             ContainerDecision decision;
             try
@@ -365,16 +372,11 @@ public class IntakeRequestSubmitService
 
                 level = levelNow.Value;
 
-                // A copy that an earlier attempt made keeps the level it was made with: the submission does not go on with one that is looser now.
-                var earlier = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
-                if (earlier is not null)
+                // The person's document may have changed since an earlier attempt copied it: that copy is not used, and a new card starts anew.
+                if (await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest], ct).ConfigureAwait(false) is not null)
                 {
-                    var made = earlier.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value ?? InheritedAccessPermission.Standard;
-                    if (InheritedAccessPermission.MostRestrictive([made, level]) != made)
-                    {
-                        _logger.LogWarning("Submit: request {RequestId}: its document {DocumentId} was copied at an earlier level; not continued", requestId, documentId);
-                        return Result(IntakeSubmitOutcome.SourceRefused, created: created);
-                    }
+                    _logger.LogWarning("Submit: request {RequestId}: an earlier attempt stopped after its copy {DocumentId}; not continued", requestId, documentId);
+                    return Result(IntakeSubmitOutcome.KeyReused);
                 }
             }
 
@@ -446,6 +448,20 @@ public class IntakeRequestSubmitService
         {
             _logger.LogWarning("Submit: request {RequestId}: whether it was submitted already could not be read ({ExceptionType})", requestId, ex.GetType().Name);
             return IntakeSubmitResult.Of(IntakeSubmitOutcome.Unavailable, requestId, documentId, runId);
+        }
+    }
+
+    /// <summary>
+    /// Gives the request of an earlier attempt its neutral name, when there is one: the person's document may no longer be named to everyone
+    /// who can open the request.
+    /// </summary>
+    public virtual async Task MakeNameNeutralAsync(IntakeSubmitCaller caller, string idempotencyKey, int? requestType, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var requestId = RequestIdFor(caller, idempotencyKey);
+        if (await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false) is not null)
+        {
+            await EnsureNeutralNameAsync(requestId, requestType, ct).ConfigureAwait(false);
         }
     }
 
@@ -1003,8 +1019,9 @@ public class IntakeRequestSubmitService
                 TakeOverSourceLevel(create, level);
                 await _documents.CreateDocumentAsync(create, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex) when (source != StoredDocumentSource && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
             {
+                // Not for a stored document: a twin's copy was made on the twin's own answer, so the fault stands and the next press asks again.
                 // A duplicate key means a concurrent twin of the same click created the document first (as for the request): take it
                 // as ours when it is there and filed on this request; anything else rethrows (the row is not there, or is someone else's).
                 var twin = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest], ct).ConfigureAwait(false);

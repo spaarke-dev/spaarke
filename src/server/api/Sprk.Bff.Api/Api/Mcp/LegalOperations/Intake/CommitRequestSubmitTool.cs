@@ -38,7 +38,7 @@ namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Intake;
 /// the signed-in person, with their own token. The call needs no earlier <c>spaarke_submit_request</c> and gets no other answer without
 /// one.</para>
 /// <para><b>Once per card and document.</b> The retry key is the card key with the document (<see cref="IntakeDocumentSubmit.KeyOf"/>), per
-/// caller: a repeat answers the same request, another type is <see cref="KeyReused"/>, another document is its own request. Only a submitted
+/// caller: a repeat answers the same request, another type, or a card whose earlier attempt can no longer go on, is <see cref="KeyReused"/>, another document is its own request. Only a submitted
 /// request is kept; after any other outcome the next press asks everything again. The key fails open: the service itself makes one request per
 /// key.</para>
 /// <para><b>Not cut off by the caller.</b> The submit runs on <see cref="SubmitDeadline"/>, as <c>spaarke_commit_record_create</c>'s, because
@@ -70,7 +70,7 @@ internal sealed class CommitRequestSubmitTool : McpToolDefinition
         IntakeSubmitEndpoints.UnavailableCode, "The request could not be submitted right now. Try again.", StatusCodes.Status503ServiceUnavailable);
 
     internal static McpToolError KeyReused { get; } = new(
-        IntakeSubmitEndpoints.KeyReusedCode, "This card was already used with another request type. Nothing more was sent.", StatusCodes.Status409Conflict);
+        IntakeSubmitEndpoints.KeyReusedCode, "This card can no longer be used, and nothing more was sent. Ask Copilot to open the submit card again.", StatusCodes.Status409Conflict);
 
     /// <summary>Another press of the same card has not finished: the host's own code, in the card's words.</summary>
     internal static McpToolError InProgress { get; } = McpIdempotency.KeyInProgress with
