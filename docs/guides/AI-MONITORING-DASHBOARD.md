@@ -189,7 +189,9 @@ Real-time circuit breaker status is also available via API:
 
 **There is currently no deployment path for customer stamps.** Customer stamps are deployed only by the L2
 control plane's handler H2a from `infrastructure/bicep/customer.bicep`, which does not compose
-`modules/dashboard.bicep` or `modules/alerts.bicep` — owner decision D19 (2026-10-02) deferred them.
+`modules/dashboard.bicep` or `modules/alerts.bicep` — owner decision D19 (2026-10-02) deferred them. Customer stamps do get
+the operational alerts of `modules/customer-alerts.bicep` (owner decision 2026-12-29):
+[Customer Environment Alerts](MONITORING-AND-ALERTING-GUIDE.md#customer-environment-alerts).
 
 *(Retired by task 249, 2026-10-02: the `az deployment sub create --template-file
 infrastructure/bicep/stacks/model2-full.bicep … enableMonitoringDashboard=true alertNotificationEmail=…`

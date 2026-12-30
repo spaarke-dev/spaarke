@@ -1036,6 +1036,9 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
     /// <summary>The signal that has the search chunks of a session removed.</summary>
     public Mock<ISessionFilesCleanupSignal> CleanupSignal { get; } = new();
 
+    /// <summary>The telemetry events of the upload pipeline.</summary>
+    public Mock<Sprk.Bff.Api.Services.Ai.Telemetry.IContextEventEmitter> ContextEvents { get; } = new();
+
     /// <summary>Takes the place of the production Null-Object event rules when set.</summary>
     public Sprk.Bff.Api.Services.Ai.EventRules.IEventRulesService? EventRules { get; set; }
 
@@ -1233,8 +1236,7 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         // parameter of UploadDocumentAsync (emits context.upload_started / _indexed / _completed).
         // Register a Loose Moq stub for the fixture. Per-emission assertions live in
         // UploadPipelineTelemetryTests.cs.
-        builder.Services.AddSingleton<Sprk.Bff.Api.Services.Ai.Telemetry.IContextEventEmitter>(_ =>
-            Moq.Mock.Of<Sprk.Bff.Api.Services.Ai.Telemetry.IContextEventEmitter>());
+        builder.Services.AddSingleton(ContextEvents.Object);
 
         // FR-P1-03 (ai-architecture-redesign-r1 task 022) — the Event-path routes added to
         // MapChatDocumentEndpoints inject two new services:
@@ -1278,6 +1280,8 @@ public sealed class ChatDocumentEndpointsTestFixture : IAsyncLifetime, IDisposab
         Sessions.DeletedMeanwhile = false;
         Sessions.WriteFault = null;
         Sessions.ReadFault = null;
+        Sessions.OnWrite = null;
+        ContextEvents.Reset();
         EventRules = null;
         TextExtractorMock.Reset();
         AuthMock.Reset();
@@ -1416,6 +1420,9 @@ public sealed class TestableChatSessionManagerForUpload : ChatSessionManager
     /// <summary>What the session write fails with.</summary>
     public Exception? WriteFault { get; set; }
 
+    /// <summary>Runs as the session is written, before the write is taken.</summary>
+    public Action<ChatSession>? OnWrite { get; set; }
+
     public override Task<ChatSession?> GetSessionAsync(
         string tenantId, string sessionId, CancellationToken ct = default)
         => Task.FromResult(Session);
@@ -1437,6 +1444,7 @@ public sealed class TestableChatSessionManagerForUpload : ChatSessionManager
             return Task.FromException(WriteFault);
         }
 
+        OnWrite?.Invoke(session);
         PersistedSession = session;
         return Task.CompletedTask;
     }

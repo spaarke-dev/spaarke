@@ -18,8 +18,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// <item>The save marks its job Completed as soon as the finalization is QUEUED, so a re-save made while the worker is still
 /// running sees no children yet and would count every attachment missing ("Added 2" when only one is new, and a redundant
 /// SPE version of the first). Unfinished = the worker's processed mark is absent AND the job is younger than the existing
-/// abandoned age (<c>OfficeJobStatusService.MaxSaveDuration</c>). The mark is read under the key the matched job's message
-/// was queued with: the save's key for a first save, the add job's own key for an attachments-only job.</item>
+/// abandoned age (<c>OfficeJobStatusService.MaxSaveDuration</c>). The mark is read under the matched job's own message
+/// key (<c>OfficeJobQueue.MessageKey</c>), for a first save and an attachments-only job alike.</item>
 /// <item>A worker that fails leaves its names without children, and never sets its mark: once the job is past the abandoned
 /// age, the NEXT re-save plans the same names again (the failure path the pane's wording relies on).</item>
 /// </list>

@@ -20,6 +20,12 @@ internal sealed record ConnectorCounted(string NumberHash, IReadOnlyList<string>
 /// <param name="NotBefore">The office asked for no request before this time (429). Null: no wait.</param>
 internal sealed record ConnectorRunState(Guid? ResumeAfter, DateTimeOffset? NotBefore);
 
+/// <summary>A right whose office answer could not be written. No number and no reason.</summary>
+/// <param name="RightId">The right.</param>
+/// <param name="NumberHash">The number that was asked about (<see cref="WatchedAsset.NumberHash"/>). For another number of the right the entry does not count.</param>
+/// <param name="Since">The day it first happened, since the right's last written answer. A right with no cursor yet is watched from this day's window on.</param>
+internal sealed record ConnectorUnwritten(Guid RightId, string NumberHash, DateOnly Since);
+
 /// <summary>An office code the signal map does not place, as the connector has met it. No right and no number.</summary>
 /// <param name="Code">The office's code.</param>
 /// <param name="Count">Events with the code, each counted once while its right keeps its number.</param>
@@ -39,6 +45,9 @@ internal sealed record UnmappedCode(string Code, int Count, DateOnly FirstSeen, 
 /// <para><b>Losing a cursor is safe, not free.</b> A flushed cache (or the in-process cache of a host with Redis off, on restart) starts each
 /// right's window again. Events are resubmitted with the same source reference and candidate key, so the intake creates nothing new; only
 /// events older than the new window would not be offered again.</para>
+/// <para><b>Answers that could not be written.</b> One list per connector of the rights concerned (<see cref="ReadUnwrittenAsync"/>), with the day it first
+/// happened, so that a right that waits for long is shown (<c>ReviewQueueService</c>) and its first window does not move on while it waits. It holds no number (its
+/// hash only) and no reason, and at most <see cref="MaxUnwrittenListed"/> rights. Losing the cache starts each right's time again.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>RecordSyncJob</c>'s watermark in the distributed cache and the
 /// per-instance job cursors (<c>SecureRootInheritanceJob</c>). (2) Extension: a per-instance cursor is lost on every restart and a connector
 /// cursor must survive one; the store is <see cref="ITenantCache"/> itself, this only names the keys. (3) Cost of doing nothing: every poll
@@ -48,6 +57,9 @@ internal sealed class ConnectorCursorStore
 {
     internal const string Resource = "rules-connector-cursor";
     internal const int Version = 1;
+
+    /// <summary>The most rights a connector's list of answers that could not be written holds; the oldest stay. A list of this length may have left rights out.</summary>
+    internal const int MaxUnwrittenListed = 2_000;
 
     private readonly ITenantCache _cache;
 
@@ -89,6 +101,15 @@ internal sealed class ConnectorCursorStore
 
     internal Task WriteCountedAsync(string connectorId, WatchedAsset asset, List<string> keys, CancellationToken ct) =>
         _cache.SetAsync(Tenant, Resource, CountedKey(connectorId, asset), Version, new ConnectorCounted(asset.NumberHash, keys), ct: ct);
+
+    /// <summary>The connector's rights whose answer could not be written, oldest first.</summary>
+    internal async Task<IReadOnlyList<ConnectorUnwritten>> ReadUnwrittenAsync(string connectorId, CancellationToken ct) =>
+        await _cache.GetAsync<List<ConnectorUnwritten>>(Tenant, Resource, UnwrittenKey(connectorId), Version, ct: ct).ConfigureAwait(false) ?? [];
+
+    internal Task WriteUnwrittenAsync(string connectorId, List<ConnectorUnwritten> rights, CancellationToken ct) =>
+        _cache.SetAsync(Tenant, Resource, UnwrittenKey(connectorId), Version, rights, ct: ct);
+
+    private static string UnwrittenKey(string connectorId) => $"{connectorId}:unwritten";
 
     private static string UnmappedKey(string connectorId) => $"{connectorId}:unmapped";
 

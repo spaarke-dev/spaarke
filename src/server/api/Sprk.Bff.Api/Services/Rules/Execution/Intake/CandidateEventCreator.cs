@@ -38,7 +38,9 @@ internal sealed record CandidateCreateResult(CandidateCreateOutcome Outcome, Doc
 /// for one (<see cref="EngineRowSeal.Verify"/> answers <see cref="EngineRowSeal.NotEngine"/>, kind <see cref="EngineRowSeal.DocketCandidateKind"/>).</para>
 /// <para><b>What is outside the payload.</b> A fixed name, the type, the right, the state, the band, the first channel, the ids and the key. The document a candidate
 /// was read from is in the payload only.</para>
-/// <para><b>The register.</b> The candidate's entry (<see cref="RunRecorder.OpenCandidateAsync"/>) is opened directly before the row is created and marked stored
+/// <para><b>The owner first.</b> The create is asked whether it would refuse (<see cref="RecordCreationService.DecideOnlyAsync"/>, which writes nothing). While the
+/// row's owner cannot be decided it ends there, so a channel that tries again leaves no register entries behind. Any other refusal is the create's own to give.</para>
+/// <para><b>The register.</b> The candidate's entry (<see cref="RunRecorder.OpenCandidateAsync"/>) is then opened directly before the row is created and marked stored
 /// after it. Without an entry there is no row: when it cannot be opened, nothing is created and the caller tries again later.
 /// A mark that is not made is made by <see cref="CandidateRegisterCheck"/>.</para>
 /// <para><b>The id.</b> Dataverse rows are created under a fresh id (<see cref="FreshRecordId"/>), so the stored candidate takes the row's id.</para>
@@ -56,6 +58,9 @@ internal sealed class CandidateEventCreator
 
     /// <summary>The candidate's register entry could not be opened. Nothing was created.</summary>
     internal const string NotRegisteredCode = "rules.candidate.not_registered";
+
+    /// <summary>The create decided no owner for the row, whatever its own code. Nothing was written.</summary>
+    internal const string OwnerNotDecidedCode = "rules.candidate.owner_not_decided";
 
     private readonly RecordCreationService _records;
     private readonly IGenericEntityService _dataverse;
@@ -121,6 +126,9 @@ internal sealed class CandidateEventCreator
             Grantor = AssignedAccessGrantor.None,
         };
 
+        if (await _records.DecideOnlyAsync(request, RecordCreationPrincipal.ForSystem(), ct).ConfigureAwait(false) is { } undecided && NoOwner(undecided))
+            return NotStored(stored, undecided);
+
         if (!await OpenEntryAsync(stored, ct).ConfigureAwait(false))
             return new CandidateCreateResult(CandidateCreateOutcome.NotCreated, null, NotRegisteredCode);
 
@@ -135,8 +143,19 @@ internal sealed class CandidateEventCreator
         if (outcome.Refusal?.Code == RecordCreationService.EngineClaimHeldCode)
             return new CandidateCreateResult(CandidateCreateOutcome.ClaimHeld, null, outcome.Refusal.Code);
 
-        _logger.LogWarning("[RULES-INTAKE] a candidate of right {RightId} was not stored: {Kind} {Code}.", stored.RightId, outcome.Refusal?.Kind, outcome.Refusal?.Code);
-        return new CandidateCreateResult(CandidateCreateOutcome.NotCreated, null, outcome.Refusal?.Code);
+        return NotStored(stored, outcome.Refusal);
+    }
+
+    /// <summary>Whether the refusal says that the row has no owner: none could be decided, or the decision faulted.</summary>
+    private static bool NoOwner(RecordCreationRefusal refusal) =>
+        refusal.Kind == RecordCreationRefusalKind.OwnerUnresolved || refusal.Code == RecordCreationRefusal.OwnerUnavailableCode;
+
+    /// <summary>Logs a refused create and answers it. An owner that could not be decided has one code here (<see cref="OwnerNotDecidedCode"/>).</summary>
+    private CandidateCreateResult NotStored(DocketCandidate stored, RecordCreationRefusal? refusal)
+    {
+        var code = refusal?.Kind == RecordCreationRefusalKind.OwnerUnresolved ? OwnerNotDecidedCode : refusal?.Code;
+        _logger.LogWarning("[RULES-INTAKE] a candidate of right {RightId} was not stored: {Kind} {Code}.", stored.RightId, refusal?.Kind, code);
+        return new CandidateCreateResult(CandidateCreateOutcome.NotCreated, null, code);
     }
 
     /// <summary>Opens the register entry; false when the candidate may not be created. A fault is an answer here, never "go on without one".</summary>

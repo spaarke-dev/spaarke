@@ -765,14 +765,15 @@ public sealed class CoreAncestorResolver
     /// read), or <see cref="ParentTopsStatus.Undetermined"/> (a parent that cannot be read, a fault, a host without the column).
     /// The same answer <see cref="ResolveInheritedAccessPermissionAsync"/> collapses to a value; a document gets none here
     /// (the fence: <see cref="DecideNewDocumentAccessPermissionAsync"/> decides it). Never throws (cancellation aside).
+    /// <paramref name="onlyAsking"/>: no row is about to be written, and the log takes no exception and no text of one.
     /// </summary>
     internal async Task<InheritedAccessPermission.Answer> ResolveNewRowInheritedAccessPermissionAsync(
-        string hostEntityLogicalName, IReadOnlyDictionary<string, object> fields, CancellationToken ct = default)
+        string hostEntityLogicalName, IReadOnlyDictionary<string, object> fields, CancellationToken ct = default, bool onlyAsking = false)
     {
         ArgumentNullException.ThrowIfNull(fields);
         var parents = ParentLineage.ParentsIn(hostEntityLogicalName, column =>
             fields.TryGetValue(column, out var value) ? value as EntityReference : null);
-        return await InheritedAccessPermissionAnswerAsync(hostEntityLogicalName, parents, null, Guid.Empty, ct).ConfigureAwait(false);
+        return await InheritedAccessPermissionAnswerAsync(hostEntityLogicalName, parents, null, Guid.Empty, ct, onlyAsking: onlyAsking).ConfigureAwait(false);
     }
 
     /// <summary>Task 022b: a new document's Access Permission as <see cref="DecideNewDocumentAccessPermissionAsync"/> decided it.</summary>
@@ -1540,7 +1541,8 @@ public sealed class CoreAncestorResolver
     /// three states kept apart): <see cref="ParentTopsStatus.NoParent"/> for a parentless row,
     /// <see cref="ParentTopsStatus.Found"/> with the value, or <see cref="ParentTopsStatus.Undetermined"/> — a parent that
     /// cannot be read, a value that is no known level, a host without the column, a fault, or a table this path does not give
-    /// a value to (a document: the fence). Never throws (cancellation aside).
+    /// a value to (a document: the fence). Never throws (cancellation aside). A fault and a host without the column are marked
+    /// (<see cref="InheritedAccessPermission.Answer.Faulted"/>). The log's words hold for a write and for a question alike.
     /// </summary>
     private async Task<InheritedAccessPermission.Answer> InheritedAccessPermissionAnswerAsync(
         string hostEntityLogicalName,
@@ -1548,7 +1550,8 @@ public sealed class CoreAncestorResolver
         string? targetEntityLogicalName,
         Guid targetRecordId,
         CancellationToken ct,
-        Guid self = default)
+        Guid self = default,
+        bool onlyAsking = false)
     {
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName))
             return InheritedAccessPermission.Answer.Undetermined("the table takes no inherited Access Permission");
@@ -1582,7 +1585,7 @@ public sealed class CoreAncestorResolver
                 _logger.LogWarning(
                     "{Host} has no {Column} column in this environment; its inherited Access Permission is not written.",
                     hostEntityLogicalName, InheritedAccessPermission.Column);
-                return InheritedAccessPermission.Answer.Undetermined("the table has no such column in this environment");
+                return InheritedAccessPermission.Answer.Undetermined("the table has no such column in this environment") with { Faulted = true };
             }
 
             var walk = ParentLineageWalk.ForAccessPermission(_entityService, _columnProbe);
@@ -1591,19 +1594,22 @@ public sealed class CoreAncestorResolver
             if (answer.Status == ParentTopsStatus.Undetermined)
             {
                 _logger.LogWarning(
-                    "[INHERITED-ACCESS-PERMISSION] A {Host} filed under {Parents} is written without its inherited Access " +
-                    "Permission: {Reason}. The secure-child reconciliation job corrects it within its cycle.",
-                    hostEntityLogicalName, string.Join(", ", parents.Select(p => $"{p.Table} {p.Id:D}")), answer.Reason);
+                    "[INHERITED-ACCESS-PERMISSION] What a {Host} filed under {Parents} takes from them cannot be told: {Reason}. " +
+                    "A row created or changed now is written without its inherited Access Permission, and the secure-child " +
+                    "reconciliation job corrects it within its cycle.",
+                    hostEntityLogicalName, string.Join(", ", parents.Select(p => $"{p.Table} {p.Id:D}")),
+                    onlyAsking && answer.Faulted ? "a record on its filing could not be read" : answer.Reason);
             }
 
             return answer;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex,
-                "[INHERITED-ACCESS-PERMISSION] A {Host}'s inherited Access Permission could not be resolved; it is written " +
-                "without it, and the secure-child reconciliation job corrects it within its cycle.", hostEntityLogicalName);
-            return InheritedAccessPermission.Answer.Undetermined("its parents could not be read (a fault)");
+            _logger.LogWarning(onlyAsking ? null : ex,
+                "[INHERITED-ACCESS-PERMISSION] A {Host}'s inherited Access Permission could not be resolved ({ExceptionType}). A row " +
+                "created or changed now is written without it, and the secure-child reconciliation job corrects it within its cycle.",
+                hostEntityLogicalName, ex.GetType().Name);
+            return InheritedAccessPermission.Answer.Undetermined("its parents could not be read (a fault)") with { Faulted = true };
         }
     }
 

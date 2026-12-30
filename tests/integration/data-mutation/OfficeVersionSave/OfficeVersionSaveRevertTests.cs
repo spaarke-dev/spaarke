@@ -108,6 +108,8 @@ public class OfficeVersionSaveRevertTests
             "the response cache must not replay the first B save's 202");
         (await BodyOf(third)).Duplicate.Should().BeFalse();
         world.Jobs.Should().HaveCount(3);
+        world.FinalizationMessageKeys.Should().HaveCount(3).And.OnlyHaveUniqueItems(
+            "#4858: the first B save's processed mark must not skip the third save's profile and index");
         world.Documents.Should().HaveCount(1, "a version never creates a row");
     }
 
