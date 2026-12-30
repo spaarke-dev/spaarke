@@ -3920,3 +3920,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29: PR 4931 (the USPTO pollers may ask about every active right) AGREED at 5ccbc0da984f2885377fc3b301c5daf371110144; one follow-up before a poller is switched on; both pollers stay off.
 - 2026-12-29: mcp-r3 task 049: tools/list on build 111 as expected; AGREE for the deploy record.
 - 2026-12-29: row 162 (a user may change the decision on a renewal period until it is paid or the right has lapsed): IP's short shape agreed, answer by message; two Opus passes, full SHA to come.
+- 2026-12-29: LANDED and verified: PR 4930 12659ed492ad7a34d26d7f96d5f4c38b0c924829, PR 4931 1208b74b72b7bbb740208ac712094028a8db057c. PR 4933 (follow-up to 4931) AGREED at 91788b824cbba0de27df54faea8e45e4a3995fb2.
