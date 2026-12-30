@@ -20,8 +20,9 @@ Agreed with uac-r2 on 2026-12-30 (they review: one Opus pass, complete run, full
 ## Callers during an outage
 | Caller | Behaviour |
 |---|---|
-| CommunicationService.ClaimInlinePostSendAsync, AcquireArchiveLockAsync | their catches already go on without the lock (messaging-r4 asked to confirm) |
-| InboundRun.AcquireAsync | catch only the typed exception and go on, as RenewAsync does (messaging-r4 asked) |
+| CommunicationService.ClaimInlinePostSendAsync, AcquireArchiveLockAsync | their catches already go on without the lock (messaging-r4 confirmed). The new exception must NOT derive from OperationCanceledException |
+| InboundRun.AcquireAsync | catch only the typed exception, then fall through to the existing `await RenewAsync(ct)`, do not return: if Redis is back and another run holds the lock, it still stops with NotAcquired (messaging-r4) |
+| CommunicationPostSendJobHandler | on the exception: retryable Failure while `!job.IsFinalDelivery`; on the final delivery log a warning and run WITHOUT the lock (messaging-r4: its work has its own guards; worst case a repeated notification). Handle it at the acquire, which sits before the try. A lock really held (false) stays as it is |
 | Stamp, external access, to-do owner jobs | row or chunk counts as failed, not "claim held"; stop after the first such fault; run ends failed |
 | GrantExpiryReminderJob | no mail; failed, and on the last day also in LastDayFailed |
 | RecordRepairPassJob, RecordRepairCorePairReport | table not swept, listed as a problem |
@@ -30,5 +31,11 @@ Agreed with uac-r2 on 2026-12-30 (they review: one Opus pass, complete run, full
 
 ## Tests
 - Take lands, the answer is lost, redelivery within the minute: the job still runs.
+- CommunicationPostSend: a fault on an earlier delivery is a Failure with no step run; on the final delivery the work runs once; the same for a Message payload.
 - Real Redis or a faithful double: take, takeover, renewal and owner release, each with two callers at the same moment.
 - Out of scope: the control plane's `DispatchIdempotencyService`.
+
+## Agreements with messaging-r4 (`local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`), 2026-12-30
+- Correct the doc comments: "the lock fails open (#984)" at ClaimInlinePostSendAsync and AcquireArchiveLockAsync; "the acquire reads, then writes, so two runs can both be granted it" at InboundRun.AcquireAsync.
+- We go first in InboundRun.cs and CommunicationPostSendJobHandler.cs. Send them the diff of those two files at the final head, and the landed SHA.
+- CommunicationService.cs is being changed by #4948 (IP module session) and later #4953 (messaging-r4): keep our change there to the comments.
