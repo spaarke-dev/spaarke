@@ -47,6 +47,12 @@ public sealed partial class RecallSessionFileHandler
     internal const string NotReadMorePassages = "more_passages_than_searched";
 
     /// <summary>
+    /// Not every passage got a score from the semantic ranker (it ranks the closest 50, and can be busy), and none of the
+    /// others matches. The plain search score is on another scale and cannot be compared with <see cref="SessionSearchMinScore"/>.
+    /// </summary>
+    internal const string NotReadNotRanked = "not_ranked";
+
+    /// <summary>
     /// None of the file's passages fit in the answer. On a file that is <see cref="FileStateFound"/>: some did not. Also the
     /// truncation_reason when every file was read and only passages were left out.
     /// </summary>
@@ -67,7 +73,10 @@ public sealed partial class RecallSessionFileHandler
     /// <summary>Characters of passage text per call: the budget full_text has for one file.</summary>
     internal const int AllFilesMaxChars = FullTextMaxChars;
 
-    /// <summary>Passages asked for per file. "No match" needs every passage of the file, not only the closest ones.</summary>
+    /// <summary>
+    /// Passages asked for per file. "No match" needs every passage of the file, not only the closest ones. Keep it well below
+    /// the passages a file has when its text is cut at extraction (<c>MaxInputTokens</c>), so such a file is never "no match".
+    /// </summary>
     internal const int AllFilesTopK = 100;
 
     /// <summary>What the search of one file gave. A null reason with no passages is "no match".</summary>
@@ -143,13 +152,18 @@ public sealed partial class RecallSessionFileHandler
         RebuildAllowance rebuilds,
         CancellationToken cancellationToken)
     {
-        // No minimum score: a passage can hold the text of the query and still score low, so the score is applied below.
-        var options = SectionSearchOptions(tenantId, sessionId, file.FileId, AllFilesTopK, minScore: 0f);
+        // A quote is decided by the text alone, so it reads the file's passages and needs no ranking.
+        // Otherwise there is no minimum score here: a passage can hold the text and score low, so the score is applied below.
+        var isQuote = string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal);
+        var options = SectionSearchOptions(tenantId, sessionId, file.FileId, AllFilesTopK, minScore: 0f) with
+        {
+            ReportEachResult = false
+        };
 
         SessionFileSearch search;
         try
         {
-            search = await SearchSessionFileAsync(tenantId, sessionId, file, args.Query, options, cancellationToken, rebuilds)
+            search = await SearchSessionFileAsync(tenantId, sessionId, file, isQuote ? "*" : args.Query, options, cancellationToken, rebuilds)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
@@ -172,26 +186,92 @@ public sealed partial class RecallSessionFileHandler
             return FileRead.NotRead(file, NotReadNotIndexed);
         }
 
-        // A quote is decided by the text alone. Otherwise a passage matches by its text or by its score.
-        var withText = passages.Where(r => ContainsText(r, args.Query)).ToList();
-        var matches = string.Equals(args.Purpose, PurposeQuote, StringComparison.Ordinal)
+        var withText = PassagesWithText(passages, args.Query);
+        var matches = isQuote
             ? withText
             : withText
-                .Concat(passages.Where(r => r.Score >= SessionSearchMinScore).Except(withText))
-                .Take(TopKFor(args.Purpose))
+                .Concat(passages.Where(r => r.SemanticScore >= SessionSearchMinScore).Except(withText))
+                .Take(Math.Max(TopKFor(args.Purpose), withText.Count))
                 .ToList();
         if (matches.Count > 0)
         {
             return new FileRead(file, matches, withText.Count > 0, null);
         }
 
-        var chunksInManifest = ManifestChunkIds(file).Count;
-        var everyPassageSearched = chunksInManifest > 0
-            ? passages.Count >= chunksInManifest
-            : search.Returned < AllFilesTopK;
-        return everyPassageSearched
+        // "No match" needs every passage: none beyond the ones asked for, none missing from the index, and none that the
+        // index has and the manifest does not list.
+        var everyPassageSearched = search.Returned < AllFilesTopK
+            && search.Returned == passages.Count
+            && passages.Count >= ManifestChunkIds(file).Count;
+        if (!everyPassageSearched)
+        {
+            return FileRead.NotRead(file, NotReadMorePassages);
+        }
+
+        return isQuote || passages.TrueForAll(r => r.SemanticScore is not null)
             ? new FileRead(file, [], false, null)
-            : FileRead.NotRead(file, NotReadMorePassages);
+            : FileRead.NotRead(file, NotReadNotRanked);
+    }
+
+    /// <summary>
+    /// The passages that have the text. When no single one has it, the consecutive passages it runs across, or none.
+    /// </summary>
+    private static IReadOnlyList<RagSearchResult> PassagesWithText(IReadOnlyList<RagSearchResult> passages, string text)
+    {
+        var single = passages.Where(p => ContainsText(p, text)).ToList();
+        if (single.Count > 0)
+        {
+            return single;
+        }
+
+        var ordered = passages.OrderBy(p => p.ChunkIndex).ToList();
+        if (!ContainsText(Joined(ordered), text))
+        {
+            return [];
+        }
+
+        var last = Enumerable.Range(1, ordered.Count).First(count => ContainsText(Joined(ordered.Take(count)), text));
+        var length = Enumerable.Range(1, last).First(count => ContainsText(Joined(ordered.Take(last).TakeLast(count)), text));
+        return ordered.Take(last).TakeLast(length).ToList();
+    }
+
+    /// <summary>The text of the passages in their order. What a passage repeats of the one before it is left out.</summary>
+    private static string Joined(IEnumerable<RagSearchResult> ordered)
+    {
+        var text = new StringBuilder();
+        RagSearchResult? previous = null;
+        foreach (var passage in ordered)
+        {
+            var content = passage.Content ?? string.Empty;
+            if (previous is null)
+            {
+                text.Append(content);
+            }
+            else if (passage.ChunkIndex != previous.ChunkIndex + 1)
+            {
+                // A passage is missing in between, so nothing may match across the gap.
+                text.Append('\0').Append(content);
+            }
+            else
+            {
+                text.Append(content.AsSpan(RepeatedLength(previous.Content ?? string.Empty, content)));
+            }
+            previous = passage;
+        }
+        return text.ToString();
+    }
+
+    /// <summary>How many characters at the start of <paramref name="next"/> are the end of <paramref name="previous"/>.</summary>
+    private static int RepeatedLength(string previous, string next)
+    {
+        for (var length = Math.Min(previous.Length, next.Length); length > 0; length--)
+        {
+            if (previous.AsSpan(previous.Length - length).SequenceEqual(next.AsSpan(0, length)))
+            {
+                return length;
+            }
+        }
+        return 0;
     }
 
     /// <summary>
@@ -246,9 +326,15 @@ public sealed partial class RecallSessionFileHandler
         var leftOut = states.Where(s => s.State == FileStateFound && s.Reason is not null).ToList();
 
         var content = new StringBuilder($"Searched {states.Count - notRead.Count} of {states.Count} files. ");
-        content.Append(states.All(s => s.State == FileStateNoMatch)
-            ? "None of the files has a matching passage."
-            : $"Files with a matching passage: {found}.");
+        var isQuote = string.Equals(purpose, PurposeQuote, StringComparison.Ordinal);
+        content.Append((states.All(s => s.State == FileStateNoMatch), isQuote) switch
+        {
+            (true, true) => "None of the files has this exact text. A file can still say it in other words: "
+                + $"to find that, search again with purpose '{PurposeAnswerQuestion}'.",
+            (true, false) => "None of the files has a matching passage.",
+            (false, true) => $"Files with this exact text: {found}.",
+            (false, false) => $"Files with a matching passage: {found}."
+        });
 
         if (notRead.Count > 0)
         {
@@ -287,6 +373,7 @@ public sealed partial class RecallSessionFileHandler
         NotReadFileLimit => $"one search covers {AllFilesMaxFiles} files",
         NotReadRebuildLimit => "it has to be made searchable again; search again to include it",
         NotReadMorePassages => "it has more passages than were searched",
+        NotReadNotRanked => "only a part of its passages could be ranked for this question, and none of those matches",
         ReasonAnswerSizeLimit => "its passages did not fit in this answer; ask for this file alone",
         _ => reason
     };

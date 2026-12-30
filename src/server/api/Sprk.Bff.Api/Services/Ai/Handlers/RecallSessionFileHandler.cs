@@ -216,8 +216,8 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
     /// <summary>8K-token cap on full_text scope output (rough char approximation: 4 chars/token = 32K chars).</summary>
     internal const int FullTextMaxChars = 32_000;
 
-    /// <summary>Passages asked for by full_text: with the 8K-token cap there is rarely room for more.</summary>
-    internal const int FullTextTopK = 20;
+    /// <summary>Passages asked for by full_text. More than the 8K-token cap has room for, so a cut answer has the start of the file.</summary>
+    internal const int FullTextTopK = 100;
 
     /// <summary>Char count returned alongside summary when full_text truncates (architecture §9.2).</summary>
     internal const int TruncationFallbackChars = 2_000;
@@ -225,7 +225,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
     /// <summary>Default MinScore for session-scoped semantic search (RagSearchOptions.MinScore default is 0.7; we relax for recall).</summary>
     internal const float SessionSearchMinScore = 0.5f;
 
-    /// <summary>Maximum number of citation entries returned from any single recall call.</summary>
+    /// <summary>Maximum number of citation entries of a one-file recall. A recall over all files is limited by its text size.</summary>
     internal const int MaxCitationsPerRecall = 10;
 
     private static readonly Regex Iso8601DateRegex = new(
@@ -285,7 +285,7 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
     public ToolHandlerMetadata Metadata { get; } = new(
         Name: "Recall Session File",
         // FR-A-01 (AIR2-020): mirror of the authored sprk_description in infra/dataverse/sprk_analysistool-recall-session-file-row.json — keep byte-equal; edit the JSON, not this literal.
-        Description: @"Recall content from the files uploaded to this chat by scope + purpose; returns citation-bearing content. Give fileId to read one file. To find which file holds something, call once with allFiles=true and no fileId: every file is searched on its own and the result gives a state per file (found, no_match, not_read). Say that no file has it only when the result says that none of the files has a matching passage; when files were not read, name them and say that you cannot tell what they hold. Use this tool for ANY legally-precise question (specific clauses, exact wording, dates, parties, dollar amounts). The file's precomputed summary is NOT authoritative — DO NOT quote it as if it were the source. Call this tool with requireCitations=true (the default) for any answer that uses recalled content, and cite the returned citations explicitly. Scope choices: 'summary' for high-level framing only (NEVER cite); 'relevant_sections' for targeted semantic search (default); 'full_text' for the whole document of one file (needs no query; auto-truncates at 8K tokens to summary + first 2K chars); 'tables' for tabular data; 'citations' for already-cited material. Purpose biases retrieval semantics: 'answer_question' (default semantic), 'quote' (exact-phrase substring filter), 'compare' (passages to compare), 'summarize' (broader top-K), 'extract_dates' (date-token post-processing), 'verify' (broader top-K with citation markers). Architecture §8.1.",
+        Description: @"Recall content from the files uploaded to this chat by scope + purpose; returns citation-bearing content. Give fileId to read one file. To find which file holds something, call once with allFiles=true and no fileId: every file is searched on its own and the result gives a state per file (found, no_match, not_read). Say that no file has it only when the result says that none of the files has a matching passage; when files were not read, name them and say that you cannot tell what they hold. With purpose 'quote' the files are compared with the exact wording only: when none has it, search again with purpose 'answer_question' before you say that no file covers it. Use this tool for ANY legally-precise question (specific clauses, exact wording, dates, parties, dollar amounts). The file's precomputed summary is NOT authoritative — DO NOT quote it as if it were the source. Call this tool with requireCitations=true (the default) for any answer that uses recalled content, and cite the returned citations explicitly. Scope choices: 'summary' for high-level framing only (NEVER cite); 'relevant_sections' for targeted semantic search (default); 'full_text' for the whole document of one file (needs no query; auto-truncates at 8K tokens to summary + first 2K chars); 'tables' for tabular data; 'citations' for already-cited material. Purpose biases retrieval semantics: 'answer_question' (default semantic), 'quote' (exact-phrase substring filter), 'compare' (passages to compare), 'summarize' (broader top-K), 'extract_dates' (date-token post-processing), 'verify' (broader top-K with citation markers). Architecture §8.1.",
         Version: "1.0.0",
         SupportedInputTypes: new[] { "text/plain" },
         Parameters: new[]
@@ -763,12 +763,46 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             // CallerPrincipal — sessionId itself is the authorization).
         };
 
-    /// <summary>Whether the passage has the text. Case and line breaks do not count: extracted text breaks lines inside sentences.</summary>
-    private static bool ContainsText(RagSearchResult passage, string text) =>
-        passage.Content is { } content && OneSpace(content).Contains(OneSpace(text), StringComparison.OrdinalIgnoreCase);
+    private static bool ContainsText(RagSearchResult passage, string text) => ContainsText(passage.Content ?? string.Empty, text);
 
-    private static string OneSpace(string text) =>
-        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    /// <summary>
+    /// Whether the content has the text. Case, line breaks, and the shape of quotation marks, dashes and ligatures do not
+    /// count: a document has the typographic ones where a question has the plain ones.
+    /// </summary>
+    private static bool ContainsText(string content, string text) =>
+        PlainText(content).Contains(PlainText(text), StringComparison.OrdinalIgnoreCase);
+
+    private static string PlainText(string text)
+    {
+        var plain = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c))
+            {
+                if (plain.Length > 0 && plain[^1] != ' ')
+                {
+                    plain.Append(' ');
+                }
+                continue;
+            }
+
+            _ = c switch
+            {
+                '\u2018' or '\u2019' or '\u201A' or '\u201B' or '\u2032' or '\u02BC' => plain.Append('\''),
+                '\u201C' or '\u201D' or '\u201E' or '\u201F' or '\u2033' => plain.Append('"'),
+                >= '\u2010' and <= '\u2015' or '\u2212' => plain.Append('-'),
+                '\u2026' => plain.Append("..."),
+                '\uFB00' => plain.Append("ff"),
+                '\uFB01' => plain.Append("fi"),
+                '\uFB02' => plain.Append("fl"),
+                '\uFB03' => plain.Append("ffi"),
+                '\uFB04' => plain.Append("ffl"),
+                '\u00AD' or '\u200B' or '\uFEFF' => plain, // soft hyphen and zero-width characters
+                _ => plain.Append(c)
+            };
+        }
+        return plain.ToString().TrimEnd();
+    }
 
     private static string WithExtractedDates(string content)
     {
@@ -802,7 +836,8 @@ public sealed partial class RecallSessionFileHandler : IToolHandler
             MinScore = 0.0f, // full text wants every chunk for this file, not just top-relevance
             UseSemanticRanking = false,
             UseVectorSearch = false,
-            UseKeywordSearch = true
+            UseKeywordSearch = true,
+            ReportEachResult = false
         };
 
         // File-scoped filter via SearchDocumentIdsCsv + FR-B02 lazy re-index (same as HandleRagSearchAsync).

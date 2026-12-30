@@ -26,6 +26,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
 {
     private const string Tenant = "tenant-all-files";
     private const string NoneSentence = "None of the files has a matching passage.";
+    private const string NoneQuoteSentence = "None of the files has this exact text.";
     private const string Code = "ZX-4471-Q";
 
     private readonly Guid _session = Guid.NewGuid();
@@ -57,7 +58,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
         payload.ScopeTruncated.Should().BeFalse();
         payload.TruncationReason.Should().BeNull();
         payload.Citations.Should().ContainSingle().Which.Section.Should().Be("file-13.pdf");
-        payload.Content.Should().StartWith("Searched 20 of 20 files. Files with a matching passage: 1.")
+        payload.Content.Should().StartWith($"Searched 20 of 20 files. Files with {(purpose == PurposeQuote ? "this exact text" : "a matching passage")}: 1.")
             .And.Contain("=== File: file-13.pdf ===").And.NotContain(NoneSentence);
         _sessionReads.Should().Be(1);
         _index.PeakParallel.Should().BeLessThanOrEqualTo(AllFilesMaxParallel);
@@ -73,7 +74,7 @@ public sealed class RecallSessionFileHandlerAllFilesTests
         await RecallAsync(AllFiles(PurposeAnswerQuestion, "text of"));
 
         _index.Calls.Should().HaveCount(5).And.OnlyContain(c =>
-            c.Options.TenantId == Tenant && c.Options.SessionId == _session.ToString("N") && c.Options.SessionFileIds!.Count == 1);
+            c.Options.TenantId == Tenant && c.Options.SessionId == _session.ToString("N") && c.Options.SessionFileIds!.Count == 1 && !c.Options.ReportEachResult);
         _index.Calls.Select(c => c.Options.SessionFileIds![0]).Should().BeEquivalentTo(_files.Select(f => f.FileId));
     }
 
@@ -129,19 +130,61 @@ public sealed class RecallSessionFileHandlerAllFilesTests
 
     // ── "None" only when every file was read ────────────────────────────────
 
-    [Fact]
-    public async Task NoFileMatches_SaysNone_AndIsNotAnError()
+    [Theory]
+    [InlineData(PurposeAnswerQuestion, NoneSentence)]
+    [InlineData(PurposeQuote, NoneQuoteSentence)]
+    public async Task NoFileMatches_SaysNone_AndIsNotAnError(string purpose, string sentence)
     {
         AddFiles(20);
 
-        var result = await RecallAsync(AllFiles(PurposeQuote, Code));
+        var result = await RecallAsync(AllFiles(purpose, Code));
 
         result.Success.Should().BeTrue();
         var payload = Payload(result);
-        payload.Content.Should().Be($"Searched 20 of 20 files. {NoneSentence}");
+        payload.Content.Should().StartWith($"Searched 20 of 20 files. {sentence}");
         payload.AllFilesRead.Should().BeTrue();
         payload.Citations.Should().BeEmpty();
         _tracker.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(PurposeAnswerQuestion)]
+    [InlineData(PurposeQuote)]
+    public async Task TextThatRunsAcrossPassages_IsFound_WithThePassagesItRunsAcross(string purpose)
+    {
+        AddFiles(1);
+        AddPassages(0, 5);
+        _index.Put("id-0", 2, "The parties agree that the notice period is");
+        _index.Put("id-0", 3, "period is sixty days.");
+
+        var payload = Payload(await RecallAsync(AllFiles(purpose, "the notice period is sixty days")));
+
+        payload.Files!.Should().Equal(new RecallFileState("id-0", "file-0.pdf", FileStateFound, null, true));
+        payload.Citations.Select(c => c.Page).Should().Equal(3, 4);
+    }
+
+    [Fact]
+    public async Task TextAroundAMissingPassage_IsNotAMatch()
+    {
+        AddFiles(1);
+        _index.Put("id-0", 0, "sixty");
+        _index.Put("id-0", 2, " days");
+        _files[0] = _files[0] with { SearchDocumentIdsCsv = "id-0_s_0,id-0_s_1,id-0_s_2" };
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeQuote, "sixty days")));
+
+        payload.Files!.Single().State.Should().Be(FileStateNotRead);
+    }
+
+    [Fact]
+    public async Task TypographicCharacters_MatchThePlainOnes()
+    {
+        AddFiles(1);
+        _index.Put("id-0", 0, "The Supplier\u2019s \u201Cnon\u2011exclusive\u201D \uFB01rst\u00A0licence.");
+
+        var payload = Payload(await RecallAsync(AllFiles(PurposeQuote, "supplier's \"non-exclusive\" first licence")));
+
+        payload.Files!.Single().ExactMatch.Should().BeTrue();
     }
 
     [Fact]
@@ -169,6 +212,8 @@ public sealed class RecallSessionFileHandlerAllFilesTests
     [InlineData("no chunk ids and no results", NotReadNotIndexed)]
     [InlineData("as many passages as asked for", NotReadMorePassages)]
     [InlineData("only a part is in the index", NotReadMorePassages)]
+    [InlineData("the index has a passage that the manifest does not list", NotReadMorePassages)]
+    [InlineData("the ranker did not score every passage", NotReadNotRanked)]
     public async Task FileThatWasNotRead_SaysWhy(string situation, string reason)
     {
         AddFiles(2);
@@ -197,6 +242,12 @@ public sealed class RecallSessionFileHandlerAllFilesTests
                 break;
             case "only a part is in the index":
                 _files[1] = _files[1] with { SearchDocumentIdsCsv = "id-1_s_0,id-1_s_1" };
+                break;
+            case "the index has a passage that the manifest does not list":
+                _index.Put("id-1", 1, "Another passage.");
+                break;
+            case "the ranker did not score every passage":
+                _index.Unranked.Add("id-1");
                 break;
             case "no chunk ids and no results":
                 _index.Remove("id-1");
@@ -401,10 +452,10 @@ public sealed class RecallSessionFileHandlerAllFilesTests
     }
 
     [Theory]
-    [InlineData(20, true, false)]
-    [InlineData(21, true, true)]
-    [InlineData(19, false, false)]
-    [InlineData(20, false, true)] // Without chunk ids, as many as asked for can be more.
+    [InlineData(100, true, false)]
+    [InlineData(101, true, true)]
+    [InlineData(99, false, false)]
+    [InlineData(100, false, true)] // Without chunk ids, as many as asked for can be more.
     public async Task FullText_WithMorePassagesThanReturned_IsTruncated(int passages, bool chunkIds, bool truncated)
     {
         AddFiles(1);
@@ -536,6 +587,9 @@ public sealed class RecallSessionFileHandlerAllFilesTests
         /// <summary>A scored search gives the closest passages too, not only those with the query.</summary>
         public bool Closest { get; set; }
 
+        /// <summary>Files whose passages come back with the plain search score only.</summary>
+        public HashSet<string> Unranked { get; } = [];
+
         public bool EveryScoreIsLow { get; set; }
 
         /// <summary>Returns the passages of every file, whichever file is asked for.</summary>
@@ -593,7 +647,8 @@ public sealed class RecallSessionFileHandlerAllFilesTests
                         DocumentId = p.Key.FileId,
                         Content = p.Value,
                         ChunkIndex = p.Key.Chunk,
-                        Score = ScoreOf(p.Value)
+                        Score = Unranked.Contains(p.Key.FileId) || query == "*" ? 0.02f : ScoreOf(p.Value),
+                        SemanticScore = Unranked.Contains(p.Key.FileId) || query == "*" ? null : ScoreOf(p.Value)
                     })
                     .ToList()
             };
