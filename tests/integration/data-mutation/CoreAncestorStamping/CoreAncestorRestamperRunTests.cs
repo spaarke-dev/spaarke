@@ -233,6 +233,68 @@ public class CoreAncestorRestamperRunTests
         report.Complete.Should().BeTrue();
     }
 
+    [Fact(DisplayName = "Runs: a repeat goes below an equal row when an earlier run found it equal after a version conflict")]
+    public async Task Repeat_RowEqualAfterAConflict_IsGoneBelowAgain()
+    {
+        var decision = GrandChild;
+        var world = StaleChild("sprk_communication")
+            .Row("sprk_communication", SecondChild,
+                [(EventColumn, "sprk_event", Source), (MatterColumn, "sprk_matter", MatterA)], pairId: Source.ToString())
+            .Row("sprk_decisionrecord", decision,
+                [(CommunicationColumn, "sprk_communication", Child), (MatterColumn, "sprk_matter", MatterA)], pairId: Child.ToString());
+        AtWrite(world, 1, () => world.OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterB));
+        Guid? decisionBefore = null;
+        AtWrite(world, 3, () =>
+        {
+            decisionBefore = world.Lookup("sprk_decisionrecord", decision, MatterColumn);
+            world.OutOfBand("sprk_event", Source, MatterColumn, "sprk_matter", MatterA)
+                .OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterA);
+        });
+
+        var report = await world.Restamper.RestampChildrenOfAsync("sprk_event", Source);
+
+        world.Conflicts.Should().ContainSingle().Which.Id.Should().Be(Child);
+        world.PatchesTo("sprk_communication", Child).Should().BeEmpty("the cascade found it equal in both runs");
+        decisionBefore.Should().Be(MatterB);
+        world.Lookup("sprk_decisionrecord", decision, MatterColumn).Should().Be(MatterA);
+        report.Complete.Should().BeTrue();
+    }
+
+    [Theory(DisplayName = "Runs: a repeat goes below an equal row one level deeper, whether or not the row above it is equal too")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Repeat_EqualRowOneLevelDeeper_IsGoneBelowAgain(bool rowAboveIsEqualToo)
+    {
+        // Event > communication > event > Decision Record. The second communication is written last, when the first one's own cascade
+        // is over; by then another writer has put the lower event back in matter A.
+        var lowerEvent = Guid.Parse("15600000-0000-0000-0000-000000000401");
+        var decision = GrandChild;
+        var world = StaleChild("sprk_communication")
+            .Row("sprk_communication", SecondChild,
+                [(EventColumn, "sprk_event", Source), (MatterColumn, "sprk_matter", MatterA)], pairId: Source.ToString())
+            .Row("sprk_event", lowerEvent,
+                [(CommunicationColumn, "sprk_communication", Child), (MatterColumn, "sprk_matter", MatterA)], pairId: Child.ToString())
+            .Row("sprk_decisionrecord", decision,
+                [(EventColumn, "sprk_event", lowerEvent), (MatterColumn, "sprk_matter", MatterA)], pairId: lowerEvent.ToString());
+        Guid? decisionBefore = null;
+        AtWrite(world, 4, () =>
+        {
+            decisionBefore = world.Lookup("sprk_decisionrecord", decision, MatterColumn);
+            world.OutOfBand("sprk_event", Source, MatterColumn, "sprk_matter", MatterA)
+                .OutOfBand("sprk_event", lowerEvent, MatterColumn, "sprk_matter", MatterA);
+            if (rowAboveIsEqualToo) world.OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterA);
+        });
+
+        var report = await world.Restamper.RestampChildrenOfAsync("sprk_event", Source);
+
+        world.PatchesTo("sprk_communication", Child).Should().HaveCount(rowAboveIsEqualToo ? 1 : 2);
+        world.PatchesTo("sprk_event", lowerEvent).Should().ContainSingle("it is equal in the second run");
+        decisionBefore.Should().Be(MatterB);
+        world.Lookup("sprk_communication", Child, MatterColumn).Should().Be(MatterA);
+        world.Lookup("sprk_decisionrecord", decision, MatterColumn).Should().Be(MatterA);
+        report.Complete.Should().BeTrue();
+    }
+
     [Fact(DisplayName = "Runs: nothing is filed under the source only when no run listed a row")]
     public async Task NothingListed_OnlyWhenNoRunListedARow()
     {

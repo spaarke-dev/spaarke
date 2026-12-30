@@ -459,13 +459,35 @@ public sealed class CoreAncestorRestamper
         }
     }
 
+    /// <summary>
+    /// The rows filed under one record that a cascade went below, each with the same for the rows filed under it. One tree lasts for
+    /// one operation, through every repeated run of it.
+    /// </summary>
+    private sealed class GoneBelow
+    {
+        public Dictionary<(string Table, Guid Id), GoneBelow> Rows { get; } = [];
+
+        /// <summary>The node of a row that is gone below now: the one it already has, or a new one.</summary>
+        public GoneBelow Enter(string table, Guid id)
+        {
+            if (!Rows.TryGetValue((table, id), out var node))
+            {
+                Rows[(table, id)] = node = new GoneBelow();
+            }
+
+            return node;
+        }
+    }
+
+    /// <param name="goneBelow">The intermediate's own node; <see langword="null"/> starts a new tree.</param>
     private async Task CascadeAsync(
         string intermediate,
         Guid intermediateId,
         int depth,
         RestampReport report,
         CancellationToken ct,
-        IReadOnlySet<string>? holdTables = null)
+        IReadOnlySet<string>? holdTables = null,
+        GoneBelow? goneBelow = null)
     {
         var childColumns = ChildColumnsOf(intermediate);
         if (childColumns.Count == 0)
@@ -492,13 +514,13 @@ public sealed class CoreAncestorRestamper
 
         var carriable = CoreAncestorResolver.CarriableRootTypes(intermediate);
         var listed = new HashSet<Guid>();
-        var written = new HashSet<(string Table, Guid Id)>();
+        goneBelow ??= new GoneBelow();
         for (var run = 1; ; run++)
         {
             var changedBefore = report.Changed;
             var plannedFrom = new List<CoreAncestorResult> { root };
             await GoThroughChildrenAsync(
-                childColumns, intermediate, intermediateId, root, carriable, depth, listed, written, plannedFrom, report, ct,
+                childColumns, intermediate, intermediateId, root, carriable, depth, listed, goneBelow, plannedFrom, report, ct,
                 holdTables).ConfigureAwait(false);
             if (report.Changed == changedBefore)
             {
@@ -537,8 +559,8 @@ public sealed class CoreAncestorRestamper
     /// <paramref name="root"/>.
     /// </summary>
     /// <param name="listed">Every row listed under the intermediate in this cascade, by any run.</param>
-    /// <param name="written">Every row the runs of this one cascade wrote. In a later run such a row is gone below also when it is
-    /// already equal: the rows filed under it may still hold the root an earlier run gave them.</param>
+    /// <param name="goneBelow">The rows gone below so far. One that an earlier run went below is gone below again also when it is
+    /// already equal: the rows filed under it may still hold the root that run gave them.</param>
     /// <param name="plannedFrom">Each root a row was planned from in this run.</param>
     private async Task GoThroughChildrenAsync(
         IReadOnlyList<(string ChildTable, string Column)> childColumns,
@@ -548,12 +570,13 @@ public sealed class CoreAncestorRestamper
         IReadOnlySet<string> carriable,
         int depth,
         HashSet<Guid> listed,
-        HashSet<(string Table, Guid Id)> written,
+        GoneBelow goneBelow,
         List<CoreAncestorResult> plannedFrom,
         RestampReport report,
         CancellationToken ct,
         IReadOnlySet<string>? holdTables)
     {
+        var byAnEarlierRun = goneBelow.Rows.Keys.ToHashSet();
         foreach (var (childTable, column) in childColumns)
         {
             if (holdTables?.Contains(childTable) == true)
@@ -621,9 +644,9 @@ public sealed class CoreAncestorRestamper
                     }
 
                     var fields = PlanCopy(childTable, child, carriable, root, host);
-                    if (fields is null && !written.Contains((childTable, child.Id)))
+                    if (fields is null && !byAnEarlierRun.Contains((childTable, child.Id)))
                     {
-                        continue; // already equal to the root, and not written by this cascade
+                        continue; // already equal to the root, and no earlier run went below it
                     }
 
                     if (fields is not null)
@@ -637,16 +660,13 @@ public sealed class CoreAncestorRestamper
                         }
 
                         plannedFrom.Add(used);
-                        if (done.Kind == PlanKind.Write)
-                        {
-                            written.Add((childTable, child.Id));
-                        }
                     }
 
                     if (ChildColumnsOf(childTable).Count > 0)
                     {
                         // Transitive: this child is itself an intermediate, and its copy changed, here or by another writer.
-                        await CascadeAsync(childTable, child.Id, depth + 1, report, ct, holdTables).ConfigureAwait(false);
+                        await CascadeAsync(childTable, child.Id, depth + 1, report, ct, holdTables, goneBelow.Enter(childTable, child.Id))
+                            .ConfigureAwait(false);
                     }
                 }
 
