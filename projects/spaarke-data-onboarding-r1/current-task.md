@@ -8,8 +8,8 @@
 | Field | Value |
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4988 (b0f80ce5bb, slice 10b of 034; uac-r2 agreed at e8445a477e and has the landed SHA) |
-| **Active** | None. Task 034 is closed. Next: task 042 (BFF stage-start route), FULL, opus / high; its dependencies 036 and 048 are done. Not started. |
-| **Next action** | 1. Step 0 of 042: load its POML and knowledge files; plan the slices in `notes/042-stage-start.md` (the constraints have grown since it was estimated: closing an old run, voiding an approval, rollback start, the `extract-refusal` report); decide uac-r2's point (6) of 2026-12-25 (start without a body); send the plan to uac-r2. 2. Build it slice by slice; two adversarial passes; uac-r2 before the merge. 3. 012's Don't Monitor section with 041 (one PR), then 043. |
+| **Active** | Task 042 (BFF stage-start route), FULL, opus / high, step 1: planning only, no code. The plan goes into `notes/042-stage-start.md` and then to uac-r2. Building needs no owner go; the Azure role of 047 and every deploy do. The PC is under load: few heavy test runs. |
+| **Next action** | 1. Wait for uac-r2's answer on `notes/042-stage-start.md` (section 5 has seven points). 2. Build slice 1 (shared store), then 2 to 4; two adversarial passes after slice 3; uac-r2 before each merge. 3. 012's Don't Monitor section with 041 (one PR), then 043. |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
 | **Uncommitted** | Nothing after the commit that holds this checkpoint. |
