@@ -109,7 +109,8 @@ public class AgreementRedlineSummaryActionContractTests
 
         var constraints = string.Join('\n', instruction.GetProperty("constraints").EnumerateArray().Select(c => c.GetString()));
         constraints.Should().Contain("Use only the positions in positions");
-        constraints.Should().Contain("'Acceptable fallback:'", "the label build_firm_layer.py writes into a position's text");
+        constraints.Should().Contain($"'{Sprk.Bff.Api.Services.Ai.ContractEngine.PlaybookExportMapper.FallbackLabel}'", "the label build_firm_layer.py writes into a position's text");
+        constraints.Should().Contain("The fallback relaxes only what it speaks to", "most playbook fallbacks relax one term, not the whole position");
         constraints.Should().Contain("Never mention the fallback", "a summary may be shared with the counterparty");
         constraints.Should().Contain("exactly one entry for every change");
         constraints.Should().Contain("topic is null if and only if rating is no_position");

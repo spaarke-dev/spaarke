@@ -20,8 +20,9 @@
 
     Safety: refuses any environment but spaarkedev1; refuses when ANY active Firm row exists (a second one would refuse every profile,
     PROFILE_INVALID); refuses when the BFF application user is not found. With -NewVersion: refuses unless exactly ONE active Firm row with
-    an active version exists, when an authority member (gate floor, tools, model tiers, default tier) would change, and when the new body
-    equals the active one. Roll back by pointing sprk_activeversion at the version before; the script prints its id.
+    an active version exists, when an authority member (gate floor, tools, model tiers, default tier) would change, when a position is locked
+    (the builder writes no locks, so the new version would drop it), and when the new body equals the active one. The stored version is
+    checked before it is made active. Roll back by pointing sprk_activeversion at the version before; the script prints its id.
 
 .EXAMPLE
     pwsh scripts/specialist-legal-agents/Seed-FirmProfile.ps1            # plan
@@ -114,6 +115,8 @@ if ($NewVersion) {
             $changed = @($newText.Keys | Where-Object { $oldText.ContainsKey($_) -and $oldText[$_] -cne $newText[$_] })
             $extended = @($changed | Where-Object { $newText[$_].StartsWith("$($oldText[$_]) Acceptable fallback: ", [StringComparison]::Ordinal) })
             Write-Host "  Change:     version $($previous.sprk_versionnumber) ($activeId) -> $versionNumber`: $($changed.Count) texts changed ($($extended.Count) of them only gain a fallback), $($added.Count) added, $($removed.Count) removed"
+            $locked = @($old.positions | Where-Object { $_.locked } | ForEach-Object { "$($_.topicId)/$($_.onBehalfOf)" })
+            if ($locked) { $stop += "the active version locks $($locked -join ', '); the new version would drop the lock" }
             if ($previous.sprk_layerjson -ceq $layerJson) { $stop += 'the new layer body equals the active version' }
         }
     }
@@ -137,16 +140,18 @@ $versionId = Invoke-Dv 'sprk_agentprofileversions' 'POST' @{
     "$navProfile@odata.bind" = "/sprk_agentprofiles($profileId)"; 'ownerid@odata.bind' = $owner
 } -ReturnId
 Write-Host "  CREATED sprk_agentprofileversion $versionId (v$versionNumber)" -ForegroundColor Green
+# Checked before it is made active: a bad body on the firm row refuses every profile.
+$ver = Invoke-Dv "sprk_agentprofileversions($versionId)?`$select=sprk_versionnumber,sprk_layerjson,_sprk_agentprofile_value,_ownerid_value"
+if ($ver.sprk_versionnumber -ne $versionNumber -or $ver._sprk_agentprofile_value -ne $profileId -or $ver.sprk_layerjson -cne $layerJson -or
+    $ver._ownerid_value -ne $bffUser[0].systemuserid) { Write-Host "VERIFY FAILED before activation: version $versionId is not what was sent. It is NOT active." -ForegroundColor Red; exit 1 }
 Invoke-Dv "sprk_agentprofiles($profileId)" 'PATCH' @{ "$navActive@odata.bind" = "/sprk_agentprofileversions($versionId)" } | Out-Null
 Write-Host "  ACTIVATED version $versionNumber on the firm row" -ForegroundColor Green
 if ($previous) { Write-Host "  Roll back:  set sprk_activeversion of $profileId to $($previous.sprk_agentprofileversionid) (v$($previous.sprk_versionnumber))" }
 
 # ---- 4. Verify -----------------------------------------------------------------------------------------------------------------
 $row = Invoke-Dv "sprk_agentprofiles($profileId)?`$select=sprk_layer,statecode,_sprk_activeversion_value,_ownerid_value"
-$ver = Invoke-Dv "sprk_agentprofileversions($versionId)?`$select=sprk_versionnumber,sprk_layerjson,_sprk_agentprofile_value,_ownerid_value"
 $ok = $row.sprk_layer -eq $firmLayerValue -and $row.statecode -eq 0 -and $row._sprk_activeversion_value -eq $versionId -and
-      $ver.sprk_versionnumber -eq $versionNumber -and $ver._sprk_agentprofile_value -eq $profileId -and $ver.sprk_layerjson -eq $layerJson -and
-      $row._ownerid_value -eq $bffUser[0].systemuserid -and $ver._ownerid_value -eq $bffUser[0].systemuserid
+      $row._ownerid_value -eq $bffUser[0].systemuserid
 $firmNow = @((Invoke-Dv "sprk_agentprofiles?`$filter=sprk_layer eq $firmLayerValue and statecode eq 0&`$select=sprk_agentprofileid").value).Count
 if (-not $ok -or $firmNow -ne 1) { Write-Host "VERIFY FAILED (active firm rows: $firmNow). Inspect $profileId / $versionId." -ForegroundColor Red; exit 1 }
 Write-Host "Verified: one active Firm row, version $versionNumber active, layer body stored byte for byte, both rows owned by the BFF application user." -ForegroundColor Green

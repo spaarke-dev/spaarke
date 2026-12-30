@@ -61,7 +61,8 @@ public class AgreementPositionPlanActionContractTests
 
         var constraints = string.Join('\n', instruction.GetProperty("constraints").EnumerateArray().Select(c => c.GetString()));
         constraints.Should().Contain("topic ids in positions");
-        constraints.Should().Contain("'Acceptable fallback:'", "the label build_firm_layer.py writes into a position's text");
+        constraints.Should().Contain($"'{Sprk.Bff.Api.Services.Ai.ContractEngine.PlaybookExportMapper.FallbackLabel}'", "the label build_firm_layer.py writes into a position's text");
+        constraints.Should().Contain("The fallback relaxes only what it speaks to", "most playbook fallbacks relax one term, not the whole position");
         constraints.Should().Contain("Never mention the fallback", "the counterparty may read comments and inserted text");
         constraints.Should().Contain("ANCHORS ARE A CLOSED LIST");
         constraints.Should().Contain("character for character");
