@@ -9,7 +9,7 @@
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4949 (557da21adf, slice 9 of 034; uac-r2 agreed at 7e8fa6e7e5) |
 | **Active** | Task 034 (validation stage and report), FULL, slice 10 of 10 (a person confirms a match), part 10a (BFF and shared contract). Design: `notes/034-validation-design.md`, "Slice 10"; it wins over section 6 and U2. uac-r2 agreed it on 2026-12-30; the binding text is in the shared notes folder, `uac-r2-onboarding-034-slice10-2026-12-30.md` (never in git). |
-| **Next action** | Build 10a, in the order below. |
+| **Next action** | 10a step 2: `OnboardingStagedReportReader.ReadPairsAsync` (path `{batchId}/reports/pairs-{sha256}.json`, same checks as `ReadVerifiedAsync`, one shared private read), the ArchTest pins two reads by name; then the match service and routes. |
 | **Uncommitted** | See `git status`. Local, not pushed: everything since PR #4949. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
@@ -17,7 +17,7 @@
 ## Slice 10, steps in order
 
 10a (live before a job with 10b runs anywhere):
-1. Shared, `Spaarke.Dataverse/Onboarding`: the pairs file's shape, one text form per column type, the pair hash, what can be confirmed.
+1. DONE (`MatchPairs.cs`, `MatchValue`, `MatchPairsTests`; 83 tests with the contract's passed). Shared, `Spaarke.Dataverse/Onboarding`: the pairs file's shape, one text form per column type, the pair hash, what can be confirmed.
 2. BFF: `OnboardingStagedReportReader` gets a second named read (the ArchTest then pins exactly two); a service that reads the pairs, shows them and confirms them; the routes `GET match-pairs` and `POST match-confirmations`.
 3. BFF: `DecisionRecordWriter` and the closed onboarding set get `onboarding.match.confirm` (`sprk_actioncode` is text: no schema step). The batch store keeps taking only the approval's code as an approval link (test).
 4. BFF: the `match` form of person-answers.
