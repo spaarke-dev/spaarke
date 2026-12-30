@@ -47,9 +47,6 @@ public sealed partial class InvoiceLineDecisionServiceTests
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
-            TryAcquireProcessingLockAsync(eventId, eventId, lockDuration, cancellationToken);
-
         public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
             lock (_held)
@@ -95,9 +92,6 @@ public sealed partial class InvoiceLineDecisionServiceTests
                 return Task.FromResult(answer);
             }
         }
-
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) =>
-            ReleaseProcessingLockAsync(eventId, eventId, cancellationToken);
 
         public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {

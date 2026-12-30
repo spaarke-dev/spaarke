@@ -365,8 +365,8 @@ public sealed class DocumentContainerRelocator
 
     /// <summary>
     /// One call's hold on a document's relocation lock (owner round 54 item 2): taken under an owner id of its own and
-    /// confirmed by reading it back (the lock store's acquire is check-then-set and fails open on a cache fault, #984: a
-    /// lock is held only when it reads back as ours); renewed every <see cref="RelocationLockRenewInterval"/> by a
+    /// confirmed by renewing it once (a lock is held only while it reads back as ours); no answer from the lock's store is
+    /// no lock (#4300); renewed every <see cref="RelocationLockRenewInterval"/> by a
     /// heartbeat; released only while still ours. A renewal that fails marks it <see cref="Lost"/>, for good.
     /// </summary>
     private sealed class RelocationLease : IAsyncDisposable

@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
@@ -118,6 +119,32 @@ public class TodoAssigneeOwnerReconciliationJobTests
         _clock.Advance(TimeSpan.FromMinutes(5));
         var later = await job.ExecuteAsync(Context(), CancellationToken.None);
         Result(later).GetProperty("fullPass").GetBoolean().Should().BeFalse("the day's recompute is done");
+    }
+
+    [Fact(DisplayName = "#4300: the claims' store gives no answer — the row counts as failed, not as held; the run stops there and fails; the next run reads the To Do again")]
+    public async Task ClaimsStoreGivesNoAnswer_RowIsFailed_RunStopsAndFails()
+    {
+        PersonalToDo(modified: BeforeNightly.AddMinutes(-1));
+        LinkAssignee(Eligible(Assignee));
+        var signal = Row("sprk_signal", GeneralTeam);
+        var record = Row("sprk_decisionrecord", GeneralTeam);
+        var redis = new LockRedis { Down = true };
+        var job = Job(writes: "true", claims: redis.NewInstance());
+
+        var run = await job.ExecuteAsync(Context(), CancellationToken.None);
+
+        run.Success.Should().BeFalse();
+        _webApi.ConditionalWrites.Should().BeEmpty();
+        Result(run).GetProperty("repairFailures").GetInt32().Should().Be(1, "the run stops after the first fault");
+        Result(run).GetProperty("claimHeld").GetInt32().Should().Be(0);
+        redis.Sent(LockRedis.Take).Should().Be(1);
+
+        redis.Down = false;
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        var next = await job.ExecuteAsync(Context(), CancellationToken.None);
+        next.Success.Should().BeTrue(next.ErrorMessage);
+        _world.OwnerOf("sprk_signal", signal).Should().Be(DataversePrincipalRef.Team(OtherBuTeam));
+        _world.OwnerOf("sprk_decisionrecord", record).Should().Be(DataversePrincipalRef.Team(OtherBuTeam));
     }
 
     // ── No single eligible assignee → the To Do's own team ────────────────────────────────────────────────────────────
@@ -667,7 +694,8 @@ public class TodoAssigneeOwnerReconciliationJobTests
 
     private TodoAssigneeOwnerReconciliationJob Job(
         string? writes, string? failingProbeOf = null, bool coreReadFindsNoRow = false, int? pageSize = null, int? maxPages = null,
-        ILogger<CoreAncestorResolver>? coreLogger = null)
+        ILogger<CoreAncestorResolver>? coreLogger = null,
+        IIdempotencyService? claims = null)
     {
         var entities = SecureChildShareWorld.EntitiesOver(() => _world);
         entities
@@ -701,8 +729,8 @@ public class TodoAssigneeOwnerReconciliationJobTests
         services.AddSingleton(entities.Object);
         services.AddScoped(_ => AssignedAccessTestDoubles.Representation(_links));
         services.AddScoped(_ => reconciler);
-        services.AddSingleton<IIdempotencyService>(new IdempotencyService(
-            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance));
+        services.AddSingleton(claims ?? new IdempotencyService(
+            new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance));
         services.AddSingleton<IDistributedCache>(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())));
 
         var settings = new Dictionary<string, string?>();

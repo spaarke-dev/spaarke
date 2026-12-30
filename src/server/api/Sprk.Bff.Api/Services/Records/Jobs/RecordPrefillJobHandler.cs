@@ -38,8 +38,9 @@ namespace Sprk.Bff.Api.Services.Records.Jobs;
 /// <see cref="ProjectPreFillService"/> reach the bound Action through <c>IWorkspacePrefillAi</c>.</para>
 /// <para><b>Idempotent per draft (ADR-004).</b> The key is <see cref="IdempotencyKey"/> (from the draft id). A finished draft is marked
 /// processed, and a redelivery that finds the marker, or finds the draft already at a terminal stage (the marker write can fail after
-/// the stage write), completes without running the AI. A delivery that finds another live delivery's lock completes too (the
-/// reference handler's rule); a dead delivery's lock is taken over after it is old enough (same owner = same job id).</para>
+/// the stage write), completes without running the AI. A delivery that finds the lock held, or cannot ask for it, is retried, never
+/// completed (#4300): the holder may be a dead delivery, whose lock is taken over after it is old enough (same owner = same job id).
+/// When the holder finished, the retry finds the marker.</para>
 /// <para><b>Outcomes (closed).</b> Not configured (no Action bound, or AI features off) → <c>NotConfigured</c>; no extractable text or no field
 /// in a well-formed answer → <c>NothingFound</c>; timeout, exception, an unparseable model answer, a result code this handler does not know,
 /// or fields for an update draft that holds no proposal → <c>Failed</c>; fields returned → <c>Done</c> with them in the draft. In every case the draft stays
@@ -58,6 +59,9 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
 {
     /// <summary>The job type the producer queues and this handler claims.</summary>
     public const string JobTypeName = "RecordPrefill";
+
+    /// <summary>The <see cref="JobOutcome"/> error text of a delivery that was refused the processing lock.</summary>
+    internal const string LockHeldError = "ProcessingLockHeld";
 
     private const string CreateKind = "create";
     private const string UpdateKind = "update";
@@ -168,8 +172,9 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
             if (!await _idempotency.TryAcquireProcessingLockAsync(key, job.JobId.ToString("N"), LockDuration, ct))
             {
                 _logger.LogWarning(
-                    "RecordPrefill job {JobId}: draft {DraftId} is being pre-filled by another delivery; completing this one.", job.JobId, draftId);
-                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                    "RecordPrefill job {JobId}: the lock of draft {DraftId} is held by another delivery (final delivery {Final}).",
+                    job.JobId, draftId, job.IsFinalDelivery);
+                return await FailAsync(job, owner, draftId, LockHeldError, stopwatch);
             }
 
             try
@@ -534,7 +539,8 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
 
     /// <summary>
     /// Ends the delivery as a failure the processor retries. On the final delivery nothing will retry, so the draft is moved to a Failed
-    /// stage (best effort: the store may be what failed) rather than left at "extracting" until it expires.
+    /// stage (best effort: the store may be what failed) rather than left at "extracting" until it expires. A draft already at a terminal
+    /// stage keeps it: another delivery finished it.
     /// </summary>
     private async Task<JobOutcome> FailAsync(JobContract job, RecordDraftOwner owner, string draftId, string error, Stopwatch stopwatch)
     {
@@ -545,7 +551,9 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
                 await _drafts.UpdateAsync(
                     owner,
                     draftId,
-                    d => d with { PreFill = new RecordPreFillState(RecordPreFillStage.Failed, null, Reasons.RetriesExhausted) },
+                    d => d.PreFill is { Stage: var stage } && IsTerminal(stage)
+                        ? d
+                        : d with { PreFill = new RecordPreFillState(RecordPreFillStage.Failed, null, Reasons.RetriesExhausted) },
                     CancellationToken.None);
             }
             catch (Exception ex)

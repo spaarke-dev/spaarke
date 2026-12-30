@@ -52,6 +52,9 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     /// </summary>
     public const string JobTypeName = "AppOnlyDocumentAnalysis";
 
+    /// <summary>The <see cref="JobOutcome"/> error text of a delivery that was refused the processing lock.</summary>
+    internal const string LockHeldError = "ProcessingLockHeld";
+
     /// <summary>
     /// The profile job's idempotency key. Without <paramref name="requestId"/> it is the document's key, so a repeat of
     /// the same automatic profile is skipped. With one, it carries the id of the request that asked for a fresh profile:
@@ -173,10 +176,17 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                     "Could not acquire processing lock for document {DocumentId} (idempotency key: {IdempotencyKey})",
                     documentId, idempotencyKey);
 
-                // Return success to prevent retry - another instance is processing
-                _telemetry.RecordAnalysisJobSkippedDuplicate();
+                // Never done (#4300): the holder may be a dead attempt, this job's own faulted take, or another request's job with the same key
+                // that fails later. The retry meets the processed marker, ends as done and records this request; the last delivery has no
+                // retry behind it, so its request failed.
+                if (job.IsFinalDelivery)
+                {
+                    await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, FailureCodeRetriesExhausted, ct);
+                }
+
+                _telemetry.RecordAnalysisJobFailure("lock_held");
                 stopwatch.Stop();
-                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                return JobOutcome.Failure(job.JobId, JobType, LockHeldError, job.Attempt, stopwatch.Elapsed);
             }
 
             try
@@ -255,9 +265,9 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             }
             finally
             {
-                // Not with ct: on a graceful stop ct is cancelled, and RedisCache refuses a cancelled token before it
-                // reaches Redis, which left the key locked for ten minutes (task 068, #1086).
-                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, CancellationToken.None);
+                // Not with ct: on a graceful stop ct is cancelled, and a release that honoured it left the key locked for
+                // ten minutes (task 068, #1086).
+                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, job.JobId.ToString("N"), CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -532,6 +542,12 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     /// </summary>
     private static bool IsRetryableException(Exception ex)
     {
+        // The lock's store gave no answer (#4300): nothing ran, so the retry does the work.
+        if (ex is ProcessingLockUnavailableException)
+        {
+            return true;
+        }
+
         // HTTP 429 (throttling), 503 (service unavailable), timeouts
         if (ex is HttpRequestException)
         {

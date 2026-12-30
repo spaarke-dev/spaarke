@@ -5704,7 +5704,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// ISS-010 part E (#3184): claims the <c>CommunicationPostSend</c> processing lock for an inline fallback (the job could not be queued
     /// in time, but a late submit may still land). Returns the owner when this request may run the tail, or null when the job already
     /// holds it (the job does the work) or has already completed it (its done marker is set; task 021 review fix). Without the cache, or
-    /// on a cache fault, it answers the owner: the lock fails open (#984), and the job's durable guards remain.
+    /// when the lock's store gives no answer (<see cref="Sprk.Bff.Api.Services.Jobs.ProcessingLockUnavailableException"/>, caught here), it
+    /// answers the owner: this request goes on without the lock, and the job's durable guards remain.
     /// </summary>
     private async Task<string?> ClaimInlinePostSendAsync(Guid communicationId, string correlationId)
     {
@@ -5797,8 +5798,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// ISS-010 part E (Q3): takes the communication's archive lock (<see cref="IIdempotencyService"/>, reached through a scope). A held lock throws a 409 <see cref="ArchiveInProgressCode"/>. Without the cache,
-    /// or on a cache fault, there is no lock (fails open, #984): the re-check before the create is the backstop. Static, so the mailbox
-    /// capture's .eml archive takes the same lock (#2625).
+    /// or when the lock's store gives no answer (caught here), there is no lock and the archive goes on: the re-check before the create is
+    /// the backstop. Static, so the mailbox capture's .eml archive takes the same lock (#2625).
     /// </summary>
     internal static async Task<ArchiveLock> AcquireArchiveLockAsync(
         IServiceScopeFactory? scopes, ILogger logger, Guid communicationId, string? owner, CancellationToken ct)

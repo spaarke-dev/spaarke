@@ -85,6 +85,9 @@ public sealed class InsightsIngestJobHandler : IJobHandler
     /// </summary>
     public const string JobTypeName = "InsightsUniversalIngest";
 
+    /// <summary>The <see cref="JobOutcome"/> error text of a delivery that was refused the processing lock.</summary>
+    internal const string LockHeldError = "ProcessingLockHeld";
+
     private static readonly JsonSerializerOptions PayloadSerializerOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -150,13 +153,17 @@ public sealed class InsightsIngestJobHandler : IJobHandler
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
 
-            // Acquire processing lock to prevent concurrent runs for the same document.
-            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, TimeSpan.FromMinutes(10), ct).ConfigureAwait(false))
+            // Acquire processing lock to prevent concurrent runs for the same document. It is held under this job's own id, so its
+            // redelivery takes over what a dead attempt left behind (#1086, #4300).
+            var lockOwner = job.JobId.ToString("N");
+            if (!await _idempotencyService.TryAcquireProcessingLockAsync(idempotencyKey, lockOwner, TimeSpan.FromMinutes(10), ct).ConfigureAwait(false))
             {
-                _logger.LogInformation(
-                    "insights_ingest_skipped: jobId={JobId} documentId={DocumentId} reason=lock-held-by-other idempotencyKey={IdempotencyKey}",
-                    job.JobId, payload.DocumentId, idempotencyKey);
-                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                // Never done (#4300): the holder may be a dead attempt or this job's own faulted take, and the document would not be ingested.
+                // When the holder finishes, the retry meets the processed marker and ends as done.
+                _logger.LogWarning(
+                    "insights_ingest_refused: jobId={JobId} documentId={DocumentId} reason=lock-held idempotencyKey={IdempotencyKey} attempt={Attempt} finalDelivery={FinalDelivery}",
+                    job.JobId, payload.DocumentId, idempotencyKey, job.Attempt, job.IsFinalDelivery);
+                return JobOutcome.Failure(job.JobId, JobType, LockHeldError, job.Attempt, stopwatch.Elapsed);
             }
 
             try
@@ -191,8 +198,8 @@ public sealed class InsightsIngestJobHandler : IJobHandler
             }
             finally
             {
-                // Always release the lock so a future retry/run isn't blocked.
-                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, ct).ConfigureAwait(false);
+                // Always release the lock so a future retry/run isn't blocked, also on a graceful stop, which has cancelled ct.
+                await _idempotencyService.ReleaseProcessingLockAsync(idempotencyKey, lockOwner, CancellationToken.None).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -266,6 +273,12 @@ public sealed class InsightsIngestJobHandler : IJobHandler
     /// </summary>
     private static bool IsTransient(Exception ex)
     {
+        // The lock's store gave no answer (#4300): nothing ran, so the retry does the work.
+        if (ex is ProcessingLockUnavailableException)
+        {
+            return true;
+        }
+
         if (ex is HttpRequestException)
         {
             return true;

@@ -16,6 +16,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
 using Sprk.Bff.Api.Tests.Services.Communication;
@@ -563,6 +564,26 @@ public sealed partial class RecordRepairPassJobTests
         result.Success.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task WhenTheClaimsStoreGivesNoAnswer_NoTableIsSwept_EachIsAProblem_AndTheRunFails()
+    {
+        _pass.NativeEvent();
+        _pass.Redis.Down = true;
+
+        var result = await _pass.RunAsync();
+
+        World.Writes.Should().BeEmpty();
+        _pass.ScanQueries.Should().NotContain(q => q.EntityName == "sprk_event");
+        PassWorld.Count(result, "claimHeld").Should().Be(0, "no answer is not \"another runner holds it\"");
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("sprk_event: its claim could not be asked for; not swept this run.");
+        result.ErrorMessage.Should().Contain("the claim of its core-pair report could not be asked for; not read this run.");
+
+        _pass.Redis.Down = false;
+        await _pass.RunAsync();
+        World.Writes.Should().NotBeEmpty("the next run sweeps the table");
+    }
+
     // =====================================================================================
     // AC6 (must fire): idempotent
     // =====================================================================================
@@ -864,13 +885,17 @@ public sealed partial class RecordRepairPassJobTests
 
         public PassWorld()
         {
-            Claims = new IdempotencyService(_cache, NullLogger<IdempotencyService>.Instance, Time);
+            Redis = new LockRedis(Time);
+            Claims = Redis.NewInstance(_cache);
             CustomerTeamResolves(); // the configured environment; a test that needs the team unresolvable says so
         }
 
         public RepairWorld World { get; } = new();
 
         public FakeTimeProvider Time { get; } = new(Now);
+
+        /// <summary>The Redis that holds the claims (#4300).</summary>
+        public LockRedis Redis { get; }
 
         public IdempotencyService Claims { get; }
 

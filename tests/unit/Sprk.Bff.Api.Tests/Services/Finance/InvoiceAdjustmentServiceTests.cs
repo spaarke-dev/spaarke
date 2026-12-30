@@ -42,14 +42,22 @@ public sealed partial class InvoiceAdjustmentServiceTests
 
         public int Acquired;
 
+        /// <summary>True: the locks' store gives no answer (#4300).</summary>
+        public bool Unavailable { get; set; }
+
         public void Hold(string key) => _held[key] = key;
 
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(false);
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
+        public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
+            if (Unavailable)
+            {
+                return Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"));
+            }
+
             var granted = _held.TryAdd(eventId, eventId);
             if (granted)
             {
@@ -59,7 +67,7 @@ public sealed partial class InvoiceAdjustmentServiceTests
             return Task.FromResult(granted);
         }
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
             _held.TryRemove(eventId, out _);
             return Task.CompletedTask;
@@ -677,6 +685,19 @@ public sealed partial class InvoiceAdjustmentServiceTests
 
         result.Status.Should().Be(AdjustmentStatus.Busy);
         result.Code.Should().Be("ebilling.invoice.busy");
+        w.Entities.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4300: a lock whose store gives no answer is 503 unavailable, and nothing is read or written")]
+    public async Task ALockThatCannotBeAskedFor_IsUnavailable()
+    {
+        var w = new World();
+        w.Locks.Unavailable = true;
+
+        var result = await w.Service().AddAsync(Add(w), CancellationToken.None);
+
+        result.Status.Should().Be(AdjustmentStatus.Unavailable);
+        result.Code.Should().Be("ebilling.decision.unavailable");
         w.Entities.Invocations.Should().BeEmpty();
     }
 

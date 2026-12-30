@@ -300,7 +300,7 @@ public sealed class RiActionsViaSeamSeamTests
             handler = new GateDecisionRecordJobHandler(
                 writer,
                 entity.Object,
-                new IdempotencyService(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), NullLogger<IdempotencyService>.Instance),
+                new IdempotencyService(new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())), new InProcessProcessingLockStore(), NullLogger<IdempotencyService>.Instance),
                 NullLogger<GateDecisionRecordJobHandler>.Instance);
         }
 

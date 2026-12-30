@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Services.Records;
 using Sprk.Bff.Api.Services.Records.Jobs;
 using Sprk.Bff.Api.Services.Workspace;
@@ -49,8 +50,10 @@ internal sealed class RecordPrefillHarness
         Cache = new RecordingTenantCache();
         Stages = new StageHistoryCache(Cache);
         Store = new RecordDraftStore(Stages, Log<RecordDraftStore>(), Time);
+        LockRedis = new LockRedis(Time);
         Idempotency = new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            LockRedis.NewStore(),
             Log<IdempotencyService>(),
             Time);
 
@@ -89,6 +92,9 @@ internal sealed class RecordPrefillHarness
     public StageHistoryCache Stages { get; }
 
     public RecordDraftStore Store { get; }
+
+    /// <summary>The Redis that holds the processing locks (#4300).</summary>
+    public LockRedis LockRedis { get; }
 
     public IIdempotencyService Idempotency { get; }
 

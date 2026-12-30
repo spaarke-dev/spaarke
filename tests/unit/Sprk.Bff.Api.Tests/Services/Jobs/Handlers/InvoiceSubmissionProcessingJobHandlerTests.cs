@@ -194,6 +194,9 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         public HashSet<string> Markers { get; } = new(StringComparer.Ordinal);
         public bool RefuseAll { get; set; }
 
+        /// <summary>True: the locks' store gives no answer (#4300).</summary>
+        public bool Unavailable { get; set; }
+
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(Markers.Contains(eventId));
 
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default)
@@ -202,13 +205,15 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("the handler must take the lock with its job id as the owner");
-
         public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
             lock (_gate)
             {
+                if (Unavailable)
+                {
+                    return Task.FromException<bool>(new ProcessingLockUnavailableException("Redis is not connected"));
+                }
+
                 if (RefuseAll || Held.ContainsKey(eventId))
                 {
                     return Task.FromResult(false);
@@ -219,9 +224,6 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
                 return Task.FromResult(true);
             }
         }
-
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default) =>
-            throw new InvalidOperationException("the handler must release the lock only as its owner");
 
         public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
@@ -627,6 +629,35 @@ public sealed class InvoiceSubmissionProcessingJobHandlerTests
         outcome.Status.Should().Be(JobStatus.Poisoned);
         rig.Writes.Should().BeEmpty();
         rig.Events.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4300: a lock whose store gives no answer is Failure and touches nothing; the redelivery runs")]
+    public async Task LockUnavailable_IsFailure_AndTouchesNothing()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+        var job = Job();
+
+        (await rig.Build().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed);
+
+        rig.Events.Should().BeEmpty();
+        rig.NothingRan.Should().BeTrue();
+        rig.Writes.Should().BeEmpty();
+
+        rig.Locks.Unavailable = false;
+        (await rig.Build().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+    }
+
+    [Fact(DisplayName = "#4300: on the final delivery a lock whose store gives no answer takes the existing final-failure path: Poisoned, and the unlinked submission is Failed")]
+    public async Task LockUnavailable_OnTheFinalDelivery_TakesTheFinalFailurePath()
+    {
+        var rig = new Rig().HappyPath();
+        rig.Locks.Unavailable = true;
+
+        (await rig.Build().ProcessAsync(FinalJob(), CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        rig.NothingRan.Should().BeTrue();
+        rig.StatusWrites.Should().ContainSingle().Which.Item1.Should().Be(Failed);
     }
 
     // ── 0c: the re-read ──

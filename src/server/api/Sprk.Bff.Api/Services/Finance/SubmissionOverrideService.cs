@@ -155,7 +155,7 @@ public static class BlockedSubmissionErrors
     /// <summary>409: the Decision Record writer refused the decision for a reason a retry does not change (its subject or owner).</summary>
     public const string RecordRefused = "ebilling.blocked.record_refused";
 
-    /// <summary>503: the Decision Record could not be written right now; nothing was changed. Retry.</summary>
+    /// <summary>503: the invoice's lock could not be asked for, or the Decision Record could not be written, right now; nothing was changed. Retry.</summary>
     public const string RecordUnavailable = "ebilling.blocked.record_unavailable";
 
     /// <summary>503: a read or the lock could not be done right now. Retry.</summary>
@@ -996,8 +996,10 @@ public sealed class SubmissionOverrideService
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
+            // Not Unavailable (#4300): the page reads that code as "saved in part", and here nothing was written.
             _logger.LogWarning(ex, "The decision lock for invoice {InvoiceId} could not be taken", invoiceId);
-            return Unavailable(submissionId, invoiceId);
+            return BlockedDecisionResult.Refuse(submissionId, StatusCodes.Status503ServiceUnavailable, BlockedSubmissionErrors.RecordUnavailable,
+                "The decision could not be recorded right now. Nothing was changed. Try again.", invoiceId);
         }
 
         if (!acquired)

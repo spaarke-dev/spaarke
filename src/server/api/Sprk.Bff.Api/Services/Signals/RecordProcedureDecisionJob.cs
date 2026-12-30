@@ -342,7 +342,23 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
         var key = RecordProcedureDecisionKey.Of(decision.CoreTable, decision.RecordId, decision.DecisionId);
         var owner = job.JobId.ToString("N", CultureInfo.InvariantCulture);
 
-        if (!await _idempotency.TryAcquireProcessingLockAsync(key, owner, LockDuration, ct).ConfigureAwait(false))
+        bool acquired;
+        try
+        {
+            acquired = await _idempotency.TryAcquireProcessingLockAsync(key, owner, LockDuration, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex)
+        {
+            // #4300: the lock's store gave no answer. A Failure like a held lock, never an exception that leaves the handler: that is
+            // dead-lettered after fewer deliveries, and the message is the only copy of the decision.
+            _logger.Log(job.IsFinalDelivery ? LogLevel.Error : LogLevel.Warning, RecordProcedureDecisionJobEvents.HandlerRetrying, ex,
+                "Decision Record repair job {JobId} not run: the processing lock of decision {DecisionId} ({ActionCode}) on {CoreTable} {RecordId} " +
+                "could not be asked for; it is redelivered (attempt {Attempt}, delivery {Delivery}) and dead-lettered after the last delivery.",
+                job.JobId, decision.DecisionId, decision.ActionCode, decision.CoreTable, decision.RecordId, job.Attempt, job.DeliveryCount);
+            return JobOutcome.Failure(job.JobId, JobType, ProcessingLockUnavailableException.JobError, job.Attempt, stopwatch.Elapsed);
+        }
+
+        if (!acquired)
         {
             // 084h-3 review round 1 (F1): never Success. The lock may be this job's own, left by an earlier attempt whose release faulted
             // (it is taken over only after IdempotencyService.OwnerTakeoverAge), and completing would lose the only copy of the decision.

@@ -109,25 +109,22 @@ public sealed class ProcedureEndpointsTests
         public readonly Mock<Sprk.Bff.Api.Services.Jobs.JobSubmissionService> Jobs = NewJobs();
         public Sprk.Bff.Api.Tests.Finance.Files.StoredFileRig Files { get; private set; } = new();
 
-        /// <summary>ISS-074: the lock store's cache, which a test can make fault (on every key, or on the keys it names).</summary>
-        public readonly FaultableCache LockCache = new();
+        /// <summary>ISS-074: the locks' Redis, which a test can make give no answer (on every key, or on the keys it names; #4300).</summary>
+        public readonly LockRedis LockRedis = new();
 
-        /// <summary>Fix round 5 (F2): the drafting job's per-version lock, the real store over an in-memory cache, so a test can hold it as a run does.</summary>
+        /// <summary>Fix round 5 (F2): the drafting job's per-version lock, the real store over an in-memory Redis, so a test can hold it as a run does.</summary>
         public readonly Sprk.Bff.Api.Services.Jobs.IdempotencyService Locks;
 
         public Host()
         {
-            Locks = new(LockCache, NullLogger<Sprk.Bff.Api.Services.Jobs.IdempotencyService>.Instance);
+            Locks = LockRedis.NewInstance();
         }
 
         /// <summary>The REAL caller-rights evaluator over a recording data source (fix round 5: the /draft handler's reject-rights calls).</summary>
         internal static AuthorizationService NewAuthorization(IAccessDataSource access) => new(
             access, new IAuthorizationRule[] { new OperationAccessRule(NullLogger<OperationAccessRule>.Instance) }, NullLogger<AuthorizationService>.Instance);
 
-        internal static Sprk.Bff.Api.Services.Jobs.IdempotencyService NewLocks() => new(
-            new Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
-                Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions())),
-            NullLogger<Sprk.Bff.Api.Services.Jobs.IdempotencyService>.Instance);
+        internal static Sprk.Bff.Api.Services.Jobs.IdempotencyService NewLocks() => new LockRedis().NewInstance();
 
         private WebApplication _app = null!;
         public HttpClient Client = null!;
@@ -891,7 +888,7 @@ public sealed class ProcedureEndpointsTests
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
         (await host.Locks.TryAcquireProcessingLockAsync(
-            BillingRuleDraftJobHandlerLockKey(), Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockDuration)).Should().BeTrue("the run takes its lock");
+            BillingRuleDraftJobHandlerLockKey(), "a drafting run", Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockDuration)).Should().BeTrue("the run takes its lock");
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 
@@ -912,14 +909,14 @@ public sealed class ProcedureEndpointsTests
         host.Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<Sprk.Bff.Api.Services.Jobs.JobContract>(), It.IsAny<CancellationToken>()))
             .Returns(async () =>
             {
-                heldWhileQueueing = !await host.Locks.TryAcquireProcessingLockAsync(BillingRuleDraftJobHandlerLockKey(), TimeSpan.FromSeconds(1));
+                heldWhileQueueing = !await host.Locks.TryAcquireProcessingLockAsync(BillingRuleDraftJobHandlerLockKey(), "a drafting run", TimeSpan.FromSeconds(1));
             });
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         heldWhileQueueing.Should().BeTrue("the plan, the deactivation and the queueing run under the lock");
-        (await host.Locks.TryAcquireProcessingLockAsync(BillingRuleDraftJobHandlerLockKey(), TimeSpan.FromSeconds(1))).Should().BeTrue("released after");
+        (await host.Locks.TryAcquireProcessingLockAsync(BillingRuleDraftJobHandlerLockKey(), "a drafting run", TimeSpan.FromSeconds(1))).Should().BeTrue("released after");
     }
 
     private static string BillingRuleDraftJobHandlerLockKey() => Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockKeyFor(VersionId);
@@ -1841,14 +1838,14 @@ public sealed class ProcedureEndpointsTests
     {
         await using var host = await Host.StartAsync();
         PublishWrites(host);
-        host.LockCache.FaultWhen = faulting == "every key" ? _ => true : key => key.Contains("billing-rule-draft-pending:", StringComparison.Ordinal);
+        host.LockRedis.DownFor = faulting == "every key" ? _ => true : key => key.Contains("billing-rule-draft-pending:", StringComparison.Ordinal);
 
         var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingStateUnknown);
         VerifyNothingPublished(host);
-        host.LockCache.FaultWhen = null;
+        host.LockRedis.DownFor = null;
         (await IsFreeAsync(host, RunKey)).Should().BeTrue("the 503 path released the run lock");
     }
 
@@ -1930,12 +1927,11 @@ public sealed class ProcedureEndpointsTests
             (await host.Locks.TryAcquireProcessingLockAsync(PendingKey, "draft-pending:job", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
         }
 
-        var lockCalls = 0;
-        host.LockCache.OnAccess = _ => Interlocked.Increment(ref lockCalls);
+        var lockCallsBefore = host.LockRedis.Commands.Count;
 
         var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
 
-        host.LockCache.OnAccess = null;
+        var lockCalls = host.LockRedis.Commands.Count - lockCallsBefore;
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be("procedure.version_not_found");
         lockCalls.Should().Be(0, "no lock is acquired, renewed, read or released for a version outside this Procedure");
@@ -1949,32 +1945,33 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.Service.Setup(s => s.GetDraftVersionForFileAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<ProcedureVersionView>.Refused(409, RuleSetService.CodeVersionNotDraft, "A file can be stored only on a Draft version."));
-        var lockCalls = 0;
-        host.LockCache.OnAccess = _ => Interlocked.Increment(ref lockCalls);
-        host.LockCache.FaultWhen = _ => true;
+        var lockCallsBefore = host.LockRedis.Commands.Count;
+        host.LockRedis.DownFor = _ => true;
 
         var response = await host.Client.SendAsync(Req("POST", PublishUrl, content: BodyFor("POST")));
 
-        host.LockCache.OnAccess = null;
-        host.LockCache.FaultWhen = null;
+        var lockCalls = host.LockRedis.Commands.Count - lockCallsBefore;
+        host.LockRedis.DownFor = null;
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(RuleSetService.CodeVersionNotDraft);
         lockCalls.Should().Be(0, "no lock is acquired, renewed, read or released for a version that is not a Draft");
         VerifyNothingPublished(host);
     }
 
-    [Fact(DisplayName = "ISS-074 (uac-r2 K2) must-fire: /draft whose run lock cannot be read back is refused 503 drafting_state_unknown; nothing planned or queued, the pending key released")]
-    public async Task Draft_WhoseRunLockCannotBeConfirmed_IsRefused_QueuesNothing_AndReleasesThePendingKey()
+    [Theory(DisplayName = "ISS-074 (uac-r2 K2), #4300 must-fire: /draft whose run lock cannot be asked for, or cannot be read back, is refused 503 drafting_state_unknown; nothing planned or queued, the pending key released")]
+    [InlineData(0)] // the take gets no answer
+    [InlineData(1)] // the take is answered, the read-back is not
+    public async Task Draft_WhoseRunLockCannotBeConfirmed_IsRefused_QueuesNothing_AndReleasesThePendingKey(int answered)
     {
         await using var host = await Host.StartAsync();
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
-        // The run key faults: the acquire answers "taken" (it fails open), the read-back does not confirm it. The pending key works.
-        host.LockCache.FaultWhen = key => key.Contains("billing-rule-draft:", StringComparison.Ordinal);
+        // One command on the run key faults, after the given number of answers. The pending key works.
+        host.LockRedis.DownFor = key => key.Contains("billing-rule-draft:", StringComparison.Ordinal) && answered-- == 0;
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 
-        host.LockCache.FaultWhen = null;
+        host.LockRedis.DownFor = null;
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await Json(response))["errorCode"]!.GetValue<string>().Should().Be(ProcedureEndpoints.CodeDraftingStateUnknown);
         host.RuleSets.Verify(r => r.PlanRedraftAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -2066,7 +2063,7 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         host.RuleSets.Setup(r => r.GetDraftSourceAsync(ProcedureId, VersionId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(RuleSetOutcome<DraftSource>.Done(Source()));
-        host.LockCache.FaultWhen = _ => true;
+        host.LockRedis.DownFor = _ => true;
 
         var response = await host.Client.SendAsync(Req("POST", DraftUrl, content: BodyFor("POST")));
 
@@ -2164,7 +2161,7 @@ public sealed class ProcedureEndpointsTests
         (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.PendingKeyFor(queuedVersion), "draft-pending:a", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
         (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockKeyFor(runningVersion), "billing-rule-draft-run:b", TimeSpan.FromMinutes(20), CancellationToken.None)).Should().BeTrue();
         (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.PendingKeyFor(activeVersion), "draft-pending:c", TimeSpan.FromHours(4), CancellationToken.None)).Should().BeTrue();
-        var writesBefore = host.LockCache.Writes;
+        var writesBefore = host.LockRedis.Commands.Count(c => c != LockRedis.Read);
 
         var versions = await GetVersionsAsync(host,
             Version(queuedVersion, 1), Version(runningVersion, 2), Version(idleVersion, 3), Version(activeVersion, 4) with { Status = "Active" });
@@ -2173,7 +2170,7 @@ public sealed class ProcedureEndpointsTests
         versions[1]!["draftingInProgress"]!.GetValue<bool>().Should().BeTrue("a running run (run lock)");
         versions[2]!["draftingInProgress"]!.GetValue<bool>().Should().BeFalse();
         versions[3]!["draftingInProgress"].Should().BeNull("a non-Draft version is not read");
-        host.LockCache.Writes.Should().Be(writesBefore, "the GET only reads: no acquire, renewal or release");
+        host.LockRedis.Commands.Count(c => c != LockRedis.Read).Should().Be(writesBefore, "the GET only reads: no acquire, renewal or release");
     }
 
     [Fact(DisplayName = "196 C must-fire: a lock-store fault gives null (never a guess), unless the other read says held")]
@@ -2182,7 +2179,7 @@ public sealed class ProcedureEndpointsTests
         await using var host = await Host.StartAsync();
         var runningVersion = Guid.NewGuid();
         (await host.Locks.TryAcquireProcessingLockAsync(Sprk.Bff.Api.Services.Jobs.Handlers.BillingRuleDraftJobHandler.LockKeyFor(runningVersion), "billing-rule-draft-run:b", TimeSpan.FromMinutes(20), CancellationToken.None)).Should().BeTrue();
-        host.LockCache.FaultWhen = key => key.Contains("billing-rule-draft-pending:", StringComparison.Ordinal);
+        host.LockRedis.DownFor = key => key.Contains("billing-rule-draft-pending:", StringComparison.Ordinal);
 
         var versions = await GetVersionsAsync(host, Version(VersionId, 1), Version(runningVersion, 2));
 
@@ -2193,20 +2190,20 @@ public sealed class ProcedureEndpointsTests
     [Fact(DisplayName = "196 C: the lock store's read answers held / not held / null on a fault, and writes nothing")]
     public async Task IsProcessingLockHeld_IsARead()
     {
-        var cache = new FaultableCache();
-        var locks = new Sprk.Bff.Api.Services.Jobs.IdempotencyService(cache, NullLogger<Sprk.Bff.Api.Services.Jobs.IdempotencyService>.Instance);
+        var redis = new LockRedis();
+        var locks = redis.NewInstance();
         (await locks.TryAcquireProcessingLockAsync("k", "owner", TimeSpan.FromMinutes(1), CancellationToken.None)).Should().BeTrue();
-        var writes = cache.Writes;
+        var writes = redis.Commands.Count(c => c != LockRedis.Read);
 
         var held = await locks.IsProcessingLockHeldAsync("k");
         var free = await locks.IsProcessingLockHeldAsync("other");
-        cache.FaultWhen = _ => true;
+        redis.Down = true;
         var faulted = await locks.IsProcessingLockHeldAsync("k");
 
         held.Should().BeTrue();
         free.Should().BeFalse();
         faulted.Should().BeNull();
-        cache.Writes.Should().Be(writes);
+        redis.Commands.Count(c => c != LockRedis.Read).Should().Be(writes);
     }
 
     [Fact(DisplayName = "196 B1: the file read runs only after the service found the Procedure; a 404 reads no file")]
@@ -2221,54 +2218,4 @@ public sealed class ProcedureEndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         host.Files.Dataverse.StoreCalls.Should().BeEmpty();
     }
-}
-
-/// <summary>ISS-074: an in-memory distributed cache that throws on the keys <see cref="FaultWhen"/> names (a Redis outage), for the lock store.</summary>
-internal sealed class FaultableCache : Microsoft.Extensions.Caching.Distributed.IDistributedCache
-{
-    private readonly Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache _inner = new(
-        Microsoft.Extensions.Options.Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
-
-    public Func<string, bool>? FaultWhen { get; set; }
-
-    /// <summary>Every write (set, refresh, remove), so a test can show a read took nothing.</summary>
-    public int Writes;
-
-    private void Write(string key)
-    {
-        Interlocked.Increment(ref Writes);
-        Check(key);
-    }
-
-    /// <summary>Called on every read or write, so a test can show a route touched no lock at all.</summary>
-    public Action<string>? OnAccess { get; set; }
-
-    private void Check(string key)
-    {
-        OnAccess?.Invoke(key);
-        if (FaultWhen?.Invoke(key) == true)
-        {
-            throw new InvalidOperationException("simulated cache outage");
-        }
-    }
-
-    public byte[]? Get(string key) { Check(key); return _inner.Get(key); }
-
-    public Task<byte[]?> GetAsync(string key, CancellationToken token = default) { Check(key); return _inner.GetAsync(key, token); }
-
-    public void Set(string key, byte[] value, Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions options) { Write(key); _inner.Set(key, value, options); }
-
-    public Task SetAsync(string key, byte[] value, Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions options, CancellationToken token = default)
-    {
-        Write(key);
-        return _inner.SetAsync(key, value, options, token);
-    }
-
-    public void Refresh(string key) { Write(key); _inner.Refresh(key); }
-
-    public Task RefreshAsync(string key, CancellationToken token = default) { Write(key); return _inner.RefreshAsync(key, token); }
-
-    public void Remove(string key) { Write(key); _inner.Remove(key); }
-
-    public Task RemoveAsync(string key, CancellationToken token = default) { Write(key); return _inner.RemoveAsync(key, token); }
 }

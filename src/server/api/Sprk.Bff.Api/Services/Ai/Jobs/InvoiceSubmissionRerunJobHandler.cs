@@ -187,6 +187,14 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
 
             return await MapAsync(job, payload.SubmissionId, result, stopwatch, ct).ConfigureAwait(false);
         }
+        catch (ProcessingLockUnavailableException ex) when (!lockHeld)
+        {
+            // #4300: the lock's store gave no answer, so nothing ran. Typed here: an exception that leaves the handler is dead-lettered after
+            // fewer deliveries than a transient outcome gets.
+            _logger.LogWarning("Re-run job {JobId}: the processing lock of submission {SubmissionId} could not be asked for ({ExceptionType}); nothing is written and the hold stays",
+                job.JobId, payload.SubmissionId, ex.InnerException?.GetType().Name ?? ex.GetType().Name);
+            return Transient(job, InvoiceSubmissionRerunCodes.Unavailable, stopwatch);
+        }
         finally
         {
             if (lockHeld)

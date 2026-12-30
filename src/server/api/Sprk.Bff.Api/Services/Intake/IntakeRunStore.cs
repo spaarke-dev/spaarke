@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// (<see cref="IntakeRunClaim"/> in the stored state). The claim is taken by a write conditional on the row version the
 /// delivery read (<c>If-Match</c>, <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>), so of two
 /// deliveries that read the same version exactly one claims it; the other's write is refused by Dataverse. It is not
-/// <c>IIdempotencyService</c> (check-then-set, fails open, #984). The owner is one delivery (<see cref="ClaimOwner"/>: the
+/// <c>IIdempotencyService</c>, whose lock a write to the run cannot check. The owner is one delivery (<see cref="ClaimOwner"/>: the
 /// job id plus a per-delivery nonce), so two deliveries of the same message never share a fence. A claim last refreshed
 /// less than <see cref="ClaimLease"/> ago by another job is refused; a later delivery of the SAME job takes it over once it
 /// is <see cref="OwnerTakeoverAge"/> old (the invoice lock's rule, task 068 #1086: a duplicate send arrives within seconds, a
