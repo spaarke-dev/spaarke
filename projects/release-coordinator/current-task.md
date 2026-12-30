@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-30 ~04:27Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-30 ~06:36Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -8,47 +8,38 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
-| **Next action** | Chat delete PASSED 06:17Z. From 06:30Z: IP's checks (its message before the first right closes the way back to 111), intake's NDA, specialist-legal-agents' ten reviews (two at a time). Collect the results; read dev's memory again (about 3 GB held after mcp-r3's test) |
-| **Expect** | For the next dev build (113, not started): on master #4939 (ebilling), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"); expected: mcp-r2's wording #4959, messaging's #4952 |
+| **Next action** | Collect the results of the checks that run on dev since 06:30Z (list under "Build 112"); log each in `notes/deploy-log.md`. When they are done, prepare build 113 |
+| **Expect** | IP's message right before its first test right; specialist-legal-agents' end message; intake "starting" and "ended"; mcp-r3's memory reading about 07:15Z |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
-## Build 112, one window: server `5c23b8f816a6f68bf5a329bcf06571a756d86d80`
+## Build 112: LIVE, checks running
 
-Scratch folder: `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratchpad` (`build112.ps1`, `pages112.ps1`, `chain112.sh`, `go111.ps1` as the model for the deploy script, `saveweb.py save|show`, `extra109.sh`). Shell output of the two background jobs: server build, then the pages (they start by themselves after "BUILD OK").
+Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side pane, ebilling #4841, ai-consolidation (chat delete included; no server start until 06:33Z, as uac-r2 asked), first part of the sign-in checks, watch, memory test (four at once, about 3 GB, 2,869 MB held at 06:20Z).
 
-**Done:** full unit tests SUCCESS on the commit; both schema verifies, job type 10 and 50 of 50 filing types PASS (04:09Z); 246 settings, no must-be-off name present; #4924 with #4932 in; admin monitoring's two scripts ran before (#4929).
+**Running or open:**
+- IP: its checks from 06:30Z ("TEST IP 112"), result per step to me and provisioning. The first right closes the way back to 111: log it, tell uac-r2 and rules-engine.
+- specialist-legal-agents: ten contract reviews from 06:30Z, two at a time, then three profile writes.
+- intake: one test NDA with e-mail updates; the owner approves.
+- mcp-r3: memory reading about 07:15Z.
+- Owner: second person in the same browser profile (#4901; must pass before ACME's users get the version), six sign-in steps (code-reuse).
+- mcp-r2's #4917 failed on wording; new PR #4959.
 
-**AGREE on this SHA (dev only), conditions still to be met right before the deploy:**
-- rules-engine: CI of this SHA finished with a real pass; `Deploy-RulesEventSchema.ps1 -Verify` parts 1 and 2 PASS (part 3 not applied is right), read now by uac-r2; held renewal items of planner 2 and 3 = 0, read now by IP. No fresh answer for either: hold the build. Count above 0: to rules-engine first.
-- uac-r2: IP's count for row 119 = 0 right before, number to it too; switches off by name; no lock, role or schema step in the window. The writer identity and profiles: fine for 112 (04:28Z).
-- IP: all counts 0 at 04:22Z, held items included; it repeats them on my message a few minutes before the Console; nobody creates or changes a right between Console and server.
-- Open question to uac-r2: does the Console go back to `58a80c01f2` together with the server in a step back to 111 (IP and rules-engine: yes; uac-r2 wrote: Console stays). ebilling: a step back is possible (read from the code); if 111 then stays long, tell it which versions were re-dated.
+**Way back, until IP's first right:** only 111 (snapshot `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`), together with the Console `58a80c01f2` (`6d01420a3c3d`), IP's three pages, EventDetailSidePane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. First: uac-r2's agreement (dev down: at once, tell it after), rules-engine's and IP's counts still 0, queues empty, Compose text saved as documents and Console tabs closed, IP locks reverted if set. Nobody deletes test chats on 111. Going up again is a new question to uac-r2.
 
-**State 04:52Z:** server package built; snapshot of 111 in `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`; live pages saved (Console `6d01420a3c3d`). All agreements in, also uac-r2's seal check PASS. BEFORE notices sent for about 05:10Z. Missing: the page builds (`pages112.ps1`), IP's last count (ask a few minutes before; also job type 9/10 rows and `sprk_rulesimulation` rows, to uac-r2 and rules-engine too), settings by name once more. Then `go112.ps1` in the scratch folder does Console, server, read-back, pages.
+## Build 113: not started
 
-**Console:** from `79d4084b32382e2d01b1a00619bbd0ace01fe354` (#4941), bundle of run 52679575212, hash `9614c3e0eeeb`; its sources differ from `5c23b8f816` by one test. rules-engine confirmed the pair.
-
-**After the pages (rules-engine asks):** open one ordinary event in the side pane, change a harmless field on an own test record, save.
-
-**Step back takes back:** server 111, Console `58a80c01f2`, IP's three pages, EventDetailSidePane, SmartTodo; `bff_auth.js` only for a sign-in fault. There is only one `bff_auth.js` on dev.
-
-**Order:** BEFORE notices (people save Compose drafts as documents, nobody in the Console), idle checks (engine, intake, import batches, queues), snapshot of 111, save every live page, Console, server, read-back, then `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` (dry run must show the page only), both `bff_auth.js`, SmartTodo, EventDetailSidePane (did not change since `482ccab81a`: compare first). If the server does not come up: the Console goes back too. Not between 06:00Z and 07:00Z if mcp-r3's memory test runs.
-
-**Way back:** only 111, under rules-engine's, IP's and uac-r2's conditions (queues empty first; Compose text saved as documents; nobody deletes test chats on 111; with IP locks set, both `-Revert` first; going up again is a new question to uac-r2).
-
-**Watch (uac-r2):** restarts, the upload job (e-mails with attachments), errors of the messaging send route.
-
-**LIVE notice with SHA and time to:** uac-r2, rules-engine, IP, ai-consolidation (then deletes one marked test chat; say that nobody is busy), code-reuse (SHA, time, pages), ebilling (publish, re-date, retire), intake (#4895, #4923: one last NDA, the owner approves), specialist-legal-agents (#4899, after a clean watch), admin monitoring (#4889, #4929), messaging (#4927), mcp-r2 (#4917), word-add-in (#4924, #4932), mcp-r3, spa-r4.
+- **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Expected: mcp-r2 #4959, messaging #4952, IP #4954.
+- Not before tonight's checks on 112 have ended: a deploy restarts dev. Tell mcp-r3 the time of any restart.
+- Scripts of 112 as the model, in `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratchpad`: `build112.ps1`, `pages112.ps1`, `go112.ps1`, `go112b.ps1`, `saveweb.py save|show`, `extra109.sh`, `hum3.py` (survey, since-time inside). Ask uac-r2, IP and rules-engine for AGREE on the exact SHA.
 
 ## Other queue
 
 - The status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in).
 - Docketing: the look with real notices and suggestions before `Rules:DocketCandidates:Enabled` anywhere (deploy log).
 - The next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked. One Outlook save with an attachment.
-- Keep `C:/wtbffe-a8c6a2a492` (111, snapshot of 110) and `C:/wtbffe-314d0cb403` (snapshot of 109). `C:/wtbffe-edbca08cb3` (snapshot of 108) can go with the safe script once 112 is live.
-- No merge of this branch to master and no PR from it until build 112 is live on dev.
+- Keep `C:/wtbffe-a8c6a2a492` (111, snapshot of 110) and `C:/wtbffe-314d0cb403` (snapshot of 109). `C:/wtbffe-edbca08cb3` (snapshot of 108) can go now with the safe script.
 
 ## IP buttons on dev
 
@@ -59,7 +50,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 - Owner 2026-12-28: "One update" (03:23Z, provisioning's session): a new release from the latest master plus the matching API. Any time of day suits. NOT a go for the release, the rehearsal copy, the backup or anything at ACME: each is its own question. Start nothing there.
 - Window: `6dfc10772c`, then the final build, both rehearsed, with the step back (uac-r2 and rules-engine agree).
 - **Agreed with provisioning 14:20Z:** one cut commit with its own dev server build and checks . From naming it until provisioning's PUBLISH RUN HAS STARTED (it packs master's tip; corrected ~16:00Z) I ask every session to hold merges that touch SpaarkeMaster, the pages or the API; provisioning lists what landed since, before the release PR merges and before the publish. The release PR rebuilds all pages and changed controls inside the hold: warn provisioning shortly before naming, and name it when few sessions have something to merge. If IP's PCT work is in the cut, its job type must exist at ACME too.
-- Still needed before the cut is named: #4841 (ebilling, #4482 "Fix it first") merged and checked on dev; the next server build with IP tested on dev; ai-consolidation's fix that uac-r2 requires (conditions.md, last sections; provisioning sends the SHA); code-reuse's dev checks of library 2.2.0 passed; a real inbound email on dev; the owner's look at Invoice Review, Procedures and Financials. SpaarkeMaster hold lifted for a release built from `063d8d31ee` or later. No H2a run for ACME with #4920 before the owner's yes. #4799: a Matter form field points to a missing column (provisioning looks at it).
+- Still needed before the cut is named: IP's checks on build 112 passed; code-reuse's dev checks of library 2.2.0 passed (the owner's six steps are open) and the owner's go for it; the cut contains #4928 `38c840e049`; a real inbound email on dev; the owner's look at Invoice Review, Procedures and Financials. SpaarkeMaster hold lifted for a release built from `063d8d31ee` or later. No H2a run for ACME with #4920 before the owner's yes. #4799: a Matter form field points to a missing column (provisioning looks at it).
 - **IP's branch #4888 is on master**, so it is in the cut: name the cut only after a dev build with #4888 has run and its dev checks passed, in the order of its `notes/release-order.md` (provisioning).
 - On dev from the cut commit first: a real inbound email (#4703, #4715, #4721), the portal lists (#4210), a slow sign-in (#4088). provisioning says when its items are on master; then I name the commit and announce the cut.
 - #4196 passed on build 106 (uac-r2, 2026-12-28; no scheduled run seen, all seven notification playbooks on dev are inactive). After the ACME update: if notification playbooks are active there, look at the first scheduled run (child runs Succeeded, no warning 46102 for every playbook).
@@ -69,10 +60,11 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 111 `a8c6a2a4927c437d3b1103babf5d5d74808765b4`, since 2026-12-29 22:54Z, 246 settings | 110 only under the conditions in the deploy log; fix forward first |
+| BFF | Build 112 `5c23b8f816a6f68bf5a329bcf06571a756d86d80`, since 2026-12-30 05:09:20Z, 246 settings | 111 only under the conditions above; closed once IP has a right on dev |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-c6fecc13f0`, 2026-12-30 05:47:16Z | Tag `external-spa-dev-cc4de21355` |
-| Console | `58a80c01f2`, 2026-12-29 22:52Z, `6d01420a3c3d` | Not put back (#4884) |
+| Console | `79d4084b32`, 2026-12-30 05:07:42Z, `9614c3e0eeeb` | `58a80c01f2` (`6d01420a3c3d`), only together with server 111 |
+| IP's three pages, `bff_auth.js`, EventDetailSidePane, SmartTodo | `5c23b8f816`, 2026-12-30 05:10Z to 05:15Z (hashes in the deploy log) | Restore points of 04:31Z, together with server 111 |
 | Ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
 | `sprk_invoicereviewpage` | `421a7378f5`, 2026-12-25 16:12:34Z, sha `5df855e5…` | `sprk_invoicereviewpage-20261211T055711Z.html` |
