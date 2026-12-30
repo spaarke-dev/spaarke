@@ -192,7 +192,7 @@ Added by `spaarkeai-mcp-bff-api-r3`. All eight are in area `legal-operations`, b
 | Draft lifetime | 4 hours | `RecordDraftStore.DraftLifetime` |
 | Whole request | 48 MiB, then `413` before the tool runs | `McpEndpoints.MaxRequestBodyBytes` |
 
-Files arrive as base64 in the `files` argument. Cowork passes the attached file's bytes; Copilot Chat has no documented way to pass a file to a tool, so Chat fills the form from text only.
+Files arrive as base64 in the `files` argument. Cowork passes the attached file's bytes; Copilot Chat has no documented way to pass a file to a tool and sent none when tested (2026-12-30): it read the attached document itself and passed the details as text in `fields`. The file is then not saved with the record.
 
 **Widgets.** `ui://spaarke/record-create.html` (`src/client/widgets/spaarke-record-create/`) hosts the shared Create Matter and Create Project wizards. `ui://spaarke/record-card.html` (`src/client/widgets/spaarke-record-card/`) shows the summary, or the old and new values of a proposed change. Both are embedded and served like the decisions widget, with an empty CSP, and reach the server only through the app-only tools.
 

@@ -4,6 +4,19 @@
 > Confidence scale: **confirmed** (observed live) · **documented** (Microsoft or ASP.NET docs say so) · **inferred** (reasoned from documented facts or repo code) · **unknown** (no source either way; a live check answers it).
 > Live checks use synthetic files only and log no file names or content (ADR-015). Copilot uploads and admin-portal steps follow `.claude/constraints/copilot-tenant.md` R1–R8.
 
+## Live results, 2026-12-30 (DEV build 112, owner's account, built-in browser)
+
+**(a) Chat passes a file to a tool: NO, as expected.** 05:37Z: attached a 36,993-byte .docx in Copilot Chat and asked for a matter from it. The permission prompt lists the arguments of `spaarke_create_record`: `recordType`, `fields`, `idempotencyKey`, and no `files`. Copilot had read the document itself and put its details in `fields` (title, description, type, practice area). Cancelled at the prompt, so no draft and no record. Consequence for users: in Chat a document can still inform the form, but the file is not saved with the record; the user guide now says so. The Cowork control is the create runs of 2026-12-24 to 2026-12-29, where the files arrived and were saved.
+
+**(b) File picker inside a widget: NOT TESTED; dropped for v1.** The frame settings were read on a rendered record card (MAT-000130):
+
+| Host | `sandbox` on the outer widget iframe | `allow` |
+|---|---|---|
+| Chat | `allow-forms allow-scripts allow-modals allow-same-origin` | `camera; microphone; geolocation; clipboard-write` |
+| Cowork | `allow-scripts allow-same-origin` | none |
+
+Only the outer iframe could be read; frames nested inside it are cross-origin. Whether the chooser opens needs a person with DevTools in that frame, because browser automation can neither add an input there nor see the operating system's file window. Nothing in v1 depends on it: files are attached in the Copilot message box and no Spaarke widget draws a file input. Run the check below first if a later version wants a file button in a widget. Cowork has no `allow-forms`, so a form submit in a widget would be blocked there.
+
 ## Summary
 
 | Spike | Answer | Confidence | Live check |
