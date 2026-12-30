@@ -4,7 +4,9 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Email;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Workers.Office.Messages;
 using Xunit;
 using S = Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeFinalization.UploadFinalizationSameNameAttachmentsTests;
@@ -74,9 +76,11 @@ public class UploadFinalizationAttachmentsUnfinishedTests
         world.Created.Should().HaveCount(2);
         foreach (var child in world.Children())
         {
-            ProfileJobs(world).Where(j => j.SubjectId == child.Id).Should().HaveCount(2)
+            // An add queues again only for the refused one; a first save for every saved attachment.
+            var times = attachmentsOnly && child.FileName != S.SameName ? 1 : 2;
+            ProfileJobs(world).Where(j => j.SubjectId == child.Id).Should().HaveCount(times)
                 .And.OnlyContain(j => j.IdempotencyKey == ProfileJobs(world).First(p => p.SubjectId == child.Id).IdempotencyKey);
-            IndexJobs(world).Where(r => r.DocumentId == child.Id).Should().HaveCount(2)
+            IndexJobs(world).Where(r => r.DocumentId == child.Id).Should().HaveCount(times)
                 .And.OnlyContain(r => r.DriveId == child.GraphDriveId && r.ItemId == child.GraphItemId && r.VersionDiscriminator == null);
         }
     }
@@ -115,8 +119,10 @@ public class UploadFinalizationAttachmentsUnfinishedTests
         (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: null)), CancellationToken.None)).IsSuccess.Should().BeTrue();
     }
 
-    [Fact(DisplayName = "#4857: the retry of an add only queues jobs: what it did not create is reported, not created from the old message")]
-    public async Task TheRetryOfAnAdd_CreatesNothing()
+    [Theory(DisplayName = "#4857: the retry of an add only queues jobs: what it did not create is reported, not created from the old message")]
+    [InlineData(2, 1)]
+    [InlineData(1, 2)] // its retry could not be sent, so the broker delivered the first message again
+    public async Task TheRetryOfAnAdd_CreatesNothing(int attempt, int delivery)
     {
         var world = TwoAttachments();
         Refuse(world, "profile", times: 1);
@@ -127,11 +133,71 @@ public class UploadFinalizationAttachmentsUnfinishedTests
         world.Spe.Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, string path, Stream content, CancellationToken _) => (Sprk.Bff.Api.Models.FileHandleDto?)world.Drive.Put(path, content));
 
-        (await world.Worker.ProcessAsync(message with { Attempt = 2 }, CancellationToken.None)).IsSuccess.Should().BeTrue();
+        (await world.Worker.ProcessAsync(message with { Attempt = attempt, DeliveryCount = delivery }, CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
 
         world.Created.Should().ContainSingle();
         world.JobUpdates[^1].Stage.Should().Be("AttachmentsIncomplete");
         world.JobUpdates[^1].ErrorMessage.Should().Be($"Not added: {Other}");
+    }
+
+    [Fact(DisplayName = "#4857: the retry of an add needs neither the .eml nor the saved files, so neither can make it report a saved one")]
+    public async Task TheRetryOfAnAdd_DoesNotReadTheEmail()
+    {
+        var world = TwoAttachments();
+        Refuse(world, "profile", times: 1);
+        var picks = new[] { S.First, S.Second }.Zip(new[] { S.SameName, Other })
+            .Select(p => new SelectedAttachmentPayload { FileName = p.Second, ContentSha256 = EmlMimeParts.Sha256Hex(p.First) }).ToList();
+        var message = world.Message(world.Payload([S.SameName, Other], attachmentsOnly: true, selectedAttachments: picks));
+        (await world.Worker.ProcessAsync(message, CancellationToken.None)).Retryable.Should().BeTrue();
+        world.Spe.Setup(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Test: SPE read failed."));
+
+        (await world.Worker.ProcessAsync(message with { Attempt = 2 }, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        world.JobUpdates[^1].Status.Should().Be(Completed);
+    }
+
+    [Fact(DisplayName = "#4857: an add whose earlier attempt never reached the create step still creates its attachments")]
+    public async Task TheRetryOfAnAddThatDidNothing_Creates()
+    {
+        var world = TwoAttachments();
+
+        var outcome = await world.Worker.ProcessAsync(
+            world.Message(world.Payload([S.SameName, Other], attachmentsOnly: true)) with { Attempt = 2 }, CancellationToken.None);
+
+        outcome.IsSuccess.Should().BeTrue();
+        world.Created.Should().HaveCount(2);
+        world.JobUpdates[^1].Status.Should().Be(Completed);
+    }
+
+    [Fact(DisplayName = "#4857: an add delivered again queues the jobs of its own saved attachments, not of the email's older ones")]
+    public async Task AnAddDeliveredAgain_LeavesOlderAttachmentsAlone()
+    {
+        var world = TwoAttachments();
+        world.SeedOldRuleChild(S.SameName, S.First);
+        world.SeedOldRuleChild(Other, S.Second);
+
+        (await world.Worker.ProcessAsync(
+            world.Message(world.Payload([Other], attachmentsOnly: true)) with { DeliveryCount = 2 }, CancellationToken.None)).IsSuccess.Should().BeTrue();
+
+        var own = world.Children().Single(c => c.FileName == Other).Id;
+        ProfileJobs(world).Select(j => j.SubjectId).Should().Equal(own);
+        IndexJobs(world).Select(r => r.DocumentId).Should().Equal(own);
+    }
+
+    [Fact(DisplayName = "#4857: a renamed attachment is indexed under its file name, which has the type")]
+    public async Task ARenamedAttachment_IsIndexedUnderItsFileName()
+    {
+        var world = TwoAttachments();
+        Refuse(world, "profile", times: 1);
+        var message = world.Message(world.Payload(selection: null));
+        await world.Worker.ProcessAsync(message, CancellationToken.None);
+        world.Children()[0].Name = "Quarterly report";
+
+        await world.Worker.ProcessAsync(message with { Attempt = 2 }, CancellationToken.None);
+
+        IndexJobs(world).Should().OnlyContain(r => r.FileName == S.SameName || r.FileName == Other);
     }
 
     [Theory(DisplayName = "#4857: when a retry cannot read the saved attachments, it is not taken for done")]
@@ -144,6 +210,8 @@ public class UploadFinalizationAttachmentsUnfinishedTests
         var message = world.Message(world.Payload(attachmentsOnly ? [S.SameName, Other] : null, attachmentsOnly));
         await world.Worker.ProcessAsync(message, CancellationToken.None);
         world.Documents.Setup(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Test: Dataverse did not answer."));
+        world.Documents.Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("Test: Dataverse did not answer."));
 
         (await world.Worker.ProcessAsync(message with { Attempt = 2 }, CancellationToken.None)).Retryable.Should().BeTrue();
@@ -187,6 +255,56 @@ public class UploadFinalizationAttachmentsUnfinishedTests
 
         world.JobUpdates[^1].Status.Should().Be(Failed);
         world.JobUpdates[^1].ErrorMessage.Should().Contain(Gone);
+    }
+
+    [Theory(DisplayName = "#4857: of two ticked attachments of one name, the one without content is reported; the other is saved")]
+    [InlineData("a2", "a1", "a2")]
+    [InlineData("unknown", "a1", "unknown")]
+    [InlineData("a2", "a2")]
+    public async Task OneOfTwoOfOneNameWithoutContent_IsReported(string lost, params string[] ticked)
+    {
+        var world = new S.World(S.Attachment("a1", S.SameName, S.First), S.Attachment("a2", S.SameName, []));
+        var email = EmailAttachmentAddPlanner.WithSelectionResolved(world.EmailMetadata with
+        {
+            SelectedAttachments = ticked.Select(id => new SelectedAttachmentReference { AttachmentId = id, FileName = S.SameName }).ToList(),
+        });
+        email.SelectedWithoutContent.Should().Equal([S.SameName], $"{lost} selects nothing");
+        var payload = JsonSerializer.SerializeToNode(
+            world.Payload(null, selectedAttachments: EmailAttachmentAddPlanner.ResolveRequestPicks(email)))!.AsObject();
+        payload["EmailMetadata"]!["SelectedWithoutContent"] = JsonSerializer.SerializeToNode(email.SelectedWithoutContent);
+
+        (await world.Worker.ProcessAsync(world.Message(JsonSerializer.SerializeToElement(payload)), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+
+        world.Created.Should().HaveCount(ticked.Contains("a1") ? 1 : 0, "never another file of the same name");
+        world.JobUpdates[^1].Status.Should().Be(Failed);
+        world.JobUpdates[^1].ErrorMessage.Should().Be($"Not added: {S.SameName}");
+    }
+
+    [Fact(DisplayName = "#4857: a ticked attachment of a repeated name whose bytes the stored email does not have is reported")]
+    public async Task APickNoPartHas_IsReported()
+    {
+        var world = new S.World(S.Attachment("a1", S.SameName, S.First), S.Attachment("a2", S.SameName, S.Second));
+        var picks = new List<SelectedAttachmentPayload>
+        {
+            new() { FileName = S.SameName, ContentSha256 = EmlMimeParts.Sha256Hex(S.First) },
+            new() { FileName = S.SameName, ContentSha256 = EmlMimeParts.Sha256Hex([1, 2, 3]) },
+        };
+
+        await world.Worker.ProcessAsync(world.Message(world.Payload(null, selectedAttachments: picks)), CancellationToken.None);
+
+        world.Created.Should().ContainSingle();
+        world.JobUpdates[^1].ErrorMessage.Should().Be($"Not added: {S.SameName}");
+    }
+
+    [Theory(DisplayName = "#4857: a name ticked more often than the email holds it is not in it; one it holds is")]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public void PickedMoreOftenThanHeld(int times, bool lost)
+    {
+        var part = new EmailAttachmentInfo { AttachmentId = Guid.NewGuid(), FileName = S.SameName, MimeType = "application/pdf" };
+
+        EmailAttachmentAddPlanner.NamesNotIn([part], Enumerable.Repeat(S.SameName, times)).Should().HaveCount(lost ? 1 : 0);
     }
 
     [Fact(DisplayName = "#4857: with another attachment that can still be saved, the job is retried and then names only the lost one")]

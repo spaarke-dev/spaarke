@@ -51,6 +51,12 @@ public class DocumentAttachmentDetailsStagingTests
     public void AMimeTypeItsColumnCannotHold_IsLeftOut(int length, bool staged) =>
         Stage(Minimal() with { MimeType = new string('a', length) }).Contains("sprk_mimetype").Should().Be(staged);
 
+    [Theory]
+    [InlineData(10, true)]
+    [InlineData(11, false)]
+    public void AFileTypeItsColumnCannotHold_IsLeftOut(int length, bool staged) =>
+        Stage(Minimal() with { FileType = new string('a', length) }).Contains("sprk_filetype").Should().Be(staged);
+
     [Fact]
     public void UnknownDetails_StageNoColumn() =>
         Stage(Minimal()).Attributes.Keys.Should().BeEquivalentTo(

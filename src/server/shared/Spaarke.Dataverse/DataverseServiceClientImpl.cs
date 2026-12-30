@@ -695,11 +695,12 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         document["sprk_documenttype"] = new OptionSetValue(details.DocumentType);
         document["sprk_relationshiptype"] = new OptionSetValue(details.RelationshipType);
 
-        // A received email may declare any type: one the column cannot hold is left out, never a reason to lose the attachment.
+        // A received email may declare any type and any extension: one the column cannot hold is left out, never a reason to lose the
+        // attachment.
         if (details.MimeType is { Length: <= MimeTypeColumnLength } mimeType)
             document["sprk_mimetype"] = mimeType;
-        if (details.FileType is not null)
-            document["sprk_filetype"] = details.FileType;
+        if (details.FileType is { Length: <= FileTypeColumnLength } fileType)
+            document["sprk_filetype"] = fileType;
         if (details.ParentFileName is not null)
             document["sprk_parentfilename"] = details.ParentFileName;
         if (details.ParentGraphItemId is not null)
@@ -711,6 +712,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     }
 
     private const int MimeTypeColumnLength = 100;
+    private const int FileTypeColumnLength = 10;
 
     // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.
     private const string DocumentIsEmailArchiveColumn = "sprk_isemailarchive";

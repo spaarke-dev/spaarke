@@ -776,8 +776,16 @@ public class EmailAttachmentAddPlanner
             SelectedAttachments = ResolveRequestPicks(email)!
                 .Select(p => new SelectedAttachmentReference { FileName = p.FileName, ContentSha256 = p.ContentSha256 })
                 .ToList(),
+            SelectedWithoutContent = selected.Where(e => !string.IsNullOrEmpty(e.AttachmentId) && ResolvesToNothing(email, e))
+                .Select(e => RequestAttachmentOf(email, e)?.FileName ?? e.FileName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .ToList(),
         };
     }
+
+    /// <summary>#4857: whether <see cref="ResolveRequestPicks"/> selects nothing for <paramref name="entry"/>, which the user ticked.</summary>
+    private static bool ResolvesToNothing(EmailMetadata email, SelectedAttachmentReference entry) =>
+        ResolveRequestPicks(email with { SelectedAttachments = [entry] }) is { Count: 0 };
 
     private static AttachmentReference? RequestAttachmentOf(EmailMetadata email, SelectedAttachmentReference entry) =>
         email.Attachments?.FirstOrDefault(a => string.Equals(a.AttachmentId, entry.AttachmentId, StringComparison.Ordinal));
@@ -1114,14 +1122,29 @@ public class EmailAttachmentAddPlanner
 
     /// <summary>
     /// #4857: the names in <paramref name="selection"/> that <paramref name="stored"/> (every part of the <c>.eml</c>, the ones the
-    /// noise filter drops too) does not hold, or holds fewer times than they were picked. No attempt can save them.
+    /// noise filter drops too) does not hold, or holds fewer times than they were picked, and those of <paramref name="picks"/> with a
+    /// repeated name whose bytes no part of that name has. No attempt can save them.
     /// </summary>
-    internal static IReadOnlyList<string> NamesNotIn(IReadOnlyList<EmailAttachmentInfo> stored, IEnumerable<string>? selection) =>
-        (selection ?? [])
+    internal static IReadOnlyList<string> NamesNotIn(
+        IReadOnlyList<EmailAttachmentInfo> stored,
+        IEnumerable<string>? selection,
+        IReadOnlyCollection<SelectedAttachmentPayload>? picks = null)
+    {
+        List<EmailAttachmentInfo> Named(string name) =>
+            stored.Where(a => string.Equals(a.FileName, name, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        return (selection ?? [])
             .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .Where(name => name.Count() > stored.Count(a => string.Equals(a.FileName, name.Key, StringComparison.OrdinalIgnoreCase)))
+            .Where(name => name.Count() > Named(name.Key).Count)
             .Select(name => name.Key)
+            .Concat((picks ?? [])
+                .Where(pick => !string.IsNullOrEmpty(pick.ContentSha256)
+                    && Named(pick.FileName) is { Count: > 1 } parts
+                    && !parts.Any(a => string.Equals(ContentSha256(a), pick.ContentSha256, StringComparison.OrdinalIgnoreCase)))
+                .Select(pick => pick.FileName))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
 
     /// <summary>
     /// Whether <paramref name="child"/> is the saved document of the attachment named <paramref name="attachmentFileName"/>:

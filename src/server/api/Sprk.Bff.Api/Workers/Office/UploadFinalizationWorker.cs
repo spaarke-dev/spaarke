@@ -547,36 +547,29 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         await UpdateJobStatusAsync(message.JobId, JobStatus.Running, "AddingAttachments", 50, cancellationToken);
 
-        var (notCreatedByContent, unfinished) = await ProcessEmailAttachmentsAsync(
-            driveId,
-            itemId,
-            emlDocumentId,
-            payload,
-            message.UserId,
-            message.JobId,
-            cancellationToken,
-            isRetry: message.MayHaveRunBefore,
-            mayCreate: message.Attempt <= 1);
-        if (unfinished.Count > 0 && message.Attempt < message.MaxAttempts)
+        // #4857: an earlier run that ended with jobs not queued left what remains. Only those jobs are queued: what it did not create
+        // stays the user's to add again, never created later from this message.
+        var remains = message.MayHaveRunBefore ? await AddRemainderAsync(message.IdempotencyKey, cancellationToken) : null;
+        IReadOnlyList<string> notCreated;
+        IReadOnlyList<SavedAttachment> unfinished;
+        if (remains is not null)
         {
-            // #4857: retried for the jobs only; what was not created stays the user's to add again, as before.
-            return JobOutcome.Failure("OFFICE_012", UnfinishedMessage(unfinished.Count), retryable: true);
+            notCreated = remains.NotCreated;
+            unfinished = await QueueRemainingJobsAsync(remains.Unfinished, cancellationToken);
         }
-
-        // Task 141 review (F2): the create loop above logs and swallows a failed attachment (an SPE upload or row create that
-        // failed, an owner team that could not be resolved), so whether the add worked is read from what is STORED: every name
-        // it was queued with must now have a child under the .eml. Task 145: a REPEATED name already had a child before this
-        // add, so the name check cannot see it; the create step reports each such attachment it did not create (a failed
-        // upload or create, a saved state it could not read, a pick no stored part matches, or a fault before the loop).
-        var queuedNames = payload.EmailMetadata?.SelectedAttachments?.Select(p => p.FileName).ToList()
-            ?? payload.EmailMetadata?.SelectedAttachmentFileNames;
-        var notCreated = (await AttachmentNamesWithoutAChildAsync(emlDocumentId, queuedNames, cancellationToken))
-            .Concat(notCreatedByContent)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        else
+        {
+            (notCreated, unfinished) = await AddAttachmentsAsync(message, payload, driveId, itemId, emlDocumentId, cancellationToken);
+        }
 
         if (unfinished.Count > 0)
         {
+            await SetAddRemainderAsync(message.IdempotencyKey, new AddRemainder(notCreated, unfinished), cancellationToken);
+            if (message.Attempt < message.MaxAttempts)
+            {
+                return JobOutcome.Failure("OFFICE_012", UnfinishedMessage(unfinished.Count), retryable: true);
+            }
+
             _logger.LogError(
                 "Attachments-only finalization for job {JobId}: the AI jobs of {Count} attachment(s) of document {DocumentId} were not queued",
                 message.JobId, unfinished.Count, emlDocumentId);
@@ -588,7 +581,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 cancellationToken,
                 emlDocumentId,
                 errorCode: "OFFICE_012",
-                errorMessage: AttachmentsMessage(notCreated, unfinished));
+                errorMessage: AttachmentsMessage(notCreated, unfinished.Select(a => a.Name).ToList()));
             return JobOutcome.Failure("OFFICE_012", UnfinishedMessage(unfinished.Count), retryable: false);
         }
 
@@ -632,6 +625,97 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         return JobOutcome.Success();
     }
+
+    /// <summary>The add itself: what it did not create, and what it saved without its AI jobs.</summary>
+    private async Task<(IReadOnlyList<string> NotCreated, IReadOnlyList<SavedAttachment> Unfinished)> AddAttachmentsAsync(
+        OfficeJobMessage message,
+        UploadFinalizationPayload payload,
+        string driveId,
+        string itemId,
+        Guid emlDocumentId,
+        CancellationToken cancellationToken)
+    {
+        var (notCreatedByContent, unfinished) = await ProcessEmailAttachmentsAsync(
+            driveId,
+            itemId,
+            emlDocumentId,
+            payload,
+            message.UserId,
+            message.JobId,
+            cancellationToken,
+            isRetry: message.MayHaveRunBefore);
+
+        // Task 141 review (F2): the create loop above logs and swallows a failed attachment (an SPE upload or row create that
+        // failed, an owner team that could not be resolved), so whether the add worked is read from what is STORED: every name
+        // it was queued with must now have a child under the .eml. Task 145: a REPEATED name already had a child before this
+        // add, so the name check cannot see it; the create step reports each such attachment it did not create (a failed
+        // upload or create, a saved state it could not read, a pick no stored part matches, or a fault before the loop).
+        var notCreated = (await AttachmentNamesWithoutAChildAsync(emlDocumentId, SelectedNames(payload), cancellationToken))
+            .Concat(notCreatedByContent)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return (notCreated, unfinished);
+    }
+
+    /// <summary>The names of the attachments a payload selects, or <see langword="null"/> for every one.</summary>
+    private static IReadOnlyList<string>? SelectedNames(UploadFinalizationPayload payload) =>
+        payload.EmailMetadata?.SelectedAttachments?.Select(p => p.FileName).ToList()
+            ?? payload.EmailMetadata?.SelectedAttachmentFileNames;
+
+    /// <summary>#4857: a saved attachment whose profile or index job is not queued.</summary>
+    private sealed record SavedAttachment(Guid DocumentId, string Name);
+
+    /// <summary>#4857: what a run of an add left: the names it did not create, and the saved attachments without their jobs.</summary>
+    private sealed record AddRemainder(IReadOnlyList<string> NotCreated, IReadOnlyList<SavedAttachment> Unfinished);
+
+    private static string AddRemainderKey(string idempotencyKey) => $"{idempotencyKey}:add-remainder";
+
+    /// <summary>What an earlier run of this add left. Kept beside the processed mark, so it is also there when the broker delivers the
+    /// same message again because its retry could not be sent.</summary>
+    private async Task<AddRemainder?> AddRemainderAsync(string idempotencyKey, CancellationToken cancellationToken) =>
+        await _cache.GetAsync<string>(
+            GetTenantIdForCache(), resource: ProcessedMarkResource, id: AddRemainderKey(idempotencyKey), version: ProcessedMarkVersion,
+            ct: cancellationToken) is { Length: > 0 } json
+            ? JsonSerializer.Deserialize<AddRemainder>(json, JsonOptions)
+            : null;
+
+    private Task SetAddRemainderAsync(string idempotencyKey, AddRemainder remainder, CancellationToken cancellationToken) =>
+        _cache.SetAsync<string>(
+            GetTenantIdForCache(), resource: ProcessedMarkResource, id: AddRemainderKey(idempotencyKey), version: ProcessedMarkVersion,
+            value: JsonSerializer.Serialize(remainder, JsonOptions), ttl: IdempotencyKeyTtl, ct: cancellationToken);
+
+    /// <summary>Queues the jobs of <paramref name="attachments"/> from their rows as they are now; a deleted one needs none.</summary>
+    /// <returns>Those still not queued, or whose row could not be read.</returns>
+    private async Task<IReadOnlyList<SavedAttachment>> QueueRemainingJobsAsync(
+        IReadOnlyList<SavedAttachment> attachments, CancellationToken cancellationToken)
+    {
+        var left = new List<SavedAttachment>();
+        foreach (var attachment in attachments)
+        {
+            try
+            {
+                if (await _documentService.GetDocumentAsync(attachment.DocumentId.ToString(), cancellationToken) is { } row
+                    && !await QueueJobsOfAsync(row, cancellationToken))
+                {
+                    left.Add(attachment);
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "Could not read attachment document {DocumentId} to queue its AI jobs", attachment.DocumentId);
+                left.Add(attachment);
+            }
+        }
+
+        return left;
+    }
+
+    /// <summary>Queues the profile and index jobs of a saved attachment. True also when its row has no file to read.</summary>
+    private async Task<bool> QueueJobsOfAsync(DocumentEntity row, CancellationToken cancellationToken) =>
+        !Guid.TryParse(row.Id, out var documentId)
+        || string.IsNullOrEmpty(row.GraphDriveId) || string.IsNullOrEmpty(row.GraphItemId)
+        || await QueueAttachmentJobsAsync(
+            documentId, row.GraphDriveId, row.GraphItemId, row.FileName ?? row.Name ?? string.Empty, cancellationToken);
 
     /// <summary>
     /// Task 141 review (F2): the names in <paramref name="queuedNames"/> that have no child document under
@@ -1334,8 +1418,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// part, and — when the run stopped before deciding (the <c>.eml</c> could not be read, or a fault) — every queued pick that
     /// carries a hash. Decided from what this run did, never by re-reading an attachment's stream after its upload. Empty on a
     /// first save. #4857: and the saved attachments whose profile or index job could not be queued (a first save throws those too).</returns>
-    /// <param name="mayCreate">#4857: false on the retry of an add, which only queues the jobs of what is saved.</param>
-    private async Task<(IReadOnlyList<string> NotCreated, IReadOnlyList<string> Unfinished)> ProcessEmailAttachmentsAsync(
+    private async Task<(IReadOnlyList<string> NotCreated, IReadOnlyList<SavedAttachment> Unfinished)> ProcessEmailAttachmentsAsync(
         string driveId,
         string itemId,
         Guid parentDocumentId,
@@ -1343,8 +1426,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         string userId,
         Guid jobId,
         CancellationToken cancellationToken,
-        bool isRetry = false,
-        bool mayCreate = true)
+        bool isRetry = false)
     {
         _logger.LogInformation(
             "Processing email attachments for document {DocumentId}",
@@ -1353,12 +1435,14 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         // Task 145 (review S1): what an add did not create that the caller's name check cannot see (see the returns).
         var notCreated = new List<string>();
         var hashedPicks = new List<string>();
-        var unfinished = new List<string>(); // #4857: saved, but a profile or index job is not queued
-        IReadOnlyList<string> notInEml = []; // #4857: ticked, but the stored .eml has no such part: no attempt can save it
+        var unfinished = new List<SavedAttachment>(); // #4857: saved, but a profile or index job is not queued
+        // #4857: ticked, but the stored .eml has no such part: no attempt can save it.
+        IReadOnlyList<string> notInEml = payload.EmailMetadata?.SelectedWithoutContent ?? [];
         var notSavedOnFirstSave = new List<string>();
         if (isRetry)
         {
-            unfinished.AddRange(await QueueJobsOfSavedAttachmentsAsync(parentDocumentId, cancellationToken));
+            unfinished.AddRange(await QueueJobsOfSavedAttachmentsAsync(
+                parentDocumentId, payload.AttachmentsOnly ? SelectedNames(payload) : null, cancellationToken));
         }
 
         var nothingStoredYet = true;
@@ -1388,7 +1472,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 _logger.LogInformation(
                     "User deselected all attachments for document {DocumentId} - no attachment Documents will be created",
                     parentDocumentId);
-                return ([], unfinished); // Skip all attachment processing
+                return Done(); // Skip all attachment processing
             }
 
             // Task 172: the .eml may have moved since the save queued this message. The attachments still go where the save chose.
@@ -1431,11 +1515,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 // Task 145: a hashed pick no stored part matches is never guessed, and never created.
                 notCreated.AddRange(chosen.UnmatchedPicks.Where(p => !string.IsNullOrEmpty(p.ContentSha256)).Select(p => p.FileName));
             }
-
             else
             {
-                notInEml = EmailAttachmentAddPlanner.NamesNotIn(
-                    attachments, picks?.Select(p => p.FileName) ?? payload.EmailMetadata?.SelectedAttachmentFileNames);
+                notInEml = NotCreatedNames(notInEml.Concat(EmailAttachmentAddPlanner.NamesNotIn(attachments, SelectedNames(payload), picks)));
             }
 
             if (attachments.Count == 0)
@@ -1493,11 +1575,6 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     parentDocumentId, filteredAttachments.Count - decision.ToAdd.Count - decision.Undecided.Count, decision.ToAdd.Count,
                     decision.Undecided.Count);
                 filteredAttachments = decision.ToAdd;
-                if (!mayCreate)
-                {
-                    notCreated.AddRange(filteredAttachments.Select(a => a.FileName));
-                    filteredAttachments = [];
-                }
             }
 
             _logger.LogInformation(
@@ -1627,7 +1704,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                             payload, CarriedEmailFiling(null, relatedCommunicationId, emailFiling, out _));
                     }
 
-                    var finished = await ProcessSingleAttachmentAsync(
+                    var withoutJobs = await ProcessSingleAttachmentAsync(
                         attachment,
                         storedName,
                         documentName,
@@ -1647,9 +1724,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                         cancellationToken,
                         payload.CreatedByPersonId, // task 146 c1-r1 — the saving user
                         emailFiling); // task 155c — the parent .eml's filing, decided by the save
-                    if (!finished)
+                    if (withoutJobs is { } childId)
                     {
-                        unfinished.Add(attachment.FileName);
+                        unfinished.Add(new SavedAttachment(childId, attachment.FileName));
                     }
 
                     uploadedCount++;
@@ -1702,19 +1779,21 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         }
 
         // An add reports; a first save with anything left fails (#4848, #4857).
-        (IReadOnlyList<string>, IReadOnlyList<string>) Done() =>
+        (IReadOnlyList<string>, IReadOnlyList<SavedAttachment>) Done() =>
             payload.AttachmentsOnly || notSavedOnFirstSave.Count + notInEml.Count + unfinished.Count == 0
                 ? (NotCreatedNames(notCreated), unfinished)
-                : throw NotSaved(notSavedOnFirstSave, notInEml, unfinished);
+                : throw NotSaved(notSavedOnFirstSave, notInEml, unfinished.Select(a => a.Name).ToList());
     }
 
     /// <summary>
-    /// #4857: queues the profile and index jobs of every attachment the <c>.eml</c> already has. An earlier run may have saved one and
-    /// ended before its jobs were queued. A job queued twice does nothing: its key is the document's, or the file's.
+    /// #4857: queues the profile and index jobs of the attachments the <c>.eml</c> already has: of every one, or (an add) of those with
+    /// one of <paramref name="names"/>. An earlier run may have saved one and ended before its jobs were queued. A job queued twice does
+    /// nothing: its key is the document's, or the file's.
     /// </summary>
-    /// <returns>The names of the attachments whose jobs were not queued.</returns>
+    /// <returns>The attachments whose jobs were not queued.</returns>
     /// <exception cref="AttachmentsNotSavedException">The attachments could not be read; an add fails with it too, and is retried.</exception>
-    private async Task<IReadOnlyList<string>> QueueJobsOfSavedAttachmentsAsync(Guid emlDocumentId, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<SavedAttachment>> QueueJobsOfSavedAttachmentsAsync(
+        Guid emlDocumentId, IReadOnlyList<string>? names, CancellationToken cancellationToken)
     {
         List<DocumentEntity> children;
         try
@@ -1726,15 +1805,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             throw new AttachmentsNotSavedException("The email's saved attachments could not be read, so what they still need is not known.", ex);
         }
 
-        var unfinished = new List<string>();
-        foreach (var child in children)
+        var unfinished = new List<SavedAttachment>();
+        foreach (var child in children.Where(c => names is null || names.Any(name => EmailAttachmentAddPlanner.IsAlreadySaved(c, name))))
         {
-            var name = EmailAttachmentAddPlanner.AttachmentNameOf(child) ?? string.Empty;
-            if (Guid.TryParse(child.Id, out var childId)
-                && !string.IsNullOrEmpty(child.GraphDriveId) && !string.IsNullOrEmpty(child.GraphItemId)
-                && !await QueueAttachmentJobsAsync(childId, child.GraphDriveId, child.GraphItemId, name, cancellationToken))
+            if (!await QueueJobsOfAsync(child, cancellationToken))
             {
-                unfinished.Add(name);
+                unfinished.Add(new SavedAttachment(Guid.Parse(child.Id), EmailAttachmentAddPlanner.AttachmentNameOf(child) ?? string.Empty));
             }
         }
 
@@ -2070,7 +2146,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     /// <see cref="SpeUploadPath.AttachmentDocumentName"/>): the attachment's own name, with <paramref name="storedName"/>'s " (n)"
     /// when the name repeats. <c>sprk_filename</c> stays the attachment's own name.</param>
     /// <returns>#4857: whether its profile and index jobs were queued. The document itself is complete once this returns.</returns>
-    private async Task<bool> ProcessSingleAttachmentAsync(
+    /// <returns>#4857: the created document when its profile or index job was not queued; otherwise <see langword="null"/>.</returns>
+    private async Task<Guid?> ProcessSingleAttachmentAsync(
         EmailAttachmentInfo attachment,
         string storedName,
         string documentName,
@@ -2094,7 +2171,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         {
             _logger.LogWarning("An attachment (extension {Extension}) of document {DocumentId} has no content, skipping",
                 UploadSessionManager.ExtensionOf(attachment.FileName), parentDocumentId);
-            return true;
+            return null;
         }
 
         // Reset stream position
@@ -2207,7 +2284,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             "Created child document {ChildDocumentId} for an attachment (extension {Extension}, parent: {ParentDocumentId})",
             childDocumentId, UploadSessionManager.ExtensionOf(attachment.FileName), parentDocumentId);
 
-        return await QueueAttachmentJobsAsync(childDocumentId, driveId, fileHandle.Id, attachment.FileName, cancellationToken);
+        return await QueueAttachmentJobsAsync(childDocumentId, driveId, fileHandle.Id, attachment.FileName, cancellationToken)
+            ? null
+            : childDocumentId;
     }
 
     /// <summary>

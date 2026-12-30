@@ -209,6 +209,14 @@ public class UploadFinalizationSameNameAttachmentsTests
                         return (IEnumerable<DocumentEntity>)_documents.Where(d => d.ParentDocumentId == parentId.ToString()).ToList();
                 });
 
+            documents
+                .Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string id, CancellationToken _) =>
+                {
+                    lock (_gate)
+                        return _documents.FirstOrDefault(d => d.Id == id);
+                });
+
             var gcf = Mock.Of<IGraphClientFactory>();
             var spe = new Mock<SpeFileStore>(
                 MockBehavior.Loose,
