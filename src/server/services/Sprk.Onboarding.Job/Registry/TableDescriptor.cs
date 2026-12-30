@@ -84,9 +84,14 @@ public sealed record ParentLookup
 
     /// <summary>
     /// True when a row loads without this lookup, with a warning, where its parent is missing, is more than one, or is rejected (D-ON-30).
-    /// Every other lookup rejects the row. Only on a <see cref="Deferred"/> lookup, and never on one that files the row.
+    /// Every other lookup rejects the row. Only on a <see cref="Deferred"/> lookup, never on one that files the row, and never on a table
+    /// with record rules: they judge a row before it is known which of its parents are rejected.
     /// </summary>
     public bool Optional { get; init; }
+
+    /// <summary>What follows for a record without this lookup, in words for the person who approves a load. Every
+    /// <see cref="Optional"/> lookup has it, and no other.</summary>
+    public string? WithoutIt { get; init; }
 
     /// <summary>Whether the target table loads before this one: the lookup is filled at create, from rows of the same load.</summary>
     [JsonIgnore]

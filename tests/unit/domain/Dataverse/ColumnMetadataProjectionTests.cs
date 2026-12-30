@@ -150,6 +150,15 @@ public sealed class ColumnMetadataProjectionTests
         DataverseServiceClientImpl.TableAuditMetadataOf(null).Should().Be(new TableAuditMetadata(null, null));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(ColumnMetadata.Calculated)]
+    [InlineData(ColumnMetadata.Rollup)]
+    public void WhereAColumnsValueComesFrom_IsCarried(int? source) =>
+        DataverseServiceClientImpl.ColumnMetadataOf(Entity(new DecimalAttributeMetadata { LogicalName = "sprk_total", SourceType = source }))["sprk_total"]
+            .SourceType.Should().Be(source);
+
     private static EntityMetadata Entity(params AttributeMetadata[] attributes)
     {
         var entity = new EntityMetadata { LogicalName = "sprk_matter" };

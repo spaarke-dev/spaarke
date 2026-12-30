@@ -41,7 +41,7 @@ public class OptionalParentTests
         scene.Lines.Should().Equal($"{Clients} 0 1 f1 referential warned ONBOARDING_PARENT_MISSING {Main}: neither the batch nor Dataverse has this {People}. {End}");
         scene.Findings.Sections["referential"].ToJsonString().Should().Be(
             """{"tables":{"sprk_organization":{"rows":3,"rejected":0,"findings":[]}"""
-            + ""","sprk_matter":{"rows":1,"rejected":0,"findings":[]}},"rejectedParents":{"tables":{}},"loadedWithout":{"tables":{"sprk_organization":{"sprk_primarycontact1":1}}}}""");
+            + ""","sprk_matter":{"rows":1,"rejected":0,"findings":[]}},"rejectedParents":{"tables":{}},"loadedWithout":{"tables":{"sprk_organization":{"sprk_primarycontact1":{"rows":1,"withoutIt":"E-mails to the organization go to main contact 2. Without both, reminders have no address to fall back on."}}}}}""");
         scene.Findings.Warned(Clients).Should().Be(1);
     }
 

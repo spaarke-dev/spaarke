@@ -894,7 +894,7 @@ jobs:
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/CustomerOwnerTeams/CustomerOwnerTeamsProcedure.cs
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/DataverseAppUserGraphParity/DataverseWebApiAppUserCreator.cs
-            config/secure-record-owner-role.json config/external-collaborator-role.json
+            config/secure-record-owner-role.json config/external-collaborator-role.json config/onboarding-migration-role.json
             .github/workflows/ci-standalone-checks.yml
           )
           if [ -n "$base" ] && git diff --quiet "$base" HEAD -- "${paths[@]}"; then
