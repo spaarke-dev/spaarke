@@ -26,7 +26,13 @@ Scratch folder: `C:/Users/ralph/AppData/Local/Temp/claude/s/842711544126/scratch
 - IP: all counts 0 at 04:22Z, held items included; it repeats them on my message a few minutes before the Console; nobody creates or changes a right between Console and server.
 - Open question to uac-r2: does the Console go back to `58a80c01f2` together with the server in a step back to 111 (IP and rules-engine: yes; uac-r2 wrote: Console stays). ebilling: a step back is possible (read from the code); if 111 then stays long, tell it which versions were re-dated.
 
-**Console:** red on master since #4897; fix is code-reuse's #4941 (one test line), it sends the merge SHA. Take the bundle of that push run of `deploy-spaarke-ai.yml`; check that nothing but tests and unrelated files differ from `5c23b8f816` in the Console's sources.
+**State 04:52Z:** server package built; snapshot of 111 in `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`; live pages saved (Console `6d01420a3c3d`). All agreements in, also uac-r2's seal check PASS. BEFORE notices sent for about 05:10Z. Missing: the page builds (`pages112.ps1`), IP's last count (ask a few minutes before; also job type 9/10 rows and `sprk_rulesimulation` rows, to uac-r2 and rules-engine too), settings by name once more. Then `go112.ps1` in the scratch folder does Console, server, read-back, pages.
+
+**Console:** from `79d4084b32382e2d01b1a00619bbd0ace01fe354` (#4941), bundle of run 52679575212, hash `9614c3e0eeeb`; its sources differ from `5c23b8f816` by one test. rules-engine confirmed the pair.
+
+**After the pages (rules-engine asks):** open one ordinary event in the side pane, change a harmless field on an own test record, save.
+
+**Step back takes back:** server 111, Console `58a80c01f2`, IP's three pages, EventDetailSidePane, SmartTodo; `bff_auth.js` only for a sign-in fault. There is only one `bff_auth.js` on dev.
 
 **Order:** BEFORE notices (people save Compose drafts as documents, nobody in the Console), idle checks (engine, intake, import batches, queues), snapshot of 111, save every live page, Console, server, read-back, then `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` (dry run must show the page only), both `bff_auth.js`, SmartTodo, EventDetailSidePane (did not change since `482ccab81a`: compare first). If the server does not come up: the Console goes back too. Not between 06:00Z and 07:00Z if mcp-r3's memory test runs.
 
