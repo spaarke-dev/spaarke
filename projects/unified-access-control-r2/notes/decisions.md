@@ -3968,3 +3968,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 rules PR 4968 (405ap S3): AGREE at 67adcf46f26f5bbb69a1e86982133a561743b5c7 by reading. Landed SHA to come.
 - 2026-12-30 dev build 113 watch passed 08:33Z to 09:05Z (Release coordinator). Not proven, no traffic: re-file, email with attachment (4944), message sent (4952).
 - 2026-12-30 consolidation-r1 PR 4970: read at 84ed554f77fb84875785788398a735b26fcaf37a, one small fix asked, AGREE follows on the new SHA.
+- 2026-12-30 consolidation-r1 PR 4970: AGREE at e1f9cee8419dfcd3c4eb141b74d907499c3de271 by reading. Landed SHA to come.
