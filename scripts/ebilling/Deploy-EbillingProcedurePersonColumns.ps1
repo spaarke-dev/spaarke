@@ -26,6 +26,9 @@
       -Verify       read only, exit 0 = pass, 1 = a gap (each named): the columns, and auditing on the three tables, without which an
                     earlier person is not kept. The locks have their own -Verify.
 
+    IF A RUN STOPS after its last change but before the publish, the next run finds nothing to change and does not publish, and -Verify does not
+    notice. Then publish sprk_procedure, sprk_procedureversion and sprk_ratecard by hand.
+
     A same-name column of another type or target STOPS the script with exit code 2 (nothing is altered). Auth: the operator's own az CLI identity.
 
 .PARAMETER EnvironmentUrl
