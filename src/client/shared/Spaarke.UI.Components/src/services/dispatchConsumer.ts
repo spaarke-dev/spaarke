@@ -194,6 +194,8 @@ export interface AnalysisChunk {
   summary?: string;
   /** Error message on "error". Never forwarded to the bus (ADR-019). */
   error?: string;
+  /** Stable code of the error, when the server names one. */
+  errorCode?: string;
   /**
    * Next-step consumer chips on "chips" (G-P1 UAT fix, 2026-07-05 — the
    * dispatched Binding's `sprk_chiptransitions`, unified EventChip wire shape).
@@ -399,6 +401,17 @@ export class DispatchPreconditionError extends Error {
   }
 }
 
+/** Thrown when the server refuses or fails a dispatch. `code` is the server's `errorCode`, for the host to choose its text by. */
+export class DispatchFailedError extends Error {
+  constructor(
+    message: string,
+    public readonly code?: string
+  ) {
+    super(message);
+    this.name = 'DispatchFailedError';
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Implementation
 // ---------------------------------------------------------------------------
@@ -430,7 +443,10 @@ async function mapDispatchHttpError(response: Response): Promise<Error> {
   } catch {
     // Non-JSON body — keep fallback errorCode.
   }
-  return new Error(`dispatchConsumer: dispatch failed (status=${response.status}, errorCode=${errorCode})`);
+  return new DispatchFailedError(
+    `dispatchConsumer: dispatch failed (status=${response.status}, errorCode=${errorCode})`,
+    errorCode
+  );
 }
 
 /**
@@ -504,6 +520,7 @@ export function createConsumerDispatcher(deps: ConsumerDispatchDeps): DispatchCo
     let started = false;
     let sawComplete = false;
     let sawError = false;
+    let streamErrorCode: string | undefined;
     // G-P1 UAT fix (2026-07-05): capture the terminal result + next-step chips so
     // hosts can render the dispatched output in the CONVERSATION surface and keep
     // the chip strip alive after a click (chips previously arrived only on the
@@ -647,6 +664,7 @@ export function createConsumerDispatcher(deps: ConsumerDispatchDeps): DispatchCo
             completionStatus: 'declined',
           });
           sawError = true;
+          streamErrorCode = typeof chunk.errorCode === 'string' ? chunk.errorCode : undefined;
           return;
         }
 
@@ -695,7 +713,7 @@ export function createConsumerDispatcher(deps: ConsumerDispatchDeps): DispatchCo
     }
 
     if (sawError) {
-      throw new Error('dispatchConsumer: the capability stream reported an error');
+      throw new DispatchFailedError('dispatchConsumer: the capability stream reported an error', streamErrorCode);
     }
 
     // Defensive: stream ended without a terminal chunk — emit `empty` so
