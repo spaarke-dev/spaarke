@@ -14,7 +14,7 @@
 | **Owner questions** | None open. |
 | **Due from peers** | landed SHA of 4944, 4946, 4949 and #4236; landed SHA of the thread name PR (#4934); rules: 405ap S3, 408b-2 |
 | **Dev steps of "Yes, all three"** | Owner 2026-12-28, dev only: ALL DONE and verified. ebilling's marked publish test on 108 or 109 as Test User 1 (owner signs in): PASSED 2026-12-30; PR 4841 landed 5c23b8f816. Next: marked actions showing the person after the first build with it. |
-| **NEXT ACTION** | Build 112 is live; the Release coordinator watches until 05:40Z and reports. After a clean watch: IP's two locks on dev (IpRightBaseDates, IpRightTypeAndParent): dry runs and -Verify first (every BFF application user must read sprk_parentrightid), then ask the owner here, then -Apply. Peers' marked looks on 112: consolidation-r1 (4928, 4935, 4901, 4915), word-add-in (4924, 4932), ebilling (4841). Own next item: the owner step in ReparentAsync. |
+| **NEXT ACTION** | Build 112 is live; the Release coordinator watches until 05:40Z and reports. After a clean watch: IP's two locks on dev (IpRightBaseDates, IpRightTypeAndParent): dry runs and -Verify first (every BFF application user must read sprk_parentrightid), then ask the owner here, then -Apply. Peers' marked looks on 112: consolidation-r1 (4928, 4935, 4901, 4915), word-add-in (4924, 4932). Own next item: the owner step in ReparentAsync. |
 
 ## Awaited
 1. **Onboarding** (local_88c89de6): 034 design AGREED; slice 8 answered (N/uac-r2-onboarding-034-slice8-2026-12-29.md), 8c landed a1dd845f91; 033, 037, 042 (second pass, with 047's role), 062, 063; live steps on DEV need the owner's go here.
