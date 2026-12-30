@@ -33,6 +33,7 @@ Load when:
 - ✅ **MUST**, inside the BFF, implement handlers as the non-generic `IJobHandler` (`JobType` + `ProcessAsync(JobContract, ct)` → `JobOutcome`)
 - ✅ **MUST**, for a queue consumer outside the BFF (a Function or Container Apps Job), meet the same guarantees in its own runtime without referencing `Sprk.Bff.Api` (ADR-004 A2): the Job Contract JSON envelope (anything else → DLQ), deterministic key + atomic marker + deterministic output locations, `correlationId` propagated, `Completed` / `Failed` / `Poisoned` reported (plus a completion message when the producer waits), `MaxDeliveryCount` → monitored DLQ
 - ✅ **MUST** take an **atomic** per-message claim before the side effect and write a completion marker after it (ADR-004 A1 §4). `IIdempotencyService`'s processing lock is that claim since #984/#4300: one atomic take with an owner; a store fault throws `ProcessingLockUnavailableException`, which is a retry, and so is a refused lock
+- ✅ **MUST**, in a handler that locks under its job id and can run for a minute or more, renew the lock while it works (`ProcessingLockHeartbeat.StartForJob`, disposed before the release), or lock under an owner unique to the delivery: the same owner may take over a lock last taken or renewed a minute ago (`IdempotencyService.OwnerTakeoverAge`), and a refused job is retried after a minute, so its second delivery would run beside the first (#4300). Not mechanised: how long a handler runs cannot be read from its source
 - ✅ **MUST** use deterministic IdempotencyKey patterns
 - ✅ **MUST** set Service Bus `MessageId` = `IdempotencyKey` — but it de-duplicates only where the queue has duplicate detection enabled, a create-time property that is **off** on the BFF queues (ADR-004 A1 §5). Receive-side idempotency is what protects you
 - ✅ **MUST** SHA-256 hash IdempotencyKey values exceeding 128 characters (Service Bus MessageId limit)
@@ -152,13 +153,17 @@ public class AnalysisJobHandler : IJobHandler
 
         try
         {
+            // Keeps the lock young while this delivery works; disposed before the release below.
+            await using var heartbeat = ProcessingLockHeartbeat.StartForJob(
+                _idempotency, job.IdempotencyKey, owner, TimeSpan.FromMinutes(10), _time, _logger, ct);
+
             // Process...
             await _idempotency.MarkEventAsProcessedAsync(job.IdempotencyKey, TimeSpan.FromDays(7), ct);
             return JobOutcome.Success(job.JobId, JobType, DateTimeOffset.UtcNow - started);
         }
         finally
         {
-            await _idempotency.ReleaseProcessingLockAsync(job.IdempotencyKey, owner, ct);
+            await _idempotency.ReleaseProcessingLockAsync(job.IdempotencyKey, owner, CancellationToken.None);
         }
     }
 }
