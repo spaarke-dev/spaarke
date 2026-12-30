@@ -53,16 +53,26 @@ A newest extract, map or validate run that was closed as Failed is never passed 
 
 This holds also for a run that was closed because its batch write was lost: the stage is started again, on an Approved batch with `voidApproval`. Slice 3 adds the check to approve and to the match confirmation; the load's comes with 037. A run is closed on every way a start can fail after step 5, also after a fault, and not on the request's own cancellation.
 
+For slice 3 (uac-r2, 2026-12-30, with the agreement on slice 1):
+
+- Only the request that created the run may start or close it. This is a rule in the code with a test, not only a remark on `CloseUnstartedAsync`.
+- `CloseOpenAsync` on a Running run without an execution: only on `NotFound` from `OnboardingJobStarter.ReadExecutionAsync` and after the wait of the table above.
+- `MayAddRun` is asked before the run is created.
+- Approve and the match confirmation refuse on a newest Failed run before anything can start a stage: the check lands with the route or before it.
+- Each entry in the lists of `StageStartCallerGuardTests` goes to uac-r2.
+- The fallback-team columns of task 049 are on dev before the first start there. That is a live step through uac-r2 and the owner.
+
 Once the route is live, `StageForRunAsync` (the extract's own move) no longer needs to accept a Validated batch: slice 3 narrows it to Staged.
 
 ## 4. The call to Azure
 
 - Target: `OnboardingAdmin:JobResourceId` only, checked at start-up to be a `Microsoft.App/jobs` id. Not configured: 503, nothing written. Token: the BFF's managed identity. No new package.
 - Three calls, the ones task 047's role allows: read the job, start it, list its executions. Pages of the list are followed only on the same host and for the same job, up to a bound.
-- The start body holds `containers` with one container. The API accepts six members for it: `name`, `image`, `command`, `args`, `env`, `resources` (Microsoft Learn, Jobs - Start, version 2026-07-01, read 2026-12-30). All are copied from the job except `args`.
-- Nothing starts when the job has another number of containers than one, an init container, or a container member that the start body cannot carry.
+- The start body holds `containers` with one container. The API accepts six members for it: `name`, `image`, `command`, `args`, `env`, `resources` (Microsoft Learn, Jobs - Start, version 2025-01-01, read 2026-12-30; the same six in 2026-07-01). The BFF uses 2025-01-01, the version `onboarding-job.bicep` deploys the job with; the version and the time limits are constants in `OnboardingJobStarter`, not settings, because the start body is written for that version. All are copied from the job except `args`.
+- Nothing starts when the job has another number of containers than one, an init container, a volume, or a container member that the start body cannot carry. An empty or null member counts as absent.
 - Arguments: `--stage`, the stage, `--batch`, the batch id, `--correlation-id`, the run id: six separate values.
-- 200 or 202: started. After a 202 the execution is looked up by run id; not found gives 202 with `startConfirmed: false`.
+- Once the start is sent, the request's own cancellation no longer ends it, so every start that was sent has an outcome.
+- 200 or 202: started. Without a name in the answer the execution is looked up by run id, four times, three seconds apart; not found gives 202 with `startConfirmed: false`.
 - Refused, failed or timed out: the run is closed as Failed with `ONBOARDING_STAGE_START_FAILED`, and the answer is 502. When it cannot be closed because the job has already adopted it, the start did work and the answer is 202. When it cannot be closed for another reason, the answer is 202 with `startConfirmed: false`, and the 15 minutes apply. There is no second start call. The answer to a failed start says that the batch is Staged and its validation is gone.
 - Templates, start bodies and Azure's error texts are neither logged nor returned.
 
