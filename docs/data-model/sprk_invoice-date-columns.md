@@ -27,7 +27,7 @@ Is `SpaarkeMaster` installed **managed** there (every customer environment)? Fol
 
 ### 3.1 Unmanaged environment (dev)
 
-1. **The Spaarke Console bundle is live first** (it contains LegalWorkspace), built from a master that contains #3859; it works before and after the change. The BFF needs no new build: #3859 changed no server code, and no server version in this repository filters on either column by date or writes a time of day.
+1. **The Spaarke Console bundle is live first** (it contains LegalWorkspace), built from a master that contains #3859; it works before and after the change. The BFF needs no new build: #3859 changed no server code, and the server code writes no time of day to either column. Only a Signal rule can filter on the invoice date, and its filters are accepted before and after (§4).
 2. **Dry run.** It only reads Dataverse. It saves every value and its class to the file you name; keep that file outside the repository.
    ```
    pwsh scripts/ebilling/Deploy-EbillingDateOnlyColumns.ps1 -EnvironmentUrl <url> -ValuesFile <file.json>
@@ -96,7 +96,7 @@ Inventoried 2026-12-30.
 | `InvoiceSubmissionPersister`, `InvoiceCorrectionService`, `InvoiceLineAddService` | write | SDK, midnight `DateTime`, kind Utc |
 | `FinanceRollupService` (month buckets), `FinanceSummaryService` | read | Take the date part, no zone. Buckets pinned by `Issue3859_InvoiceMonthBucketTests` |
 | AP export, invoice review, correction, assign firm, adjustments, findings, procedure banner, related work (`Services/Finance/**`) | read | Date part, or `DateOnly` |
-| `BillingFactLoader`, `PredicateCompiler`, `SignalEvaluator` | read | Date part; date literals `yyyy-MM-dd` |
+| `BillingFactLoader`, `PredicateCompiler`, `SignalEvaluator` | read | Date part. Fixed dates in a rule are sent as `yyyy-MM-dd`, relative bounds (`now-30d`) as UTC timestamps, which a filter on a Date Only column accepts and compares by their UTC date. Limit: a rule that uses the invoice only as a related record (`exists` / `notExists`) with a relative date is not judged again per row, so an invoice dated exactly on the edge day can fall on the other side after the change |
 | Invoice search index (`InvoiceIndexDocument`) | read | Same instant as before; no reindex, except for a corrected date (§3.1 step 7) |
 | External app (`RecordDetailFields`, invoice grid), record header, shared DataGrid | read | `parseDueDate` or the metadata-driven date renderer; they show the right day once the column is Date Only |
 | AP export page (`ApExport/…/invoices.ts`) | read | Dataverse's formatted value |
