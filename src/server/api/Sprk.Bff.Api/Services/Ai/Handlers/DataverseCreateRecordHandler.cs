@@ -165,6 +165,12 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// <summary>ebilling-r1 DEF-061 fix round 1: the Procedure Version, created and published only by <c>ProcedureService</c> (its own refusal words).</summary>
     internal const string ProcedureVersionTable = "sprk_procedureversion";
 
+    /// <summary>ebilling-r1 #4482: the Procedure, created only by <c>ProcedureService</c> (its own refusal words).</summary>
+    internal const string ProcedureTable = "sprk_procedure";
+
+    /// <summary>ebilling-r1 #4482: the rate card, created only by <c>RateCardImportService</c> (its own refusal words).</summary>
+    internal const string RateCardTable = "sprk_ratecard";
+
     /// <summary>spaarke-data-onboarding-r1 task 036b: the onboarding import batch, created and moved only by its writers (its own refusal words).</summary>
     internal const string ImportBatchTable = "sprk_importbatch";
 
@@ -207,6 +213,16 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
               "versions are created and published only from the Procedure's versions page. " +
               $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
               "valid; create the version from the Procedure's versions page instead."
+            : string.Equals(tablename, ProcedureTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. " +
+              "Procedures are created only from the Procedures page. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; create the Procedure from the Procedures page instead."
+            : string.Equals(tablename, RateCardTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. " +
+              "Rate cards are created only by importing a rate file into a draft version of a Rate card Procedure. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; import the rates from the Procedure's versions page instead."
             : string.Equals(tablename, ImportBatchTable, StringComparison.Ordinal)
             ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Import " +
               "batches are created and moved through their steps only by Spaarke's data onboarding. " +

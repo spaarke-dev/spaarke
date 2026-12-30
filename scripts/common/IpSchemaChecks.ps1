@@ -1,7 +1,7 @@
 # scripts/common/IpSchemaChecks.ps1
 # ---------------------------------------------------------------------------
-# The checks the IP schema scripts (scripts/Set-Ip*Schema.ps1) share: the list a "there is no ..." check is made on and the plug-in steps
-# of a table in -Verify, the refusal of a duplicate and the end of a test row in -Probe, and what is printed of a failed call. A check
+# The checks the IP schema scripts (scripts/Set-Ip*Schema.ps1) share: the list a "there is no ..." check is made on, the list a write
+# depends on, the plug-in steps of a table in -Verify, the refusal of a duplicate and the end of a test row in -Probe, and what is printed of a failed call. A check
 # passes only on a proof, and a printed failure names the step or table and the HTTP status only.
 #
 # Dot-sourced. The caller supplies Invoke-Dv (scripts/ebilling/EbillingSchema.psm1) and Report ('OK' | 'FAIL', text), where FAIL
@@ -28,21 +28,48 @@ function Get-DvFailure($Failure, [string]$Step) {
     "$(if ($Step) { "$Step failed: " })$(Get-IpStatusText $status)"
 }
 
-# The rows of a list query (every page), as an object with .Rows, for a check that there is none of something. A read that fails twice
-# (one re-read after 3 s) or an answer without a list is a FAIL and returns nothing: the caller then judges nothing.
-function Get-IpList {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$What)
+# Every page of one list query, for Get-IpList and Get-IpListOrStop: .Rows when every page returned a list, else .Problem. A page that
+# fails is read once more after 3 s.
+function Read-IpListPages([string]$Path, [string]$Property) {
     $rows = @(); $next = $Path
     try {
         while ($next) {
             try { $page = Invoke-Dv $next } catch { Start-Sleep -Seconds 3; $page = Invoke-Dv $next }
-            if ($page.value -isnot [array]) { Report 'FAIL' "reading $What returned no list"; return }
-            $rows += $page.value
+            if ($page.$Property -isnot [array]) { return [pscustomobject]@{ Rows = $null; Problem = 'returned no list' } }
+            $rows += $page.$Property
             $next = $page.'@odata.nextLink'
         }
     }
-    catch { Report 'FAIL' "reading $What failed: $(Get-IpStatusText $_.Exception.Data['Status'])"; return }
-    [pscustomobject]@{ Rows = $rows }
+    catch { return [pscustomobject]@{ Rows = $null; Problem = "failed: $(Get-IpStatusText $_.Exception.Data['Status'])" } }
+    [pscustomobject]@{ Rows = $rows; Problem = '' }
+}
+
+# The rows of a list query (every page), as an object with .Rows, for a check that there is none of something. A read that fails twice
+# (one re-read after 3 s) or an answer without a list is a FAIL and returns nothing: the caller then judges nothing.
+function Get-IpList {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$What)
+    $read = Read-IpListPages $Path 'value'
+    if ($read.Problem) { Report 'FAIL' "reading $What $($read.Problem)"; return }
+    [pscustomobject]@{ Rows = $read.Rows }
+}
+
+# The rows of a list query (every page) that the caller can't go on without, for example because a write depends on them. A list that is
+# not returned is an error that carries Data['IpList']; Get-DvFailure prints its text whole. -Property names the list in the answer.
+function Get-IpListOrStop {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$What, [string]$Property = 'value')
+    $read = Read-IpListPages $Path $Property
+    if ($read.Problem) {
+        $failure = [System.Management.Automation.RuntimeException]::new("reading $What $($read.Problem)")
+        $failure.Data['IpList'] = $true
+        throw $failure
+    }
+    $read.Rows
+}
+
+# One check, in a run that only reads from here on: a list it needs that is not returned (Get-IpListOrStop) is a FAIL, and the next check
+# runs. Any other error goes on.
+function Invoke-IpCheck([scriptblock]$Check) {
+    try { & $Check } catch { if (-not $_.Exception.Data['IpList']) { throw }; Report 'FAIL' $_.Exception.Message }
 }
 
 # The plug-in steps of one table (ADR-002: none but the platform's). OK needs a list that was returned. A read that fails twice

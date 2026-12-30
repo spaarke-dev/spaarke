@@ -125,8 +125,8 @@ const SHOW_NEW_MESSAGES = 'Show new messages';
 
 /**
  * R4 task 034 (FR-21). The gap between two reads of the thread of any kind, and so the period of the background new-message
- * check: at most ONE request a minute for an open, visible Messages section (the same budget as the notification bell, whose
- * poll shares the BFF's 50/min `dataverse-query` limit with these reads). One named value; the notes record why 60 s.
+ * check: at most ONE request a minute for an open, visible Messages section (the notification bell's slower poll shares the
+ * BFF's 50/min `dataverse-query` limit with these reads). One named value; the notes record why 60 s.
  */
 export const NEW_MESSAGE_CHECK_INTERVAL_MS = 60_000;
 /** Background checks in a row that may fail before they stop (a sign-in or access failure stops them at once). */

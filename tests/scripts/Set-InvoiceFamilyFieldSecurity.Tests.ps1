@@ -170,6 +170,11 @@ Describe 'Set-InvoiceFamilyFieldSecurity.ps1 (mocked Dataverse)' {
                 $perm = $w.Perms["$($Matches[1])|$($Matches[2]).$($Matches[3])"]
                 return @{ value = @(if ($perm) { [pscustomobject]@{ fieldpermissionid = 'x'; canread = $perm.canread; cancreate = $perm.cancreate; canupdate = $perm.canupdate } }) }
             }
+            # The configuration tables (p5) that every target but the invoice family's reads by column name.
+            if ($u -match "/EntityDefinitions\(LogicalName='(sprk_fieldmappingrule|sprk_aitopicregistry|sprk_emailupdatefield)'\)\?\`$select=EntitySetName") {
+                return [pscustomobject]@{ EntitySetName = "config_$($Matches[1])" }
+            }
+            if ($u -match '/config_sprk_\w+\?') { return @{ value = @() } }
             throw "Test: unexpected read $u"
         }
     }
@@ -305,6 +310,63 @@ Describe 'Set-InvoiceFamilyFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Not -Match '\(p4a\) \S+ binds as'
             $r.Output | Should -Match 'PASS: '
             $r.ExitCode | Should -Be 0
+        }
+    }
+
+    # ebilling-r1 #4482: another target of the same engine, over the same mock.
+    Context 'Set-EbillingProcedurePeopleFieldSecurity.ps1' {
+        BeforeEach {
+            $script:FamilyPairs = $script:Pairs; $script:FamilyEntryPoint = $script:EntryPoint
+            $script:EntryPoint = Join-Path $script:RepoRoot 'scripts' 'ebilling' 'Set-EbillingProcedurePeopleFieldSecurity.ps1'
+            $script:Pairs = @('publishedby', 'publishedon', 'dateschangedby', 'dateschangedon', 'retiredby', 'retiredon' | ForEach-Object { "sprk_procedureversion.sprk_$_" }) +
+                @('sprk_procedure.sprk_retiredby', 'sprk_procedure.sprk_retiredon', 'sprk_ratecard.sprk_publishedby', 'sprk_ratecard.sprk_publishedon')
+        }
+        AfterEach { $script:Pairs = $script:FamilyPairs; $script:EntryPoint = $script:FamilyEntryPoint }
+
+        It 'dry run: names the ten columns and writes nothing' {
+            Reset-World 'Before' -WebResources @('var x = "sprk_publishedby";')
+            $r = Invoke-Script
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 0
+            foreach ($p in $script:Pairs) { $r.Output | Should -Match ('WOULD\s+secure ' + [regex]::Escape($p) + ',') }
+            $global:InvoiceFamilyLockTestWorld.Writes.Count | Should -Be 0
+        }
+
+        It '-Apply: everyone reads, only the application writes, and nothing but the ten columns is touched' {
+            Reset-World 'Before' -WebResources @('var x = "?$select=sprk_publishedby,sprk_retiredon";')
+            $w = $global:InvoiceFamilyLockTestWorld; $w.AllowWrites = $true
+            $r = Invoke-Script @{ Apply = $true }
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 0
+            foreach ($p in $script:Pairs) {
+                $w.Secured[$p] | Should -BeTrue
+                $w.Perms["$($w.Ids.Reader)|$p"].canread | Should -Be 4
+                $w.Perms["$($w.Ids.Reader)|$p"].canupdate | Should -Be 0
+                $w.Perms["$($w.Ids.Writer)|$p"].canupdate | Should -Be 4
+            }
+            $w.Perms.Count | Should -Be 20
+        }
+
+        It '-Apply refuses with nothing written while a deployed web resource writes a column: <text>' -ForEach @(
+            @{ text = 'u({"sprk_PublishedBy@odata.bind":"/systemusers(1)"})' }
+            @{ text = 'u({sprk_retiredon:n})' }
+            @{ text = 'getAttribute("sprk_dateschangedon").setValue(n)' }
+        ) {
+            Reset-World 'Before' -WebResources @($text)
+            $global:InvoiceFamilyLockTestWorld.AllowWrites = $true
+            $r = Invoke-Script @{ Apply = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "FAIL\s+\(p4\) web resource 'sprk_wr1' WRITES one of the columns"
+            $global:InvoiceFamilyLockTestWorld.Writes.Count | Should -Be 0
+        }
+
+        It '-Verify passes when all are locked and fails when one is not' {
+            Reset-World 'Locked' -WebResources @('var x = 1;')
+            (Invoke-Script @{ Verify = $true }).ExitCode | Should -Be 0
+            $global:InvoiceFamilyLockTestWorld.Secured['sprk_ratecard.sprk_publishedby'] = $false
+            $r = Invoke-Script @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'MISSING\s+sprk_ratecard\.sprk_publishedby is NOT field-secured'
         }
     }
 

@@ -97,7 +97,10 @@ public class MembershipOptionsTests
             "createdby",
             "modifiedby",
             "createdonbehalfby",
-            "modifiedonbehalfby"
+            "modifiedonbehalfby",
+            "sprk_publishedby",
+            "sprk_dateschangedby",
+            "sprk_retiredby"
         });
 
         // Assert — EntityOverrides binding (the acceptance criterion: per-entity
@@ -149,8 +152,9 @@ public class MembershipOptionsTests
         });
         options.GlobalFieldExclusions.Should().BeEquivalentTo(new[]
         {
-            "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby"
-        }, because: "MembershipOptionsDefaults seeds the 4 canonical audit-field exclusions " +
+            "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby",
+            "sprk_publishedby", "sprk_dateschangedby", "sprk_retiredby"
+        }, because: "MembershipOptionsDefaults seeds the 7 mandatory touch-history exclusions " +
                     "when the bound list is empty");
         options.RoleNameStrategy.Should().Be("CamelCase");
         options.MetadataCacheTtlMinutes.Should().Be(60);
@@ -189,6 +193,7 @@ public class MembershipOptionsTests
         options.GlobalFieldExclusions.Should().BeEquivalentTo(new[]
         {
             "owninguser", "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby",
+            "sprk_publishedby", "sprk_dateschangedby", "sprk_retiredby",
         });
     }
 
@@ -216,7 +221,7 @@ public class MembershipOptionsTests
             options.GlobalFieldExclusions.Select(s => s.Trim()), StringComparer.OrdinalIgnoreCase);
         MembershipOptionsDefaults.MandatoryFieldExclusions.Should().OnlyContain(f => effective.Contains(f));
         effective.Contains("sprk_reviewer").Should().BeTrue(because: "the operator's own exclusion is kept");
-        options.GlobalFieldExclusions.Should().HaveCount(5,
+        options.GlobalFieldExclusions.Should().HaveCount(8,
             because: "a mandatory field the operator already listed (any case/whitespace) is not added twice");
     }
 
@@ -270,14 +275,15 @@ public class MembershipOptionsTests
     [Fact]
     public void PostConfigure_WithEmptyGlobalExclusions_SeedsExactlyTheMandatorySetAsBefore()
     {
-        // Must-not-fire: an unconfigured environment gets the same 4 entries, in the same order, as before.
+        // Must-not-fire: an unconfigured environment gets exactly the 7 mandatory entries, in order.
         var logger = new CapturingLogger();
         var options = new MembershipOptions();
 
         new MembershipOptionsDefaults(logger).PostConfigure(null, options);
 
         options.GlobalFieldExclusions.Should().Equal(
-            "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby");
+            "createdby", "modifiedby", "createdonbehalfby", "modifiedonbehalfby",
+            "sprk_publishedby", "sprk_dateschangedby", "sprk_retiredby");
         logger.Warnings.Should().BeEmpty();
     }
 
