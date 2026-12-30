@@ -1610,7 +1610,7 @@ A redelivered save should be treated like a retry.
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Fixed in PR #4944 (2026-12-30) |
 | **Urgency** | next |
 | **Filed** | 2026-12-29 |
 | **Source** | Reading for #4858; read from code, not reproduced |
