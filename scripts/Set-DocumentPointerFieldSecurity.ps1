@@ -239,10 +239,9 @@
     Read-only check with a pass/fail exit code (1 names each gap). Cannot be combined with -Apply. IP targets also: 3 when there is no
     gap, but an IP role has no holder to ask, or an Entra group team has it (the help of scripts/Set-IpFieldSecurity.ps1).
     IpRightStatus, IpRightBaseDates and IpRightTypeAndParent also ask about every enabled user: everyone who can read a right reads the
-    target's columns, and nobody of a reserved business unit can read a right. A FAIL on either question is exit code 1, also while an IP
-    role has no holder; exit code 3 never covers it. In any environment outside dev, -Verify of each of the three has no FAIL before the
-    first IP role is given, and exit code 0 before the first holders work with the role. It is repeated when users, roles, team memberships
-    or business units change. A new business unit: its default team needs the reader profile (Set-RecordCreatorPersonSchema.ps1) first.
+    target's columns, and nobody of a reserved business unit can read a right, except the Ontology writer. A FAIL on either question is
+    exit code 1, also while an IP role has no holder; exit code 3 never covers it. When -Verify runs, and what it has to answer before and
+    right after the first IP role is given: the help of scripts/Set-IpFieldSecurity.ps1, WHEN.
 
 .PARAMETER ListSystemAdministrators
     Every target: print the NAMES of the System Administrator role holders (users and teams) in the informational
@@ -1684,7 +1683,7 @@ if ($IsIpTarget -and $Verify) {
             }
             # While an answer is missing, only what is wrong is reported below: an OK would claim an answer for everyone.
             $complete = $readers -gt 0 -and -not $unread -and (-not $ontologyWriterUser -or $leftOut -eq 1)
-            if ($leftOut -eq 1 -and $asksWriter) { Report 'INFO' "1 account was left out of the question about the reserved business units, and of no other: the Ontology writer, named by -OntologyWriterApplicationId. It writes $(@($TargetSpec.Pairs | Sort-Object) -join ', '), and its own profile gives it Read on them, so it is asked like every other user whether it reads them" }
+            if ($leftOut -eq 1 -and $asksWriter) { Report 'INFO' "1 account was left out of the question about the reserved business units, and of no other: the Ontology writer, named by -OntologyWriterApplicationId. It writes $(@($TargetSpec.Pairs | Sort-Object) -join ', '), so it needs Read on them through its own profile: like every other user with Read on $readTable it counts in the question about the columns" }
             elseif ($leftOut -eq 1) { Report 'INFO' "1 account was left out of both questions: the Ontology writer, named by -OntologyWriterApplicationId. It does not use $(@($TargetSpec.Pairs | Sort-Object) -join ' or '): its code neither reads nor writes them" }
             elseif ($ontologyWriterUser) { Report 'FAIL' "the Ontology writer is $leftOut time(s) among the enabled users that were read, not once, so neither question about every user is proved" }
             if ($unread) { Report 'FAIL' "$unread of $($people.Count) enabled user(s) gave no answer that could be read, so neither question about every user is proved" }

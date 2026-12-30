@@ -673,11 +673,11 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 $r.Output | Should -Match ('OK\s+' + [regex]::Escape($p) + ' read by 1 of 1 Spaarke IP User holders without System Administrator: yes')
                 $r.Output | Should -Match ('OK\s+' + [regex]::Escape($p) + ' read by 1 of 1 Spaarke IP Administrator holders without System Administrator: yes')
             }
-            foreach ($who in $w.User, $w.IpAdmin, $w.Bff) {
-                $w.Masked = @{ $who = 'sprk_ipright.sprk_stageid' }
+            foreach ($case in @{ Who = $w.User; Group = 'Spaarke IP User holders' }, @{ Who = $w.IpAdmin; Group = 'Spaarke IP Administrator holders' }, @{ Who = $w.Bff; Group = 'writer application users' }) {
+                $w.Masked = @{ $case.Who = 'sprk_ipright.sprk_stageid' }
                 $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
                 $r.ExitCode | Should -Be 1
-                $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_stageid read by \d of \d .*: no'
+                $r.Output | Should -Match "FAIL\s+sprk_ipright\.sprk_stageid read by \d of \d $($case.Group)[^\r\n]*: no"
                 $r.Output | Should -Not -Match 'FAIL\s+sprk_ipright\.sprk_lifecycle'
             }
         }
@@ -688,8 +688,9 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'nobody holds IP Administrator'; Unheld = @('Spaarke IP Administrator'); Change = { param($w) $w.IpAdminTeams = @() } }
         ) {
             $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
-            # The two hold no other role that gives Read on a right, so the question about every enabled user does not ask them: only their IP role does.
-            foreach ($person in $w.People | Where-Object { $_.Id -in $w.User, $w.IpAdmin }) { $person.Read = $false }
+            # Whoever lost the IP role here has no other role that gives Read on a right, so the question about every enabled user does not ask that person.
+            $without = @(if ('Spaarke IP User' -in $Unheld) { $w.User }; if ('Spaarke IP Administrator' -in $Unheld) { $w.IpAdmin })
+            foreach ($person in $w.People | Where-Object { $_.Id -in $without }) { $person.Read = $false }
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.Error | Should -BeNullOrEmpty
             $r.ExitCode | Should -Be 3
@@ -1162,7 +1163,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             foreach ($c in $script:StatusColumns) { $r.Output | Should -Match (& $script:EveryLine $c 'OK' 5 5 'yes') }
             $r.Output | Should -Match (& $script:UnitLine 'OK' 0) -Because 'the Ontology writer sits in the reserved unit and is left out of this question'
             $w.Asked.Contains($w.Stranger) | Should -BeFalse
-            $r.Output | Should -Match 'INFO\s+1 account was left out of the question about the reserved business units, and of no other: the Ontology writer, named by -OntologyWriterApplicationId\. It writes sprk_ipright\.sprk_closedreasonid, sprk_ipright\.sprk_lifecycle, sprk_ipright\.sprk_stageid, and its own profile gives it Read on them'
+            $r.Output | Should -Match 'INFO\s+1 account was left out of the question about the reserved business units, and of no other: the Ontology writer, named by -OntologyWriterApplicationId\. It writes sprk_ipright\.sprk_closedreasonid, sprk_ipright\.sprk_lifecycle, sprk_ipright\.sprk_stageid, so it needs Read on them through its own profile: like every other user with Read on sprk_ipright it counts in the question about the columns'
             $r.Output | Should -Not -Match 'left out of both questions|neither reads nor writes'
         }
         It 'fails for a reader without the profile, who holds no IP role: <_> (must fire)' -ForEach 'sprk_closedreasonid', 'sprk_lifecycle', 'sprk_stageid' {

@@ -21,10 +21,8 @@
 # NoTarget              columns the renewal period's Settled test reads that no target secures: reference data, which only Spaarke's seed
 #                       writes. How it is protected is decided with the reference tables' admin route (DEF-40, IP requirements, row 4).
 #
-# IpRightStatus, IpRightBaseDates and IpRightTypeAndParent: in any environment outside dev, -Verify of each has no FAIL before the first IP role
-# is given, and exit code 0 before the first holders work with the role. It is repeated when users, roles, team memberships or business units
-# change. A new business unit: its default team needs the reader profile (Set-RecordCreatorPersonSchema.ps1) before its people work with rights;
-# then -Verify.
+# IpRightStatus, IpRightBaseDates and IpRightTypeAndParent: when -Verify runs in an environment, and what it has to answer before and right after
+# the first IP role is given, is in the help of scripts/Set-IpFieldSecurity.ps1 (WHEN).
 #
 # ComparedOnTheCallersRead: right columns that a change compares with the caller's own read. They stay readable to the caller, so no target
 # secures them and -Verify names any of them that is secured in the environment. A column that a target takes leaves this list, in the change

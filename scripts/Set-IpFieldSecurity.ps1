@@ -68,10 +68,14 @@
              such a unit, whoever is listed as a member: one with a role that gives Read, System Administrator included, or with roles that
              cannot be read, is a FAIL. The other group teams with such a role are counted in one INFO line: their members who never signed in to
              the environment were not asked. Where the roles of one of these teams cannot be read, that line says so; it is no FAIL.
-        WHEN, the same for these three targets: in any environment outside dev, -Verify of each has no FAIL before the first IP role is given,
-        and exit code 0 before the first holders work with the role. It is repeated when users, roles, team memberships or business units
-        change. A new business unit: its default team needs the reader profile (Set-RecordCreatorPersonSchema.ps1) before its people work
-        with rights; then -Verify.
+        These two questions do not depend on a holder of an IP role: exit code 3 means that both were answered and passed.
+        WHEN, the same for these three targets, in any environment outside dev:
+          - before the first IP role is given, -Verify of each ends with 0, or with 3 where "no holder" is the only thing not checked. Any
+            other NOT CHECKED or NOT FULLY CHECKED (an Entra group team) stops, also beside "no holder"; so does every FAIL;
+          - the first IP roles are given to all first holders together, -Verify of every target runs directly afterwards, and only when each
+            ends with 0 are the people told that they can work. Otherwise the role or the team membership is taken back at once;
+          - again when users, roles, team memberships or business units change. A new business unit: its default team needs the reader profile
+            (Set-RecordCreatorPersonSchema.ps1) before its people work with rights; then -Verify.
         IpRightTypeAndParent asks a third: nobody holds Create, Write or Delete on sprk_ipfilingtype_ref, by any role, own or through a team,
         except System Administrators, the application users that the run names, and an application user whose every such right comes from
         the platform's own roles Service Writer, Service Deleter or System Customizer. These are counted per role in one INFO line. One other
