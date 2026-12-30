@@ -688,6 +688,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'nobody holds IP Administrator'; Unheld = @('Spaarke IP Administrator'); Change = { param($w) $w.IpAdminTeams = @() } }
         ) {
             $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
+            # The two hold no other role that gives Read on a right, so the question about every enabled user does not ask them: only their IP role does.
+            foreach ($person in $w.People | Where-Object { $_.Id -in $w.User, $w.IpAdmin }) { $person.Read = $false }
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.Error | Should -BeNullOrEmpty
             $r.ExitCode | Should -Be 3
@@ -756,7 +758,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'NOT FULLY CHECKED: 1 Entra group team'
-            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Match 'FAIL \(2\):' -Because 'the same person fails as a holder of the role and as one of the enabled users'
             $r.Output | Should -Not -Match 'NOT COMPLETE'
         }
         It 'no Entra group team has an IP role: exit code 0 (must not fire): <Case>' -ForEach @(
@@ -768,7 +770,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.ExitCode | Should -Be 0
             $r.Output | Should -Match 'PASS: '
-            $r.Output | Should -Not -Match 'FULLY CHECKED|group team'
+            # The question about the reserved units has its own line on group teams, an OK.
+            ($r.Output -replace 'OK\s+0 Entra group team\(s\) of the 1 reserved business unit\(s\) hold a role that gives Read on sprk_ipright', '') | Should -Not -Match 'FULLY CHECKED|group team'
         }
         It 'a holder with a role that only has the name System Administrator is asked, and is not counted as one (must fire)' {
             $w = Reset-World 'IpRightStatus' 'Locked'; $w.RootRoles.namedadmin._roletemplateid_value = '236750cd-45ae-4939-ab12-b24b920ced93'
@@ -793,7 +796,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'INFO\s+0 enabled user\(s\) \(0 application user\(s\)\) and 0 team\(s\) hold System Administrator'
         }
         It 'a gap ends with 1, also while a role was not checked: <Case> (must fire)' -ForEach @(
-            @{ Case = 'the holder of the other role cannot read'; Change = { param($w) $w.IpAdminTeams = @(); $w.Masked = @{ $w.User = 'sprk_ipright.sprk_stageid' } }; Pattern = 'FAIL\s+sprk_ipright\.sprk_stageid read by 0 of 1 Spaarke IP User holders without System Administrator: no'; Unheld = 'Spaarke IP Administrator' }
+            # Gaps: this person fails as a holder of the role and as one of the enabled users.
+            @{ Case = 'the holder of the other role cannot read'; Gaps = 2; Change = { param($w) $w.IpAdminTeams = @(); $w.Masked = @{ $w.User = 'sprk_ipright.sprk_stageid' } }; Pattern = 'FAIL\s+sprk_ipright\.sprk_stageid read by 0 of 1 Spaarke IP User holders without System Administrator: no'; Unheld = 'Spaarke IP Administrator' }
             @{ Case = 'a column is not secured'; Change = { param($w) $w.IpUsers = @(); $w.Secured['sprk_ipright.sprk_stageid'] = $false }; Pattern = 'MISSING\s+sprk_ipright\.sprk_stageid is NOT field-secured'; Unheld = 'Spaarke IP User' }
             @{ Case = 'the other role is not there'; Change = { param($w) $w.IpUsers = @(); $w.RolesMissing = @('Spaarke IP Administrator') }; Pattern = 'FAIL\s+Spaarke IP Administrator: the role is not in this environment'; Unheld = 'Spaarke IP User' }
         ) {
@@ -802,7 +806,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match $Pattern
             $r.Output | Should -Match "NOT CHECKED: no holder of $Unheld "
-            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Match "FAIL \($(if ($Gaps) { $Gaps } else { 1 })\):"
             $r.Output | Should -Not -Match 'NOT COMPLETE'
         }
         It 'a role that is not there, or a read that fails, is a FAIL and never "not checked": <Case> (must fire)' -ForEach @(
@@ -815,15 +819,16 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'the second page of the role''s users'; Change = { param($w) $w.IpUsers = @($w.IpUsers[1], $w.IpUsers[0]); $w.Paged = '^roles\(Spaarke IP User\)/systemuserroles_association'; $w.FailRead = '^roles\(Spaarke IP User\)/systemuserroles_association.*&page=2$' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
             @{ Case = 'an answer without a list'; Change = { param($w) $w.NoList = '^roles\(Spaarke IP User\)/systemuserroles_association' }; Pattern = 'FAIL\s+Spaarke IP User: its holders could not be counted' }
             @{ Case = 'the System Administrators'; Change = { param($w) $w.FailRead = '^roles\(sysadmin\)/systemuserroles_association\?\$select=systemuserid' }; Pattern = 'FAIL\s+System Administrator: its holders could not be counted' }
-            @{ Case = 'the platform''s answer for a holder'; Change = { param($w) $w.FailRead = "^systemusers\($($w.User)\)/Microsoft" }; Pattern = 'FAIL\s+Spaarke IP User holders without System Administrator: the platform''s answer could not be read' }
-            @{ Case = 'the platform''s answer for a writer'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Bff)\)/Microsoft" }; Pattern = 'FAIL\s+writer application users: the platform''s answer could not be read' }
+            # Gaps: the question about every enabled user reads this person's answer, too.
+            @{ Case = 'the platform''s answer for a holder'; Gaps = 2; Change = { param($w) $w.FailRead = "^systemusers\($($w.User)\)/Microsoft" }; Pattern = 'FAIL\s+Spaarke IP User holders without System Administrator: the platform''s answer could not be read' }
+            @{ Case = 'the platform''s answer for a writer'; Gaps = 2; Change = { param($w) $w.FailRead = "^systemusers\($($w.Bff)\)/Microsoft" }; Pattern = 'FAIL\s+writer application users: the platform''s answer could not be read' }
         ) {
             $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.Error | Should -BeNullOrEmpty
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match $Pattern
-            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Match "FAIL \($(if ($Gaps) { $Gaps } else { 1 })\):"
             $r.Output | Should -Not -Match 'NOT CHECKED|NOT COMPLETE'
             foreach ($id in $w.User, $w.Admin, $w.IpAdmin, $w.Bff) { $r.Output | Should -Not -Match $id -Because 'a failed read is reported without the id it asked for' }
         }
@@ -1129,6 +1134,102 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
         }
     }
 
+    Context 'IpRightStatus: -Verify asks about every enabled user, the Ontology writer included' {
+        BeforeAll {
+            $script:StatusColumns = 'sprk_closedreasonid', 'sprk_lifecycle', 'sprk_stageid'
+            $script:EveryLine = { param($column, $result, $read, $of, $answer) "$result\s+sprk_ipright\.$column read by $read of $of enabled user\(s\) with Read on sprk_ipright by any role: $answer" }
+            $script:UnitLine = { param($result, $count) "$result\s+$count enabled user\(s\) of the 1 reserved business unit\(s\) in this environment have Read on sprk_ipright; none may, except the Ontology writer" }
+            function script:Invoke-StatusVerify([hashtable]$Extra = @{}) {
+                $r = Invoke-Script 'IpRightStatus' (@{ Verify = $true } + $Extra)
+                $r.Error | Should -BeNullOrEmpty
+                $r.Output | Should -Not -Match '00000000-0000-4000-8000-0000000000(2|1)\d|prvRead' -Because 'the output holds counts, never the id of a person or a team'
+                $global:IpFieldSecurityTestWorld.Writes.Count | Should -Be 0
+                $r
+            }
+            function script:Assert-StatusFails($Result, [string]$Pattern, [int]$Gaps = 1) {
+                $Result.Output | Should -Match $Pattern
+                $Result.Output | Should -Match "FAIL \($Gaps\):"
+                $Result.Output | Should -Not -Match 'PASS: |NOT COMPLETE'
+                $Result.ExitCode | Should -Be 1
+            }
+        }
+        It 'passes when everyone with Read on the right reads the columns and nobody of a reserved unit has it (must not fire)' {
+            $w = Reset-World 'IpRightStatus' 'Locked'
+            $r = Invoke-StatusVerify
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'PASS: .* only the BFF and the Ontology writer \(and System Administrator\) can write them'
+            # Five: the BFF, the Ontology writer, two people and the System Administrator. Not the user without Read.
+            foreach ($c in $script:StatusColumns) { $r.Output | Should -Match (& $script:EveryLine $c 'OK' 5 5 'yes') }
+            $r.Output | Should -Match (& $script:UnitLine 'OK' 0) -Because 'the Ontology writer sits in the reserved unit and is left out of this question'
+            $w.Asked.Contains($w.Stranger) | Should -BeFalse
+            $r.Output | Should -Match 'INFO\s+1 account was left out of the question about the reserved business units, and of no other: the Ontology writer, named by -OntologyWriterApplicationId\. It writes sprk_ipright\.sprk_closedreasonid, sprk_ipright\.sprk_lifecycle, sprk_ipright\.sprk_stageid, and its own profile gives it Read on them'
+            $r.Output | Should -Not -Match 'left out of both questions|neither reads nor writes'
+        }
+        It 'fails for a reader without the profile, who holds no IP role: <_> (must fire)' -ForEach 'sprk_closedreasonid', 'sprk_lifecycle', 'sprk_stageid' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.People[5].Read = $true
+            (Invoke-StatusVerify).ExitCode | Should -Be 0
+            $w.Masked = @{ $w.Stranger = "sprk_ipright.$_" }
+            $r = Invoke-StatusVerify
+            Assert-StatusFails $r (& $script:EveryLine $_ 'FAIL' 5 6 'no')
+            foreach ($c in $script:StatusColumns | Where-Object { $_ -ne $w.Masked[$w.Stranger].Split('.')[1] }) { $r.Output | Should -Match (& $script:EveryLine $c 'OK' 6 6 'yes') }
+            $w.People[5].Read = $false
+            (Invoke-StatusVerify).ExitCode | Should -Be 0 -Because 'a user without Read on the right is not asked'
+        }
+        It 'fails for the Ontology writer without Read from its own profile, in its unit and outside it: <_> (must fire)' -ForEach 'unit-reserved', 'unit-one' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.People[1].Unit = $_; $w.Masked = @{ $w.Ontology = 'sprk_ipright.sprk_stageid' }
+            $r = Invoke-StatusVerify
+            # Two: this question, and the one of the writer application users.
+            Assert-StatusFails $r (& $script:EveryLine 'sprk_stageid' 'FAIL' 4 5 'no') 2
+            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_stageid read by 1 of 2 writer application users: no'
+            $r.Output | Should -Match (& $script:UnitLine 'OK' 0)
+        }
+        It 'fails for a reader in a reserved unit, who can read the columns: <Case> (must fire)' -ForEach @(
+            @{ Case = 'beside the Ontology writer'; WriterUnit = 'unit-reserved' }, @{ Case = 'the Ontology writer is outside it'; WriterUnit = 'unit-one' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.People[1].Unit = $WriterUnit; $w.People[5].Unit = 'unit-reserved'
+            (Invoke-StatusVerify).ExitCode | Should -Be 0 -Because 'a user of the unit without Read on the right does not count'
+            $w.People[5].Read = $true
+            Assert-StatusFails (Invoke-StatusVerify) (& $script:UnitLine 'FAIL' 1)
+        }
+        It 'an Entra group team of a reserved unit with a role that gives Read is a FAIL (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.GroupTeams.Add(@{ Id = 'group-1'; Type = 2; Roles = @('reader'); Unit = 'unit-reserved' })
+            Assert-StatusFails (Invoke-StatusVerify) 'FAIL\s+1 Entra group team\(s\) of the 1 reserved business unit\(s\) hold a role that gives Read on sprk_ipright; none may'
+        }
+        It 'an answer that cannot be read is a FAIL, never a pass: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the table''s privileges'; Change = { param($w) $w.FailRead = "^EntityDefinitions\(LogicalName='sprk_ipright'\)\?.*Privileges" }; Pattern = 'could not be read, so neither question' }
+            @{ Case = 'the users'; Change = { param($w) $w.FailRead = '^systemusers\?.*isdisabled eq false' }; Pattern = 'could not be read, so neither question' }
+            @{ Case = 'users without a list'; Change = { param($w) $w.NoList = '^systemusers\?.*isdisabled eq false' }; Pattern = 'could not be read, so neither question' }
+            @{ Case = 'one user''s privileges'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Stranger)\)/Microsoft" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read' }
+            @{ Case = 'the Ontology writer''s privileges'; Change = { param($w) $w.FailRead = "^systemusers\($($w.Ontology)\)/Microsoft\.Dynamics\.CRM\.RetrieveUserSet" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read' }
+            @{ Case = 'one user''s column rights'; Gaps = 4; Change = { param($w) $w.People[5].Read = $true; $w.FailRead = "^systemusers\($($w.Stranger)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipal" }; Pattern = '1 of 6 enabled user\(s\) gave no answer that could be read' }
+            @{ Case = 'the Ontology writer is not among the users'; Change = { param($w) $w.People.RemoveAt(1) }; Pattern = 'the Ontology writer is 0 time\(s\) among the enabled users that were read, not once' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
+            $r = Invoke-StatusVerify
+            Assert-StatusFails $r "FAIL\s+[^\r\n]*$Pattern" $(if ($Gaps) { $Gaps } else { 1 })
+            $r.Output | Should -Not -Match 'OK\s+[^\r\n]*(by any role: yes|reserved business unit\(s\) in this environment have Read)' -Because 'neither question passes while an answer is missing'
+        }
+    }
+
+    Context 'a FAIL about every enabled user is exit code 1, never the accepted 3: <T>' -ForEach @(
+        @{ T = 'IpRightStatus'; Column = 'sprk_stageid' }, @{ T = 'IpRightBaseDates'; Column = 'sprk_filingdate' }, @{ T = 'IpRightTypeAndParent'; Column = 'sprk_parentrightid' }
+    ) {
+        It '<Case>, while nobody holds an IP role (must fire)' -ForEach @(
+            @{ Case = 'a reader without the profile'; Change = { param($w, $column) $w.Masked = @{ $w.Stranger = "sprk_ipright.$column" } }; Pattern = 'FAIL\s+sprk_ipright\.\w+ read by \d of \d enabled user\(s\) with Read on sprk_ipright by any role: no' }
+            @{ Case = 'a reader in a reserved unit'; Change = { param($w) $w.People[5].Unit = 'unit-reserved' }; Pattern = 'FAIL\s+1 enabled user\(s\) of the 1 reserved business unit\(s\)' }
+        ) {
+            $w = Reset-World $T 'Locked'; $w.IpUsers = @(); $w.IpAdminTeams = @(); $w.People[5].Read = $true
+            (Invoke-Script $T @{ Verify = $true }).ExitCode | Should -Be 3 -Because 'without the FAIL only the missing holders are left'
+            & $Change $w $Column
+            $r = Invoke-Script $T @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match $Pattern
+            foreach ($role in 'Spaarke IP User', 'Spaarke IP Administrator') { $r.Output | Should -Match "NOT CHECKED: no holder of $role " }
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match 'NOT COMPLETE|PASS: '
+        }
+    }
+
     Context 'the base dates and the filing type: who is asked, and when' {
         It 'needs the Ontology writer''s id with -Verify, and not with -Apply: the base dates' {
             [void](Reset-World 'IpRightBaseDates' 'Locked')
@@ -1157,7 +1258,9 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             Assert-Refused (Invoke-Apply 'IpRightTypeAndParent') "FAIL\s+\(p3\) $Pattern -OntologyWriterApplicationId"
         }
         It 'no other target and no other mode asks about every user' {
-            foreach ($case in @(@{ T = 'IpRightStatus'; State = 'Locked'; Extra = @{ Verify = $true } }, @{ T = 'IpRightBaseDates'; State = 'Before'; Extra = @{} })) {
+            foreach ($case in @(
+                    foreach ($t in 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightLastChangedBy') { @{ T = $t; State = 'Locked'; Extra = @{ Verify = $true } } }
+                    foreach ($t in 'IpRightBaseDates', 'IpRightStatus') { @{ T = $t; State = 'Before'; Extra = @{} } })) {
                 $w = Reset-World $case.T $case.State; $w.FailRead = '^systemusers\?.*isdisabled eq false|SetOfPrivilegesByNames'
                 $r = Invoke-Script $case.T $case.Extra
                 $r.ExitCode | Should -Be 0

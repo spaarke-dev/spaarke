@@ -7,7 +7,8 @@
 #                       sprk_designitemid and sprk_periodnumber can be secured only where the retired alternate key
 #                       sprk_iprenewal_rightperiod does not exist (Dataverse does not allow column security on a key column).
 # IpRenewalInstruction  the standing renewal instruction, on the right and on the family.
-# IpRightStatus         the right's stage, lifecycle and closed reason, secured together in one run. In the SpaarkeMaster source.
+# IpRightStatus         the right's stage, lifecycle and closed reason, secured together in one run. In the SpaarkeMaster source. Everyone who can
+#                       read a right reads them: -Verify asks that of every enabled user, not of the holders of the IP roles only.
 # IpRightBaseDates      the right's two base dates: its filing date, and the date it entered the national or regional phase. A create takes them; after
 #                       create they change only through the typed changes. Everyone who can read a right reads them: -Verify asks that of every
 #                       enabled user, not of the holders of the IP roles only.
@@ -19,6 +20,11 @@
 #                       that a target secures: a target that takes another of those columns adds it here too.
 # NoTarget              columns the renewal period's Settled test reads that no target secures: reference data, which only Spaarke's seed
 #                       writes. How it is protected is decided with the reference tables' admin route (DEF-40, IP requirements, row 4).
+#
+# IpRightStatus, IpRightBaseDates and IpRightTypeAndParent: in any environment outside dev, -Verify of each has no FAIL before the first IP role
+# is given, and exit code 0 before the first holders work with the role. It is repeated when users, roles, team memberships or business units
+# change. A new business unit: its default team needs the reader profile (Set-RecordCreatorPersonSchema.ps1) before its people work with rights;
+# then -Verify.
 #
 # ComparedOnTheCallersRead: right columns that a change compares with the caller's own read. They stay readable to the caller, so no target
 # secures them and -Verify names any of them that is secured in the environment. A column that a target takes leaves this list, in the change
