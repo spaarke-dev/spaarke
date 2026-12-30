@@ -139,9 +139,6 @@
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/providers/AiSessionProvider.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "no-restricted-syntax": {
       "count": 3
     }
