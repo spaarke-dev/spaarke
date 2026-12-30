@@ -61,6 +61,9 @@ public sealed record HeldEmail(
         "TTLExpiredException", "MaxDeliveryCountExceeded",
     };
 
+    /// <summary>Every reason code a held e-mail can have, <see cref="UnknownReason"/> not included.</summary>
+    internal static IEnumerable<string> HeldReasonCodes => RunReasons.Concat(QueueReasons).Except([DeadLetterQueueService.LeftMailboxReason]);
+
     public static HeldEmail From(DlqMessage message, DateTimeOffset now)
     {
         var enqueuedOn = new DateTimeOffset(DateTime.SpecifyKind(message.EnqueuedTime, DateTimeKind.Utc));

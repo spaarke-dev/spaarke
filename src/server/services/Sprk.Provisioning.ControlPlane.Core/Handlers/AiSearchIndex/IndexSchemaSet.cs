@@ -1,8 +1,8 @@
 // -----------------------------------------------------------------------------
 // IndexSchemaSet.cs
 //
-// The AI Search index schemas H2b applies: the embedded IndexSchemas/*.json
-// resources (one per canonical index), how each is loaded (comment keys
+// The AI Search index schemas H2b applies: infrastructure/ai-search/spaarke-*.json,
+// linked into this assembly as resources (one per canonical index), how each is loaded (comment keys
 // stripped — the exact body PUT to the service), and — task 245b — the
 // content version of a set of them, which is the `indexVer` in H2b's
 // idempotency key aisearch-{customerId}-{indexVer}.
@@ -120,7 +120,7 @@ public static partial class IndexSchemaSet
         using var stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException(
                 $"Embedded resource '{resourceName}' not found. Verify Sprk.Provisioning.ControlPlane.Core.csproj's " +
-                "<EmbeddedResource> glob covers Handlers/AiSearchIndex/IndexSchemas/*.json with the matching <LogicalName>.");
+                "<EmbeddedResource> glob covers infrastructure/ai-search/spaarke-*.json with the matching <LogicalName>.");
         using var reader = new StreamReader(stream, Encoding.UTF8);
         var raw = reader.ReadToEnd();
         var stripped = SlashCommentKeyPattern().Replace(raw, string.Empty);

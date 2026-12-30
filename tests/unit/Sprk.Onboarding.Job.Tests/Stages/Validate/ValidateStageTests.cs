@@ -405,6 +405,23 @@ public class ValidateStageTests
         report["sections"]!["triggerPolicy"]!["preset"]!.GetValue<string>().Should().Be("initial-import", "the section stays the stage's own");
     }
 
+    [Fact]
+    public async Task Validate_AnEnvironmentThatCannotBeRead_IsSaidInTheReport_AndHoldsNoBatch()
+    {
+        using var sample = await MappedAsync();
+        sample.HasEnvironmentChecks = true;
+
+        (await sample.ValidateAsync()).Should().BeNull();
+
+        var report = sample.Report()!.Value.Json;
+        Names(report["notBuilt"]).Should().BeEmpty();
+        report["blocked"]!.GetValue<bool>().Should().BeFalse();
+        foreach (var name in new[] { "environment.role", "environment.automations" })
+        {
+            report["sections"]![name]!["state"]!.GetValue<string>().Should().Be("could not be checked");
+        }
+    }
+
     [Theory]
     [InlineData("invariants", false)]
     [InlineData("environment.role", true)]

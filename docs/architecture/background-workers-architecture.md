@@ -28,6 +28,13 @@ These workers consume Azure Service Bus queues and process messages continuously
 | ProfileSummaryWorker | `src/server/api/Sprk.Bff.Api/Workers/Office/ProfileSummaryWorker.cs` | `office-profile` | Continuous; 5 concurrent calls |
 | IndexingWorkerHostedService | `src/server/api/Sprk.Bff.Api/Workers/Office/IndexingWorkerHostedService.cs` | `office-indexing` | Continuous; 5 concurrent calls |
 
+> **Sending a dead-lettered Office save again (#4868):** send the `office-upload-finalization` message with `Attempt` 2 or higher,
+> so the worker treats it like a retry and follows the email document as it is now; or have the person save the email again.
+> A message the broker delivers again by itself needs nothing: the worker reads the broker's delivery count.
+>
+> **Attachments not stored because the email's filing cannot be verified:** the job ends as failed and names them; the email itself is
+> stored. If the fault is in the email's related record, saving again gives the same answer: correct that record first, then save again.
+
 ### Service Bus Topic Subscriptions (R3 Phase 2)
 
 Topic-based pub/sub is used for fan-out events (multiple consumers on the same source event). Topic + subscription provisioned via Bicep (`infrastructure/bicep/modules/membership-topic.bicep`); BFF App Service Managed Identity granted Sender on the topic + Receiver on each subscription per ADR-028.

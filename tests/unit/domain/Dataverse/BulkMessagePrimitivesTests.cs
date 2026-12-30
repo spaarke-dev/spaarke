@@ -66,13 +66,27 @@ public class BulkMessagePrimitivesTests
     {
         var rows = NewRows();
 
-        var request = DataverseServiceClientImpl.BuildCreateMultipleRequest(rows);
+        var request = DataverseServiceClientImpl.BuildCreateMultipleRequest(rows, suppressFlows: false);
 
         request.Targets.EntityName.Should().Be(Table);
         request.Targets.Entities.Should().Equal(rows, "the rows keep their order and identity");
         request.Parameters.Keys.Should().NotContain(
             new[] { "BypassBusinessLogicExecution", "BypassCustomPluginExecution", "SuppressDuplicateDetection" },
             "ADR-002: no bypass parameter is sent by default");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BuildCreateMultipleRequest_StopsTheCloudFlows_OnlyWhenTheCallerSaysSo(bool suppressFlows)
+    {
+        var parameters = DataverseServiceClientImpl.BuildCreateMultipleRequest(NewRows(), suppressFlows).Parameters;
+
+        parameters.Contains("SuppressCallbackRegistrationExpanderJob").Should().Be(suppressFlows);
+        if (suppressFlows)
+        {
+            parameters["SuppressCallbackRegistrationExpanderJob"].Should().Be(true);
+        }
     }
 
     [Fact]
@@ -121,7 +135,7 @@ public class BulkMessagePrimitivesTests
     [MemberData(nameof(InvalidPayloads))]
     public void BuildCreateAndUpsertMultipleRequest_ForAnInvalidPayload_ThrowBeforeAnyIo(string why, List<Entity> rows)
     {
-        var create = () => DataverseServiceClientImpl.BuildCreateMultipleRequest(rows);
+        var create = () => DataverseServiceClientImpl.BuildCreateMultipleRequest(rows, suppressFlows: false);
         var upsert = () => DataverseServiceClientImpl.BuildUpsertMultipleRequest(rows);
 
         create.Should().Throw<ArgumentException>(why).WithParameterName("targets");
@@ -131,7 +145,7 @@ public class BulkMessagePrimitivesTests
     [Fact]
     public void BuildCreateMultipleRequest_ForExactly1000Rows_IsAccepted()
     {
-        var request = DataverseServiceClientImpl.BuildCreateMultipleRequest(NewRows(DataverseServiceClientImpl.MaxBulkMessageRows));
+        var request = DataverseServiceClientImpl.BuildCreateMultipleRequest(NewRows(DataverseServiceClientImpl.MaxBulkMessageRows), suppressFlows: false);
 
         request.Targets.Entities.Should().HaveCount(1000);
     }
@@ -479,7 +493,7 @@ public class BulkMessagePrimitivesTests
         // CallBase runs the interface's default body: the contract for any fake that does not override the method.
         var substitute = new Mock<IGenericEntityService> { CallBase = true };
 
-        var create = async () => await substitute.Object.CreateMultipleAsync(NewRows());
+        var create = async () => await substitute.Object.CreateMultipleAsync(NewRows(), suppressFlows: false);
         var upsert = async () => await substitute.Object.UpsertMultipleAsync([Keyed("A-1")]);
         var batch = async () => await substitute.Object.ExecuteMultipleContinueOnErrorAsync([new CreateRequest { Target = new Entity(Table) }]);
 

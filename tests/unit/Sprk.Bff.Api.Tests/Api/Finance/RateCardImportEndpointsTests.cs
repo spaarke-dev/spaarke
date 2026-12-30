@@ -726,7 +726,7 @@ public sealed class RateCardImportEndpointsTests
         await using var host = await Host.StartAsync();
         host.CardOfProcedure(CardId, VersionId, ProcedureId);
         host.Access.Grant("sprk_procedures", ProcedureId, AccessRights.Read | AccessRights.Write);
-        host.Service.Setup(s => s.PublishAsync(CardId, VersionId, It.IsAny<CancellationToken>()))
+        host.Service.Setup(s => s.PublishAsync(CardId, VersionId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(RateCardOutcome<RateCardPublishResult>.Done(new RateCardPublishResult(CardId, "Published", 2)));
 
         var response = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"));
@@ -737,9 +737,32 @@ public sealed class RateCardImportEndpointsTests
         body["timekeepersApproved"]!.GetValue<int>().Should().Be(2);
         host.Access.Calls.Should().Contain(c => c.Path == FinAuth.AccessPath.Record && c.Set == "sprk_procedures" && c.Id == ProcedureId && c.HasToken,
             "the Procedure's rights are asked of Dataverse as the caller");
-        host.Service.Verify(s => s.PublishAsync(CardId, VersionId, It.IsAny<CancellationToken>()), Times.Once, "the version the check named is the one handed on");
+        host.Service.Verify(s => s.PublishAsync(CardId, VersionId, StatedCaller.SystemUserId, It.IsAny<CancellationToken>()), Times.Once,
+            "the version the check named and the signed-in person (#4482) are the ones handed on");
         host.Probe.Calls.Select(c => c.Privilege).Distinct().Should().BeEquivalentTo(
             ["prvCreatesprk_ratecard", "prvCreatesprk_Timekeeper", "prvWritesprk_ruleset"], "ISS-084: Write on the card or the timekeeper is never asked");
+    }
+
+    [Fact(DisplayName = "#4482: when the person cannot be named after the route's checks passed, publish is refused 403 and never runs")]
+    public async Task Publish_WithNoPerson_IsRefused_AndNeverRuns()
+    {
+        await using var host = await Host.StartAsync();
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
+        host.Service.Setup(s => s.PublishAsync(CardId, VersionId, It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RateCardOutcome<RateCardPublishResult>.Done(new RateCardPublishResult(CardId, "Published", 0)));
+        var reads = 0;
+        host.StepZero.KindSource = () => { reads++; return StepZeroCallerKind.FlagFalse; };
+        (await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"))).StatusCode.Should().Be(HttpStatusCode.OK);
+        var filterReads = reads / 2; // the second half are the handler's
+        host.Service.Invocations.Clear();
+
+        reads = 0;
+        host.StepZero.KindSource = () => ++reads > filterReads ? StepZeroCallerKind.LookupFault : StepZeroCallerKind.FlagFalse;
+        var response = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        reads.Should().BeGreaterThan(filterReads);
+        host.Service.VerifyNoOtherCalls();
     }
 
     [Fact(DisplayName = "Publish must-fire: table privileges but no Write on the card's Procedure gives 403 insufficient_rights and nothing is published")]
@@ -863,7 +886,7 @@ public sealed class RateCardImportEndpointsTests
         await using var host = await Host.StartAsync();
         host.CardOfProcedure(CardId, VersionId, ProcedureId);
         host.Access.Grant("sprk_procedures", ProcedureId, AccessRights.Read | AccessRights.Write);
-        host.Service.Setup(s => s.PublishAsync(CardId, VersionId, It.IsAny<CancellationToken>())).ReturnsAsync(
+        host.Service.Setup(s => s.PublishAsync(CardId, VersionId, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(
             RateCardOutcome<RateCardPublishResult>.Refused(409, RateCardImportService.CodeVersionChanged, "moved"));
 
         var response = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"));
@@ -886,11 +909,11 @@ public sealed class RateCardImportEndpointsTests
             host.CardBelongsTo(id, VersionId);
         }
 
-        host.Service.Setup(s => s.PublishAsync(overlap, VersionId, It.IsAny<CancellationToken>())).ReturnsAsync(
+        host.Service.Setup(s => s.PublishAsync(overlap, VersionId, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(
             RateCardOutcome<RateCardPublishResult>.Invalid(new[] { new RateCardImportError("Rates", null, "Effective From", "Rate 'B' overlaps rate 'A' for the same timekeeper.") }));
-        host.Service.Setup(s => s.PublishAsync(missing, VersionId, It.IsAny<CancellationToken>())).ReturnsAsync(
+        host.Service.Setup(s => s.PublishAsync(missing, VersionId, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(
             RateCardOutcome<RateCardPublishResult>.Refused(404, RateCardImportService.CodeNotFound, "The rate card was not found."));
-        host.Service.Setup(s => s.PublishAsync(published, VersionId, It.IsAny<CancellationToken>())).ReturnsAsync(
+        host.Service.Setup(s => s.PublishAsync(published, VersionId, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(
             RateCardOutcome<RateCardPublishResult>.Refused(409, RateCardImportService.CodeNotDraft, "Only a Draft rate card can be published."));
 
         var r400 = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{overlap}/publish"));

@@ -11,6 +11,9 @@
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_procedure.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_procedure.NewRecord" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_procedure.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_procedure.AddNewStandard" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_procedure.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_procedure.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_procedure.Assign.Hide" Location="Mscrm.Form.sprk_procedure.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_procedure.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_procedure.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_procedure.Assign.Hide" Location="Mscrm.SubGrid.sprk_procedure.Assign" />
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>

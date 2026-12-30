@@ -5,6 +5,7 @@ using System.Net;
 using System.ServiceModel;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -57,6 +58,9 @@ public sealed class SystemAlertService
     /// <summary>The text of the link to the row, in the bell and in the e-mail.</summary>
     private const string LinkText = "Open the alert";
 
+    /// <summary>The most rows Dataverse returns in one page.</summary>
+    private const int PageSize = 5000;
+
     private static readonly string[] ReadColumns = [SystemAlertColumns.Status, SystemAlertColumns.TimesSeen, RowVersionColumn];
 
     private readonly IGenericEntityService _entities;
@@ -95,17 +99,19 @@ public sealed class SystemAlertService
     /// <param name="subject">What the code asks for. Null for a code without a subject, and for a subject that was refused: then no row is written.</param>
     /// <param name="affected">A total, or null when the alert has no number.</param>
     /// <param name="correlationId">A technical id that leads to the log entry or run.</param>
+    /// <param name="firstSeen">When the problem began, for a source that knows it. Null for now.</param>
     public async Task RaiseAsync(
         SystemAlertCode code,
         AlertSubject? subject = null,
         int? affected = null,
         SystemAlertReason? reason = null,
         string? correlationId = null,
+        DateTimeOffset? firstSeen = null,
         CancellationToken ct = default)
     {
         var written = await ApplyAsync(
             "raised", code, subject,
-            (problem, row) => SystemAlertState.Raise(problem, row, _time.GetUtcNow(), affected, reason, correlationId),
+            (problem, row) => SystemAlertState.Raise(problem, row, _time.GetUtcNow(), affected, reason, correlationId, firstSeen, _dataverse.Value.EnvironmentUrl),
             ct).ConfigureAwait(false);
 
         if (written is var (problem, change))
@@ -129,6 +135,48 @@ public sealed class SystemAlertService
         if (written is var (problem, _))
         {
             _logger.LogInformation("System alert {AlertKey} resolved", problem.Key);
+        }
+    }
+
+    /// <summary>
+    /// The open and acknowledged rows of <see cref="SystemAlertCode.CommunicationsHeldEmail"/>, by row id (FR-27). Only to decide which of these
+    /// same rows to write: nothing about an e-mail is decided from them (FR-19). Unlike the other calls it throws when it cannot read them all.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, OpenHeldEmailRow>> ReadOpenHeldEmailRowsAsync(CancellationToken ct = default)
+    {
+        var query = new QueryExpression(EntityLogicalName)
+        {
+            ColumnSet = new ColumnSet(
+                SystemAlertColumns.Key, SystemAlertColumns.ReasonCode, SystemAlertColumns.CorrelationId, SystemAlertColumns.Affected),
+            PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 },
+        };
+        query.Criteria.AddCondition(
+            SystemAlertColumns.Status, ConditionOperator.In, (int)SystemAlertStatus.Open, (int)SystemAlertStatus.Acknowledged);
+        query.Criteria.AddCondition(SystemAlertColumns.Key, ConditionOperator.BeginsWith, AlertSubject.HeldEmailKeyStart);
+        query.AddOrder(EntityLogicalName + "id", OrderType.Ascending); // the pages need a fixed order
+
+        var rows = new Dictionary<Guid, OpenHeldEmailRow>();
+        while (true)
+        {
+            using var limit = new CancellationTokenSource(RowTimeLimit, _time);
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, ct);
+            var page = await RunUntilAsync(token => _entities.RetrieveMultipleAsync(query, token), stop.Token).ConfigureAwait(false);
+            foreach (var row in page.Entities)
+            {
+                rows[row.Id] = new OpenHeldEmailRow(
+                    AlertSubject.HeldEmailOfRow(row.Id, row.GetAttributeValue<string>(SystemAlertColumns.Key)),
+                    row.GetAttributeValue<string>(SystemAlertColumns.ReasonCode),
+                    row.GetAttributeValue<string>(SystemAlertColumns.CorrelationId),
+                    row.GetAttributeValue<int?>(SystemAlertColumns.Affected));
+            }
+
+            if (!page.MoreRecords)
+            {
+                return rows;
+            }
+
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
         }
     }
 
@@ -443,3 +491,7 @@ public sealed class SystemAlertService
         return row;
     }
 }
+
+/// <summary>An open row of a held e-mail, as read.</summary>
+/// <param name="Subject">The e-mail the row stands for. Null when the row's id is not the one calculated from its key: such a row is never closed.</param>
+public sealed record OpenHeldEmailRow(AlertSubject? Subject, string? ReasonCode, string? CorrelationId, int? Affected);

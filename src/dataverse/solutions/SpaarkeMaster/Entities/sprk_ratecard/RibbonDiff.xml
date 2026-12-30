@@ -29,6 +29,9 @@
         </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_ratecard.Assign.Hide" Location="Mscrm.Form.sprk_ratecard.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_ratecard.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_ratecard.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ratecard.Assign.Hide" Location="Mscrm.SubGrid.sprk_ratecard.Assign" />
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>

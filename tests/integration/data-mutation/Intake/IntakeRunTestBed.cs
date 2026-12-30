@@ -679,6 +679,7 @@ internal sealed class InMemoryDataverse
                     ConditionOperator.Equal => Matches(row, condition.AttributeName, condition.Values[0]),
                     ConditionOperator.In => condition.Values.Any(value => Matches(row, condition.AttributeName, value)),
                     ConditionOperator.NotNull => row.Contains(condition.AttributeName) && row[condition.AttributeName] is not null,
+                    ConditionOperator.BeginsWith => row.GetAttributeValue<string>(condition.AttributeName)?.StartsWith((string)condition.Values[0], StringComparison.OrdinalIgnoreCase) == true,
                     ConditionOperator.Null => !row.Contains(condition.AttributeName) || row[condition.AttributeName] is null,
                     ConditionOperator.GreaterEqual => row.GetAttributeValue<DateTime?>(condition.AttributeName) >= (DateTime)condition.Values[0],
                     _ => throw new NotSupportedException($"The in-memory Dataverse does not answer {condition.Operator}."),

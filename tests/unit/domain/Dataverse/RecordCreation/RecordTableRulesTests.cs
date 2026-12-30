@@ -228,6 +228,8 @@ public class RecordTableRulesTests
                 "sprk_invoicesubmission", "sprk_invoiceapproval", "sprk_externalidentifier", "sprk_invoicecorrection",
                 // ebilling-r1 DEF-061: the Procedure Version's publish stamp, written only by ProcedureService.
                 "sprk_procedureversion",
+                // ebilling-r1 #4482: who retired a Procedure or published a rate card, and when.
+                "sprk_procedure", "sprk_ratecard",
                 // spaarke-ip-module-r1 task 021 (reference numbers, the derived identity) and 030 (the family stamp, the
                 // family's owner and access columns): the IP tables' own protected columns.
                 "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
@@ -410,10 +412,10 @@ public class RecordTableRulesTests
         // writer-only person columns). Task 418 (uac-r2 pass 1 item 2): and the policy and policy version (their rule columns).
         // spaarke-ip-module-r1 task 063b: and the renewal period, created only by its app-only writers (W3, the import).
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
-            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
+            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_iprenewal", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_importbatch", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
-                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
+                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_procedure", "sprk_ratecard", "sprk_playbookrun", "sprk_policy", "sprk_policyversion",
                 // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
                 "sprk_ipwizardrun",
                 // task 063b: the renewal period.

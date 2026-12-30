@@ -386,6 +386,16 @@ public class OfficeDocumentCreateAssociationTests
             services.AddScoped(_ => new AttachmentFilterService(
                 Options.Create(new EmailProcessingOptions()), NullLogger<AttachmentFilterService>.Instance));
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
+            // #4868: the records a save is filed to here, an ordinary matter or account, which the worker asks before it stores.
+            var containers = new TestRecordContainerResolver.DocumentPointerWorld { RootClaims = _ => true };
+            containers.AddOrdinaryRecord("matter", RecordId);
+            containers.Rows[("account", RecordId)] = new Microsoft.Xrm.Sdk.Entity("account", RecordId)
+            {
+                ["owningbusinessunit"] = new Microsoft.Xrm.Sdk.EntityReference(
+                    "businessunit", TestRecordContainerResolver.PointerWorldRootBusinessUnit),
+            };
+            var resolver = containers.Build();
+            services.AddScoped(_ => resolver);
             var provider = services.BuildServiceProvider();
 
             var jobSubmission = new Mock<JobSubmissionService>(

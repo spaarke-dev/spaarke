@@ -54,7 +54,7 @@ import { ApiError } from '../src/types';
 import { SignInRequiredError } from '../src/auth/msal-auth';
 import { NotificationBell, bellLabel, notificationText, relativeTime } from '../src/components/shell/NotificationBell';
 import { RecordOpenerProvider } from '../src/components/detail/RecordOpener';
-import { MAX_BACKOFF_MS, POLL_INTERVAL_MS, nextPollDelay } from '../src/hooks/useNotificationFeed';
+import { MAX_BACKOFF_MS, POLL_INTERVAL_MS, RETRY_BASE_MS, nextPollDelay } from '../src/hooks/useNotificationFeed';
 import { normaliseFeed, notificationFailureOf, unreadBadgeText } from '../src/api/notifications-client';
 
 // ---------------------------------------------------------------------------
@@ -668,7 +668,7 @@ describe('NotificationBell - polling', () => {
     vi.useFakeTimers();
   });
 
-  it('reads on mount, then at most once a minute', SLOW, async () => {
+  it('reads on mount, then once every five minutes', SLOW, async () => {
     onGet = async () => feedOf([item({ isUnread: false })]);
     renderBell();
     await settle(0);
@@ -678,27 +678,31 @@ describe('NotificationBell - polling', () => {
     await settle(1);
     expect(gets()).toBe(2);
     await settle(10 * POLL_INTERVAL_MS);
-    // 10 more minutes: ten more reads, not more (never faster than one a minute).
+    // 10 more intervals: ten more reads, not more.
     expect(gets()).toBe(12);
-    expect(POLL_INTERVAL_MS).toBeGreaterThanOrEqual(60_000);
+    expect(POLL_INTERVAL_MS).toBe(5 * 60_000);
   });
 
-  it('429 backs off: the next read is later than a minute, and it doubles while it keeps failing', SLOW, async () => {
-    onGet = async () => {
-      throw problem(429, null);
-    };
-    renderBell();
-    await settle(0);
-    expect(gets()).toBe(1);
-    await settle(POLL_INTERVAL_MS);
-    expect(gets()).toBe(1); // still waiting: the delay after one failure is two minutes
-    await settle(POLL_INTERVAL_MS);
-    expect(gets()).toBe(2);
-    await settle(2 * POLL_INTERVAL_MS + 1000);
-    expect(gets()).toBe(2); // two failures: four minutes
-    await settle(2 * POLL_INTERVAL_MS);
-    expect(gets()).toBe(3);
-  });
+  it(
+    '429 backs off: the first retry comes after two minutes, and the delay doubles while it keeps failing',
+    SLOW,
+    async () => {
+      onGet = async () => {
+        throw problem(429, null);
+      };
+      renderBell();
+      await settle(0);
+      expect(gets()).toBe(1);
+      await settle(RETRY_BASE_MS);
+      expect(gets()).toBe(1); // still waiting: the delay after one failure is two minutes
+      await settle(RETRY_BASE_MS);
+      expect(gets()).toBe(2);
+      await settle(2 * RETRY_BASE_MS + 1000);
+      expect(gets()).toBe(2); // two failures: four minutes
+      await settle(2 * RETRY_BASE_MS);
+      expect(gets()).toBe(3);
+    }
+  );
 
   it('503 and 500 back off the same way, and a success returns to the normal rate', SLOW, async () => {
     let mode: 'fail' | 'ok' = 'fail';
@@ -709,13 +713,15 @@ describe('NotificationBell - polling', () => {
     renderBell();
     await settle(0);
     expect(gets()).toBe(1);
-    await settle(POLL_INTERVAL_MS);
+    await settle(RETRY_BASE_MS);
     expect(gets()).toBe(1);
     mode = 'ok';
-    await settle(POLL_INTERVAL_MS);
+    await settle(RETRY_BASE_MS);
     expect(gets()).toBe(2); // the retry succeeds
-    await settle(POLL_INTERVAL_MS);
-    expect(gets()).toBe(3); // and the rate is back to one a minute
+    await settle(POLL_INTERVAL_MS - 1);
+    expect(gets()).toBe(2);
+    await settle(1);
+    expect(gets()).toBe(3); // and the rate is back to one every five minutes
   });
 
   it(
@@ -741,8 +747,8 @@ describe('NotificationBell - polling', () => {
     renderBell();
     await settle(0);
     expect(gets()).toBe(1);
-    // Back-off gaps 2, 4, 8, 10, 10 minutes: four more tries in half an hour, not thirty.
-    await settle(30 * POLL_INTERVAL_MS);
+    // Back-off gaps 2, 4, 8, 10, 10 minutes: four more tries in half an hour.
+    await settle(30 * RETRY_BASE_MS);
     expect(gets()).toBe(5);
     expect(posts()).toBe(0);
   });
@@ -765,7 +771,8 @@ describe('NotificationBell - polling', () => {
 
   it('back-off is capped', () => {
     expect(nextPollDelay(0)).toBe(POLL_INTERVAL_MS);
-    expect(nextPollDelay(1)).toBe(2 * POLL_INTERVAL_MS);
+    // Retries do not follow the slower poll: one failed read is tried again after two minutes, not ten.
+    expect([1, 2, 3, 4].map(nextPollDelay)).toEqual([2, 4, 8, 10].map(m => m * 60_000));
     expect(nextPollDelay(20)).toBe(MAX_BACKOFF_MS);
   });
 
@@ -781,7 +788,7 @@ describe('NotificationBell - polling', () => {
   });
 
   it(
-    'makes no request in a hidden tab, and resumes (no sooner than a minute after the last one) when visible',
+    'makes no request in a hidden tab, and resumes (no sooner than the interval after the last one) when visible',
     SLOW,
     async () => {
       onGet = async () => feedOf([item({ isUnread: false })]);
@@ -796,7 +803,7 @@ describe('NotificationBell - polling', () => {
 
       setVisibility('visible');
       await settle(0);
-      expect(gets()).toBe(2); // well over a minute since the last read: it reads at once
+      expect(gets()).toBe(2); // well over the interval since the last read: it reads at once
       await settle(POLL_INTERVAL_MS - 1);
       expect(gets()).toBe(2);
       await settle(1);
@@ -815,7 +822,7 @@ describe('NotificationBell - polling', () => {
     expect(gets()).toBe(1);
   });
 
-  it('shown again within a minute of the last read: waits out the rest of the minute', SLOW, async () => {
+  it('shown again within the interval after the last read: waits out the rest of it', SLOW, async () => {
     onGet = async () => feedOf([item({ isUnread: false })]);
     renderBell();
     await settle(0);
@@ -830,7 +837,7 @@ describe('NotificationBell - polling', () => {
   });
 
   it(
-    'pauses while the popover is open, and the read after it closes is still a minute after the last read',
+    'pauses while the popover is open, and the read after it closes still waits out the interval after the last read',
     SLOW,
     async () => {
       onGet = async () => feedOf([item({ isUnread: false })]);
@@ -846,7 +853,7 @@ describe('NotificationBell - polling', () => {
 
       fireEvent.keyDown(screen.getByRole('dialog', { name: 'Notifications' }), { key: 'Escape' }); // findBy* would wait on fake timers
       await settle(0);
-      // Closing re-arms from the last read, which is long ago: one read, then back to one a minute.
+      // Closing re-arms from the last read, which is long ago: one read, then back to the normal rate.
       expect(gets()).toBe(3);
       await settle(POLL_INTERVAL_MS - 1);
       expect(gets()).toBe(3);
