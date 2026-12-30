@@ -32,7 +32,7 @@ namespace Sprk.Bff.Api.Services.Ai.Jobs;
 /// <remarks>
 /// <para><b>Step 0.</b> (a) the payload <c>{submissionId, decisionId}</c> (invalid: Poisoned, nothing read); (b) the eBilling flag (off: Poisoned
 /// with <see cref="SubmissionReasonCodes.EbillingDisabled"/>, nothing written; a replay after the flag is back on runs it); (c) the 049 processing
-/// lock <c>invoice-submission:{id:N}</c> (<see cref="InvoiceSubmissionProcessingJobHandler.LockKeyPrefix"/>), owned by the job id and held for the
+/// lock <c>invoice-submission:{id:N}</c> (<see cref="InvoiceSubmissionProcessingJobHandler.LockKeyPrefix"/>), owned by the job id, held and renewed for the
 /// run, so a 049 delivery and a re-run of one submission never overlap and two re-run deliveries never run at once (not acquired: retry).</para>
 /// <para><b>The outcome map.</b></para>
 /// <list type="bullet">
@@ -68,7 +68,11 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
     /// <summary>Job type constant: the type Set firm enqueues.</summary>
     public const string JobTypeName = "InvoiceSubmissionRerun";
 
-    /// <summary>Longer than a worst-case run (reads, the re-coding of changed lines, one transaction, the totals); a dead run's lock expires.</summary>
+    /// <summary>
+    /// How long the lock lasts from its take and from each renewal. A live run renews it (<see cref="ProcessingLockHeartbeat"/>), so no delivery
+    /// overtakes it. A dead run's lock is taken over by a redelivery of the same job after <see cref="IdempotencyService.OwnerTakeoverAge"/>,
+    /// and by another job only when it expires.
+    /// </summary>
     internal static readonly TimeSpan LockDuration = TimeSpan.FromMinutes(20);
 
     private static readonly JsonSerializerOptions PayloadOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
@@ -80,6 +84,7 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
     private readonly IOptionsMonitor<EbillingOptions> _ebilling;
     private readonly FinanceTelemetry _telemetry;
     private readonly ILogger<InvoiceSubmissionRerunJobHandler> _logger;
+    private readonly TimeProvider _time;
 
     public InvoiceSubmissionRerunJobHandler(
         InvoiceSubmissionRerun rerun,
@@ -87,8 +92,9 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
         IIdempotencyService locks,
         IOptionsMonitor<EbillingOptions> ebilling,
         FinanceTelemetry telemetry,
-        ILogger<InvoiceSubmissionRerunJobHandler> logger)
-        : this((rerun ?? throw new ArgumentNullException(nameof(rerun))).RunAsync, rerun.RemapSignalsAsync, totals, locks, ebilling, telemetry, logger)
+        ILogger<InvoiceSubmissionRerunJobHandler> logger,
+        TimeProvider? time = null)
+        : this((rerun ?? throw new ArgumentNullException(nameof(rerun))).RunAsync, rerun.RemapSignalsAsync, totals, locks, ebilling, telemetry, logger, time)
     {
     }
 
@@ -101,7 +107,8 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
         IIdempotencyService locks,
         IOptionsMonitor<EbillingOptions> ebilling,
         FinanceTelemetry telemetry,
-        ILogger<InvoiceSubmissionRerunJobHandler> logger)
+        ILogger<InvoiceSubmissionRerunJobHandler> logger,
+        TimeProvider? time = null)
     {
         _run = run ?? throw new ArgumentNullException(nameof(run));
         _remapSignals = remapSignals ?? throw new ArgumentNullException(nameof(remapSignals));
@@ -110,6 +117,7 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
         _ebilling = ebilling ?? throw new ArgumentNullException(nameof(ebilling));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
     }
 
     public string JobType => JobTypeName;
@@ -172,6 +180,9 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
                 return Transient(job, InvoiceSubmissionRerunCodes.Busy, stopwatch);
             }
 
+            // Only a dead run's lock gets old enough for a redelivery of this job to take over (#4300).
+            await using var heartbeat = ProcessingLockHeartbeat.StartForJob(_locks, lockKey, ownerId, LockDuration, _time, _logger, ct);
+
             InvoiceSubmissionRerunResult result;
             try
             {
@@ -186,6 +197,14 @@ public sealed class InvoiceSubmissionRerunJobHandler : IJobHandler
             }
 
             return await MapAsync(job, payload.SubmissionId, result, stopwatch, ct).ConfigureAwait(false);
+        }
+        catch (ProcessingLockUnavailableException ex) when (!lockHeld)
+        {
+            // #4300: the lock's store gave no answer, so nothing ran. Typed here: an exception that leaves the handler is dead-lettered after
+            // fewer deliveries than a transient outcome gets.
+            _logger.LogWarning("Re-run job {JobId}: the processing lock of submission {SubmissionId} could not be asked for ({ExceptionType}); nothing is written and the hold stays",
+                job.JobId, payload.SubmissionId, ex.InnerException?.GetType().Name ?? ex.GetType().Name);
+            return Transient(job, InvoiceSubmissionRerunCodes.Unavailable, stopwatch);
         }
         finally
         {

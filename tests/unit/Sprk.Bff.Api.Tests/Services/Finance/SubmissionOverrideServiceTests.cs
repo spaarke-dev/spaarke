@@ -1329,12 +1329,13 @@ public partial class SubmissionOverrideServiceTests
     public async Task Override_WhenTheLockCannotBeTaken_Is503_AndNothingChanges()
     {
         var w = await World.CreateAsync();
-        w.LockFault = new TimeoutException("redis");
+        w.LockFault = new ProcessingLockUnavailableException("Redis is not connected");
 
         var result = await w.OverrideAsync();
 
         result.StatusCode.Should().Be(503);
-        result.ErrorCode.Should().Be("ebilling.blocked.unavailable");
+        result.ErrorCode.Should().Be("ebilling.blocked.record_unavailable",
+            "#4300: the page reads ebilling.blocked.unavailable as \"saved in part\", and here nothing was written");
         w.AssertNothingChanged();
     }
 

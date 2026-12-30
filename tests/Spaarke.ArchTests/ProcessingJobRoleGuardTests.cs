@@ -10,7 +10,7 @@ namespace Spaarke.ArchTests;
 /// evaluation, so a user able to edit or delete them could alter those records:
 /// <list type="bullet">
 /// <item>The BFF and its jobs create, update and delete the rows only as the app: <c>IProcessingJobService</c>
-/// (<c>OfficeJobStatusService</c>, the Office workers) and <c>IGenericEntityService</c> (<c>IntakeRunStore</c>), both forwarded
+/// (<c>OfficeJobStatusService</c>, the Office workers) and <c>IGenericEntityService</c> (<c>IntakeRunStore</c>, <c>DurableRunRowStore</c>), both forwarded
 /// from the app-only <c>IDataverseService</c> (<c>GraphModule</c>). No caller-token client (<c>IDataverseUserClient</c>, OBO)
 /// writes the table.</item>
 /// <item>No client code writes the table: the Office add-ins read job status through the BFF (<c>/api/office/jobs/{id}</c>).</item>

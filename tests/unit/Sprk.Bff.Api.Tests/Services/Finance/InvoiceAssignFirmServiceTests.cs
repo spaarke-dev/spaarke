@@ -309,14 +309,11 @@ public sealed partial class InvoiceAssignFirmServiceTests
 
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default) =>
-            TryAcquireProcessingLockAsync(eventId, "none", lockDuration, cancellationToken);
-
         public Task<bool> TryAcquireProcessingLockAsync(string eventId, string ownerId, TimeSpan? lockDuration = null, CancellationToken cancellationToken = default)
         {
             if (Fault)
             {
-                throw new TimeoutException("redis");
+                throw new ProcessingLockUnavailableException("Redis is not connected");
             }
 
             if (Grant)
@@ -327,14 +324,11 @@ public sealed partial class InvoiceAssignFirmServiceTests
             return Task.FromResult(Grant);
         }
 
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken cancellationToken = default)
+        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default)
         {
             Released.Add(eventId);
             return Task.CompletedTask;
         }
-
-        public Task ReleaseProcessingLockAsync(string eventId, string ownerId, CancellationToken cancellationToken = default) =>
-            ReleaseProcessingLockAsync(eventId, cancellationToken);
     }
 
     internal sealed class CapturingLogger : ILogger<InvoiceAssignFirmService>

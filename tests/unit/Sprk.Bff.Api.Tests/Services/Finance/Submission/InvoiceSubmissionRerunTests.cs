@@ -129,6 +129,7 @@ public sealed partial class InvoiceSubmissionRerunTests
         CommitFaults,
         CommitOutcomeUnknown,
         LockBusy,
+        LockUnavailable,
     }
 
     [Theory(DisplayName = "095d-2a-2 (uac-r2 condition 2): a failed re-run writes nothing, so the marker, the firm hold and rulesRerun = pending all stay; the job retries")]
@@ -138,6 +139,7 @@ public sealed partial class InvoiceSubmissionRerunTests
     [InlineData(Failure.CommitFaults, InvoiceSubmissionRerunStatus.Failed, InvoiceSubmissionRerunCodes.Unavailable)]
     [InlineData(Failure.CommitOutcomeUnknown, InvoiceSubmissionRerunStatus.Failed, InvoiceSubmissionRerunCodes.OutcomeUnknown)]
     [InlineData(Failure.LockBusy, InvoiceSubmissionRerunStatus.Busy, InvoiceSubmissionRerunCodes.Busy)]
+    [InlineData(Failure.LockUnavailable, InvoiceSubmissionRerunStatus.Failed, InvoiceSubmissionRerunCodes.Unavailable)] // #4300
     public async Task AFailedRerun_KeepsTheMarker_AndWritesNothing(Failure failure, InvoiceSubmissionRerunStatus status, string code)
     {
         var world = await World.SeedAsync();
@@ -166,6 +168,8 @@ public sealed partial class InvoiceSubmissionRerunTests
             world.BusyKeys.Add(InvoiceLineDecisionService.LockKeyFor(InvoiceId));
         }
 
+        world.LocksUnavailable = failure == Failure.LockUnavailable;
+
         var result = await world.RunAsync(finalDelivery: false);
 
         result.Status.Should().Be(status);
@@ -182,6 +186,7 @@ public sealed partial class InvoiceSubmissionRerunTests
         world.CommitFault = null;
         world.Time = null;
         world.BusyKeys.Clear();
+        world.LocksUnavailable = false;
         (await world.RunAsync()).Status.Should().Be(InvoiceSubmissionRerunStatus.Completed);
         InvoiceFirmHold.StateOf(world.Row(InvoiceId)).Should().Be(InvoiceFirmHold.InvoiceHoldState.None);
     }
@@ -805,6 +810,9 @@ public sealed partial class InvoiceSubmissionRerunTests
 
         public HashSet<string> BusyKeys { get; } = [];
 
+        /// <summary>True: the locks' store gives no answer (#4300).</summary>
+        public bool LocksUnavailable { get; set; }
+
         public FakeLocks Locks { get; } = new();
 
         public ListLogger Logger { get; } = new();
@@ -944,6 +952,11 @@ public sealed partial class InvoiceSubmissionRerunTests
             locks.Setup(l => l.TryAcquireProcessingLockAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string key, string _, TimeSpan? _, CancellationToken _) =>
                 {
+                    if (LocksUnavailable)
+                    {
+                        throw new ProcessingLockUnavailableException("Redis is not connected");
+                    }
+
                     if (BusyKeys.Contains(key))
                     {
                         return false;
