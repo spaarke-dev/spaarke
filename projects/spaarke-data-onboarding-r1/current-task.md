@@ -7,12 +7,12 @@
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #5007 (101d93f89d, slice 1 of 042; uac-r2 agreed at 51b16fb1d7 and has the landed SHA) |
-| **Active** | Task 042 (BFF stage-start route), FULL, opus / high. Plan and conditions: `notes/042-stage-start.md`. Slice 1 is on master. Slice 2 (`OnboardingJobStarter`: read the job, start it, find an execution; setting `OnboardingAdmin:JobResourceId`) is written with its tests. Building needs no owner go; the Azure role of 047, `JobResourceId`, the first start on dev and every deploy do. The PC is under load: few heavy test runs. |
-| **Next action** | 1. Slice 2: one Opus review pass, fixes, complete run with ArchTests, PR, full SHA to uac-r2, merge after AGREE. 2. Slice 3 (service and route; its rules are listed in the note, section 3; two full passes over slices 1 to 3 with 047's role), slice 4 (`extract-refusal`, to uac-r2 on its own). 3. 012's Don't Monitor section with 041 (one PR), then 043. |
+| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #5034 (0eb7de9e21, slice 2 of 042; uac-r2 agreed at 502ba69649 and has the landed SHA) |
+| **Active** | Task 042 (BFF stage-start route), FULL, opus / high. Plan and conditions: `notes/042-stage-start.md`. Slices 1 and 2 are on master. Slice 3 (service, route, rollback-role check) is being built. Building needs no owner go; the Azure role of 047, `JobResourceId`, the first start on dev and every deploy do, through uac-r2. The PC is under load: few heavy test runs. |
+| **Next action** | 1. Build slice 3 by the note: section 3 holds every rule, each with a test. Two full review passes over slices 1 to 3 together with 047's role, complete run, full SHA to uac-r2 with the entries for `AllowedCallers` and `AllowedStarters`. 2. Slice 4 (`extract-refusal`, to uac-r2 on its own). 3. 012's Don't Monitor section with 041 (one PR), then 043. |
 | **Re-check** | Nothing open. |
 | **Scripts** | Copies of the run script (`run-034k.ps1`), `ed.py`, `tj.sh` (build and test the job) and the PR body to copy (`pr034j.md`) are in the shared notes folder, `onboarding-scripts`; they name the old scratchpad paths. |
-| **Uncommitted** | Nothing after the commit that says 042 slice 2. |
+| **Uncommitted** | See `git status`. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 

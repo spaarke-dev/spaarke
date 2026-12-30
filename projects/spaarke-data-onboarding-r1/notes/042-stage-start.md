@@ -64,6 +64,14 @@ For slice 3 (uac-r2, 2026-12-30, with the agreement on slice 1):
 - Each entry in the lists of `StageStartCallerGuardTests` goes to uac-r2.
 - The fallback-team columns of task 049 are on dev before the first start there. That is a live step through uac-r2 and the owner.
 
+With the agreement on slice 2 (uac-r2, 2026-12-30), each with a test:
+
+- `Failed` from `StartAsync` does not mean that nothing was started, and the answer to the person does not say so. `Unconfirmed` is only a start that Azure accepted and whose execution was not found.
+- After `Failed` the run is closed on its Queued version. Already adopted by the job: 202. Not closed for another reason: 202 with `startConfirmed: false`.
+- A new start after a Failed one is a new run with its own id. `StartAsync` is never called twice for one run.
+- `NotFound` counts only together with `ReplicaTimeout` and the wait; `Unknown` always counts as running.
+- At the first live start on dev: compare the started execution's container with the job's own (image, command, names of the env entries, resources). Only the arguments may differ.
+
 Once the route is live, `StageForRunAsync` (the extract's own move) no longer needs to accept a Validated batch: slice 3 narrows it to Staged.
 
 ## 4. The call to Azure
