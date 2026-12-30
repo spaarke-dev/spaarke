@@ -1,28 +1,34 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-29 ~21:52Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-30 ~00:20Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing running. Build 111 `a8c6a2a492` and Console `58a80c01f2` LIVE on dev, watch passed. One finding in older code, fix with ai-consolidation |
-| **Next action** | **Target: on dev by 2027-01-05** (code-reuse: its dev checks gate 27 pages on 01-09, form controls after, all before 01-31; tell it as soon as 01-05 looks likely to slip). Plan the next server build (112), one window with the Console, both `bff_auth.js`, SmartTodo or DailyBriefing and IP's pages. It waits for ai-consolidation's two fixes, merged SHAs: `fix/session-files-cleanup-loop` (uac-r2 first) and the blank page text (with #4877 part 1, client and server). Its checks on 111 are done; the rest runs on 112 (deploy log). Then: pick the master SHA, full unit tests on it, name SHA and time to IP and uac-r2, rules-engine checks the SHA again, IP counts creating Actions (must be 0), conditions.md. Carries #4895 (intake: then one request with email updates), #4899 (tell specialist-legal-agents), #4889 (tell admin monitoring), #4897/#4908 (tell code-reuse). #4920 merged (`6192bfeb0d`): no H2a run for ACME with it before the owner's yes, conditions.md |
-| **Not to do** | Nothing at ACME. No ACME cut commit before #4482's fix is merged and checked on dev; no build with it to an environment without the nine columns (dev has them). No antivirus change |
-| **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). PC restarted 15:46Z, starts under 0.5 s; cause of the hang not proven: tell system-monitor if a program hangs at start |
+| **Active** | Nothing running. Build 111 `a8c6a2a492` and Console `58a80c01f2` LIVE on dev since 2026-12-29 22:54Z, watch PASSED; dev only, not promoted. mcp-r3's routing check PASSED |
+| **Next action** | **Prepare server build 112, on dev by 2027-01-05** (code-reuse needs it: 27 pages on 01-09, all before 01-31; tell it as soon as 01-05 looks likely to slip). Waits for ai-consolidation's two merged SHAs: branch `fix/session-files-cleanup-loop` (uac-r2 first) and the blank page text (with #4877 part 1). Steps below |
+| **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. ebilling says when its publish test for #4841 starts and ends: no dev restart in between |
+| **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
+| **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
 
-## Queue, in this order
+## Build 112, one window
 
-1. After build 110: the status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in). spa-r4's second walk passed.
-2. **Docketing as a workspace**: LIVE 16:58Z, look done as far as dev allows. Open before `Rules:DocketCandidates:Enabled` anywhere: the look with real notices and suggestions (deploy log).
-3. **Engine image and contract reviews**: both live on dev. Test result: four of six reviews completed, two failed in the server's step after the engine (fix coming); the switch stays on, no rollback.
-4. **PCFs:** all eight live, looked at on three forms. Messages without a regarding record type (135 of the newest 300): with messaging since 17:58Z.
-5. **Server build 111**: LIVE, see the deploy log.
-6. **Office add-ins** when they have something new.
-7. Keep `C:/wtbffe-314d0cb403` (110, snapshot of 109) and `C:/wtbffe-edbca08cb3` (snapshot of 108).
-8. Open since 107: the next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked.
+1. Both fixes merged: pick the master SHA (contains #4888), start the full unit tests on it, build in `C:\wtbffe-<sha10>`, snapshot 111.
+2. Name SHA and time to IP and uac-r2 (AGREE on the exact SHA; ask both for their rollback conditions); rules-engine checks the SHA again (its conditions: conditions.md, IP section item 8); the other owners agree.
+3. Right before: IP counts the creating Actions with an old id (must be 0); must-be-off names; import batches 0; engine idle (ask intake, specialist-legal-agents, ebilling).
+4. Same window, same SHA: server, Console, both `bff_auth.js`, EventDetailSidePane, SmartTodo or DailyBriefing, IP's pages (IP sends the list). Save every live file first. Order: ask IP and ai-consolidation.
+5. After: ai-consolidation (rest of its #4884 checks, deploy log), code-reuse (SHA, time, pages), intake (#4895: one request with email updates), specialist-legal-agents (#4899: ten contract reviews), admin monitoring (#4889), messaging, mcp-r2 if #4894 is in.
+
+## Other queue
+
+- The status tool for a person without Read (intake asks uac-r2 which test user; the owner signs in).
+- Docketing: the look with real notices and suggestions before `Rules:DocketCandidates:Enabled` anywhere (deploy log).
+- The next real inbound email with an attachment (intake, field-mapping #4715/#4721, an ACME condition); the owner is asked. One Outlook save with an attachment.
+- Keep `C:/wtbffe-a8c6a2a492` (111, snapshot of 110) and `C:/wtbffe-314d0cb403` (snapshot of 109). `C:/wtbffe-edbca08cb3` (snapshot of 108) can go with the safe script once 112 is live.
+- provisioning asked uac-r2 whether two short lines in this branch's pushed history need more than their removal from the current text; no history rewrite without the owner.
 
 ## IP buttons on dev
 
@@ -32,9 +38,9 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 - Owner 2026-12-28: "One update" (03:23Z, provisioning's session): a new release from the latest master plus the matching API. Any time of day suits. NOT a go for the release, the rehearsal copy, the backup or anything at ACME: each is its own question. Start nothing there.
 - Window: `6dfc10772c`, then the final build, both rehearsed, with the step back (uac-r2 and rules-engine agree).
-- **Agreed with provisioning 14:20Z:** one cut commit with its own dev server build and checks (107 is not it once #4688 is in). From naming it until provisioning's PUBLISH RUN HAS STARTED (it packs master's tip; corrected ~16:00Z) I ask every session to hold merges that touch SpaarkeMaster, the pages or the API; provisioning lists what landed since, before the release PR merges and before the publish. The release PR rebuilds all pages and changed controls inside the hold: warn provisioning shortly before naming, and name it when few sessions have something to merge. When #4688 is merged: compare it with `050a697d09` (package, scheduler) and tell provisioning. If IP's PCT work is in the cut, its job type must exist at ACME too.
-- Before the cut: the candidate columns: on dev and verified (uac-r2, 17:28Z), the hold is lifted for a release built from the source at `063d8d31ee` or later, provisioning told; data-onboarding's part three; #4482: the owner answered "Fix it first" (provisioning, 2026-12-28): ebilling-r1 builds it, a dev request will come, probably with columns; the owner's answer on #4636 need not wait. Done: #4790, #4796, #4795, #4797, #4800, ebilling's #4798. Also done: #4801 and mcp-r3's live retest of the wizards (the Copilot create form after 107). #4688 (System alerts): may be in (provisioning 14:20Z, no new window step), the cut need not wait for it. #4799: a Matter form field points to a missing column (provisioning looks at it).
-- **IP's branch is PR #4888** (open 2026-12-29). If it merges before the cut is named, it is in the cut: then name the cut only after a dev build with #4888 has run and its dev checks passed, in the order of its `notes/release-order.md` (provisioning). Tell provisioning if a cut before #4888 is planned.
+- **Agreed with provisioning 14:20Z:** one cut commit with its own dev server build and checks . From naming it until provisioning's PUBLISH RUN HAS STARTED (it packs master's tip; corrected ~16:00Z) I ask every session to hold merges that touch SpaarkeMaster, the pages or the API; provisioning lists what landed since, before the release PR merges and before the publish. The release PR rebuilds all pages and changed controls inside the hold: warn provisioning shortly before naming, and name it when few sessions have something to merge. If IP's PCT work is in the cut, its job type must exist at ACME too.
+- Still needed before the cut is named: #4841 (ebilling, #4482 "Fix it first") merged and checked on dev; the next server build with IP tested on dev; ai-consolidation's fix that uac-r2 requires (conditions.md, last sections; provisioning sends the SHA); code-reuse's dev checks of library 2.2.0 passed; a real inbound email on dev; the owner's look at Invoice Review, Procedures and Financials. SpaarkeMaster hold lifted for a release built from `063d8d31ee` or later. No H2a run for ACME with #4920 before the owner's yes. #4799: a Matter form field points to a missing column (provisioning looks at it).
+- **IP's branch #4888 is on master**, so it is in the cut: name the cut only after a dev build with #4888 has run and its dev checks passed, in the order of its `notes/release-order.md` (provisioning).
 - On dev from the cut commit first: a real inbound email (#4703, #4715, #4721), the portal lists (#4210), a slow sign-in (#4088). provisioning says when its items are on master; then I name the commit and announce the cut.
 - #4196 passed on build 106 (uac-r2, 2026-12-28; no scheduled run seen, all seven notification playbooks on dev are inactive). After the ACME update: if notification playbooks are active there, look at the first scheduled run (child runs Succeeded, no warning 46102 for every playbook).
 - Real ACME `https://spaarke-acme.crm.dynamics.com`, id starts `db2ccd38`, still 1.4.0.1.
@@ -58,41 +64,33 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-29 21:50Z)
+## Open for the owner (survey of the sessions, 2026-12-29 21:50Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
-1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0031 DONE (approved 16:48Z; its status email failed, intake builds the fix). Still a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
+1. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: a one-time sign-in as Test User 1 with the command in its last message (12:2xZ). Also: a sign-in with the own account in ITS browser pane, for the look at the reconciliation page. Submitting a document from Copilot: (A) a small card where the person presses Submit (its and my recommendation), or (B) only the status question for now.
 2. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`: **sign in as Test User 1 in its browser pane** for the publish test; #4841 is green and agreed, its merge, the next build with it and the ACME release wait for it.
-3. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: answered "Yes accept it" (13:39Z, the 30-second create); #4885 merged; nothing open for the owner there.
-4. data-onboarding `local_88c89de6-2882-460f-aa55-f624cc20a6fd`: nothing open; #4896 merged; #4910 green on GitHub, waits for its own full test run and then uac-r2.
 5. provisioning: answered "One update" (03:23Z). Here: the name of an ordinary ACME user for the save test.
-6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: description text on the event table DONE. "Yes, all three" (17:20Z): event columns and job type done, #4482's columns approved. Later: data-onboarding's three batch columns.
+6. uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: later, data-onboarding's three batch columns.
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW (17:51Z): the alert code is merged (#4920). Open: may ACME get the alerts and their e-mails (it asks the owner itself). Production window test: when convenient.
-8. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4897 MERGED (`bca7946f89`). Its Console and `bff_auth.js` go out after build 111: conditions.md, last section. #4908 MERGED (`f636406ab5`): publish from it or later after 111, with SmartTodo or DailyBriefing; ACME waits for its dev checks and the owner.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
 11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: signed in 17:11Z, checks done. NEW: fix Copilot's wrong text about playbook run results (#4894, one sentence and its test; recommend yes; goes with a later server build).
 12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707). Also: a second paid measurement (#4774), and updating the interpreter's Action row on dev.
-14. rre-408b `local_864c1c8b-d082-4476-ab70-226d6b6a85c0`: ANSWERED "Yes, require it" (17:50Z). Its 408b-2 and 006: do not raise again.
-16. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: gitleaks (00:24Z a yes there, install not seen). Answered 00:24Z to 00:36Z: messaging (#4678, being built), intake (the person who accepted replies), ai-consolidation (goes on).
+16. rules-engine `local_4d54f7e0-1205-4439-b10a-98168ef2752f`: gitleaks (00:24Z a yes there, install not seen).
 18. ebilling `local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6` #4482: answered, "Fix it first". ai-consolidation: "Open both" (13:48Z), working (#4815, #4816). word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: a signed-in, read-only count on dev of stored attachment copies more open than their source (recommend yes). Also there: may it delete its leftover folder `C:\wt172d` (recommend yes if it holds nothing unsaved).
 19. spa-r4: Events column widths (recommend: only the portal's configuration) and D-60's shared grid change (after its browser check). accelerator-r1 `local_733112e7-19ce-4e32-bf88-fa257400f6a8`: install the rebuilt RC1 zips. (field-mapping's guide change: done.)
-20. system alerts #4688: merged (`7d5e4db55a`; compared, provisioning told). mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: AI marks being fixed; add the ticked proposals to #4624 (recommend yes). messaging's test post #4678: done and passed (17:25Z).
+20. mcp-r3 `local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`: add the ticked proposals to #4624 (recommend yes).
 21. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: #4817 answered "Build it" (04:44Z), being built. Here: One ordinary email with an attachment to the dev mailbox.
 28. spa-r4 `local_4f22de38-eff7-4c25-942f-5c42fcb0ec97`: walk passed. NEW: (a) message threads #4236: match the internal panel or keep today's grouping (recommend: keep for now, a server change and uac-r2's agreement would be needed); (b) reuse the profile answer between record windows (recommend yes).
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: a session that cuts the memory use of the architecture tests ("Start it"), and telling admin monitoring about its test alert #4046 ("Tell them"); both waiting there (recommend yes to both).
-The rest of task 511 waits for RQST-0031 too.
 
-24. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: #4889 MERGED (`2bb283572d`), for the build after 111: SystemAlerts settings stay unset, I run none of the commands; send it the build number and result. Its question about starting 023c answered 21:51Z with CLAUDE.md §6; its script on an environment stays with the owner.
 25. rre-601 `local_7d2852eb-5f91-41c6-84e3-bcedd43448c8`: NEW, small: hide the filters in Suggested Actions while it is switched off (recommend yes).
-26. IP `local_81160a7a-39e8-4363-82bb-3c1491cfb17d`: #4888 MERGED 18:16Z (`973580ff5c`). Every build after 111 carries it unless cut at `58bd8d462b`: conditions.md, last section.
-27. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: #4890 merged. Answered 19:49Z with CLAUDE.md §6: #4901 and #4903 may merge without asking. #4884 waits for build 111.
 30. messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: NEW: fix the empty Related Record box on sent messages, #4898 (recommend yes; uac-r2 reviews).
-31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: two NDA action rows on dev RESTORED 22:15Z on the owner's yes. Its synthetic NDA RQST-0033 ended 22:27Z, waits for approval as its test record; the owner must not decide it until intake has compared it.
-32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: four contract action rows on dev RESTORED 22:09Z (owner "Yes, restore them" 22:06Z, my read 22:14Z). It reruns ten contract reviews once a build with `46a393baa1` is live and its watch is clean: tell it then. Open: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
+31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: the owner must not decide RQST-0033 until intake has compared it.
+32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
 23. word-add-in `local_d857e298-8a0c-4815-ae17-ca7e087eafa3`: fix both older save defects (#4858, #4868), only the first, or neither (recommend both, #4858 first, design to uac-r2 before code). It waits for the owner's answer; do not nudge again.
 22. Worktree `C:\code_files\spaarke-wt-qa-4046` holds an uncommitted edit to `host-budget.json`: keep or drop is the owner's decision; nobody touches it.
 
