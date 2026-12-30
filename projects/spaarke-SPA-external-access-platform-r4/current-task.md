@@ -6,7 +6,8 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 - PR #4879 merged and on dev (server build 110, now 111). PR #4919 merged `3f9acbfe92`; portal live on dev since 2026-12-30 00:43:31Z.
 - Measured, licensed user, build 110: 1,172 -> 979 calls; `EXT_SCOPE_NOT_COMPOSED` 0; no `[WF-STANDING]` warnings. CIAM partner checked too. Both on the issue.
 - Partner walk on the new portal: 2026-12-30 00:47:58Z to 00:48:58Z, 37 requests, none failed, `/me` asked once (three times in the walk of 2026-12-29 22:07:17Z to 22:12:05Z).
-- **Next action:** count that walk with `C:\tmp\measure-4817.ps1 -FromUtc -ToUtc` (read-only, owner approved for #4817); look at the invoice submission wizard up to but NOT including the submit (focus moves to the new step after Next/Back, #4851); post the result on #4817; send both call counts to the Release coordinator.
+- Counted: 776 -> 587 calls; `/me` 75 -> 24. 129 of the difference is the notification timer (the first walk took longer), not this change.
+- **Next action:** look at the invoice submission wizard up to but NOT including the submit; post the result on #4817; send it to the Release coordinator.
 - **Still open on #4817:** a workforce contact without a Spaarke licence is not measured. At the first such sign-in on dev, and at the latest before a customer gets this code: count the calls and check both log texts. Any hit goes to uac-r2 before a change. The issue stays open.
 - uac-r2 rules: no further narrowing of record types without it; if the portal's `/me` answer ever decides which records or fields are asked for, it goes there first; new writers of `sprk_standinggrant` or its level go there first.
 
@@ -28,3 +29,22 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 - PR CI does NOT run the external SPA's vitest suite (nightly only): run it locally with `--maxWorkers=4` before merging (~9 min; more workers cause load failures on this PC).
 - Files in `src/client/external-spa` are CRLF in the working copy: multi-line regex edits miss silently.
 - `npm install` there changes `package-lock.json`: restore it.
+
+## Older open questions (status report section 6, listed 2026-12-06; re-check which are still open)
+- A2 empty Project/Matter/WA rows on a request-only document's Information: hide / show the service request / leave as is.
+- A3 #3149 checks 2 and 3: close as unit-tested or run later.
+- A4 #1840: a read-only dev query for references to `sprk_communication_send`, then removal on the owner's go.
+- A5 #1562 mailbox decision (provisioning-r1); it unblocks #1737.
+- A6 word-add-in-r1 task 158 backfill: the owner's portal OK after their dry-run report.
+- (Shared `/me` cache: decided by the owner and built, PR #4919.)
+
+## Dependencies and rules carried over
+- D-61 #4213: auto-fit measures the padded scroll container | — | Filed 2026-12-12 from the D-60 review. Predates D-60; not checked in a browser. Open. |
+- `C:\tmp\wt-d60`: root dev tools are now installed (the pre-commit hook needs prettier and lint-staged), and `src/client/shared/Spaarke.Auth` is built. Without them, the shared-lib build and two jest suites fail with "Cannot find module '@spaarke/auth'".
+- Node: prefix PATH with `C:\nvm\v22.18.0` until the shell restarts.
+- uac-r2: dev BFF deploys and UAC gates (D-25's BFF id admission); #2800 to-do routes; D-39 #3153 shape (do not start the SPA side before it arrives); D-43 #3264; perf #3811.
+- Peer messages are not owner approval.
+- SPA deploys only from a tag (G-28): tell the owner what master carries, create the rollback tag first, then run `gh workflow run deploy-external-spa.yml --ref external-spa-dev-<sha> -f environment=dev`.
+- No python. (Broken once on 2026-12-12 to edit a PR body in the scratchpad, because the rule was not yet known.)
+- Must-fire and must-not-fire tests for every fix.
+- Commit with `git commit -F`.
