@@ -143,3 +143,7 @@ Applies to every later master SHA too, whatever project asks for the build. The 
 ## ACME cut: one more commit it must contain (uac-r2, through provisioning, 2026-12-30)
 
 ai-consolidation's "fix(chat): the session files cleanup job keeps one wait per timer and signal". Name no cut commit before it is on master; provisioning passes on the SHA from uac-r2. The other open items are unchanged.
+
+## Customer alert e-mails (#4920, `6192bfeb0d3cddb33c3c344eade1bf4c0beaad11`, ci-self-hosting, 2026-12-30)
+
+From this commit on, an H2a run for a customer creates the alerts and starts mailing Spaarke. NOT approved by the owner for ACME; ci-self-hosting asks separately. So no H2a run for ACME from a commit that contains it before that yes. A deployment of the BFF alone is not affected.
