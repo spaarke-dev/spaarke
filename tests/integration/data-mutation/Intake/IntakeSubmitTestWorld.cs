@@ -151,7 +151,8 @@ internal sealed class IntakeSubmitTestWorld
         string key = Key, string sourceKey = SourceKey, int? type = FrontDoorIntake.NdaRequestType, string fileName = FileName, string text = SecretText) =>
         Service().SubmitAsync(
             new IntakeSubmission(IntakeSubmitEndpoints.ConsolePass, IntakeChannels.Console, Caller, key, sourceKey, type,
-                new IntakeSubmitFile(fileName, System.Text.Encoding.UTF8.GetBytes(text), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")),
+                new IntakeSubmitFile(fileName, System.Text.Encoding.UTF8.GetBytes(text), "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+                new IntakeFileOrigin.OwnUpload()),
             "trace-1", CancellationToken.None);
 
     public IReadOnlyList<WriteRecord> Writes => Bed.Dataverse.Writes;

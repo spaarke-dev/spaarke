@@ -11,6 +11,7 @@ using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
@@ -66,7 +67,7 @@ internal sealed class SubmitAsRequestWorld
     public Dictionary<string, CallerPrivilegeAnswer> Privileges { get; } = new(StringComparer.Ordinal);
     public Func<Guid, AuthorizationResult>? DocumentRead { get; set; }
     public bool HasToken { get; set; } = true;
-    public TestRecordContainerResolver.DocumentPointerWorld Pointers { get; } = new() { RootClaims = drive => drive == Drive };
+    public TestRecordContainerResolver.DocumentPointerWorld Pointers { get; set; } = new() { RootClaims = drive => drive == Drive };
 
     /// <summary>Runs once, while the first of the email's files is read (before the request is made).</summary>
     public Func<Task>? DuringTheRead { get; set; }
@@ -82,6 +83,12 @@ internal sealed class SubmitAsRequestWorld
     public Exception? DecisionFault { get; set; }
     public Func<string, Stream?>? Download { get; set; }
 
+    /// <summary>The person is external (task 044).</summary>
+    public bool IsExternal { get; set; }
+
+    /// <summary>The stored size SharePoint answers for a file; null: there is no such file (task 044).</summary>
+    public Func<string, long?> SizeOf { get; set; } = item => ("BYTES-OF-" + item).Length;
+
     public SubmitAsRequestWorld(bool on = true)
     {
         if (on)
@@ -94,6 +101,10 @@ internal sealed class SubmitAsRequestWorld
             .Returns((RecordOwnershipContext question, CancellationToken _) => OwnerOfAsync(question));
         Intake.Spe.Setup(s => s.DownloadFileAsync(Drive, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string _, string item, CancellationToken _) => ReadFileAsync(item));
+        Intake.Spe.Setup(s => s.GetFileMetadataUncachedAsync(Drive, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string item, CancellationToken _) => SizeOf(item) is { } size
+                ? new FileHandleDto(item, item, null, size, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null, false, null)
+                : null);
         Dataverse.Mock.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == ReviewLog && DecisionFault != null), It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromException<Guid>(DecisionFault!));
         foreach (var person in new[] { Alex, Robin })
@@ -174,8 +185,8 @@ internal sealed class SubmitAsRequestWorld
         await hook();
     }
 
-    public void SeedAttachment(Guid document, string name)
-    {
+    /// <summary>A stored document that names no record (task 044).</summary>
+    public void SeedDocument(Guid document, string name) =>
         Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, document)
         {
             ["statecode"] = new OptionSetValue(0),
@@ -184,8 +195,12 @@ internal sealed class SubmitAsRequestWorld
             ["sprk_mimetype"] = "application/octet-stream",
             ["sprk_graphdriveid"] = Drive,
             ["sprk_graphitemid"] = ItemOf(document),
-            [CrossPathLink.LinkedCommunicationAttribute] = new EntityReference(Communication, Email),
         });
+
+    public void SeedAttachment(Guid document, string name)
+    {
+        SeedDocument(document, name);
+        Set(IntakeRunStore.DocumentEntity, document, CrossPathLink.LinkedCommunicationAttribute, new EntityReference(Communication, Email));
         Dataverse.Seed(new Entity(Attachment, Guid.NewGuid())
         {
             [Communication] = new EntityReference(Communication, Email),
@@ -238,11 +253,39 @@ internal sealed class SubmitAsRequestWorld
     public SubmitAsRequestAccept Accept(Person? person = null)
     {
         var acting = person ?? Alex;
+        return new SubmitAsRequestAccept(
+            new HttpContextAccessor { HttpContext = Http(acting) }, Intake.Bed.Options, Reads(acting), new PrivilegeProbe(this), Dataverse.Object, Intake.Owners.Object,
+            Intake.Service(), Step(), Pointers.Build(), Intake.Spe.Object, Intake.Bed.Logs.CreateLogger<SubmitAsRequestAccept>());
+    }
+
+    /// <summary>The submit of a stored document from Copilot (task 044).</summary>
+    public IntakeDocumentSubmit DocumentSubmit(Person? person = null)
+    {
+        var records = new RecordContainerResolver(Intake.Registry.Object, Dataverse.Object, Intake.Bed.Logs.CreateLogger<RecordContainerResolver>());
+        var filing = new IntakeFilingQuestion(
+            Dataverse.Object,
+            new CommunicationContainerResolver(records, Intake.Registry.Object, Intake.Bed.Logs.CreateLogger<CommunicationContainerResolver>()),
+            records, SecureChildShareWorld.ColumnProbe(), Intake.Bed.Logs.CreateLogger<IntakeFilingQuestion>());
+        return new IntakeDocumentSubmit(
+            Intake.Bed.Options, Reads(person ?? Alex), new PrivilegeProbe(this), Dataverse.Object, filing, Intake.Service(), Pointers.Build(), Intake.Spe.Object,
+            Intake.Bed.Logs.CreateLogger<IntakeDocumentSubmit>());
+    }
+
+    public Task<IntakeDocumentSubmitResult> SubmitDocumentAsync(Guid document, Guid cardKey, int? type = FrontDoorIntake.NdaRequestType, Person? person = null, string token = Token) =>
+        DocumentSubmit(person).SubmitAsync(Http(person ?? Alex), CallerOf(person ?? Alex), token, document, type, cardKey, CancellationToken.None);
+
+    public Task<IntakeDocumentRead> MayReadDocumentAsync(Guid document, Person? person = null) =>
+        DocumentSubmit(person).MayReadAsync(Http(person ?? Alex), CallerOf(person ?? Alex), Token, document, CancellationToken.None);
+
+    public static IntakeSubmitCaller CallerOf(Person person) => new(person.Oid, IntakeSubmitTestWorld.TenantOid);
+
+    private DefaultHttpContext Http(Person acting)
+    {
         var caller = new Mock<ICallerSystemUserResolver>();
         caller.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Resolved(acting.SystemUserId.ToString("D")));
         var identity = new Mock<ISystemUserIdentityResolver>();
-        identity.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        identity.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(IsExternal);
         var http = new DefaultHttpContext
         {
             RequestServices = new ServiceCollection().AddSingleton(caller.Object).AddSingleton(identity.Object).BuildServiceProvider(),
@@ -250,15 +293,18 @@ internal sealed class SubmitAsRequestWorld
         };
         if (HasToken)
             http.Request.Headers.Authorization = "Bearer " + Token;
+        return http;
+    }
+
+    private IAuthorizationService Reads(Person acting)
+    {
         var reads = new Mock<IAuthorizationService>();
         reads.Setup(a => a.AuthorizeAsync(It.IsAny<AuthorizationContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((AuthorizationContext question, CancellationToken _) =>
                 question.UserId == acting.Oid && question.UserAccessToken == Token && question.Operation == "read"
                     ? DocumentRead?.Invoke(Guid.Parse(question.ResourceId)) ?? Allowed
                     : Denied);
-        return new SubmitAsRequestAccept(
-            new HttpContextAccessor { HttpContext = http }, Intake.Bed.Options, reads.Object, new PrivilegeProbe(this), Dataverse.Object, Intake.Owners.Object,
-            Intake.Service(), Step(), Pointers.Build(), Intake.Spe.Object, Intake.Bed.Logs.CreateLogger<SubmitAsRequestAccept>());
+        return reads.Object;
     }
 
     private static ClaimsPrincipal Principal(Person person) => new(new ClaimsIdentity(
