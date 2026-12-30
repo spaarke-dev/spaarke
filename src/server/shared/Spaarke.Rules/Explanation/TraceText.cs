@@ -1,6 +1,7 @@
 using System.Globalization;
 using NodaTime;
 using Spaarke.Rules.Calendars;
+using Spaarke.Rules.Dates;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -85,9 +86,11 @@ internal static class TraceText
     }
 
     /// <summary>
-    /// The block every explanation of a derivation carries: the rule stamp, the tier, the steps, the facts and the authorities.
+    /// The block every explanation of a derivation carries: the rule stamp, the tier, the steps, the facts and the authorities. A fact named by
+    /// <paramref name="notShown"/> keeps its name without its value, and a derivation that starts from one is not written: each of its dates follows
+    /// from that value.
     /// </summary>
-    internal static IReadOnlyList<string> Block(DerivationTrace trace, ContentAssurance? assurance, string? release)
+    internal static IReadOnlyList<string> Block(DerivationTrace trace, ContentAssurance? assurance, string? release, IReadOnlySet<string>? notShown = null)
     {
         ArgumentNullException.ThrowIfNull(trace);
 
@@ -102,7 +105,11 @@ internal static class TraceText
         lines.Add("Assurance: " + tier);
         lines.Add("Effective date used: " + ExplanationFormat.Date(trace.EffectiveDate));
 
-        if (trace.Steps.Count > 0)
+        if (notShown is not null && trace.Steps.Any(step => step.Operator == DateTraceStep.AnchorOperator && SplitFacts(step.Argument).Any(notShown.Contains)))
+        {
+            lines.Add("Derivation: " + RuleExplainer.ValueNotShown);
+        }
+        else if (trace.Steps.Count > 0)
         {
             lines.Add("Derivation:");
             lines.AddAll(Steps(trace), 1);
@@ -117,7 +124,8 @@ internal static class TraceText
             lines.Add("Facts read:");
             foreach (var fact in trace.Facts)
             {
-                lines.Add("- " + fact.Name + " = " + (fact.Value is null ? "(does not apply)" : ExplanationFormat.Text(fact.Value)), 1);
+                lines.Add("- " + fact.Name + " = " + (notShown?.Contains(fact.Name) == true ? RuleExplainer.ValueNotShown
+                    : fact.Value is null ? "(does not apply)" : ExplanationFormat.Text(fact.Value)), 1);
             }
         }
 
