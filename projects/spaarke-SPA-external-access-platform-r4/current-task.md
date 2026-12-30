@@ -1,15 +1,12 @@
-# Current task: spa-r4 (state at 2026-12-30 04:20Z)
+# Current task: spa-r4 (state at 2026-12-30 05:40Z)
 
 Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is in git history of this file.
 
-## Active: #4236 (portal message threads match the internal panel; owner said yes 2026-12-30)
-- Branch `feat/4236-portal-threads` in worktree `C:\tmp\wt-4817bell` (reused, packages installed). Portal only, no server change.
-- Plan: every thread is a group with heading, count, open/close; threads newest first, messages inside oldest first; the newest thread starts open; the new-message notice moves above the list. Code: `groupMessagesByThread.ts`, `RecordMessages.tsx`; look: shared `CommunicationTimeline/subcomponents/ThreadGroup.tsx`.
-- Heading = subject of the thread's oldest message the reader gets, else "Conversation". `sprk_name` is NOT sent. Asked uac-r2 (2026-12-30); do not merge before its answer. Known difference to tell the owner: a renamed thread keeps its original subject in the portal.
-- Then: tests with must-fire and must-not-fire, full suite, PR, merge when green, dev deploy through the Release coordinator, browser check.
+## #4236 message threads: PR #4947 merged `c6fecc13f0`, issue closed
+- Heading = subject of the thread's oldest message the reader sees, else "Conversation"; newest thread first and open. `sprk_name` stays on the server (uac-r2; a name for outside readers would be a separate design, to it first).
+- **Next action:** dev deploy asked from the Release coordinator; after its LIVE message check in the browser: PRJ-000046 has a thread of three without subject and three with subjects. Do not send a message without the owner's yes.
 
-## Notification bell: PR #4938 merged `cc4de21355`
-- Every 5 minutes. Deploy to dev asked from the Release coordinator; browser check after its LIVE message.
+## Notification bell: PR #4938 merged `cc4de21355`, live and checked on dev (reads five minutes apart)
 
 ## #4817 (portal makes too many Dataverse calls)
 - PR #4879 merged and on dev (server build 110, now 111). PR #4919 merged `3f9acbfe92`; portal live on dev since 2026-12-30 00:43:31Z.
