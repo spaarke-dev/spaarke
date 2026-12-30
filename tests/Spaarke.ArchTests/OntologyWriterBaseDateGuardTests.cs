@@ -324,7 +324,9 @@ public class OntologyWriterBaseDateGuardTests
     {
         using var bff = Module(typeof(Program));
         using var shared = Module(typeof(DataverseServiceClientImpl));
-        ModuleDefinition[] modules = [bff, shared];
+        using var library = Module(typeof(IpRenewalHistorySource)); // code of the BFF that other hosts use as well
+        ModuleDefinition[] modules = [bff, shared, library];
+        Assert.Contains(modules.SelectMany(m => m.GetTypes()), t => t.FullName == typeof(IpRenewalHistorySource).FullName);
         Assert.All(Holders, holder => Assert.Contains(modules.SelectMany(m => m.GetTypes()), t => t.FullName == holder));
 
         var paths = PathsToTheDates(modules, Holders);

@@ -92,6 +92,17 @@ public class IpRenewalActionCodeGuardTests
         Assert.Equal(2, problems.Count);
     }
 
+    [Fact(DisplayName = "The library Spaarke.Rules.Data loads none of the renewal decision codes and none of the period-close codes; the scan does see the code it loads")]
+    public void TheLibraryLoadsNoRenewalCode()
+    {
+        var loads = IlCallScan.FileLoads(RulesDataLibrary.Assembly.Location);
+
+        Assert.Empty(Problems(loads));
+        Assert.Empty(Problems(loads, PeriodCloseCodes, AllowedPeriodCloseMethods));
+        // Must fire: a code the library does load, taken for one of the renewal codes.
+        Assert.NotEmpty(Problems(loads, new HashSet<string>(StringComparer.Ordinal) { DecisionRecordRow.IpReinstateCode }, AllowedMethods));
+    }
+
     [Fact(DisplayName = "Task 064a controls: a code loaded elsewhere fires, directly and in a lambda; the record-id prefix does not")]
     public void Controls()
     {

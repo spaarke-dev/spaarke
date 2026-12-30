@@ -99,7 +99,7 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
     };
 
     private static bool IsRenewalFile(string path, string text) =>
-        path.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || text.Contains("IpRenewalPeriodWriter.", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
+        path.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RulesDataLibrary.IsSource(path) || text.Contains("IpRenewalPeriodWriter.", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
 
     /// <summary>Every write form of a lapse-date column in a file that deals with the renewal table, other than W3's.</summary>
     internal static List<string> OtherWriters(IReadOnlyDictionary<string, string> code) =>
@@ -112,7 +112,7 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
             .ToList();
 
     private static readonly Regex RenewalScope = new(
-        @"sprk_iprenewal\b|IpRenewalPeriodWriter\.Table\b|IpRenewalPeriodWriter\.OfficeZoneColumn\b|IpRenewalDecisionRules\b", RegexOptions.CultureInvariant);
+        @"sprk_iprenewal\b|IpRenewal(?:PeriodWriter|RowIdCheck)\.Table\b|IpRenewalPeriodWriter\.OfficeZoneColumn\b|IpRenewalDecisionRules\b|IpRenewalRowColumns\b|IpRenewalHistorySource\b", RegexOptions.CultureInvariant);
 
     /// <summary>The problems in <paramref name="code"/> (path → comment-free code): a file in scope naming the column outside
     /// <see cref="Allowed"/>, or a read-only file writing it.</summary>
@@ -122,7 +122,7 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
         foreach (var (path, text) in code)
         {
             var relative = path.Replace('\\', '/');
-            var inScope = relative.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RenewalScope.IsMatch(text);
+            var inScope = relative.Contains("/Services/Ip/Renewals/", StringComparison.Ordinal) || RulesDataLibrary.IsSource(relative) || RenewalScope.IsMatch(text);
             if (!inScope || !Named.IsMatch(text))
                 continue;
 
@@ -216,6 +216,21 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
             ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventColumns.cs"] = "internal const string OfficeTimeZone = \"sprk_officetimezone\"; e[\"sprk_officetimezone\"] = z;",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/Doc.cs"] = SourceScan.CodeText(["// row[\"sprk_officetimezone\"] = z; is W3's"]),
         }));
+    }
+
+    [Fact(DisplayName = "IP renewal 064h guard controls: a file of the library Spaarke.Rules.Data that names or writes the zone fires; its files as they are do not")]
+    public void Controls_TheLibrary()
+    {
+        const string InLibrary = RulesDataLibrary.Folder + "NewReader.cs";
+        var planted = new Dictionary<string, string>(StringComparer.Ordinal) { [InLibrary] = "row[\"sprk_officetimezone\"] = z;" };
+
+        Assert.Equal([$"{InLibrary} names the renewal's office zone column (sprk_officetimezone); only W3, W5's reader, the classification and the registry may"], Violations(planted));
+        Assert.Equal([$"{InLibrary} writes sprk_officetimezone"], OtherWriters(planted));
+
+        var library = RulesDataLibrary.SourceFiles().ToDictionary(f => f, f => SourceScan.CodeText(File.ReadAllLines(f)), StringComparer.Ordinal);
+        Assert.Contains(library.Keys, f => Path.GetFileName(f) == "IpRenewalHistorySource.cs");
+        Assert.Empty(Violations(library));
+        Assert.Empty(OtherWriters(library));
     }
 
     [Theory(DisplayName = "IP renewal 064h guard controls (rules-engine task 405b): the engine's row reader writing the zone fires; reading it does not")]

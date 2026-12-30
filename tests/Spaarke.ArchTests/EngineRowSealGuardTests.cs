@@ -38,7 +38,11 @@ public sealed class EngineRowSealGuardTests
     private const string Bff = "Sprk.Bff.Api.";
     private const string Rules = Bff + "Services.Rules.";
 
-    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+    /// <summary>The types of the BFF and of the library <c>Spaarke.Rules.Data</c>, which runs in it.</summary>
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => [.. typeof(Program).Assembly.GetTypes(), .. RulesDataLibrary.Types]);
+
+    [Fact(DisplayName = "414c control: the scan reads the library Spaarke.Rules.Data too")]
+    public void TheLibrary_IsScanned() => Assert.Contains(typeof(IpRenewalHistorySource), BffTypes.Value);
     private static readonly Lazy<IReadOnlyList<Use>> BffUses = new(() => UsesIn(BffTypes.Value));
 
     /// <summary>Sealed columns that other tables or features also have: looked for in the rules engine's namespace only.</summary>
@@ -413,8 +417,28 @@ public sealed class EngineRowSealGuardTests
     private static bool Names(Use use) =>
         use.Text is { } text
             ? EngineRowSeal.SealedColumns.Append(EngineEventColumns.EngineSeal).Any(column =>
-                HoldsColumn(text, column) && (!SharedColumns.Contains(column) || !use.Method.StartsWith(Bff, StringComparison.Ordinal) || use.Method.StartsWith(Rules, StringComparison.Ordinal)))
+                HoldsColumn(text, column) && (!SharedColumns.Contains(column) || !IsOtherFeature(use.Method)))
             : OlderQuestions.Contains(use.Member);
+
+    /// <summary>Code of the BFF outside the rules engine's namespace, or of the library <c>Spaarke.Rules.Data</c>, whose tables are not the engine's.</summary>
+    private static bool IsOtherFeature(string method) =>
+        (method.StartsWith(Bff, StringComparison.Ordinal) && !method.StartsWith(Rules, StringComparison.Ordinal))
+        || method.StartsWith(RulesDataLibrary.Name + ".", StringComparison.Ordinal);
+
+    [Fact(DisplayName = "405h controls: in the library Spaarke.Rules.Data a column only the engine uses fires; one that other tables have too does not, as in a BFF feature")]
+    public void TheLibrary_IsHeldToTheEnginesOwnColumns()
+    {
+        static IReadOnlyList<string> Of(string method, string column) => NamersWithoutAsking([new Use(method, column, null)]);
+        const string InLibrary = RulesDataLibrary.Name + ".NewReader.ReadAsync";
+
+        Assert.All(EngineRowSeal.SealedColumns.Append(EngineEventColumns.EngineSeal).Except(SharedColumns), column => Assert.Equal([InLibrary], Of(InLibrary, column)));
+        Assert.All(SharedColumns, column =>
+        {
+            Assert.Empty(Of(InLibrary, column));
+            Assert.Empty(Of(Bff + "Services.Ip.NewReader.ReadAsync", column));
+            Assert.Single(Of(Rules + "NewReader.ReadAsync", column));
+        });
+    }
 
     /// <summary>The column as a name of its own: alone, as a bind, or inside a query's text; in any case.</summary>
     private static bool HoldsColumn(string text, string column) =>

@@ -186,7 +186,9 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         return (columns, unmapped);
     }
 
-    private static bool IsFollowed(TypeReference type) => type.FullName.StartsWith("Sprk.Bff.Api.", StringComparison.Ordinal);
+    /// <summary>The BFF's code and the library's: the judgement of a renewal history is in <c>Spaarke.Rules.Data</c>.</summary>
+    private static bool IsFollowed(TypeReference type) =>
+        type.FullName.StartsWith("Sprk.Bff.Api.", StringComparison.Ordinal) || type.FullName.StartsWith(RulesDataLibrary.Name + ".", StringComparison.Ordinal);
 
     /// <summary>An auto-property's getter: it returns its backing field, a stored value.</summary>
     private static bool IsStored(MethodDefinition getter) =>
@@ -319,8 +321,25 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         Assert.Contains("sprk_ipclosedreason_ref.sprk_code", columns);
     }
 
+    [Fact(DisplayName = "IP renewal Settled control (must fire): a value read inside the library Spaarke.Rules.Data, by code a BFF method calls, is seen; without its mapping it is reported")]
+    public void AReadInsideTheLibrary_IsSeen()
+    {
+        var all = ColumnsOfProperty.Concat(ColumnsOfGateProperty).ToDictionary(p => p.Key, p => p.Value);
+        var start = MethodOf(typeof(Fixtures), nameof(Fixtures.AsksTheLibrary));
+
+        var (columns, unmapped) = ReadsOf(start, all);
+        Assert.Empty(unmapped);
+        Assert.Contains("sprk_iprenewal.sprk_periodnumber", columns);
+        Assert.Contains("sprk_iprenewal.createdonbehalfby", columns);
+        all.Remove(RowType + ".PeriodNumber");
+        Assert.Equal([RowType + ".PeriodNumber"], ReadsOf(start, all).Unmapped.Distinct());
+    }
+
     private static class Fixtures
     {
+        /// <summary>Reads no value itself: the library method it calls does, through the row's interface.</summary>
+        internal static int? AsksTheLibrary(IpRenewalDecisionRow row, Guid me) => IpRenewalHistory.CountedPeriod(row, me);
+
         internal static bool ReadsMore(IpRenewalDecisionRow row, IpRenewalRightStatus right) => row.PaidOn is not null || right.LapseRead;
     }
 }
