@@ -237,6 +237,9 @@ public sealed class SubmissionOverrideOperatorFinishTests
         { "override-release", "unidentified-caller", 503, BlockedSubmissionErrors.CheckUnavailable },
         { "override-closes-and-release", "no-fr51-rights", 403, BlockedSubmissionErrors.NotAuthorized },
         { "return-closes-and-transition", "no-fr51-rights", 403, BlockedSubmissionErrors.NotAuthorized },
+        // #5004: not a missing right, and not check_unavailable: the stranded decision already saved a part.
+        { "override-closes-and-release", "fr51-rights-unanswered", 503, BlockedSubmissionErrors.Unavailable },
+        { "return-closes-and-transition", "fr51-rights-unanswered", 503, BlockedSubmissionErrors.Unavailable },
         { "override-release", "caller-is-the-decider", 409, BlockedSubmissionErrors.OwnDecisionPending },
         { "return-transition", "caller-is-the-decider", 409, BlockedSubmissionErrors.OwnDecisionPending },
         { "override-release", "lookup-fault", 503, BlockedSubmissionErrors.RecordUnavailable },
@@ -279,6 +282,9 @@ public sealed class SubmissionOverrideOperatorFinishTests
                 break;
             case "no-fr51-rights":
                 w.Probe.Rights = (set, id) => Spaarke.Dataverse.AccessRights.Read;
+                break;
+            case "fr51-rights-unanswered":
+                w.Probe.Rights = (_, _) => null;
                 break;
             case "lookup-fault":
                 // Review round 1: as the real lookup faults (FindBillingDecisionResolvedSetAsync wraps every fault as a refusal).

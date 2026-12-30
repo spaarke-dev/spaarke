@@ -88,7 +88,7 @@ internal sealed class ApprovalWorld
     public EbillingSettings SettingsValue { get; set; } = new();
 
     /// <summary>The caller's rights per entity set, answered only for <see cref="CallerToken"/> (EB-D-172: AppendTo on the core, Write on the invoice).</summary>
-    public Func<string, Guid, AccessRights> Rights { get; set; } = (_, _) => AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo;
+    public Func<string, Guid, AccessRights?> Rights { get; set; } = (_, _) => AccessRights.Read | AccessRights.Write | AccessRights.Append | AccessRights.AppendTo;
 
     /// <summary>F4: the caller's decide right (Write on the invoice) as the GET asks it.</summary>
     public bool CanDecide { get; set; } = true;
@@ -209,7 +209,11 @@ internal sealed class ApprovalWorld
         Entities.Setup(e => e.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, CancellationToken _) => table + "s");
         Probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) => token == CallerToken ? Rights(set, id) : AccessRights.None);
+            .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) => token == CallerToken ? Rights(set, id) ?? AccessRights.None : AccessRights.None);
+        // #5004: null = Dataverse did not answer; as the real probe, no token is also "not answered" here.
+        Probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) =>
+                string.IsNullOrWhiteSpace(token) ? null : token == CallerToken ? Rights(set, id) : AccessRights.None);
         Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(RecordOwnerResolution.Owned(Guid.Parse("03000000-0000-4000-8000-0000000000f0")));
 
