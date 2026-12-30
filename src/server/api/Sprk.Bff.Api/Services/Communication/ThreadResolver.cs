@@ -246,7 +246,7 @@ public sealed class ThreadResolver : IThreadResolver
 
     private async Task<(Guid ThreadId, RegardingAnchor? Anchor)> CreateThreadAsync(ThreadResolutionRequest request, CancellationToken ct)
     {
-        var anchor = await ReadRegardingAnchorAsync(request.CommunicationId, ct);
+        var anchor = await NamedForSenderAsync(await ReadRegardingAnchorAsync(request.CommunicationId, ct), request.SenderMayNameRecord, ct);
 
         // Task 146 / S6: a record thread is owned by its record's team. A Direct thread (no anchor) keeps its creator.
         var recordOwner = await ResolveRecordThreadOwnerAsync(anchor, ct, request.OwnerLookups);
@@ -762,7 +762,8 @@ public sealed class ThreadResolver : IThreadResolver
         if (anchor is not null)
         {
             var recordThreadId = await FindOrCreateDefaultThreadAsync(
-                anchor.RecordType, anchor.RecordId, anchor, request.RequireOpenDefaultThread, ct, request.OwnerLookups);
+                anchor.RecordType, anchor.RecordId, anchor, request.RequireOpenDefaultThread, ct, request.OwnerLookups,
+                request.SenderMayNameRecord);
             await AssignThreadAsync(request.CommunicationId, recordThreadId, ct);
             _logger.LogInformation(
                 "Resolved per-record default thread {ThreadId} (Tier 2) | CommunicationId: {CommunicationId}, Regarding: {RecordType}:{RecordId}",
@@ -2015,10 +2016,13 @@ public sealed class ThreadResolver : IThreadResolver
     /// </remarks>
     private async Task<Guid> FindOrCreateDefaultThreadAsync(
         string keyType, string keyId, RegardingAnchor? anchor, bool requireOpen, CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null,
+        Func<string, Guid, CancellationToken, Task<bool>>? senderMayNameRecord = null)
     {
         if (await FindDefaultThreadAsync(keyType, keyId, requireOpen, ct) is { } existing)
             return existing;
+
+        anchor = await NamedForSenderAsync(anchor, senderMayNameRecord, ct);
 
         // Task 146 / S6: a Tier-2 per-record default thread is owned by its record's team; the Tier-3 per-user master
         // (no anchor) keeps its creator — per-user by design.
@@ -2173,6 +2177,23 @@ public sealed class ThreadResolver : IThreadResolver
         return MessageRegardingAnchorOf(comm);
     }
 
+    /// <summary>
+    /// #4934: a new thread's name follows the sender's own rights on the record. The anchor without the record's name when a person sends
+    /// (<see cref="ThreadResolutionRequest.SenderMayNameRecord"/>), the message stores no name for that record, and they may not read it.
+    /// </summary>
+    private static async Task<RegardingAnchor?> NamedForSenderAsync(
+        RegardingAnchor? anchor, Func<string, Guid, CancellationToken, Task<bool>>? senderMayNameRecord, CancellationToken ct) =>
+        anchor is null || senderMayNameRecord is null || anchor.NameIsStored || string.IsNullOrWhiteSpace(anchor.RecordName)
+        || (Guid.TryParse(anchor.RecordId, out var recordId) && await senderMayNameRecord(anchor.RecordType, recordId, ct))
+            ? anchor
+            : anchor with { RecordName = null };
+
+    /// <summary>#4934: the record a new thread of this message is anchored to, when the message stores no name for it; else <c>null</c>.</summary>
+    internal static (string Table, Guid RecordId)? RecordToNameOf(DataverseEntity communication) =>
+        MessageRegardingAnchorOf(communication) is { NameIsStored: false } anchor && Guid.TryParse(anchor.RecordId, out var recordId)
+            ? (anchor.RecordType, recordId)
+            : null;
+
     /// <summary>The message columns <see cref="MessageRegardingAnchorOf"/> reads.</summary>
     private static List<string> MessageRegardingColumns()
     {
@@ -2209,7 +2230,8 @@ public sealed class ThreadResolver : IThreadResolver
                     er.Id.ToString(),
                     string.IsNullOrWhiteSpace(er.LogicalName) ? entityLogicalName : er.LogicalName,
                     string.IsNullOrWhiteSpace(recordName) ? er.Name : recordName,
-                    AnchorUrlOf(recordUrl, string.IsNullOrWhiteSpace(er.LogicalName) ? entityLogicalName : er.LogicalName, er.Id));
+                    AnchorUrlOf(recordUrl, string.IsNullOrWhiteSpace(er.LogicalName) ? entityLogicalName : er.LogicalName, er.Id),
+                    NameIsStored: !string.IsNullOrWhiteSpace(recordName));
             }
         }
 
@@ -2328,7 +2350,8 @@ public sealed class ThreadResolver : IThreadResolver
         return null;
     }
 
-    private sealed record RegardingAnchor(string RecordId, string RecordType, string? RecordName, string? RecordUrl);
+    /// <param name="NameIsStored">#4934: the message stores the name for this record; false when it is the lookup's own.</param>
+    private sealed record RegardingAnchor(string RecordId, string RecordType, string? RecordName, string? RecordUrl, bool NameIsStored = false);
 
     /// <summary>
     /// Task 045f: an anchor's record url — the url of the record its typed regarding lookup names, never the row's stored text,
