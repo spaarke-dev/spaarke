@@ -7,6 +7,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Core.Auth;
+using Moq;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -639,6 +640,61 @@ public sealed class IntakeDocumentSubmitTests
         (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().Be(IntakeDocumentSubmitOutcome.Unavailable);
 
         world.Runs.Should().BeEmpty();
+        world.Intake.StoredFiles.Should().ContainSingle("the document that is there names this file");
+    }
+
+    [Fact]
+    public async Task Submit_TwoPressesAtTheSameMoment_TheFirstCopyKeepsItsFileAndLevel_AndTheOtherLeavesNoFile()
+    {
+        var world = NewWorld();
+        IntakeDocumentSubmitResult? first = null;
+        var later = System.Text.Encoding.UTF8.GetBytes("LATER-CONTENT");
+        SetLevel(world, Document, InheritedAccessPermission.Limited);
+        world.SizeOf = _ => later.Length;
+        world.Download = _ => new MemoryStream(later);
+        world.Intake.DuringTheUpload = async () =>
+        {
+            // The press that is first with its document: it was asked and read the file while the document was still Standard.
+            SetLevel(world, Document, InheritedAccessPermission.Standard);
+            world.Download = null;
+            world.SizeOf = item => ("BYTES-OF-" + item).Length;
+            first = await world.SubmitDocumentAsync(Document, Card);
+        };
+
+        var second = await world.SubmitDocumentAsync(Document, Card);
+
+        first!.Outcome.Should().Be(IntakeDocumentSubmitOutcome.Submitted);
+        second.Outcome.Should().Be(IntakeDocumentSubmitOutcome.Unavailable);
+        var kept = world.Intake.StoredFiles.Should().ContainSingle().Subject;
+        kept.Value.Bytes.Should().NotEqual(later);
+        var copy = world.Intake.Bed.Dataverse.All(IntakeRunStore.DocumentEntity)
+            .Single(d => d.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest)?.Id == first.RequestId);
+        copy.GetAttributeValue<string>(IntakeRunStore.DocumentItemId).Should().Be(kept.Key);
+        copy.Contains(InheritedAccessPermission.Column).Should().BeFalse("it was made on the first answer");
+        world.Runs.Should().ContainSingle();
+        (await world.SubmitDocumentAsync(Document, Card)).Should().Be(first with { Created = false });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Submit_WhenTheDocumentIsNotCreated_ItsFileIsRemoved_OnlyWhenTheDocumentIsKnownToBeAbsent(bool known)
+    {
+        var world = NewWorld();
+        world.Intake.DocumentCreateFault = new TimeoutException("down");
+        if (!known)
+            world.Intake.DuringTheUpload = () =>
+            {
+                world.Dataverse.Mock.Setup(d => d.RetrieveAsync(
+                        IntakeRunStore.DocumentEntity, It.Is<Guid>(id => id != Document && id != Other), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TimeoutException("down"));
+                return Task.CompletedTask;
+            };
+
+        (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().Be(IntakeDocumentSubmitOutcome.Unavailable);
+
+        world.Intake.Uploads.Should().ContainSingle();
+        world.Intake.StoredFiles.Should().HaveCount(known ? 0 : 1);
     }
 
     [Fact]

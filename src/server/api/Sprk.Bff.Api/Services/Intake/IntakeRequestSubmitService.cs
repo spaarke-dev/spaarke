@@ -204,6 +204,7 @@ public class IntakeRequestSubmitService
     private const string DocumentSource = "ConsoleUpload";
     private const string MailDocumentSource = "IntakeEmail";
     private const string StoredDocumentSource = "IntakeStoredDocument";
+    private static readonly TimeSpan OwnUploadCleanupBudget = TimeSpan.FromSeconds(30);
     private const string MailboxEntity = "sprk_communicationaccount";
     private const string CommunicationEntity = "sprk_communication";
 
@@ -380,8 +381,12 @@ public class IntakeRequestSubmitService
                 }
             }
 
+            // For a stored document each attempt stores its file under its own name.
+            var storedName = source is null
+                ? $"intake-{requestId:N}_{submission.File.FileName}"
+                : $"intake-{requestId:N}_{Guid.NewGuid():N}_{submission.File.FileName}";
             var documentRefusal = await EnsureDocumentAsync(
-                requestId, documentId, decision.ContainerId!, submission.File, $"intake-{requestId:N}_{submission.File.FileName}", submission.Caller.ObjectId,
+                requestId, documentId, decision.ContainerId!, submission.File, storedName, submission.Caller.ObjectId,
                 source is null ? DocumentSource : StoredDocumentSource, correlationId, ct, level).ConfigureAwait(false);
             if (documentRefusal is not null)
             {
@@ -996,7 +1001,8 @@ public class IntakeRequestSubmitService
                 return owner.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource;
             }
 
-            // A flat path (no folder segment), unique to this request and file: a retry replaces its own copy and nothing else's.
+            // A flat path (no folder segment), unique to this request and file: a retry replaces its own copy and nothing else's. For a stored
+            // document it is unique to the attempt.
             var uploadPath = SpeUploadPath.SanitizeFileName(storedName);
             using (var stream = new MemoryStream(file.Content, writable: false))
             {
@@ -1019,9 +1025,15 @@ public class IntakeRequestSubmitService
                 TakeOverSourceLevel(create, level);
                 await _documents.CreateDocumentAsync(create, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (source != StoredDocumentSource && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+            catch (Exception ex) when (source == StoredDocumentSource)
             {
-                // Not for a stored document: a twin's copy was made on the twin's own answer, so the fault stands and the next press asks again.
+                // Another attempt's copy is not taken over: the fault stands, and the next press asks again.
+                _logger.LogWarning("Submit: document {DocumentId} was not created ({ExceptionType})", documentId, ex.GetType().Name);
+                await RemoveOwnUploadAsync(documentId, containerId, handle.Id).ConfigureAwait(false);
+                throw;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
                 // A duplicate key means a concurrent twin of the same click created the document first (as for the request): take it
                 // as ours when it is there and filed on this request; anything else rethrows (the row is not there, or is someone else's).
                 var twin = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest], ct).ConfigureAwait(false);
@@ -1060,6 +1072,32 @@ public class IntakeRequestSubmitService
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Removes the file this attempt uploaded when its document was not created: only when the document names another file, or is not there.
+    /// When that cannot be told, or the document names this file, the file stays. Never throws, and is not cut short by the caller.
+    /// </summary>
+    private async Task RemoveOwnUploadAsync(Guid documentId, string containerId, string itemId)
+    {
+        using var budget = new CancellationTokenSource(OwnUploadCleanupBudget);
+        try
+        {
+            var row = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentItemId], budget.Token).ConfigureAwait(false);
+            var named = row?.GetAttributeValue<string>(IntakeRunStore.DocumentItemId)?.Trim();
+            if (row is not null && (string.IsNullOrEmpty(named) || string.Equals(named, itemId, StringComparison.OrdinalIgnoreCase)))
+            {
+                _logger.LogWarning("Submit: document {DocumentId}: the uploaded file {ItemId} stays", documentId, itemId);
+                return;
+            }
+
+            await _files.DeleteFileAsync(containerId, itemId, budget.Token).ConfigureAwait(false);
+            _logger.LogInformation("Submit: document {DocumentId}: the uploaded file {ItemId} was removed", documentId, itemId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Submit: document {DocumentId}: the uploaded file {ItemId} may be left over ({ExceptionType})", documentId, itemId, ex.GetType().Name);
+        }
     }
 
     /// <summary>
