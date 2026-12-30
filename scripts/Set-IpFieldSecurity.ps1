@@ -65,7 +65,7 @@
           2. nobody of a reserved business unit has Read on sprk_ipright. That includes the Entra group teams (security or Office group) of
              such a unit, whoever is listed as a member: one with a role that gives Read, System Administrator included, or with roles that
              cannot be read, is a FAIL. The other group teams with such a role are counted in one INFO line: their members who never signed in to
-             the environment were not asked.
+             the environment were not asked. Where the roles of one of these teams cannot be read, that line says so; it is no FAIL.
         IpRightTypeAndParent asks a third: nobody holds Create, Write or Delete on sprk_ipfilingtype_ref, by any role, own or through a team,
         except System Administrators, the application users that the run names, and an application user whose every such right comes from
         the platform's own roles Service Writer, Service Deleter or System Customizer. These are counted per role in one INFO line. One other

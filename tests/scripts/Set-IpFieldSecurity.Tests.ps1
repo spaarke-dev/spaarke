@@ -1885,7 +1885,27 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
         }
         It '(p10) while the root roles cannot be read, nobody holds System Administrator (must fire)' {
             $w = Reset-World 'IpRightStatus' 'Before'; $w.FailRead = '^roles\?.*_roletemplateid_value$'
-            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p10\) 0 of 1 BFF application user\(s\) hold System Administrator'
+            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p10\) 0 of 1 BFF application user\(s\) hold System Administrator \(which roles are System Administrator could not be read, so no user counts as one\)'
+        }
+        It '(p10) the list of roles is answered without a list: nobody holds System Administrator, and the line says why (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.NoList = '^roles\?.*_roletemplateid_value$'
+            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p10\) 0 of 1 BFF application user\(s\) hold System Administrator \(which roles'
+        }
+        It '(p10) the line gives no such reason when the roles were read (must not fire)' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.BffAdmin = ''
+            $r = Invoke-Apply 'IpRightStatus'
+            $r.Output | Should -Match 'FAIL\s+\(p10\) 0 of 1'
+            $r.Output | Should -Not -Match 'which roles are System Administrator could not be read'
+        }
+        It '(p10) System Administrator is found on every page: <Case> (must not fire)' -ForEach @(
+            @{ Case = 'the role on the second page of the roles'; Roles = @('plain', 'copy:sysadmin'); TeamRoles = @(); Paged = '^roles\?.*_roletemplateid_value$' }
+            @{ Case = 'the team on the second page of the user''s teams'; Roles = @(); TeamRoles = @('plain', 'sysadmin'); Paged = '^systemusers\([0-9a-f-]+\)/teammembership_association' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.BffAdmin = ''; $w.People[0].Roles = $Roles; $w.People[0].TeamRoles = $TeamRoles; $w.Paged = $Paged
+            $r = Invoke-Apply 'IpRightStatus'
+            @($w.Calls | Where-Object { $_ -match '&page=2$' -and $_ -match $Paged.TrimEnd('$') }).Count | Should -BeGreaterThan 0
+            $r.Output | Should -Match 'OK\s+\(p10\) 1 of 1 BFF application user\(s\) hold System Administrator'
+            $r.ExitCode | Should -Be 0
         }
         It '(p10) a BFF application user is a System Administrator by the template id of the root role, whatever its name: <_> (must not fire)' -ForEach 'sysadmin', 'copy:sysadmin' {
             $w = Reset-World 'IpRightStatus' 'Before'; $w.BffAdmin = ''; $w.People[0].Roles = @('plain', $_); $w.Paged = '^systemusers\([0-9a-f-]+\)/systemuserroles_association'

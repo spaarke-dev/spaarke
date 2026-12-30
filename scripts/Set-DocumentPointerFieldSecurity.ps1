@@ -684,11 +684,13 @@ function Read-ColumnSecurity([string]$TableName, [string]$ColumnName, [string]$S
     if ($IsIpTarget -and $answer.IsSecured -isnot [bool]) { throw "whether $TableName.$ColumnName is field-secured could not be read (empty answer)" }
     $answer
 }
-# Whether the user holds System Administrator (Get-DvAdministratorRole), own or through a team. While the root roles cannot be read, nobody does.
+# Whether the user holds System Administrator (Get-DvAdministratorRole), own or through a team. While the root roles cannot be read, nobody does,
+# and $AdministratorRolesNotRead adds the reason to the line that reports it.
+$AdministratorRolesNotRead = ''
 function Test-DvSystemAdministrator([string]$UserId) {
     $held = @(Get-DvRow "systemusers($UserId)/systemuserroles_association?`$select=roleid")
     foreach ($team in @(Get-DvRow "systemusers($UserId)/teammembership_association?`$select=teamid" | Where-Object { $_ })) { $held += @(Get-DvRow "teams($($team.teamid))/teamroles_association?`$select=roleid") }
-    $administratorIds = try { @(Get-DvAdministratorRole | ForEach-Object { "$($_.roleid)" }) } catch { @() }
+    $administratorIds = try { @(Get-DvAdministratorRole | ForEach-Object { "$($_.roleid)" }) } catch { $script:AdministratorRolesNotRead = ' (which roles are System Administrator could not be read, so no user counts as one)'; @() }
     @($held | Where-Object { $_ -and "$($_.roleid)" -in $administratorIds }).Count -gt 0
 }
 function Invoke-DvWrite([string]$Method, [string]$Path, $Body, [hashtable]$Extra = @{}) {
@@ -983,8 +985,8 @@ if ($IsMarkerTarget) {
     foreach ($u in $bffUsers) {
         $isAdmin = Test-DvSystemAdministrator $u.systemuserid
         if ($isAdmin) { Report 'OK' "(p10) BFF app user '$($u.fullname)' holds System Administrator — it reads the markers unmasked while -Apply secures them" }
-        elseif ($Apply) { Report 'FAIL' "(p10) BFF app user '$($u.fullname)' does not hold System Administrator — between securing a column and the grants it would read the markers EMPTY (an empty Access Permission reads as not Restricted)" }
-        else { Report 'INFO' "(p10) BFF app user '$($u.fullname)' does not hold System Administrator — -Apply refuses until it does (the writer profile gives it the read once -Apply is done)" }
+        elseif ($Apply) { Report 'FAIL' "(p10) BFF app user '$($u.fullname)' does not hold System Administrator$AdministratorRolesNotRead — between securing a column and the grants it would read the markers EMPTY (an empty Access Permission reads as not Restricted)" }
+        else { Report 'INFO' "(p10) BFF app user '$($u.fullname)' does not hold System Administrator$AdministratorRolesNotRead — -Apply refuses until it does (the writer profile gives it the read once -Apply is done)" }
     }
 }
 elseif ($writer -and $IsIpTarget) {
@@ -1043,7 +1045,7 @@ if ($IsIpTarget) {
     $adminBffIds = @($bffUsers | Where-Object { Test-DvSystemAdministrator $_.systemuserid } | ForEach-Object { "$($_.systemuserid)" })
     $adminCount = $adminBffIds.Count
     $allAdmin = $bffUsers.Count -gt 0 -and $adminCount -eq $bffUsers.Count
-    $have = "(p10) $adminCount of $($bffUsers.Count) BFF application user(s) hold System Administrator"
+    $have = "(p10) $adminCount of $($bffUsers.Count) BFF application user(s) hold System Administrator$AdministratorRolesNotRead"
     if ($allAdmin) { Report 'OK' "$have, so the BFF reads the columns while -Apply secures them" }
     elseif ($BffStoppedDuringApply) { Report 'OK' "$have; the operator states that the BFF is stopped while -Apply runs" }
     else { Report $(if ($Apply) { 'FAIL' } else { 'INFO' }) "$have; without it the BFF reads a column empty until its grants are made. -Apply needs it on every one, or -BffStoppedDuringApply: the operator's statement that the BFF is stopped while -Apply runs" }
