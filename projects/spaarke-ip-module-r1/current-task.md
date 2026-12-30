@@ -1,6 +1,6 @@
 # Current Task State - spaarke-ip-module-r1
 
-> **Last Updated**: 2026-12-30, 08:50Z (DEV build 113 live; five slices in work).
+> **Last Updated**: 2026-12-30, 10:00Z (DEV build 113 live and free for our test; four slices in work).
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,7 +9,7 @@
 |-------|-------|
 | **Task** | Follow-ups after the merge to master (PR #4888, 973580ff5c); functional test on DEV |
 | **Step** | On master since: #4900 to #4937, #4946 (a99d53976f, stamps on the row version), #4954 (4590f9232d, renewal facts). No PR of ours is open |
-| **Next Action** | Read the agents' reports as they come (table below). When the owner says the browser is signed in AND it is after 09:10Z: run `ip-dev-check-build-112.md` (shared notes) on build 113; message the Release coordinator right before the first right, results per step to it and provisioning-r1 |
+| **Next Action** | Read the runs and agents of the table below as they report. When the owner says the browser is signed in: run `ip-dev-check-build-112.md` (shared notes, last section: names "TEST IP 113", step 14 re-file) on build 113; message the Release coordinator right before the first right and at the end, results per step to it and provisioning-r1. Until then create nothing |
 | **Work branch** | `work/spaarke-ip-module-r1`. **Never rebase or force-push** |
 | **Shared notes** | `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. PRIVATE; in each note the later sections win |
 | **Public repo rule** | Say what is REQUIRED, not what is missing. Detail goes in the shared notes |
@@ -19,16 +19,16 @@
 
 | Worktree | Branch | What | After the report |
 |---|---|---|---|
-| `C:\wt\ipmerge` | `ip-r1/renewal-row-stamp` (488f05e0e7) | Renewal rows follow their right's family (D2) | Review pass runs; then complete run (ArchTests `IpRenewalPeriodWriterCallerGuardTests` was never re-run), size, PR, SHA to uac-r2; tell it that `NotificationRecipientAccess.cs` had to change to keep its behaviour |
-| `C:\wt\iptype` | `ip-r1/family-by-application` (f5ff0a0e97 + fixes) | The application writes the family change (A1) | Both passes done, fixes being built; scoped check, merge master, complete run, PR, SHA to uac-r2. Then the follow-up job slice, the lock (A3), A4 |
+| `C:\wt\ipmerge` | `ip-r1/renewal-row-stamp` (87b51545d7) | Renewal rows follow their right's family (D2) | Review done, no fix-now finding. Complete run started 09:31Z (logs `/tmp/d2-*.log`), ArchTests after it (`/tmp/d2-arch.log`; `IpRenewalPeriodWriterCallerGuardTests` had failed once and was corrected). Then size (`size41.ps1`, new SHAs and folder), PR, full SHA to uac-r2: name the change in `NotificationRecipientAccess.cs` (a notice naming a renewal stays refused, also through a parent or a second named record, test that fails without it) |
+| `C:\wt\iptype` | `ip-r1/family-by-application` (cd943e9b36, master merged in) | The application writes the family change (A1) | Last fix round being built (ask the row on every fault; base-date change without a change request; unreadable rights answers). Then a scoped check of that diff, complete run with ArchTests, size, PR, SHA to uac-r2. Then the follow-up job slice, the lock (A3), A4 |
 | `C:\wt\ipfacts` | `ip-r1/renewal-routes-rights` (from 4590f9232d) | Renewal routes follow the caller's rights (DEF-67, #4943) | One Opus pass, complete run, PR, SHA to uac-r2 |
-| `C:\wt\iptypes` | `ip-r1/filing-type-writers-check` (ed3e442f7a + fixes) | Lock script: who may write filing types; token lifetime | Fixes of the review being built; scoped check, Pester, PR, SHA to uac-r2 |
+| `C:\wt\iptypes` | `ip-r1/filing-type-writers-check` (ed3e442f7a + fixes) | Lock script: who may write filing types; token lifetime | Being built: group teams, administrator by template id, two sources that must agree, cut lists, the same gaps in the other person checks. Then scoped check, PR, SHA to uac-r2 |
 | `C:\wt\ipstamp` | landed | free | |
 
 `C:\wt\ipsrc` has an uncommitted edit of an old branch: look at it before removing. `C:\wt\ipzone` is an unusable partial checkout.
 
 ## Order of the next items
-0. Six direct writers run the step after the create (DEF-68, #4948), after D2; choose a family's first filing right (DEF-69, #4958). Both, and the lock A3, before moving a right to another family is offered anywhere.
+0. Six direct writers run the step after the create (DEF-68, #4948), after D2; choose a family's first filing right (DEF-69, #4958, conditions at the end of `uac-r2-ip-family-and-loop-answer-2026-12-29.md`). Both, and the lock A3, before moving a right to another family is offered anywhere. DEF-70 (#4969): reconciliation job skips tables that are not installed and says "writes are off".
 1. DEF-66 (#4925), change the decision on a renewal period: agreed by uac-r2 and rules-engine-r1 (`ip-change-renewal-decision-shape-2026-12-29.md`). May start now; its routes use the question object of DEF-67. The payment condition of 064c-4 and the contract text to rules-engine-r1 come first.
 2. Forms, views and menus that exist on DEV only go into the SpaarkeMaster source, with the next IP change.
 3. Entering a deleted creating Action again: `ip-second-creating-action.md`, last sections. Before uac-r2's delete route.
@@ -38,7 +38,7 @@
 7. Administrators' list step 2: own design, to uac-r2 and rules-engine-r1 first.
 8. DEF-61 (#4728) before customers: `def61-read-conditions.md`. Then DEF-55 + 56 + 65; DEF-46 A to D; 064b, 064d, 064e; DEF-57; DEF-40 rest; DEF-41, 43, 44, 48 to 53; DEF-26 sweep; DEF-63; page 043; task 031 (ask uac-r2 for the reasons of its two conditions first); #4023 before customers. On hold: 064f, 064g-2.
 
-Order on master agreed with rules-engine-r1 and task 414: the renewal facts slice, 405ap S3, 414's pure move (its final list comes to us first), then the rest. The priority claim fact and slice A wait for the move.
+Order on master agreed with rules-engine-r1 and task 414: the renewal facts slice (landed), 405ap S3 (landed, 8cbaf35210), 414's pure move (its final list comes to us first), then the rest. The priority claim fact and slice A wait for the move.
 
 ## DEV and releases
 - All release conditions: `notes/release-order.md`. DEV runs build 113 (2e60f20634) since 2026-12-30 08:33Z, with the IP module, #4946 and #4954; pages `sprk_createiprightwizard`, `sprk_iprightactions`, `sprk_ipadministration` from build 112. No IP right exists there yet; the first one closes the way back to 111.
