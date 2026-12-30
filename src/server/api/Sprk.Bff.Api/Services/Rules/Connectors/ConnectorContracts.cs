@@ -83,10 +83,9 @@ internal sealed record ConnectorFetch(
 /// <param name="InitialLookbackDays">How far back the first poll of a right reads.</param>
 /// <param name="MaxConsecutiveFailures">Rights in a row that cannot be read, mapped or stored that end the run.</param>
 /// <param name="MaxRunTime">No further right is started after this; kept well under the scheduler's own run limit.</param>
-/// <param name="MinRequestInterval">The least time between the start of two requests, which the connector's client waits before it sends.</param>
 internal sealed record ConnectorLimits(
     int MaxRequestsPerRun, TimeSpan MinRetryDelay, TimeSpan MaxInlineRetryWait, int InitialLookbackDays, int MaxConsecutiveFailures,
-    TimeSpan MaxRunTime, TimeSpan MinRequestInterval);
+    TimeSpan MaxRunTime);
 
 /// <summary>The counts of one run. Ids, counts and codes only (ADR-015).</summary>
 internal sealed class ConnectorPollSummary
@@ -95,10 +94,6 @@ internal sealed class ConnectorPollSummary
     private readonly SortedSet<string> _unmappedCodes = new(StringComparer.Ordinal);
 
     public int Watched { get; set; }
-
-    /// <summary>Watched rights not asked about: secure, Restricted or not determined, or no longer as first read when their turn came. Not in
-    /// <see cref="Watched"/>.</summary>
-    public int LeftOut { get; set; }
 
     public int Requests { get; set; }
 
@@ -110,6 +105,10 @@ internal sealed class ConnectorPollSummary
 
     /// <summary>Rights whose events the candidate store could not take; their cursors did not move.</summary>
     public int NotStored { get; set; }
+
+    /// <summary>Rights whose answer waits: what Access Permission a candidate of the right gets cannot be told yet. Nothing of the answer is kept, logged or
+    /// counted, their cursors did not move, and the next run asks again.</summary>
+    public int Waiting { get; set; }
 
     public int Events { get; set; }
 
@@ -143,13 +142,6 @@ internal sealed class ConnectorPollSummary
     /// <summary>A run that stopped at its request or time bound, or waits out a delay, is healthy; anything lost or left unread is not.</summary>
     public bool Success => StopCode is null or ConnectorPoller.RequestLimitCode or ConnectorPoller.TimeLimitCode or ConnectorPoller.WaitingCode
         && Failed == 0 && NotStored == 0 && Malformed == 0 && Refused == 0 && DecidedForEarlierNumber == 0;
-
-    /// <summary>Records that the secure check could not be made for some rights. A healthy stop gives way to it; a fault's code stays.</summary>
-    internal void RecordCheckFailed()
-    {
-        if (StopCode is null or ConnectorPoller.RequestLimitCode or ConnectorPoller.TimeLimitCode or ConnectorPoller.WaitingCode)
-            StopCode = ConnectorPoller.SecureCheckFailedCode;
-    }
 
     internal void AddUnmapped(string code)
     {

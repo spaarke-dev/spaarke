@@ -187,6 +187,16 @@ param deployEbilling bool = false
 @secure()
 param existingAppSettings object = {}
 
+// --- Alert e-mails (owner decision 2026-12-29) ---
+
+// H2a sends controlPlaneUamiPrincipalId for Model 1 stamps only. A Model 2 stamp is in the customer's own tenant, and its
+// alerts name that tenant's resources, so nothing is sent to Spaarke from there unless a deployment names the addresses.
+@description('Addresses the alerts of this environment are mailed to (modules/customer-alerts.bicep). Empty = no alerts are deployed. Default: Spaarke operations for a Model 1 stamp, nobody for a Model 2 stamp.')
+param alertEmailAddresses array = empty(controlPlaneUamiPrincipalId) ? [] : [
+  'spaarke-notifications@spaarke.com'
+  'dev@spaarke.com'
+]
+
 // --- Tags ---
 
 // task 249 (D19, 2026-10-02): `createdDate: utcNow(...)` was dropped from the default. A `utcNow()`
@@ -852,6 +862,31 @@ module bffApiSlot 'modules/app-service-slot.bicep' = {
     additionalUserAssignedIdentityResourceIds: [uamiOntologyWriter.outputs.id]
     tags: tags
   }
+}
+
+// ============================================================================
+// ALERT E-MAILS — an action group, an outside test of the API and the alert rules of this stamp
+// (owner decision 2026-12-29; about 25 USD a month). Deployed whenever there is an address to mail.
+// The names are passed as strings, not as outputs, so that an upgrade preview can work out every scope.
+// ============================================================================
+
+module customerAlerts 'modules/customer-alerts.bicep' = if (!empty(alertEmailAddresses)) {
+  scope: rg
+  name: 'customerAlerts-${baseName}'
+  params: {
+    alertNamePrefix: 'sprk-${customerId}-${environmentName}'
+    location: location
+    emailAddresses: alertEmailAddresses
+    appInsightsName: appInsightsName
+    appServiceName: 'sprk-${customerId}-${environmentName}-api'
+    serviceBusName: serviceBusName
+    tags: tags
+  }
+  dependsOn: [
+    monitoring
+    bffApi
+    serviceBus
+  ]
 }
 
 // ============================================================================

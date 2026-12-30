@@ -1,7 +1,8 @@
 # scripts/common/IpSchemaChecks.ps1
 # ---------------------------------------------------------------------------
-# The checks the IP schema scripts (scripts/Set-Ip*Schema.ps1) share: the plug-in steps of a table in -Verify and the refusal of a
-# duplicate in -Probe. A check passes only on a proof, and a printed failure names the step or table and the HTTP status only.
+# The checks the IP schema scripts (scripts/Set-Ip*Schema.ps1) share: the list a "there is no ..." check is made on and the plug-in steps
+# of a table in -Verify, the refusal of a duplicate and the end of a test row in -Probe, and what is printed of a failed call. A check
+# passes only on a proof, and a printed failure names the step or table and the HTTP status only.
 #
 # Dot-sourced. The caller supplies Invoke-Dv (scripts/ebilling/EbillingSchema.psm1) and Report ('OK' | 'FAIL', text), where FAIL
 # counts toward the exit code. No Set-StrictMode here: it would change the CALLING script's mode.
@@ -11,6 +12,37 @@
 # What is printed of a failed call: its HTTP status. The status is 0 or empty when there was no answer.
 function Get-IpStatusText($Status) {
     if ($Status) { "HTTP $([int]$Status)" } else { 'no HTTP status' }
+}
+
+# What is printed of a failure: the step, its table or column, and the HTTP status; nothing else of the error. A text that a script or the
+# shared module throws itself is kept whole. A failed Invoke-Dv call carries its status in Data.
+function Get-DvFailure($Failure, [string]$Step) {
+    $x = $Failure.Exception
+    $fromInvokeDv = $x.Data.Contains('Status')
+    if (-not $fromInvokeDv -and ($x.GetType().Name -eq 'EscalationException' -or $x.WasThrownFromThrowStatement)) {
+        # Two texts of the shared module quote another error; the quotation is left out.
+        return $x.Message -replace '(?s)^(Could not get a Dataverse token from Azure CLI) \(.*\)(\. Run ''az login''\.)$', '$1$2' `
+            -replace '(?s)^(\S+ create was refused as a duplicate) \(.*\)( but the column is not readable after 60 s\.)$', '$1$2'
+    }
+    $status = if ($fromInvokeDv) { $x.Data['Status'] } else { $x.Response.StatusCode }
+    "$(if ($Step) { "$Step failed: " })$(Get-IpStatusText $status)"
+}
+
+# The rows of a list query (every page), as an object with .Rows, for a check that there is none of something. A read that fails twice
+# (one re-read after 3 s) or an answer without a list is a FAIL and returns nothing: the caller then judges nothing.
+function Get-IpList {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$What)
+    $rows = @(); $next = $Path
+    try {
+        while ($next) {
+            try { $page = Invoke-Dv $next } catch { Start-Sleep -Seconds 3; $page = Invoke-Dv $next }
+            if ($page.value -isnot [array]) { Report 'FAIL' "reading $What returned no list"; return }
+            $rows += $page.value
+            $next = $page.'@odata.nextLink'
+        }
+    }
+    catch { Report 'FAIL' "reading $What failed: $(Get-IpStatusText $_.Exception.Data['Status'])"; return }
+    [pscustomobject]@{ Rows = $rows }
 }
 
 # The plug-in steps of one table (ADR-002: none but the platform's). OK needs a list that was returned. A read that fails twice

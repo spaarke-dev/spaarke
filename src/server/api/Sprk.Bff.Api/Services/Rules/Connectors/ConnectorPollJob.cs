@@ -65,12 +65,12 @@ internal abstract class ConnectorPollJob : IScheduledJob
 
         _logger.Log(
             report.Success ? LogLevel.Information : LogLevel.Warning,
-            "[RULES-{Feed}] heartbeat code={Code} watched={Watched} leftOut={LeftOut} requests={Requests} noRecord={NoRecord} events={Events} created={Created} " +
+            "[RULES-{Feed}] heartbeat code={Code} watched={Watched} requests={Requests} noRecord={NoRecord} events={Events} created={Created} " +
             "merged={Merged} unchanged={Unchanged} unmapped={Unmapped} malformed={Malformed} refused={Refused} failed={Failed} " +
-            "notStored={NotStored} decidedForEarlierNumber={DecidedForEarlierNumber} nobodyTold={NobodyTold} attempt={Attempt} durationMs={DurationMs} runId={RunId} correlationId={CorrelationId}",
-            _feed.Name, code, summary?.Watched ?? 0, summary?.LeftOut ?? 0, summary?.Requests ?? 0, summary?.NoRecord ?? 0, summary?.Events ?? 0, summary?.Created ?? 0,
+            "notStored={NotStored} waiting={Waiting} decidedForEarlierNumber={DecidedForEarlierNumber} nobodyTold={NobodyTold} attempt={Attempt} durationMs={DurationMs} runId={RunId} correlationId={CorrelationId}",
+            _feed.Name, code, summary?.Watched ?? 0, summary?.Requests ?? 0, summary?.NoRecord ?? 0, summary?.Events ?? 0, summary?.Created ?? 0,
             summary?.Merged ?? 0, summary?.Unchanged ?? 0, summary?.Unmapped ?? 0, summary?.Malformed ?? 0, summary?.Refused ?? 0,
-            summary?.Failed ?? 0, summary?.NotStored ?? 0, summary?.DecidedForEarlierNumber ?? 0, summary?.NobodyTold ?? 0,
+            summary?.Failed ?? 0, summary?.NotStored ?? 0, summary?.Waiting ?? 0, summary?.DecidedForEarlierNumber ?? 0, summary?.NobodyTold ?? 0,
             context.Attempt, (long)duration.TotalMilliseconds, context.RunId, context.CorrelationId);
 
         return new JobRunResult(
