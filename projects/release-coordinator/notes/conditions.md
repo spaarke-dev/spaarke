@@ -154,3 +154,7 @@ From this commit on, an H2a run for a customer creates the alerts and starts mai
 - **Order rule, every environment:** the docket review queue widget (Console) from this commit or later is live BEFORE `Rules:Connectors:Odp:Enabled` or `Rules:Connectors:Tsdr:Enabled` is switched on; an older widget cannot read the new kind of case. Switching one on is its own go of the owner, after rules-engine's private conditions list (IP task 031 is on it).
 - It also changes shared server code that runs with the pollers off (`CoreAncestorResolver`, `CoreAncestorRestamper`, `ParentLineage`): name it to uac-r2 when build 112's SHA is named.
 - Follow-up #4933 is open, with uac-r2. Questions: rre-408b.
+
+## Office save jobs: #4924 (#4858) and #4932 (#4868) only together (word-add-in, 2026-12-30)
+
+No build, for dev or any other environment, from a commit that contains #4924 without #4932. word-add-in merges them directly after each other and sends both merge SHAs; a dev build from a commit with both is fine. No schema, setting or add-in package change. Check right before the build: `git merge-base --is-ancestor` for both SHAs.
