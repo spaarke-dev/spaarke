@@ -172,6 +172,103 @@ public class ImportBatchStageRunsReadLatestTests
         TheAnswerIs(await ReadAsync(), 1, ImportBatchStageRuns.StatusCompleted);
     }
 
+    private Task<ImportBatchRuns> ReadAllAsync() =>
+        new ImportBatchStageRuns(_entities.Object, new FakeTimeProvider(), NullLogger<ImportBatchStageRuns>.Instance)
+            .ReadBatchRunsAsync(BatchId, CancellationToken.None);
+
+    private Entity AddRunOf(string stage, int attempt, int? status) =>
+        Add(ImportBatchStageRuns.RunIdFor(BatchId, stage, attempt), status, stage: stage);
+
+    private static void AreUnclear(ImportBatchRuns read)
+    {
+        read.Code.Should().Be("ONBOARDING_STAGE_RUNS_UNCLEAR");
+        read.Open.Should().BeEmpty();
+        read.Latest.Should().BeEmpty();
+        read.MayAddRun.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "042: one read gives the last run of each stage and every open run of the batch")]
+    public async Task ReadBatchRuns_OverAllStages()
+    {
+        AddRunOf("extract", 1, ImportBatchStageRuns.StatusFailed);
+        AddRunOf("extract", 2, ImportBatchStageRuns.StatusCompleted);
+        var running = AddRunOf("map", 1, ImportBatchStageRuns.StatusRunning);
+        running["createdon"] = new DateTime(2026, 12, 30, 8, 0, 0, DateTimeKind.Utc);
+        running["sprk_starteddate"] = new DateTime(2026, 12, 30, 8, 1, 0, DateTimeKind.Utc);
+        running["versionnumber"] = 77L;
+        Add(ImportBatchStageRuns.RunIdFor(OtherBatch, "map", 1), ImportBatchStageRuns.StatusQueued, batch: OtherBatch);
+        Add(Guid.NewGuid(), ImportBatchStageRuns.StatusQueued, jobType: 0);
+
+        var read = await ReadAllAsync();
+
+        read.Code.Should().BeNull();
+        read.Count.Should().Be(3);
+        read.Latest.Should().BeEquivalentTo(new Dictionary<string, ImportBatchLastStageRun>
+        {
+            ["extract"] = new(ImportBatchStageRuns.RunIdFor(BatchId, "extract", 2), 2, ImportBatchStageRuns.StatusCompleted),
+            ["map"] = new(ImportBatchStageRuns.RunIdFor(BatchId, "map", 1), 1, ImportBatchStageRuns.StatusRunning),
+        });
+        read.Open.Should().Equal(new ImportBatchOpenRun(
+            running.Id, BatchId, "map", ImportBatchStageRuns.StatusRunning,
+            new DateTime(2026, 12, 30, 8, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 30, 8, 1, 0, DateTimeKind.Utc), "77"));
+        _entities.Verify(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "042: an older run that is still open is open, also when a later one has ended")]
+    public async Task ReadBatchRuns_AnOlderOpenRun_IsOpen()
+    {
+        var older = AddRunOf("validate", 1, ImportBatchStageRuns.StatusRunning);
+        AddRunOf("validate", 2, ImportBatchStageRuns.StatusCompleted);
+
+        (await ReadAllAsync()).Open.Should().ContainSingle().Which.RunId.Should().Be(older.Id);
+    }
+
+    [Theory(DisplayName = "042: a run whose stage or status is not known is open")]
+    [InlineData("load", ImportBatchStageRuns.StatusRunning)]
+    [InlineData("load", 7)]
+    [InlineData("load", null)]
+    [InlineData(null, ImportBatchStageRuns.StatusQueued)]
+    public async Task ReadBatchRuns_AnUnknownStageOrStatus_IsOpen(string? stage, int? status)
+    {
+        var row = Add(Guid.NewGuid(), status, stage: "load");
+        if (stage is null) row.Attributes.Remove("sprk_currentstage");
+
+        (await ReadAllAsync()).Open.Should().ContainSingle().Which.Should().Match<ImportBatchOpenRun>(run => run.Stage == stage && run.Status == status);
+    }
+
+    [Fact(DisplayName = "042: a run without a key is a run; a signal claim is none, whatever its stage says")]
+    public async Task ReadBatchRuns_LeavesOutSignalClaimsOnly()
+    {
+        Add(Guid.NewGuid(), ImportBatchStageRuns.StatusRunning, key: $"onb-sig:{BatchId:N}:loaded");
+        var withoutKey = Add(Guid.NewGuid(), ImportBatchStageRuns.StatusRunning, stage: "load");
+        withoutKey.Attributes.Remove("sprk_idempotencykey");
+
+        var read = await ReadAllAsync();
+
+        read.Count.Should().Be(1);
+        read.Open.Should().ContainSingle().Which.RunId.Should().Be(withoutKey.Id);
+    }
+
+    [Fact(DisplayName = "042: a gap in one stage, a page that was cut and more runs than the cap make the whole read unclear")]
+    public async Task ReadBatchRuns_WhatCannotBeTold_IsUnclear()
+    {
+        AddRunOf("extract", 1, ImportBatchStageRuns.StatusCompleted);
+        (await ReadAllAsync()).MayAddRun.Should().BeTrue();
+
+        _pageIsCut = true;
+        AreUnclear(await ReadAllAsync());
+
+        _pageIsCut = false;
+        AddRunOf("map", 2, ImportBatchStageRuns.StatusRunning);
+        AreUnclear(await ReadAllAsync());
+
+        _table.Clear();
+        foreach (var attempt in Enumerable.Range(1, 500)) AddRunOf("map", attempt, ImportBatchStageRuns.StatusCompleted);
+        (await ReadAllAsync()).Should().Match<ImportBatchRuns>(read => read.Code == null && read.Count == 500 && !read.MayAddRun);
+        AddRunOf("extract", 1, ImportBatchStageRuns.StatusRunning);
+        AreUnclear(await ReadAllAsync());
+    }
+
     private EntityCollection Answer(QueryExpression query)
     {
         query.EntityName.Should().Be("sprk_processingjob");

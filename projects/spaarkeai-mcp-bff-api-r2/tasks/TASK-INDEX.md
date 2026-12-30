@@ -18,10 +18,10 @@
 | 009 | Record search: no query built from raw query text (proof) | 0 | ✅ [done] | none | Group A | opus / high | FULL |
 | 010 | Daily Briefing data seam in `Spaarke.DailyBriefing.Components` | 0 | ✅ [done] | none | Group A | sonnet / xhigh | FULL |
 | 011 | EmailComposer MCP host (sibling of the Xrm host) | 0 | ✅ [done] | none | Group A | sonnet / high | FULL |
-| 012 | Complete the matter-summary Insights topic (column, registry row) | 0 | 🔄 [wip] | none | Group A | sonnet / high | FULL |
+| 012 | Complete the matter-summary Insights topic (column, registry row) | 0 | ✅ [done] | none | Group A | sonnet / high | FULL |
 | 007 | Playbook run authorization into one shared method | 0 | ✅ [done] | 001 | Group B | opus / high | FULL |
 | 003 | Update `.claude/` references to the legacy agent (main session only) | 0 | ✅ [done] | 001, 002 | Group C (main session) | sonnet / high | STANDARD |
-| 019 | Deploy Phase 0 to dev (runbook E1 + per-SHA go) | 0 | 🔲 [open] | 001, 002, 005, 006, 007, 008, 009 | Group D (alone) | sonnet / high | STANDARD |
+| 019 | Deploy Phase 0 to dev (runbook E1 + per-SHA go) | 0 | ✅ [done] | 001, 002, 005, 006, 007, 008, 009 | Group D (alone) | sonnet / high | STANDARD |
 | 020 | Shared tool plumbing: general `McpToolResults`, start/status helper, per-area ledger files | 1 | ✅ [done] | 001 + r1 gate | Group E | opus / high | FULL |
 | 021 | Shared widget MCP transport; Decisions widget moved onto it | 1 | ✅ [done] | 011 + r1 gate | Group E | opus / high | FULL |
 | 022 | Search tools: `spaarke_search_documents`, `spaarke_find_records` | 1 | ✅ [done] | 009, 020, 027 | Group F | sonnet / high | FULL |
@@ -30,23 +30,23 @@
 | 025 | Task read tools: `spaarke_list_tasks`, `spaarke_get_task` | 1 | ✅ [done] | 006, 020 | Group F | sonnet / high | FULL |
 | 026 | `spaarke_get_portfolio` | 1 | ✅ [done] | 020 | Group F | sonnet / high | FULL |
 | 027 | Search result authorization into shared methods (prerequisite for 022; added 2026-11-25) | 1 | ✅ [done] | 009, 020 | Group F | opus / high | FULL |
-| 029 | Deploy Phase 1 to dev; routing-eval run A | 1 | 🔲 [open] | 019, 020–026 | Group G (alone) | sonnet / high | STANDARD |
+| 029 | Deploy Phase 1 to dev; routing-eval run A | 1 | ✅ [done] | 019, 020–026 | Group G (alone) | sonnet / high | STANDARD |
 | 030 | Playbook run tools: `spaarke_run_playbook`, `spaarke_get_playbook_run` | 2 | ✅ [done] | 005, 007, 020, 024 | Group H | opus / high | FULL |
 | 031 | Analysis tools: `spaarke_start_analysis`, `spaarke_get_analysis` | 2 | ✅ [done] | 020 | Group H | opus / high | FULL |
 | 033 | `spaarke_get_matter_finance` | 2 | ✅ [done] | 008, 020 | Group H | sonnet / high | FULL |
 | 034 | `spaarke_get_briefing` + Daily Briefing widget | 2 | ✅ [done] | 010, 020, 021 | Group H | sonnet / xhigh | FULL |
 | 036 | Task write tools: `spaarke_create_task`, `spaarke_complete_task` | 2 | ✅ [done] | 006, 020, 025 | Group H | sonnet / high | FULL |
-| 032 | `spaarke_get_matter_summary` (cached, else generate as a detached caller run; redesigned 2026-11-30) | 2 | ✅ | 012, 020, 030 | Group I | sonnet / high | FULL |
+| 032 | `spaarke_get_matter_summary` (cached, else generate as a detached caller run; redesigned 2026-11-30) | 2 | ✅ [done] | 012, 020, 030 | Group I | sonnet / high | FULL |
 | 035 | Search results widget | 2 | ✅ [done] | 021, 022, 034 | Group I | sonnet / high | FULL |
 | 038 | `spaarke_run_playbook`: optional `instructions` argument (owner Q18, added 2026-11-26) | 2 | ✅ [done] | 030 | Group I | sonnet / high | FULL |
 | 037 | Playbook run results in Copilot: run widget + app-only results tool (owner Q17, added 2026-11-26) | 2 | ✅ [done] | 030, 035, 038 | Group I | opus / high | FULL |
-| 039 | Deploy Phase 2 to dev; FR-13 restart check; routing-eval run B | 2 | 🔲 [open] | 029, 030–038 | Group J (alone) | sonnet / high | STANDARD |
-| 040 | Email: compose widget, `spaarke_compose_email`, app-only `spaarke_send_email` | 3 | ✅ | 011, 021, 023, 035, 039 | Group K (alone) | opus / high | FULL |
-| 041 | Routing eval runs A/B/C and description fixes | 3 | 🔲 [open] | 029 (runs B, C wait for 039, 049) | Group L (spans phases) | sonnet / high | STANDARD |
-| 049 | Deploy Phase 3 to dev; routing-eval run C | 3 | 🔲 [open] | 039, 040 | Group N (alone) | sonnet / high | STANDARD |
-| 042 | Latency and result-size run on dev (NFR-01, NFR-02) | 3 | 🔲 [open] | 049 | Group M | sonnet / high | STANDARD |
-| 043 | Dev E2E as the test user in Chat and Cowork | 3 | 🔲 [open] | 049 | Group M | sonnet / high | STANDARD |
-| 090 | Project wrap-up | Wrap-up | 🔲 [open] | 003, 004, 041, 042, 043, 049 | Group O (alone) | sonnet / high | STANDARD |
+| 039 | Deploy Phase 2 to dev; FR-13 restart check; routing-eval run B | 2 | ✅ [done] | 029, 030–038 | Group J (alone) | sonnet / high | STANDARD |
+| 040 | Email: compose widget, `spaarke_compose_email`, app-only `spaarke_send_email` | 3 | ✅ [done] | 011, 021, 023, 035, 039 | Group K (alone) | opus / high | FULL |
+| 041 | Routing eval runs A/B/C and description fixes | 3 | ✅ [done] | 029 (runs B, C wait for 039, 049) | Group L (spans phases) | sonnet / high | STANDARD |
+| 049 | Deploy Phase 3 to dev; routing-eval run C | 3 | ✅ [done] | 039, 040 | Group N (alone) | sonnet / high | STANDARD |
+| 042 | Latency and result-size run on dev (NFR-01, NFR-02) | 3 | ✅ [done] | 049 | Group M | sonnet / high | STANDARD |
+| 043 | Dev E2E as the test user in Chat and Cowork | 3 | ✅ [done] | 049 | Group M | sonnet / high | STANDARD |
+| 090 | Project wrap-up | Wrap-up | ✅ [done] | 003, 004, 041, 042, 043, 049 | Group O (alone) | sonnet / high | STANDARD |
 
 Rows are in execution order within each phase. Task numbers 013–018, 028, 044–048 are unused (reserved for adopted defects or splits).
 

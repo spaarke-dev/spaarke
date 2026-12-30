@@ -8,8 +8,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-data-onboarding-r1 task 031 (agreed with uac-r2, 2026-12-26): <see cref="ImportBatchStore.StageForRunAsync"/> moves an import
-/// batch to Staged without an acting person, so only the onboarding job's extract stage may call it. Everybody else moves a batch to Staged
-/// with the person who asks, through the <c>actingPersonId</c> overloads of <c>TransitionAsync</c>.
+/// batch to Staged without an acting person, so only the onboarding job's extract stage may call it. The BFF moves a batch to Staged with
+/// the person who asks (<see cref="ImportBatchStore.StageForStartAsync"/>, <see cref="StageStartCallerGuardTests"/>).
 /// </summary>
 /// <remarks>
 /// The scan reads the compiled code (<see cref="IlCallScan"/>) of every production assembly that can see the store; a call from a lambda, a
@@ -73,7 +73,7 @@ internal static class StageForRunControlOtherUses
 {
     internal static async Task<string> Run(ImportBatchStore store, ImportBatchSnapshot batch, ImportBatchAdoptedRun run, Guid person)
     {
-        await store.TransitionAsync(batch, ImportBatchStatus.Staged, null, null, person, CancellationToken.None);
+        await store.TransitionAsync(batch, ImportBatchStatus.Released, null, null, person, CancellationToken.None);
         return ImportBatchStore.MayStageForRun(batch, run, new HashSet<string>()) ? nameof(ImportBatchStore.StageForRunAsync) : string.Empty;
     }
 }

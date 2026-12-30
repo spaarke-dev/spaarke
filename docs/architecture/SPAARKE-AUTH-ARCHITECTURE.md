@@ -67,7 +67,7 @@ flowchart LR
     S3["S3 Teams tab"]
     S4["S4 External SPA — work account"]
     S5["S5 External SPA — partner (CIAM)"]
-    S6["S6 M365 Copilot agent"]
+    S6["S6 M365 Copilot (MCP connector)"]
   end
 
   subgraph Stamp["Customer stamp (one per customer)"]
@@ -205,14 +205,13 @@ PCFs read the same four env vars through `getEnvironmentVariable(context.webAPI,
 | Teams token acquirer | `SPA/auth/msal-auth.ts:268-399` | NAA `acquireTokenSilent` → `ssoSilent` → brokered `acquireTokenPopup`; on any NAA error falls back to `teamsAuthentication.getAuthToken()` | — |
 | `AuthGuard`, `bff-client` | `SPA/components/AuthGuard.tsx:40-94`; `SPA/auth/bff-client.ts:235-279` | Redirect sign-in in the browser (no gate in Teams); adds the bearer, retries once on 401. Runtime seams `setActiveBffTokenAcquirer` / `setActiveLoginScope` select the plane's acquirer | — |
 | Classic web resources with their own MSAL (9) | `src/solutions/webresources/sprk_bff_auth.js`; `SpaarkeMaster/WebResources/*` | Legacy: MSAL.js from CDN, own `PublicClientApplication`, raw bearer header. Source and packaged copies differ | env vars in source; hard-coded ids in some packaged copies (→ Gap H-5) |
-| Copilot plugin OAuth | `src/solutions/CopilotAgent/spaarke-bff-openapi.yaml:1295-1308` | Declares the Copilot OAuth-vault auth-code flow against the Spaarke tenant for `api://{bff}/access_as_user` | Teams Developer Portal OAuth registration (not in repo) |
 
 ### 3.3 BFF — inbound
 
 | Component | Location | Responsibility | Configuration |
 |---|---|---|---|
 | Middleware pipeline | `BFF/Infrastructure/DI/MiddlewarePipelineExtensions.cs:21-170` | `UseCors` → security headers → exception handler → token logger → `UseAuthentication` → `UseAuthorization` → `AuditEnrichmentMiddleware` (`oid`, `appid`, `obo`, `tenantId`, `correlationId`) → rate limiter → endpoint filters. Two known hazards: the exception handler echoes any request `Origin` on error responses (`:88-94`), and the Warning-level token logger is marked "remove before production" (`:121-158`) (→ Gap M-5) | — |
-| `AuthorizationModule` — schemes | `BFF/Infrastructure/DI/AuthorizationModule.cs:49-167` | Default `Bearer` = `AddMicrosoftIdentityWebApi("AzureAd")` (Microsoft.Identity.Web 4.14.2); `Ciam` JwtBearer (`Authority = {Ciam:Instance}/{Ciam:TenantId}/v2.0`, `Audience = Ciam:Audience`); `RagApiKey` header scheme. `PostConfigure` merges `AzureAd:Audience` ∪ `ValidAudiences` ∪ `AgentToken:CopilotAudience` (`:106-126`). `OnAuthenticationFailed` logs `aud`/`iss`/`appid` (`:143-166`) | `AzureAd:*`, `Ciam:*`, `Rag:ApiKey`, `AgentToken:CopilotAudience` |
+| `AuthorizationModule` — schemes | `BFF/Infrastructure/DI/AuthorizationModule.cs:49-167` | Default `Bearer` = `AddMicrosoftIdentityWebApi("AzureAd")` (Microsoft.Identity.Web 4.14.2); `Ciam` JwtBearer (`Authority = {Ciam:Instance}/{Ciam:TenantId}/v2.0`, `Audience = Ciam:Audience`); `RagApiKey` header scheme. `PostConfigure` merges `AzureAd:Audience` ∪ `ValidAudiences` (`:106-126`). `OnAuthenticationFailed` logs `aud`/`iss`/`appid` (`:143-166`) | `AzureAd:*`, `Ciam:*`, `Rag:ApiKey`, `AgentToken:CopilotAudience` |
 | `AuthorizationModule` — policies | `:224-418` | `FallbackPolicy` (authenticated); `SystemAdmin` (`roles` ∋ `Admin`/`SystemAdmin`); `ExternalCollaboration` (schemes `{Ciam, Bearer}`); `RagApiKey`; `CiamExternal` (unused); 23 `can*` resource policies (unused, → Gap M-12) | — |
 | `CorsModule` | `BFF/Infrastructure/DI/CorsModule.cs:17-132` | Absolute-HTTPS allow-list, never `*`; also allows hosts ending `.dynamics.com`, `.powerapps.com`, `.powerappsportals.com`; an empty list throws outside Development/Testing (`:22-44`) | `Cors:AllowedOrigins` |
 | Caller primitives | `CallerResolution.cs:89-95`; `TenantResolution.cs:39-69`; `CORE/Auth/CallerIdentity.cs:229-322` | Caller `oid`, `tid`, and UserDelegated / Application / Indeterminate classification | — |
@@ -244,7 +243,6 @@ PCFs read the same four env vars through `getEnvironmentVariable(context.webAPI,
 | `CiamGraphClientFactory` | `BFF/Infrastructure/Graph/CiamGraphClientFactory.cs:66-145` | App-only Graph in the CIAM tenant with the provisioner certificate | `Ciam:GraphProvisioner:*` |
 | `ReportingEmbedService` | `BFF/Api/Reporting/ReportingEmbedService.cs:33-191` | Power BI SP token (client secret), embed tokens cached per caller | `PowerBi:*` |
 | ACS identity (code removed, r4 task 023; paths historical) | `BFF/Services/Communication/Acs/AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` | Creates ACS users through the UAMI; mints chat tokens server-side; never returned to clients | `Communication:Acs:*` |
-| `AgentTokenService` | `BFF/Api/Agent/AgentTokenService.cs` | OBO for the Copilot agent with a Redis cache — **registered, no caller** (dormant) | `AgentToken:*` |
 | Credential guard tests | `CredentialGuardTests.cs:66-169`; `CredentialCensusTests.cs:72-136` | No `.WithClientSecret(` outside an allow-list; confidential-client census | — |
 
 ### 3.5 BFF — authorization data
@@ -420,12 +418,7 @@ sequenceDiagram
 
 ### 4.6 M365 Copilot agent (S6)
 
-1. Copilot's OAuth vault runs an auth-code flow against Spaarke's tenant for `api://{BFF app}/access_as_user` (`src/solutions/CopilotAgent/spaarke-bff-openapi.yaml:1295-1308`).
-2. The BFF's default scheme accepts the Copilot audience because `AgentToken:CopilotAudience` is merged into `ValidAudiences` (`AuthorizationModule.cs:106-126`).
-3. `AgentAuthorizationFilter` requires `oid` + `tid`; its audience/app-role check is a TODO (`BFF/Api/Agent/AgentAuthorizationFilter.cs:80-81`, → Gap M-4).
-4. The agent routes call the chat stack, which uses OBO as the user (`AgentEndpoints.cs:238-250`). `AgentTokenService` is dormant.
-
-The Copilot package hard-codes the dev server and tenant (→ Gap H-6). Vault registration consent is ⚠ Unproven (A6).
+Retired. The "Spaarke AI" declarative agent, its `/api/agent/**` gateway, `AgentTokenService`, `AgentAuthorizationFilter` and the `AgentToken:CopilotAudience` merge were deleted on 2026-11-25 (`spaarkeai-mcp-bff-api-r2`). Microsoft 365 Copilot reaches Spaarke through the MCP connector, whose tokens follow ADR-028 Amendment A10: see [SPAARKE-MCP-SERVER-ARCHITECTURE.md](SPAARKE-MCP-SERVER-ARCHITECTURE.md#a10-auth-flow-and-refusals).
 
 ### 4.7 Inbound validation and principal resolution
 
@@ -482,7 +475,7 @@ Internal routes are Workforce-only. The filter reads `oid` and `tid`; the record
 | `/api/spe/**`, registration approve/reject, insights admin | default + `SpeAdminAuthorizationFilter` / `RegistrationAuthorizationFilter` | `oid` + app role `Admin`/`SystemAdmin`; SPE admin adds a BU-scope filter |
 | `/api/platform/keyless-proof` | default + `KeylessProofAuthorizationFilter` | App-only token, `tid`/`aud` pinned, role `Provisioning.KeylessProof` |
 | `/api/ai/rag/enqueue-indexing` | `RagApiKey` | API key |
-| `/api/ai/**`, `/api/agent/**`, `/api/compose/**`, `/api/memory/**`, `/api/workspace/**` | default + AI/session/document filters | `oid` + `tid`; record rights as the caller |
+| `/api/ai/**`, `/api/compose/**`, `/api/memory/**`, `/api/workspace/**` | default + AI/session/document filters | `oid` + `tid`; record rights as the caller |
 | `/api/communications/**`, `/api/documents/**`, `/api/v1/documents/**`, `/api/v1/events`, `/api/v1/child-records`, `/api/obo/**`, `/api/finance/**`, `/api/insights/**`, `/api/v1/field-mappings`, `/api/users/me/memberships`, `/api/me*`, `/api/notifications`, `/api/navmap`, `/api/dataverse/{gridconfigurations,savedquery,savedqueries,metadata}` | default + record filters, or handler OBO / impersonation | `oid` → `systemuser`; rights as the caller |
 | `/api/office/**` | default + Office filters | `oid`; OBO probes; impersonated search |
 | `/api/reporting/**` | default + `ReportingAuthorizationFilter` | Module flag + `roles` ∋ `sprk_ReportingAccess` |
@@ -827,8 +820,6 @@ The model below is what provisioning writes for a **stamp**. Template placeholde
 | `Graph__Scopes__0` | Graph `.default` (required option) | Manifest literal |
 | `Cors__AllowedOrigins__{i}` | `https://addins.spaarke.com`, `https://external.spaarke.com` | H4b manifest literals (`manifest.yaml:974-992`). Dataverse origins need no entry: the BFF allows hosts ending `.dynamics.com` / `.powerapps.com` by suffix (`CorsModule.cs:81-116`) |
 | `Ciam__*`, `Ciam__GraphProvisioner__*` | CIAM scheme and provisioner | **No stamp channel writes them** (record §12c, 240d) |
-| `AgentToken__TenantId` / `ClientId` | Agent identity | H4b, as Key Vault references of the tenant id and the H3 app id (`manifest.yaml:181-185,206-210`) |
-| `AgentToken__CopilotAudience` / `AgentAppId` / `DataverseEnvironmentUrl` / `CacheTtlMinutes` | Copilot audience; dormant agent OBO | **Nothing** — template placeholders only (`appsettings.template.json:353-362`), so a stamp does not accept the Copilot audience (→ Gap M-8) |
 | `Communication__Webhook*`, `Compose__Webhook__*` | Webhook signing keys and client states | Key Vault references in the template (`appsettings.template.json:399-401,434-436`); on stamps, H4b writes them as Key Vault references under the stamp secret names (`manifest.yaml:405,448`; → Gap H-3 for the name split) |
 | `Rag__ApiKey`, `PowerBi__*` | Shared secrets | **Not in the template and written by no stamp channel.** Dev: plain settings, so ADR-028 R17 is not met for them (record §13a) |
 | `Onboarding__Enabled`, `TenantRouting__*`, `IdentityLink__Reconciliation__WritesEnabled` | Feature gates | Not written on stamps; `TenantRouting` is never set anywhere |

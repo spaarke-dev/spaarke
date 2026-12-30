@@ -4,7 +4,7 @@
     <title>Project wrap-up</title>
     <phase>Wrap-up</phase>
     <gate>after every other task is done or cancelled</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Runs project-close quality gates and /test-diet (task-create Step 3.7)</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -98,7 +98,9 @@
     <criterion testable="true">Negative: no task in TASK-INDEX.md is left [open] or [in-progress].</criterion>
   </acceptance-criteria>
 
-  <notes>task-create Step 3.7; root CLAUDE.md §7.</notes>
+  <notes>task-create Step 3.7; root CLAUDE.md §7.
+Completed 2026-12-30. Final reviews done, findings fixed or filed: a sent email that was not fully filed is now reported; the finance alert text stays on one line; the portfolio tool logs the exception type only. Test diet applied (notes/test-diet-report.md). Architecture document, a new user guide, CAPABILITY-INDEX rows 82 to 84 and lessons written. Out of scope and filed: #5011 (retire BriefingService), #5012 (briefing openUrl never called), #5013 (attachments that fail to save give no warning), #5014 (whole exceptions logged). The portfolio archive waits for the owner to confirm the close.
+rework: fix-round-2 task 090</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

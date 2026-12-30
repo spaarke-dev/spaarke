@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Server;
 using Sprk.Bff.Api.Api.Mcp;
@@ -55,6 +56,10 @@ public static class McpModule
             // ADR-032 P3 Null-Object, registered under the SAME concrete type the route's filter and the transport resolve.
             services.AddSingleton<McpToolCatalog>(_ => new NullMcpToolCatalog());
         }
+
+        // One per process: it caps the memory this process spends on large request bodies (McpLargeBodyFilter, #4242).
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<McpLargeBodyGate>();
 
         // AddAuthorizationFilters: the SDK checks each tool's [Authorize] metadata on tools/list (hides it) and tools/call
         // (refuses it) with the request's user (B-7; McpToolAuthorization.ValidateTool makes [Authorize] mandatory and equal to
