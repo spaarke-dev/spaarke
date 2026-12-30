@@ -54,9 +54,9 @@ public sealed class DecisionAccessWindowTests
 
     public DecisionAccessWindowTests()
     {
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
-                It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => (IReadOnlyList<AccessRights?>)new[] { _rights });
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => _rights);
         _probe.Setup(p => p.CallerPrivilegeAnswerAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => _privilege);
     }
@@ -107,7 +107,7 @@ public sealed class DecisionAccessWindowTests
     private IDecisionActionExecutor ChildCreate() =>
         new AddTodoExecutor(_probe.Object, new DecisionRouteCores(), Mock.Of<IGenericEntityService>());
 
-    private int RightsAsks() => _probe.Invocations.Count(i => i.Method.Name == nameof(CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync));
+    private int RightsAsks() => _probe.Invocations.Count(i => i.Method.Name == nameof(CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync));
 
     private int PrivilegeAsks() => _probe.Invocations.Count(i => i.Method.Name == nameof(CallerRecordAccessProbe.CallerPrivilegeAnswerAsync));
 
@@ -371,11 +371,11 @@ public sealed class DecisionAccessWindowTests
     public async Task ARightsQuestionThatThrows_IsNeverKept()
     {
         var throws = 1;
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
-                It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
+        _probe.Setup(p => p.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns(() => throws-- > 0
-                ? Task.FromException<IReadOnlyList<AccessRights?>>(new TimeoutException("no answer"))
-                : Task.FromResult<IReadOnlyList<AccessRights?>>(new AccessRights?[] { AccessRights.AppendTo }));
+                ? Task.FromException<AccessRights?>(new TimeoutException("no answer"))
+                : Task.FromResult<AccessRights?>(AccessRights.AppendTo));
         var http = Request(CallerA);
         using var window = DecisionAccessWindow.Open(http, CallerA);
 
@@ -548,17 +548,14 @@ public sealed class DecisionAccessWindowTests
 
     /// <summary>
     /// A request with no window (a REST create, the chat tool, a job or the reconciler with no request at all, a follow-up after the
-    /// commit closed its window) asks exactly as before: <see cref="DecisionExec"/> calls the probe's plain questions every time, and the
-    /// window's forms are never asked. The same two questions on a request WITH a window go through the window (one ask), so the test
-    /// fails if the executors stop consulting the window, and if they consult one where there is none.
+    /// commit closed its window) keeps no answer: <see cref="DecisionExec"/> asks the probe every time, in the forms that keep "not
+    /// answered" apart from "no" (#5004), never the plain ones. The same two questions on a request WITH a window go through the window
+    /// (one ask), so the test fails if the executors stop consulting the window, and if they consult one where there is none.
     /// </summary>
     [Fact]
-    public async Task ARequestWithNoWindow_AsksThePlainProbeQuestions_EveryTime()
+    public async Task ARequestWithNoWindow_AsksTheProbe_EveryTime()
     {
-        _probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(AccessRights.AppendTo);
-        _probe.Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+        _rights = AccessRights.AppendTo;
         DecisionAccessWindow.Of(null).Should().BeNull("a job or the reconciler has no request, so no window");
 
         var plain = Request(CallerA);
@@ -573,10 +570,8 @@ public sealed class DecisionAccessWindowTests
             }
         }
 
-        _probe.Invocations.Count(i => i.Method.Name == nameof(CallerRecordAccessProbe.GetCallerRightsAsync)).Should().Be(4);
-        _probe.Invocations.Count(i => i.Method.Name == nameof(CallerRecordAccessProbe.CallerHoldsPrivilegeAsync)).Should().Be(4);
-        RightsAsks().Should().Be(0, "the window's forms are asked only inside a window");
-        PrivilegeAsks().Should().Be(0);
+        RightsAsks().Should().Be(4, "no window, so nothing is kept");
+        PrivilegeAsks().Should().Be(4);
 
         var windowed = Request(CallerA);
         using var window = DecisionAccessWindow.Open(windowed, CallerA);
@@ -586,9 +581,10 @@ public sealed class DecisionAccessWindowTests
             (await DecisionExec.CallerHoldsPrivilegeAsync(_probe.Object, windowed, Privilege, default)).Should().BeTrue();
         }
 
-        RightsAsks().Should().Be(1, "inside a window the repeat is answered from it");
-        PrivilegeAsks().Should().Be(1);
-        _probe.Invocations.Count(i => i.Method.Name == nameof(CallerRecordAccessProbe.GetCallerRightsAsync)).Should().Be(4, "unchanged");
+        RightsAsks().Should().Be(5, "inside a window the repeat is answered from it");
+        PrivilegeAsks().Should().Be(5);
+        _probe.Invocations.Should().NotContain(i => i.Method.Name == nameof(CallerRecordAccessProbe.GetCallerRightsAsync)
+            || i.Method.Name == nameof(CallerRecordAccessProbe.CallerHoldsPrivilegeAsync), "the plain forms cannot say \"not answered\"");
     }
 
     // ── K2: the wrappers implement every member of the interface themselves ───────────────────────────────────────────

@@ -54,8 +54,9 @@ public sealed record PlaybookExportMapped
 /// <remarks>
 /// <para><b>Layers.</b> The input is the COMPILED profile: each position is the one in force after the ratchet, so a person-layer override of a firm position
 /// is the text exported, never the firm's. The layers that were compiled are named in the playbook's <c>meta.status</c> (the header line of the Word file).</para>
-/// <para><b>What a row carries.</b> A position is one plain-text statement, so it is the topic's <c>preferred</c> position (the Instructions column). The
-/// Example Text and Compromise Positions columns are empty because a compiled position has no model language and no fallback. Priority is required by the schema and
+/// <para><b>What a row carries.</b> A position is one plain-text statement, so it is the topic's <c>preferred</c> position (the Instructions column); what
+/// follows <see cref="FallbackLabel"/> in it is the topic's <c>fallback</c> (the Compromise Positions column). The Example Text column is empty because a compiled position has
+/// no model language. Priority is required by the schema and
 /// is not rendered; every row says <c>Medium</c>. No <c>silent_topics</c> and no <c>intro</c> (the schema has no such member): the catalogue's other topics are not known here.</para>
 /// <para><b>Topic titles.</b> The BFF holds no topic catalogue (the titles live in the accelerator's <c>topics.yaml</c>), so a row's title is the optional lookup's, or
 /// else the topic id's slug in words (<c>nda.term-of-agreement</c> reads "Term of agreement"). The topic id is never shown in the table (<c>--topic-ids none</c>).</para>
@@ -79,6 +80,9 @@ internal static class PlaybookExportMapper
 
     private static readonly string[] PlaybookMembers = ["title", "meta", "topics", "silent_topics"];
     private static readonly string[] MetaMembers = ["version", "owner", "effective", "jurisdiction_default", "side", "status"];
+    /// <summary>The words that set off a position's fallback in its text, as build_firm_layer.py writes them and the position prompts read them.</summary>
+    internal const string FallbackLabel = "Acceptable fallback:";
+
     private static readonly string[] TopicMembers = ["id", "preferred", "fallback", "escalate", "model_language", "model_language_na", "rationale", "priority"];
     private static readonly string[] NullableTexts = ["fallback", "escalate", "model_language", "rationale"];
     private static readonly string[] Priorities = ["High", "Medium", "Low"];
@@ -155,11 +159,12 @@ internal static class PlaybookExportMapper
                 return PlaybookExportMapped.Refused(PlaybookExportCodes.CatalogueInvalid);
             }
 
+            var (preferred, fallback) = SplitFallback(position.Text);
             topics.Add(new JsonObject
             {
                 ["id"] = position.TopicId,
-                ["preferred"] = position.Text,
-                ["fallback"] = null,
+                ["preferred"] = preferred,
+                ["fallback"] = fallback,
                 ["escalate"] = null,
                 ["model_language"] = null,
                 ["rationale"] = null,
@@ -183,6 +188,15 @@ internal static class PlaybookExportMapper
         };
 
         return Finish(playbook.ToJsonString(WriteOptions), new JsonObject { ["topics"] = catalogue }.ToJsonString(WriteOptions));
+    }
+
+    /// <summary>A position's text without its fallback, and the fallback. The whole text and null when it has no label, or nothing on one side of it.</summary>
+    private static (string Preferred, string? Fallback) SplitFallback(string text)
+    {
+        var at = text.IndexOf(FallbackLabel, StringComparison.Ordinal);
+        var preferred = at < 0 ? "" : text[..at].TrimEnd();
+        var fallback = at < 0 ? "" : text[(at + FallbackLabel.Length)..].TrimStart();
+        return preferred.Length == 0 || fallback.Length == 0 ? (text, null) : (preferred, fallback);
     }
 
     /// <summary>
