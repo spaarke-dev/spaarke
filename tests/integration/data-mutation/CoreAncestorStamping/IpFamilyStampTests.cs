@@ -237,8 +237,10 @@ public class IpFamilyStampTests
             "task 038a, I-6: a child of an ordinary IP family is owned by the IP owner team of that family's unit; the caller's unit would show it to the wrong users, and the unit's default team holds no IP privilege");
     }
 
-    [Fact]
-    public async Task ARowOnARightUnderASecureFamily_IsOwnedByTheSecureTeam()
+    [Theory]
+    [InlineData("sprk_ipinventorlink")]
+    [InlineData("sprk_iprenewal")]
+    public async Task ARowOnARightUnderASecureFamily_IsOwnedByTheSecureTeam(string table)
     {
         var directory = OwnershipDirectory.Standard()
             .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.SecureBu, isSecure: true, owningTeam: OwnershipDirectory.SecureNamedTeam)
@@ -249,7 +251,7 @@ public class IpFamilyStampTests
             });
 
         var owner = await directory.Resolver().ResolveOwnerAsync(
-            RecordOwnershipContext.ForRow("sprk_ipinventorlink",
+            RecordOwnershipContext.ForRow(table,
                 // The right alone (no family stamp passed): the right must itself be an ownership parent (review pass 1, F3).
                 [KeyValuePair.Create("sprk_rightid", (RecordOwnershipParent?)new RecordOwnershipParent(RightTable, Right))],
                 callerObjectId: OwnershipDirectory.CallerOid, callerSystemUserId: OwnershipDirectory.CallerUserId),
@@ -258,8 +260,10 @@ public class IpFamilyStampTests
         owner.OwningTeamId.Should().Be(OwnershipDirectory.SecureNamedTeam);
     }
 
-    [Fact]
-    public async Task ARowOnARightUnderAnOrdinaryFamily_IsOwnedByTheIpOwnerTeamOfTheRightsUnit_ThroughTheRightAlone()
+    [Theory]
+    [InlineData("sprk_ipownership")]
+    [InlineData("sprk_iprenewal")]
+    public async Task ARowOnARightUnderAnOrdinaryFamily_IsOwnedByTheIpOwnerTeamOfTheRightsUnit_ThroughTheRightAlone(string table)
     {
         var directory = OwnershipDirectory.Standard().WithIpOwnerTeams()
             .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.IpOwnerTeam)
@@ -270,7 +274,7 @@ public class IpFamilyStampTests
             });
 
         var owner = await directory.Resolver().ResolveOwnerAsync(
-            RecordOwnershipContext.ForRow("sprk_ipownership",
+            RecordOwnershipContext.ForRow(table,
                 [KeyValuePair.Create("sprk_rightid", (RecordOwnershipParent?)new RecordOwnershipParent(RightTable, Right))],
                 callerObjectId: OwnershipDirectory.CallerOid, callerSystemUserId: OwnershipDirectory.CallerUserId),
             CancellationToken.None);
