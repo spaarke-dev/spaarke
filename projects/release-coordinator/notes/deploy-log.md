@@ -9,6 +9,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Gates:** full unit tests SUCCESS and CI green on the commit; AGREE of uac-r2, rules-engine and IP; no must-be-off name present; IP counts all 0 and job types 9 and 10 at 0 (08:31Z); queues empty, no other requests in the 10 minutes before.
 - **Way back:** 112 `5c23b8f816`, server alone, queues empty where possible; snapshot `C:/wtbffe-2e60f20634/deploy/rollback/wwwroot-20261230T082944Z`. Below 112 the rules for 111 apply.
 - **Watch 08:33Z to 09:05Z: PASSED.** One start, 61 requests, no 5xx, no exception, no job failure, dead letters unchanged (sdap-jobs 4,116, sdap-communication 78, office-upload-finalization 14). `core-ancestor-stamp-reconciliation` runs every 5 minutes, about 40 s, success, 0 rows changed, no warning; its 408 "carries no core-ancestor stamp" lines for 68 rows are the same in the half hour on 112. One Dataverse call answered 500 (7 in 3.4 hours on 112).
+- **FAILED, #4959 (mcp-r2), 09:06Z to 09:13Z:** asked for the status of a completed playbook run, Copilot Chat shows the card but refuses the text (4 of 4 new chats). A regression against 112. Not rolled back: only this text is affected, and IP's test needs 113. Fix-forward PR follows.
 - **Not proven, no traffic:** a re-file (restamp job), an e-mail with an attachment saved (#4944), a message sent (#4952).
 
 ## 2026-12-30 — External portal at `c6fecc13f0` (#4947, spa-r4): LIVE on dev

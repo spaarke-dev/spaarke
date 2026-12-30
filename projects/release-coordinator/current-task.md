@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 113 is LIVE on dev** since 08:33:34Z 2026-12-30 (server `2e60f20634`; Console and pages still those of 112). Watch PASSED 09:05Z |
-| **Next action** | Wait for IP's test on 113 (needs the owner's sign-in in IP's Browser pane; no restart while it runs) and mcp-r2's Copilot check. Then 114: spa-r4 #4963 `2eb49265ba` and what is merged by then |
-| **Expect** | IP's message right before its first right; mcp-r2's result; intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
+| **Next action** | Wait for IP's test on 113 (needs the owner's sign-in in IP's Browser pane; no restart while it runs) and mcp-r2's fix. Then 114: mcp-r2's fix of #4959 (its Copilot check FAILED on 113, SHA follows), spa-r4 #4963 `2eb49265ba` and what is merged by then |
+| **Expect** | IP's message right before its first right; mcp-r2's fix SHA; intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
 | **Uncommitted** | None |
@@ -88,7 +88,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 7. ci-self-hosting `local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`: NEW: add the ten alert resources to ACME now (its recommendation: yes, about 25 dollars a month; ACME changes only on the owner's own go there). Also: customers in their own Azure tenant sending alerts to Spaarke (recommend: not for now). Production window test: when convenient.
 9. `local_66265b0f-2d0e-43be-8529-dc63cfd08a91`: move the daily run until after the nightly checks (recommend yes). (CommunicationTimelineRegarding: deleted from dev 16:43Z on the owner's yes, see the deploy log.)
 10. accelerator-claude-r2 `local_a9fa34df-9cec-42c2-879e-e8a1ab01c174`: run L1 in Claude.
-11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: Copilot check on 112 failed on wording, #4894 reopened, new PR follows; wrap-up after it. Nothing to decide.
+11. mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: Copilot check on 113 failed (#4894), fix follows. Nothing to decide.
 12. Here: two small add-in checks (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later", do not ask). Optional: the two redirect URIs on the BFF's app registration.
 13. field-mapping `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`: #4343, leave copied fields empty when a new record does not get its access from the Restricted record they come from, with a message (recommend yes).
 15. rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`: where a larger set of test notices comes from (its proposal: B for the documents, A for the emails, D from first use; options in `projects/spaarke-rules-engine-r1/notes/task-509-interpreter-calibration.md` in #4707). Also: a second paid measurement (#4774), and updating the interpreter's Action row on dev.
