@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up. uac-r2 is the access gate for peers: read, answer AGREE or findings at a full SHA, record in `decisions.md`. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3).** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs with my AGREE and clean checks. |
 | **Owner questions** | None open. |
-| **Due from peers** | landed SHA of 4944, 4946, 4949 and #4236; landed SHA of the thread name PR (#4934); rules: 405ap S3, 408b-2 |
+| **Due from peers** | landed SHA of 4944, 4946, 4949, 4952 and #4236; rules: 405ap S3, 408b-2 |
 | **Dev steps of "Yes, all three"** | Owner 2026-12-28, dev only: ALL DONE and verified. ebilling's marked publish test on 108 or 109 as Test User 1 (owner signs in): PASSED 2026-12-30; PR 4841 landed 5c23b8f816. Next: marked actions showing the person after the first build with it. |
 | **NEXT ACTION** | Build 112 is live; the Release coordinator watches until 05:40Z and reports. After a clean watch: IP's two locks on dev (IpRightBaseDates, IpRightTypeAndParent): dry runs and -Verify first (every BFF application user must read sprk_parentrightid), then ask the owner here, then -Apply. Peers' marked looks on 112: consolidation-r1 (4928, 4935, 4901, 4915), word-add-in (4924, 4932). Own next item: the owner step in ReparentAsync. |
 
