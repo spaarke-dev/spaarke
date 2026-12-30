@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-30 (ten reviews ran; time-limit fix merged, not on dev yet; two owner answers open)
+> **Last Updated**: 2026-12-30 (fallbacks in PR #5000; master merged; owner answered both questions)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -14,15 +14,12 @@
 | **Task** | 043 🔄 Golden sets for two profiles, ratchet probes, document checks (`tasks/043-*.poml`). STANDARD; Step 9.5 gates mandatory (testing tags). |
 | **Step** | Engine image, switch, PR #4899 (build 112) and our four restored prompts are LIVE on dev. Ten reviews completed 2026-12-30: 31 of 110 topics differ with Standard, 18 with Reasoning. Results and causes: `notes/verification.md`; raw: `notes/golden-dev-043.json`. |
 | **Status** | 001, 002, 003, 010–014, 020, 021, 030, 032, 033, 040–042 ✅; 022, 023, 025 🔄 (portable parts built; rest waits for the shared runner); 031 🔄 (built, page on dev; full end-to-end checks not done); 043 🔄; 024, 044, 090 🔲 |
-| **Next Action** | (1) Owner decision on fallbacks. If yes: `positions_seed_lint.py` + `build_firm_layer.py` + one prompt rule, tests, PR; then ask for the DEV write (firm profile and prompt row). (2) Rerun with `Invoke-ContractsGoldenDev.ps1 -Apply` (two at a time; ask the release coordinator first). (3) The "which document" check (mcp-r2 N2). (4) Step 9.5. |
-
-### Master merge waits
-Merging master puts three files in our diff that the restricted scan flags and the owner's exception does not cover (`Spaarke.Rules/Evaluation/Cycles/CycleSeries.cs`, `Spaarke.Rules.Tests/Model/ParametersCycleScheduleTests.cs`, `spaarke-ip-module-r1/notes/ip-fact-contract-v1.md`). Do not merge master before the owner decides. The PR does not need it.
+| **Next Action** | (1) PR #5000 (worktree `C:\code_files\spaarke-wt-contract-fallbacks`, branch `fix/contract-position-fallbacks`): merge when CI is truly clean; remove the worktree with the safe script. (2) Ask the owner for three DEV writes, in this order: the `agreement-position-plan` and `agreement-redline-summary` prompt rows, then `Seed-FirmProfile.ps1 -NewVersion -Apply`, with no review running. (3) Rerun with `Invoke-ContractsGoldenDev.ps1 -Apply` (two at a time; ask the release coordinator first). (4) The "which document" check (mcp-r2 N2). (5) Step 9.5. |
 
 ### Findings of the first live runs (2026-12-29)
 - **Cut plan, stray topic:** fixed in PR #4899, live; did not come back in the 2026-12-30 run.
-- **Rules missing on dev (restored 2026-12-29, owner go "Yes, restore them").** `Deploy-ActionMirrors.ps1` had stored every string in a list as `{"Length":N}` (#3763). position-plan, key-terms, obligations and redline-summary were patched one by one with the fixed script; each readback equals its file, and only `sprk_systemprompt` changed. All reviews recorded so far ran without these rules. Intake (2 rows) and ebilling (5 rows) restore their own.
-- **Over-editing (cause found).** 22 of 49 differences: the firm profile holds only the Preferred line, never the Fallback, so the model edits clauses the playbook accepts. The restored rules changed nothing here.
+- **Rules missing on dev (restored 2026-12-29, owner go "Yes, restore them").** `Deploy-ActionMirrors.ps1` had stored every string in a list as `{"Length":N}` (#3763). position-plan, key-terms, obligations and redline-summary were patched one by one with the fixed script; each readback equals its file, and only `sprk_systemprompt` changed. The 2026-12-30 runs had them; earlier ones did not. Intake (2 rows) and ebilling (5 rows) restore their own.
+- **Over-editing (fix in PR #5000).** 22 of 49 differences: the firm profile holds only the Preferred line, never the Fallback, so the model edits clauses the playbook accepts. Owner 2026-12-30: add the fallbacks. A fallback relaxes only the term it names and is never mentioned in comments (prompt rule only; no output check). The playbook's Prohibited line is still not shown to the model: decide after the rerun.
 - **Plan call can outlast the job: fixed, not on dev yet.** PR #4965 merged 2026-12-30 as `b03fb11881`; the release coordinator has the SHA. One Reasoning plan took 516 s, most likely a silent retry after the 300 s limit (not proven); the job lock is renewed for 10 minutes. Now: 9 minutes in total for the call, and a log line per retry ("OpenAI call retried"). Other jobs with the same gap: issue #4964.
 - **Runner:** documents made through the API need `sprk_filename`; the runner now sets it.
 - **Rollback:** remove the switch setting; old image `sha256:81b77e8ec6943f2dd352b1ce590fe67890d8d13d893d451d840df2db248822f5`. Live image `sha256:f2e7beffb2eca63a7689f370429652891b2f840d94de336fee2a3f009688219f`. The release coordinator does both.
@@ -55,8 +52,6 @@ Merging master puts three files in our diff that the restricted scan flags and t
 
 ## Open owner questions
 
-- Put the playbook fallbacks into the positions the model sees? (asked 2026-12-30)
-- May the three "Helios" files on master be treated as false positives in the restricted scan? (asked 2026-12-29; see "Master merge waits")
 
 ---
 
