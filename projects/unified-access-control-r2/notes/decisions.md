@@ -4069,3 +4069,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: landed as agreed: PR 5045 = 003c176341a2c6395591da59d580e5d1ac43663c; PR 5034 = 0eb7de9e21e122f4bb566d020da862b2be903228.
 - 2026-12-30: PR 5032 landed as agreed: b1cff8de6ef0791b46978352b78533051b4fad07. The Copilot door stays off; on dev it needs the owner's go once the build is live.
 - 2026-12-30: rules PR 5048 (414c c1) AGREED at 6a84a2a13ae97a7874398d82ebaff50b4560052c: pure move to `Spaarke.Rules.Data`, no change of behaviour. New lines in the lists of its guards come to uac-r2. Landed SHA to come.
+- 2026-12-30: dev build 118 = 8620de2d16eba529c5a7980023523e130fcf0b90 live since 23:23:15Z (Release coordinator); queues empty, nothing handled in the overlap. Watch result and looks to come.
