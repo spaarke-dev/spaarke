@@ -60,7 +60,8 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <see cref="ReportOnlyTablesConfigKey"/> (default <see cref="DefaultReportOnlyTables"/>: Signals and Decision Records) are
 /// scanned, counted and sampled, but the job never writes them, neither as a direct repair nor in the cascade below another
 /// row it repairs. Every other table keeps repairing (the storage resolver's 409-stale recovery depends on it). Set the key
-/// to an empty value to let the job write them; the BFF's own re-file paths re-stamp them regardless.</para>
+/// to an empty value to let the job write them. The BFF's own re-file paths write them regardless, but a stale row of a held table
+/// that such a path left is repaired by nothing until the hold is lifted; a run says so when it found one.</para>
 ///
 /// <para><b>Placement</b> (ADR-052; CLAUDE.md §10): in the BFF on the in-process <c>Spaarke.Scheduling</c> host — BFF
 /// domain code (<see cref="CoreAncestorResolver"/>, the restamper) over BFF-owned tables, BFF identity, low volume (live
@@ -249,6 +250,15 @@ public sealed class CoreAncestorStampReconciliationJob : IScheduledJob
                     }
 
                     await RepairAsync(idempotency, row, counts, reportOnlyTables, context, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (counts.ReportedOnly > 0)
+                {
+                    _logger.LogInformation(
+                        "{Prefix} {ReportedOnly} stale rows are in tables held back by {Key} ([{ReportOnlyTables}]); nothing repairs them "
+                        + "until the hold is lifted. correlationId={CorrelationId}",
+                        LogPrefix, counts.ReportedOnly, ReportOnlyTablesConfigKey,
+                        string.Join(",", reportOnlyTables.Order(StringComparer.Ordinal)), context.CorrelationId);
                 }
             }
         }

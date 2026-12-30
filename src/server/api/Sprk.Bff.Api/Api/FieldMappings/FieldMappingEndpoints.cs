@@ -2567,7 +2567,7 @@ public static class FieldMappingEndpoints
                     // Task 156 (owner round 4 item 5, option b): a mapping rule can write a lookup — including what this
                     // record is filed under or its matter / project — so the copies that depend on it are re-stamped in
                     // the same operation. A write that cannot move a stamp reads nothing; a child that fails is logged
-                    // and repaired by the reconciliation job, and never fails this push.
+                    // and repaired by the reconciliation job, unless its table is held back there, and never fails this push.
                     await restamper.AfterWriteAsync(targetEntity, childRecordId, updatePayload.Keys, CancellationToken.None);
 
                     // Task 158: a work assignment or project this push filed under a secure record is secured now (never

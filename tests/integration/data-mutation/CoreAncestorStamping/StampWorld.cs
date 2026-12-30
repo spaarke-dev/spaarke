@@ -519,3 +519,23 @@ internal sealed class StampWorld
     private static FaultException<OrganizationServiceFault> NotFound(string entity) =>
         new(new OrganizationServiceFault { ErrorCode = -2147220969 }, new FaultReason($"{entity} does not exist"));
 }
+
+/// <summary>Records each log line, and each exception handed to the logger.</summary>
+internal sealed class StampLog<T> : Microsoft.Extensions.Logging.ILogger<T>
+{
+    public List<string> Lines { get; } = [];
+
+    public List<Exception> Exceptions { get; } = [];
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+    public void Log<TState>(
+        Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        Lines.Add(formatter(state, exception));
+        if (exception is not null) Exceptions.Add(exception);
+    }
+}

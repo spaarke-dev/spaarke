@@ -176,7 +176,7 @@ public sealed class DocumentRefileCore
 
         // Task 156 (owner round 4 item 5, option b): a document re-filed to another matter / project / work assignment
         // re-stamps every to-do and analysis filed under it, in this same operation. Never thrown: a child that fails is
-        // logged and the reconciliation job repairs it; the document's own update stands.
+        // logged and the reconciliation job repairs it, unless its table is held back there; the document's own update stands.
         var restamp = await _restamper.AfterWriteAsync(DocumentTable, documentId, request.RestampColumns, CancellationToken.None);
 
         // Task 147 r1c (round 36), AFTER the re-stamp (the stamps on the analyses and to-dos under it are lookups the

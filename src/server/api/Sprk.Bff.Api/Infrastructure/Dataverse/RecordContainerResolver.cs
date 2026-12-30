@@ -151,7 +151,7 @@ public sealed partial class RecordContainerResolver
     /// Where a <see cref="AncestorStaleCode"/> refusal enqueues the stale row (task 156). Registered unconditionally
     /// beside <see cref="CoreAncestorResolver"/>, so production always has it. Optional only so the many tests that never
     /// reach a stale copy keep their construction; without it the refusal is unchanged and the reconciliation job repairs
-    /// the copy within one cycle.
+    /// the copy, unless its table is held back there.
     /// </param>
     public RecordContainerResolver(
         ISecurableEntityRegistry securableEntities,
@@ -1776,7 +1776,7 @@ public sealed partial class RecordContainerResolver
         if (_restampQueue is not null && staleId != Guid.Empty)
         {
             // Best effort and never thrown: the refusal stands either way, and the reconciliation job repairs the copy
-            // within one cycle if the enqueue did not land.
+            // if the enqueue did not land, unless its table is held back there.
             await _restampQueue.EnqueueAsync(staleEntity, staleId, ct).ConfigureAwait(false);
         }
 

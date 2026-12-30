@@ -12,8 +12,8 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// </summary>
 /// <remarks>
 /// <para><b>Never changes the refusal.</b> The resolver refuses FIRST; enqueuing is best effort. A failure to enqueue is
-/// logged and swallowed, because the reconciliation job finds the same stale copy within one 5-minute cycle anyway — the
-/// enqueue only makes the user's retry succeed in seconds instead of minutes.</para>
+/// logged and swallowed: the reconciliation job finds the same stale copy in its 5-minute cycle and repairs it, unless the table
+/// is held back there. The enqueue makes the user's retry succeed in seconds instead of minutes.</para>
 /// <para><b>Lazy.</b> <see cref="JobSubmissionService"/> is resolved on first use, not at construction: the resolver that
 /// owns this queue is constructed on every upload, and must not fail to construct where Service Bus is not configured
 /// (the refusal must still happen there).</para>
@@ -73,9 +73,10 @@ public class CoreAncestorRestampQueue
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex,
-                "{Prefix} Could not enqueue a re-stamp of {Entity} {Id}; the reconciliation job repairs it within one cycle.",
-                CoreAncestorRestamper.LogPrefix, childEntity, childId);
+            _logger.LogWarning(
+                "{Prefix} Could not enqueue a re-stamp of {Entity} {Id} ({ExceptionType}); the reconciliation job repairs it, unless the "
+                + "table is held back there.",
+                CoreAncestorRestamper.LogPrefix, childEntity, childId, ex.GetType().Name);
             return false;
         }
     }

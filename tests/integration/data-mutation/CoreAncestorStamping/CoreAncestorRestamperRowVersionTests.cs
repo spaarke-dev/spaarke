@@ -1,6 +1,7 @@
 using System.ServiceModel;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -161,14 +162,17 @@ public class CoreAncestorRestamperRowVersionTests
     [InlineData(true)]
     public async Task AnotherFault_IsReportedAtOnce(bool cascade)
     {
-        var world = StaleChild("sprk_todo").FailWrite("sprk_todo", Child);
+        const string text = "text of the fault";
+        var world = StaleChild("sprk_todo").FailWrite("sprk_todo", Child, new InvalidOperationException(text));
 
         var report = await Restamp(world, "sprk_todo", cascade);
 
         Mock.Get(world.Service).Verify(s => s.UpdateIfRowVersionMatchesAsync(
             "sprk_todo", Child, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()), Times.Once);
         world.PatchesTo("sprk_todo", Child).Should().ContainSingle();
-        report.Failures.Should().ContainSingle().Which.Id.Should().Be(Child);
+        var failure = report.Failures.Should().ContainSingle().Subject;
+        failure.Id.Should().Be(Child);
+        failure.Reason.Should().Contain(nameof(InvalidOperationException)).And.NotContain(text);
         report.Changed.Should().Be(0);
     }
 
@@ -176,54 +180,115 @@ public class CoreAncestorRestamperRowVersionTests
     // The second plan
     // ---------------------------------------------------------------------------------------------
 
-    [Theory(DisplayName = "Row version: a second plan with nothing left to write counts the row examined, not changed; its children are not gone through")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task NothingLeftToWrite_IsExamined_NotChanged(bool cascade)
+    [Theory(DisplayName = "Row version: a second plan with nothing left to write counts the row examined, not changed, and goes through its children")]
+    [InlineData("outside the BFF", false)]
+    [InlineData("outside the BFF", true)]
+    [InlineData("the reconciliation job", false)]
+    [InlineData("the reconciliation job", true)]
+    [InlineData("this operation's own write, answered with a conflict", false)]
+    [InlineData("this operation's own write, answered with a conflict", true)]
+    public async Task NothingLeftToWrite_IsExamined_AndGoesThroughItsChildren(string writer, bool cascade)
     {
-        var world = StaleChild("sprk_communication").Row("sprk_todo", GrandChild,
+        var world = StaleChildWithGrandChild("sprk_decisionrecord");
+        switch (writer)
+        {
+            case "outside the BFF":
+                Once(world, "sprk_communication", () => world.OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterB));
+                break;
+
+            case "the reconciliation job":
+                // The job's repair of the communication, which holds the Decision Record.
+                Once(world, "sprk_communication", () => world.Restamper.RestampChildAsync(
+                    "sprk_communication", Child, holdTables: new HashSet<string> { "sprk_decisionrecord" }).GetAwaiter().GetResult());
+                break;
+
+            default:
+                world.AfterUpdate = (_, id, _) =>
+                {
+                    if (id == Child) throw new System.Data.DBConcurrencyException();
+                };
+                break;
+        }
+
+        var report = await Restamp(world, "sprk_communication", cascade);
+
+        world.Lookup("sprk_communication", Child, MatterColumn).Should().Be(MatterB);
+        world.Lookup("sprk_decisionrecord", GrandChild, MatterColumn).Should().Be(MatterB, "it is filed under a row that was found equal after a conflict");
+        report.ChangedRecords.Should().Equal(("sprk_decisionrecord", GrandChild));
+        (report.Examined, report.Changed, report.Skipped, report.Complete).Should().Be((2, 1, 0, true));
+    }
+
+    [Fact(DisplayName = "Row version: the held tables stay held below a row whose second plan has nothing left to write")]
+    public async Task NothingLeftToWrite_HoldTables_StayInForce()
+    {
+        var world = StaleChildWithGrandChild("sprk_decisionrecord").Row("sprk_todo", HeldGrandChild,
             [("sprk_regardingcommunication", "sprk_communication", Child), (MatterColumn, "sprk_matter", MatterA)], pairId: Child.ToString());
         Once(world, "sprk_communication", () => world.OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterB));
+
+        await world.Restamper.RestampChildAsync("sprk_communication", Child, holdTables: new HashSet<string> { "sprk_decisionrecord" });
+
+        world.Lookup("sprk_todo", HeldGrandChild, MatterColumn).Should().Be(MatterB);
+        world.Lookup("sprk_decisionrecord", GrandChild, MatterColumn).Should().Be(MatterA);
+    }
+
+    [Theory(DisplayName = "Row version: a second plan that finds no copy of this source, no row, or a failure does not go through the children")]
+    [InlineData("directly under a core", false)]
+    [InlineData("directly under a core", true)]
+    [InlineData("gone", false)]
+    [InlineData("gone", true)]
+    [InlineData("row unreadable", false)]
+    [InlineData("row unreadable", true)]
+    [InlineData("source unreadable", false)]
+    [InlineData("source unreadable", true)]
+    [InlineData("cleared source unreadable", false)]
+    public async Task SecondPlan_WithNoAnswer_DoesNotGoThroughTheChildren(string what, bool cascade)
+    {
+        var world = StaleChildWithGrandChild("sprk_todo");
+        Once(world, "sprk_communication", () =>
+        {
+            Touch(world, "sprk_communication", Child);
+            switch (what)
+            {
+                case "directly under a core":
+                    world.OutOfBand("sprk_communication", Child, EventColumn, "sprk_event", null)
+                        .OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterB)
+                        .SetPair("sprk_communication", Child, MatterB.ToString());
+                    break;
+                case "gone":
+                    world.FailRead("sprk_communication", Child, new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = -2147220969 }, new FaultReason("gone")));
+                    break;
+                case "row unreadable":
+                    world.FailRead("sprk_communication", Child);
+                    break;
+                case "source unreadable":
+                    world.FailRead("sprk_event", Source);
+                    break;
+                default:
+                    world.OutOfBand("sprk_communication", Child, EventColumn, "sprk_event", null).FailRead("sprk_event", Source);
+                    break;
+            }
+        });
 
         var report = await Restamp(world, "sprk_communication", cascade);
 
         world.Patches.Should().BeEmpty();
-        (report.Examined, report.Changed, report.Skipped, report.Complete).Should().Be((1, 0, 0, true));
-        world.Lookup("sprk_todo", GrandChild, MatterColumn).Should().Be(MatterA, "this operation did not change the communication");
+        Mock.Get(world.Service).Invocations.Should().NotContain(
+            i => i.Arguments[0] is QueryExpression && ((QueryExpression)i.Arguments[0]).Criteria.Conditions[0].Values[0].Equals(Child),
+            "nothing filed under the communication is listed");
+        world.Lookup("sprk_todo", GrandChild, MatterColumn).Should().Be(MatterA);
+        report.Failures.Should().HaveCount(what is "directly under a core" or "gone" ? 0 : 1);
     }
 
-    [Fact(DisplayName = "Row version: a second plan with nothing left to write still goes through the children of a row this operation changed before")]
-    public async Task NothingLeftToWrite_OnARowChangedBefore_GoesThroughItsChildren()
+    [Fact(DisplayName = "Row version: a first plan with nothing to write leaves the children alone, unless the caller asks for them")]
+    public async Task FirstPlanWithNothingToWrite_LeavesTheChildrenAlone()
     {
-        // Source and OtherSource are filed under each other, so the cascade comes back to Source, which it changed first. The first
-        // event under Source sorts before OtherSource: the first pass is past it when the cascade comes back.
-        var first = Guid.Parse("15600000-0000-0000-0000-000000000001");
-        var world = new StampWorld()
-            .Row("sprk_event", Source, [(EventColumn, "sprk_event", OtherSource), (MatterColumn, "sprk_matter", MatterA)], pairId: OtherSource.ToString())
-            .Row("sprk_event", OtherSource, [(EventColumn, "sprk_event", Source), (MatterColumn, "sprk_matter", MatterB)], pairId: Source.ToString())
-            .Row("sprk_event", first, [(EventColumn, "sprk_event", Source), (MatterColumn, "sprk_matter", MatterA)], pairId: Source.ToString());
-        var writesToSource = 0;
-        world.BeforeUpdate = (_, id) =>
-        {
-            if (id == Source && ++writesToSource == 2)
-            {
-                world.OutOfBand("sprk_event", Source, MatterColumn, "sprk_matter", MatterB)
-                    .OutOfBand("sprk_event", first, MatterColumn, "sprk_matter", MatterA);
-            }
-        };
-        world.AfterUpdate = (_, id, _) =>
-        {
-            // Each row the cascade reaches next has something to write.
-            if (id == Source) world.OutOfBand("sprk_event", OtherSource, MatterColumn, "sprk_matter", MatterA);
-            if (id == OtherSource) world.OutOfBand("sprk_event", Source, MatterColumn, "sprk_matter", MatterA);
-        };
+        var world = StaleChildWithGrandChild("sprk_todo").OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterB);
 
-        var report = await world.Restamper.RestampChildAsync("sprk_event", Source);
+        var report = await world.Restamper.RestampChildAsync("sprk_communication", Child);
 
-        world.Conflicts.Should().ContainSingle().Which.Id.Should().Be(Source);
-        world.PatchesTo("sprk_event", Source).Should().ContainSingle();
-        world.Lookup("sprk_event", first, MatterColumn).Should().Be(MatterB, "it is filed under a row this operation changed");
-        report.Failures.Should().BeEmpty();
+        world.Patches.Should().BeEmpty();
+        (report.Examined, report.Changed, report.Complete).Should().Be((1, 0, true));
     }
 
     [Fact(DisplayName = "Row version: after a write of the row's own root, a second plan with nothing left to write still goes through its children")]
@@ -333,6 +398,10 @@ public class CoreAncestorRestamperRowVersionTests
         .Row("sprk_event", Source, [(MatterColumn, "sprk_matter", MatterB)])
         .Row("sprk_event", OtherSource, [(ProjectColumn, "sprk_project", ProjectP)])
         .Row(table, Child, [(EventColumn, "sprk_event", Source), (MatterColumn, "sprk_matter", MatterA)], pairId: Source.ToString());
+
+    /// <summary>A communication as <see cref="StaleChild"/>, and a row of <paramref name="table"/> filed under it that holds matter A.</summary>
+    private static StampWorld StaleChildWithGrandChild(string table) => StaleChild("sprk_communication").Row(table, GrandChild,
+        [("sprk_regardingcommunication", "sprk_communication", Child), (MatterColumn, "sprk_matter", MatterA)], pairId: Child.ToString());
 
     private static Task<RestampReport> Restamp(StampWorld world, string table, bool cascade) =>
         cascade ? world.Restamper.RestampChildrenOfAsync("sprk_event", Source) : world.Restamper.RestampChildAsync(table, Child);

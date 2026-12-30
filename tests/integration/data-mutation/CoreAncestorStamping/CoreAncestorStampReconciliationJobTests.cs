@@ -791,6 +791,24 @@ public class CoreAncestorStampReconciliationJobTests
             .Should().Equal("sprk_decisionrecord", "sprk_signal", "sprk_signals");
     }
 
+    [Theory(DisplayName = "Row version: a run that finds stale rows in a held table says that nothing repairs them until the hold is lifted")]
+    [InlineData(null, true)]
+    [InlineData("", false)]
+    public async Task HeldTable_TheRunSaysNothingRepairsIt(string? reportOnlyTables, bool held)
+    {
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_signal", SignalOfTodoUnderEvent,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA)],
+                pairId: Communication.ToString());
+        var log = new StampLog<CoreAncestorStampReconciliationJob>();
+
+        await Job(world, reportOnlyTables: reportOnlyTables, logger: log).ExecuteAsync(Context(), CancellationToken.None);
+
+        log.Lines.Count(l => l.Contains("nothing repairs them until the hold is lifted")).Should().Be(held ? 1 : 0);
+        world.Lookup("sprk_signal", SignalOfTodoUnderEvent, "sprk_regardingmatter").Should().Be(held ? MatterA : MatterB);
+    }
+
     private static readonly Guid SignalOfTodoUnderEvent = Guid.Parse("14400000-0000-0000-0000-000000000503");
 
     [Fact(DisplayName = "Ontology task 144 (uac-r2 K2): a stale chain event -> to-do -> Signal repaired from the EVENT writes the to-do, HOLDS the Signal two hops down (the depth >= 2 cascade honours the hold), and the job then reports it")]
@@ -895,7 +913,8 @@ public class CoreAncestorStampReconciliationJobTests
         IDistributedCache? cursors = null,
         int? pageSize = null,
         int? maxPages = null,
-        Spaarke.Dataverse.Onboarding.MigrationGuard? migrationGuard = null)
+        Spaarke.Dataverse.Onboarding.MigrationGuard? migrationGuard = null,
+        ILogger<CoreAncestorStampReconciliationJob>? logger = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(world.Service);
@@ -922,7 +941,7 @@ public class CoreAncestorStampReconciliationJobTests
             world.Restamper,
             TimeProvider.System,
             new ConfigurationBuilder().AddInMemoryCollection(settings).Build(),
-            NullLogger<CoreAncestorStampReconciliationJob>.Instance)
+            logger ?? NullLogger<CoreAncestorStampReconciliationJob>.Instance)
         {
             ScanPageSize = pageSize ?? CoreAncestorStampReconciliationJob.PageSize,
             ScanMaxPages = maxPages ?? CoreAncestorStampReconciliationJob.MaxPages,

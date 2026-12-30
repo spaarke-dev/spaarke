@@ -122,6 +122,77 @@ public class CoreAncestorRestampJobHandlerTests
             "past the bound on every attempt — left to the reconciliation job (the resolver refuses it as stale meanwhile)");
     }
 
+    [Fact(DisplayName = "Row version job: the first attempt goes through the children of a row whose stamp is already equal")]
+    public async Task RowAlreadyEqual_ItsChildrenAreGoneThrough_OnTheFirstAttempt()
+    {
+        var world = EqualEventWithStaleTodos(1);
+        var handler = new CoreAncestorRestampJobHandler(world.Restamper, NullLogger<CoreAncestorRestampJobHandler>.Instance);
+        var job = Job(new CoreAncestorRestampPayload("sprk_event", EqualEvent));
+        job.Attempt.Should().Be(1);
+
+        (await handler.ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        world.PatchesTo("sprk_event", EqualEvent).Should().BeEmpty();
+        world.Lookup("sprk_todo", TodoUnderEqualEvent(0), "sprk_regardingmatter").Should().Be(MatterB);
+    }
+
+    [Fact(DisplayName = "Row version job: the size limit holds below a row whose stamp is already equal")]
+    public async Task RowAlreadyEqual_TheSizeLimitHolds()
+    {
+        var world = EqualEventWithStaleTodos(3);
+        var handler = new CoreAncestorRestampJobHandler(
+            world.RestamperWith(childPageSize: 1, childrenPerSourceBound: 2), NullLogger<CoreAncestorRestampJobHandler>.Instance);
+
+        (await handler.ProcessAsync(Job(new CoreAncestorRestampPayload("sprk_event", EqualEvent)), CancellationToken.None))
+            .Status.Should().Be(JobStatus.Completed);
+
+        Enumerable.Range(0, 3).Select(i => world.Lookup("sprk_todo", TodoUnderEqualEvent(i), "sprk_regardingmatter"))
+            .Should().Equal(MatterB, MatterB, MatterA);
+    }
+
+    [Fact(DisplayName = "Row version job: a row that is gone is done, not retried")]
+    public async Task RowThatIsGone_IsCompleted()
+    {
+        var handler = new CoreAncestorRestampJobHandler(new StampWorld().Restamper, NullLogger<CoreAncestorRestampJobHandler>.Instance);
+
+        (await handler.ProcessAsync(Job(new CoreAncestorRestampPayload("sprk_event", EqualEvent)), CancellationToken.None))
+            .Status.Should().Be(JobStatus.Completed);
+    }
+
+    private static readonly Guid EqualEvent = Guid.Parse("15600000-0000-0000-0000-000000000e12");
+
+    private static Guid TodoUnderEqualEvent(int i) => Guid.Parse($"15600000-0000-0000-0000-00000000012{i}");
+
+    /// <summary>An event whose copy equals its communication's root, with to-dos under it that hold another matter.</summary>
+    private static StampWorld EqualEventWithStaleTodos(int todos)
+    {
+        var world = new StampWorld()
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_event", EqualEvent,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterB)],
+                pairId: Communication.ToString());
+        for (var i = 0; i < todos; i++)
+        {
+            world.Row("sprk_todo", TodoUnderEqualEvent(i),
+                [("sprk_regardingevent", "sprk_event", EqualEvent), ("sprk_regardingmatter", "sprk_matter", MatterA)], pairId: EqualEvent.ToString());
+        }
+
+        return world;
+    }
+
+    [Fact(DisplayName = "Row version queue: a re-stamp that could not be queued is logged with the exception's type and the condition of its repair")]
+    public async Task EnqueueFailure_LogSaysWhatIsTrue()
+    {
+        var logger = new StampLog<CoreAncestorRestampQueue>();
+        var queue = new CoreAncestorRestampQueue(new ServiceCollection().BuildServiceProvider(), new FakeTimeProvider(), logger);
+
+        (await queue.EnqueueAsync("sprk_todo", Todo)).Should().BeFalse();
+
+        logger.Lines.Should().ContainSingle().Which.Should().Contain(nameof(InvalidOperationException))
+            .And.Contain("repairs it, unless the table is held back there");
+        logger.Exceptions.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "Task 156 queue: what the storage resolver ENQUEUES is what this handler consumes — a stale child round-trips to a re-stamp")]
     public async Task EnqueuedMessages_RoundTripThroughTheHandler()
     {

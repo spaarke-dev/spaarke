@@ -20,7 +20,8 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 /// <list type="bullet">
 /// <item><see cref="AfterWriteAsync"/> — the cascade, called by every BFF path that writes a record's root or what it is
 /// filed under, in the same operation, AFTER that write succeeded. A child that fails is REPORTED and the caller's own
-/// write stands: the reconciliation job repairs the child on its next run.</item>
+/// write stands: the reconciliation job repairs the child, unless its table is held back there
+/// (<see cref="CoreAncestorStampReconciliationJob.ReportOnlyTablesConfigKey"/>).</item>
 /// <item><see cref="RestampChildAsync"/> — one child, repaired from its source's CURRENT root (the
 /// <c>CoreAncestorRestamp</c> job the storage resolver enqueues on a stale refusal, and the reconciliation job).</item>
 /// <item><see cref="RestampChildrenOfAsync"/> — every child stamped from one intermediate.</item>
@@ -32,11 +33,14 @@ namespace Sprk.Bff.Api.Services.Dataverse;
 ///
 /// <para><b>Transitive.</b> A child that is itself an intermediate (an event under a communication, with to-dos under the
 /// event) cascades in turn, depth-first, bounded by <see cref="MaxCascadeDepth"/>. It recurses only below a child whose
-/// copy it just CHANGED, so a cycle (an event filed under an event filed under the first) converges: the second visit finds
-/// the copy already equal. Past a bound the report says TRUNCATED rather than pretending to be complete.</para>
+/// copy it just CHANGED, or found equal when it planned the child again after a version conflict, so a
+/// cycle (an event filed under an event filed under the first) converges: the second visit finds the copy already equal. Past a
+/// bound the report says TRUNCATED rather than pretending to be complete.</para>
 ///
 /// <para><b>Row version.</b> A stamp is written only on the row version it was planned from. On a version conflict the row is
-/// read, classified and planned again, <see cref="MaxWriteAttempts"/> tries in all; then it is reported as a failure.</para>
+/// read, classified and planned again, <see cref="MaxWriteAttempts"/> tries in all; then it is reported as a failure. After the
+/// last write the source's root is derived again: when the values a row can take from it differ from the ones written, the rows are
+/// gone through again from that root, <see cref="MaxRuns"/> runs in all; then the source is reported as a failure.</para>
 ///
 /// <para><b>Placement (CLAUDE.md §10 / bff-extensions.md).</b> In the BFF, beside the stamp's owner
 /// (<see cref="CoreAncestorResolver"/>, ADR-002 WP-1: one server owner per invariant — derivation and refresh are the
@@ -56,12 +60,16 @@ public sealed class CoreAncestorRestamper
     /// The most children of ONE intermediate in ONE child table a cascade re-stamps in a request. Live spaarkedev1
     /// (read-only, 2026-10-02) has at most TWO stamped children under any one intermediate, so this is far above any
     /// real shape (escalation trigger 2 did not fire). Past it the report is TRUNCATED and the reconciliation job
-    /// finishes the rest; the storage resolver refuses a stale child meanwhile (never misfiles it).
+    /// finishes the rest, except a table that is held back there; the storage resolver refuses a stale child meanwhile (never
+    /// misfiles it).
     /// </summary>
     internal const int MaxChildrenPerSource = 5000;
 
     /// <summary>The tries of one row's stamp in all, when each ends in a version conflict.</summary>
     internal const int MaxWriteAttempts = 3;
+
+    /// <summary>The runs over one source's rows (or over one row) in all, when its root differs after each.</summary>
+    internal const int MaxRuns = 3;
 
     internal const string LogPrefix = "[CORE-ANCESTOR-RESTAMP]";
 
@@ -93,12 +101,12 @@ public sealed class CoreAncestorRestamper
 
     /// <summary>
     /// The cascade a BFF write path calls AFTER it wrote <paramref name="writtenColumns"/> on a record: re-stamp the record
-    /// itself when the write changed what it is filed under, and re-stamp its children when the write changed its root.
+    /// itself when the write changed what it is filed under, and go through its children when the write changed that or its root.
     /// Does nothing (and reads nothing) when the write touched neither.
     /// </summary>
     /// <remarks>
     /// Never throws for a child that fails — the caller's own write stands, the failure is in the report and the log, and
-    /// the reconciliation job repairs it. Only a CALLER cancellation propagates.
+    /// the reconciliation job repairs it, unless its table is held back there. Only a CALLER cancellation propagates.
     /// </remarks>
     /// <param name="writtenColumns">
     /// The keys the caller wrote, in any of the shapes the BFF writes use: a logical name (<c>sprk_matter</c>), a Web API
@@ -121,29 +129,22 @@ public sealed class CoreAncestorRestamper
         var entity = entityLogicalName.Trim().ToLowerInvariant();
         var (touchesOwnSource, touchesRoot) = Touches(entity, NormalizeColumns(writtenColumns));
 
-        if (touchesOwnSource)
+        if (touchesOwnSource || (touchesRoot && CoreAncestorResolver.IsStampedChildEntity(entity)))
         {
-            report.Merge(await RestampChildAsync(entity, recordId, ct).ConfigureAwait(false));
+            // The write set what this record is filed under, or this record's OWN root columns while it can carry a COPY (an
+            // event, a communication, an analysis). When it is filed under another record, those columns are a copy of THAT
+            // record's root, not the writer's to set (a field-mapping push or a generic update writing sprk_regardingmatter on
+            // an event filed under a communication): re-derive the record from its source FIRST, so the children take the
+            // source's root — never the hand-written value, which the reconciliation job would only revert (and cascade again)
+            // a cycle later. Its children are gone through whether or not its own copy changed, unless that copy could not be
+            // settled. On a write of the root columns alone an orphan-shaped pair is not cleared (the write may be the user's
+            // direct choice after a clear).
+            report.Merge(await RestampChildAsync(entity, recordId, ct, clearOrphans: touchesOwnSource, throughChildren: true)
+                .ConfigureAwait(false));
         }
-        else if (touchesRoot && CoreAncestorResolver.IsStampedChildEntity(entity))
+        else if (touchesRoot)
         {
-            // The write set this record's OWN root columns, and the record is one that can carry a COPY (an event, a
-            // communication, an analysis). When it is filed under another record, those columns are a copy of THAT
-            // record's root, not the writer's to set (a field-mapping push or a generic update writing
-            // sprk_regardingmatter on an event filed under a communication): re-derive the record from its source FIRST,
-            // so the cascade below carries the source's root to the children — never the hand-written value, which the
-            // reconciliation job would only revert (and cascade again) a cycle later. A record whose root columns are its
-            // own (a direct link, or filed under nothing) is skipped here and cascades its written value below; an
-            // orphan-shaped pair is not cleared on this path (the write may be the user's direct choice after a clear).
-            report.Merge(await RestampChildAsync(entity, recordId, ct, clearOrphans: false).ConfigureAwait(false));
-        }
-
-        var selfFailed = report.Failures.Any(f => f.Entity == entity && f.Id == recordId);
-        if (touchesRoot && !report.ChangedRecords.Contains((entity, recordId)) && !selfFailed)
-        {
-            // The record's own stamp did not change (or it carries none), but its root columns were written directly —
-            // its children's copies may now be stale. (When the record's own re-derivation FAILED, its root is not
-            // known to be its own, so nothing is cascaded from it: the failure is reported and the job repairs both.)
+            // The record carries no copy; its root columns were written directly.
             report.Merge(await RestampChildrenOfAsync(entity, recordId, ct).ConfigureAwait(false));
         }
 
@@ -246,7 +247,8 @@ public sealed class CoreAncestorRestamper
     }
 
     /// <summary>
-    /// Repair ONE child from its source's CURRENT root, and cascade to its own children when its stamp changed.
+    /// Repair ONE child from its source's CURRENT root, and cascade to its own children when its stamp changed, or when a plan made
+    /// again after a version conflict finds its stamp equal.
     /// </summary>
     /// <remarks>
     /// <para>A child whose source column was CLEARED (task 051 F-051-6: a native form clear of
@@ -267,9 +269,13 @@ public sealed class CoreAncestorRestamper
     /// Ontology task 144: child tables the cascade below this row does NOT write (the reconciliation job's report-only tables,
     /// <see cref="CoreAncestorStampReconciliationJob.ReportOnlyTablesConfigKey"/>). Null on every BFF write path.
     /// </param>
+    /// <param name="throughChildren">
+    /// <see langword="true"/> on a BFF write path and in the re-stamp job: the row's children are gone through also when its own
+    /// stamp was already equal or is not a copy. Not when the row is gone, nor when its own stamp failed.
+    /// </param>
     public async Task<RestampReport> RestampChildAsync(
         string childEntity, Guid childId, CancellationToken ct = default, bool clearOrphans = true,
-        IReadOnlySet<string>? holdTables = null)
+        IReadOnlySet<string>? holdTables = null, bool throughChildren = false)
     {
         var report = new RestampReport();
         var entity = (childEntity ?? string.Empty).Trim().ToLowerInvariant();
@@ -286,36 +292,106 @@ public sealed class CoreAncestorRestamper
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
-            report.Fail(entity, childId, $"column metadata unavailable: {ex.Message}");
+            report.Fail(entity, childId, $"column metadata unavailable ({ex.GetType().Name})");
             return report;
         }
 
-        var plan = await PlanChildAsync(entity, childId, host, clearOrphans, again: false, report, ct).ConfigureAwait(false);
-        if (plan is not { Fields: { } fields })
+        var (goBelow, written) = (false, false);
+        for (var run = 1; ; run++)
         {
-            return report;
+            var first = await PlanChildAsync(entity, childId, host, clearOrphans, again: run > 1, report, ct).ConfigureAwait(false);
+            var done = first.Kind == PlanKind.Write
+                ? await TryWriteAsync(entity, childId, first,
+                    () => PlanChildAsync(entity, childId, host, clearOrphans, again: true, report, ct), report, ct).ConfigureAwait(false)
+                : first;
+
+            written |= done.Kind == PlanKind.Write;
+            goBelow |= done.Kind switch
+            {
+                PlanKind.Write => true,
+                PlanKind.NothingToWrite => throughChildren || first.Kind == PlanKind.Write,
+                PlanKind.NotACopy => throughChildren,
+                _ => false,
+            };
+
+            if (done is not { Kind: PlanKind.Write, Source: { } source, Root: { } root })
+            {
+                break; // nothing was written from a source's root in this run
+            }
+
+            var now = await _coreAncestors.ResolveStampsAsync(source.Entity, source.Id, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
+            if (!now.Succeeded)
+            {
+                report.Fail(entity, childId,
+                    $"the root of its {source.Entity} {source.Id} could not be derived again after the write ({now.RefusalKind})");
+                break;
+            }
+
+            if (GivesTheSame(root, now, CoreAncestorResolver.CarriableRootTypes(source.Entity)))
+            {
+                break;
+            }
+
+            if (run == MaxRuns)
+            {
+                report.Fail(entity, childId, $"the root of its {source.Entity} {source.Id} was another one after each of {MaxRuns} runs");
+                break;
+            }
         }
 
-        if (!await TryWriteAsync(entity, childId, plan.Value.Row, fields,
-                () => PlanChildAsync(entity, childId, host, clearOrphans, again: true, report, ct), report, ct).ConfigureAwait(false))
+        if (goBelow && CoreAncestorResolver.IntermediateRootColumns.ContainsKey(entity) && ChildColumnsOf(entity).Count > 0)
         {
-            return report;
-        }
-
-        if (CoreAncestorResolver.IntermediateRootColumns.ContainsKey(entity) && ChildColumnsOf(entity).Count > 0)
-        {
-            await CascadeAsync(entity, childId, depth: 1, report, ct, holdTables).ConfigureAwait(false);
+            // The row itself is the first level when this operation wrote it; otherwise its children are.
+            await CascadeAsync(entity, childId, depth: written ? 1 : 0, report, ct, holdTables).ConfigureAwait(false);
         }
 
         return report;
     }
 
+    /// <summary>What a plan of one row found.</summary>
+    private enum PlanKind
+    {
+        /// <summary><see cref="StampPlan.Fields"/> are to be written; as <see cref="TryWriteAsync"/>'s answer: they are written.</summary>
+        Write,
+
+        /// <summary>The row's copy already equals its source's root.</summary>
+        NothingToWrite,
+
+        /// <summary>The row's stamp is not a copy this operation may write.</summary>
+        NotACopy,
+
+        /// <summary>The row does not exist any more.</summary>
+        Gone,
+
+        /// <summary>The report has the failure.</summary>
+        Failed,
+    }
+
+    /// <summary>One plan of one row: the row as read, the fields to write, and the source and root they are taken from (none for a
+    /// copy that is only cleared).</summary>
+    private sealed record StampPlan(
+        PlanKind Kind, Entity? Row = null, Dictionary<string, object>? Fields = null, (string Entity, Guid Id)? Source = null,
+        CoreAncestorResult? Root = null)
+    {
+        public static StampPlan Of(
+            Entity row, Dictionary<string, object>? fields, (string Entity, Guid Id)? source = null, CoreAncestorResult? root = null) =>
+            new(fields is null ? PlanKind.NothingToWrite : PlanKind.Write, row, fields, source, root);
+    }
+
+    /// <summary>Whether two derivations of one source give a row the same values, for the root types the source can carry.</summary>
+    private static bool GivesTheSame(CoreAncestorResult one, CoreAncestorResult other, IReadOnlySet<string> carriable)
+    {
+        return carriable.All(type => IdOf(one, type) == IdOf(other, type));
+
+        static Guid? IdOf(CoreAncestorResult root, string type) =>
+            root.Stamps.FirstOrDefault(s => string.Equals(s.EntityType, type, StringComparison.OrdinalIgnoreCase))?.RecordId;
+    }
+
     /// <summary>
-    /// Read, classify and plan the ONE row of <see cref="RestampChildAsync"/>. Null: nothing is to be written and the report says
-    /// why (skipped or failed). Null <c>Fields</c>: its copy already equals its source's root.
+    /// Read, classify and plan the ONE row of <see cref="RestampChildAsync"/>.
     /// </summary>
     /// <param name="again">The row was read before in this operation and is examined already.</param>
-    private async Task<(Entity Row, Dictionary<string, object>? Fields)?> PlanChildAsync(
+    private async Task<StampPlan> PlanChildAsync(
         string entity, Guid childId, IReadOnlySet<string> host, bool clearOrphans, bool again, RestampReport report,
         CancellationToken ct)
     {
@@ -329,12 +405,12 @@ public sealed class CoreAncestorRestamper
         catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFound(ex))
         {
             report.Skipped++;
-            return null;
+            return new StampPlan(PlanKind.Gone);
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
-            report.Fail(entity, childId, $"could not be read: {ex.Message}");
-            return null;
+            report.Fail(entity, childId, $"could not be read ({ex.GetType().Name})");
+            return new StampPlan(PlanKind.Failed);
         }
 
         if (!again)
@@ -345,7 +421,6 @@ public sealed class CoreAncestorRestamper
         var decision = CoreAncestorResolver.ClassifyStampSource(
             entity, row, CoreAncestorResolver.PartyRegardingColumnNames(entity));
 
-        Dictionary<string, object>? fields;
         switch (decision.Kind)
         {
             case StampSourceKind.Source when CoreAncestorResolver.IsPrivateMessage(entity, row):
@@ -355,8 +430,7 @@ public sealed class CoreAncestorRestamper
                     "{Prefix} {Entity} {Id} is a private message filed under {Source} {SourceId}: it is never filed, so it is not "
                     + "stamped and any stamp it holds is cleared.", LogPrefix, entity, childId, decision.Source!.Intermediate,
                     decision.Source.Id);
-                fields = PlanStamp(row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), [], host);
-                break;
+                return StampPlan.Of(row, PlanStamp(row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), [], host));
 
             case StampSourceKind.Source:
                 var root = await _coreAncestors
@@ -365,27 +439,24 @@ public sealed class CoreAncestorRestamper
                 if (!root.Succeeded)
                 {
                     report.Fail(entity, childId,
-                        $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}");
-                    return null;
+                        $"the root of its {decision.Source.Intermediate} {decision.Source.Id} could not be derived ({root.RefusalKind})");
+                    return new StampPlan(PlanKind.Failed);
                 }
 
-                fields = PlanStamp(
-                    row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), root.Stamps, host);
-                break;
+                return StampPlan.Of(
+                    row, PlanStamp(row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), root.Stamps, host),
+                    (decision.Source.Intermediate, decision.Source.Id), root);
 
             case StampSourceKind.NotFiledUnderAnIntermediate when clearOrphans:
-                fields = await PlanOrphanClearAsync(row, entity, host, report, ct).ConfigureAwait(false);
-                break;
+                return await PlanOrphanClearAsync(row, entity, host, report, ct).ConfigureAwait(false);
 
             default:
                 // A direct link (the user chose the root), an ambiguous or an inconsistent row — or, on the after-write
                 // path (clearOrphans false), a row filed under nothing: nothing here is a copy this component may
                 // overwrite. The storage resolver refuses the ambiguous / inconsistent shapes.
                 report.Skipped++;
-                return null;
+                return new StampPlan(PlanKind.NotACopy);
         }
-
-        return (row, fields);
     }
 
     private async Task CascadeAsync(
@@ -406,7 +477,8 @@ public sealed class CoreAncestorRestamper
         {
             report.Truncated = true;
             _logger.LogWarning(
-                "{Prefix} Cascade stopped at depth {Depth} below {Entity} {Id}; the reconciliation job finishes it.",
+                "{Prefix} Cascade stopped at depth {Depth} below {Entity} {Id}; the reconciliation job finishes it, except the "
+                + "tables held back there.",
                 LogPrefix, depth, intermediate, intermediateId);
             return;
         }
@@ -414,13 +486,70 @@ public sealed class CoreAncestorRestamper
         var root = await _coreAncestors.ResolveStampsAsync(intermediate, intermediateId, ct).ConfigureAwait(false);
         if (!root.Succeeded)
         {
-            report.Fail(intermediate, intermediateId, $"its root could not be derived: {root.Error}");
+            report.Fail(intermediate, intermediateId, $"its root could not be derived ({root.RefusalKind})");
             return;
         }
 
         var carriable = CoreAncestorResolver.CarriableRootTypes(intermediate);
-        var listedBelow = 0;
+        var listed = new HashSet<Guid>();
+        for (var run = 1; ; run++)
+        {
+            var changedBefore = report.Changed;
+            var plannedFrom = new List<CoreAncestorResult> { root };
+            await GoThroughChildrenAsync(
+                childColumns, intermediate, intermediateId, root, carriable, depth, listed, plannedFrom, report, ct, holdTables)
+                .ConfigureAwait(false);
+            if (report.Changed == changedBefore)
+            {
+                break; // this run wrote nothing
+            }
 
+            var now = await _coreAncestors.ResolveStampsAsync(intermediate, intermediateId, ct, CoreAncestorIntent.ReadOnly).ConfigureAwait(false);
+            if (!now.Succeeded)
+            {
+                report.Fail(intermediate, intermediateId,
+                    $"its root could not be derived again after the rows filed under it were written ({now.RefusalKind})");
+                break;
+            }
+
+            if (plannedFrom.All(used => GivesTheSame(used, now, carriable)))
+            {
+                break;
+            }
+
+            if (run == MaxRuns)
+            {
+                report.Fail(intermediate, intermediateId,
+                    $"its root was another one after each of {MaxRuns} runs over the rows filed under it");
+                break;
+            }
+
+            root = now;
+        }
+
+        if (listed.Count == 0 && holdTables is null)
+            report.NothingListedUnder.Add((intermediate, intermediateId));
+    }
+
+    /// <summary>
+    /// One run of <see cref="CascadeAsync"/>: every row filed under the intermediate, listed from the first page and planned from
+    /// <paramref name="root"/>.
+    /// </summary>
+    /// <param name="listed">Every row listed under the intermediate in this cascade, by any run.</param>
+    /// <param name="plannedFrom">Each root a row was planned from in this run.</param>
+    private async Task GoThroughChildrenAsync(
+        IReadOnlyList<(string ChildTable, string Column)> childColumns,
+        string intermediate,
+        Guid intermediateId,
+        CoreAncestorResult root,
+        IReadOnlySet<string> carriable,
+        int depth,
+        HashSet<Guid> listed,
+        List<CoreAncestorResult> plannedFrom,
+        RestampReport report,
+        CancellationToken ct,
+        IReadOnlySet<string>? holdTables)
+    {
         foreach (var (childTable, column) in childColumns)
         {
             if (holdTables?.Contains(childTable) == true)
@@ -435,7 +564,8 @@ public sealed class CoreAncestorRestamper
             }
             catch (Exception ex) when (!IsCallerCancellation(ex, ct))
             {
-                report.Fail(childTable, Guid.Empty, $"column metadata unavailable: {ex.Message}");
+                report.Fail(childTable, Guid.Empty,
+                    $"column metadata unavailable for the rows filed under {intermediate} {intermediateId} ({ex.GetType().Name})");
                 continue;
             }
 
@@ -455,7 +585,7 @@ public sealed class CoreAncestorRestamper
                 PageInfo = new PagingInfo { Count = ChildPageSizeInUse, PageNumber = 1 },
             };
 
-            var listed = 0;
+            var rows = 0;
             while (true)
             {
                 EntityCollection page;
@@ -466,15 +596,17 @@ public sealed class CoreAncestorRestamper
                 catch (Exception ex) when (!IsCallerCancellation(ex, ct))
                 {
                     report.Fail(childTable, Guid.Empty,
-                        $"the {childTable} rows filed under {intermediate} {intermediateId} could not be listed: {ex.Message}");
+                        $"the {childTable} rows filed under {intermediate} {intermediateId} could not be listed ({ex.GetType().Name})");
                     break;
                 }
 
                 foreach (var child in page.Entities)
                 {
-                    listed++;
-                    listedBelow++;
-                    report.Examined++;
+                    rows++;
+                    if (listed.Add(child.Id))
+                    {
+                        report.Examined++;
+                    }
 
                     if (!IsStampedFrom(childTable, child, column, intermediateId))
                     {
@@ -490,12 +622,18 @@ public sealed class CoreAncestorRestamper
                         continue; // already equal to the root
                     }
 
-                    if (await TryWriteAsync(childTable, child.Id, child, fields,
-                            () => PlanChildOfAsync(childTable, child.Id, column, intermediate, intermediateId, host, report, ct),
-                            report, ct).ConfigureAwait(false)
-                        && ChildColumnsOf(childTable).Count > 0)
+                    var done = await TryWriteAsync(childTable, child.Id, StampPlan.Of(child, fields, (intermediate, intermediateId), root),
+                        () => PlanChildOfAsync(childTable, child.Id, column, intermediate, intermediateId, host, report, ct),
+                        report, ct).ConfigureAwait(false);
+                    if (done is not { Kind: PlanKind.Write or PlanKind.NothingToWrite, Root: { } used })
                     {
-                        // Transitive: this child is itself an intermediate, and its copy just changed.
+                        continue;
+                    }
+
+                    plannedFrom.Add(used);
+                    if (ChildColumnsOf(childTable).Count > 0)
+                    {
+                        // Transitive: this child is itself an intermediate, and its copy just changed, here or by another writer.
                         await CascadeAsync(childTable, child.Id, depth + 1, report, ct, holdTables).ConfigureAwait(false);
                     }
                 }
@@ -505,12 +643,12 @@ public sealed class CoreAncestorRestamper
                     break;
                 }
 
-                if (listed >= ChildrenPerSourceBound)
+                if (rows >= ChildrenPerSourceBound)
                 {
                     report.Truncated = true;
                     _logger.LogWarning(
                         "{Prefix} {Entity} {Id} has more than {Max} {Child} rows filed under it; the rest are left to the "
-                        + "reconciliation job (the storage resolver refuses a stale copy meanwhile).",
+                        + "reconciliation job, except a table held back there (the storage resolver refuses a stale copy meanwhile).",
                         LogPrefix, intermediate, intermediateId, ChildrenPerSourceBound, childTable);
                     break;
                 }
@@ -519,16 +657,13 @@ public sealed class CoreAncestorRestamper
                 query.PageInfo.PagingCookie = page.PagingCookie;
             }
         }
-
-        if (listedBelow == 0 && holdTables is null)
-            report.NothingListedUnder.Add((intermediate, intermediateId));
     }
 
     /// <summary>
     /// The cascade's second plan for ONE listed row, after a version conflict: read, classified and planned again from the
-    /// intermediate's root, derived again. The answers are <see cref="PlanChildAsync"/>'s.
+    /// intermediate's root, derived again.
     /// </summary>
-    private async Task<(Entity Row, Dictionary<string, object>? Fields)?> PlanChildOfAsync(
+    private async Task<StampPlan> PlanChildOfAsync(
         string childTable, Guid childId, string sourceColumn, string intermediate, Guid intermediateId, IReadOnlySet<string> host,
         RestampReport report, CancellationToken ct)
     {
@@ -542,28 +677,29 @@ public sealed class CoreAncestorRestamper
         catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFound(ex))
         {
             report.Skipped++;
-            return null;
+            return new StampPlan(PlanKind.Gone);
         }
         catch (Exception ex) when (!IsCallerCancellation(ex, ct))
         {
             report.Fail(childTable, childId, $"could not be read again ({ex.GetType().Name})");
-            return null;
+            return new StampPlan(PlanKind.Failed);
         }
 
         if (!IsStampedFrom(childTable, row, sourceColumn, intermediateId))
         {
             report.Skipped++; // not stamped from this intermediate: not this cascade's
-            return null;
+            return new StampPlan(PlanKind.NotACopy);
         }
 
         var root = await _coreAncestors.ResolveStampsAsync(intermediate, intermediateId, ct).ConfigureAwait(false);
         if (!root.Succeeded)
         {
             report.Fail(childTable, childId, $"the root of its {intermediate} could not be derived again ({root.RefusalKind})");
-            return null;
+            return new StampPlan(PlanKind.Failed);
         }
 
-        return (row, PlanCopy(childTable, row, CoreAncestorResolver.CarriableRootTypes(intermediate), root, host));
+        return StampPlan.Of(row, PlanCopy(childTable, row, CoreAncestorResolver.CarriableRootTypes(intermediate), root, host),
+            (intermediate, intermediateId), root);
     }
 
     /// <summary>Whether <paramref name="row"/>'s copy comes from <paramref name="intermediateId"/> by <paramref name="sourceColumn"/>.</summary>
@@ -753,7 +889,7 @@ public sealed class CoreAncestorRestamper
     /// F-051-6: the row is filed under no intermediate, but its pair names one — the typed source column was cleared and
     /// the copy left behind. Clear each copy that still equals that intermediate's current root.
     /// </summary>
-    private async Task<Dictionary<string, object>?> PlanOrphanClearAsync(
+    private async Task<StampPlan> PlanOrphanClearAsync(
         Entity row, string entity, IReadOnlySet<string> host, RestampReport report, CancellationToken ct)
     {
         var cleared = await FindClearedSourceAsync(entity, row, recordTypes: null, ct).ConfigureAwait(false);
@@ -769,25 +905,25 @@ public sealed class CoreAncestorRestamper
                 _logger.LogWarning(
                     "{Prefix} {Entity} {Id}: its pair names {PairId}, which no intermediate holds any more; its stamp is left "
                     + "alone (it cannot be shown to be a copy).", LogPrefix, entity, row.Id, cleared.PairId);
-                return null;
+                return new StampPlan(PlanKind.NotACopy);
 
             case ClearedSourceOutcome.Unreadable:
                 report.Fail(entity, row.Id, cleared.Error ?? "the record its pair names could not be read");
-                return null;
+                return new StampPlan(PlanKind.Failed);
 
             default:
-                return null;
+                return new StampPlan(PlanKind.NotACopy);
         }
 
         var root = await _coreAncestors.ResolveStampsAsync(cleared.Intermediate!, cleared.PairId, ct).ConfigureAwait(false);
         if (!root.Succeeded)
         {
             // Unreadable: the copy cannot be shown to be its copy, so it is left alone — and reported.
-            report.Fail(entity, row.Id, $"its cleared {cleared.Intermediate}'s root could not be derived: {root.Error}");
-            return null;
+            report.Fail(entity, row.Id, $"its cleared {cleared.Intermediate}'s root could not be derived ({root.RefusalKind})");
+            return new StampPlan(PlanKind.Failed);
         }
 
-        return PlanOrphanClear(row, root.Stamps, host, cleared.PairId);
+        return StampPlan.Of(row, PlanOrphanClear(row, root.Stamps, host, cleared.PairId));
     }
 
     /// <summary>
@@ -861,7 +997,7 @@ public sealed class CoreAncestorRestamper
                 }
                 catch (Exception ex) when (!IsCallerCancellation(ex, ct))
                 {
-                    return ClearedSource.Unreadable(pairId, $"its regarding type could not be read: {ex.Message}");
+                    return ClearedSource.Unreadable(pairId, $"its regarding type could not be read ({ex.GetType().Name})");
                 }
             }
 
@@ -889,7 +1025,7 @@ public sealed class CoreAncestorRestamper
             }
             catch (Exception ex) when (!IsCallerCancellation(ex, ct))
             {
-                return ClearedSource.Unreadable(pairId, $"the {intermediate} its pair may name could not be read: {ex.Message}");
+                return ClearedSource.Unreadable(pairId, $"the {intermediate} its pair may name could not be read ({ex.GetType().Name})");
             }
         }
 
@@ -930,17 +1066,19 @@ public sealed class CoreAncestorRestamper
     /// Write a stamp only on the row version it was planned from. On a version conflict the row is planned again
     /// (<paramref name="planAgain"/>), <see cref="MaxWriteAttempts"/> tries in all; every other fault is reported at once.
     /// </summary>
-    /// <returns>Whether the row's children are to be gone through: this operation changed the row, now or earlier.</returns>
-    private async Task<bool> TryWriteAsync(
-        string entity, Guid id, Entity row, Dictionary<string, object> fields,
-        Func<Task<(Entity Row, Dictionary<string, object>? Fields)?>> planAgain, RestampReport report, CancellationToken ct)
+    /// <returns>The last plan. <see cref="PlanKind.Write"/>: it is written. <see cref="PlanKind.NothingToWrite"/>: the row was found
+    /// equal after a version conflict. Any other: the row is not written, and the report says why.</returns>
+    private async Task<StampPlan> TryWriteAsync(
+        string entity, Guid id, StampPlan plan, Func<Task<StampPlan>> planAgain, RestampReport report, CancellationToken ct)
     {
+        Dictionary<string, object> fields;
         for (var attempt = 1; ; attempt++)
         {
-            if (CoreAncestorResolver.RowVersionOf(row) is not { } version)
+            fields = plan.Fields!;
+            if (CoreAncestorResolver.RowVersionOf(plan.Row!) is not { } version)
             {
                 report.Fail(entity, id, "could not be re-stamped: its row version was not read");
-                return false;
+                return new StampPlan(PlanKind.Failed);
             }
 
             try
@@ -955,26 +1093,21 @@ public sealed class CoreAncestorRestamper
             catch (System.Data.DBConcurrencyException)
             {
                 report.Fail(entity, id, $"could not be re-stamped: a version conflict on each of {MaxWriteAttempts} tries");
-                return false;
+                return new StampPlan(PlanKind.Failed);
             }
             catch (Exception ex) when (!IsCallerCancellation(ex, ct))
             {
-                // Reported, never thrown: the caller's own write stands and the reconciliation job repairs this child.
-                report.Fail(entity, id, $"could not be re-stamped: {ex.Message}");
-                return false;
+                // Reported, never thrown: the caller's own write stands and the reconciliation job repairs this child, unless its
+                // table is held back there.
+                report.Fail(entity, id, $"could not be re-stamped ({ex.GetType().Name})");
+                return new StampPlan(PlanKind.Failed);
             }
 
-            if (await planAgain().ConfigureAwait(false) is not { } next)
+            plan = await planAgain().ConfigureAwait(false);
+            if (plan.Kind != PlanKind.Write)
             {
-                return false; // the report says why
+                return plan;
             }
-
-            if (next.Fields is null)
-            {
-                return report.ChangedRecords.Contains((entity, id)); // nothing left to write
-            }
-
-            (row, fields) = (next.Row, next.Fields);
         }
 
         report.Changed++;
@@ -983,7 +1116,7 @@ public sealed class CoreAncestorRestamper
             "{Prefix} Re-stamped {Entity} {Id}: {Columns}.",
             LogPrefix, entity, id, string.Join(", ", fields.Select(f =>
                 $"{f.Key}={(f.Value is EntityReference r ? r.Id.ToString() : "(cleared)")}")));
-        return true;
+        return plan;
     }
 
     /// <summary><see cref="ChildColumns"/> and the row version the stamp is written on.</summary>
@@ -1071,7 +1204,7 @@ public sealed class CoreAncestorRestamper
             _logger.LogWarning(
                 "{Prefix} Cascade INCOMPLETE {Context}: examined={Examined} changed={Changed} skipped={Skipped} "
                 + "failed={Failed} truncated={Truncated} [{Failures}]. The record's own write stands; the reconciliation "
-                + "job repairs the rest, and the storage resolver refuses a stale copy until it does.",
+                + "job repairs the rest, unless the table is held back there, and the storage resolver refuses a stale copy until then.",
                 LogPrefix, context, report.Examined, report.Changed, report.Skipped, report.Failures.Count,
                 report.Truncated, string.Join("; ", report.Failures.Select(f => $"{f.Entity} {f.Id}: {f.Reason}")));
         }
@@ -1102,7 +1235,8 @@ public sealed class RestampReport
     /// <summary>True when a bound stopped the cascade before every child was seen.</summary>
     public bool Truncated { get; internal set; }
 
-    /// <summary>Rows (or scans, with an empty id) that failed — each one left for the reconciliation job.</summary>
+    /// <summary>Rows (or scans, with an empty id) that failed: each one is left for the reconciliation job, unless its table is held
+    /// back there.</summary>
     public List<RestampFailure> Failures { get; } = [];
 
     /// <summary>Every (entity, id) whose stamp was written.</summary>
