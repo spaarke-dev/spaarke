@@ -199,7 +199,7 @@ internal sealed class DataverseCandidateStore : ICandidateStore
         }
 
         // A refused row that its entry does not name yet, or that has none.
-        refused.ExceptWith(cases.Where(c => c.Kind == CandidateCaseKind.RowRefused).Select(c => c.CandidateId));
+        refused.ExceptWith(cases.Where(c => c.Kind == CandidateCaseKind.RowRefused).Select(c => c.CandidateId).OfType<Guid>());
         return new CandidateCases(cases, leftOut || others || refused.Count > 0 || await CountWithoutEntryAsync(open, ct).ConfigureAwait(false) > 0);
     }
 
