@@ -52,6 +52,10 @@ const SAYS: Record<string, string> = {
 
 /** The codes that change what a kind says. */
 const SAYS_BY_CODE: Record<string, string> = {
+  'ip_date_copy.setting_off':
+    'The filing date of this right was changed, and the follow-up waits because the setting that gives the date to other rights ' +
+    '(Ip:PctFilingDateCorrection:Enabled) is off. Once it is switched on, the follow-up goes on by itself within about a day. ' +
+    'This is no fault, and there is nothing to correct on this right.',
   NO_DATE: 'This right has no filing date, and the PCT application or European patent it comes from has one.',
   'ip_filing_type.action_deleted_earlier': 'The filing type of this right was changed, and the Action of the new type was deleted earlier, so none was added.',
 };

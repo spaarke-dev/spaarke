@@ -38,7 +38,8 @@ public sealed record IpRefusedRight(Guid RightId, string Code);
 /// <param name="StartedOn">When the pass started, before it read anything: UTC, rounded down to the whole second (<see cref="StartingAt"/>).</param>
 /// <param name="After">The last right the pass came to; null before the first one.</param>
 /// <param name="NotAllCopied">True when the pass left a right without the corrected date, when a right that others take the date from got it too short a time
-/// before (<see cref="IpFactsChangedJob.SettlesAfter"/>), or when a younger correction of the same right was or may have been open; null otherwise.</param>
+/// before (<see cref="IpFactsChangedJob.SettlesAfter"/>), when a younger correction of the same right was or may have been open, or when the setting of the copy was
+/// off and a right waits for the date; null otherwise.</param>
 /// <param name="NotAllAnswered">True when the pass went past a right the engine did not answer for; null otherwise.</param>
 public sealed record IpFactsPlace(
     [property: JsonRequired] DateTimeOffset StartedOn, Guid? After = null, bool? NotAllCopied = null, bool? NotAllAnswered = null)
@@ -62,11 +63,11 @@ public sealed record IpFactsPlace(
 /// <param name="Refused">The rights refused in the last pass, at most <see cref="MaxRefused"/>; null when there are none.</param>
 /// <param name="MoreRefused">True when more rights were refused than <paramref name="Refused"/> holds; null otherwise.</param>
 /// <param name="LastPassOn">When the last complete pass started, where the next one waits for some time after that: the row is old
-/// (<see cref="IpFactsChangedJob.RareAfter"/>), or the engine did not answer for every right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any
-/// other row, while a pass is under way, and once the row is closed.</param>
+/// (<see cref="IpFactsChangedJob.RareAfter"/>), only the setting of the copy holds it back (<see cref="WaitsForSetting"/>), or the engine did not answer for every
+/// right (<see cref="IpFactsChangedJob.UnansweredInterval"/>). Null for any other row, while a pass is under way, and once the row is closed.</param>
 /// <param name="NotCopied">The rights that the last kept copy found and that could not get the date, with the reason's code, at most
-/// <see cref="MaxNotCopied"/>; the log has all of them. Null when there are none, once the row is closed, and in a row that was stored before this member
-/// existed.</param>
+/// <see cref="MaxNotCopied"/>; the log has all of them. The code <see cref="IpPctFilingDateCorrection.SettingOffCode"/> is there for all of them or for none: only while
+/// nothing but the setting holds the copy back. Null when there are none, once the row is closed, and in a row that was stored before this member existed.</param>
 public sealed record IpFactsChange(
     [property: JsonRequired] Guid RightId,
     [property: JsonRequired] IReadOnlyList<IpFactsChangeKind> Kinds,
@@ -89,6 +90,16 @@ public sealed record IpFactsChange(
     [JsonIgnore]
     public bool ReachesDescendants =>
         Kinds.Any(k => k is IpFactsChangeKind.FilingDate or IpFactsChangeKind.Parent or IpFactsChangeKind.FilingType);
+
+    /// <summary>The copy found rights that would get the date if its setting were on, and nothing else was left over.</summary>
+    internal bool CopyWaitsForSetting =>
+        NotCopied is { Count: > 0 } rights && rights.All(r => r.Code == IpPctFilingDateCorrection.SettingOffCode);
+
+    /// <summary>Only the setting of the copy holds the row back: the engine answered for every right in a pass that could have closed the row otherwise.</summary>
+    internal bool WaitsForSetting => Place is null && CopyWaitsForSetting;
+
+    /// <summary>The change without the rights that wait for the setting of the copy: something else holds the row back too.</summary>
+    internal IpFactsChange WithoutSettingCode() => CopyWaitsForSetting ? this with { NotCopied = null } : this;
 
     /// <summary>The change with one more refused right, or, when it holds as many as it may, with the mark that there are more.</summary>
     public IpFactsChange WithRefused(Guid rightId, string code) =>
