@@ -84,7 +84,7 @@ public sealed partial class CandidateRegisterTests
     {
         var row = await AnEntryAsync();
         var candidate = _world.Rows.Single().Id;
-        var action = CreateOnlyRecordId.ForCandidateAction(candidate).Value;
+        var action = CreateOnlyRecordId.ForCandidateAction(candidate, 1).Value;
 
         foreach (var id in new[] { Guid.Empty, candidate, action })
         {

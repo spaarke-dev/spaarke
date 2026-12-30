@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using Azure;
 using Azure.Core;
@@ -23,12 +24,14 @@ namespace Sprk.Onboarding.Job.Staging;
 /// <para>A part is written to a temporary file while the rows stream in, then uploaded in one call, so a row source that fails
 /// midway leaves no partial blob and an existing part is replaced atomically (or, without <c>overwrite</c>, untouched). A part is
 /// therefore bounded by the temp disk: stages keep parts to a few hundred MB of compressed rows.</para>
+/// <para>A text file goes through a temporary file as well: its hash, and so its name, is known once it is whole.</para>
 /// <para>Logs carry batch id, area, table, part, counts, bytes and codes only (ADR-015, NFR-07).</para>
 /// </remarks>
 public sealed class BlobStagingStore : IStagingStore
 {
     private const string GzipContentType = "application/gzip";
     private const string JsonContentType = "application/json";
+    private const string CsvContentType = "text/csv; charset=utf-8";
 
     /// <summary>Blob metadata key holding the per-call upload id (letters only: a valid metadata name).</summary>
     internal const string UploadIdMetadataKey = "uploadid";
@@ -82,10 +85,7 @@ public sealed class BlobStagingStore : IStagingStore
             throw PartExists(batchId, area, table, part);
         }
 
-        var temp = new FileStream(
-            Path.Combine(Path.GetTempPath(), $"sprk-staging-{Guid.NewGuid():N}.tmp"),
-            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
-            FileOptions.DeleteOnClose | FileOptions.Asynchronous | FileOptions.SequentialScan);
+        var temp = TemporaryFile();
         await using (temp.ConfigureAwait(false))
         {
             long count = 0;
@@ -271,6 +271,75 @@ public sealed class BlobStagingStore : IStagingStore
         return await DownloadOrNullAsync(blobName, ct).ConfigureAwait(false);
     }
 
+    public async Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(content);
+
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.ToMemory().Span));
+        var created = await CreateOnlyAsync(StagingPaths.ValidationReport(batchId, sha256), content, StagingErrorCodes.ReportExists,
+            $"a validation report with different content is already stored. BatchId={batchId:D} Sha256={sha256}", ct).ConfigureAwait(false);
+        _logger.LogInformation("Staging validation report put. BatchId={BatchId} Sha256={Sha256} Created={Created} Bytes={Bytes}",
+            batchId, sha256, created, content.ToMemory().Length);
+        return sha256;
+    }
+
+    public async Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(content);
+
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.ToMemory().Span));
+        var created = await CreateOnlyAsync(StagingPaths.PairsFile(batchId, sha256), content, StagingErrorCodes.ReportExists,
+            $"a pairs file with different content is already stored. BatchId={batchId:D} Sha256={sha256}", ct).ConfigureAwait(false);
+        _logger.LogInformation("Staging pairs file put. BatchId={BatchId} Sha256={Sha256} Created={Created} Bytes={Bytes}",
+            batchId, sha256, created, content.ToMemory().Length);
+        return sha256;
+    }
+
+    public async Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(write);
+
+        var temp = TemporaryFile();
+        await using (temp.ConfigureAwait(false))
+        {
+            await write(temp, ct).ConfigureAwait(false);
+            await temp.FlushAsync(ct).ConfigureAwait(false);
+            temp.Position = 0;
+            var sha256 = Convert.ToHexStringLower(await SHA256.HashDataAsync(temp, ct).ConfigureAwait(false));
+            var bytes = temp.Length;
+            temp.Position = 0;
+
+            var blobName = StagingPaths.RowsFile(batchId, sha256);
+            var created = true;
+            try
+            {
+                await _container.Value.GetBlockBlobClient(blobName).UploadAsync(
+                    temp,
+                    new BlobUploadOptions
+                    {
+                        HttpHeaders = new BlobHttpHeaders { ContentType = CsvContentType },
+                        Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All },
+                    },
+                    ct).ConfigureAwait(false);
+            }
+            catch (RequestFailedException ex) when (IsAlreadyExists(ex))
+            {
+                created = false;
+                if (await HashOfAsync(blobName, ct).ConfigureAwait(false) != sha256)
+                {
+                    throw new StagingException(StagingErrorCodes.ReportExists,
+                        $"{StagingErrorCodes.ReportExists}: a text file with different content is already stored. BatchId={batchId:D} Sha256={sha256}");
+                }
+            }
+
+            _logger.LogInformation("Staging text file put. BatchId={BatchId} Sha256={Sha256} Created={Created} Bytes={Bytes}", batchId, sha256, created, bytes);
+            return new StagedTextFile(StagingPaths.RowsFileName(sha256), sha256);
+        }
+    }
+
     // ---- ledger ----
 
     public async Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default)
@@ -336,6 +405,26 @@ public sealed class BlobStagingStore : IStagingStore
     }
 
     // ---- helpers ----
+
+    /// <summary>A file of its own that is gone once it is closed.</summary>
+    private static FileStream TemporaryFile() => new(
+        Path.Combine(Path.GetTempPath(), $"sprk-staging-{Guid.NewGuid():N}.tmp"),
+        FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920,
+        FileOptions.DeleteOnClose | FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+    /// <summary>The SHA-256 of a stored blob in lower-case hex, or null when it is not there.</summary>
+    private async Task<string?> HashOfAsync(string blobName, CancellationToken ct)
+    {
+        if (await OpenReadOrNullAsync(blobName, ct).ConfigureAwait(false) is not { } stream)
+        {
+            return null;
+        }
+
+        await using (stream.ConfigureAwait(false))
+        {
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false));
+        }
+    }
 
     /// <summary>
     /// Creates <paramref name="blobName"/> with <c>If-None-Match: *</c>. Returns true when this call created it. When it exists, the

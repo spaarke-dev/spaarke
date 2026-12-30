@@ -65,6 +65,9 @@ public static class IpRefusalCodes
     /// <summary>The procedural parent's filing type or IP type is not one the filing type allows.</summary>
     public const string ParentNotAllowed = "ip_parent_not_allowed";
 
+    /// <summary>A right would be filed under itself or under a right that is filed below it. 400.</summary>
+    public const string ParentNotPossible = "ip_parent_not_possible";
+
     /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
     public const string SecondParent = "ip_second_parent";
 
@@ -199,6 +202,66 @@ public static class IpRefusalCodes
     /// <summary>A renewal decision on a period that is not open.</summary>
     public const string RenewalPeriodNotOpen = "ip_renewal_period_not_open";
 
+    // Closing a renewal period by hand.
+
+    /// <summary>The request to close a renewal period is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCloseInvalid = "ip_renewal_close_invalid";
+
+    /// <summary>The reason is empty or too long, for a close, a stated mistake or a true outcome. Nothing was written. 400.</summary>
+    public const string RenewalCloseReasonRequired = "ip_renewal_close_reason_required";
+
+    /// <summary>Closing a period by hand, or this answer, is not available in this environment. Nothing was written. 503.</summary>
+    public const string RenewalCloseNotAvailable = "ip_renewal_close_not_available";
+
+    /// <summary>Whether the caller may use the right could not be checked. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalAccessNotChecked = "ip_renewal_access_not_checked";
+
+    /// <summary>The renewal is of a design item, which is not closed by hand. Nothing was written. 409.</summary>
+    public const string RenewalCloseDesignItem = "ip_renewal_close_design_item";
+
+    /// <summary>The renewal has no due date. Nothing was written. 409.</summary>
+    public const string RenewalCloseNoDueDate = "ip_renewal_close_no_due_date";
+
+    /// <summary>Somebody is closing a Task of the period, and that close is not finished. Nothing was written. 409.</summary>
+    public const string RenewalTaskCloseInProgress = "ip_renewal_task_close_in_progress";
+
+    /// <summary>Whether a Task of the period is being closed could not be read. Nothing was written. A retry may succeed. 503.</summary>
+    public const string RenewalTasksUnreadable = "ip_renewal_tasks_unreadable";
+
+    /// <summary>The period is already closed: by another person, with another reason, or with another answer. Nothing was written. 409.</summary>
+    public const string RenewalAlreadyClosed = "ip_renewal_already_closed";
+
+    /// <summary>The change was sent and its outcome is not known: the period MAY already be changed. Send the identical request again: it is never recorded
+    /// twice. 500.</summary>
+    public const string RenewalCloseNotConfirmed = "ip_renewal_close_not_confirmed";
+
+    /// <summary>The statement of a mistake, or the true outcome, is not one the route takes. Nothing was written. 400.</summary>
+    public const string RenewalCorrectionInvalid = "ip_renewal_correction_invalid";
+
+    /// <summary>The period is not one that a person closed, so no mistake can be stated about it. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotApplicable = "ip_renewal_mistake_not_applicable";
+
+    /// <summary>The mistake is already stated: by another person, or with another reason. Nothing was written. 409.</summary>
+    public const string RenewalMistakeAlreadyStated = "ip_renewal_mistake_already_stated";
+
+    /// <summary>No statement <c>closed by mistake</c> is in force for the period, so there is no true outcome to record. Nothing was written. 409.</summary>
+    public const string RenewalMistakeNotStated = "ip_renewal_mistake_not_stated";
+
+    /// <summary>The Decision Record of the statement cannot be used. The period counts as not settled until an administrator records its true outcome. 500.</summary>
+    public const string RenewalMistakeNotTrusted = "ip_renewal_mistake_not_trusted";
+
+    /// <summary>The administrator's way was asked for a statement whose record is in order. Nothing was written. 409.</summary>
+    public const string RenewalMistakeTrusted = "ip_renewal_mistake_trusted";
+
+    /// <summary>Whether the period is stated as closed by mistake could not be read. A retry may succeed. 503.</summary>
+    public const string RenewalMistakeUnreadable = "ip_renewal_mistake_unreadable";
+
+    /// <summary>The period cannot become Abandoned while the right has a later period. Nothing was written. 409.</summary>
+    public const string RenewalAbandonLaterPeriod = "ip_renewal_abandon_later_period";
+
+    /// <summary>The true outcome of the period is already recorded. Nothing was written. 409.</summary>
+    public const string RenewalTrueOutcomeRecorded = "ip_renewal_true_outcome_recorded";
+
     /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create names no right, or no period from 1 to
     /// <see cref="IpRenewalRowId.MaxPeriod"/>.</summary>
     public const string RenewalIdentityIncomplete = "ip_renewal_identity_incomplete";
@@ -220,6 +283,18 @@ public static class IpRefusalCodes
     /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
     public const string CheckFailed = "ip_check_failed";
 
+    /// <summary>A change was sent and its outcome is not known: it MAY already be saved. Reload the record to see it before trying again. The status is the
+    /// route's own (500 or 503). An answer that says nothing was changed never carries this code.</summary>
+    public const string SaveNotConfirmed = "ip_save_not_confirmed";
+
+    /// <summary>A change of a right's filing date, parent or filing type can't be recorded for the follow-up, because the application's own records have
+    /// no owner team here, or more than one. Nothing was written. 503.</summary>
+    public const string ChangeNotAvailable = "ip_change_not_available";
+
+    /// <summary>A stored filing date of a PCT application or a European patent can't be replaced or cleared in this environment now; a first date can be set.
+    /// Nothing was written. 503.</summary>
+    public const string PctFilingDateNotAvailable = "ip_pct_filing_date_not_available";
+
     /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
     public const string KeyChangeInvalid = "ip_key_change_invalid";
 
@@ -233,6 +308,41 @@ public static class IpRefusalCodes
     /// 2026-12-17, dateless active create), for a right without the base date its filing type's creating Action code names. The date is the base
     /// date the rules engine runs deadlines from. Nothing was written. 400.</summary>
     public const string BaseDateRequired = "ip_base_date_required";
+
+    // ── The filing date of a right that takes it from its parent (IpInternationalFilingDate) ──────────────────────────────
+
+    /// <summary>The filing date is cleared or is not the one recorded on the right's PCT application. Nothing was written. 400.</summary>
+    public const string FilingDateNotPct = "ip_filing_date_not_pct";
+
+    /// <summary>The filing date of a validation or a unitary patent is cleared or is not the one recorded on its European patent. Nothing was written. 400.</summary>
+    public const string FilingDateNotEuropean = "ip_filing_date_not_european";
+
+    /// <summary>No filing date is recorded on a PCT application, and the filing date given is the national-phase entry date. Nothing was written. 400.</summary>
+    public const string FilingDateIsEntryDate = "ip_filing_date_is_entry_date";
+
+    /// <summary>No filing date is recorded on a PCT application, and the filing date given is after the national-phase entry date. Nothing was
+    /// written. 400.</summary>
+    public const string FilingDateAfterEntry = "ip_filing_date_after_entry";
+
+    /// <summary>A change of the filing date, the parent or the filing type of a right on a phase route, by a person who can't open its parent.
+    /// Nothing was written. 400.</summary>
+    public const string FilingDateFromPct = "ip_filing_date_from_pct";
+
+    /// <summary>A change of the filing date, the parent or the filing type of a validation or a unitary patent, by a person who can't open its parent.
+    /// Nothing was written. 400.</summary>
+    public const string FilingDateFromEuropean = "ip_filing_date_from_european";
+
+    /// <summary>A filing type change after which the filing date comes from another kind of parent, or from the right itself, on a right that holds a filing
+    /// date, does not name the filing date. Nothing was written. 400.</summary>
+    public const string FilingDateRequiredWithType = "ip_filing_date_required_with_type";
+
+    /// <summary>A filing type or parent change would change the filing date that the right's creating Action runs from. The filing date is changed
+    /// first, on its own route, which changes both. Nothing was written. 400.</summary>
+    public const string FilingDateHasAction = "ip_filing_date_has_action";
+
+    /// <summary>A filing type change to a type with another creating Action code, on a right that has the Action of the earlier type: that Action is
+    /// deleted first. Nothing was written. 409.</summary>
+    public const string FilingTypeHasAction = "ip_filing_type_has_action";
 
     /// <summary>Task 062 (uac-r2 pass 2): a routine move out of Planned (or a first move into an active stage), or a create straight into an
     /// active stage, for a right with no filing type.

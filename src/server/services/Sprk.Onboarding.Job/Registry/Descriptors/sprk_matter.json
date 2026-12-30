@@ -3,6 +3,7 @@
   "entitySet": "sprk_matters",
   "primaryKey": "sprk_matterid",
   "alternateKeyName": "sprk_matter_sourcekey",
+  "nameColumns": ["sprk_mattername"],
   "columns": [
     "sprk_mattername",
     "sprk_matternumber",

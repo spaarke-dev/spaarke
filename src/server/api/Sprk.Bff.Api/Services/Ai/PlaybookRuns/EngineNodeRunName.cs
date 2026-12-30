@@ -32,7 +32,7 @@ public static class EngineNodeRunName
 
     private const char AttemptSeparator = '@';
 
-    private static readonly Regex OperationShape = new("^[a-z][a-z0-9-]{0,39}$", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex OperationShape = new("^[a-z][a-z0-9-]{0,39}$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>The row name of a dispatch. An operation that is not a short lower-case token, or an attempt below 1, is an <see cref="ArgumentException"/>.</summary>
     public static string Build(string operation, int attempt)

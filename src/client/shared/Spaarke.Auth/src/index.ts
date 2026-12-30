@@ -31,8 +31,10 @@ export { getTelemetryConnectionString } from './bffClientConfig';
 // Pluggable auth strategy (v2 — task 010)
 export type {
   AuthStrategy,
+  AutomaticPopupHoldOptions,
   InteractiveSignInFailure,
   InteractiveTokenResult,
+  PopupInProgress,
   SignInResult,
 } from './strategies/AuthStrategy';
 export { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
@@ -56,6 +58,7 @@ export { initAuth, getAuthProvider } from './initAuth';
 
 // Lazy bootstrap for hosts that call the BFF only on a write (#3097) — runtime config, initAuth once, BFF base URL.
 export { ensureAuthFromRuntimeConfig } from './ensureAuthFromRuntimeConfig';
+export type { EnsureAuthOptions } from './ensureAuthFromRuntimeConfig';
 
 // Function-based React hook (v2 — task 013). Primary public API for Phase B consumers.
 export { useAuth } from './useAuth';

@@ -30,6 +30,8 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { PaneEventBus, PaneEventBusProvider, usePaneEvent } from '@spaarke/ai-widgets';
 import { COMPOSE_RUN_STATE_STORAGE_KEY, COMPOSE_RUN_STATE_TTL_MS } from '../composeRunPersistence';
 
+const HOME_KEY = `${COMPOSE_RUN_STATE_STORAGE_KEY}__u:person-1`;
+
 // ---------------------------------------------------------------------------
 // Controllable fetch mock — GET /tabs 200-empty (no BFF restore), PATCH /tabs
 // 204, GET /compose-outputs returns from a per-test queue.
@@ -88,7 +90,7 @@ jest.mock('@spaarke/ai-widgets', () => {
       getAccessToken: jest.fn().mockResolvedValue('test-token'),
       bffBaseUrl: 'https://test-bff.example.com',
       tenantId: 'test-tenant',
-      chatSessionId: 'session-home',
+      chatSessionId: '00000001-0000-4000-8000-000000000000',
       setChatSessionId: jest.fn(),
       playbookId: undefined,
       setPlaybookId: jest.fn(),
@@ -136,6 +138,10 @@ jest.mock('../../../services/pinnedWorkspaces', () => ({
   moveWorkspaceToTop: jest.fn(),
 }));
 
+jest.mock('@spaarke/ui-components/utils/xrmContext', () => ({
+  ...jest.requireActual('@spaarke/ui-components/utils/xrmContext'),
+  getCurrentUserId: () => 'person-1',
+}));
 jest.mock('@spaarke/ui-components', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const actual = jest.requireActual('@spaarke/ui-components') as any;
@@ -189,14 +195,14 @@ function composeUploadOpen(fileId: string, fileName = 'NDA.docx') {
     type: 'widget_load' as const,
     widgetType: 'compose',
     widgetData: {
-      compose: { upload: { sessionId: 'session-home', sessionFileId: fileId, fileName }, fileName },
+      compose: { upload: { sessionId: '00000001-0000-4000-8000-000000000000', sessionFileId: fileId, fileName }, fileName },
     },
     displayName: fileName,
   };
 }
 
 function seedPersisted(tabs: unknown[]): void {
-  localStorage.setItem(COMPOSE_RUN_STATE_STORAGE_KEY, JSON.stringify({ version: 1, tabs }));
+  localStorage.setItem(HOME_KEY, JSON.stringify({ version: 1, tabs }));
 }
 
 interface ReadTab extends Record<string, unknown> {
@@ -206,7 +212,7 @@ interface ReadTab extends Record<string, unknown> {
   run?: { inFlight?: boolean; dispatchedAt?: number };
 }
 function readPersisted(): { version: number; tabs: ReadTab[] } | null {
-  const raw = localStorage.getItem(COMPOSE_RUN_STATE_STORAGE_KEY);
+  const raw = localStorage.getItem(HOME_KEY);
   return raw ? (JSON.parse(raw) as { version: number; tabs: ReadTab[] }) : null;
 }
 
@@ -229,7 +235,7 @@ describe('WorkspacePane item #13 — persist-on-open', () => {
   it('writes the opened home-surface Compose tab to durable localStorage (seed + session)', async () => {
     const { bus } = renderPane();
     await act(async () => {
-      bus.dispatch('workspace', composeUploadOpen('file-1'));
+      bus.dispatch('workspace', composeUploadOpen('00000002-0000-4000-8000-000000000000'));
     });
     await screen.findByTestId('compose-stub');
 
@@ -238,14 +244,11 @@ describe('WorkspacePane item #13 — persist-on-open', () => {
     });
     const snap = readPersisted();
     expect(snap?.tabs).toHaveLength(1);
-    expect(snap?.tabs[0].instanceKey).toBe('upload:file-1');
-    expect(snap?.tabs[0].sessionId).toBe('session-home');
-    // spaarkeai-assistant-enhancements-r2 Phase 0 Fix 2: the tab's displayName
-    // is now derived from the seed filename via `deriveComposeTabLabel`
-    // (extension-stripped + truncated), not the raw dispatched `displayName`.
-    // "NDA.docx" strips to "NDA" (3 chars — under the truncation threshold,
-    // so no ellipsis).
-    expect(snap?.tabs[0].displayName).toBe('NDA');
+    expect(snap?.tabs[0].instanceKey).toBe('upload:00000002-0000-4000-8000-000000000000');
+    expect(snap?.tabs[0].sessionId).toBe('00000001-0000-4000-8000-000000000000');
+    // The store holds ids and the general title: no file name, in the title or in the data.
+    expect(snap?.tabs[0].displayName).toBe('Compose');
+    expect(localStorage.getItem(HOME_KEY)).not.toContain('NDA');
   });
 });
 
@@ -257,7 +260,7 @@ describe('WorkspacePane item #13 — explicit close (agency)', () => {
   it('removes the tab from the snapshot on explicit close and does NOT resurrect it on a later mount', async () => {
     const { bus, events: _events } = renderPane();
     await act(async () => {
-      bus.dispatch('workspace', composeUploadOpen('file-2'));
+      bus.dispatch('workspace', composeUploadOpen('00000003-0000-4000-8000-000000000000'));
     });
     await screen.findByTestId('compose-stub');
     await waitFor(() => expect(readPersisted()?.tabs).toHaveLength(1));
@@ -289,12 +292,12 @@ describe('WorkspacePane item #13 — cold-load restore', () => {
   it('reopens a fresh persisted Compose tab and threads composeSessionId into the seed', async () => {
     seedPersisted([
       {
-        instanceKey: 'upload:file-9',
+        instanceKey: 'upload:00000004-0000-4000-8000-000000000000',
         widgetType: 'compose',
-        widgetData: { compose: { upload: { sessionFileId: 'file-9', fileName: 'Restored.docx' }, fileName: 'Restored.docx' } },
+        widgetData: { compose: { upload: { sessionFileId: '00000004-0000-4000-8000-000000000000', fileName: 'Restored.docx' }, fileName: 'Restored.docx' } },
         displayName: 'Restored.docx',
         savedAt: Date.now(),
-        sessionId: 'sess-restore',
+        sessionId: '00000005-0000-4000-8000-000000000000',
       },
     ]);
 
@@ -302,23 +305,21 @@ describe('WorkspacePane item #13 — cold-load restore', () => {
 
     const stub = await screen.findByTestId('compose-stub', undefined, { timeout: 3000 });
     // Seed-injection: composeSessionId threaded so ComposeWorkspace resumes the findings-bearing session.
-    expect(stub).toHaveAttribute('data-session', 'sess-restore');
-    expect(stub).toHaveAttribute('data-file', 'file-9');
-    // The restored tab header is present. Fix 2: displayName is re-derived
-    // from the seed filename on reopen — "Restored.docx" strips to "Restored"
-    // (exactly 8 chars, at the truncation threshold — no ellipsis).
-    expect(await screen.findByRole('tab', { name: /^restored$/i })).toBeInTheDocument();
+    expect(stub).toHaveAttribute('data-session', '00000005-0000-4000-8000-000000000000');
+    expect(stub).toHaveAttribute('data-file', '00000004-0000-4000-8000-000000000000');
+    // The restored tab has the general title until the editor has loaded the document and reports its name.
+    expect(await screen.findByRole('tab', { name: /^compose$/i })).toBeInTheDocument();
   });
 
   it('does NOT resume (no spinner) when the persisted run is absent / not in-flight', async () => {
     seedPersisted([
       {
-        instanceKey: 'upload:file-10',
+        instanceKey: 'upload:00000006-0000-4000-8000-000000000000',
         widgetType: 'compose',
-        widgetData: { compose: { upload: { sessionFileId: 'file-10', fileName: 'Done.docx' }, fileName: 'Done.docx' } },
+        widgetData: { compose: { upload: { sessionFileId: '00000006-0000-4000-8000-000000000000', fileName: 'Done.docx' }, fileName: 'Done.docx' } },
         displayName: 'Done.docx',
         savedAt: Date.now(),
-        sessionId: 'sess-done',
+        sessionId: '00000007-0000-4000-8000-000000000000',
         run: { inFlight: false, dispatchedAt: Date.now() },
       },
     ]);
@@ -337,12 +338,12 @@ describe('WorkspacePane item #13 — TTL freshness', () => {
   it('does NOT restore a stale (past-TTL) persisted Compose tab', async () => {
     seedPersisted([
       {
-        instanceKey: 'upload:file-stale',
+        instanceKey: 'upload:00000008-0000-4000-8000-000000000000',
         widgetType: 'compose',
-        widgetData: { compose: { upload: { sessionFileId: 'file-stale', fileName: 'Old.docx' }, fileName: 'Old.docx' } },
+        widgetData: { compose: { upload: { sessionFileId: '00000008-0000-4000-8000-000000000000', fileName: 'Old.docx' }, fileName: 'Old.docx' } },
         displayName: 'Old.docx',
         savedAt: Date.now() - COMPOSE_RUN_STATE_TTL_MS - 60_000,
-        sessionId: 'sess-old',
+        sessionId: '00000009-0000-4000-8000-000000000000',
       },
     ]);
     renderPane();
@@ -378,12 +379,12 @@ describe('WorkspacePane item #13 — run-in-flight resume', () => {
 
       seedPersisted([
         {
-          instanceKey: 'upload:file-run',
+          instanceKey: 'upload:00000010-0000-4000-8000-000000000000',
           widgetType: 'compose',
-          widgetData: { compose: { upload: { sessionFileId: 'file-run', fileName: 'Running.docx' }, fileName: 'Running.docx' } },
+          widgetData: { compose: { upload: { sessionFileId: '00000010-0000-4000-8000-000000000000', fileName: 'Running.docx' }, fileName: 'Running.docx' } },
           displayName: 'Running.docx',
           savedAt: Date.now(),
-          sessionId: 'sess-run',
+          sessionId: '00000011-0000-4000-8000-000000000000',
           run: { inFlight: true, dispatchedAt: Date.now() },
         },
       ]);
@@ -414,7 +415,7 @@ describe('WorkspacePane item #13 — run-in-flight resume', () => {
       const advisory = events.find(e => e.type === 'compose_advisory_comments');
       expect(advisory).toBeDefined();
       expect(advisory?.overallRisk).toBe('high');
-      expect(advisory?.sessionId).toBe('sess-run');
+      expect(advisory?.sessionId).toBe('00000011-0000-4000-8000-000000000000');
       expect(advisory?.advisoryComments).toHaveLength(1);
       expect(advisory?.advisoryComments[0].targetText).toBe('Clause 4');
 
@@ -439,7 +440,7 @@ describe('WorkspacePane item #15a — dispatch-time run flag', () => {
   it('stamps the active Compose tab in-flight when a review is DISPATCHED (nda_review_dispatch_active:true) — no dismiss required', async () => {
     const { bus } = renderPane();
     await act(async () => {
-      bus.dispatch('workspace', composeUploadOpen('file-d1'));
+      bus.dispatch('workspace', composeUploadOpen('00000012-0000-4000-8000-000000000000'));
     });
     await screen.findByTestId('compose-stub');
     await waitFor(() => expect(readPersisted()?.tabs).toHaveLength(1));
@@ -453,13 +454,13 @@ describe('WorkspacePane item #15a — dispatch-time run flag', () => {
 
     await waitFor(() => expect(readPersisted()?.tabs[0].run?.inFlight).toBe(true));
     expect(typeof readPersisted()?.tabs[0].run?.dispatchedAt).toBe('number');
-    expect(readPersisted()?.tabs[0].sessionId).toBe('session-home');
+    expect(readPersisted()?.tabs[0].sessionId).toBe('00000001-0000-4000-8000-000000000000');
   });
 
   it('the round-4 dismiss signal (nda_review_background_run) NO LONGER stamps persistence (dismiss is now a UI-only concern)', async () => {
     const { bus } = renderPane();
     await act(async () => {
-      bus.dispatch('workspace', composeUploadOpen('file-d2'));
+      bus.dispatch('workspace', composeUploadOpen('00000013-0000-4000-8000-000000000000'));
     });
     await screen.findByTestId('compose-stub');
     await waitFor(() => expect(readPersisted()?.tabs).toHaveLength(1));
@@ -475,7 +476,7 @@ describe('WorkspacePane item #15a — dispatch-time run flag', () => {
   it('clears the in-flight flag on COMPLETION (compose_advisory_comments for that session) — incl. a zero-findings clean review', async () => {
     const { bus } = renderPane();
     await act(async () => {
-      bus.dispatch('workspace', composeUploadOpen('file-d3'));
+      bus.dispatch('workspace', composeUploadOpen('00000014-0000-4000-8000-000000000000'));
     });
     await screen.findByTestId('compose-stub');
     await waitFor(() => expect(readPersisted()?.tabs).toHaveLength(1));
@@ -491,7 +492,7 @@ describe('WorkspacePane item #15a — dispatch-time run flag', () => {
         type: 'compose_advisory_comments',
         advisoryComments: [],
         overallRisk: 'low',
-        sessionId: 'session-home',
+        sessionId: '00000001-0000-4000-8000-000000000000',
         timestamp: new Date().toISOString(),
       });
     });
@@ -502,7 +503,7 @@ describe('WorkspacePane item #15a — dispatch-time run flag', () => {
   it('clears the in-flight flag on dispatch FAILURE (nda_review_dispatch_active:false)', async () => {
     const { bus } = renderPane();
     await act(async () => {
-      bus.dispatch('workspace', composeUploadOpen('file-d4'));
+      bus.dispatch('workspace', composeUploadOpen('00000015-0000-4000-8000-000000000000'));
     });
     await screen.findByTestId('compose-stub');
     await waitFor(() => expect(readPersisted()?.tabs).toHaveLength(1));
@@ -523,7 +524,7 @@ describe('WorkspacePane item #15a — dispatch-time run flag', () => {
     // modal — this is the exact owner repro that round-4's dismiss-only stamping missed.
     const first = renderPane();
     await act(async () => {
-      first.bus.dispatch('workspace', composeUploadOpen('file-d5', 'Undismissed.docx'));
+      first.bus.dispatch('workspace', composeUploadOpen('00000016-0000-4000-8000-000000000000', 'Undismissed.docx'));
     });
     await screen.findByTestId('compose-stub');
     await waitFor(() => expect(readPersisted()?.tabs).toHaveLength(1));
@@ -575,7 +576,7 @@ describe('WorkspacePane item #15a — dispatch-time run flag', () => {
       });
       const advisory = second.events.find(e => e.type === 'compose_advisory_comments');
       expect(advisory).toBeDefined();
-      expect(advisory?.sessionId).toBe('session-home');
+      expect(advisory?.sessionId).toBe('00000001-0000-4000-8000-000000000000');
       expect(advisory?.advisoryComments).toHaveLength(1);
 
       // Spinner clears + the flag is cleared durably.

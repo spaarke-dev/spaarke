@@ -149,8 +149,8 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 ┌─────────────────────────────────────────────────────────────────────┐
 │      MANUAL / OPERATOR-TRIGGERED (workflow_dispatch)                 │
 │                                                                      │
-│  deploy-bff-api.yml        — build → staging slot → swap → verify → │
-│                               (auto-rollback on prod health failure) │
+│  publish-bff-artifact.yml  — publish the BFF build for customers     │
+│                               (deploys nothing; control plane H9 does)│
 │  deploy-promote.yml        — direct-target dev / staging / production│
 │  deploy-infrastructure.yml — dispatch re-runs validation only (no    │
 │                               deploy; customer stamps = L2 H2a)      │
@@ -184,7 +184,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `css-reset-gate.yml` | PR/push touching Code Page `index.html` | sub-second | Reports only — not in the required-check list |
 | `office-addins-tests.yml` | PR/push touching office-addins + related server/test paths | gated-jest ~16s; other jobs vary | Reports only — not in the required-check list |
 | `build-provisioning-sidecar.yml` | PR/push touching the sidecar; dispatch | n/a | Blocking for its own scope (a fixable Trivy finding of any severity hard-fails today; the intent is HIGH/CRITICAL, tracked in #4552); push leg also publishes the image |
-| `deploy-bff-api.yml` | Manual dispatch | n/a | N/A (deploy) |
+| `publish-bff-artifact.yml` | Manual dispatch | n/a | N/A (publish) |
 | `deploy-promote.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-infrastructure.yml` | PR/push (bicep paths), manual dispatch | n/a | Reports only — not in the required-check list (lint + compile; deploys nothing) |
 | `deploy-office-addins.yml` | Push to `master` (paths): build only; manual dispatch: upload | n/a | N/A (dev: the release coordinator starts it) |
@@ -216,7 +216,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `ci-tier2-advisory.yml` | CI Tier 2 (Advisory) | Advisory (reusable, called by the router; its unit-test shards also by `ci-master-full-tests.yml`) | Format, lint, full unit-test suite (every test project in `Spaarke.sln`; triggered by the Router's `dotnet_tests` filter; `ubuntu-latest` since 2026-12-09), ADR compliance, markdown links, Last-Reviewed stamp, plugin size; posts one deduplicated PR comment |
 | `client-tests.yml` | Client Tests | Scheduled / advisory | Nightly test baseline (jest, vitest, node:test) across every client package with a real `test` script (count discovered at runtime; 43 on 2026-10-12) |
 | `css-reset-gate.yml` | CSS Reset Gate | PR/push (scoped); reports only | Verifies every Code Page host `index.html` carries the box-sizing reset |
-| `deploy-bff-api.yml` | Deploy BFF API | Manual deploy | Build, test, publish a versioned artifact to blob storage (H9), deploy to staging slot, verify, swap to production, verify, auto-rollback |
+| `publish-bff-artifact.yml` | Publish BFF Artifact | Manual | Build, run the gates, publish a versioned build to blob storage; the control plane's H9 step deploys it to a customer |
 | `deploy-external-spa.yml` | Deploy External SPA (Static Web App) | Manual deploy | Build + deploy the external Secure Project Workspace SPA to Azure Static Web Apps |
 | `deploy-infrastructure.yml` | Validate Bicep Infrastructure | PR/push (scoped) / dispatch; reports only | Lint every Bicep file, compile `customer.bicep` + remaining `stacks/*.bicep`. Deploys nothing — customer stamps are deployed only by the L2 control plane (H2a) |
 | `deploy-office-addins.yml` | Deploy Office Add-ins to Azure Static Web App | Manual deploy to dev (release coordinator) | Build the Outlook + Word add-ins plus the unified Outlook+Word app package, and upload the site to an Azure Static Web App |
@@ -671,11 +671,13 @@ Builds the Exchange-policy provisioning sidecar image, runs Trivy (`scan-type: i
 
 ### Deploy Workflows
 
-#### `deploy-bff-api.yml` — Deploy BFF API
+#### BFF API — no deploy workflow
 
-**Triggers**: `workflow_dispatch` only (the `push: master` auto-deploy trigger was removed — BFF deploys are operator-driven)
+`deploy-bff-api.yml` was deleted 2026-12-27: its target, the shared production App Service, was decommissioned on 2026-08-31.
 
-**Pipeline**: `build` → `test` → `deploy-staging` → `verify-staging` → `swap-production` (environment `production`, needs the [production gate](production-release.md#production-deploy-window-github-workflows)) → `verify-production` → `rollback` (auto, on production health-check failure) → `summary`. The `build` job additionally zips the publish output, runs three r3 gates (god-class ratchet, the I1–I5 ArchTests, naming-conformance), and pushes `bff-api-{buildId}.zip` + a `latest.json` manifest to the `provisioning-artifacts` blob container for the future H9 artifact-based customer-stamp deploy path (`graphAppRoleParity` is always recorded `Skipped` in the manifest — it is a per-customer-deployment property, not a property of this build). **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC). Zero-downtime via staging-slot swap; `cancel-in-progress: false`.
+- **Dev**: the release coordinator runs `scripts/Deploy-BffApi.ps1` ([`release-coordination.md`](release-coordination.md)).
+- **Customers**: `publish-bff-artifact.yml` (manual, `publish: true`, on `master`) builds the BFF, runs the gates and moves `latest.json` in the `provisioning-artifacts` container. The next provisioning run of a customer deploys that build: H9 sends it to the staging slot, checks `/healthz`, swaps, checks again, and swaps back on a failure ([customer deployment guide](../guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) §7.6).
+- **Emergency**: [`bff-deploy-emergency.md`](bff-deploy-emergency.md).
 
 #### `deploy-infrastructure.yml` — Validate Bicep Infrastructure
 
@@ -979,11 +981,11 @@ gh run watch
 
 ### Production Deployment (Manual)
 
-Each of these needs the [production gate](production-release.md#production-deploy-window-github-workflows). Read that section first: it says whether to open the window before or after the dispatch.
+Except for the BFF API, each of these needs the [production gate](production-release.md#production-deploy-window-github-workflows). Read that section first: it says whether to open the window before or after the dispatch.
 
-**BFF API** (`deploy-bff-api.yml`) — staging-slot swap with auto-rollback:
+**BFF API** — two steps, neither of which uses the production gate. Publish the build, then start an upgrade run for the customer with `/provision-environment`; its H9 step deploys through the staging slot. Read the release-order notes in §7.6 of the [customer deployment guide](../guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) before publishing:
 ```powershell
-gh workflow run deploy-bff-api.yml -f environment=production
+gh workflow run publish-bff-artifact.yml --ref master -f publish=true
 gh run watch
 ```
 
@@ -1000,20 +1002,20 @@ gh workflow run deploy-promote.yml -f target_environment=production -f artifact_
 **When to deploy to production:**
 - Staging/dev verified healthy
 - Feature testing complete
-- Stakeholder approval (if required) — enforced mechanically for the production jobs of `deploy-bff-api.yml`, `deploy-promote.yml` and `deploy-external-spa.yml` by the [production gate](production-release.md#production-deploy-window-github-workflows)
+- Stakeholder approval (if required) — enforced mechanically for the production jobs of `deploy-promote.yml` and `deploy-external-spa.yml` by the [production gate](production-release.md#production-deploy-window-github-workflows)
 
 ### Deployment Rollback
 
 ```powershell
-# BFF API: automatic — the `rollback` job in deploy-bff-api.yml swaps back on a failed
-# production /healthz check. To force a manual swap-back:
-az webapp deployment slot swap --resource-group rg-spaarke-platform-prod --name spaarke-bff-prod --slot staging --target-slot production
+# BFF API: automatic — H9 swaps back when the customer's production /healthz check fails. By hand,
+# while nothing was deployed there since (more routes: bff-deploy-emergency.md, Procedure step 3):
+az webapp deployment slot swap --resource-group <customer rg> --name <customer app> --slot staging --target-slot production
 
 # SpaarkeAi: no slot-swap mechanism — re-dispatch against the last-known-good commit
 gh workflow run deploy-spaarke-ai.yml -f environment=production --ref <last-good-sha>
 
 # View recent deployment runs
-gh run list --workflow=deploy-bff-api.yml --limit 10
+gh run list --workflow=deploy-promote.yml --limit 10
 
 # Re-run a previous successful deployment
 gh run rerun {previous-run-id}
@@ -1095,16 +1097,14 @@ gh run download {run-id} --pattern "tier1-arch-results-*"
 
 | Environment | Endpoint |
 |-------------|----------|
-| BFF staging slot | `https://spaarke-bff-prod-staging.azurewebsites.net/ping` + `/healthz` |
-| BFF production | `https://api.spaarke.com/ping` + `/healthz` |
+| BFF dev | `https://spaarke-bff-dev.azurewebsites.net/ping` + `/healthz` |
+| BFF of a customer | `https://sprk-{customerId}-prod-api.azurewebsites.net/ping` + `/healthz` |
+| Staging slot of a customer | `https://sprk-{customerId}-prod-api-staging.azurewebsites.net/ping` + `/healthz` |
 
 Expected responses:
-```json
-// /ping
-{ "service": "Spe.Bff.Api", "status": "ok", "timestamp": "..." }
-
-// /healthz
-"Healthy"
+```text
+/ping     pong
+/healthz  Healthy
 ```
 
 SpaarkeAi (`sprk_spaarkeai`) is a Dataverse web resource, not an App Service — there is no `/ping`/`/healthz` endpoint; `deploy-spaarke-ai.yml` verifies success via the Dataverse Web API (`webresourceset` `modifiedon`).
@@ -1147,7 +1147,7 @@ gh run view {id} --log                   # Full logs
 gh run watch                             # Live status
 
 # Workflow triggers
-gh workflow run deploy-bff-api.yml -f environment=production   # Trigger BFF prod deploy
+gh workflow run publish-bff-artifact.yml --ref master -f publish=true  # Publish the BFF build for customers
 gh workflow run deploy-promote.yml -f target_environment=production -f artifact_sha=<full master commit SHA>  # Direct-target promote
 gh workflow run adr-audit.yml            # Trigger ADR audit
 gh workflow run nightly-health.yml       # Trigger nightly health on-demand
@@ -1220,16 +1220,6 @@ This CI/CD workflow integrates with the [Testing and Code Quality Procedures](te
 ### CI Gate (`ci-router.yml` / Tier 1 / Tier 2 / `ci-standalone-checks.yml` / `master-ci-alert.yml`)
 
 No secrets required — these run against the repo's own code with the default `GITHUB_TOKEN` (the alert jobs use it with `issues: write`).
-
-### BFF API Deploy (`deploy-bff-api.yml`)
-
-| Secret | Purpose |
-|--------|---------|
-| `AZURE_CLIENT_ID` | OIDC federated-identity client id |
-| `AZURE_TENANT_ID` | Azure AD tenant |
-| `AZURE_SUBSCRIPTION_ID` | Azure subscription |
-
-(Resource group, App Service name, and slot name are hardcoded `env:` values in the workflow, not secrets.)
 
 ### Environment Promotion (`deploy-promote.yml`)
 

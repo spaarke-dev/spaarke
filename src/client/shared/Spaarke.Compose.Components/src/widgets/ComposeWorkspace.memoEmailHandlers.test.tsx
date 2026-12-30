@@ -45,6 +45,8 @@ const createHandlersMock = jest.fn((_options?: unknown) => HANDLERS);
 const dialogProps: { current: Record<string, unknown> | undefined } = { current: undefined };
 
 jest.mock('@spaarke/ui-components', () => ({
+  // No signed-in person: the editor keeps no copy in the browser.
+  personalStorage: () => null,
   ConfirmModal: () => null,
   createXrmNavigationService: () => ({ openLookup: jest.fn() }),
   createXrmDataService: () => ({ retrieveRecord: jest.fn() }),

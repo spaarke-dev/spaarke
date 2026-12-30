@@ -1,13 +1,14 @@
 <#
 .SYNOPSIS
     spaarke-data-onboarding-r1, task 049 - field security of the sprk_importbatch columns that decide whether a batch may load, and the
-    field-secured lookup sprk_loadedby. DRY RUN BY DEFAULT; -Apply writes, -Verify checks, -Rollback unsecures.
+    field-secured lookups sprk_loadedby, sprk_fallbackteam, sprk_fallbackteamby and sprk_approvedfallbackteam. DRY RUN BY DEFAULT; -Apply writes, -Verify checks, -Rollback unsecures.
 
 .DESCRIPTION
-    Who may do what (columns: the three lists below the parameters; a C# test reads those lines):
+    Who may do what (columns: the lists below the parameters; a C# test reads those lines):
 
       Columns                              BFF writer profile   Shared writer profile   Migration reader profile   Reader profile
-      approval columns and sprk_loadedby   read/create/update   -                       read                       read
+      approval columns, sprk_loadedby and  read/create/update   -                       read                       read
+        the three fallback team columns
       shared columns                       -                    read/create/update      -                          read
       person columns the job reads         (other script)       -                       read                       (other script)
       other person columns of the batch    (other script)       -                       -                          (other script)
@@ -54,34 +55,42 @@
                  keeps the permissions this run gave it that read back right. If the revert is refused or not confirmed, the script prints
                  "RECOVERY REQUIRED NOW" with the column, its state and both remedies, repeats the column and its state on the last line,
                  and touches no further column.
-                 Whenever it refuses after its first call, it also lists each of the eleven columns that is secured now with a missing or
+                 Whenever it refuses after its first call, it also lists each of the fourteen columns that is secured now with a missing or
                  wrong permission, with "RECOVERY REQUIRED NOW" and both remedies, and names a column whose state cannot be read.
                  A second -Apply completes any half-done state. When there is nothing left to do it changes no column, permission or
                  profile; it only publishes the table, as every -Apply does, because an earlier publish may have failed.
-      -Verify    Read calls only. Every column secured, auditing on for sprk_loadedby, exactly the permissions above and no
+      -Verify    Read calls only. Every column secured, auditing on for the four lookups created here, exactly the permissions above and no
                  others (the platform's own System Administrator profile excepted, matched by its fixed id), exactly the members
                  above, and the platform's own answer
                  (RetrievePrincipalAttributePrivileges, a read-only function) for two users: the migration identity may read and not
-                 write the approval columns and the three person columns the job reads, and may not write the three other person
-                 columns; the ordinary user named with -OrdinaryUserId may read and not write any of the eleven. On every person
+                 write the approval columns, the four lookups created here and the three person columns the job reads, and may not write the three other person
+                 columns; the ordinary user named with -OrdinaryUserId may read and not write any of the fourteen. On every person
                  column the BFF writer profile reads, creates and updates and the reader profile reads. No single column of these
-                 seventeen is shared on a record (principalobjectattributeaccess). The platform's System Administrator field security profile holds no
+                 twenty is shared on a record (principalobjectattributeaccess). The platform's System Administrator field security profile holds no
                  team and no user without the System Administrator role.
                  No batch is written, changed or needed.
-      -Rollback  Unsecures these eleven columns, the approval columns last and sprk_approval last of all, publishes the table and does
+      -Rollback  Unsecures these fourteen columns, the approval columns last and sprk_approval last of all, publishes the table and does
                  nothing else. When a column fails, the other columns outside the approval group are still tried and no further approval
-                 column is; the error (exit 1) names every column left secured. Profiles, members, permissions, data and sprk_loadedby all stay, and the person columns stay secured.
+                 column is; the error (exit 1) names every column left secured. Profiles, members, permissions, data and the four lookups all stay, and the person columns stay secured.
                  Refuses while a batch is Loading or a stage run is active, exactly as -Apply does.
 
     sprk_loadedby (-> systemuser): created with Restrict on delete. If Dataverse refuses that, the script says so and creates it with
     RemoveLink; the user record is then never deleted (runbook, task 080). Column auditing is switched on (owner
     decision 2026-12-08, as the schema script does for its lookups). Its one writer is the BFF's load-start route (task 042).
 
+    The fallback team (task 035), audited in the same way and written by the BFF only:
+      sprk_fallbackteam (-> team)            the team chosen for this batch, or empty. Restrict on delete, with no other way.
+      sprk_fallbackteamby (-> systemuser)    the person who last chose or cleared it. Restrict, or RemoveLink, as sprk_loadedby.
+      sprk_approvedfallbackteam (-> team)    the team the approval covers, or empty. Restrict on delete, with no other way.
+    If Dataverse refuses Restrict on a team lookup, the run stops (exit 1) and the column is not created.
+
     ORDER, in every environment, DEV included:
       1. the BFF whose generic create, update and field-mapping paths refuse these columns and whose stage-start route voids an approval
          (task 042);
       2. the onboarding job that refuses to extract a batch with an approval (task 031);
-      3. this script.
+      3. this script;
+      4. the BFF build and the onboarding job build that read the three fallback team columns (task 035). Where 1 to 3 are done already, run
+         -Apply again before these builds: it creates the three columns.
     -Apply needs -ConfirmBffAndJobLive, by which the operator confirms that 1 and 2 are live in the environment; without it, exit 2.
     A live run needs the owner's OK for that environment; never run it from an agent session.
 
@@ -151,7 +160,7 @@ $DataverseUrl = $DataverseUrl.TrimEnd('/')
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 
 # ---------------------------------------------------------------------------------------------------------------
-# Constants. A C# test reads the three column lines: keep each one a single-line, top-level assignment.
+# Constants. A C# test reads the four column lines: keep each one a single-line, top-level assignment.
 # ---------------------------------------------------------------------------------------------------------------
 
 # The approval group. sprk_triggerpolicyrequest is in it because the request must have the same single writer as sprk_triggerpolicyrequestedby,
@@ -159,6 +168,7 @@ $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 $ApprovalColumns = @('sprk_approval','sprk_approvedmappingversion','sprk_approvedreporthash','sprk_triggerpolicyhash','sprk_triggerpolicyrequest')
 $SharedColumns = @('sprk_batchstatus','sprk_reporthash','sprk_mappingversion','sprk_triggerpolicy','sprk_statuschangedon')
 $LoadedByColumn = 'sprk_loadedby'
+$FallbackTeamColumns = @('sprk_fallbackteam','sprk_fallbackteamby','sprk_approvedfallbackteam')
 # Person columns of the batch, secured by Setup-OnboardingBatchSchema.ps1 and never by this script. The job reads the first list (uac-r2,
 # 2026-12-25), so this script adds that one permission. On the second list it may do nothing, and -Verify only checks that.
 $JobReadPersonColumns = @('sprk_stagedby', 'sprk_rolledbackby')
@@ -168,13 +178,35 @@ $StageRunPersonColumn = 'sprk_createdbyperson'
 
 $Batch = 'sprk_importbatch'
 $StageRun = 'sprk_processingjob'
-$LoadedByTag = "$Batch.$LoadedByColumn"
 $PersonScript = 'Setup-OnboardingBatchSchema.ps1'
 $StageRunPersonScript = 'scripts/Set-ChildRecordCreatorPersonSchema.ps1'
 $ColumnTypes = @{
     sprk_approval = 'Lookup'; sprk_approvedmappingversion = 'Integer'; sprk_approvedreporthash = 'String'; sprk_triggerpolicyhash = 'String'; sprk_triggerpolicyrequest = 'Memo'
     sprk_batchstatus = 'Picklist'; sprk_reporthash = 'String'; sprk_mappingversion = 'Integer'; sprk_triggerpolicy = 'Memo'; sprk_statuschangedon = 'DateTime'
-    sprk_loadedby = 'Lookup'
+    sprk_loadedby = 'Lookup'; sprk_fallbackteam = 'Lookup'; sprk_fallbackteamby = 'Lookup'; sprk_approvedfallbackteam = 'Lookup'
+}
+# The lookups this script creates, by "table.column": every other column exists before it runs. All delete as Restrict and are audited.
+# KeepUser: whose user record is never deleted when Dataverse refuses Restrict; the lookup is then created with RemoveLink. A lookup without
+# it has no second way.
+$CreatedLookups = [ordered]@{
+    "$Batch.$LoadedByColumn" = @{
+        KeepUser = 'a loading identity'
+        Lookup   = @{ Column = $LoadedByColumn; SchemaName = 'sprk_LoadedBy'; RelSchema = "sprk_systemuser_${Batch}_loadedby"; Target = 'systemuser'; Display = 'Loaded By'
+            Description = 'The identity that loads this batch, recorded once. Written only by the BFF at load start (task 042). Field-secured: the BFF writes, the approver side and the migration identity read.' }
+    }
+    "$Batch.sprk_fallbackteam" = @{
+        Lookup = @{ Column = 'sprk_fallbackteam'; SchemaName = 'sprk_FallbackTeam'; RelSchema = "sprk_team_${Batch}_fallbackteam"; Target = 'team'; Display = 'Fallback Team'
+            Description = 'The fallback team chosen for this batch, or empty. Written only by the BFF, together with Fallback Team Chosen By (task 035). Field-secured: the BFF writes, the approver side and the migration identity read.' }
+    }
+    "$Batch.sprk_fallbackteamby" = @{
+        KeepUser = 'a person who chose or cleared a fallback team'
+        Lookup   = @{ Column = 'sprk_fallbackteamby'; SchemaName = 'sprk_FallbackTeamBy'; RelSchema = "sprk_systemuser_${Batch}_fallbackteamby"; Target = 'systemuser'; Display = 'Fallback Team Chosen By'
+            Description = 'The person who last chose or cleared the fallback team. Written only by the BFF, together with Fallback Team (task 035). Field-secured: the BFF writes, the approver side and the migration identity read.' }
+    }
+    "$Batch.sprk_approvedfallbackteam" = @{
+        Lookup = @{ Column = 'sprk_approvedfallbackteam'; SchemaName = 'sprk_ApprovedFallbackTeam'; RelSchema = "sprk_team_${Batch}_approvedfallbackteam"; Target = 'team'; Display = 'Approved Fallback Team'
+            Description = 'The fallback team the approval covers, or empty. Written only by the BFF at approval and cleared by a re-map (task 035). Field-secured: the BFF writes, the approver side and the migration identity read.' }
+    }
 }
 $SharedWriterProfileName = 'Spaarke Import Batch Shared Field Writers'
 $MigrationReaderProfileName = 'Spaarke Onboarding Migration Field Readers'
@@ -189,11 +221,12 @@ $SignalClaimKeyPrefix = 'onb-sig:'             # ImportBatchStageRuns.SignalClai
 $OrderLines = @(
     '1. the BFF whose generic paths refuse these columns and whose stage-start route voids an approval (task 042);'
     '2. the onboarding job that refuses to extract a batch with an approval (task 031);'
-    '3. this script.'
+    '3. this script;'
+    '4. the BFF build and the onboarding job build that read the three fallback team columns (task 035).'
 )
 
 # What each column gets. Write 4 = create and update allowed, 0 = read only; every grant includes Read. The writer comes first.
-# The order of the plan is the order of the run: the approval columns, then sprk_loadedby, then the shared columns.
+# The order of the plan is the order of the run: the approval columns, then the lookups created here, then the shared columns.
 $ApprovalGrants = @(@{ Profile = $WriterProfileName; Write = 4 }, @{ Profile = $ReaderProfileName; Write = 0 }, @{ Profile = $MigrationReaderProfileName; Write = 0 })
 $SharedGrants = @(@{ Profile = $SharedWriterProfileName; Write = 4 }, @{ Profile = $ReaderProfileName; Write = 0 })
 # SecuredBy: the script that creates and secures the column.
@@ -201,7 +234,7 @@ function New-ColumnSpec([string]$Table, [string]$Column, [string]$Type, $Grants,
     return [pscustomobject]@{ Table = $Table; Column = $Column; Tag = "$Table.$Column"; Type = $Type; Grants = $Grants; SecuredBy = $SecuredBy; MigrationWrites = [bool]$MigrationWrites; GrantOnly = [bool]$GrantOnly }
 }
 $Plan = @(
-    @($ApprovalColumns) + @($LoadedByColumn) | ForEach-Object { New-ColumnSpec $Batch $_ $ColumnTypes[$_] $ApprovalGrants 'this script' }
+    @($ApprovalColumns) + @($LoadedByColumn) + @($FallbackTeamColumns) | ForEach-Object { New-ColumnSpec $Batch $_ $ColumnTypes[$_] $ApprovalGrants 'this script' }
     $SharedColumns | ForEach-Object { New-ColumnSpec $Batch $_ $ColumnTypes[$_] $SharedGrants 'this script' -MigrationWrites }
 )
 # GrantOnly: the column must be secured already, with the BFF profiles' permissions; only the migration reader's permission is added here.
@@ -522,25 +555,23 @@ function Invoke-ColumnSecurity($Spec, $ProfileIds) {
     if (-not $wasSecured) { Write-Host "  DONE     secured $tag" -ForegroundColor Green }
 }
 
-function Add-LoadedByLookup {
-    $lookup = @{
-        Column = $LoadedByColumn; SchemaName = 'sprk_LoadedBy'; RelSchema = "sprk_systemuser_${Batch}_loadedby"; Target = 'systemuser'; Display = 'Loaded By'; MenuBehavior = 'DoNotDisplay'
-        Description = 'The identity that loads this batch, recorded once. Written only by the BFF at load start (task 042). Field-secured: the BFF writes, the approver side and the migration identity read.'
-    }
-    try { Add-Lookup @lookup -DeleteBehavior 'Restrict' }
+function Add-PlannedLookup([string]$Tag) {
+    $keepUser = $CreatedLookups[$Tag].KeepUser
+    $lookup = $CreatedLookups[$Tag].Lookup
+    try { Add-Lookup @lookup -MenuBehavior 'DoNotDisplay' -DeleteBehavior 'Restrict' }
     catch {
-        if ($_.Exception.Data['Status'] -ne 400) { throw }
-        Write-Host "  NOTE     Dataverse refused Restrict on delete for $LoadedByColumn ($($_.Exception.Message)). Creating it with RemoveLink: the user record of a loading identity must never be deleted (runbook, task 080)." -ForegroundColor Yellow
-        Add-Lookup @lookup -DeleteBehavior 'RemoveLink'
+        if (-not $keepUser -or $_.Exception.Data['Status'] -ne 400) { throw }
+        Write-Host "  NOTE     Dataverse refused Restrict on delete for $($lookup.Column) ($($_.Exception.Message)). Creating it with RemoveLink: the user record of $keepUser must never be deleted (runbook, task 080)." -ForegroundColor Yellow
+        Add-Lookup @lookup -MenuBehavior 'DoNotDisplay' -DeleteBehavior 'RemoveLink'
     }
-    $script:Changes.Add("$Batch.$LoadedByColumn (created)")
+    $script:Changes.Add("$Tag (created)")
 }
 
-# Column auditing of sprk_loadedby (owner decision 2026-12-08: every lookup these scripts create is audited), with a full PUT of the column as
+# Column auditing of a lookup created here (owner decision 2026-12-08: every lookup these scripts create is audited), with a full PUT of the column as
 # Set-LookupAudit in Setup-OnboardingBatchSchema.ps1 does. Auditing of the table itself is that script's.
-function Set-LoadedByAudit {
-    $tag = "$Batch.$LoadedByColumn"
-    $path = "EntityDefinitions(LogicalName='$Batch')/Attributes(LogicalName='$LoadedByColumn')/Microsoft.Dynamics.CRM.LookupAttributeMetadata"
+function Set-PlannedLookupAudit([string]$Tag) {
+    $column = $CreatedLookups[$Tag].Lookup.Column
+    $path = "EntityDefinitions(LogicalName='$Batch')/Attributes(LogicalName='$column')/Microsoft.Dynamics.CRM.LookupAttributeMetadata"
     $a = Get-DvOrNull $path -Retries 4
     if (-not $a) { throw "$tag was not found (lookup)." }
     if ($a.IsAuditEnabled.Value -eq $true) { Write-Host "  skipped  $tag auditing (on)" -ForegroundColor Yellow; return }
@@ -548,7 +579,7 @@ function Set-LoadedByAudit {
     $a.IsAuditEnabled.Value = $true
     Invoke-WhilePropagating { Invoke-Write PUT $path $a @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
     for ($i = 0; $i -lt 12; $i++) {
-        if ((Get-ColumnState $LoadedByColumn).IsAuditEnabled.Value -eq $true) {
+        if ((Get-ColumnState $column).IsAuditEnabled.Value -eq $true) {
             $script:Changes.Add("$tag auditing"); Write-Host "  DONE     $tag auditing off -> on" -ForegroundColor Green
             return
         }
@@ -579,19 +610,22 @@ function Read-Security {
         try { $a = Get-ColumnState $spec.Column $spec.Table } catch { $unread.Add($tag); $problems.Add("$tag could not be read ($($_.Exception.Message))"); continue }
         $columns[$tag] = $a
         if (-not $a) {
-            if ($tag -ne $LoadedByTag) { $problems.Add("$tag does not exist: run $firstScript first") }
+            if (-not $CreatedLookups[$tag]) { $problems.Add("$tag does not exist: run $firstScript first") }
             continue
         }
         if ($a.AttributeType -ne $spec.Type) { $problems.Add("$tag is $($a.AttributeType), expected $($spec.Type)"); continue }
         if ($spec.GrantOnly -and $a.IsSecured -ne $true) { $problems.Add("$tag is not field-secured: run $firstScript first, which secures it") }
         if (-not ($a.CanBeSecuredForRead -and $a.CanBeSecuredForCreate -and $a.CanBeSecuredForUpdate)) { $problems.Add("$tag cannot be secured for read, create and update") }
     }
-    if ($columns[$LoadedByTag] -and $columns[$LoadedByTag].AttributeType -eq 'Lookup') {
-        $lk = Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')/Attributes(LogicalName='$LoadedByColumn')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets"
-        if ((@($lk.Targets) -join ',') -ne 'systemuser') { $problems.Add("$Batch.$LoadedByColumn is a lookup to '$($lk.Targets -join ',')', expected systemuser only") }
-        $delete = Get-DeleteBehavior $LoadedByColumn
-        if ($delete -eq 'RemoveLink') { Write-Host "  NOTE     $Batch.$LoadedByColumn deletes as RemoveLink, not Restrict: the user record of a loading identity is never deleted (runbook, task 080)" -ForegroundColor Yellow }
-        elseif ($delete -ne 'Restrict') { $problems.Add("$Batch.$LoadedByColumn delete behaviour is '$delete', expected Restrict (or RemoveLink where Dataverse refuses Restrict)") }
+    foreach ($tag in $CreatedLookups.Keys) {
+        if (-not $columns[$tag] -or $columns[$tag].AttributeType -ne 'Lookup') { continue }
+        $keepUser = $CreatedLookups[$tag].KeepUser
+        $lookup = $CreatedLookups[$tag].Lookup
+        $lk = Get-DvOrNull "EntityDefinitions(LogicalName='$Batch')/Attributes(LogicalName='$($lookup.Column)')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets"
+        if ((@($lk.Targets) -join ',') -ne $lookup.Target) { $problems.Add("$tag is a lookup to '$($lk.Targets -join ',')', expected $($lookup.Target) only") }
+        $delete = Get-DeleteBehavior $lookup.Column
+        if ($keepUser -and $delete -eq 'RemoveLink') { Write-Host "  NOTE     $tag deletes as RemoveLink, not Restrict: the user record of $keepUser is never deleted (runbook, task 080)" -ForegroundColor Yellow }
+        elseif ($delete -ne 'Restrict') { $problems.Add("$tag delete behaviour is '$delete', expected Restrict$(if ($keepUser) { ' (or RemoveLink where Dataverse refuses Restrict)' })") }
     }
 
     # The application users.
@@ -767,9 +801,9 @@ function Get-OrdinaryUserGaps($Columns) {
 function Stop-Refused([string]$Why, $Reasons) { throw [EscalationException]::new("${Why}:`n    - $(@($Reasons) -join "`n    - ")") }
 
 Write-Host ''
-Write-Host "Onboarding batch security - the status, approval and loading-identity columns of $Batch (task 049)" -ForegroundColor Cyan
+Write-Host "Onboarding batch security - the status, approval, loading-identity and fallback team columns of $Batch (tasks 049 and 035)" -ForegroundColor Cyan
 Write-Host "Environment : $DataverseUrl   Solution: $SolutionUniqueName"
-Write-Host "Mode        : $(switch ($Mode) { 'Apply' { 'APPLY' } 'Verify' { 'VERIFY (read calls only)' } 'Rollback' { 'ROLLBACK (unsecures the eleven columns, nothing else)' } default { 'DRY-RUN (read calls only; nothing is written or published)' } })"
+Write-Host "Mode        : $(switch ($Mode) { 'Apply' { 'APPLY' } 'Verify' { 'VERIFY (read calls only)' } 'Rollback' { 'ROLLBACK (unsecures the fourteen columns, nothing else)' } default { 'DRY-RUN (read calls only; nothing is written or published)' } })"
 if ($Mode -in 'DryRun', 'Apply') { Write-Host "Order       : in this environment, DEV included:$(-join ($OrderLines | ForEach-Object { "`n                $_" }))" }
 Write-Host ''
 
@@ -834,7 +868,7 @@ try {
         }
         catch { $cause = $_; throw }
         finally { Complete-Publish $cause }
-        Write-Host "  The profiles, their members and permissions, the data, $LoadedByColumn and the person columns are unchanged." -ForegroundColor Green
+        Write-Host "  The profiles, their members and permissions, the data, $($CreatedLookups.Values.Lookup.Column -join ', ') and the person columns are unchanged." -ForegroundColor Green
     }
     else {
         # --- 1. Everything that can be known before a write -----------------------------------------------------------------------
@@ -850,8 +884,8 @@ try {
             foreach ($x in $s.MissingMembers) { $gaps.Add("missing member: $x") }
             foreach ($spec in $Plan) {
                 $tag = $spec.Tag
-                if (-not $s.Columns[$tag]) { if ($tag -eq $LoadedByTag -and $tag -notin $s.Unread) { $gaps.Add("$tag does not exist") }; continue }
-                if ($tag -eq $LoadedByTag -and $s.Columns[$tag].IsAuditEnabled.Value -ne $true) { $gaps.Add("$tag auditing is off") }
+                if (-not $s.Columns[$tag]) { if ($CreatedLookups[$tag] -and $tag -notin $s.Unread) { $gaps.Add("$tag does not exist") }; continue }
+                if ($CreatedLookups[$tag] -and $s.Columns[$tag].IsAuditEnabled.Value -ne $true) { $gaps.Add("$tag auditing is off") }
                 if (-not $s.Columns[$tag].IsSecured) { $gaps.Add("$tag is not field-secured") }
                 foreach ($m in $s.Rows[$tag].Missing) { $gaps.Add("'$($m.Profile)' has no permission on $tag; expected $(Format-Grant $m)") }
             }
@@ -874,7 +908,7 @@ try {
             foreach ($x in (Get-ColumnShareGaps $s.Columns (@($Plan.Tag) + @($PersonPlan.Tag) + @($NoAccessPlan.Tag)))) { $gaps.Add($x) }
             foreach ($x in (Get-AdministratorProfileGaps $s.AdminMembers)) { $gaps.Add($x) }
             if ($gaps.Count -gt 0) { throw "VERIFY FAILED: $($gaps.Count) gap(s):`n    - $($gaps -join "`n    - ")" }
-            Write-Host "  VERIFY PASS: the eleven columns are secured with exactly the planned permissions and members; the platform refuses the ordinary user's create and update on each, and the migration identity's on the approval columns, $LoadedByColumn, $((@($PersonPlan.Tag) + @($NoAccessPlan.Tag)) -join ', '); none of these columns is shared on a record." -ForegroundColor Green
+            Write-Host "  VERIFY PASS: the fourteen columns are secured with exactly the planned permissions and members; the platform refuses the ordinary user's create and update on each, and the migration identity's on the approval columns, $((@($CreatedLookups.Keys) + @($PersonPlan.Tag) + @($NoAccessPlan.Tag)) -join ', '); none of these columns is shared on a record." -ForegroundColor Green
         }
         elseif ($Mode -eq 'DryRun') {
             $activity = Get-LoadActivity
@@ -885,8 +919,8 @@ try {
                 $a = $s.Columns[$spec.Tag]
                 $tag = $spec.Tag
                 if ($spec.GrantOnly -and (-not $a -or $a.IsSecured -ne $true)) { continue }   # refused below
-                if (-not $a) { Write-Host "  WOULD CREATE $tag (Lookup -> systemuser, Restrict on delete)" -ForegroundColor Cyan }
-                if ($tag -eq $LoadedByTag -and $a.IsAuditEnabled.Value -ne $true) { Write-Host "  WOULD SET auditing on $tag" -ForegroundColor Cyan }
+                if (-not $a) { Write-Host "  WOULD CREATE $tag (Lookup -> $($CreatedLookups[$tag].Lookup.Target), Restrict on delete)" -ForegroundColor Cyan }
+                if ($CreatedLookups[$tag] -and $a.IsAuditEnabled.Value -ne $true) { Write-Host "  WOULD SET auditing on $tag" -ForegroundColor Cyan }
                 if (-not $a -or -not $a.IsSecured) { Write-Host "  WOULD SECURE $tag" -ForegroundColor Cyan }
                 foreach ($m in @($(if ($a) { $s.Rows[$tag].Missing } else { $spec.Grants }) | Where-Object { -not $spec.GrantOnly -or $_.Profile -eq $MigrationReaderProfileName })) { Write-Host "  WOULD GRANT '$($m.Profile)' on $tag ($(Format-Grant $m))" -ForegroundColor Cyan }
             }
@@ -896,7 +930,7 @@ try {
             if ($s.Problems.Count -gt 0) { Stop-Refused 'Nothing was written; resolve these first' $s.Problems }
             foreach ($x in $s.MissingProfiles) {
                 $what = if ($x -eq $SharedWriterProfileName) { 'Read, create and update on the shared sprk_importbatch columns. Members: the BFF application users and the migration identity ONLY. spaarke-data-onboarding-r1 task 049.' }
-                else { 'Read on the approval columns, sprk_loadedby, sprk_stagedby and sprk_rolledbackby of sprk_importbatch, and on sprk_createdbyperson of sprk_processingjob. Member: the migration identity ONLY. spaarke-data-onboarding-r1 task 049.' }
+                else { 'Read on the approval columns, sprk_loadedby, the fallback team columns, sprk_stagedby and sprk_rolledbackby of sprk_importbatch, and on sprk_createdbyperson of sprk_processingjob. Member: the migration identity ONLY. spaarke-data-onboarding-r1 task 049.' }
                 Invoke-Write POST 'fieldsecurityprofiles' @{ name = $x; description = $what } $State.SolutionHeader | Out-Null
                 $script:Changes.Add("profile '$x'"); Write-Host "  DONE     created the empty profile '$x'" -ForegroundColor Green
             }
@@ -907,8 +941,8 @@ try {
             $cause = $null
             try {
                 foreach ($spec in @($Plan) + @($PersonPlan)) {
-                    if (-not $s.Columns[$spec.Tag]) { Assert-NoLoadActivity; Add-LoadedByLookup }   # the one planned column that may be absent
-                    if ($spec.Tag -eq $LoadedByTag) { Set-LoadedByAudit }
+                    if (-not $s.Columns[$spec.Tag]) { Assert-NoLoadActivity; Add-PlannedLookup $spec.Tag }   # only a lookup created here may be absent
+                    if ($CreatedLookups[$spec.Tag]) { Set-PlannedLookupAudit $spec.Tag }
                     Invoke-ColumnSecurity $spec $s.ProfileIds
                 }
                 if ($script:Changes.Count -eq 0) { Write-Host '  Nothing to change but the publish.' -ForegroundColor Green }

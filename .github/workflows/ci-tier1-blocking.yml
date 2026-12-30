@@ -158,6 +158,7 @@ jobs:
               - 'tests/Insights/**'
               - 'tests/fixtures/**'
               - 'infrastructure/bicep/**'
+              - 'infrastructure/ai-search/**'
               - 'config/**'
               - 'src/dataverse/**'
               - 'scripts/**'
@@ -1282,7 +1283,7 @@ jobs:
 
       # The BFF embeds the decisions widget only when dist/index.html exists at
       # build time (Sprk.Bff.Api.csproj), and one conformance check reads it.
-      # Same step as deploy-bff-api.yml.
+      # Same step as publish-bff-artifact.yml.
       - name: Build the decisions widget
         working-directory: src/client/widgets/spaarke-decisions
         run: |

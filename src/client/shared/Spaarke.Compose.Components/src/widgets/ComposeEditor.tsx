@@ -1222,6 +1222,21 @@ export interface ComposeEditorHandle {
   getDraftHtml(): string | null;
 
   /**
+   * What the editor was loaded with, as {@link getDraftHtml} returned it right after the load: it can differ from the loaded text
+   * without an edit, because the schema writes some HTML in its own way. Null before the first load.
+   */
+  getLoadedHtml(): string | null;
+
+  /**
+   * Show `html` in place of the text of an unsaved draft: the newer text of the same draft from another window. It counts as loaded,
+   * not as an edit, the cursor stays at its position, and undo does not bring the former text back. False, and nothing changes,
+   * while the person is entering text (with an input method, in the instruction dialog, or for a comment), while an AI request for
+   * a place in the text is under way, while the person is asked where a suggestion goes, and when `html` does not have the same
+   * suggestions, or lacks the place that a comment or a review note has in the text that is shown.
+   */
+  replaceDraftHtml(html: string): boolean;
+
+  /**
    * FR-04 draft-into-editor (spaarkeai-compose-r2 task 016). Materialize a
    * `compose`-disposition draft — re-read FROM the stored session-ledger entry
    * by ComposeWorkspace (ADR-040 render-follows-store) — into the TipTap
@@ -2155,6 +2170,20 @@ function resolveDeterministicAnchorSpan(
 // ComposeEditor — the component
 // ---------------------------------------------------------------------------
 
+/** Undo does not go back past this point: without its plugin the state has no history, and with it a new one. */
+function startNewHistory(editor: Editor): void {
+  if (editor.isDestroyed) return;
+  const { plugins } = editor.state;
+  editor.unregisterPlugin('history');
+  editor.registerPlugin(plugins[0], () => [...plugins]);
+}
+
+/** The suggestions in the text `html`, as one string to compare. */
+function suggestionsIn(html: string): string {
+  const marks = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('[data-ledger-ref]');
+  return [...new Set([...marks].map(mark => mark.getAttribute('data-ledger-ref')))].sort().join('\n');
+}
+
 /**
  * The Compose editor. See file-level JSDoc for the contract.
  *
@@ -2783,6 +2812,14 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
       // is correct for THESE bytes; adding them as deps would risk a re-mount (edit clobber) on an
       // identity change. `projection` follows the identical mount contract for the same reason.
       // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [editor, docxBytes, initialHtml, onDirtyChange, onImportWarnings]);
+
+    // Runs right after the import above, for each load. The dirty flag does not say this: ids for paragraphs without one are given
+    // after the load, and set it.
+    const loadedHtmlRef = React.useRef<string | null>(null);
+    React.useEffect(() => {
+      if (editor) startNewHistory(editor);
+      loadedHtmlRef.current = editor ? editor.getHTML() : null;
     }, [editor, docxBytes, initialHtml, onDirtyChange, onImportWarnings]);
 
     // ----- Selection dispatch (heartbeat hoisted to ComposeWorkspace) -----
@@ -3524,6 +3561,29 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
         // FR-03 draft-safe autosave (task 040): the cheap HTML view for the CLIENT-ONLY local draft
         // store. Read-only — no dirty reset, no byte authoring, no network. Null when unmounted.
         getDraftHtml: () => (editor ? editor.getHTML() : null),
+        getLoadedHtml: () => loadedHtmlRef.current,
+        replaceDraftHtml: html => {
+          if (!editor || editor.view.composing || instructionPrompt.open) return false;
+          if (commentsOpen && pendingCommentRange) return false;
+          // These hold a place in the text that is shown.
+          if (redline.legacyProposal || redline.staleTarget || aiGenerateBookmark.activeCount > 0) return false;
+          const shownHtml = editor.getHTML();
+          const threads = [...commentThreadsRef.current, ...advisoryComments.threads];
+          if (threads.some(({ id }) => shownHtml.includes(id) && !html.includes(id))) return false;
+          if (suggestionsIn(html) !== suggestionsIn(shownHtml)) return false;
+          const { from } = editor.state.selection;
+          editor
+            .chain()
+            .setContent(html)
+            .command(({ tr, commands }) => commands.setTextSelection(Math.min(from, tr.doc.content.size)))
+            .run();
+          startNewHistory(editor);
+          paraIdSnapshotRef.current = captureParaIdSnapshot(editor);
+          opLogRef.current?.reset();
+          dirtyRef.current = false;
+          loadedHtmlRef.current = editor.getHTML();
+          return true;
+        },
         // FR-04 seam (task 016) now delegates to the FR-16 redline path (task 033):
         // the stored ledger draft renders as a PENDING redline, not a committed
         // insertion. ComposeWorkspace's render-follows-store path calls this.
@@ -3619,7 +3679,18 @@ export const ComposeEditor = React.forwardRef<ComposeEditorHandle, ComposeEditor
       // call (React state), not every render. `paraIdMap` (task 011) is included so a doc
       // reload/reassignment that changes the WS-4 reference map rebuilds the deterministic
       // resolution closure rather than reading a stale array.
-      [editor, redline, qaHighlight, advisoryComments.createThread, advisoryComments.threads, paraIdMap]
+      [
+        editor,
+        redline,
+        qaHighlight,
+        advisoryComments.createThread,
+        advisoryComments.threads,
+        paraIdMap,
+        instructionPrompt.open,
+        commentsOpen,
+        pendingCommentRange,
+        aiGenerateBookmark,
+      ]
     );
 
     // ----- Render ---------------------------------------------------------

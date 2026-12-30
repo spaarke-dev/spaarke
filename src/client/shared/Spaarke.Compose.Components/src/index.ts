@@ -126,7 +126,7 @@ export type {
 // Workspace-level widgets (Phase 7 task 091 — moved from SpaarkeAi)
 // -------------------------------------------------------------------------
 export { ComposeWorkspace } from './widgets/ComposeWorkspace';
-export type { ComposeWorkspaceProps } from './widgets/ComposeWorkspace';
+export type { ComposeWorkspaceProps, ComposeSavedDocument } from './widgets/ComposeWorkspace';
 export { ComposeToolbar } from './widgets/ComposeToolbar';
 export type { ComposeToolbarProps } from './widgets/ComposeToolbar';
 export { ComposeBannerStack } from './widgets/ComposeBannerStack';
@@ -254,6 +254,12 @@ export type {
 // consume it via a unidirectional dependency).
 // -------------------------------------------------------------------------
 export { ComposeLaunchContext, useComposeLaunch } from './context/composeLaunchContext';
+export {
+  ComposeDraftTabContext,
+  ComposeUnsavedWorkContext,
+  useComposeDraftTab,
+  NO_DRAFT_TAB,
+} from './context/composeDraftTab';
 export type { ComposeLaunchContextValue } from './context/composeLaunchContext';
 
 // -------------------------------------------------------------------------
@@ -316,13 +322,15 @@ export type {
 export { getComposeLogicalIdentity } from './types/compose-contracts';
 
 // FR-07(b) (task 010): the non-rotating logical-id lifecycle helpers (mint / persist / recover /
-// clear) backing the client-only active-draft slot. FR-03 (040) drives recovery; FR-07 (011)
+// clear) backing the client-only list of a tab's drafts. FR-03 (040) drives recovery; FR-07 (011)
 // dedups on the id.
 export {
   COMPOSE_ACTIVE_DRAFT_ID_KEY,
   mintComposeLogicalId,
   startNewComposeLogicalId,
-  recoverActiveComposeLogicalId,
+  composeSeedKey,
+  draftsOfTab,
+  draftToReopen,
   persistActiveComposeLogicalId,
   clearActiveComposeLogicalId,
   uniquifyForkFileName,

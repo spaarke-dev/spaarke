@@ -2771,6 +2771,10 @@ public class ExternalDataService
             var decision = await hideInvoices(caller, asked, ct).ConfigureAwait(false);
             return (decision, decision.Faulted);
         }
+        catch (RootTypeNotComposedException)
+        {
+            throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
@@ -2885,6 +2889,10 @@ public class ExternalDataService
             var decision = await ExternalInvoiceVisibility.DecideAsync(asked, InvoiceVisibilityReadersOver(rootFlags, firms.Firms), ct);
             LogInvoiceVisibilityCost("external", asked.Count, decision);
             return decision;
+        }
+        catch (RootTypeNotComposedException)
+        {
+            throw; // #4817 rule 3: fails the request, never an empty, hidden or truncated answer
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

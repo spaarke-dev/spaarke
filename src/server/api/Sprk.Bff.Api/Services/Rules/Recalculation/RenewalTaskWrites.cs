@@ -29,7 +29,7 @@ internal readonly record struct RenewalTurn(RecalculationItemOutcome? Left, stri
 /// <para><b>Which Tasks.</b> Any whose member key names a renewal period (<see cref="RenewalTaskMember.AnyPeriodOf"/>). <see cref="Begin"/> answers null for
 /// every other Task, whose write is what it was.</para>
 /// <para><b>Order of one turn.</b> A rollback's change set and the release in force; the right's reinstatement; the lease; the Task's version; the facts; the
-/// comparison; the lease again; for a rollback the period's own row; the right's reinstatement once more, last of all; then the caller's write, conditional on that
+/// comparison; the lease again; the Action the date was planned by (task 405ad, <see cref="AnsweringPair"/>); for a rollback the period's own row; the right's reinstatement once more, last of all; then the caller's write, conditional on that
 /// version. A date that conflicts takes a new turn.</para>
 /// <para><b>A right with a reinstatement (task 405d).</b> A renewal date of a right that has a reinstatement, trusted or not, is written only when it was planned
 /// from the right as it is now, by this planner. When the comparison does not answer "equal", or another planner made the change set, or it does not say which one
@@ -47,6 +47,7 @@ internal readonly record struct RenewalTurn(RecalculationItemOutcome? Left, stri
 internal sealed class RenewalTaskWrites : IAsyncDisposable
 {
     private readonly RenewalRightGuard.Session _guard;
+    private readonly AnsweringPair _pair;
     private readonly PlanExecutionRequest _request;
     private readonly RecalculationChangeSet _changeSet;
     private readonly RenewalRollback? _rollback;
@@ -54,9 +55,10 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
     private readonly ILogger _logger;
 
     private RenewalTaskWrites(
-        RenewalRightGuard.Session guard, PlanExecutionRequest request, RecalculationChangeSet changeSet, RenewalRollback? rollback, int period, ILogger logger)
+        RenewalRightGuard.Session guard, AnsweringPair pair, PlanExecutionRequest request, RecalculationChangeSet changeSet, RenewalRollback? rollback, int period, ILogger logger)
     {
         _guard = guard;
+        _pair = pair;
         _request = request;
         _changeSet = changeSet;
         _rollback = rollback;
@@ -69,6 +71,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
 
     /// <summary>The writes of the Task of <paramref name="item"/>, or null when it is no renewal period's Task. Reads nothing yet.</summary>
     /// <param name="renewals">The guard.</param>
+    /// <param name="pair">Whether the date is still the business of the Action it was planned by (task 405ad).</param>
     /// <param name="changeSet">The change set, with what its renewal dates were made from.</param>
     /// <param name="route">The apply's or the rollback's own run.</param>
     /// <param name="item">One of the Task's items (they share their key).</param>
@@ -78,7 +81,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
     /// <param name="rollback">Set for a rollback or its preview.</param>
     /// <param name="logger">The service's log.</param>
     internal static RenewalTaskWrites? Begin(
-        RenewalRightGuard renewals, RecalculationChangeSet changeSet, EngineRunRoute route, ChangeSetItem item, Guid rightId, FactCaller caller,
+        RenewalRightGuard renewals, AnsweringPair pair, RecalculationChangeSet changeSet, EngineRunRoute route, ChangeSetItem item, Guid rightId, FactCaller caller,
         string? correlationId, RenewalRollback? rollback, ILogger logger)
     {
         if (RenewalTaskMember.AnyPeriodOf(item.Key.MemberKey) is not { } period)
@@ -89,7 +92,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
         var plan = new OutcomePlan
         {
             SchemaVersion = OutcomePlan.SupportedSchemaVersion,
-            Source = new PlanSource { ActionId = item.Key.SourceActionId.ToString("D"), ActionTypeCode = recorded?.Inputs.ActionTypeCode ?? string.Empty },
+            Source = new PlanSource { ActionId = item.PlannedByActionId.ToString("D"), ActionTypeCode = recorded?.Inputs.ActionTypeCode ?? string.Empty },
             AsOf = default(LocalDate),
             Release = changeSet.ReleaseId,
             EngineVersion = EvaluateActionJobHandler.EngineVersion,
@@ -98,10 +101,10 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
             Diagnostics = [],
         };
         var request = new PlanExecutionRequest(
-            route.RunId, item.Key.SourceActionId, rightId, recorded?.FamilyId, changeSet.ReleaseId, string.Empty, correlationId ?? string.Empty, plan,
+            route.RunId, item.PlannedByActionId, rightId, recorded?.FamilyId, changeSet.ReleaseId, string.Empty, correlationId ?? string.Empty, plan,
             RenewalInputs: recorded?.Inputs, Caller: caller);
         return new RenewalTaskWrites(
-            renewals.BeginRecalculation(request, underRelease: rollback is null ? null : recorded?.ReleaseContentHash), request, changeSet, rollback, period, logger);
+            renewals.BeginRecalculation(request, underRelease: rollback is null ? null : recorded?.ReleaseContentHash), pair, request, changeSet, rollback, period, logger);
     }
 
     /// <summary>One turn, for the next try to write the date of <paramref name="item"/>. A fault of a read is an answer; only the caller's cancellation is thrown.</summary>
@@ -126,7 +129,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
             }
             else
             {
-                var pass = await _guard.PassAsync(ruleKey, _period, [taskId], ct).ConfigureAwait(false);
+                var pass = await _guard.PassAsync(ruleKey, _period, [taskId], raises: false, ct).ConfigureAwait(false);
                 now = pass.Now;
                 if (pass.Proof is not { } proof)
                     return Left(item, CodeOf(now));
@@ -136,6 +139,12 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
 
             if (reinstatement is not IpLastingReinstatement.None && (now.Inputs != RenewalInputsAnswer.Equal || MadeByAnotherPlanner(_request.RenewalInputs)))
                 return Left(item, ExecutorCodes.RenewalSuperseded);
+
+            // Task 405ad: under the lease, in the turn the facts were read in: the date's Action still answers for the Task. For a Task of any other Action it asks
+            // whether that Action was corrected since.
+            if (item.IsGuardedPeriodTask()
+                && await _pair.RefusalOfAsync(item.Key.SourceActionId, item.AnsweringActionId, _request.RightId, ct).ConfigureAwait(false) is { } pairChanged)
+                return Left(item, pairChanged);
 
             // The last two reads before the write. An outcome that arrived since the facts were read is seen in the period's row; only a rollback asks for it. The
             // reinstatement is read last of all, for an apply and a rollback alike: it changes no Task, so the version the write is conditional on would not show it.
@@ -181,7 +190,7 @@ internal sealed class RenewalTaskWrites : IAsyncDisposable
 
     /// <summary>The code of a comparison that lets nothing be written: for a rollback first how the period ended, then what became of the inputs.</summary>
     private string CodeOf(RenewalInputsNow now) =>
-        (IsRollback || now.Row == IpRenewalPeriodRowState.UnknownOutcome ? PlanExecutor.CodeOf(now.Row) : null) ?? PlanExecutor.CodeOf(now.Inputs);
+        (IsRollback || now.Row is IpRenewalPeriodRowState.UnknownOutcome or IpRenewalPeriodRowState.Cancelled ? PlanExecutor.CodeOf(now.Row) : null) ?? PlanExecutor.CodeOf(now.Inputs);
 
     private RenewalTurn Left(ChangeSetItem item, string code)
     {

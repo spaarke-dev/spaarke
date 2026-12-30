@@ -19,7 +19,8 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 //      cancelled read and an "unknown" answer that a fail-closed veto is built from are removed before anyone else can be
 //      served them. A caller that was waiting on a read which turned out to be a fault asks again itself.
 //   3. A WRITE FORGETS. Clear() is called by every in-request writer of a remembered answer (the grant-cache invalidation
-//      routine every grant writer calls, and the removed-marker writes), so a read after the write goes back to Dataverse.
+//      routine every grant writer calls, the removed-marker writes and, #4817, the standing-grant writes), so a read after
+//      the write goes back to Dataverse.
 //
 // Round 2 (GetOrReadManyAsync): the BATCH reads are memoized PER ID — a record's own flags, its referenced organizations, the
 // filing walk's row and parent reads, and the systemuser veto's secure-record subjects — so a project's or work assignment's
@@ -127,6 +128,25 @@ internal sealed class RequestAccessMemo
         _entries.Clear();
         RecordTypes.Clear();
     }
+
+    /// <summary>
+    /// #4817: forgets the request's remembered reads after a general record update of <paramref name="table"/>, when that table
+    /// carries a standing grant (<c>contact</c>, <c>sprk_organization</c>). Any other table, or no request: does nothing.
+    /// Called right after the write, also when it threw (it may still have landed).
+    /// </summary>
+    internal static void ForgetAfterRecordWrite(HttpContext? context, string? table)
+    {
+        if (CarriesStandingGrant(table))
+        {
+            For(context)?.Clear();
+        }
+    }
+
+    /// <summary>#4817: whether <paramref name="table"/> is one of the two tables that carry a standing grant.</summary>
+    internal static bool CarriesStandingGrant(string? table)
+        => table?.Trim() is { } written
+           && (string.Equals(written, SubjectStandingGrantReader.ContactEntity, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(written, SubjectStandingGrantReader.OrganizationEntity, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The answer to <paramref name="key"/>: a remembered one when this request already read it, otherwise
@@ -460,6 +480,10 @@ internal sealed class RequestAccessMemo
     internal static string OrganizationMembershipsKey(Guid contactId) => $"org-memberships:{contactId:N}";
 
     internal static string GrantSetKey(Guid contactId) => $"grant-set:{contactId:N}";
+
+    /// <summary>#4817: the app-only read of one subject's standing grant (<see cref="ISubjectStandingGrantReader"/>): the
+    /// subject's table (<c>contact</c> or <c>sprk_organization</c>) and its id. Not principal-dependent.</summary>
+    internal static string StandingGrantKey(string subjectTable, Guid subjectId) => $"standing-grant:{subjectTable}:{subjectId:N}";
 
     /// <summary>One deny-list query: the subject filter and the object filter are the whole query (the reader adds only
     /// <c>statecode eq 0</c>), so together they are every input.</summary>

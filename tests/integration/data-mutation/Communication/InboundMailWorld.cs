@@ -162,6 +162,9 @@ internal sealed class InboundMailWorld
     /// <summary>What the association engine finds; <see langword="null"/>: nothing.</summary>
     public EntityReference? Match { get; set; } = new("sprk_matter", Matter);
 
+    /// <summary>How sure it is: at 0.6 the filing is Suggested, from the auto-file threshold (0.85) it is Resolved.</summary>
+    public double MatchConfidence { get; set; } = 0.6;
+
     /// <summary>What the association engine finds besides <see cref="Match"/>, as sure as that.</summary>
     public List<EntityReference> FurtherMatches { get; } = [];
 
@@ -252,8 +255,9 @@ internal sealed class InboundMailWorld
     // ── Deliveries ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>One delivery of the message's job through the real handler.</summary>
+    /// <param name="createdAt">When the job was made: now, or for a job sent again its first day.</param>
     public async Task<JobOutcome> DeliverAsync(
-        int delivery = 1, Guid? jobId = null, string graphId = GraphId, string mailbox = Mailbox)
+        int delivery = 1, Guid? jobId = null, string graphId = GraphId, string mailbox = Mailbox, DateTimeOffset? createdAt = null)
     {
         var job = new JobContract
         {
@@ -262,6 +266,7 @@ internal sealed class InboundMailWorld
             Attempt = delivery,
             MaxAttempts = 5,
             DeliveryCount = delivery,
+            CreatedAt = createdAt ?? Clock.Now,
             Payload = JsonSerializer.SerializeToDocument(new { Resource = $"users/{mailbox}/messages/{graphId}", MessageId = graphId }),
         };
         return await Handler.ProcessAsync(job, _host.Token);
@@ -334,7 +339,7 @@ internal sealed class InboundMailWorld
     {
         Rows[(row.LogicalName, row.Id)] = row;
         _versions[row.Id] = ++_version;
-        if (row.LogicalName is "sprk_matter" or "sprk_communication")
+        if (row.LogicalName is "sprk_matter" or "sprk_communication" or CommunicationInternalOnlyFloor.ThreadEntity)
             Pointers.Rows[(row.LogicalName, row.Id)] = row; // one Dataverse: the container resolver reads the same row
         return row;
     }
@@ -419,6 +424,7 @@ internal sealed class InboundMailWorld
             throw DataverseFault(-2147220937, "Cannot insert duplicate key.");
         var stored = Copy(row);
         stored.Id = id;
+        if (!stored.Contains("createdon")) stored["createdon"] = Clock.Now.UtcDateTime;
         if (!stored.Contains("statecode")) stored["statecode"] = new OptionSetValue(0);
         if (!stored.Contains("ownerid")) stored["ownerid"] = new EntityReference("systemuser", TestRecordContainerResolver.PointerWorldBffUser);
         if (!stored.Contains("owningbusinessunit")) stored["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnit);
@@ -581,6 +587,7 @@ internal sealed class InboundMailWorld
         registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(roots);
 
         var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(Clock);
         services.AddScoped<IIdempotencyService>(_ => new IdempotencyService(Cache, NullLogger<IdempotencyService>.Instance, Clock));
         services.AddScoped(_ => Spe());
         services.AddScoped(_ => filter.Object);
@@ -647,7 +654,7 @@ internal sealed class InboundMailWorld
                 return [.. new[] { Match }.Concat(FurtherMatches).OfType<EntityReference>().Select(match => new RungMatch
                 {
                     RegardingFieldName = $"sprk_regarding{match.LogicalName["sprk_".Length..]}", Target = match,
-                    Confidence = 0.6, Provenance = "test", Rung = RungKind.ExplicitReference,
+                    Confidence = MatchConfidence, Provenance = "test", Rung = RungKind.ExplicitReference,
                 })];
             });
 

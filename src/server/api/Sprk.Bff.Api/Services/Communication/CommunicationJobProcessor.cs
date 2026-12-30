@@ -177,9 +177,13 @@ public class CommunicationJobProcessor : BackgroundService
             }
             else if (outcome.Status == JobStatus.Poisoned || job.IsFinalDelivery)
             {
+                // A message an administrator sent again keeps the usual reason, so its e-mail still counts as held (admin-monitoring-list-r1 FR-22).
+                var sentAgain = args.Message.ApplicationProperties.ContainsKey(DeadLetterQueueService.RedriveTimestampProperty);
+                var poisonedReason = sentAgain ? "Poisoned" : outcome.DeadLetterReason ?? "Poisoned";
                 if (await DeadLetterAsync(args,
-                        outcome.Status == JobStatus.Poisoned ? "Poisoned" : "MaxRetriesExceeded",
-                        outcome.ErrorMessage ?? "Job failed after maximum attempts"))
+                        outcome.Status == JobStatus.Poisoned ? poisonedReason : "MaxRetriesExceeded",
+                        outcome.ErrorMessage ?? "Job failed after maximum attempts",
+                        HeldProperties(outcome)))
                 {
                     _logger.LogError(
                         "Communication job {JobId} dead-lettered after {DeliveryCount} deliveries: {Error}",
@@ -218,10 +222,30 @@ public class CommunicationJobProcessor : BackgroundService
         }
     }
 
-    private Task<bool> DeadLetterAsync(ProcessMessageEventArgs args, string reason, string description) =>
+    private Task<bool> DeadLetterAsync(
+        ProcessMessageEventArgs args, string reason, string description, Dictionary<string, object>? properties = null) =>
         JobMessageRetry.TrySettleAsync(
-            () => args.DeadLetterMessageAsync(args.Message, reason, description, args.CancellationToken),
+            () => properties is null
+                ? args.DeadLetterMessageAsync(args.Message, reason, description, args.CancellationToken)
+                : args.DeadLetterMessageAsync(args.Message, properties, reason, description, args.CancellationToken),
             $"dead-letter ({reason})", args.Message, _logger);
+
+    /// <summary>What the list of held e-mails shows beside the message's own fields (admin-monitoring-list-r1 FR-22): a code and an id.</summary>
+    private static Dictionary<string, object>? HeldProperties(JobOutcome outcome)
+    {
+        if (outcome.HeldReason is not { } reason)
+        {
+            return null;
+        }
+
+        var properties = new Dictionary<string, object> { [HeldEmail.ReasonProperty] = reason };
+        if (outcome.HeldCommunicationId is { } communicationId)
+        {
+            properties[HeldEmail.CommunicationIdProperty] = communicationId.ToString("D");
+        }
+
+        return properties;
+    }
 
     private Task ProcessErrorAsync(ProcessErrorEventArgs args)
     {

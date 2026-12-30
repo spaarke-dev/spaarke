@@ -17,12 +17,13 @@ namespace Sprk.Bff.Api.Tests.Shared.Ip;
 internal static class IpFactHarness
 {
     internal static (IpFactSource Source, CallerRecordAccessProbeDouble Probe) SourceFor(
-        IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe, ILogger<IpFactSource>? log = null)
+        IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe, ILogger<IpFactSource>? log = null,
+        IReadOnlySet<Guid>? bffApplicationIds = null)
     {
         var access = probe(scenario);
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
             NullLogger<IpWizardRunWriter>.Instance);
-        return (new IpFactSource(scenario.World.Entities.Object, access, runs, IpReinstatementSamples.Reader(scenario.World.Entities.Object), log ?? NullLogger<IpFactSource>.Instance), access);
+        return (new IpFactSource(scenario.World.Entities.Object, access, runs, IpReinstatementSamples.Reader(scenario.World.Entities.Object, bffApplicationIds: bffApplicationIds), log ?? NullLogger<IpFactSource>.Instance), access);
     }
 
     internal static ClaimsPrincipal UserPrincipal(Guid? oid = null) =>

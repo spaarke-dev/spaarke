@@ -294,7 +294,7 @@ The default list covers every identity surface Spaarke uses. Only change this if
 }
 ```
 
-These four columns appear on every Dataverse table but represent touch-history, not association. Default value covers what every tenant needs.
+These four columns appear on every Dataverse table but represent touch-history, not association. Default value covers what every tenant needs. Three more are always excluded, whether listed or not: `sprk_publishedby`, `sprk_dateschangedby` and `sprk_retiredby` (who published, re-dated or retired a Procedure or a rate card).
 
 ### 3. Per-entity overrides (the common configuration knob)
 

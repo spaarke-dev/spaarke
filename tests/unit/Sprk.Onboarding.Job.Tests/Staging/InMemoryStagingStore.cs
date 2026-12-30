@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using Sprk.Onboarding.Job.Staging;
 
 namespace Sprk.Onboarding.Job.Tests.Staging;
@@ -12,6 +13,36 @@ public sealed class InMemoryStagingStore : IStagingStore
 {
     private readonly object _gate = new();
     private readonly SortedDictionary<string, byte[]> _blobs = new(StringComparer.Ordinal);
+
+    /// <summary>The bytes stored under a whole name, or null.</summary>
+    public byte[]? Stored(string name)
+    {
+        lock (_gate)
+        {
+            return _blobs.GetValueOrDefault(name);
+        }
+    }
+
+    /// <summary>The whole names of everything stored.</summary>
+    public IReadOnlyList<string> Names
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _blobs.Keys];
+            }
+        }
+    }
+
+    /// <summary>Stores bytes under a whole name, past every rule.</summary>
+    public void Plant(string name, byte[] content)
+    {
+        lock (_gate)
+        {
+            _blobs[name] = content;
+        }
+    }
 
     public async Task<long> WriteRowsAsync(
         Guid batchId, StagingArea area, string table, int part,
@@ -138,6 +169,35 @@ public sealed class InMemoryStagingStore : IStagingStore
         {
             return Task.FromResult(_blobs.TryGetValue(blobName, out var bytes) ? BinaryData.FromBytes(bytes) : null);
         }
+    }
+
+    public Task<string> PutValidationReportAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(content);
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.ToMemory().Span));
+        CreateOnly(StagingPaths.ValidationReport(batchId, sha256), content, StagingErrorCodes.ReportExists);
+        return Task.FromResult(sha256);
+    }
+
+    public Task<string> PutPairsFileAsync(Guid batchId, BinaryData content, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(content);
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content.ToMemory().Span));
+        CreateOnly(StagingPaths.PairsFile(batchId, sha256), content, StagingErrorCodes.ReportExists);
+        return Task.FromResult(sha256);
+    }
+
+    public async Task<StagedTextFile> PutTextFileAsync(Guid batchId, Func<Stream, CancellationToken, Task> write, CancellationToken ct = default)
+    {
+        StagingPaths.ValidateBatch(batchId);
+        ArgumentNullException.ThrowIfNull(write);
+        using var buffer = new MemoryStream();
+        await write(buffer, ct);
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(buffer.ToArray()));
+        CreateOnly(StagingPaths.RowsFile(batchId, sha256), BinaryData.FromBytes(buffer.ToArray()), StagingErrorCodes.ReportExists);
+        return new StagedTextFile(StagingPaths.RowsFileName(sha256), sha256);
     }
 
     public Task<bool> AppendLedgerEntryAsync(Guid batchId, string table, string chunkId, BinaryData entry, CancellationToken ct = default)

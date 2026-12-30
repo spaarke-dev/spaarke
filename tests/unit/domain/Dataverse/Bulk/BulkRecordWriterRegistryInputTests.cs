@@ -70,6 +70,22 @@ public class BulkRecordWriterRegistryInputTests
         world.ReadsOf(Matter).Should().Be(1);
     }
 
+    /// <summary>What the mapping came to is there for the counts of a report. The writer fills from the derived values alone.</summary>
+    [Fact]
+    public async Task AFillWithoutDerivedValues_WritesNothing()
+    {
+        var world = WithAnAttorney();
+        var fill = (await world.Decide(NewUnderTheMatter(Event))).Fill!;
+        fill.Fill.Should().Contain(ClientName, "Acme", "the case holds a value that could be written");
+        var fake = Dataverse();
+
+        var result = await WriteAsync(fake, Admitting.Saying(InvariantRowDecision.Accept() with { Fill = fill }), Under(Row));
+
+        result.Rows.Should().ContainSingle(row => row.Status == BulkWriteRowStatus.Created);
+        var sent = fake.Calls.Single().Targets.Single();
+        sent.Attributes.Keys.Should().NotContain(fill.Fill.Keys);
+    }
+
     [Fact]
     public async Task ARow_IsJudgedWithTheSourcesOwnColumns_AndWhatTheCallerAndTheWriterKnow()
     {
@@ -272,7 +288,7 @@ public class BulkRecordWriterRegistryInputTests
     /// <summary>Who a row was created for, and who loads, are not columns of the source: a corrected call is judged, not refused as changed
     /// input.</summary>
     [Theory]
-    [InlineData("the creator is mapped", OwnerCheck.NoSourceCode)]
+    [InlineData("the creator is mapped", OwnerCheck.RefusedCode)]
     [InlineData("the loading identity is stated", UnchangedSinceLoadCheck.UndecidedCode)]
     public async Task ARefusalForWhatTheCallDidNotState_IsNotRecorded_AndTheCorrectedCallLoadsTheRow(string correction, string code)
     {
@@ -554,6 +570,11 @@ public class BulkRecordWriterRegistryInputTests
 
         public static Admitting Everything() => new(null, null);
 
+        /// <summary>Gives every row this decision.</summary>
+        public static Admitting Saying(InvariantRowDecision decision) => new(null, null) { Decision = decision };
+
+        private InvariantRowDecision Decision { get; init; } = InvariantRowDecision.Accept();
+
         public List<InvariantRow> Rows { get; } = [];
 
         public List<InvariantWriteContext> Contexts { get; } = [];
@@ -568,7 +589,7 @@ public class BulkRecordWriterRegistryInputTests
             Rows.AddRange(rows);
             Contexts.Add(context);
             return inner is null
-                ? Task.FromResult<IReadOnlyList<InvariantRowDecision>>([.. rows.Select(_ => InvariantRowDecision.Accept())])
+                ? Task.FromResult<IReadOnlyList<InvariantRowDecision>>([.. rows.Select(_ => Decision)])
                 : inner.EvaluateAsync(tableLogicalName,
                     [.. rows.Select(r => createdBy is null || r.Operation.StoredRow is null ? r : r with { CreatedByBatchId = createdBy })], context, ct);
         }

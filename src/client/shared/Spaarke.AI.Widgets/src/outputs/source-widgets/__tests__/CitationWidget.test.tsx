@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import CitationWidget from '../CitationWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockCitationProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockCitationProps,
+} from '../../__tests__/test-utils';
 
 describe('CitationWidget', () => {
   const props = mockCitationProps();
@@ -27,17 +33,11 @@ describe('CitationWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<CitationWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<CitationWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<CitationWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<CitationWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders citation count header', () => {

@@ -22,11 +22,13 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Execution.Intake;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Connectors;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.ReviewQueue;
 using Xunit;
@@ -90,6 +92,7 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         builder.Services.AddSingleton<IClaimsTransformation>(new CallerClaims(() => Caller));
         builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
         builder.Services.AddRulesModule();
+        builder.Services.AddSingleton(FeedWorld.NewCache()); // the office connectors' lists
         Sources.AddTo(builder.Services);
 
         if (!standIns)
@@ -1216,6 +1219,40 @@ public sealed class ReviewQueueAuthTests : IAsyncLifetime
         Recorder.Recorded.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "500b must-fire: a confirm and a correct on a closed right are 422 with the stable code and write nothing")]
+    [InlineData("confirm")]
+    [InlineData("correct")]
+    public async Task AClosedRight_Is422(string verb)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Recorder.RightRefusal = GateCodes.RightClosed;
+
+        var answer = await DispositionAsync(candidate.Id, verb);
+
+        answer.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCodeOf(answer)).Should().Be("rules.candidate.right_closed");
+        Store.All.Single().Should().Be(candidate);
+        Recorder.Calls.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "500b must-fire: a candidate that waits again says why, on the card and in the list")]
+    [InlineData("action_deleted")]
+    [InlineData("action_not_found")]
+    [InlineData("right_closed")]
+    public async Task ACandidateThatWaitsAgain_SaysWhy(string reason)
+    {
+        var candidate = Seed();
+        Grant(candidate.RightId);
+        Store.Mutate(candidate.Id, c => c with { StopReason = reason, StoppedConfirmation = new StoppedConfirmation(Person, DateTimeOffset.UnixEpoch) });
+
+        var card = await JsonOf(await SendAsync("GET", $"{Queue}/{candidate.Id:D}"));
+        var row = (await JsonOf(await SendAsync("GET", Queue))).GetProperty("items").EnumerateArray().Single();
+
+        card.GetProperty("stopReason").GetString().Should().Be(reason);
+        (row.GetProperty("status").GetString(), row.GetProperty("stopReason").GetString()).Should().Be(("open", reason));
+    }
+
     [Theory(DisplayName = "500b must-fire: the card says why a finishing was stopped; only a decision on that card takes the confirmation over")]
     [InlineData("confirm", "right_changed", "right_changed")]
     [InlineData("confirm", "right_closed", "right_closed")]
@@ -1487,6 +1524,31 @@ public sealed class ReviewQueueAttentionAuthTests : IClassFixture<RulesHostFixtu
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
         (await response.Content.ReadAsStringAsync()).Should().Contain(GateCodes.Unavailable).And.NotContain("\"cases\"");
+    }
+
+    [Fact(DisplayName = "502: an office answer that waits is answered with its candidate id written as null, and with the kind and the right only")]
+    public async Task AnOfficeAnswerThatWaits_HasANullCandidateId()
+    {
+        _fixture.Candidates = new InMemoryCandidateStore();
+        _fixture.CandidateAccess = new FakeCandidateAccess();
+        var right = Guid.NewGuid();
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var lists = scope.ServiceProvider.GetRequiredService<ConnectorCursorStore>();
+        await lists.WriteUnwrittenAsync("uspto-odp", [new ConnectorUnwritten(right, "0123456789abcdef", DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-9))], CancellationToken.None);
+        try
+        {
+            var response = await client.GetAsync(Url);
+            var body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+            JsonDocument.Parse(body).RootElement.GetProperty("cases").GetRawText().Should()
+                .Be($"[{{\"candidateId\":null,\"kind\":\"officeAnswerWaiting\",\"reason\":null,\"rightId\":\"{right:D}\"}}]");
+        }
+        finally
+        {
+            await lists.WriteUnwrittenAsync("uspto-odp", [], CancellationToken.None);
+        }
     }
 
     [Theory(DisplayName = "500b must-fire: a page size or continuation the route does not take is 400")]

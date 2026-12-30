@@ -184,7 +184,7 @@ function Read-Checks {
     foreach ($rt in $RecordTypes) {
         $rows = Get-DvOrNull "sprk_recordtype_refs?`$filter=sprk_recordlogicalname eq '$($rt.LogicalName)'&`$select=sprk_recordtype_refid,sprk_recordtypecode,sprk_regardingfield,sprk_recorddisplaynamefield,sprk_regardingrecordnumberfield,statecode" -Retries 1
         $row = @($rows.value) | Select-Object -First 1
-        if (-not $row) { Report 'MISSING' "record type row $($rt.LogicalName)"; continue }
+        if (-not $row) { Report 'MISSING' "record type row $($rt.LogicalName) (a provisioning or upgrade run seeds it: AppConfigSeed)"; continue }
         if (@($rows.value).Count -ne 1) { Report 'FAIL' "record type $($rt.LogicalName) has $(@($rows.value).Count) rows, expected 1"; continue }
         if ($row.statecode -ne 0 -or $row.sprk_regardingfield -ne $rt.RegardingField -or $row.sprk_recordtypecode -ne $rt.Code -or $row.sprk_recorddisplaynamefield -ne $rt.NameField) {
             Report 'FAIL' "record type $($rt.LogicalName) row differs (code $($row.sprk_recordtypecode), regarding field $($row.sprk_regardingfield), name field $($row.sprk_recorddisplaynamefield), state $($row.statecode))"; continue
@@ -193,7 +193,8 @@ function Read-Checks {
     }
 
     Write-Host '  -- seeder list' -ForegroundColor White
-    if (-not (Test-Path $SeederPath)) { Report 'FAIL' "seeder file not found at $SeederPath" }
+    # The list is a fact of the repository, not of the environment: without a full checkout it is not checked.
+    if (-not (Test-Path $SeederPath)) { Report 'INFO' 'NOT CHECKED: the seeder list needs a full checkout of the repository (src/server is not here)' }
     else {
         $src = Get-Content -Raw $SeederPath
         foreach ($rt in $RecordTypes) {

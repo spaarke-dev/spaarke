@@ -28,10 +28,11 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Intake;
 /// <para><b>Refused rows</b> are looked for among all rows first, so one does not wait for its entry's turn; the turn takes the reason back when the row passes the
 /// check.</para>
 /// <para><b>Reviewers.</b> A definite no is a case. A check that does not answer is none, and leaves an earlier no about the same person.</para>
+/// <para><b>Actions.</b> After that the Actions of confirmed candidates are compared with what was confirmed (<c>CandidateRegisterCheck.Actions.cs</c>).</para>
 /// <para><b>Repeating a run</b> is safe: it writes only entries, each at the version it was read with, and an entry that changed in between is left for its next
 /// turn.</para>
 /// </remarks>
-internal sealed class CandidateRegisterCheck
+internal sealed partial class CandidateRegisterCheck
 {
     /// <summary>The most entries one run writes.</summary>
     internal const int EntriesPerRun = 50;
@@ -97,7 +98,7 @@ internal sealed class CandidateRegisterCheck
             _logger.LogInformation(
                 "[RULES-INTAKE] register check: {Entries} entries, {NotStored} without a stored candidate, {Unknown} not known this time, {Faulted} not written, {NotTold} notices to try again; {WithoutEntry} open candidates without an entry that can be used.",
                 done, notStored, unknown, faulted, notTold, withoutEntry);
-            return faulted + notTold == 0;
+            return await CheckActionsAsync(ct).ConfigureAwait(false) && faulted + notTold == 0;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -213,16 +214,5 @@ internal sealed class CandidateRegisterCheck
     }
 
     /// <summary>Whether a read by id says that the row does not exist. Any other failure is thrown.</summary>
-    private async Task<bool> IsGoneAsync(Guid candidateId, CancellationToken ct)
-    {
-        try
-        {
-            await _dataverse.RetrieveAsync(EngineEventColumns.Table, candidateId, [EngineEventColumns.Table + "id"], ct).ConfigureAwait(false);
-            return false;
-        }
-        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
-        {
-            return true;
-        }
-    }
+    private Task<bool> IsGoneAsync(Guid id, CancellationToken ct) => CandidateActionRecorder.IsGoneAsync(_dataverse, id, ct);
 }

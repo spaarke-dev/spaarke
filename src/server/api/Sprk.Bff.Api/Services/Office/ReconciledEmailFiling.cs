@@ -231,19 +231,18 @@ public sealed class ReconciledEmailFiling
                 {
                     _logger.LogWarning(
                         "Office save filed communication {CommunicationId}, but the core-ancestor re-stamp of what is filed under " +
-                        "it did not finish (failures={Failures} truncated={Truncated}); the reconciliation job repairs it within one " +
-                        "cycle, except Signals and Decision Records while they are report-only there (ontology task 144).",
+                        "it did not finish (failures={Failures} truncated={Truncated}); the reconciliation job repairs it, " +
+                        "unless the table is held back there (ontology task 144).",
                         communicationId, restamp.Failures.Count, restamp.Truncated);
                 }
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(
-                    ex,
                     "Office save filed communication {CommunicationId}, but the core-ancestor re-stamp of what is filed under it " +
-                    "faulted; the filing stands, and the reconciliation job re-stamps them within one cycle, except Signals and " +
-                    "Decision Records while they are report-only there (ontology task 144).",
-                    communicationId);
+                    "faulted ({ExceptionType}); the filing stands, and the reconciliation job repairs them, unless the table is held " +
+                    "back there (ontology task 144).",
+                    communicationId, ex.GetType().Name);
             }
 
             // The one step after every re-file. Never throws; the filing above stands.

@@ -192,6 +192,19 @@ public sealed class TimelineContractTests
         Assert.Equal(projection.Items.Select(i => i.Date).Order(), projection.Items.Select(i => i.Date));
     }
 
+    [Fact(DisplayName = "405am: a right without a renewal rule has its kind by name in the contract, and nothing that is not known about it")]
+    public void NoRenewalRule_HasItsNameInTheContract()
+    {
+        var facts = With(With(InForce("2020-02-18"), "asset.office.st3Code", FactValue.OfText("IT")), "asset.filingType.code", FactValue.OfText("XX-PAT-VAL"));
+
+        var text = Encoding.UTF8.GetString(TimelineJson.Canonical(TimelineProjector.Project(Context(facts, [Maintenance()]), Settings("P10Y", 20))));
+
+        var said = Assert.Single(JsonNode.Parse(text)!["diagnostics"]!.AsArray())!.AsObject();
+        Assert.Equal("NoRenewalRule", said["kind"]!.GetValue<string>());
+        Assert.Contains("(IT, XX-PAT-VAL)", said["message"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.DoesNotContain(said, member => member.Key is "ruleKey" or "memberKey" or "step" or "actionTypeCode" && member.Value is not null);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A filed application with a first office action and the grant expected, the maintenance cycle that follows, and two open non-final blocks.</summary>

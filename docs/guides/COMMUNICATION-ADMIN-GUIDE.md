@@ -276,13 +276,16 @@ filed as usual first; the request comes last and never stops the filing.
 | Automatic reply, out-of-office, bounce, bulk or mailing-list mail (`Precedence`, `List-Id`) | Filed only. Mail that reaches the mailbox through a mailing list is such mail |
 | Sender over the daily cap | Filed only, with a Warning and the metric `Intake.SenderCapExceeded`. The cap is `IntakePipeline__Email__PerSenderDailyCap` (default 20 runs per sender per UTC day). Logs name the sender by a hash, never by address |
 | Email received more than 3 days ago (a new mailbox hands in its whole Inbox) | Filed only, with a Warning |
-| Email that needs a person (below) | Filed only: no review starts. The administrators are told to create its request by hand, once per sender per day, and always when files of it are missing, a part of it may be on a request already or it has no sender; every such email is logged as an Error (query below) |
+| Email that needs a person (below) | Filed only: no review starts. The administrators are told to create its request by hand, once per sender per day (counted apart for each record to repair, below), and always when files of it are missing, a part of it may be on a request already or it has no sender; every such email is logged as an Error (query below) |
 | Our own email (stored as outgoing, or sent from one of our mailboxes) | Filed only |
 
 **An email needs a person when:**
 
 - it, or a stored email it answers, is filed under a secure or restricted record, or may belong to one, or its filing could not be decided
   completely (an email filed before this version counts as such);
+- it, a stored email it answers, or a record that one of them is filed under or may belong to (its thread too) has a regarding record type but no
+  regarding record (`RegardingWithoutRecord`). The alert names that record, once per sender and record per day: complete or clear its regarding,
+  then create the email's request by hand. When one of the other records is restricted, the email counts as the first case;
 - it has more than 20 files, or an attachment that is not a file (an attached email, a link to a file);
 - it is a reply whose sender was not From, To or Cc of the email it answers;
 - it is a reply on a request that is closed, returned or inactive. An email never reopens a request.
@@ -301,7 +304,8 @@ AppTraces
 The request names a requester only when exactly one active contact has the sender's address. Without one, no status emails are sent.
 
 If the administrators get **"Inbound email filed without its intake request"**, the email is filed but its request could not be completed.
-Fix the cause (usually the mailbox's business unit or its container) and resubmit the message from the ingestion queue's dead-letter; it
+Fix the cause (usually the mailbox's business unit or its container) and send the message again (`POST /api/admin/communications/held/{sequenceNumber}/send-again`, see
+"Held inbound e-mails" in `MONITORING-AND-ALERTING-GUIDE.md`); it
 continues where it stopped and never makes a second request, also after more than 3 days (for up to 14 days).
 
 The same holds after any **other** alert about an email at an intake mailbox, when the email was read from the mailbox within 3 days of its

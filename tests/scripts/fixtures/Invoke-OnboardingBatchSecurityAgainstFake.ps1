@@ -16,7 +16,7 @@
     "RUNNER-PROFILE: name", "RUNNER-MEMBER: profile member", "RUNNER-STATUSOPTIONS: count".
 
 .PARAMETER World
-    Done     the world after a complete -Apply. Fresh   before the first one: neither new profile, no sprk_loadedby, nothing secured.
+    Done     the world after a complete -Apply. Fresh   before the first one: neither new profile, none of the four lookups the script creates, nothing secured.
     Members  Fresh, plus the two new profiles with their exact members: ready to secure.
     In all three the scripts that own the person columns have run: these are secured, with the BFF profiles' permissions. The run's person,
     sprk_processingjob.sprk_createdbyperson, is called run_createdbyperson here, in -With and in every RUNNER line.
@@ -115,8 +115,8 @@ if ($World -in 'Done', 'Members') {
     $global:W.Profiles['prof-mig'] = @{ Name = 'Spaarke Onboarding Migration Field Readers'; Users = @('u-mig'); Teams = @() }
 }
 if ($World -eq 'Done') {
-    $global:W.Attrs['sprk_loadedby'] = @{ Type = 'Lookup'; Target = 'systemuser'; Delete = 'Restrict'; Audit = $true }
-    foreach ($c in 'sprk_approval', 'sprk_approvedmappingversion', 'sprk_approvedreporthash', 'sprk_triggerpolicyhash', 'sprk_triggerpolicyrequest', 'sprk_loadedby') {
+    foreach ($c in 'sprk_loadedby', 'sprk_fallbackteam', 'sprk_fallbackteamby', 'sprk_approvedfallbackteam') { $global:W.Attrs[$c] = @{ Type = 'Lookup'; Target = $(if ($c -like '*by') { 'systemuser' } else { 'team' }); Delete = 'Restrict'; Audit = $true } }
+    foreach ($c in 'sprk_approval', 'sprk_approvedmappingversion', 'sprk_approvedreporthash', 'sprk_triggerpolicyhash', 'sprk_triggerpolicyrequest', 'sprk_loadedby', 'sprk_fallbackteam', 'sprk_fallbackteamby', 'sprk_approvedfallbackteam') {
         Set-Secured $c $true; Add-Perm 'prof-writer' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0; Add-Perm 'prof-mig' $c 4 0 0
     }
     foreach ($c in 'sprk_batchstatus', 'sprk_reporthash', 'sprk_mappingversion', 'sprk_triggerpolicy', 'sprk_statuschangedon') { Set-Secured $c $true; Add-Perm 'prof-shared' $c 4 4 4; Add-Perm 'prof-reader' $c 4 0 0 }
@@ -143,9 +143,11 @@ function Edit-World([string]$Names) {
             }
             '^NoColumn:(\w+)$' { $w.Attrs.Remove($Matches[1]); continue }
             '^Type:(\w+):(\w+)$' { $w.Attrs[$Matches[1]].Type = $Matches[2]; continue }
-            '^LoadedByDelete:(\w+)$' { $w.Attrs['sprk_loadedby'].Delete = $Matches[1]; continue }
-            '^LoadedByAuditOff$' { $w.Attrs['sprk_loadedby'].Audit = $false; continue }
-            '^LoadedByTarget:(\w+)$' { $w.Attrs['sprk_loadedby'].Target = $Matches[1]; continue }
+            # The world of an environment where the script ran before it knew the fallback team columns.
+            '^NoFallbackTeam$' { foreach ($c in 'sprk_fallbackteam', 'sprk_fallbackteamby', 'sprk_approvedfallbackteam') { $w.Attrs.Remove($c); foreach ($prof in @($w.Profiles.Keys)) { Remove-Perm $prof $c } }; continue }
+            '^Delete:(\w+):(\w+)$' { $w.Attrs[$Matches[1]].Delete = $Matches[2]; continue }
+            '^AuditOff:(\w+)$' { $w.Attrs[$Matches[1]].Audit = $false; continue }
+            '^Target:(\w+):(\w+)$' { $w.Attrs[$Matches[1]].Target = $Matches[2]; continue }
             '^NoProfile:([\w-]+)$' { $w.Profiles.Remove($Matches[1]); continue }
             '^OtherProfile$' { $w.Profiles['prof-else'] = @{ Name = 'Another profile'; Users = @(); Teams = @() }; continue }
             '^TwinProfile:([\w-]+)$' { $w.Profiles['prof-twin'] = @{ Name = $w.Profiles[$Matches[1]].Name; Users = @(); Teams = @() }; continue }
@@ -254,7 +256,7 @@ function global:Invoke-RestMethod {
         $a = $w.Attrs[$Matches[1]]
         return New-Page ([pscustomobject]@{ SchemaName = 'rel'; ReferencedEntity = $a.Target; CascadeConfiguration = [pscustomobject]@{ Delete = $a.Delete } })
     }
-    if ($p -match "^EntityDefinitions\(LogicalName='(sprk_importbatch|systemuser)'\)\?") { return [pscustomobject]@{ LogicalName = $Matches[1] } }
+    if ($p -match "^EntityDefinitions\(LogicalName='(sprk_importbatch|systemuser|team)'\)\?") { return [pscustomobject]@{ LogicalName = $Matches[1] } }
     if ($p -match '^sprk_importbatches\?') { return New-Page ($w.Batches | ForEach-Object { [pscustomobject]@{ sprk_importbatchid = $_.Id; sprk_batchstatus = $_.Status } }) }
     if ($p -match '^sprk_processingjobs\?.*sprk_jobtype eq 8$') { return New-Page ($w.Runs | ForEach-Object { [pscustomobject]@{ sprk_processingjobid = $_.Id; sprk_status = $_.Status; sprk_idempotencykey = $_.Key } }) }
     if ($p -match '^systemusers\?.*applicationid eq ([\w-]+)$') {
@@ -325,7 +327,7 @@ for ($run = 1; $run -le $Runs; $run++) {
     if ($run -eq 1) { $global:W.FailLeft = 0; Edit-World $After }
 }
 $all | ForEach-Object { "RUNNER-WRITE: $_" }
-foreach ($c in $global:W.Attrs.Keys) { "RUNNER-ATTR: $c$(if ($global:W.Attrs[$c].Secured) { ' secured' })$(if ($c -eq 'sprk_loadedby') { " delete=$($global:W.Attrs[$c].Delete) audit=$(if ($global:W.Attrs[$c].Audit) { 'on' } else { 'off' })" })" }
+foreach ($c in $global:W.Attrs.Keys) { "RUNNER-ATTR: $c$(if ($global:W.Attrs[$c].Secured) { ' secured' })$(if ($c -match '^sprk_(loadedby|(approved)?fallbackteam(by)?)$') { " delete=$($global:W.Attrs[$c].Delete) audit=$(if ($global:W.Attrs[$c].Audit) { 'on' } else { 'off' })" })" }
 $global:W.Perms | ForEach-Object { "RUNNER-PERM: $($_.Prof) $($_.Column) $($_.R)/$($_.C)/$($_.U)" }
 foreach ($k in $global:W.Profiles.Keys) { "RUNNER-PROFILE: $k $($global:W.Profiles[$k].Name)"; foreach ($m in @($global:W.Profiles[$k].Users) + @($global:W.Profiles[$k].Teams)) { if ($m) { "RUNNER-MEMBER: $k $m" } } }
 "RUNNER-STATUSOPTIONS: $($global:W.StatusOptions)"

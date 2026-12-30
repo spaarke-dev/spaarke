@@ -283,6 +283,7 @@ public sealed class RenewalRulePairTests
             ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
             ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
             ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.source"] = FactValue.OfText("DEFAULT"),
         };
         foreach (var test in rule.Match.Tests)
         {

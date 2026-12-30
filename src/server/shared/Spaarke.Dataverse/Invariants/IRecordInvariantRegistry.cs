@@ -1,4 +1,6 @@
 using System.Collections.Frozen;
+using System.Text;
+using System.Text.Json.Serialization;
 using Microsoft.Xrm.Sdk;
 
 namespace Spaarke.Dataverse.Invariants;
@@ -256,7 +258,7 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     /// <summary>
     /// The <c>systemuser</c> the row's legacy creator was mapped to: the person the row is created for, whose business unit's team
     /// owns it when no lookup of the row decides its owner (<see cref="OwnerCheck"/>). Given on an Update too. It is never a column of
-    /// the row. Null when there is none.
+    /// the row. Null when there is none; the BFF then says who owns a row that names nothing.
     /// </summary>
     public Guid? MappedCreatorId { get; init; }
 
@@ -339,6 +341,8 @@ public sealed record InvariantWriteContext
 /// </summary>
 public sealed record InvariantRowDecision
 {
+    private readonly NotCompared<FilingParentFill> _fill;
+
     private InvariantRowDecision(
         bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, object?> derivedValues, bool isLasting = false,
         IReadOnlyDictionary<string, string>? details = null)
@@ -383,6 +387,19 @@ public sealed record InvariantRowDecision
     /// </summary>
     public IReadOnlyDictionary<string, object?> DerivedValues { get; }
 
+    /// <summary>
+    /// What the field mapping of the row came to (<see cref="DerivationResult.Fill"/>), also on a rejected row, for the counts of a report
+    /// (<see cref="FilingParentFillSummary"/>); null when the mapping was not reached. No host writes from it: the writer fills
+    /// <see cref="DerivedValues"/> alone. It holds values of the row, so it is in no text and no JSON of this decision, and it takes no part
+    /// in equality.
+    /// </summary>
+    [JsonIgnore]
+    public FilingParentFill? Fill
+    {
+        get => _fill.Value;
+        internal init => _fill = new(value);
+    }
+
     /// <summary>The row passes every check; <paramref name="derivedValues"/> are filled before it is sent.</summary>
     public static InvariantRowDecision Accept(IReadOnlyDictionary<string, object?>? derivedValues = null) =>
         new(true, null, null, null, derivedValues ?? EmptyValues);
@@ -405,6 +422,14 @@ public sealed record InvariantRowDecision
         Reject(code, column, reason, isLasting: false, details);
 
     private static readonly IReadOnlyDictionary<string, object?> EmptyValues = new Dictionary<string, object?>();
+
+    /// <summary>The members of the text form: all but <see cref="Fill"/>.</summary>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append($"{nameof(IsAccepted)} = {IsAccepted}, {nameof(Code)} = {Code}, {nameof(Column)} = {Column}, {nameof(Reason)} = {Reason}, "
+            + $"{nameof(IsLasting)} = {IsLasting}, {nameof(Details)} = {Details}, {nameof(DerivedValues)} = {DerivedValues}");
+        return true;
+    }
 }
 
 /// <summary>

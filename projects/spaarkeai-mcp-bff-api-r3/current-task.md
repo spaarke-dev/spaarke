@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-24
+> **Last Updated**: 2026-12-29
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
@@ -10,9 +10,23 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Three fixes in ONE new PR (owner, 2026-12-24: "Yes, fix them"): #4621 Chat loop, #4622 new-record lookup, #4623 same-name files. Branch `task/mcp-r3-live-check-fixes` from master. Live checks for 019/039/049 continue after it is on DEV. |
-| **Step** | Code and tests done; two adversarial reviews done and every finding fixed (one known limit: a Graph 5xx after the file was stored can leave a second stored copy). Before the merge of master 03ee285b00: server groups MCP records / documents / MCP / creation+ownership / communication 12,156 passed, client 651 + 108 passed. Still to do on the merged tree: ArchTests, publish size, CVE list. |
-| **Next Action** | (1) ArchTests (take turns), publish size against fresh master, CVE list; push. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH for the commit; never skip the hook. (2) Open the PR, bind it, send the diff to mcp-r2 and uac-r2; uac-r2 agrees on the exact head; tell the release coordinator BEFORE merging (shared client code republishes the Console; BFF first). (3) After the DEV deploy retest Chat, new-record lookup, same-name files. (4) Checks left: refusals (6 files, 12 MB, .zip), light theme, keyboard, ambiguous title, Assigned To change, Console update; large files (message the coordinator first); routing eval with the owner. (5) #4624, 080 docs, 090 wrap-up. |
+| **Task** | Close-out: 049 (live checks), then 080 and 090. Build 110 (`314d0cb403`) is LIVE on DEV with PR #4863 and PR #4870. |
+| **Step** | Routing eval run 1 done 2026-12-29 (`notes/routing-eval-final.md`): show 7/8, create 8/8, controls 0/12 misrouted, update 6/8 (bar 7/8 MISSED). Fix on branch `task/mcp-r3-closeout-2`: `UpdateRecordTool.Description` now tells Copilot to call it for attorney etc., plus a contract test. |
+| **Next Action** | (1) Tests (`UpdateRecordTool`, `Mcp.Records`) green, commit, PR, get mcp-r2 OK (owns `Api/Mcp`), merge when all checks pass. (2) Ask the release coordinator to deploy DEV. (3) Eval run 2: U1-U8 again, U7 in Chat and Cowork. (4) Write up 049 (also 019, 039), 080, 090. |
+| **Build 110 checks 2026-12-29 07:15-07:25 local** | Wording PASS: after Save, "Is that change saved?" is answered yes with the new value and a note that search lags. 30 MB create PASS on files: host hung up at 29.6 s (499), server saved 5 of 5, the form asked again (86 ms), one Finish, PRJ-000059 `ed604f27-b22d-4644-b785-375e3e9c6d2b`. Time still about 30 s. No-file create PRJ-000060 `3a9587c9-c8b4-4491-b630-a07bccb0214c`, 1.2 s. Seen once, cause unknown: Copilot opened the decisions list twice with no user message after the 30 MB create (#4883); not repeated on the short create. |
+| **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
+| **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |
+| **Owner decision 2026-12-29** | A create with about 30 MB of files may take longer than 30 s (NFR-01): ACCEPTED, `notes/decisions.md`. Tell the owner: two unsent Outlook drafts from the eval are in their mailbox (MAT-000127, PRJ-000060). |
+
+DEV retest of PR #4797 (#4272) PASSED everywhere, results sent. Test records: MAT-000130, PRJ-000054, PRJ-000055, PRJ-000057.
+The PR also carries the retest notes from `task/mcp-r3-retest-notes`. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH.
+Cowork file upload in the browser: use the input with id `upload-file-button`; the other one blocks Send.
+
+## Facts for 080, read from code 2026-12-25
+- Model-visible: `spaarke_show_record` (read-only, visibility model+app, card URI), `spaarke_create_record` (create URI) and `spaarke_update_record` (card URI) (write, not destructive, idempotent, no explicit visibility = model+app). App-only: `get_record_card`, `get_record_draft`, `search_record_lookup` (read-only); `commit_record_create`, `save_record_changes` (write, idempotent). All closed-world.
+- Limits: 5 files, 10 MB each, 30 MB total; .pdf .docx .xlsx .eml; draft 4 h; request 48 MiB; result 64 KiB; description shown up to 24,000 bytes; 5 candidates; lookup 20 rows, 5 checks, 10 s; text 2,000 characters; commit and save deadline 4 min.
+- Never editable: Number, Assigned To External, Assigned Attorney 1/2, Assigned Paralegal 1/2, Assigned Law Firm 1/2. Editable: Title, Description, Type, Practice Area, Assigned To.
+- Commit is once per draft, not per key. The form is locked during AI pre-fill (55 s poll). An AI value wins over a typed hint. Files are changed by telling Copilot, not in the window.
 
 ## How to run the live checks
 - The owner signed in (24 December) in the built-in browser. Console: `https://spaarkedev1.crm.dynamics.com/main.aspx?pagetype=webresource&webresourceName=sprk_spaarkeai` (inside the app; the bare web resource has no Xrm). Copilot: `https://copilot.cloud.microsoft/chat`, tab "tab-2"; Chat / Cowork switch is under the message box.
@@ -20,32 +34,22 @@
 - The upload tool cannot reach inside the app's inner frame: set the file with a DataTransfer on the wizard's `input[type=file]` whose accept has `.xlsx`.
 - Logs: PowerShell, `az monitor app-insights query --app 6a76b012-46d9-412f-b4ab-4905658a9559`, single-quoted KQL literals.
 
-## Results so far (2026-12-24)
-| Check | Result |
-|---|---|
-| Console matter, pre-fill from a DOCX | PASS. MAT-000126 (`dca62b2d-8edc-42b9-a23d-5864e7d3b683`), pre-fill 3.8 s, file saved and summarised. Practice Area stayed empty: DEV has no "Litigation" practice area. |
-| Console project, linked and pre-filled | PASS. PRJ-000051 (`eba133db-bc3a-4aae-adee-4ff13447404c`), pre-fill 3.4 s, N:N link 204, filed under MAT-000126 (`sprk_regardingrecordid`, `sprk_accessinheritance`), file saved. About 15 s from Finish to done. |
-| Copilot Chat, show matter | PASS (card right, dark theme). Routing: "Show matter MAT-000126 in Spaarke" picked `spaarke_find_records` once and `spaarke_show_record` once. |
-| Copilot Chat, create | **FAIL, 3 of 3.** After "Allow once" the server answers ok and the form shows for a few seconds; then Copilot asks to run `spaarke_create_record` again with a NEW idempotencyKey and hides the form. Cancel leaves an empty reply; a reload shows an empty reply. No record is created, one unused draft is left per try. |
-| Cowork, create from text | PASS. MAT-000127 (`8138ace8-4fc1-408a-9d65-a7bd99f8b0fb`), created once, creator = the owner, commit 1.8 s. Copilot says "press Create"; the button says "Finish". |
-| Cowork, update | PASS by id: card shows old and new, unticked change turns Save off, "Saved." and the row changed. |
-| Cowork, concurrent change | PASS. "The record changed; ask again.", Save off, the newer text kept. |
-| Cowork, assigned attorney | PASS. Copilot declines and offers Assigned To; no tool call. |
-| Cowork, project from a file | Record PASS: PRJ-000052 (`13b9bf86-4b0d-439c-9209-b672f88405e0`); the whole file arrived (36,856 bytes), pre-fill 4.4 s. File NOT saved: same name already used on PRJ-000051 (#4623). The AI title replaced the requested one (#4624). |
-| Cowork, update from a file | PASS on MAT-000127: file question unanswered keeps Save off; description and file saved (document `72bd9de7-dc67-4607-b906-61d17b88614e`), unticked title left alone. Found by number about 24 minutes after the create. |
-| Copilot Chat, update | **FAIL**, same loop as create. |
-| New record by number or title | **FAIL.** `record.not_found` 1.5 and 3 minutes after the create: `RecordToolSupport.ResolveAsync` looks only in the search index; an id is read directly and works. |
-
-**Chat loop, corrected (see the comment on #4621):** mcp-r2 saw run_playbook ask, run once and not loop on 2026-12-10, so permission + window alone does not explain it. The older reasoning follows.
-
-**Chat loop, first reasoning:** `spaarke_run_playbook` (write + window) and `spaarke_create_task` (write, no window) ran in Chat with NO permission request and did not loop (the account probably has them on "Always allow"; not confirmed). The loop was seen only after "Allow once" on a tool that opens a window. Best explanation: Copilot Chat replays the turn after "Allow once" when the tool opens a window. Not proven: the direct test is "Always allow" on one of our two tools (owner's account setting). Marking the two tools read-only, as `spaarke_compose_email` is, would remove the request: a looser control, owner decides.
-
-**One unexplained save:** 2026-12-24T16:36:34Z, `spaarke_save_record_changes` on MAT-000127 (description). Checked: (a) the owner thought completing a decision may have done it; it does not fit, because the write came through the record card's own save tool, no server code for decisions writes a matter description, and no decision call is logged between 16:20Z and 16:45Z; (b) this session's only click in that window was Approve at 16:36:25Z, then waits; (c) in the code only the Save button's onClick sends it; one repeat did not save. The audit shows the owner's account, which this session's browser also uses, so it cannot tell who pressed. Still unexplained: watch for it in the next checks.
-
-Other test records: task `91d3d155-58b8-41eb-89e4-1c6116bee677` on MAT-000126, one Document Summary run `44ebdb07-...`.
-Issues filed: #4621 Chat loop, #4622 new-record lookup, #4623 same file name, #4624 usability.
+## Results so far
+2026-12-28 21:50-22:02Z, BFF build 108, Cowork unless noted, all PASS:
+- Refusals, no draft opened: 6 files ("At most 5 files can be attached to one draft; 6 were sent."), .zip (`record.file_type_not_allowed`), 12 MB (`record.files_too_large`).
+- Same title (PRJ-000053 and PRJ-000054, both "MCP R3 TEST retest B 1227"): no card, Copilot asked which one, then showed the chosen card.
+- Assigned To on PRJ-000054 set to contact Test User 1, saved from the card by keyboard, read back from Dataverse. Unticking the only change disables Save.
+- Console chat renamed PRJ-000054: saved directly with Undo (by design).
+- Light mode (emulated in the tab): card and create form. Keyboard: create form filled and finished, PRJ-000056 `481960a6-9129-4e52-b7cb-ec2abfef1896`; Tab order right, focus visible.
+- Filed: #4849 (Console replies with sources show raw markdown), #4850 (Copilot says unsaved after Save), #4851 (focus stays on the footer button after Next).
+2026-12-24, all PASS: Console matter and project with pre-fill (3.4-3.8 s), link and filing; show matter in Chat; Cowork create, update, concurrent change ("The record changed; ask again."), assigned attorney declined, project from a file, update from a file.
+2026-12-27 retest of PR #4632 (BFF build 101), all PASS; #4621, #4622, #4623 closed: Chat create and update with one "Allow once" and one server call; a new record by title (about 1 minute old) and by number; same-named files in Cowork create, Console Create Matter and Cowork update (stored as "... 1/2/3.docx").
+Server times: create_record 1.7-2.5 s; update_record 7.2 s; commit 3.5 s (no file), 9.5 s (37 KB); save 0.9 s; show 2.8 s; find_records 4.1 s.
+Not tested live: an email attachment with a repeated name (tests only). Observation, not filed: an update with a file pre-ticks the changes the AI proposes (could go under #4624).
+Unexplained: 2026-12-24T16:36:34Z one `spaarke_save_record_changes` on MAT-000127; only the Save button sends it. Not seen again.
+Test records on DEV (this session's own): MAT-000126 to MAT-000129, PRJ-000051 to PRJ-000053, their documents, task `91d3d155-58b8-41eb-89e4-1c6116bee677`, two Document Summary runs. Also PRJ-000054 to PRJ-000060, MAT-000130, tasks `382613ab-7ba1-44c0-b1f4-7e675b6bb4da` and `988c3cf6-b775-4e6e-be5d-67f640c2aa7b`.
 Cowork file attach: use the FIRST `input[type=file]` (`upload-file-button`), before opening the + menu; the labelled one leaves "Remove attachments to send".
-Browser: set the viewport to 1280x900 first; at the pane's own size clicks inside the window do not land.
+Browser: set the viewport to 1280x900 first; at the pane's own size clicks inside the window do not land. After a page load the Copilot sidebar is open: Chat (485,491), Cowork (545,491), box (740,443). Waits on text do not work there; use fixed waits.
 
 ## Other findings to file
 - The matter lookup in the wizard searches and shows the matter NUMBER only (`Quick Find Active Matters`, `Matter Lookup View` on DEV): a view setting, not our code.
@@ -61,10 +65,10 @@ Browser: set the viewport to 1280x900 first; at the pane's own size clicks insid
 - One local ArchTests run at a time on this PC (system monitor).
 
 ## After the checks
-- Large set (30 MB in 5 files, 30 s limit), 20-page pre-fill timing, #4242 memory, widget polling stop at 55 s, routing eval with the owner.
-- Client fixes: #4588 with #4272 (before customers use this).
+- #4242 memory, latency under load (mcp-r2 wants it), eval run 2.
+- Tell the communication owner: `AttachmentDocumentAssociationRung` also matches `sprk_documentname`, capped at 25 unordered rows (promised to mcp-r2).
 - 080 docs (main session, touches `.claude/`; include 043's reason codes), then 090 wrap-up (`/test-diet`; project CLAUDE.md section 2 names the old single `Mcp.Records.cs` ledger).
-- Open issues: #4242, #4250, #4251, #4258, #4270, #4272, #4273, #4274, #4275, #4586, #4588. gh `project` scope for Board #2.
+- Open issues: #4242, #4250, #4251, #4258, #4270, #4273, #4274, #4275, #4586, #4624, #4633. gh `project` scope for Board #2.
 
 ## Gotchas
 - PR 4566 is merged: new code goes on a new branch from fresh `origin/master`. This branch has master merged in as of 2026-12-24 and carries project notes only.

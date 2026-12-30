@@ -65,6 +65,12 @@ public sealed record TimelineEntry
     /// <summary>The completion date of an actual entry.</summary>
     public string? CompletedDate { get; init; }
 
+    /// <summary>
+    /// For a recorded completion Action of a renewal period only (task 405ad, rule 21): that its outcome was corrected afterwards, or that this could not be
+    /// checked. Computed when it is read; the Action itself is unchanged. Null for every other entry.
+    /// </summary>
+    public TimelineDiagnostic? Correction { get; init; }
+
     /// <summary><c>Computed</c> or <c>Estimated</c>, for a projected entry (how firm its date is).</summary>
     public string? DateBasis { get; init; }
 
@@ -101,8 +107,8 @@ public sealed record TimelineProjectionView(
     JsonElement Diagnostics);
 
 /// <summary>
-/// A caveat every projected timeline carries (task 420, uac-r2 pass 1): a <see cref="Code"/> and a fixed <see cref="Message"/>, the same text for every
-/// caller and every right, never built from what the caller can or cannot see.
+/// A caveat of a timeline (task 420, uac-r2 pass 1), or of one entry (<see cref="TimelineEntry.Correction"/>): a <see cref="Code"/> and a fixed
+/// <see cref="Message"/>, never built from what the caller cannot see.
 /// </summary>
 /// <param name="Code">The stable code (<see cref="TimelineCodes"/>).</param>
 /// <param name="Message">The fixed sentence.</param>
@@ -116,8 +122,28 @@ public sealed record TimelineDiagnostic(string Code, string Message)
     public static TimelineDiagnostic CallerScopedFacts { get; } = new(
         TimelineCodes.CallerScopedFacts, "Computed from the rights you can see; the docket is set by the background run.");
 
-    /// <summary>The caveats of a response: <see cref="CallerScopedFacts"/> when projected items were asked for, otherwise none.</summary>
-    public static IReadOnlyList<TimelineDiagnostic> For(bool includeProjected) => includeProjected ? [CallerScopedFacts] : [];
+    /// <summary>The recorded outcome of the renewal period was corrected after this Action was recorded.</summary>
+    public static TimelineDiagnostic ActionCorrected { get; } = new(
+        TimelineCodes.ActionCorrected, "Corrected: the outcome of this renewal period was changed afterwards.");
+
+    /// <summary>A read faulted, so it is not known whether the Action was corrected.</summary>
+    public static TimelineDiagnostic CorrectionNotRead { get; } = new(
+        TimelineCodes.CorrectionNotRead, "It could not be checked whether this Action was corrected. Try again.");
+
+    /// <summary>The records do not say whether the Action was corrected; another read does not change that.</summary>
+    public static TimelineDiagnostic CorrectionNotKnown { get; } = new(
+        TimelineCodes.CorrectionNotKnown, "It could not be checked whether this Action was corrected.");
+
+    /// <summary>An Action the caller sees could not be checked (its entry says so), so no projected item starts from it.</summary>
+    public static TimelineDiagnostic NextDatesNotChecked { get; } = new(
+        TimelineCodes.NextDatesNotChecked, "The next dates from an Action could not be checked, so they are not shown.");
+
+    /// <summary>
+    /// The caveats of a response when projected items were asked for, otherwise none: <see cref="CallerScopedFacts"/> always, and
+    /// <see cref="NextDatesNotChecked"/> when an Action was left out of the projection because it could not be checked.
+    /// </summary>
+    public static IReadOnlyList<TimelineDiagnostic> For(bool includeProjected, bool nextDatesNotChecked = false) =>
+        !includeProjected ? [] : nextDatesNotChecked ? [CallerScopedFacts, NextDatesNotChecked] : [CallerScopedFacts];
 }
 
 /// <summary>The timeline of one right.</summary>
@@ -127,7 +153,7 @@ public sealed record TimelineDiagnostic(string Code, string Message)
 /// <param name="Entries">The actual Actions and Tasks, and the projected items, in date order (an entry with no date last).</param>
 /// <param name="SuppressedProjected">Projected items left out because a real Task of the same rule and member exists (the real one wins).</param>
 /// <param name="Projection">The projection's bounds, next steps and diagnostics; null when projected items were not asked for.</param>
-/// <param name="Diagnostics">The constant caveat (<see cref="TimelineDiagnostic.CallerScopedFacts"/>) when projected items were asked for; empty otherwise.</param>
+/// <param name="Diagnostics">The caveats (<see cref="TimelineDiagnostic.For"/>) when projected items were asked for; empty otherwise.</param>
 public sealed record RightTimelineResponse(
     Guid RightId,
     string AsOf,
@@ -149,7 +175,7 @@ public sealed record FamilyTimelineMember(Guid RightId, int SuppressedProjected,
 /// <param name="IncludeProjected">Whether projected items were asked for.</param>
 /// <param name="Members">The members the caller may read and that contributed, in right id order.</param>
 /// <param name="Entries">Every member's entries merged in date order; each entry names its right.</param>
-/// <param name="Diagnostics">The constant caveat (<see cref="TimelineDiagnostic.CallerScopedFacts"/>) when projected items were asked for; empty otherwise.</param>
+/// <param name="Diagnostics">The caveats (<see cref="TimelineDiagnostic.For"/>) when projected items were asked for; empty otherwise.</param>
 public sealed record FamilyTimelineResponse(
     Guid FamilyId,
     string AsOf,
@@ -184,6 +210,18 @@ public static class TimelineCodes
 {
     /// <summary>The projection is computed from the facts the caller can read (the constant caveat of every projected timeline).</summary>
     public const string CallerScopedFacts = "rules.timeline.caller_scoped_facts";
+
+    /// <summary>The Action's outcome was corrected afterwards (on its entry).</summary>
+    public const string ActionCorrected = "rules.timeline.action_corrected";
+
+    /// <summary>Whether the Action was corrected could not be read now (on its entry).</summary>
+    public const string CorrectionNotRead = "rules.timeline.correction_not_read";
+
+    /// <summary>Whether the Action was corrected cannot be told from the records (on its entry).</summary>
+    public const string CorrectionNotKnown = "rules.timeline.correction_not_known";
+
+    /// <summary>The projection leaves out an Action that could not be checked.</summary>
+    public const string NextDatesNotChecked = "rules.timeline.next_dates_not_checked";
 
     /// <summary>The right or family is absent or not readable by the caller (the uniform 404).</summary>
     public const string NotFound = "rules.timeline.not_found";

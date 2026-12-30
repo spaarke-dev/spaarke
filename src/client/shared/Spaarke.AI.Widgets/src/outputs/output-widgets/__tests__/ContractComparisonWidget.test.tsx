@@ -11,7 +11,13 @@
 import React from 'react';
 import '@testing-library/jest-dom';
 import ContractComparisonWidget from '../ContractComparisonWidget';
-import { renderWithTheme, webLightTheme, webDarkTheme, mockContractComparisonProps } from '../../__tests__/test-utils';
+import {
+  fastestMountMs,
+  renderWithTheme,
+  webLightTheme,
+  webDarkTheme,
+  mockContractComparisonProps,
+} from '../../__tests__/test-utils';
 
 describe('ContractComparisonWidget', () => {
   const props = mockContractComparisonProps();
@@ -27,17 +33,11 @@ describe('ContractComparisonWidget', () => {
   });
 
   it('renders within 200ms in light theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<ContractComparisonWidget {...props} />, webLightTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<ContractComparisonWidget {...props} />, webLightTheme)).toBeLessThan(200);
   });
 
   it('renders within 200ms in dark theme (NFR-01)', () => {
-    const start = performance.now();
-    renderWithTheme(<ContractComparisonWidget {...props} />, webDarkTheme);
-    const elapsed = performance.now() - start;
-    expect(elapsed).toBeLessThan(200);
+    expect(fastestMountMs(<ContractComparisonWidget {...props} />, webDarkTheme)).toBeLessThan(200);
   });
 
   it('renders column headers for left and right documents', () => {

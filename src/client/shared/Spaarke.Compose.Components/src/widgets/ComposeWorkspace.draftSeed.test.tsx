@@ -16,7 +16,7 @@
  */
 
 import * as React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 if (typeof (globalThis as { ResizeObserver?: unknown }).ResizeObserver === 'undefined') {
@@ -209,5 +209,47 @@ describe('ComposeWorkspace — DEF-08 AI-drafted full-document seed', () => {
     const outputCalls = authenticatedFetchMock.mock.calls.filter(([u]) => String(u).includes('/compose-outputs'));
     // The stored-document Load path wins; the draft-seed effect must not fire its ledger fetch.
     expect(outputCalls).toHaveLength(0);
+  });
+
+  it('tells the host the name of the document it has loaded', async () => {
+    authenticatedFetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { key: 'binding-1@t1', disposition: 'compose', payload: { title: 'Client Letter', body_html: DRAFT_BODY } },
+      ],
+    });
+    const onDocumentLoaded = jest.fn();
+    renderWorkspace({ initialDraftRef: { ledgerRef: 'binding-1@t1', sessionId: 'sess-1' }, onDocumentLoaded });
+    await waitFor(() => expect(onDocumentLoaded).toHaveBeenCalledWith('Client Letter'));
+  });
+
+  it('says that a draft returned without its text could not be loaded, and loads it on "Try again"', async () => {
+    const answer = (row: object) => ({ ok: true, status: 200, json: async () => [{ key: 'binding-1@t1', ...row }] });
+    authenticatedFetchMock.mockResolvedValueOnce(answer({ disposition: 'compose', payload: null, state: 'try-again' }));
+    renderWorkspace({ initialDraftRef: { ledgerRef: 'binding-1@t1', sessionId: 'sess-1' } });
+
+    expect(await screen.findByText('This content could not be loaded just now')).toBeInTheDocument();
+    expect(screen.queryByTestId('compose-workspace-error-empty')).not.toBeInTheDocument();
+    expect(renderAckSignals()).toHaveLength(0);
+
+    authenticatedFetchMock.mockResolvedValueOnce(
+      answer({ disposition: 'compose', payload: { body_html: DRAFT_BODY } })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(editorProps.initialHtml).toBe(DRAFT_BODY));
+    expect(screen.queryByText('This content could not be loaded just now')).not.toBeInTheDocument();
+  });
+
+  it('says that a draft is no longer available, without offering another attempt', async () => {
+    authenticatedFetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => [{ key: 'binding-1@t1', disposition: 'compose', payload: null, state: 'unavailable' }],
+    });
+    renderWorkspace({ initialDraftRef: { ledgerRef: 'binding-1@t1', sessionId: 'sess-1' } });
+
+    expect(await screen.findByText('This content is no longer available to you')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 });

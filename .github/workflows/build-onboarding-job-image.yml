@@ -53,6 +53,7 @@ on:
       - 'src/server/services/Sprk.Onboarding.Job/**'
       - 'src/server/shared/Spaarke.Dataverse/**'
       - 'src/server/shared/Contracts/**'
+      - 'config/onboarding-migration-role.json'
       - 'tests/unit/Sprk.Onboarding.Job.Tests/**'
       - 'docs/data-model/onboarding-canonical-import-format.md'
       - '.github/workflows/build-onboarding-job-image.yml'
@@ -61,6 +62,7 @@ on:
       - 'src/server/services/Sprk.Onboarding.Job/**'
       - 'src/server/shared/Spaarke.Dataverse/**'
       - 'src/server/shared/Contracts/**'
+      - 'config/onboarding-migration-role.json'
       - 'tests/unit/Sprk.Onboarding.Job.Tests/**'
       - 'docs/data-model/onboarding-canonical-import-format.md'
       - '.github/workflows/build-onboarding-job-image.yml'
@@ -79,7 +81,7 @@ permissions:
 
 concurrency:
   group: build-onboarding-job-image-${{ github.ref }}
-  cancel-in-progress: false  # Never cancel an in-flight image push (matches deploy-bff-api.yml convention)
+  cancel-in-progress: false  # Never cancel an in-flight image push (matches publish-bff-artifact.yml convention)
 
 env:
   IMAGE_NAME: sprk-onboarding-job

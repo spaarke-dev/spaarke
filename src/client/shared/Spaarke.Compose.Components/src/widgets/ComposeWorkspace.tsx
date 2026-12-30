@@ -140,6 +140,10 @@ import {
   // Open in Word (web / desktop) through the BFF; moved here from the retired document-operations package
   // (reuse-governance-tightening-r1 task 033).
   useDocumentActions,
+  // Shown in place of a draft the server returned without its text.
+  ContentStateMessage,
+  CONTENT_STATE_MESSAGES,
+  type ContentState,
   type LookupResult,
 } from '@spaarke/ui-components';
 // FR-14 (task 051) — Review Summary toolbar control: shared types + pure email-body formatting for the
@@ -170,7 +174,7 @@ import { ComposeEmptyState } from './ComposeEmptyState';
 import { ComposeConflictDialog } from './ComposeConflictDialog';
 // FR-05 (task 032, spaarkeai-compose-r6): "Apply firm template" dialog — 030 part-merge wiring.
 import { ComposeApplyTemplateDialog } from './ComposeApplyTemplateDialog';
-import { ComposeSaveNameDialog } from './ComposeSaveNameDialog';
+import { ComposeSaveNameDialog, deriveComposeFileName } from './ComposeSaveNameDialog';
 // Return-from-Word re-anchor UX (task 054 — BUILT; mounted here by task 103, gap 3.5).
 import { ComposeReanchorBanner } from './ComposeReanchorBanner';
 import { ComposeExternalChangeBanner } from './ComposeExternalChangeBanner';
@@ -187,13 +191,27 @@ import { composeWorkspaceReducer, INITIAL_STATE } from './ComposeWorkspace.types
 // FR-07(b) (task 010): the non-rotating logical document id — minted once per logical document,
 // persisted client-side, and rehydrated on recovery. Shared key for FR-03 (040) + FR-07 dedup (011).
 import {
+  mintComposeLogicalId,
   startNewComposeLogicalId,
+  persistActiveComposeLogicalId,
   clearActiveComposeLogicalId,
+  keepDraftNoted,
+  seedOfDraft,
+  isDraftStorageKey,
+  isTextOfUpload,
+  BROWSED_FILE_SEED,
   uniquifyForkFileName,
-  recoverActiveComposeLogicalId,
+  composeSeedKey,
+  draftsOfTab,
+  draftToReopen,
+  ledgerSourceOf,
+  type ComposeTabDraft,
 } from './composeIdentity';
 // FR-03 (task 040): CLIENT-ONLY local draft store for draft-safe autosave (localStorage; no BFF).
-import { saveComposeDraft, getComposeDraft, clearComposeDraft } from './composeDraftStore';
+import { clearComposeDraft } from './composeDraftStore';
+import { ComposeOwnDraft, type DraftEditor } from './composeOwnDraft';
+import { ComposeTabDraftNotice, DRAFT_NOT_KEPT_MESSAGE } from './ComposeTabDraftNotice';
+import { ComposeUnsavedWorkContext, useComposeDraftTab } from '../context/composeDraftTab';
 // FR-03/FR-07 (task 010): the canonical identity accessor = the draft-store key. Value import (the
 // sibling `import type` block below is type-only).
 import { getComposeLogicalIdentity } from '../types/compose-contracts';
@@ -618,8 +636,24 @@ export interface ComposeLedgerOutput {
   turn: number;
   /** Always `'compose'`. */
   disposition: string;
-  /** The Compose-owned structured-edit payload. */
+  /** The Compose-owned structured-edit payload. Null when {@link state} is set. */
   payload: ComposeDraftPayload;
+  /** Set when the server returns the entry without its payload: not available to the person, or not loaded just now. */
+  state?: ContentState;
+}
+
+/** The stored document a transient working draft became with its first save. */
+export interface ComposeSavedDocument {
+  sprkDocumentId: string;
+  speDriveItemId: string;
+  speDriveId: string;
+  fileName?: string;
+}
+
+/** The one state to tell the person for several held-back entries: a passing fault first, because trying again may help. */
+function heldBackState(outputs: readonly ComposeLedgerOutput[]): ContentState | null {
+  if (outputs.some(o => o.state === 'try-again')) return 'try-again';
+  return outputs.some(o => o.state) ? 'unavailable' : null;
 }
 
 /**
@@ -963,6 +997,12 @@ export interface ComposeWorkspaceProps {
    * never reimplement).
    */
   activeWorkType?: string;
+
+  /** Called with the file name of a document the editor has loaded, so the host can title its tab. */
+  onDocumentLoaded?: (fileName: string) => void;
+
+  /** Called when a working draft has been saved as a new document: a host that keeps the draft's text can keep the document's ids instead. */
+  onDraftSaved?: (document: ComposeSavedDocument) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -1038,7 +1078,86 @@ const useStyles = makeStyles({
 // Component
 // ---------------------------------------------------------------------------
 
+/**
+ * The editor of one tab or page. It shows what the tab was opened with, or a draft of the tab that the person opened in its
+ * place; changing from one to the other mounts a new editor, so nothing of one document stays behind in another.
+ */
 export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Element {
+  const { initialDocumentRef, initialUploadRef, initialDraftRef } = props;
+  const seed = initialDocumentRef ? '' : composeSeedKey({ upload: initialUploadRef, draft: initialDraftRef });
+  const [view, setView] = React.useState<{ seed: string; opened: ComposeTabDraft | null; number: number }>({
+    seed,
+    opened: null,
+    number: 0,
+  });
+  if (seed !== view.seed) {
+    // Another upload or draft is another document. A blank tab that gets a document, and a draft that was saved as one, stay.
+    setView(seed && view.seed ? { seed, opened: null, number: view.number + 1 } : { ...view, seed });
+  }
+  const showDraft = React.useCallback(
+    (opened: ComposeTabDraft | null): void => setView(now => ({ ...now, opened, number: now.number + 1 })),
+    []
+  );
+  // On a removal React runs the cleanup of the parent first, so an editor knows in its own whether it is only being replaced.
+  const isLeavingRef = React.useRef(false);
+  /** The editor shows a text the tab was not opened with. The tab keeps its own, also when the other one is saved. */
+  const isOtherText = view.opened !== null && (!!initialDocumentRef || (seed !== '' && seed !== view.opened.seed));
+  const { onDraftSaved } = props;
+  const { number } = view;
+  const shownNumberRef = React.useRef(number);
+  shownNumberRef.current = number;
+  const handleDraftSaved = React.useCallback(
+    (saved: ComposeSavedDocument): void => {
+      // A save can end after the tab was given something else.
+      if (isOtherText || number !== shownNumberRef.current) return;
+      // The tab is that document from here on.
+      setView(now => ({ ...now, opened: null }));
+      onDraftSaved?.(saved);
+    },
+    [isOtherText, number, onDraftSaved]
+  );
+  React.useLayoutEffect(() => {
+    isLeavingRef.current = false;
+    return () => {
+      isLeavingRef.current = true;
+    };
+  }, []);
+  return (
+    <ComposeDocumentView
+      key={view.number}
+      {...props}
+      {...(view.opened ? { initialDocumentRef: null, initialUploadRef: null, initialDraftRef: null } : {})}
+      openedDraft={view.opened}
+      canGoBack={isOtherText || (view.opened !== null && isTextOfUpload(seed))}
+      tabSeed={seed}
+      onDraftSaved={handleDraftSaved}
+      onShowDraft={showDraft}
+      isLeavingRef={isLeavingRef}
+    />
+  );
+}
+
+/** One row of a session's ledger, as far as a drafted document needs it. */
+interface LedgerDraftRow {
+  key?: string;
+  payload?: { body_html?: string; title?: string } | null;
+  state?: ContentState;
+}
+
+interface ComposeDocumentViewProps extends ComposeWorkspaceProps {
+  /** The draft of the tab to show in place of what the tab was opened with. */
+  openedDraft: ComposeTabDraft | null;
+  /** The tab was opened with something else than {@link openedDraft}: with another text, or with the file it was typed in. */
+  canGoBack: boolean;
+  /** The {@link composeSeedKey} of what the tab was opened with. */
+  tabSeed: string;
+  /** Show another draft of the tab, or with null what the tab was opened with. */
+  onShowDraft: (draft: ComposeTabDraft | null) => void;
+  /** True once the whole editor is being removed, and not replaced by another one. */
+  isLeavingRef: React.RefObject<boolean>;
+}
+
+function ComposeDocumentView(props: ComposeDocumentViewProps): React.JSX.Element {
   const styles = useStyles();
   const {
     initialDocumentRef,
@@ -1062,6 +1181,13 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
     workspaceTabId,
     isActiveTab = true,
     activeWorkType,
+    onDocumentLoaded,
+    onDraftSaved,
+    openedDraft,
+    canGoBack,
+    tabSeed,
+    onShowDraft,
+    isLeavingRef,
   } = props;
 
   const [state, dispatch] = React.useReducer(composeWorkspaceReducer, INITIAL_STATE);
@@ -1080,6 +1206,20 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
     onReviewedDocumentCreatedRef.current = onReviewedDocumentCreated;
   }, [onReviewedDocumentCreated]);
   const hasReviewFindingsRef = React.useRef<boolean>(false);
+
+  // The tab whose unsaved draft this editor writes and gets back (see `composeDraftTab.ts`).
+  const draftTab = useComposeDraftTab();
+  const draftTabRef = React.useRef(draftTab);
+  draftTabRef.current = draftTab;
+  const reportUnsavedWork = React.useContext(ComposeUnsavedWorkContext);
+  const reportUnsavedWorkRef = React.useRef(reportUnsavedWork);
+  reportUnsavedWorkRef.current = reportUnsavedWork;
+  // What the tab was opened with: a draft started here is given back when the tab is opened with the same again.
+  const seedKey = initialDocumentRef
+    ? ''
+    : (openedDraft?.seed ?? composeSeedKey({ upload: initialUploadRef, draft: initialDraftRef }));
+  const seedKeyRef = React.useRef(seedKey);
+  seedKeyRef.current = seedKey;
 
   // spaarkeai-compose-r2 (multi-Compose-tab): keep the latest active-tab flag in a ref so the
   // async load effects + the single-slot visibility conduit handler (both of which capture their
@@ -1114,6 +1254,16 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
 
   // Imperative editor ref for save (TipTap → DOCX bytes).
   const editorRef = React.useRef<ComposeEditorHandle | null>(null);
+  const seedHtmlRef = React.useRef(state.seedHtml);
+  seedHtmlRef.current = state.seedHtml;
+  /** Every unsaved text of this editor goes to the draft store through here. */
+  const [ownDraft] = React.useState(
+    () =>
+      new ComposeOwnDraft(
+        () => editorRef.current,
+        () => seedHtmlRef.current
+      )
+  );
 
   // -------------------------------------------------------------------------
   // FR-34 D-F3 honest content-render ack (task 071)
@@ -1157,6 +1307,49 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   // the same stored draft). `composeDraftError` surfaces a soft failure without crashing.
   const [lastMaterializedKey, setLastMaterializedKey] = React.useState<string | null>(null);
   const [composeDraftError, setComposeDraftError] = React.useState<string | null>(null);
+  /** The session's ledger holds AI output for this document that the server returned without its payload. */
+  const [heldBackOutput, setHeldBackOutput] = React.useState<ContentState | null>(null);
+  /** The draft this editor was opened for was returned without its text. */
+  const [heldBackSeed, setHeldBackSeed] = React.useState<ContentState | null>(null);
+  const [seedAttempt, setSeedAttempt] = React.useState(0);
+  /** The seeds of the ledger rows that the server returned to the person without a state. */
+  const [readableSeeds, setReadableSeeds] = React.useState<ReadonlySet<string>>(() => new Set());
+  /** The sessions whose ledger rows were asked for. */
+  const askedSessionsRef = React.useRef(new Set<string>());
+  /** The rows of a session's ledger, as the server returns them to the person now. Rejects as `authenticatedFetch` does. */
+  const readLedgerRows = React.useCallback(
+    async (sessionId: string, signal?: AbortSignal): Promise<LedgerDraftRow[]> => {
+      askedSessionsRef.current.add(sessionId);
+      const url = `${bffBaseUrl}/api/ai/chat/sessions/${encodeURIComponent(sessionId)}/compose-outputs`;
+      const keepReadable = (readable: string[]): void =>
+        setReadableSeeds(
+          seeds => new Set([...[...seeds].filter(seed => ledgerSourceOf(seed)?.sessionId !== sessionId), ...readable])
+        );
+      const response = await authenticatedFetch(url, { method: 'GET', signal }).catch((err: unknown) => {
+        // The session is gone, and its rows with it.
+        if (err instanceof ApiError && err.status === 404 && !signal?.aborted) keepReadable([]);
+        throw err;
+      });
+      // GET /compose-outputs → ComposeLedgerOutputDto[]: { key, bindingId, turn, disposition, payload }.
+      // The nested `payload` is passed through opaquely (snake_case body_html preserved).
+      const outputs = (await response.json()) as (LedgerDraftRow | null)[];
+      const rows = Array.isArray(outputs) ? outputs.filter((row): row is LedgerDraftRow => !!row?.key) : [];
+      if (!signal?.aborted) {
+        keepReadable(
+          rows.filter(row => !row.state).map(row => composeSeedKey({ draft: { sessionId, ledgerRef: row.key } }))
+        );
+      }
+      return rows;
+    },
+    [bffBaseUrl]
+  );
+
+  const hostCallbacksRef = React.useRef({ onDocumentLoaded, onDraftSaved });
+  hostCallbacksRef.current = { onDocumentLoaded, onDraftSaved };
+  const loadedFileName = state.status === 'loaded' ? state.documentRef?.fileName : undefined;
+  React.useEffect(() => {
+    if (loadedFileName) hostCallbacksRef.current.onDocumentLoaded?.(loadedFileName);
+  }, [loadedFileName]);
 
   // Banner consolidation (2026-08-19): the pending-redline anchor-failure notice, lifted OUT of
   // ComposeEditor so it renders in the single ComposeBannerStack rail (above the toolbar) instead of a
@@ -1475,7 +1668,10 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           transientKey: payload.sourceFormat === 'pdf' ? mintTransientKey() : undefined,
           // FR-07(b) (task 010): a PDF-sourced load is a transient (create-on-save) document — give it
           // a persisted non-rotating logical id so draft recovery + dedup key off a stable value.
-          composeLogicalId: payload.sourceFormat === 'pdf' ? startNewComposeLogicalId() : undefined,
+          composeLogicalId:
+            payload.sourceFormat === 'pdf'
+              ? startNewComposeLogicalId(draftTabRef.current, seedKeyRef.current)
+              : undefined,
           // FR-09 (task 071): stamp the AUTHORITATIVE drive this doc was loaded from so a later
           // Reload-from-source (requestLoad) fetches from where the doc LIVES, never falling into the
           // `!loadDriveId → reset` blank branch (the R6 D4 root cause). `payload.driveId` is required
@@ -1956,7 +2152,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
               effectiveTransientKey ?? mintTransientKey()
             )
         : null;
-      const forkLogicalId = forkNew ? startNewComposeLogicalId() : undefined;
+      const forkLogicalId = forkNew ? mintComposeLogicalId() : undefined;
       // `saveContainerId` DELETED — issue #858 client cutover (2026-09-01). It read
       // `state.documentRef.containerId ?? containerIdRef.current` and was sent on the create-on-save
       // body; the server no longer accepts a container from the caller (the field is gone from
@@ -2049,6 +2245,8 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       }
 
       dispatch({ kind: 'requestSave' });
+      /** The unsaved draft that becomes a document here. */
+      const savedDraftId = documentRefRef.current?.composeLogicalId;
       // FR-S01 (r8 task 010): did the POST reach a 2xx? Everything after the fetch — response parsing,
       // dispatches, draft cleanup, the editor's `commitSaved()` — runs inside the same `try`, so a throw
       // there would otherwise be reported as "Not saved" for a document the server ALREADY wrote. That is
@@ -2208,6 +2406,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
         //     mapper / mapper returned null) → the TRANSITIONAL op-log shape, completely unchanged:
         //     { content/baselineVersionId, operationLog?, comments, paraIdMap }.
         let requestBody: Record<string, unknown>;
+        let savedFileName = state.documentRef.fileName;
         // FR-S03 (r8 task 012): did THIS save capture a born-in-editor content model? That capture
         // now watermarks the editor instead of clearing its dirty flag, so the post-success
         // `commitSaved()` must fire for it — see the commit gate below. Kept as a plain flag set at
@@ -2219,6 +2418,16 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           // (no retained bytes) renders from the authored content model; an imported transient (has bytes)
           // takes the model shape (task 012) or the transitional op-log shape.
           const bornInEditorRender = !state.docxBytes;
+          const createName =
+            forkDisplayName ??
+            nameOverride ??
+            (pdfSourced
+              ? (state.documentRef.fileName ?? 'document.pdf').replace(/\.pdf$/i, '') + '.docx'
+              : isUntitledDraftName(state.documentRef.fileName)
+                ? autoNameForUnnamedDraft()
+                : (state.documentRef.fileName ?? null));
+          // The tab, the message in the chat and the next save go on under the name the document gets now.
+          if (createName) savedFileName = deriveComposeFileName(createName) || createName;
           // G7 (task 022): `transientKey` = the transient dedup key (repeated create-on-save → ONE record);
           // `forkNew` = the Save-New fork flag (skips dedup → a deliberately new record).
           const createCommon = {
@@ -2239,14 +2448,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
             //  4. the current file name IF it is a real user name (imported .docx keeps its name);
             //  5. an auto-name fallback — NEVER the literal 'Untitled document.docx' placeholder, so
             //     no path (incl. a modal-bypassing background flush) lands an "Untitled" record.
-            displayName:
-              forkDisplayName ??
-              nameOverride ??
-              (pdfSourced
-                ? (state.documentRef.fileName ?? 'document.pdf').replace(/\.pdf$/i, '') + '.docx'
-                : isUntitledDraftName(state.documentRef.fileName)
-                  ? autoNameForUnnamedDraft()
-                  : (state.documentRef.fileName ?? null)),
+            displayName: createName,
             transientKey: effectiveTransientKey,
             forkNew,
             // Task 041 B-MED-3 (operator resolution 2026-08-07, option C): on a PDF-sourced create,
@@ -2489,7 +2691,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           // in chat; the banner's success signal is unaffected.
           notifyComposeSaveCompletedRef.current?.({
             documentRecordId: savedDocumentId,
-            fileName: state.documentRef.fileName,
+            fileName: savedFileName,
           });
         }
 
@@ -2513,10 +2715,10 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           // (never regress to null on success). Omitted on op-log / born-in-editor saves → the reducer
           // keeps whatever base it had.
           contentModel: usedModelPath && importedBuilt ? (payload.contentModel ?? importedBuilt.model) : undefined,
-          // FR-07(a) (task 012): on a Save-New fork, adopt the uniquified fork name + the fresh
-          // task-010 logical id so the forked documentRef reflects the NEW document's identity (a real
-          // fork), not the original's. Undefined on every non-fork save (the reducer keeps existing).
-          fileName: forkDisplayName ?? undefined,
+          // A save that created a document adopts the name it was created with. A Save-New fork also adopts the
+          // fresh task-010 logical id (FR-07(a), task 012), so the documentRef is the NEW document's, not the
+          // original's. Undefined on every save of an existing document (the reducer keeps existing).
+          fileName: isTransientCreate ? savedFileName : undefined,
           composeLogicalId: forkLogicalId,
         });
         // 026-F5 (task 012, r6): save-time degradation warnings are their OWN warning family — the old
@@ -2594,16 +2796,19 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
 
         // FR-07(b) (task 010): a transient draft that just persisted (create-on-save promotion)
         // now has a real sprkDocumentId/speDriveItemId — it is no longer an UNSAVED draft to
-        // recover. Clear the active-draft slot so a later reload does not resurrect it as a blank
+        // recover. Take it off the tab's drafts so a later reload does not resurrect it as a blank
         // draft. Guarded on the mounted doc having carried a transient logical id (a stored-doc
-        // replace-path save has none, so it leaves any other slot untouched).
-        if (state.documentRef?.composeLogicalId) {
-          clearActiveComposeLogicalId();
+        // replace-path save has none). A text that another window wrote under the same id is not in this
+        // document: it stays a draft of the tab.
+        if (savedDraftId) {
+          const draftKey = getComposeLogicalIdentity({ ...state.documentRef, composeLogicalId: savedDraftId });
+          const isOtherThere = ownDraft.hasOther(savedDraftId);
+          if (!isOtherThere) clearActiveComposeLogicalId(savedDraftId, draftTabRef.current);
           // FR-03 (task 040): drop the CLIENT-ONLY local draft for the PRE-save logical id — the doc
           // just persisted (an SPE version now exists), so a later reload must NOT resurrect it as an
           // unsaved draft. Keyed by the same accessor the autosave tick used; scoped so an unrelated
           // document's draft is left intact.
-          clearComposeDraft(getComposeLogicalIdentity(state.documentRef));
+          if (draftKey !== savedDraftId || !isOtherThere) clearComposeDraft(draftKey);
         }
 
         // task 038 (zero-error guardrails): NOW that the save is confirmed (200), commit the persisted
@@ -2650,6 +2855,16 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           editorRef.current?.commitSaved?.();
         }
 
+        const savedDriveId = payload.driveId ?? saveDriveId;
+        if (isTransientCreate && payload.documentRecordId && payload.documentSpeId && savedDriveId) {
+          hostCallbacksRef.current.onDraftSaved?.({
+            sprkDocumentId: payload.documentRecordId,
+            speDriveItemId: payload.documentSpeId,
+            speDriveId: savedDriveId,
+            fileName: savedFileName,
+          });
+        }
+
         // FR-05 (task 100, gap 1.8): once a transient draft is persisted as a NEW sprk_document,
         // let the host write any chosen parent association (associate() no-ops on "none"). The
         // document already exists, so an association failure is NOT a save failure.
@@ -2677,7 +2892,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
             await onReviewedDocumentCreatedRef.current?.(
               payload.documentRecordId,
               state.sessionId,
-              forkDisplayName ?? state.documentRef?.fileName ?? 'Document'
+              savedFileName ?? 'Document'
             );
           } catch (analysisErr) {
             // eslint-disable-next-line no-console
@@ -2787,6 +3002,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       // Task 041 review B-LOW-1: the PDF create-on-save routing reads this — listed explicitly
       // (previously masked by documentRef replacing on every sourceFormat transition).
       state.sourceFormat,
+      ownDraft,
       bffBaseUrl,
       effectiveDriveId,
       tenantId,
@@ -3603,9 +3819,13 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
         // below already routes the 404 ("nothing drafted yet") as a silent no-op.
 
         const outputs = (await response.json()) as ComposeLedgerOutput[];
-        const composeOutputs = Array.isArray(outputs)
-          ? outputs.filter(o => o.disposition === 'compose' && o.payload)
-          : [];
+        const composeEntries = Array.isArray(outputs) ? outputs.filter(o => o.disposition === 'compose') : [];
+        const composeOutputs = composeEntries.filter(o => !!(o.payload as ComposeDraftPayload | null | undefined));
+        // Say so when the entry asked for, or on a reopen any entry, came back without its payload.
+        const heldBack = heldBackState(
+          targetLedgerRef ? composeEntries.filter(o => o.key === targetLedgerRef) : composeEntries
+        );
+        if (!targetLedgerRef || heldBack) setHeldBackOutput(heldBack);
 
         if (targetLedgerRef) {
           // TARGETED — a specific known stored output (Flow-5 signal, or a duplicate-signal test).
@@ -3647,6 +3867,8 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           reviewSummarySessionRef.current = state.sessionId;
         }
 
+        const draftId = getComposeLogicalIdentity(documentRefRef.current);
+        const isUnchanged = ownDraft.isUnchanged(draftId);
         const findingsOutputs = composeOutputs.filter(isFindingsShapedComposeOutput);
         const editOutputs = composeOutputs.filter(o => !isFindingsShapedComposeOutput(o));
 
@@ -3665,13 +3887,15 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
             materializeEditOutput(editor, latestEdit, 'replay');
           }
         }
+        // What the ledger puts in at every load belongs to the load: it is not an edit of the draft.
+        if (isUnchanged) ownDraft.setUnchanged(draftId);
 
         // Task 032 (128KB budget, Leg B) — degraded-restore detection: the read-projection shows ZERO
         // findings-shaped outputs for this session. If a same-tab marker says a prior review placed
         // N>0 findings, the entry clearly existed once and is now silently gone (the ADR-040
         // truncation-marker skip, `ChatEndpoints.ProjectComposeOutputs`) — surface a visible notice
         // rather than a silent empty panel.
-        if (findingsOutputs.length === 0) {
+        if (findingsOutputs.length === 0 && !heldBack) {
           const marker = readReviewFindingsMarker(state.sessionId);
           if (marker && marker.count > 0) {
             setReviewFindingsDegraded({ expectedCount: marker.count, reason: 'skipped' });
@@ -3697,6 +3921,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       materializeSingleOutput,
       materializeFindingsOutput,
       materializeEditOutput,
+      ownDraft,
     ]
   );
 
@@ -3861,7 +4086,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       // id-less `{ speDriveItemId: '' }` sentinel that historically skipped dedup.
       const fallbackRef: ComposeDocumentRef = state.documentRef ?? {
         speDriveItemId: '',
-        composeLogicalId: startNewComposeLogicalId(),
+        composeLogicalId: startNewComposeLogicalId(draftTabRef.current, seedKeyRef.current),
       };
       dispatch({ kind: 'pendingAssistantInsert', payload: toAssistantInsertPayload(event, fallbackRef) });
     },
@@ -4117,6 +4342,80 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   // `hasTransientDraft`'s condition below (kept LOCAL here — `hasTransientDraft`
   // itself is computed later in render order, so duplicating the two-line
   // predicate is cheaper than reordering a widely-referenced derived const).
+  const documentRefRef = React.useRef(state.documentRef);
+  documentRefRef.current = state.documentRef;
+  /** The editor was opened with a text that is in no file and in no session ledger. */
+  const isTextOnlyHereRef = React.useRef(false);
+  isTextOnlyHereRef.current = openedDraft !== null || (!initialUploadRef && !!initialDraftRef?.html);
+  /**
+   * Write `html`, which the editor shows, as the unsaved draft `id` of the tab. When it was changed here, and another window has
+   * written another text there, that one stays, and this one goes on as a draft of its own. Returns the id it has in the store, or
+   * null when the store did not take it.
+   */
+  const writeDraftOfTab = React.useCallback(
+    (id: string, html: string, fileName?: string): string | null => {
+      if (ownDraft.isUnchanged(id) || !ownDraft.hasOther(id)) {
+        const isWritten = ownDraft.write(id, html, fileName);
+        keepDraftNoted(id, draftTabRef.current);
+        return isWritten ? id : null;
+      }
+      const seed = seedOfDraft(id, draftTabRef.current);
+      const ownId = mintComposeLogicalId();
+      if (!ownDraft.write(ownId, html, fileName)) return null;
+      // Without a known source it is that of the opened draft, or else of the tab (`seedKey`).
+      persistActiveComposeLogicalId(ownId, draftTabRef.current, seed ?? seedKeyRef.current);
+      if (documentRefRef.current) documentRefRef.current = { ...documentRefRef.current, composeLogicalId: ownId };
+      dispatch({ kind: 'draftIdChanged', from: id, to: ownId });
+      return ownId;
+    },
+    [ownDraft]
+  );
+  /**
+   * Write what the editor shows as an unsaved draft of the tab, now: what was typed, and without that a text that is only here.
+   * False when the tab would not get it back. Text that another window wrote later stays in its place.
+   */
+  const keepAsDraftOfTab = React.useCallback((): boolean => {
+    const editor = editorRef.current;
+    if (!editor) return true;
+    const { composeLogicalId: id, speDriveItemId, fileName } = documentRefRef.current ?? {};
+    const isInDrafts = (draftId = id): boolean =>
+      draftsOfTab(draftTabRef.current).some(({ logicalId }) => logicalId === draftId);
+    if (!editor.isDirty() && (speDriveItemId || !isTextOnlyHereRef.current || isInDrafts())) return true;
+    const html = (editor as DraftEditor).getDraftHtml?.();
+    if (!id || speDriveItemId || typeof html !== 'string') return false;
+    const writtenId = writeDraftOfTab(id, html, fileName);
+    reportUnsavedWorkRef.current?.(true, writtenId ?? id);
+    return writtenId !== null && isInDrafts(writtenId);
+  }, [writeDraftOfTab]);
+
+  // Another window can have the same draft open. This one shows the newer text when it hears of it, or comes to the front, as long as
+  // nobody typed in it here. A file keeps its own content, because a draft is HTML without the file's formatting (ADR-049). A newer
+  // text that is not shown is offered with the other drafts of the tab.
+  const [draftStoreChanges, setDraftStoreChanges] = React.useState(0);
+  const canShowNewerRef = React.useRef(false);
+  canShowNewerRef.current = state.status === 'loaded' && state.docxBytes === null && !state.documentRef?.speDriveItemId;
+  React.useEffect(() => {
+    const showNewerText = (): void => {
+      if (canShowNewerRef.current) ownDraft.showNewer(documentRefRef.current?.composeLogicalId);
+      setDraftStoreChanges(count => count + 1);
+    };
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') showNewerText();
+    };
+    // The browser sends this event to every window but the one that wrote.
+    const onStorage = ({ key }: StorageEvent): void => {
+      if (key === null || isDraftStorageKey(key)) showNewerText();
+    };
+    window.addEventListener('focus', showNewerText);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('focus', showNewerText);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [ownDraft]);
+
   const hasUnsavedWorkRef = React.useRef(false);
   hasUnsavedWorkRef.current =
     state.status === 'loaded' && !!state.documentRef && (isDirty || !state.documentRef.speDriveItemId);
@@ -4129,11 +4428,21 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   // by the time its cleanup ran (the child's ref was already detached), so `triggerSave`'s internal
   // `if (!editorRef.current) return;` guard silently no-opped — the flush never fired. Swapping to
   // `useLayoutEffect` fixed it: `editorRef.current` is still the live handle at cleanup time.
+  //
+  // When another document takes the editor's place in the same tab, the text stays an unsaved draft of the tab and is not saved
+  // as a document; only text that cannot be kept that way is.
   React.useLayoutEffect(() => {
     return () => {
-      if (hasUnsavedWorkRef.current) {
-        void triggerSaveRef.current();
-      }
+      if (!hasUnsavedWorkRef.current) return;
+      const isLeaving = isLeavingRef.current;
+      const isKept =
+        isLeaving && !(draftAutosaveMirrorRef.current.enabled && editorRef.current?.isDirty())
+          ? false
+          : keepAsDraftOfTab();
+      // A save as a document takes the draft away, so it is not made of a text that has a newer one from another window. That one is
+      // in the draft store under the same id, also when the person closes the tab here.
+      const isReplaced = ownDraft.isReplaced(documentRefRef.current?.composeLogicalId);
+      if ((isLeaving || !isKept) && !isReplaced) void triggerSaveRef.current();
     };
     // Intentionally fire-once (mount/unmount only) — reads the latest state via
     // `hasUnsavedWorkRef`/`triggerSaveRef`, not via this effect's own deps.
@@ -4149,20 +4458,21 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   React.useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent): void => {
       if (!hasUnsavedWorkRef.current) return;
+      if (draftAutosaveMirrorRef.current.enabled && editorRef.current?.isDirty()) keepAsDraftOfTab();
       e.preventDefault();
       // Legacy Chrome/Firefox still require a non-empty `returnValue` to show the native prompt.
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
+  }, [keepAsDraftOfTab]);
 
   // -------------------------------------------------------------------------
   // FR-03 (task 040) — draft-safe autosave (CLIENT-ONLY local draft store)
   // -------------------------------------------------------------------------
   // A dirty-only ~15s tick snapshots the editor HTML to localStorage, keyed by the task-010 logical
   // id, so a crash / tab-close / navigation never loses unsaved work. NFR-03 (the task-040 escalation
-  // trigger): this path is fully separate from the server save — it calls ONLY `saveComposeDraft`
+  // trigger): this path is fully separate from the server save — it calls ONLY `ComposeOwnDraft.write`
   // (localStorage), never `authenticatedFetch`, so it can never create an SPE version per tick. The
   // SPE version is appended EXCLUSIVELY by an explicit Save (`triggerSave`).
   //
@@ -4193,7 +4503,11 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       const html = handle.getDraftHtml?.();
       if (typeof html !== 'string') return;
       // CLIENT-ONLY write — localStorage, never the BFF (NFR-03).
-      saveComposeDraft(logicalId, html, fileName);
+      // Text that was not changed here does not replace the stored draft (`composeOwnDraft.ts`).
+      // A stored document is found by its own id; any other text only by the note that ties it to the tab.
+      if (logicalId === documentRefRef.current?.composeLogicalId) {
+        reportUnsavedWorkRef.current?.(true, writeDraftOfTab(logicalId, html, fileName) ?? logicalId);
+      } else ownDraft.write(logicalId, html, fileName);
     }, COMPOSE_DRAFT_AUTOSAVE_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
     // Re-arm only when the loaded/unloaded status flips; live inputs ride the mirror ref.
@@ -4339,7 +4653,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
             // sends it so repeated saves target ONE record (no duplicate mint).
             transientKey: mintTransientKey(),
             // FR-07(b) (task 010): mint+persist the non-rotating logical id for this new Browse document.
-            composeLogicalId: startNewComposeLogicalId(),
+            composeLogicalId: startNewComposeLogicalId(draftTabRef.current, seedKeyRef.current || BROWSED_FILE_SEED),
           });
           // A freshly Browse-mounted file is unsaved by definition — mark dirty so Save
           // (create-on-save, task 013) is enabled immediately.
@@ -4390,7 +4704,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       // G7 (task 022): transient dedup key for this born-in-editor mount.
       transientKey: mintTransientKey(),
       // FR-07(b) (task 010): mint+persist the non-rotating logical id for this born-in-editor document.
-      composeLogicalId: startNewComposeLogicalId(),
+      composeLogicalId: startNewComposeLogicalId(draftTabRef.current, seedKeyRef.current),
     });
     // A freshly-created born-in-editor doc is unsaved by definition — enable Save (create-on-save).
     setIsDirty(true);
@@ -4429,10 +4743,11 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
         docxBytes: state.docxBytes,
         fileName: state.documentRef?.fileName,
         documentSessionId: state.sessionId,
+        sourceDocumentId: state.documentRef?.speDriveItemId || undefined,
         visible,
       });
     },
-    [state.status, state.docxBytes, state.documentRef?.fileName, state.sessionId]
+    [state.status, state.docxBytes, state.documentRef?.fileName, state.documentRef?.speDriveItemId, state.sessionId]
   );
   useRegisterComposeVisibilityHandler(handleComposeVisibilityChange);
 
@@ -4526,6 +4841,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       // Wave 3 Part 2: the stored document's loaded session id IS its document session (keyed
       // DocumentId+MatterId) — register it so a typed revise/draft routes into THIS doc session.
       documentSessionId: state.sessionId,
+      sourceDocumentId: speDriveItemId,
     });
     // registerActiveDocumentRef is a stable ref; excluded from deps intentionally.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4539,8 +4855,9 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   // dispatches `tab_change` / `active_widget_changed` on the `workspace` channel), re-register THIS
   // tab's document as the session's active document — most-recent-active-wins — so
   // ChatSession.ActiveDocument.DocumentSessionId re-points to the viewed tab and BindingCapabilityTool
-  // routes a typed revise/draft here. Reuses the Part-2 registration conduit (the host dedups the
-  // upload → pointer-only re-assert; no duplicate ChatSessionFile). NO new bus event (ADR-030): the
+  // routes a typed revise/draft here. Reuses the Part-2 registration conduit (the host sends the bytes
+  // once per page load and only re-points after that; after a reload it sends them again, and the server
+  // keeps one entry for a stored document, named by sourceDocumentId). NO new bus event (ADR-030): the
   // existing tab_change discriminant is the signal. Gated on a loaded document with a real document
   // session id, and only when the newly-active tab is a Compose tab.
   usePaneEvent('workspace', (event: WorkspacePaneEvent): void => {
@@ -4569,8 +4886,38 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       docxBytes: state.docxBytes,
       fileName: state.documentRef?.fileName,
       documentSessionId: state.sessionId,
+      sourceDocumentId: state.documentRef?.speDriveItemId || undefined,
     });
   });
+
+  // -------------------------------------------------------------------------
+  // The tab's own unsaved draft comes before what the tab was opened with
+  // -------------------------------------------------------------------------
+  // A reload opens the tab with the same drafted text again. What the person has written since is a draft of the tab, started from
+  // the same: the doors for drafted text and the blank tab mount that draft, and their own content only when there is none. The
+  // recovered logical id is reused, so the draft keeps its identity. An uploaded file is always mounted itself: a draft is HTML,
+  // and a save from HTML makes a new document without the file's formatting (ADR-049). `ComposeTabDraftNotice` offers the draft.
+  // A draft that was started from a ledger row is mounted only after the server has returned that row.
+  const mountOwnDraft = (sessionId?: string): boolean => {
+    const drafts = draftsOfTab(draftTabRef.current);
+    const draft = openedDraft
+      ? (drafts.find(({ logicalId }) => logicalId === openedDraft.logicalId) ?? openedDraft)
+      : draftToReopen(draftTabRef.current, seedKeyRef.current);
+    if (!draft) return false;
+    setSearchResolvedDriveId(null);
+    dispatch({
+      kind: 'mountDraftHtml',
+      html: draft.html,
+      fileName: draft.fileName,
+      containerId: containerIdRef.current,
+      sessionId: sessionId ?? mintDocumentSessionId(),
+      transientKey: mintTransientKey(),
+      composeLogicalId: draft.logicalId,
+    });
+    // A recovered draft is unsaved by definition — mark dirty so Save (create-on-save) is enabled.
+    setIsDirty(true);
+    return true;
+  };
 
   // -------------------------------------------------------------------------
   // FR-03 (task 012) — transient upload-mount
@@ -4673,7 +5020,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           // G7 (task 022): transient dedup key for this assistant-upload mount.
           transientKey: mintTransientKey(),
           // FR-07(b) (task 010): mint+persist the non-rotating logical id for this uploaded document.
-          composeLogicalId: startNewComposeLogicalId(),
+          composeLogicalId: startNewComposeLogicalId(draftTabRef.current, seedKeyRef.current),
         });
         // A freshly-mounted upload is unsaved by definition — mark dirty so Save
         // (create-on-save, task 013) is enabled immediately.
@@ -4684,8 +5031,9 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
         // upload-mount door did NOT, so a chat-uploaded doc auto-mounted for "revise this document"
         // never established the routing target and a subsequent typed/chip revise fell back to the
         // chat session (narrated as prose instead of redlined). `requestUploadMount` already set
-        // state.sessionId to `uploadRef.sessionId`; thread that same id. The host dedups the upload
-        // (pointer-only re-assert; no duplicate ChatSessionFile). No-op on a standalone mount.
+        // state.sessionId to `uploadRef.sessionId`; thread that same id. An upload mount has no stored
+        // document to name, so the host's in-page memory is all that keeps it from being sent again:
+        // after a reload it adds another entry. No-op on a standalone mount.
         // spaarkeai-compose-r2 (multi-Compose-tab): only the ACTIVE tab's instance auto-claims the
         // session's active document — an inactive instance finishing its upload load must not steal
         // active-doc from the viewed tab; it re-registers via the tab_change effect on activation.
@@ -4738,6 +5086,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
     if (state.status !== 'empty' && state.status !== 'error') return;
 
     // Part B: inline html — mount directly, no fetch.
+    if (!ledgerSourceOf(seedKeyRef.current) && mountOwnDraft()) return;
     if (typeof initialDraftRef.html === 'string' && initialDraftRef.html.length > 0) {
       setSearchResolvedDriveId(null);
       // Item 6 (UAT round-4): mint a document session id so a later "Draft alternative" (or any
@@ -4753,7 +5102,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
         // G7 (task 022): transient dedup key for this inline (Part B) draft mount.
         transientKey: mintTransientKey(),
         // FR-07(b) (task 010): mint+persist the non-rotating logical id for this inline draft document.
-        composeLogicalId: startNewComposeLogicalId(),
+        composeLogicalId: startNewComposeLogicalId(draftTabRef.current, seedKeyRef.current),
       });
       setIsDirty(true);
       return;
@@ -4774,24 +5123,21 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
     const ac = new AbortController();
     // Enter the loading spinner WITHOUT a documentRef (reuses the upload-mount transition) so the
     // stored-document Load effect stays inert — this effect owns the mount.
+    setHeldBackSeed(null);
     dispatch({ kind: 'requestUploadMount', sessionId: draftSessionId });
 
     (async () => {
       try {
-        const url = `${bffBaseUrl}/api/ai/chat/sessions/${encodeURIComponent(draftSessionId)}/compose-outputs`;
-        const response = await authenticatedFetch(url, { method: 'GET', signal: ac.signal });
-        // FR-S09 sweep (r8 task 016): the unreachable "defensive" guard is DELETED — the catch below
-        // already carries the 404 copy, and two descriptions of one contract drift apart.
-
-        // GET /compose-outputs → ComposeLedgerOutputDto[]: { key, bindingId, turn, disposition, payload }.
-        // The nested `payload` is passed through opaquely (snake_case body_html preserved).
-        const outputs = (await response.json()) as Array<{
-          key?: string;
-          payload?: { body_html?: string; title?: string };
-        }>;
-        const match = Array.isArray(outputs) ? outputs.find(o => o?.key === ledgerRef) : undefined;
+        const match = (await readLedgerRows(draftSessionId, ac.signal)).find(row => row.key === ledgerRef);
         const bodyHtml = match?.payload?.body_html;
         if (ac.signal.aborted) return;
+        if (match?.state) {
+          setHeldBackSeed(match.state);
+          dispatch({ kind: 'loadFailed', errorMessage: CONTENT_STATE_MESSAGES[match.state] });
+          return;
+        }
+        // The source is readable: what the person has written since comes before the drafted text.
+        if (match && mountOwnDraft(draftSessionId)) return;
         if (typeof bodyHtml !== 'string' || bodyHtml.length === 0) {
           dispatch({
             kind: 'loadFailed',
@@ -4816,7 +5162,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           // G7 (task 022): transient dedup key for this ledger-resolved (Part A) draft mount.
           transientKey: mintTransientKey(),
           // FR-07(b) (task 010): mint+persist the non-rotating logical id for this ledger-resolved draft.
-          composeLogicalId: startNewComposeLogicalId(),
+          composeLogicalId: startNewComposeLogicalId(draftTabRef.current, seedKeyRef.current),
         });
         // A freshly-seeded draft is unsaved by definition — mark dirty so Save (create-on-save) is
         // enabled immediately.
@@ -4835,22 +5181,21 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
           });
           return;
         }
-        const message = err instanceof Error ? err.message : String(err);
-        dispatch({ kind: 'loadFailed', errorMessage: `Failed to load the drafted document: ${message}` });
+        // Whether the source is readable is not known: nothing of the draft is shown until the server has answered.
+        setHeldBackSeed('try-again');
+        dispatch({ kind: 'loadFailed', errorMessage: CONTENT_STATE_MESSAGES['try-again'] });
       }
     })();
 
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialDraftRef?.ledgerRef, initialDraftRef?.sessionId, initialDraftRef?.html, bffBaseUrl]);
+  }, [initialDraftRef?.ledgerRef, initialDraftRef?.sessionId, initialDraftRef?.html, bffBaseUrl, seedAttempt]);
 
   // -------------------------------------------------------------------------
   // FR-03 (task 040) — recover a CLIENT-ONLY local draft on reopen/crash
   // -------------------------------------------------------------------------
-  // When the workspace opens with NO real mount door (no stored-doc / upload / draft-seed prop) and a
-  // prior session left a persisted active draft, re-seed that draft into the editor via the SAME
-  // `mountDraftHtml` born-in-editor path the blank/template/AI-draft mounts use — reusing the
-  // RECOVERED logical id (never minting a fresh one) so identity + dedup stay stable across the reload.
+  // When the workspace opens with NO real mount door (no stored-doc / upload / draft-seed prop) and
+  // the signed-in person left an unsaved draft in THIS tab, `mountOwnDraft` gives it back.
   //
   // Scope kept minimal + non-destructive for task 040: recovery runs ONLY when no server document is
   // being mounted (the `initial*Ref` guard), so it can never clobber a loaded server doc. The
@@ -4859,23 +5204,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
     if (state.status !== 'empty' && state.status !== 'error') return;
     // A real mount door (stored-doc / upload / draft-seed) owns the mount — defer to it, never recover.
     if (initialDocumentRef || initialUploadRef || initialDraftRef) return;
-    const recoveredId = recoverActiveComposeLogicalId();
-    if (!recoveredId) return;
-    const draft = getComposeDraft(recoveredId);
-    if (!draft || draft.html.length === 0) return;
-    setSearchResolvedDriveId(null);
-    dispatch({
-      kind: 'mountDraftHtml',
-      html: draft.html,
-      fileName: draft.fileName,
-      containerId: containerIdRef.current,
-      sessionId: mintDocumentSessionId(),
-      transientKey: mintTransientKey(),
-      // Reuse the RECOVERED logical id so the rehydrated draft keeps its identity (do NOT mint fresh).
-      composeLogicalId: recoveredId,
-    });
-    // A recovered draft is unsaved by definition — mark dirty so Save (create-on-save) is enabled.
-    setIsDirty(true);
+    mountOwnDraft();
     // Fire-once on mount; the prop-guard (not deps) enforces "real mount doors win".
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -4974,6 +5303,84 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   const hasSaveConfiguration = bffBaseUrl.length > 0 && !!tenantId;
   const hasUnsavedWorkToSave = isDirty || hasTransientDraft;
   const canSaveNow = !isSavingNow && hasSaveConfiguration && hasUnsavedWorkToSave;
+  const openDraftId = state.documentRef?.composeLogicalId;
+  const shownDraftId = state.documentRef?.speDriveItemId ? undefined : openDraftId;
+
+  // Unsaved text of this tab that is not in the editor: written before the tab was opened with something else, or in another window.
+  // The draft that "Go back" leads to is not offered a second time, but it counts as more text of the tab.
+  const { otherDrafts, hasMoreText } = React.useMemo(
+    () => {
+      const ownDraftId =
+        canGoBack && !isTextOfUpload(tabSeed) && tabSeed !== '' ? draftToReopen(draftTab, tabSeed)?.logicalId : undefined;
+      const drafts = draftsOfTab(draftTab).filter(
+        ({ logicalId, seed }) =>
+          (logicalId !== shownDraftId || ownDraft.hasOther(logicalId)) &&
+          logicalId !== ownDraftId &&
+          (!ledgerSourceOf(seed) || readableSeeds.has(seed))
+      );
+      return { otherDrafts: drafts, hasMoreText: ownDraftId !== undefined || drafts.length > 0 };
+    },
+    // The list is read again when the editor shows something else, after a save, and when a newer text was looked for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [draftTab, shownDraftId, state.status, canGoBack, tabSeed, readableSeeds, draftStoreChanges]
+  );
+  React.useEffect(() => {
+    reportUnsavedWorkRef.current?.(hasUnsavedWorkToSave, shownDraftId, hasMoreText);
+    return () => reportUnsavedWorkRef.current?.(false, undefined, false);
+  }, [hasUnsavedWorkToSave, shownDraftId, hasMoreText]);
+  // A draft of the tab that was started from a ledger row is offered once the server has returned that row.
+  React.useEffect(() => {
+    if (!bffBaseUrl || state.status === 'loading') return;
+    const asked = askedSessionsRef.current;
+    const sessions = new Set(draftsOfTab(draftTab).flatMap(({ seed }) => ledgerSourceOf(seed)?.sessionId ?? []));
+    const unasked = [...sessions].filter(sessionId => !asked.has(sessionId));
+    if (unasked.length === 0) return;
+    const ac = new AbortController();
+    const open = new Set(unasked);
+    for (const sessionId of unasked) {
+      readLedgerRows(sessionId, ac.signal).then(
+        () => open.delete(sessionId),
+        () => asked.delete(sessionId) // asked again when the editor shows something else
+      );
+    }
+    return () => {
+      ac.abort();
+      open.forEach(sessionId => asked.delete(sessionId));
+    };
+  }, [draftTab, bffBaseUrl, state.status, readLedgerRows]);
+  // A file from the person's computer is not kept: after a reload the editor shows the text that was typed in it.
+  const isShownAsText = !!openDraftId && state.docxBytes === null && !state.documentRef?.speDriveItemId;
+  const textOfBrowsedFile = React.useMemo(
+    () =>
+      (isShownAsText &&
+        draftsOfTab(draftTab).find(({ logicalId, seed }) => logicalId === openDraftId && seed === BROWSED_FILE_SEED)) ||
+      null,
+    [draftTab, openDraftId, isShownAsText]
+  );
+  /** Why the last draft that was asked for is not shown. */
+  const [draftSwitchProblem, setDraftSwitchProblem] = React.useState<string | null>(null);
+  /** The source of a draft that was asked for is being read: what is asked for meanwhile is not done. */
+  const isAskingForDraftRef = React.useRef(false);
+  const showDraft = async (draft: ComposeTabDraft | null): Promise<void> => {
+    if (isAskingForDraftRef.current) return;
+    const source = draft && ledgerSourceOf(draft.seed);
+    if (source) {
+      isAskingForDraftRef.current = true;
+      const rows = await readLedgerRows(source.sessionId).catch((err: unknown) =>
+        err instanceof ApiError && err.status === 404 ? [] : null
+      );
+      isAskingForDraftRef.current = false;
+      const row = rows?.find(({ key }) => key === source.ledgerRef);
+      const state = rows ? (row ? row.state : 'unavailable') : 'try-again';
+      if (state) {
+        setDraftSwitchProblem(CONTENT_STATE_MESSAGES[state]);
+        return;
+      }
+    }
+    const isKept = keepAsDraftOfTab();
+    setDraftSwitchProblem(isKept ? null : DRAFT_NOT_KEPT_MESSAGE);
+    if (isKept) onShowDraft(draft);
+  };
   // ...and the disabled button explains itself rather than just being grey.
   const saveDisabledReason = isSavingNow
     ? undefined // the toolbar already renders "Saving…" for this case
@@ -5031,6 +5438,7 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
   // Render
   // -------------------------------------------------------------------------
   const showEditor = state.status === 'loaded' || state.status === 'saving';
+  const isOpenedWithContent = !!(initialDocumentRef || initialUploadRef || initialDraftRef);
 
   return (
     <div
@@ -5068,6 +5476,19 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
         aria-hidden="true"
         tabIndex={-1}
       />
+
+      {state.status === 'loaded' || state.status === 'saving' || state.status === 'error' || !isOpenedWithContent ? (
+        <ComposeTabDraftNotice
+          drafts={otherDrafts}
+          openedDraft={canGoBack ? openedDraft : textOfBrowsedFile}
+          canGoBack={canGoBack}
+          isOpenedDraftSaved={!!state.documentRef?.speDriveItemId}
+          problem={draftSwitchProblem}
+          isDisabled={isSavingNow}
+          onOpen={draft => void showDraft(draft)}
+          onGoBack={() => void showDraft(null)}
+        />
+      ) : null}
 
       {/* Empty state — Path A/B picker */}
       {state.status === 'empty' ? (
@@ -5242,6 +5663,8 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
             pendingRedlineError={pendingRedlineError}
             onClearRedlineError={() => editorRef.current?.clearRedlineError()}
             composeDraftError={composeDraftError}
+            heldBackOutput={heldBackOutput}
+            onLoadHeldBackOutput={() => void materializeComposeDraftFromLedger()}
             memoActionMessage={memoActionMessage}
             changeSummaryMessage={changeSummaryMessage}
             wordActionError={wordActionError}
@@ -5712,7 +6135,10 @@ export function ComposeWorkspace(props: ComposeWorkspaceProps): React.JSX.Elemen
       />
 
       {/* Error state — load failed; no document loaded */}
-      {state.status === 'error' ? (
+      {state.status === 'error' && heldBackSeed ? (
+        <ContentStateMessage state={heldBackSeed} onTryAgain={() => setSeedAttempt(n => n + 1)} />
+      ) : null}
+      {state.status === 'error' && !heldBackSeed ? (
         <div className={styles.bannerStack} data-testid="compose-workspace-error-empty" role="alert">
           <MessageBar intent="error">
             <MessageBarBody>

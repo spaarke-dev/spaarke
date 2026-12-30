@@ -38,7 +38,7 @@ public static class OnboardingAdminModule
         services.AddScoped<OnboardingCapabilityAuthority>();
         services.AddScoped<OnboardingApprovalService>();
 
-        // Task 048: the one creator of import batches and writer of their trigger policy request (scoped: the resolver it takes is).
+        // Task 048: the one creator of import batches and writer of their trigger policy request and fallback team (scoped: the resolver it takes is).
         services.AddScoped<OnboardingBatchCreateService>();
 
         // Task 015 slice 4e-2: the owner answers. Scoped: one instance answers one call and keeps its lookups for it only.
@@ -46,6 +46,9 @@ public static class OnboardingAdminModule
 
         // Task 035: the person answers. Scoped for the same reason.
         services.AddScoped<PersonAnswersService>();
+
+        // Task 034: a person confirms the matches of a batch. Scoped: per request, like the record probe it takes.
+        services.AddScoped<MatchConfirmationService>();
 
         // Task 063: the batch signal sender (Released; task 062 calls it). A concrete (ADR-010); the queue name is the one setting, validated at
         // start. It sends through the existing JobSubmissionService, so there is no new package and no new background work.

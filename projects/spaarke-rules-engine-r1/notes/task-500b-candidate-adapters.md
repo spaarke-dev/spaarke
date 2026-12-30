@@ -59,7 +59,7 @@ The engine takes them as two Actions. A Task's key holds the id of its source Ac
 - The evaluate job takes an Action for a candidate's only when its id is the one derived from the candidate in its claim, its origin is System and this application created it on nobody's behalf, all from columns it read. Any other Action is checked as before, at no extra read.
 - It then reads the candidate as the application (the column metadata and one query) and compares: confirmed or corrected by a person in the payload, this Action's id or none yet, and the same type, date and right.
 - Different: `rules.evaluate.candidate_mismatch`, final, with a review item that says `moved` or `not_as_confirmed`; `EvaluateActionJobHandler.CandidateMismatchText` has the words of each. The candidate cannot be read: `rules.evaluate.candidate_unavailable`, retried. Nothing is planned, and the Tasks that are there stay. An Action that is put back is evaluated by its next job.
-- A recalculation does not read candidates yet: it answers `rules.recalc.base_date_mismatch` for a candidate's Action. The registration of slice 2b waits for that part, and for the screen that shows the review item.
+- A recalculation compares a candidate's Action with its candidate too, and reads the candidates of all its Actions once. Not as confirmed: `rules.recalc.candidate_mismatch`, counted as an error. Not readable: `rules.recalc.candidate_unavailable`, the job is tried again and stores nothing.
 
 ### Dates that are entered on the right
 
@@ -182,6 +182,28 @@ Owner decision 2026-12-27: the responsible person on the right's matter reviews 
 | `IpRightParents` | `WatchedRightReader`'s own read and walk | It is that code, moved; that class decides what goes to an office | A second copy of the walk with its own bound |
 | `reviewerState` on the card | `ownerId`, `needsOwner` | Two values cannot say "not known" | A card claims that a reviewer is missing, or is right, when neither was checked |
 
+## A confirmed Action that is moved or changed
+
+The evaluation refuses such an Action, so no Tasks are made from it. Before, only the review item of the run said so, which no screen reads. Now it is a case on the attention list, and the confirmer and the reviewer get a notice.
+
+- **First news.** The evaluation that refuses it writes the reason on the candidate's register entry. If that write faults, the evaluation is tried again (`rules.evaluate.candidate_unavailable`), so a refusal for good is on the list. The next run of the check tells the people.
+- **Safety net.** `CandidateRegisterCheck.Actions.cs`: each run takes the entries with a difference, and the finished entries that were not written for a day, the longest waiting first, at most 50 of each. So a change after the Tasks were made is found too. What happens to those Tasks is not decided here.
+- **What it compares.** What the evaluation compares, with the same code (`CandidateActionCheck`), on the type, date and right the Action has now. An Action with no right counts as moved.
+- **Which right.** The case and the notice name the right the candidate was confirmed for, never the one the Action is on now.
+- **Told once** per reason. After the Action was as confirmed in between, a new difference is told anew (`ActionRestored` counts that).
+- **A deleted Action** is neither a case nor a notice here, and ends the case it had.
+- **Not known** (a read faults, a row is not read whole, a query does not find what a read by id does not call missing): nothing is added and nothing ends.
+- **The run's log line** gives how many were compared and how long ago the oldest was compared before. Finished candidates only become more. When that age grows from run to run, 50 is too small.
+- **Limits.** A finished candidate without a register entry that can be used is not compared; an evaluation that refuses its Action logs an error. Finished candidates that were dismissed take their turn too, at the cost of one query for all of a run.
+
+### Component justification of this part (root CLAUDE.md section 11)
+
+| New surface | Existing | Extension | Without it |
+|---|---|---|---|
+| Case kind `actionNotAsConfirmed`, notice kind `candidate-action-changed` | The other kinds of the same list and envelope | They are more values of both; no route, setting, job, table or column | Nobody learns that a confirmed Action has no Tasks |
+| `ActionMismatch`, `ActionRestored`, `ActionCheckedAt` on the register entry | `CheckedAt`, `EventNotTold` | More members of the same record; `CheckedAt` is about the candidate's row | The list has no source, a second change is not told, and the age is not known |
+| `CompareRowAsync`, `ActionsToCheckAsync`, the second pass of the check | `CompareAsync`, `CandidatesToCheckAsync` | They use the same comparison and the same rows; the existing query leaves finished entries out | A change after the evaluation is never found |
+
 ## The version of the card, and a stopped confirmation
 
 Before, a decision applied to what was stored when it arrived, also when a source or a colleague had changed the candidate after the card was opened. Now the card gives `version`, and confirm, correct, reassign and dismiss need it.
@@ -229,7 +251,7 @@ Component justification: the adapters replace the existing stand-ins and need no
 
 - **Entry.** Each candidate has one `sprk_processingjob` row of the rules evaluation job type, named `Rules candidate {id}`, written by `RunRecorder.Candidate.cs` only. It holds ids, codes and states: the candidate, the right, whether the row was stored, when it was last checked, and the cases below. It has no lookup to the event and no text, number or date of the right. Its id comes from the candidate's id.
 - **Trust.** An entry is used only when the application alone created and last changed it.
-- **Order.** Entry opened, candidate created, entry marked stored; the write that finishes the candidate closes the entry in the same transaction. When the entry cannot be opened there is no candidate, and the caller tries again later. When the entry cannot take part in the finished write, the candidate is written alone.
+- **Order.** Owner decided, entry opened, candidate created, entry marked stored; the write that finishes the candidate closes the entry in the same transaction. When the owner cannot be decided there is no entry and no candidate. When the entry cannot be opened there is no candidate, and the caller tries again later. When the entry cannot take part in the finished write, the candidate is written alone.
 - **After an interruption.** Opened but not created: counted in the log, and closed after an hour. Created but not marked: marked by the check. Finished but not closed: closed by the check. A check that is interrupted writes nothing by halves; the next run finds the same.
 - **Check.** `CandidateRegisterCheck` runs after the resumer in the same job. A run takes the 50 entries that were written longest ago and writes each, so every entry has its turn. Refused rows are looked for among all rows first, at most 200 written per run.
 - **An open candidate without an entry that can be used** (the entry is gone, renamed, of another type, changed by somebody else, or closed) would not be missed if its row were deleted. The check counts them in its log line, and `CasesAsync` sets its one flag, `LeftOut`, without a case or a number. The scan that already looks for refused rows gives the ids; the entries are read after the rows. A candidate created in between has its entry, because the entry is opened first. For one without an open entry the row is read once more, and a finished or deleted one is not counted.
@@ -244,8 +266,10 @@ Component justification: the adapters replace the existing stand-ins and need no
 | `rowRefused` | the reason of `CandidateRow.Check` | the entry, for its right | the row passes the check |
 | `reviewerCannotRead` | none | the entry | the reviewer can read the right, or is another person |
 | `eventNotTold` | none | the entry (`RunCandidate.EventNotTold`) | it stays |
+| `actionNotAsConfirmed` | `moved`, `not_as_confirmed` | the entry (`RunCandidate.ActionMismatch`) | the Action is as confirmed again, or is deleted |
+| `officeAnswerWaiting` | none; it has no candidate id | the office connectors' lists of answers that could not be written, after more than 7 days (task 502) | an answer is written, the right is no longer watched, or its number changed |
 
-- **Route.** `GET /api/rules/review-queue/attention`, gated like the labelled examples and paged by candidate. A case is listed when the caller can read its right. `notAllShown` is one flag for the whole list and is the same on every page.
+- **Route.** `GET /api/rules/review-queue/attention`, gated like the labelled examples and paged by candidate, or by right where a case has none. A case is listed when the caller can read its right. `notAllShown` is one flag for the whole list and is the same on every page.
 - **Confirming a stopped candidate again** stores the person and time of that confirmation, clears the reason and begins the tries again.
 - **Other readers of the table.** The job status, the intake's runs, the onboarding's stage runs and the readers of rules runs do not take an entry; the secure child reconciler, the repair pass and the core stamps do not read the table. `CandidateRegisterTests.Readers.cs` holds one test for each.
 
@@ -262,13 +286,14 @@ It is in the BFF for the reasons under "BFF placement justification". The check 
 
 ## Slice 2b: notices
 
-`CandidateNotifier` tells people through `RulesNoticeDelivery` (ADR-047). It is registered whatever the setting says; while the setting is off nothing calls it with a candidate. A notice names the right, no rule, and one of three kinds. The kinds and their texts are constants of `RulesNoticeEnvelope`. No notice says a reason, a date, a number, a code, a band or a method, and none says which of the right's candidates it is about.
+`CandidateNotifier` tells people through `RulesNoticeDelivery` (ADR-047). It is registered whatever the setting says; while the setting is off nothing calls it with a candidate. A notice names the right, no rule, and one of four kinds. The kinds and their texts are constants of `RulesNoticeEnvelope`. No notice says a reason, a date, a number, a code, a band or a method, and none says which of the right's candidates it is about.
 
 | Kind | To | Sent by |
 |---|---|---|
 | `candidate-stopped` | the confirmer and the reviewer | `CandidateResumer`, at the end of each run, from what is stored |
 | `candidate-deleted` | the reviewer the register entry names | `CandidateRegisterCheck`, after the write that records it and at each later turn of the entry |
 | `candidate-event-joined` | the decider and the reviewer | `ConnectorPoller`, before the event is marked seen |
+| `candidate-action-changed` | the confirmer and the reviewer | `CandidateRegisterCheck`, after the write that records it and in each later run while it lasts |
 
 - **Each person.** Already told (the outbox row exists): one read and nothing else. Otherwise `CanUserReadAsync` now, then the delivery with its own checks. A person in both roles gets one notice. A fault about one person does not stop the other and is tried again; the one who was told gets no second notice.
 - **Answer.** Told: at least one person was. Nobody can be told: everybody is a definite no, or there is nobody. Not known: nobody was told and there was a fault.
@@ -284,10 +309,11 @@ It is in the BFF for the reasons under "BFF placement justification". The check 
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `notAllShown` on the attention list | Something is not in the list: a case of a right you cannot open, an open candidate whose register entry is gone, renamed, closed or changed by somebody else, or more rows than one read takes | Ask a docketing administrator who can open more rights. For the other causes, look for the warnings of the check's last run in the log; they give the count or the ids. Do not edit entries or candidates by hand: a changed one is not trusted again |
+| `notAllShown` on the attention list | Something is not in the list: a case of a right you cannot open, an open candidate whose register entry is gone, renamed, closed or changed by somebody else, more rows than one read takes, or more office answers that wait than their list holds | Ask a docketing administrator who can open more rights. For the other causes, look for the warnings of the check's last run in the log; they give the count or the ids. Do not edit entries or candidates by hand: a changed one is not trusted again |
 | A log line that names an event that holds the key of a candidate, or a refused candidate row | A row looks like a candidate or holds its key, and is not one the application wrote unchanged. While it is there, candidates of that key, or for a refused row of that right, are not stored | Open the row by the id in the line. An event that a person made with the candidate type gets its right type. A candidate that somebody changed cannot be used again: enter its event as an Action first, then delete the row |
+| `actionNotAsConfirmed` on the attention list | The Action of a confirmed candidate was moved to another right, or its type or date was changed. No Tasks are made from it; Tasks made before are still there | `moved`: move the Action back, and record a new one on the right it belongs to. `not_as_confirmed`: delete the Action (its Tasks are deleted with it) and record it by hand |
 | `nobodyTold` above 0 in a poll's result | An event joined a decided candidate, and neither the decider nor the reviewer can open the right | Give the right a reviewer who can open it; the next poll tells them |
-| `rules.candidate.earlier_correction` | Another correction was stored first and stands | Open the recorded Action and change it there |
+| `rules.candidate.earlier_correction` | Another correction was stored first and stands | Open the recorded Action. If it is wrong, delete it and record it by hand; no Tasks are made from a changed one |
 
 ### Component justification of this part (root CLAUDE.md section 11)
 
@@ -354,7 +380,7 @@ The engine's own row check refuses a candidate as "not an engine row", in every 
 
 `EventReaderInventoryGuardTests` lists every server file that names the table with what it does with a candidate. A new file fails until it is listed, and so does one more line that names the table in a listed file. Six readers leave the type out by its code and keep an event without a type code: the event list of the API, the timeline of a right, the external access reads, the matter summary, the To Do scan and the rules of the predicate compiler. The other lists ask for something a candidate does not have.
 
-`RenewalPeriodTaskGuard.FindAsync` reads all engine rows of a right. A row with a candidate's own stamps, unchanged (`CandidateRow.HasCandidateStamps`), that does not concern the period is no longer logged and counted as refused. The look-up reads the seal check's columns only, so it does not need `sprk_candidatepayload` or `sprk_candidatefinished` to exist. A row that may concern the period is handled first, as before.
+`RenewalPeriodTaskGuard.FindAsync` reads all engine rows of a right. A row with a candidate's own stamps, unchanged (`CandidateRow.HasCandidateStamps`), that does not concern the period is no longer logged and counted as refused. The look-up reads the seal check's columns and the row's state only (task 405ah), so it does not need `sprk_candidatepayload` or `sprk_candidatefinished` to exist. A row that may concern the period is handled first, as before.
 
 ### Engine route
 
@@ -373,7 +399,7 @@ The engine's own row check refuses a candidate as "not an engine row", in every 
 ## Left by slice 1
 
 - Done with the register: rows that the check refuses are cases on the attention list, by id and reason.
-- `EngineRunKind` 10 is used by a branch that is not merged. When both are in, `EngineEventWriter.UpdateAsync` refuses both kinds.
+- Done with the merge of the IP module's work branch: `EngineRunKind` 10 is `NoticeEnd`, and `EngineEventWriter.UpdateAsync` refuses it and `Intake`.
 
 ## Component justification (root CLAUDE.md section 11)
 

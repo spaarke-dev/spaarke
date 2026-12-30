@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>E-mail for Critical alerts</title>
+    <phase>3 More producers and e-mail</phase>
+    <gate>after 017</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags bff-api and auth</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Sends mail; the recipient checks apply</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017</deps>
+    <tags>bff-api, backend, auth</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Send a Critical alert also by e-mail, once per opening, to the people who pass the same checks as for the bell.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>A Critical alert reaches each allowed recipient by bell and e-mail; a Warning sends no e-mail.</goal>
+  <context>
+    <background>The owner chose bell first and e-mail for Critical in step 2 (design.md §10, decision 4). Requirements: FR-25.</background>
+    <relevant-files>
+      <file role="new">tests/integration/data-mutation/SystemAlerts/SystemAlertEmailTests.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertRecipients.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertOptions.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Registration/RegistrationEmailService.cs</file>
+      <file role="canonical-reference">.claude/patterns/api/send-email-integration.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">Step 1 review and merge</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="FR-25">The e-mail uses CommunicationService.SendAsync, to the recipients that task 013 allowed in the same call; the checks are not repeated in another form. One mail per person, so addresses are not shown to each other.</constraint>
+    <constraint source="NFR-01">Subject and body come from the alert code, with the link to the row. No name of a client, matter, person or document.</constraint>
+    <constraint source="NFR-02">The mails fall under the same 30 seconds as the bells. A failed mail stops neither the bells nor the other mails.</constraint>
+    <constraint source="project">No production alert code is Critical yet: the tests use a test code. This task makes no existing code Critical.</constraint>
+    <constraint source="CLAUDE.md §10">This task states the placement in the pull request: in the BFF, for the reasons in design.md §9 (.claude/constraints/bff-extensions.md). It measures the publish size against a fresh build of master (limit 60 MB; expected change under 0.1 MB), adds no package and brings no new HIGH vulnerability.</constraint>
+    <constraint source="ADR-015">Every log line, row and message this task writes holds fixed texts, codes, technical ids and totals only. No exception message goes into a row or a message; a log line may carry the exception object, as elsewhere in the BFF.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/api/send-email-integration.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-047-notification-action-spine.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="CommunicationService.cs" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs">Reference to follow for this task</pattern>
+      <pattern name="RegistrationEmailService.cs" location="src/server/api/Sprk.Bff.Api/Services/Registration/RegistrationEmailService.cs">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read SendAsync and one app-only caller of it.</step>
+    <step order="2">Add the mail after the bells.</step>
+    <step order="3">Write the tests; measure the publish size.</step>
+    <step order="4">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="5">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <escalation>
+    <trigger>Ask for the owner's approval before making an existing alert code Critical or adding a sender mailbox, because both change what people receive or need a setting only the owner can give. Finish the sending code meanwhile.</trigger>
+  </escalation>
+  <justification>
+    <existing>.claude/patterns/CAPABILITY-INDEX.md; CommunicationService is reused, only a test file is new</existing>
+    <extension>Yes for the code: this task extends SystemAlertService. The test file has no existing neighbour.</extension>
+    <cost-of-doing-nothing>A Critical problem is seen only by someone who has the app open.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/SystemAlerts/SystemAlertService.cs</output>
+    <output type="test">tests/integration/data-mutation/SystemAlerts/SystemAlertEmailTests.cs</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">A Critical opening sends one mail per allowed person; a repeat sends none.</criterion>
+    <criterion testable="true">Negative: Warning and Information send none, and a person who fails a check gets none.</criterion>
+    <criterion testable="true">One failed mail does not stop the others.</criterion>
+    <criterion testable="true">The pull request states both publish sizes, the change and the zip tool; there is no new HIGH vulnerability.</criterion>
+    <criterion testable="true">Test scope: cover the criteria above and nothing more; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <notes>Choices in notes/021-critical-email.md. No alert code is Critical yet. uac-r2 reads the recipients and the address rule before the merge.
+rework: fix-round-1 task 021</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

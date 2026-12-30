@@ -7,18 +7,24 @@
 //   2. a fault, or an "unknown" answer a fail-closed veto is built from, is never remembered — even within the request;
 //   3. a grant write (InvalidateGrantSetsAsync, which every grant writer calls) makes the next composition read again;
 //   4. the three compositions run concurrently and build exactly the principal the sequential compositions build;
-//   5. two contacts composed in one request each get their own answers (every subject-level key carries the contact).
+//   5. two contacts composed in one request each get their own answers (every subject-level key carries the contact);
+//   6. #4817: the contact's standing grant, and each conferring organization's, are read once per request.
 
 using System.Collections.Concurrent;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Membership;
+using Sprk.Bff.Api.Services.Ai.Membership.Models;
+using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Tests.AccessControl;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Infrastructure.ExternalAccess.AccessibleRecordSetTestFactory;
 
@@ -473,6 +479,271 @@ public sealed class RequestAccessMemoTests
         world.NoAccess.OrganizationChunkQueriesFor(ContactB).Should().Be(bReadsPastMarker);
     }
 
+    // ─────────────────────────────────────────────────────────────────────
+    // 6. #4817 — standing grants: one read per subject per request, only proven answers shared
+    // ─────────────────────────────────────────────────────────────────────
+
+    private static readonly Guid FirmC = Guid.Parse("48170000-0000-4000-8000-0000000000f3");
+    private static readonly Guid EndedFirm = Guid.Parse("48170000-0000-4000-8000-0000000000f4");
+
+    private static readonly string[] AllTypes = [ProjectEntity, MatterEntity, WorkAssignmentEntity];
+
+    private static WorkforcePrincipal WorkforceContact(Guid contactId)
+        => WorkforcePrincipalResolution.ForContact(contactId, "oid", "tenant").Principal!;
+
+    private static IReadOnlyDictionary<Guid, AccessRights>[] RightsByType(ContactPrincipalComposition composed)
+        => [composed.Projects.Rights, composed.Matters.Rights, composed.WorkAssignments.Rights];
+
+    /// <summary>The same three compositions with no request, so no memo: every read is live.</summary>
+    private static async Task<IReadOnlyDictionary<Guid, AccessRights>[]> LiveRightsAsync(World world)
+    {
+        var live = world.Service(new FixedAccessor(null));
+        var rights = new List<IReadOnlyDictionary<Guid, AccessRights>>();
+        foreach (var entity in AllTypes)
+        {
+            rights.Add((await live.ComposeAsync(WorkforceContact(Contact), entity, CancellationToken.None)).Rights);
+        }
+
+        return [.. rights];
+    }
+
+    private static World StandingWorld()
+    {
+        var world = new World { Standing = new StandingRows() };
+        world.Standing.Hold(SubjectStandingGrantReader.ContactEntity, Contact, ExternalAccessLevel.Collaborate);
+        world.Standing.Hold(SubjectStandingGrantReader.OrganizationEntity, Firm, ExternalAccessLevel.ViewOnly);
+        world.Standing.Hold(SubjectStandingGrantReader.OrganizationEntity, FirmB, ExternalAccessLevel.FullAccess);
+        world.Participations.Memberships = new ActiveOrgMemberships(new[] { Firm, FirmB }, new[] { Firm, FirmB }, Unreadable: false);
+        return world;
+    }
+
+    [Fact]
+    public async Task WorkforceContact_ThreeCompositions_ReadEachStandingGrantOnce_PerRequest_AndConferTheLiveRights()
+    {
+        var world = StandingWorld();
+
+        var composed = await WorkforcePrincipalStrategy.ComposeAsync(
+            world.Service(world.NewRequest()), WorkforceContact(Contact), null, CancellationToken.None);
+
+        using (new FluentAssertions.Execution.AssertionScope())
+        {
+            world.Standing!.ReadsOf(SubjectStandingGrantReader.ContactEntity, Contact).Should().Be(1, "the contact's standing grant (was 3)");
+            world.Standing.ReadsOf(SubjectStandingGrantReader.OrganizationEntity, Firm).Should().Be(1, "the first organization's (was 3)");
+            world.Standing.ReadsOf(SubjectStandingGrantReader.OrganizationEntity, FirmB).Should().Be(1, "the second organization's (was 3)");
+        }
+
+        var rights = RightsByType(composed);
+        var live = await LiveRightsAsync(StandingWorld());
+        for (var i = 0; i < AllTypes.Length; i++)
+        {
+            rights[i].Should().Equal(live[i]);
+            rights[i][StandingRecord(AllTypes[i], Contact)].Should().Be(AccessRights.Read | AccessRights.Write | AccessRights.Create);
+            rights[i][StandingRecord(AllTypes[i], Firm)].Should().Be(AccessRights.Read, "the first organization's own level");
+            rights[i][StandingRecord(AllTypes[i], FirmB)].Should().Be(
+                AccessRights.Read | AccessRights.Write | AccessRights.Create | AccessRights.Delete, "the second organization's own level");
+        }
+    }
+
+    public static TheoryData<string> NonConferringStandingGrants => new()
+    {
+        "not-held", "flag-empty", "held-without-level", "held-with-unknown-level", "ended-membership",
+    };
+
+    [Theory]
+    [MemberData(nameof(NonConferringStandingGrants))]
+    public async Task AStandingGrantThatConfersNothing_IsAProvenAnswer_ReadOnce_AndConfersWhatALiveReadConfers(string kind)
+    {
+        World Seeded()
+        {
+            var world = StandingWorld();
+            var (contact, firm) = (SubjectStandingGrantReader.ContactEntity, SubjectStandingGrantReader.OrganizationEntity);
+            foreach (var (table, id) in new[] { (contact, Contact), (firm, FirmC) })
+            {
+                switch (kind)
+                {
+                    case "not-held": world.Standing!.Set(table, id, held: false, level: (int)ExternalAccessLevel.FullAccess); break;
+                    case "flag-empty": world.Standing!.SetWithoutFlag(table, id); break;
+                    case "held-without-level": world.Standing!.Set(table, id, held: true, level: null); break;
+                    case "held-with-unknown-level": world.Standing!.Set(table, id, held: true, level: 999999999); break;
+                }
+            }
+
+            // The BFF's read of the secured columns is proven, so an empty flag or level is "not set".
+            world.Standing!.LevelReadProven = true;
+            world.Participations.Memberships = new ActiveOrgMemberships(
+                new[] { Firm, FirmC }, new[] { Firm, FirmC, EndedFirm }, Unreadable: false);
+            if (kind == "ended-membership")
+            {
+                world.Standing.Hold(firm, EndedFirm, ExternalAccessLevel.FullAccess);
+                world.Standing.Set(firm, FirmC, held: false, level: null);
+            }
+
+            return world;
+        }
+
+        var world = Seeded();
+        var rights = RightsByType(await WorkforcePrincipalStrategy.ComposeAsync(
+            world.Service(world.NewRequest()), WorkforceContact(Contact), null, CancellationToken.None));
+        var live = await LiveRightsAsync(Seeded());
+
+        for (var i = 0; i < AllTypes.Length; i++)
+        {
+            rights[i].Should().Equal(live[i]);
+            rights[i].ContainsKey(StandingRecord(AllTypes[i], Contact)).Should().Be(kind == "ended-membership");
+            rights[i].Should().NotContainKey(StandingRecord(AllTypes[i], FirmC));
+            rights[i].Should().NotContainKey(StandingRecord(AllTypes[i], EndedFirm));
+            rights[i][StandingRecord(AllTypes[i], Firm)].Should().Be(AccessRights.Read, "the organization that confers still does");
+        }
+
+        world.Standing!.ReadsOf(SubjectStandingGrantReader.ContactEntity, Contact).Should().Be(1);
+        world.Standing.ReadsOf(SubjectStandingGrantReader.OrganizationEntity, FirmC).Should().Be(1);
+        world.Standing.ReadsOf(SubjectStandingGrantReader.OrganizationEntity, EndedFirm).Should().Be(0, "an ended membership confers nothing");
+    }
+
+    public static TheoryData<string, string> UnreadStandingGrants => new()
+    {
+        { "fault", "contact" }, { "no-row", "contact" }, { "flag-missing", "contact" }, { "level-unproven", "contact" },
+        { "fault", "sprk_organization" }, { "no-row", "sprk_organization" },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnreadStandingGrants))]
+    public async Task AStandingGrantThatWasNotRead_ConfersNothing_AndTheNextCompositionInTheSameRequestAsksAgain(string kind, string table)
+    {
+        var world = StandingWorld();
+        var subject = table == SubjectStandingGrantReader.ContactEntity ? Contact : Firm;
+        world.Standing!.UnreadOnce(table, subject, kind);
+        var service = world.Service(world.NewRequest());
+
+        var first = await service.ComposeAsync(WorkforceContact(Contact), ProjectEntity, CancellationToken.None);
+        var second = await service.ComposeAsync(WorkforceContact(Contact), ProjectEntity, CancellationToken.None);
+        var third = await service.ComposeAsync(WorkforceContact(Contact), MatterEntity, CancellationToken.None);
+
+        first.Rights.Should().NotContainKey(StandingRecord(ProjectEntity, subject), "a grant that was not read confers nothing");
+        first.Rights.Should().ContainKey(ProjectA, "the contact's own grants are unaffected");
+        second.Rights.Should().ContainKey(StandingRecord(ProjectEntity, subject), "the next composition asked again and was answered");
+        third.Rights.Should().ContainKey(StandingRecord(MatterEntity, subject));
+        world.Standing.ReadsOf(table, subject).Should().Be(2, "the unread answer, then the good answer, which is shared");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadStandingGrants))]
+    public async Task CompositionsWaitingOnAStandingGrantThatWasNotRead_AskAgainThemselves(string kind, string table)
+    {
+        var world = StandingWorld();
+        var subject = table == SubjectStandingGrantReader.ContactEntity ? Contact : Firm;
+        world.Standing!.UnreadOnce(table, subject, kind);
+        world.Standing.HoldFirstReadOf(table, subject);
+        var request = world.NewRequest();
+
+        var composing = WorkforcePrincipalStrategy.ComposeAsync(
+            world.Service(request), WorkforceContact(Contact), null, CancellationToken.None);
+        var memo = RequestAccessMemo.For(request.HttpContext)!;
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (memo.InFlightJoins < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(5);
+        }
+
+        memo.InFlightJoins.Should().Be(2, "precondition: the other two compositions wait on the held read");
+        world.Standing.ReleaseHeldRead();
+        var rights = RightsByType(await composing);
+
+        Enumerable.Range(0, AllTypes.Length).Count(i => !rights[i].ContainsKey(StandingRecord(AllTypes[i], subject)))
+            .Should().Be(1, "only the composition that made the unread read goes without the term");
+        world.Standing.ReadsOf(table, subject).Should().Be(2, "one waiter read again and its proven answer was shared");
+    }
+
+    [Fact]
+    public async Task ANewRequest_AndACallOutsideARequest_ReadTheStandingGrantsAgain()
+    {
+        var world = StandingWorld();
+        var principal = WorkforceContact(Contact);
+        await WorkforcePrincipalStrategy.ComposeAsync(world.Service(world.NewRequest()), principal, null, CancellationToken.None);
+
+        // Revoked between the two requests: the second request sees it.
+        world.Standing!.Set(SubjectStandingGrantReader.ContactEntity, Contact, held: false, level: null);
+        world.Standing.Set(SubjectStandingGrantReader.OrganizationEntity, Firm, held: false, level: null);
+        var second = RightsByType(await WorkforcePrincipalStrategy.ComposeAsync(
+            world.Service(world.NewRequest()), principal, null, CancellationToken.None));
+
+        second[0].Should().NotContainKey(StandingRecord(ProjectEntity, Contact));
+        second[0].Should().NotContainKey(StandingRecord(ProjectEntity, Firm));
+        second[0].Should().ContainKey(StandingRecord(ProjectEntity, FirmB));
+        world.Standing.ReadsOf(SubjectStandingGrantReader.ContactEntity, Contact).Should().Be(2);
+        world.Standing.ReadsOf(SubjectStandingGrantReader.OrganizationEntity, Firm).Should().Be(2);
+
+        await LiveRightsAsync(world);
+        world.Standing.ReadsOf(SubjectStandingGrantReader.ContactEntity, Contact).Should().Be(5, "no request, no memo: three live reads");
+        world.Standing.ReadsOf(SubjectStandingGrantReader.OrganizationEntity, Firm).Should().Be(5);
+    }
+
+    [Fact]
+    public async Task AContactAndAnOrganizationWithTheSameId_NeverShareAStandingGrant()
+    {
+        // The subject's table is in the key: the contact holds nothing, the organization of the same id does.
+        var world = StandingWorld();
+        world.Standing!.Set(SubjectStandingGrantReader.ContactEntity, Contact, held: false, level: null);
+        world.Standing.Hold(SubjectStandingGrantReader.OrganizationEntity, Contact, ExternalAccessLevel.ViewOnly);
+        world.Participations.Memberships = new ActiveOrgMemberships(new[] { Contact }, new[] { Contact }, Unreadable: false);
+
+        await WorkforcePrincipalStrategy.ComposeAsync(
+            world.Service(world.NewRequest()), WorkforceContact(Contact), null, CancellationToken.None);
+
+        world.Standing.ReadsOf(SubjectStandingGrantReader.ContactEntity, Contact).Should().Be(1);
+        world.Standing.ReadsOf(SubjectStandingGrantReader.OrganizationEntity, Contact).Should().Be(1, "never answered with the contact's");
+        RequestAccessMemo.StandingGrantKey("contact", Contact).Should().NotBe(RequestAccessMemo.StandingGrantKey("sprk_organization", Contact));
+    }
+
+    [Fact]
+    public async Task TheAssignedAccessMaterializer_ReadsStandingGrantsLive_WhileTheRequestRemembersThem()
+    {
+        var world = StandingWorld();
+        var context = new DefaultHttpContext();
+        var ambient = new HttpContextAccessor { HttpContext = context }; // the framework's ambient request
+        try
+        {
+            await world.Service(ambient).ComposeAsync(WorkforceContact(Contact), MatterEntity, CancellationToken.None);
+            var (contact, firm) = (SubjectStandingGrantReader.ContactEntity, SubjectStandingGrantReader.OrganizationEntity);
+            world.Standing!.ReadsOf(contact, Contact).Should().Be(1, "precondition: the composition filled the memo");
+
+            // The grants end in Dataverse; the memo still holds the earlier answers.
+            world.Standing.Set(contact, Contact, held: false, level: null);
+            world.Standing.Set(firm, Firm, held: false, level: null);
+
+            var matter = Guid.NewGuid();
+            var harness = new AssignedAccessTestDoubles.Harness();
+            harness.Store.Root(ExternalGrantRootType.Matter, matter);
+            harness.Store.Assign(ExternalGrantRootType.Matter, matter, "sprk_assignedattorney1", Contact);
+            harness.Store.Assign(ExternalGrantRootType.Matter, matter, "sprk_assignedlawfirm1", Firm);
+            harness.Participations.ContactOrganizations[Contact] = new[] { Firm };
+            var materializer = new AssignedAccessMaterializer(
+                harness.Store, harness.Grants, harness.Participations, harness.AccessibleRecords, harness.Identities, harness.Guard,
+                harness.Shares, harness.Children, harness.Cache.Mock.Object, world.Standing.Reader, harness.Registry,
+                harness.Configuration, harness.Time, harness.Logger, harness.Invites, harness.Notifier, harness.Ownership,
+                harness.OwnerPrivileges, harness.Scopes, harness.HostServices);
+
+            var terms = await materializer.ReadResidualTermsAsync(
+                ExternalGrantRootType.Matter, matter, new AssignedSubject(AssignedSubjectKind.Contact, Contact), CancellationToken.None);
+
+            terms.Should().BeEmpty("both grants ended, and the materializer asks Dataverse, not the request's memo");
+            world.Standing.ReadsOf(contact, Contact).Should().Be(2);
+            world.Standing.ReadsOf(firm, Firm).Should().Be(2);
+        }
+        finally
+        {
+            ambient.HttpContext = null;
+        }
+    }
+
+    /// <summary>The one record a subject's standing grant reaches on each type (section 6).</summary>
+    private static Guid StandingRecord(string entityType, Guid subject)
+    {
+        var bytes = subject.ToByteArray();
+        bytes[0] = (byte)(Array.IndexOf(AllTypes, entityType) + 1);
+        return new Guid(bytes);
+    }
+
     private static NoAccessEntryRow DenyRecord(Guid? subjectContact, Guid? subjectOrganization, Guid record) => new()
     {
         sprk_noaccessentryid = Guid.NewGuid(),
@@ -508,6 +779,9 @@ public sealed class RequestAccessMemoTests
         public CountingParticipations Participations { get; }
 
         public CountingNoAccessReader NoAccess { get; }
+
+        /// <summary>#4817: the standing-grant rows (section 6). Null: no test path may read one (strict).</summary>
+        public StandingRows? Standing { get; init; }
 
         public int RemovedMarkerReads => Volatile.Read(ref _removedMarkerReads);
 
@@ -558,15 +832,122 @@ public sealed class RequestAccessMemoTests
                 });
 
             return new AccessibleRecordSetService(
-                new Mock<IMembershipResolverService>(MockBehavior.Strict).Object,
+                Standing is null ? new Mock<IMembershipResolverService>(MockBehavior.Strict).Object : StandingMembership(),
                 Participations,
-                new Mock<ISubjectStandingGrantReader>(MockBehavior.Strict).Object,
+                Standing?.Reader ?? new Mock<ISubjectStandingGrantReader>(MockBehavior.Strict).Object,
                 NoAccess,
                 store.Object,
                 InternalSystemUsers(),
                 NoFilingEntities(),
                 NullLogger<AccessibleRecordSetService>.Instance,
                 httpContextAccessor: accessor);
+        }
+    }
+
+    /// <summary>Each subject's standing walk answers its own <see cref="StandingRecord"/>: the contact's, or one per organization asked.</summary>
+    private static IMembershipResolverService StandingMembership()
+    {
+        var membership = new Mock<IMembershipResolverService>(MockBehavior.Strict);
+        membership
+            .Setup(m => m.ResolveByContactAsync(
+                It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<MembershipResolveOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid contactId, string entityType, MembershipResolveOptions? options, CancellationToken _) =>
+            {
+                var ids = (options?.OrganizationIds ?? new[] { contactId }).Select(id => StandingRecord(entityType, id)).ToArray();
+                return new MembershipResponse(
+                    entityType, new PersonIdentity(Guid.Empty, ContactId: contactId), ids,
+                    new Dictionary<string, IReadOnlyList<Guid>>(), ids.Length, DateTimeOffset.UtcNow.AddMinutes(5));
+            });
+        return membership.Object;
+    }
+
+    /// <summary>#4817: the REAL <see cref="SubjectStandingGrantReader"/> over counted Dataverse rows.</summary>
+    private sealed class StandingRows
+    {
+        private readonly ConcurrentDictionary<(string Table, Guid Id), Entity> _rows = new();
+        private readonly ConcurrentDictionary<(string Table, Guid Id), int> _reads = new();
+        private readonly ConcurrentDictionary<(string Table, Guid Id), string> _unreadOnce = new();
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private (string Table, Guid Id)? _held;
+
+        public StandingRows()
+        {
+            var dataverse = new Mock<IDataverseService>(MockBehavior.Strict);
+            dataverse
+                .Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns((string table, Guid id, string[] _, CancellationToken _) => ReadAsync(table, id));
+            // The proof that the BFF reads the secured level: its own user, then its System Administrator role.
+            dataverse
+                .Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((QueryExpression query, CancellationToken _) =>
+                {
+                    var rows = new EntityCollection();
+                    var user = Guid.Parse("48170000-0000-4000-8000-0000000000b1");
+                    if (query.EntityName == "systemuser")
+                    {
+                        rows.Entities.Add(new Entity("systemuser", user) { ["systemuserid"] = user });
+                    }
+                    else if (query.EntityName == "role" && LevelReadProven)
+                    {
+                        rows.Entities.Add(new Entity("role", Guid.NewGuid()));
+                    }
+
+                    return rows;
+                });
+            Reader = new SubjectStandingGrantReader(dataverse.Object, NullLogger<SubjectStandingGrantReader>.Instance);
+        }
+
+        public SubjectStandingGrantReader Reader { get; }
+
+        public bool LevelReadProven { get; set; }
+
+        public int ReadsOf(string table, Guid id) => _reads.GetValueOrDefault((table, id));
+
+        public void Hold(string table, Guid id, ExternalAccessLevel level) => Set(table, id, held: true, level: (int)level);
+
+        public void Set(string table, Guid id, bool held, int? level)
+        {
+            var row = new Entity(table, id) { [SubjectStandingGrantReader.StandingGrantAttribute] = held };
+            if (level is { } value)
+            {
+                row[SubjectStandingGrantReader.BaselineAttribute] = new OptionSetValue(value);
+            }
+
+            _rows[(table, id)] = row;
+        }
+
+        /// <summary>#4817: a row whose flag has no value (Dataverse leaves an empty column out).</summary>
+        public void SetWithoutFlag(string table, Guid id) => _rows[(table, id)] = new Entity(table, id);
+
+        /// <summary>The next read of the subject does not read its grant, in the way <paramref name="kind"/> names.</summary>
+        public void UnreadOnce(string table, Guid id, string kind) => _unreadOnce[(table, id)] = kind;
+
+        public void HoldFirstReadOf(string table, Guid id) => _held = (table, id);
+
+        public void ReleaseHeldRead() => _release.TrySetResult();
+
+        private async Task<Entity> ReadAsync(string table, Guid id)
+        {
+            var read = _reads.AddOrUpdate((table, id), 1, (_, n) => n + 1);
+            if (read == 1 && _held == (table, id))
+            {
+                await _release.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+
+            if (_unreadOnce.TryRemove((table, id), out var kind))
+            {
+                return kind switch
+                {
+                    "fault" => throw new HttpRequestException("standing-grant read faulted"),
+                    "no-row" => null!,
+                    "flag-missing" => new Entity(table, id),
+                    _ => new Entity(table, id) { [SubjectStandingGrantReader.StandingGrantAttribute] = true }, // no level, read not proven
+                };
+            }
+
+            return _rows.TryGetValue((table, id), out var row)
+                ? row
+                : throw new InvalidOperationException($"No standing-grant row for {table} {id}.");
         }
     }
 
@@ -632,6 +1013,9 @@ public sealed class RequestAccessMemoTests
         /// <summary>The one organization of each contact other than <see cref="Contact"/> (section 5); Contact's is Firm.</summary>
         public ConcurrentDictionary<Guid, Guid> OrganizationByContact { get; } = new();
 
+        /// <summary>#4817: when set, every contact's memberships (section 6).</summary>
+        public ActiveOrgMemberships? Memberships { get; set; }
+
         private readonly ConcurrentDictionary<Guid, int> _contactStateReadsBy = new(), _grantSetReadsBy = new(), _orgReadsBy = new();
 
         public int ContactStateReadsFor(Guid contactId) => _contactStateReadsBy.GetValueOrDefault(contactId);
@@ -682,6 +1066,11 @@ public sealed class RequestAccessMemoTests
         {
             Interlocked.Increment(ref _orgReads);
             _orgReadsBy.AddOrUpdate(contactId, 1, (_, n) => n + 1);
+            if (Memberships is { } memberships)
+            {
+                return Task.FromResult(memberships);
+            }
+
             var organization = OrganizationByContact.TryGetValue(contactId, out var own) ? own : Firm;
             return Interlocked.Decrement(ref OrganizationMembershipFaults) >= 0
                 ? Task.FromException<ActiveOrgMemberships>(new HttpRequestException("junction read faulted"))

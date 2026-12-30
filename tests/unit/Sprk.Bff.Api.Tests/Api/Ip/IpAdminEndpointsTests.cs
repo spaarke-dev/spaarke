@@ -98,6 +98,8 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly List<Entity> _created = [];
     private readonly List<(string Table, Guid Id, Dictionary<string, object> Fields)> _updated = [];
+    private readonly List<(string Table, Guid Id, string Version, Dictionary<string, object> Fields)> _conditional = [];
+    private Exception? _writeFault;
     private readonly CapturingLogger _log = new();
 
     public IpAdminEndpointsTests(AdminHostFixture factory) : base(factory)
@@ -119,6 +121,14 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
             .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) =>
             {
                 _updated.Add((table, id, fields));
+                return Task.CompletedTask;
+            });
+        _entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                if (_writeFault is not null)
+                    throw _writeFault;
+                _conditional.Add((table, id, version, fields));
                 return Task.CompletedTask;
             });
 
@@ -205,6 +215,61 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
             _roles.Queries.Should().BeEmpty("no role is read for a caller that was not named, or for a role that has no name");
     }
 
+    /// <summary>The authority with a log to read, over a caller who holds the role.</summary>
+    private IpAdministratorAuthority LoggedAuthority()
+    {
+        _probe.Answer = Admin;
+        _roles.Holders.Add(Admin);
+        return new(_probe, _roles, new IpAdminOptions { AdministratorRoleName = IpAdminOptions.DefaultAdministratorRoleName }, _log);
+    }
+
+    [Fact]
+    public async Task TheAuthority_LogsAGrant_WithTheAdministratorsId()
+    {
+        var decision = await LoggedAuthority().DecideAsync("token", CancellationToken.None);
+
+        decision.Reason.Should().Be(IpAdministratorReason.Granted);
+        _log.Lines.Should().Equal($"[IP-ADMIN] Systemuser {Admin} holds the IP administrator role.");
+    }
+
+    [Fact]
+    public async Task TheAuthority_RefusesAFault_AndLogsIt()
+    {
+        var authority = LoggedAuthority();
+        _roles.Failure = new HttpRequestException("down");
+
+        var decision = await authority.DecideAsync("token", CancellationToken.None);
+
+        (decision.SystemUserId, decision.Reason).Should().Be((Admin, IpAdministratorReason.ReadFault));
+        _log.Lines.Should().Contain($"[IP-ADMIN] The IP administrator check faulted for systemuser {Admin}; refusing (fail closed).");
+    }
+
+    /// <summary>A cancellation the caller did not ask for is the check's own time limit: a refusal, not an exception.</summary>
+    [Fact]
+    public async Task TheAuthority_RefusesACheckThatTimesOut()
+    {
+        var authority = LoggedAuthority();
+        _roles.Failure = new OperationCanceledException("Test: timed out.");
+
+        var decision = await authority.DecideAsync("token", CancellationToken.None);
+
+        (decision.SystemUserId, decision.Reason).Should().Be((Admin, IpAdministratorReason.Timeout));
+    }
+
+    [Fact]
+    public async Task TheAuthority_ACallThatWasCancelled_IsNotAnswered()
+    {
+        var authority = LoggedAuthority();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        _roles.Failure = new OperationCanceledException(cancelled.Token);
+
+        var decide = () => authority.DecideAsync("token", cancelled.Token);
+
+        await decide.Should().ThrowAsync<OperationCanceledException>();
+        _log.Lines.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task TheRoleName_IsReadFromConfiguration_NotHardCoded()
     {
@@ -235,7 +300,15 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     // =====================================================================================================
 
     private Task<IResult> ChangeFilingType(object body) =>
-        IpAdminService.ChangeFilingTypeAsync(FilingType, Json(body), _caller, Admin, _log, "trace-027", CancellationToken.None);
+        IpAdminService.ChangeFilingTypeAsync(FilingType, Json(body), _caller, _entities.Object, Admin, _log, "trace-027", CancellationToken.None);
+
+    private void NoFilingTypeIsWritten()
+    {
+        _conditional.Should().BeEmpty();
+        _updated.Should().BeEmpty();
+        _created.Should().BeEmpty();
+        _caller.Patches.Should().BeEmpty();
+    }
 
     [Fact]
     public async Task AnAdministrator_CanSetAFilingTypesName_HiddenFlag_AndSuffix_InOneConditionalWrite()
@@ -243,14 +316,17 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
         var result = await ChangeFilingType(new { sprk_firmnameoverride = "  Our continuation  ", sprk_ishidden = true, sprk_firmsuffixoverride = "K2" });
 
         result.Should().BeOfType<NoContent>();
-        var (path, json, version) = _caller.Patches.Should().ContainSingle().Subject;
-        path.Should().Be($"sprk_ipfilingtype_refs({FilingType:D})");
-        version.Should().Be(Version, "a write in between must answer 412, never be overwritten");
-        var patch = JsonDocument.Parse(json).RootElement;
-        patch.GetProperty("sprk_firmnameoverride").GetString().Should().Be("Our continuation");
-        patch.GetProperty("sprk_ishidden").GetBoolean().Should().BeTrue();
-        patch.GetProperty("sprk_firmsuffixoverride").GetString().Should().Be("K2");
-        patch.EnumerateObject().Should().HaveCount(3);
+        var (table, id, version, fields) = _conditional.Should().ContainSingle("the application writes the row").Subject;
+        (table, id).Should().Be(("sprk_ipfilingtype_ref", FilingType));
+        version.Should().Be("11", "the version the caller read: a write in between is a conflict, never overwritten");
+        fields.Should().BeEquivalentTo(new Dictionary<string, object>
+        {
+            ["sprk_firmnameoverride"] = "Our continuation",
+            ["sprk_ishidden"] = true,
+            ["sprk_firmsuffixoverride"] = "K2",
+        });
+        _caller.Patches.Should().BeEmpty();
+        _updated.Should().BeEmpty();
     }
 
     [Fact]
@@ -258,10 +334,9 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     {
         await ChangeFilingType(new { sprk_firmnameoverride = "   ", sprk_firmsuffixoverride = (string?)null });
 
-        var patch = JsonDocument.Parse(_caller.Patches.Single().Json).RootElement;
-        patch.GetProperty("sprk_firmnameoverride").ValueKind.Should().Be(JsonValueKind.Null);
-        patch.GetProperty("sprk_firmsuffixoverride").ValueKind.Should().Be(JsonValueKind.Null);
-        patch.TryGetProperty("sprk_ishidden", out _).Should().BeFalse("the hidden flag was not named");
+        _conditional.Single().Fields.Should().BeEquivalentTo(
+            new Dictionary<string, object> { ["sprk_firmnameoverride"] = DBNull.Value, ["sprk_firmsuffixoverride"] = DBNull.Value },
+            "a C# null would be left out of the update, and the hidden flag was not named");
     }
 
     [Theory]
@@ -287,7 +362,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.ReferenceRowProtected);
         _caller.Reads.Should().BeEmpty("the shape is refused before any I/O");
-        _caller.Patches.Should().BeEmpty();
+        NoFilingTypeIsWritten();
     }
 
     [Fact]
@@ -296,7 +371,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
         var result = await ChangeFilingType(new Dictionary<string, object?> { ["sprk_firmnameoverride"] = "Mine", ["sprk_code"] = "US-PAT-XXX" });
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.ReferenceRowProtected);
-        _caller.Patches.Should().BeEmpty("a refusal writes nothing, not even the firm column");
+        NoFilingTypeIsWritten();
     }
 
     [Theory]
@@ -308,12 +383,13 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     [InlineData("[]")]
     public async Task AFirmColumnWithTheWrongShape_Is400_KeyChangeInvalid_AndNothingIsWritten(string body)
     {
-        var result = await IpAdminService.ChangeFilingTypeAsync(FilingType, JsonDocument.Parse(body).RootElement, _caller, Admin, _log, "t", CancellationToken.None);
+        var result = await IpAdminService.ChangeFilingTypeAsync(FilingType, JsonDocument.Parse(body).RootElement, _caller, _entities.Object, Admin, _log, "t", CancellationToken.None);
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
-        _caller.Patches.Should().BeEmpty();
+        NoFilingTypeIsWritten();
     }
 
+    /// <summary>Missing, or not one the administrator may read: the one 404, before the application writes.</summary>
     [Fact]
     public async Task AFilingTypeThatDoesNotExist_Is404_AndIsNeverCreated()
     {
@@ -322,17 +398,54 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
         var result = await ChangeFilingType(new { sprk_ishidden = true });
 
         Problem(result, StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound);
-        _caller.Patches.Should().BeEmpty("the PATCH never upserts; the scripted caller throws on any POST");
+        NoFilingTypeIsWritten();
     }
 
     [Fact]
     public async Task ARowChangedBetweenTheReadAndTheWrite_Is409_ChangeConflict()
     {
-        _caller.PatchStatus = StatusCodes.Status412PreconditionFailed;
+        _writeFault = new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch");
 
         var result = await ChangeFilingType(new { sprk_ishidden = true });
 
         Problem(result, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+    }
+
+    [Fact]
+    public async Task AWriteWithoutAnAnswer_IsNotConfirmed_AndIsLoggedWithTheAdministratorAndTheColumns()
+    {
+        _writeFault = new TimeoutException("no answer");
+
+        var result = await ChangeFilingType(new { sprk_ishidden = true });
+
+        Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.SaveNotConfirmed);
+        result.Should().BeOfType<ProblemHttpResult>().Subject.ProblemDetails.Detail.Should().NotContain("othing was changed");
+        _log.Lines.Should().ContainSingle(l => l.Contains("[IP-ADMIN]")).Which.Should().Contain(Admin.ToString()).And.Contain("sprk_ishidden");
+    }
+
+    /// <summary>The handler itself refuses a request on which the administrator filter left no decision, or one that is not an administrator's.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(IpAdministratorReason.NotInRole)]
+    [InlineData(IpAdministratorReason.ReadFault)]
+    public async Task WithoutTheAdministratorsDecision_TheFilingTypeRoute_Is403_AndNothingIsReadOrWritten(IpAdministratorReason? reason)
+    {
+        var context = new DefaultHttpContext();
+        if (reason is { } refused)
+            context.Items["sprk.ip.administratorDecision"] = new IpAdministratorDecision(Admin, refused);
+
+        var result = await Sprk.Bff.Api.Api.Ip.IpAdminEndpoints.ChangeFilingTypeAsync(FilingType, Json(new { sprk_ishidden = true }), _caller, _entities.Object, context,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Program>.Instance, CancellationToken.None);
+
+        Problem(result, StatusCodes.Status403Forbidden, IpAdministratorAuthorizationFilter.AdministratorRequiredReasonCode);
+        _caller.Reads.Should().BeEmpty();
+        NoFilingTypeIsWritten();
+
+        // The control: the same request with an administrator's decision is written, in their name.
+        context.Items["sprk.ip.administratorDecision"] = new IpAdministratorDecision(Admin, IpAdministratorReason.Granted);
+        (await Sprk.Bff.Api.Api.Ip.IpAdminEndpoints.ChangeFilingTypeAsync(FilingType, Json(new { sprk_ishidden = true }), _caller, _entities.Object, context,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Program>.Instance, CancellationToken.None)).Should().BeOfType<NoContent>();
+        _conditional.Should().ContainSingle();
     }
 
     [Fact]
@@ -603,6 +716,8 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
         ("PUT", "numbering"),
         ("POST", "families/{0}/renumber"),
         ("POST", "rights/{0}/renumber"),
+        ("POST", "renewals/{0}/true-outcome"),
+        ("GET", "unfinished"),
     ];
 
     public static IEnumerable<object[]> AllRoutes() => Routes.Select(r => new object[] { r.Method, r.Path });
@@ -668,7 +783,7 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
     }
 
     [Fact]
-    public void TheAdminRoutes_AreExactlyTheFive_InTheAuthorizedGroup_AndNoneCreatesAFilingType()
+    public void TheAdminRoutes_AreExactlyTheSeven_InTheAuthorizedGroup_AndNoneCreatesAFilingType()
     {
         var admin = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Where(e => e.RoutePattern.RawText!.StartsWith("/api/ip/admin", StringComparison.Ordinal))
@@ -682,6 +797,8 @@ public class IpAdminEndpointsTests : SharedHostTest<IpAdminEndpointsTests.AdminH
             "PUT /api/ip/admin/numbering",
             "POST /api/ip/admin/families/{id:guid}/renumber",
             "POST /api/ip/admin/rights/{id:guid}/renumber",
+            "POST /api/ip/admin/renewals/{id:guid}/true-outcome",
+            "GET /api/ip/admin/unfinished",
         ]);
         admin.Should().OnlyContain(a => a.Endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Any());
         admin.Where(a => a.Pattern.Contains("filing-types")).Select(a => a.Method).Should().ContainSingle().Which.Should().Be("PATCH", "a filing type is never created, replaced or deleted here");

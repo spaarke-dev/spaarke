@@ -2328,6 +2328,55 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         new(entity?.ObjectTypeCode, entity?.IsAuditEnabled?.Value);
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<TablePrivilege>> GetTablePrivilegesAsync(string entityLogicalName, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        var request = new Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
+        {
+            LogicalName = entityLogicalName.Trim().ToLowerInvariant(),
+            EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Privileges,
+        };
+
+        var response = (Microsoft.Xrm.Sdk.Messages.RetrieveEntityResponse)await _serviceClient.ExecuteAsync(request, ct).ConfigureAwait(false);
+        return TablePrivilegesOf(response.EntityMetadata?.Privileges);
+    }
+
+    /// <summary>The privileges a table's metadata states. Metadata without them is a fault, never "none". Pure, and <c>public static</c> for
+    /// direct testability (the <see cref="ColumnMetadataOf"/> precedent).</summary>
+    public static IReadOnlyList<TablePrivilege> TablePrivilegesOf(Microsoft.Xrm.Sdk.Metadata.SecurityPrivilegeMetadata[]? privileges) =>
+        privileges is null
+            ? throw new InvalidOperationException("The table's metadata came back without its privileges.")
+            : [.. privileges.Select(privilege => new TablePrivilege(privilege.PrivilegeId, privilege.Name, privilege.PrivilegeType.ToString()))];
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<HeldPrivilege>> GetRolePrivilegesAsync(Guid roleId, CancellationToken ct = default)
+    {
+        var response = (Microsoft.Crm.Sdk.Messages.RetrieveRolePrivilegesRoleResponse)await _serviceClient.ExecuteAsync(
+            new Microsoft.Crm.Sdk.Messages.RetrieveRolePrivilegesRoleRequest { RoleId = roleId }, ct).ConfigureAwait(false);
+        return HeldPrivilegesOf(response.RolePrivileges);
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<HeldPrivilege>> GetHeldPrivilegesAsync(Guid userId, IReadOnlyCollection<string> names, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        var response = (Microsoft.Crm.Sdk.Messages.RetrieveUserSetOfPrivilegesByNamesResponse)await _serviceClient.ExecuteAsync(
+            new Microsoft.Crm.Sdk.Messages.RetrieveUserSetOfPrivilegesByNamesRequest { UserId = userId, PrivilegeNames = [.. names] }, ct).ConfigureAwait(false);
+        return HeldPrivilegesOf(response.RolePrivileges);
+    }
+
+    /// <summary>The privileges of an answer. No answer is a fault, never "none". Pure (the <see cref="TablePrivilegesOf"/> reason).</summary>
+    public static IReadOnlyList<HeldPrivilege> HeldPrivilegesOf(Microsoft.Crm.Sdk.Messages.RolePrivilege[]? privileges) =>
+        privileges is null
+            ? throw new InvalidOperationException("The question for privileges got no answer.")
+            : [.. privileges.Select(privilege => new HeldPrivilege(
+                privilege.PrivilegeId,
+                privilege.Depth,
+                privilege.RecordFilterId != Guid.Empty
+                    || privilege.Depth is < Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Basic or > Microsoft.Crm.Sdk.Messages.PrivilegeDepth.Global,
+                privilege.BusinessUnitId))];
+
+    /// <inheritdoc />
     /// <remarks>One <c>RetrieveEntityRequest</c> (relationships, published metadata), projected by <see cref="AssignCascadesOf"/>.
     /// A fault propagates, and so does a response without the entity's relationships: the caller fails closed.</remarks>
     public async Task<IReadOnlyList<AssignCascadeRelationship>> GetAssignCascadesAsync(
@@ -2404,7 +2453,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             columns[attribute.LogicalName] = new ColumnMetadata(
                 attribute.LogicalName, attribute.AttributeType?.ToString(), attribute.IsValidForUpdate, attribute.IsSecured, maxLength,
                 range.Min, range.Max, targets, options, attribute.ColumnNumber, attribute.IsAuditEnabled?.Value,
-                attribute.IsValidForCreate);
+                attribute.IsValidForCreate,
+                (attribute as Microsoft.Xrm.Sdk.Metadata.DateTimeAttributeMetadata)?.DateTimeBehavior?.Value,
+                attribute.SourceType);
         }
 
         return columns;
@@ -4090,10 +4141,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     internal static readonly IReadOnlySet<int> ServiceProtectionErrorCodes = new HashSet<int> { -2147015902, -2147015903, -2147015898 };
 
     /// <summary>Sends one <c>CreateMultipleRequest</c> — see <see cref="IGenericEntityService.CreateMultipleAsync"/>.</summary>
-    public Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default)
+    public Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, bool suppressFlows, CancellationToken ct = default)
     {
         // Validation lives in the builder and throws before any I/O, unwrapped.
-        var request = BuildCreateMultipleRequest(targets);
+        var request = BuildCreateMultipleRequest(targets, suppressFlows);
         return SendBulkMessageAsync(
             request, request.Targets.EntityName, targets.Count, transactional: true,
             response => MapCreateMultipleResponse(request.Targets.EntityName, targets.Count, response), ct);
@@ -4209,15 +4260,22 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     /// <summary>
     /// Pure (no-I/O) builder for <see cref="CreateMultipleAsync"/>: one <c>CreateMultipleRequest</c> whose <c>Targets</c> are the
-    /// rows in input order. Validated by <see cref="ValidateBulkTargets"/>; sets no optional parameter (ADR-002: no bypass).
+    /// rows in input order. Validated by <see cref="ValidateBulkTargets"/>; its only optional parameter is the flow suppression,
+    /// when <paramref name="suppressFlows"/> asks for it (ADR-002: no bypass of plug-ins).
     /// </summary>
-    internal static Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest BuildCreateMultipleRequest(IReadOnlyList<Entity> targets)
+    internal static Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest BuildCreateMultipleRequest(IReadOnlyList<Entity> targets, bool suppressFlows)
     {
         var entityLogicalName = ValidateBulkTargets(targets, nameof(targets));
-        return new Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest
+        var request = new Microsoft.Xrm.Sdk.Messages.CreateMultipleRequest
         {
             Targets = new EntityCollection(targets.ToList()) { EntityName = entityLogicalName },
         };
+        if (suppressFlows)
+        {
+            request.Parameters[WriteRequestParameters.SuppressFlows] = true;
+        }
+
+        return request;
     }
 
     /// <summary>

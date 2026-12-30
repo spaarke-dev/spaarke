@@ -142,7 +142,7 @@ public sealed partial class EmailDocumentFilingMirror
     private const string DocumentTable = "sprk_document";
     private const string DocumentEntitySet = "sprk_documents";
     private const string CommunicationTypeColumn = "sprk_communicationtype";
-    private const string AssociationStatusColumn = "sprk_associationstatus";
+    internal const string AssociationStatusColumn = "sprk_associationstatus";
     private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
     private const string ParentDocumentColumn = "sprk_parentdocument";
     private const string EmailArchiveColumn = "sprk_isemailarchive";

@@ -45,10 +45,11 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// </summary>
 /// <remarks><see cref="CustomWebAppFactory"/>'s fake handler authenticates on any <c>Authorization</c> header and answers 401
 /// without one, so the unauthenticated cases need no other fixture.</remarks>
-public class IpEndpointsContractTests
+public partial class IpEndpointsContractTests
     : SharedHostTest<IpEndpointsContractTests.IpHostFixture>, IClassFixture<IpEndpointsContractTests.IpHostFixture>
 {
     private static readonly Guid Right = Guid.Parse("a0210000-0000-4000-8000-0000000000c1");
+    private static readonly Guid Renewal = Guid.Parse("a0210000-0000-4000-8000-0000000000c2");
     private readonly IpHostFixture _factory;
 
     public IpEndpointsContractTests(IpHostFixture factory) : base(factory)
@@ -88,6 +89,8 @@ public class IpEndpointsContractTests
             IdentitySlot = SharedHost.CreateSlot<ISystemUserIdentityResolver>();
             RecordsSlot = SharedHost.CreateSlot<DecisionRecordWriter>();
             GatewaySlot = SharedHost.CreateSlot<IIpRulesEngineGateway>();
+            InProgressSlot = SharedHost.CreateSlot<IIpRenewalCloseInProgress>();
+            MetadataSlot = SharedHost.CreateSlot<DataverseWebApiClient>();
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -107,6 +110,12 @@ public class IpEndpointsContractTests
 
         /// <summary>The rules engine's seam; the host's own unless a test sets one.</summary>
         internal Slot<IIpRulesEngineGateway> GatewaySlot { get; }
+
+        /// <summary>Whether a Task of a period is being closed; the host's own answer unless a test sets one.</summary>
+        internal Slot<IIpRenewalCloseInProgress> InProgressSlot { get; }
+
+        /// <summary>The attribute metadata; the host's own client unless a test sets one.</summary>
+        public Slot<DataverseWebApiClient> MetadataSlot { get; }
 
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
@@ -130,6 +139,12 @@ public class IpEndpointsContractTests
                 var defaultGateway = RegisteredDefault.Of<IIpRulesEngineGateway>(services);
                 services.RemoveAll<IIpRulesEngineGateway>();
                 services.AddScoped(sp => GatewaySlot.IsSet ? GatewaySlot.Current : defaultGateway(sp));
+                var defaultInProgress = RegisteredDefault.Of<IIpRenewalCloseInProgress>(services);
+                services.RemoveAll<IIpRenewalCloseInProgress>();
+                services.AddTransient(sp => InProgressSlot.IsSet ? InProgressSlot.Current : defaultInProgress(sp));
+                var defaultMetadata = RegisteredDefault.Of<DataverseWebApiClient>(services);
+                services.RemoveAll<DataverseWebApiClient>();
+                services.AddTransient(sp => MetadataSlot.IsSet ? MetadataSlot.Current : defaultMetadata(sp));
             });
         }
     }
@@ -183,6 +198,17 @@ public class IpEndpointsContractTests
             new { stageId = Right, reinstatedOn = "2020-12-01", fee = "NOT_APPLICABLE", shownLapsedPeriod = (int?)null, rowVersion = "7" }),
     ];
 
+    /// <summary>One complete request for each route of the group about a renewal. They ask for the caller's rights before anything else, so the read they reach first
+    /// is another one than that of <see cref="GroupRequests"/>.</summary>
+    private static readonly (string Method, string Path, object? Body)[] RenewalRequests =
+    [
+        ("GET", $"/api/ip/renewals/{Renewal:D}/close-period", null),
+        ("POST", $"/api/ip/renewals/{Renewal:D}/close-period", new { outcome = "PAID_OTHER_CHANNEL", reason = "why", rowVersion = "1" }),
+        ("GET", $"/api/ip/renewals/{Renewal:D}/closed-by-mistake", null),
+        ("POST", $"/api/ip/renewals/{Renewal:D}/closed-by-mistake", new { reason = "why", rowVersion = "1" }),
+        ("POST", $"/api/ip/renewals/{Renewal:D}/true-outcome", new { statementId = Right, outcome = "NOT_PAYABLE", reason = "why", rowVersion = "1" }),
+    ];
+
     private async Task<HttpResponseMessage> SendAsync((string Method, string Path, object? Body) request)
     {
         var client = _factory.CreateClient();
@@ -205,7 +231,7 @@ public class IpEndpointsContractTests
         _factory.AppSlot.Set(application.Object);
         CallerIs(caller);
 
-        foreach (var request in GroupRequests)
+        foreach (var request in GroupRequests.Concat(RenewalRequests))
         {
             var response = await SendAsync(request);
             response.StatusCode.Should().Be(HttpStatusCode.Forbidden, request.Path);
@@ -232,6 +258,44 @@ public class IpEndpointsContractTests
             (await SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.NotFound, request.Path);
             asked.Reads.Should().ContainSingle(request.Path);
         }
+    }
+
+    [Theory]
+    [InlineData("/api/ip/{table}/{id:guid}/key-fields")]
+    [InlineData("/api/ip/rights/{id:guid}/base-date")]
+    public void AChangeThatIsRecordedForTheFollowUp_DeclaresThatItMayNotBeAvailable(string route) =>
+        _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().Single(e => e.RoutePattern.RawText == route)
+            .Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
+            .Should().Contain([StatusCodes.Status500InternalServerError, StatusCodes.Status503ServiceUnavailable]);
+
+    [Fact]
+    public async Task ChangeIpRightBaseDate_WithoutAnOwnerTeamForItsChangeRequest_Returns503_AndWritesNothing()
+    {
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+        caller.Rows[$"sprk_iprights({Right:D})"] = new() { ["sprk_iptype"] = 100000000L, ["sprk_filingdate"] = "2020-11-01", ["versionnumber"] = 7L };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = Guid.NewGuid().ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+
+        var response = await SendAsync(GroupRequests.Single(r => r.Path.EndsWith("/base-date", StringComparison.Ordinal)));
+
+        var json = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, json);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var body = JsonDocument.Parse(json);
+        body.RootElement.GetProperty("errorCode").GetString().Should().Be("ip_change_not_available");
+        body.RootElement.GetProperty("correlationId").GetString().Should().NotBeNullOrEmpty();
+        application.Invocations.Should().OnlyContain(i => i.Method.Name.StartsWith("Retrieve", StringComparison.Ordinal), "a strict mock: nothing is written");
     }
 
     // ── Task 025: the one BFF delete of an IP link ────────────────────────────────────────────────────────────
@@ -336,7 +400,7 @@ public class IpEndpointsContractTests
     private static Mock<IIpRulesEngineGateway> EngineThatTakesAReinstatement()
     {
         var gateway = new Mock<IIpRulesEngineGateway>(MockBehavior.Strict);
-        gateway.SetupGet(g => g.Capabilities).Returns(new IpRulesEngineCapabilities(false, false, false, TakesReinstatement: true));
+        gateway.SetupGet(g => g.Capabilities).Returns(new IpRulesEngineCapabilities(false, false, TakesReinstatement: true));
         return gateway;
     }
 
@@ -440,7 +504,10 @@ public class IpEndpointsContractTests
         var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
         application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
-        application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+        // The right has no statement that a period was closed by mistake.
+        application.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_decisionrecord"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
+        application.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_iprenewal"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection(
             [
                 new Microsoft.Xrm.Sdk.Entity("sprk_iprenewal", Spaarke.Dataverse.Ip.IpRenewalRowId.RowIdOf(Right, null, 5))
@@ -454,6 +521,7 @@ public class IpEndpointsContractTests
         _factory.CallerSlot.Set(caller);
         _factory.ProbeSlot.Set(probe.Object);
         _factory.AppSlot.Set(application.Object);
+        _factory.RecordsSlot.Set(IpReinstatementTests.WriterOver(new DecisionRecordWriterTests.Harness()));
         _factory.GatewaySlot.Set(EngineThatTakesAReinstatement().Object);
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");

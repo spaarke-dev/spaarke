@@ -45,39 +45,27 @@
  */
 
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { buildBffApiUrl, useAuth, type AuthenticatedFetchFn } from '@spaarke/auth';
+import { useAuth, type AuthenticatedFetchFn } from '@spaarke/auth';
+import { personalKey, personalStorage } from '@spaarke/ui-components';
 import { useDispatchPaneEvent } from '../events/useDispatchPaneEvent';
 import type { AiPaneEvent, EntityContext, StreamingCallbacks, StreamingState } from '../types/aiContext';
 import type { WorkspacePaneEvent, ContextPaneEvent, SafetyPaneEvent } from '../events/PaneEventTypes';
 
 // ---------------------------------------------------------------------------
-// Session storage keys (scoped to R2 to avoid collisions with R1 keys)
+// Storage keys (scoped to R2 to avoid collisions with R1 keys)
 //
-// R4 task 031 (A-5b / FR-05): promoted from sessionStorage → localStorage so
-// the `chatSessionId` lookup key survives browser close/reopen. The 90-day
-// Cosmos snapshot in BFF (`StoredSession.Tabs`) is unreachable without this
-// key — sessionStorage dies with the window. localStorage is origin-scoped
-// and persists indefinitely (subject to browser eviction).
-//
-// Key names retained (`sprk_ai2_*`) because:
-//   - No PII / no auth tokens are persisted (only opaque chat/playbook ids)
-//   - A one-shot migration in readPersistedValue() copies any pre-existing
-//     sessionStorage values to localStorage on first localStorage-aware load
-//   - Avoids breaking any external consumer that might inspect these keys
-//     (none known, but cheap insurance)
-//
-// ADR-028 compliance: the migrated keys hold opaque session/playbook ids
-// only — never tokens. Spaarke Auth v2 invariants preserved.
+// The ids are kept in localStorage so that they survive browser close/reopen, and per signed-in person (`personalStorage`).
+// Only opaque chat and playbook ids are kept, never tokens (ADR-028).
 // ---------------------------------------------------------------------------
 
 const SESSION_KEY_PREFIX = 'sprk_ai2_';
-/** localStorage key for the active chat session ID (was sessionStorage pre-R4 task 031) */
+/** `personalStorage` key for the active chat session ID */
 export const AI_SESSION_CHAT_SESSION_KEY = `${SESSION_KEY_PREFIX}chatSessionId`;
-/** localStorage key for the active playbook ID (was sessionStorage pre-R4 task 031) */
+/** `personalStorage` key for the active playbook ID */
 export const AI_SESSION_PLAYBOOK_KEY = `${SESSION_KEY_PREFIX}playbookId`;
 
 /**
- * DEF-19 (DEF-UAT-2, 2026-07-12): derive the per-host-context localStorage key for the
+ * DEF-19 (DEF-UAT-2, 2026-07-12): derive the per-host-context `personalStorage` key for the
  * persisted chat session id.
  *
  * Before this, the chat session id lived under a SINGLE global key
@@ -86,8 +74,7 @@ export const AI_SESSION_PLAYBOOK_KEY = `${SESSION_KEY_PREFIX}playbookId`;
  * bled onto the home page after navigating away (the reported symptom).
  *
  * Scheme:
- *   - Unbound home (no host entity): the base key `sprk_ai2_chatSessionId`, UNCHANGED — so a
- *     pre-DEF-19 home session, and the R4 sessionStorage→localStorage migration, both survive.
+ *   - Unbound home (no host entity): the base key `sprk_ai2_chatSessionId`.
  *   - A bound host context: `sprk_ai2_chatSessionId__{entityType}:{entityId}` (lower-cased) — a
  *     DISTINCT key per (entityType, entityId). Each context loads/persists ITS own session, and
  *     prior sessions stay addressable (History) instead of being clobbered by the last one.
@@ -102,25 +89,6 @@ export function chatSessionKeyForContext(entityContext: EntityContext | null | u
     return `${AI_SESSION_CHAT_SESSION_KEY}__${entityType.toLowerCase()}:${entityId.toLowerCase()}`;
   }
   return AI_SESSION_CHAT_SESSION_KEY;
-}
-
-// ---------------------------------------------------------------------------
-// Context mapping type (from BFF GET /api/ai/chat/context-mappings/standalone)
-// ---------------------------------------------------------------------------
-
-/**
- * Response from the BFF context-mapping endpoint.
- * Provides the recommended playbook for the resolved entity context.
- */
-export interface AiContextMapping {
-  /** Recommended playbook ID for the resolved entity type and context */
-  playbookId: string;
-  /** Human-readable playbook name */
-  playbookName?: string;
-  /** Optional pre-seeded initial message for the chat session */
-  initialMessage?: string;
-  /** Whether the entity has indexed knowledge (for scope routing) */
-  hasEntityKnowledge: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +123,7 @@ export interface AiSessionContextValue {
   /** BFF API base URL (HOST only — use buildBffApiUrl() to build endpoint URLs) */
   bffBaseUrl: string;
 
-  // ── Session State (persisted to localStorage — R4 task 031) ──────────────
+  // ── Session State (persisted per signed-in person) ──────────────
   /** Active chat session ID (null when no session is open) */
   chatSessionId: string | null;
   /** Set the chat session ID — called when SprkChat creates a new session */
@@ -171,13 +139,13 @@ export interface AiSessionContextValue {
    */
   clearChatSession: () => void;
 
-  // ── Playbook State (persisted to localStorage — R4 task 031) ─────────────
+  // ── Playbook State (persisted per signed-in person) ─────────────
   /** Active playbook ID governing session behaviour */
   playbookId: string | undefined;
   /** Set the playbook ID — called on playbook switch */
   setPlaybookId: (id: string) => void;
   /**
-   * Clear the active playbook (state + the persisted localStorage/sessionStorage key) so the
+   * Clear the active playbook (state + the persisted key) so the
    * next session starts with NO playbook focus. Called by the Assistant's "New session".
    * Without it a persisted playbookId is permanent: it suppresses the Quick Start welcome
    * cards and binds every new session to that playbook (R4 UAT 2026-10-08).
@@ -190,12 +158,6 @@ export interface AiSessionContextValue {
    * Provided via props (resolved by the host shell) or null.
    */
   entityContext: EntityContext | null;
-
-  // ── Context Mapping (from BFF) ────────────────────────────────────────────
-  /** BFF-loaded context mapping (null while loading or on error) */
-  contextMapping: AiContextMapping | null;
-  /** Whether the context mapping is being fetched */
-  isLoadingContextMapping: boolean;
 
   // ── Streaming ─────────────────────────────────────────────────────────────
   /**
@@ -219,10 +181,6 @@ export interface AiSessionContextValue {
    * Useful for session-level analytics and "empty state" detection.
    */
   turnCount: number;
-
-  // ── Aggregate ─────────────────────────────────────────────────────────────
-  /** True while context mapping is loading (entity resolution is synchronous in R2) */
-  isLoading: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -238,8 +196,7 @@ export interface AiSessionProviderProps {
    * Entity context resolved by the host shell.
    *
    * Pass null when operating in entityless mode (e.g. generic assistant mode
-   * without an entity record in scope). The provider fetches a context mapping
-   * only when entityContext is non-null and auth is ready.
+   * without an entity record in scope).
    */
   entityContext?: EntityContext | null;
 }
@@ -248,76 +205,43 @@ export interface AiSessionProviderProps {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Safe localStorage read with one-shot sessionStorage → localStorage migration.
- *
- * R4 task 031 (A-5b / FR-05): The first time a localStorage-aware build runs
- * inside a window that still has the pre-R4 sessionStorage entry, copy the
- * value to localStorage. After the copy the localStorage value is the source
- * of truth; the sessionStorage entry is left in place to expire naturally
- * with the window (no explicit removeItem — avoids racing with any other
- * code path that might still consume the legacy entry within the same
- * window). On every subsequent reopen, localStorage already holds the value
- * and the sessionStorage check short-circuits.
- *
- * Returns null if both storages are empty / unavailable.
- */
+/** The signed-in person's stored value, or null when there is none, the person is not known or the browser has no storage. */
 function readSession(key: string): string | null {
   try {
-    const fromLocal = localStorage.getItem(key);
-    if (fromLocal !== null) return fromLocal;
-
-    // One-shot migration: legacy sessionStorage value (pre-R4 task 031) is
-    // still present for the lifetime of this window. Copy it to localStorage
-    // so the next browser-close/reopen can read it.
-    const fromSession = sessionStorage.getItem(key);
-    if (fromSession !== null) {
-      try {
-        localStorage.setItem(key, fromSession);
-      } catch {
-        /* localStorage write failed (quota / private mode); fall through */
-      }
-      return fromSession;
-    }
-
-    return null;
+    return personalStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
 }
 
-/**
- * Safe localStorage write — silently swallows quota/security errors.
- *
- * R4 task 031 (A-5b / FR-05): writes go to localStorage (origin-scoped,
- * survives browser close/reopen). Pre-R4 this targeted sessionStorage which
- * died with the window — see readSession() block comment for full context.
- */
 function writeSession(key: string, value: string): void {
   try {
-    localStorage.setItem(key, value);
+    personalStorage()?.setItem(key, value);
   } catch {
-    /* localStorage may be unavailable in some Dataverse webresource contexts */
+    /* The storage may be full or unavailable in some Dataverse webresource contexts. The id then lasts until the page closes. */
   }
 }
 
-/**
- * Remove a session key from BOTH localStorage AND sessionStorage. Used by
- * `clearChatSession` when SprkChat reports a stale session (R7 Wave 12.3 Phase 12.3a
- * UAT fix 2026-07-03). Deletes from both stores to close the pre-R4 sessionStorage
- * migration path — if we only removed from localStorage, a stale value could remain
- * in sessionStorage and be picked up by another migration on next mount.
- */
 function removeSession(key: string): void {
   try {
-    localStorage.removeItem(key);
+    personalStorage()?.removeItem(key);
   } catch {
-    /* localStorage may be unavailable in some Dataverse webresource contexts */
+    /* The storage may be unavailable in some Dataverse webresource contexts */
   }
-  try {
-    sessionStorage.removeItem(key);
-  } catch {
-    /* sessionStorage may be unavailable in some Dataverse webresource contexts */
+}
+
+/** Remove the ids that are stored without a person. */
+function removeIdsWithoutPerson(): void {
+  for (const area of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = window[area];
+      Object.keys(storage)
+        .filter(key => key.startsWith(AI_SESSION_CHAT_SESSION_KEY) || key.startsWith(AI_SESSION_PLAYBOOK_KEY))
+        .filter(key => !key.includes(personalKey('', '')))
+        .forEach(key => storage.removeItem(key));
+    } catch {
+      /* The storage may be unavailable in some Dataverse webresource contexts */
+    }
   }
 }
 
@@ -336,8 +260,7 @@ AiSessionContext.displayName = 'AiSessionContext';
  * AiSessionProvider — wraps the SpaarkeAi three-pane shell with shared session state.
  *
  * Composes:
- *   - BFF context mapping fetch: loads recommended playbook for the entity
- *   - Chat session state: chatSessionId + playbookId persisted to sessionStorage
+ *   - Chat session state: chatSessionId + playbookId, persisted per signed-in person
  *   - Streaming state: SSE token lifecycle for output pane UI indicators
  *   - PaneEventBus routing: SSE pane events are fanned out to typed channels
  *     so multiple pane subscribers receive every event independently
@@ -374,74 +297,7 @@ export function AiSessionProvider({
   // useDispatchPaneEvent via useCallback([bus])).
   const dispatch = useDispatchPaneEvent();
 
-  // ── Context Mapping (BFF) ──────────────────────────────────────────────
-  const [contextMapping, setContextMapping] = useState<AiContextMapping | null>(null);
-  const [isLoadingContextMapping, setIsLoadingContextMapping] = useState<boolean>(false);
-
-  useEffect(() => {
-    // Only fetch context mapping when auth is ready and entity context is present.
-    // Entityless mode: skip the fetch (contextMapping stays null).
-    if (!isAuthenticated) return;
-    if (!entityContext) return;
-
-    let cancelled = false;
-    setIsLoadingContextMapping(true);
-
-    const fetchContextMapping = async (): Promise<void> => {
-      try {
-        const params = new URLSearchParams();
-        params.set('entityType', entityContext.entityType);
-        params.set('entityId', entityContext.entityId);
-        if (entityContext.matterId) params.set('matterId', entityContext.matterId);
-        if (entityContext.projectId) params.set('projectId', entityContext.projectId);
-        if (entityContext.documentId) params.set('documentId', entityContext.documentId);
-
-        // All BFF URL construction MUST use buildBffApiUrl() per auth.md constraint
-        const url = buildBffApiUrl(bffBaseUrl, `/ai/chat/context-mappings/standalone?${params}`);
-        const response = await authenticatedFetch(url);
-
-        if (!response.ok) {
-          console.warn(
-            `[AiSessionProvider] Context mapping fetch returned ${response.status} — operating without playbook recommendation`
-          );
-          return;
-        }
-
-        const mapping = (await response.json()) as AiContextMapping;
-
-        if (!cancelled) {
-          setContextMapping(mapping);
-
-          // Pre-populate playbookId from BFF recommendation only when no
-          // user-selected playbook exists in sessionStorage for this session.
-          const existingPlaybook = readSession(AI_SESSION_PLAYBOOK_KEY);
-          if (!existingPlaybook && mapping.playbookId) {
-            setPlaybookIdState(mapping.playbookId);
-            writeSession(AI_SESSION_PLAYBOOK_KEY, mapping.playbookId);
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.warn('[AiSessionProvider] Context mapping fetch failed:', err);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingContextMapping(false);
-        }
-      }
-    };
-
-    void fetchContextMapping();
-    return () => {
-      cancelled = true;
-    };
-    // authenticatedFetch is a stable module-level function in @spaarke/auth and
-    // does not need to be a dep — including it would re-fire the effect on
-    // every render because useAuth() returns a new object each call.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bffBaseUrl, entityContext, isAuthenticated]);
-
-  // ── Chat Session State (persisted to localStorage — R4 task 031) ───────
+  // ── Chat Session State (persisted per signed-in person) ───────
   // DEF-19 (DEF-UAT-2): the persisted key is namespaced by host context so each
   // context (a sprk_document launch, a matter, the unbound home) loads/persists its
   // OWN session — never the last global one (the cross-context bleed). Recomputed
@@ -453,8 +309,8 @@ export function AiSessionProvider({
     [entityContext?.entityType, entityContext?.entityId]
   );
 
-  // Initial state seeded via readSession() which performs the one-shot
-  // sessionStorage → localStorage migration on first localStorage-aware load.
+  useEffect(removeIdsWithoutPerson, []);
+
   const [chatSessionId, setChatSessionIdState] = useState<string | null>(() => readSession(chatSessionKey));
 
   // DEF-19: when the host context changes (e.g. navigating from a Document to the
@@ -481,7 +337,7 @@ export function AiSessionProvider({
     removeSession(chatSessionKey);
   }, [chatSessionKey]);
 
-  // ── Playbook State (persisted to localStorage — R4 task 031) ───────────
+  // ── Playbook State (persisted per signed-in person) ───────────
   const [playbookId, setPlaybookIdState] = useState<string | undefined>(
     () => readSession(AI_SESSION_PLAYBOOK_KEY) ?? undefined
   );
@@ -632,9 +488,6 @@ export function AiSessionProvider({
     [routePaneEvent]
   );
 
-  // ── Aggregate loading state ────────────────────────────────────────────
-  const isLoading = isLoadingContextMapping;
-
   // ── Compose context value ──────────────────────────────────────────────
   const value: AiSessionContextValue = useMemo(
     (): AiSessionContextValue => ({
@@ -658,19 +511,12 @@ export function AiSessionProvider({
       // Entity
       entityContext,
 
-      // Context mapping
-      contextMapping,
-      isLoadingContextMapping,
-
       // Streaming
       streaming,
       streamingState,
 
       // Turn count
       turnCount,
-
-      // Aggregate
-      isLoading,
     }),
     [
       isAuthenticated,
@@ -685,12 +531,9 @@ export function AiSessionProvider({
       setPlaybookId,
       clearPlaybookId,
       entityContext,
-      contextMapping,
-      isLoadingContextMapping,
       streaming,
       streamingState,
       turnCount,
-      isLoading,
     ]
   );
 

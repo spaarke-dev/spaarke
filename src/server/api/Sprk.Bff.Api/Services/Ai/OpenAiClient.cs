@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Azure;
@@ -83,6 +84,8 @@ public class OpenAiClient : IOpenAiClient
         {
             NetworkTimeout = TimeSpan.FromSeconds(_options.OpenAiNetworkTimeoutSeconds),
         };
+        // The library retries by itself, a timed-out attempt too; each retry is logged. PerTry = inside its retry policy.
+        clientOptions.AddPolicy(new OpenAiRetryLogPolicy(_logger), PipelinePosition.PerTry);
 
         // auth-v4 task 054 (FR-E5): key-or-managed-identity, mirroring the canonical branch already
         // in AiModule for the AzureOpenAI:ApiKey path. This client was unconditionally key-based, so
@@ -961,11 +964,19 @@ public class OpenAiClient : IOpenAiClient
                     $"Structured raw completion returned empty content for schema '{schemaName}'.");
             }
 
+            if (response.Value.FinishReason == ChatFinishReason.Length)
+            {
+                // The JSON is cut, so the caller's parse fails; without this line the log shows only a parse error.
+                _logger.LogWarning(
+                    "Structured raw completion was cut at the output limit. Model={Model}, Schema={Schema}, MaxOutputTokens={MaxOutputTokens}, ResponseLength={Length}",
+                    deploymentName, schemaName, isReasoning ? null : effectiveMaxTokens, content.Length);
+            }
+
             _logger.LogDebug(
                 "Structured raw completion finished. Model={Model}, Schema={Schema}, ResponseLength={Length}",
                 deploymentName, schemaName, content.Length);
 
-            return new StructuredCompletion(content, withProbabilities ? TokensOf(response.Value) : []);
+            return new StructuredCompletion(content, withProbabilities ? TokensOf(response.Value) : [], response.Value.Model);
         }
         catch (BrokenCircuitException)
         {

@@ -67,6 +67,48 @@ public sealed class PersonAnswersEndpointContractTests
     }
 
     [Fact]
+    public async Task EntriesAboutMatches_AreAnsweredBesideTheOthers_InTheOrderAsked()
+    {
+        var contact = _world.Contact("P-1");
+        var pair = Guid.NewGuid();
+        _world.ConfirmedPairs.Add(pair);
+        await using var host = await _world.StartAsync();
+        var ids = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+
+        var response = await host.AskAsync(new { entries = new object[] { Match(ids[0], pair), new { id = ids[1], sourceKey = "P-1" }, Match(ids[2], Guid.NewGuid()) } });
+
+        (await response.Content.ReadAsStringAsync()).Should().Be(
+            $$"""{"batchStatus":"loading","answers":[{"id":"{{ids[0]}}","state":"resolved","matchConfirmed":true},"""
+            + $$"""{"id":"{{ids[1]}}","state":"resolved","contactId":"{{contact}}","externalAccessRemoved":false},"""
+            + $$"""{"id":"{{ids[2]}}","state":"resolved","matchConfirmed":false}]}""");
+
+        static object Match(Guid id, Guid pair) => new
+        {
+            id,
+            match = new
+            {
+                mapRunId = Guid.NewGuid(),
+                mappingVersion = 1,
+                mappingHash = new string('a', 64),
+                kinds = new[] { "moved" },
+                table = "sprk_matter",
+                pairId = pair,
+                hash = new string('b', 64),
+            },
+        };
+    }
+
+    /// <summary>These answers name no team, so a batch whose team is not proven is answered here; the owner-answers route is unavailable.</summary>
+    [Fact]
+    public async Task ABatchWhoseFallbackTeamIsNotProven_IsAnswered()
+    {
+        _world.Base.ReadGrants.RemoveAll(g => ImportBatchSecuredColumns.FallbackTeam.Contains(g.Column));
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
     public async Task ABatchWithoutASourceSystem_IsAnswered_WithItsKeysUndecided()
     {
         _world.Contact("P-1");

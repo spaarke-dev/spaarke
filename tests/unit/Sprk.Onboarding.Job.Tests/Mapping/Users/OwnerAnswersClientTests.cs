@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Options;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Onboarding.Job.Mapping.Users;
+using Sprk.Onboarding.Job.Stages;
 using Sprk.Onboarding.Job.Tests.Staging;
 using Xunit;
 
@@ -52,6 +53,21 @@ public sealed class OwnerAnswersClientTests
         var asked = call.Request.Questions.Single(question => question.Table == "sprk_event");
         asked.Parents.Should().ContainSingle().Which.Should().Be(new OwnerAnswersQuestionParent { Column = parent.Column, Id = parent.Id });
         call.Request.Questions.Single(question => question.Table == "sprk_matter").ActingUserId.Should().Be(second.ActingUserId);
+    }
+
+    [Fact]
+    public async Task AskAsync_RowThatNamesNothing_IsAskedOnceAndItsFallbackAnswerIsRead()
+    {
+        _route.AnswerWithoutActingUser = question => new OwnerAnswerItem(
+            question.Id, OwnerAnswersContract.OwnedByFallbackState, Team, null, [], OwnerAnswersContract.NoOwnerSourceReason);
+        var tables = OwnershipLookups.ByTable.Keys.ToList();
+
+        var answers = await AskAsync([.. tables.Concat(tables).Select(table => new OwnerQuestion(table, []))]);
+
+        answers.Keys.Select(question => question.Table).Should().BeEquivalentTo(tables);
+        answers.Values.Should().OnlyContain(answer => answer == OwnerAnswer.OwnedByFallback(Team, OwnerFallbackReason.NoOwnerSource));
+        _route.Calls.Should().ContainSingle().Which.Request.Questions.Should().HaveCount(tables.Count).And.OnlyContain(question =>
+            question.Parents.Count == 0 && question.PairTypeId == null && question.PairRecordId == null && question.ActingUserId == null);
     }
 
     [Fact]
@@ -242,6 +258,96 @@ public sealed class OwnerAnswersClientTests
 
     private sealed record Call(string Method, string Address, string? Authorization, string? ContentType, OwnerAnswersRequest Request);
 
+    // ---- what the responses say of the batch ----
+
+    /// <summary>One more question than a call holds, so there are two calls.</summary>
+    private static readonly List<OwnerQuestion> TwoCalls = [.. Enumerable.Range(0, OwnerAnswersContract.MaxQuestions + 1).Select(_ => Question())];
+
+    private Task<OwnerAnswersResult> AskWithBatchAsync(IReadOnlyCollection<OwnerQuestion> questions) =>
+        Client.AskWithBatchAsync(Batch, questions, OwnerAnswerUse.Preview, CancellationToken.None);
+
+    private void Says(int people = 3, string status = OwnerAnswersContract.StagedStatus, params string[]? columns)
+    {
+        _route.BatchStatus = status;
+        _route.FallbackTeam = new OwnerAnswersFallbackTeam(Team, "Sample team", people);
+        _route.ConferringColumns = columns is null ? null : new Dictionary<string, IReadOnlyList<string>> { ["sprk_matter"] = columns };
+    }
+
+    [Fact]
+    public async Task AskWithBatchAsync_GivesStatusTeamPeopleAndColumns()
+    {
+        Says(3, OwnerAnswersContract.StagedStatus, "sprk_b", "sprk_a");
+
+        var result = await AskWithBatchAsync(TwoCalls);
+
+        _route.Calls.Should().HaveCount(2);
+        result.Answers.Should().HaveCount(TwoCalls.Count).And.OnlyContain(answer => answer.Value.State == OwnerAnswerState.Owned);
+        (result.BatchStatus, result.FallbackTeam!.Id, result.FallbackTeam.EnabledPeople).Should().Be(("staged", Team, 3));
+        result.ConferringColumns.Should().ContainSingle().Which.Value.Should().BeEquivalentTo(["sprk_a", "sprk_b"]);
+    }
+
+    [Theory]
+    [InlineData("people")]
+    [InlineData("status")]
+    [InlineData("columns")]
+    [InlineData("team")]
+    public async Task AskWithBatchAsync_TwoResponsesThatDiffer_AreABatchThatChanged(string what)
+    {
+        Says(3, OwnerAnswersContract.StagedStatus, "sprk_a");
+        _route.OnSend = () =>
+        {
+            if (_route.Calls.Count < 2)
+            {
+                return;
+            }
+
+            switch (what)
+            {
+                case "people":
+                    Says(4, OwnerAnswersContract.StagedStatus, "sprk_a");
+                    break;
+                case "status":
+                    Says(3, OwnerAnswersContract.LoadingStatus, "sprk_a");
+                    break;
+                case "columns":
+                    Says(3, OwnerAnswersContract.StagedStatus, "sprk_a", "sprk_b");
+                    break;
+                default:
+                    _route.FallbackTeam = null;
+                    break;
+            }
+        };
+
+        var ask = () => AskWithBatchAsync(TwoCalls);
+
+        (await ask.Should().ThrowAsync<StageRefusedException>()).Which.Code.Should().Be("ONBOARDING_BATCH_CHANGED");
+    }
+
+    [Fact]
+    public async Task AskWithBatchAsync_OneResponseWithoutAColumnList_ColumnsAreNotKnown()
+    {
+        Says(3, OwnerAnswersContract.StagedStatus, "sprk_a");
+        _route.OnSend = () => _route.ConferringColumns = _route.Calls.Count < 2 ? _route.ConferringColumns : null;
+
+        var result = await AskWithBatchAsync(TwoCalls);
+
+        result.ConferringColumns.Should().ContainSingle().Which.Value.Should().BeNull();
+        result.FallbackTeam.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task AskWithBatchAsync_ACallWithoutAResponse_LeavesItsQuestionsUndecided_AndTheBatchUntold()
+    {
+        Says(3, OwnerAnswersContract.StagedStatus, "sprk_a");
+        _route.Next(HttpStatusCode.Forbidden);
+
+        var result = await AskWithBatchAsync(TwoCalls);
+
+        result.Answers.Values.Count(answer => answer.State == OwnerAnswerState.Undecided).Should().Be(OwnerAnswersContract.MaxQuestions);
+        (result.BatchStatus, result.FallbackTeam).Should().Be((null, null));
+        result.ConferringColumns.Should().ContainSingle().Which.Value.Should().BeNull();
+    }
+
     /// <summary>
     /// The route in memory: unless a test says what comes next, it answers every question as owned, by the team its acting user's id
     /// names (<see cref="Team"/> when it has none), in the reverse of the order asked.
@@ -253,6 +359,13 @@ public sealed class OwnerAnswersClientTests
         public List<Call> Calls { get; } = [];
 
         public string BatchStatus { get; set; } = OwnerAnswersContract.LoadingStatus;
+
+        public OwnerAnswersFallbackTeam? FallbackTeam { get; set; }
+
+        public IReadOnlyDictionary<string, IReadOnlyList<string>>? ConferringColumns { get; set; }
+
+        /// <summary>When set, the answer to a question that holds no acting user.</summary>
+        public Func<OwnerAnswersQuestion, OwnerAnswerItem>? AnswerWithoutActingUser { get; set; }
 
         public Action? OnSend { get; set; }
 
@@ -298,8 +411,10 @@ public sealed class OwnerAnswersClientTests
             }
 
             var answer = new OwnerAnswersResponse(BatchStatus,
-                [.. request.Questions.Reverse().Select(question => new OwnerAnswerItem(
-                    question.Id, OwnerAnswersContract.OwnedState, question.ActingUserId ?? Team, null, []))]);
+                [.. request.Questions.Reverse().Select(question => question.ActingUserId is null && AnswerWithoutActingUser is { } given
+                    ? given(question)
+                    : new OwnerAnswerItem(question.Id, OwnerAnswersContract.OwnedState, question.ActingUserId ?? Team, null, []))],
+                ConferringColumns, FallbackTeam);
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(answer, JsonSerializerOptions.Web)),

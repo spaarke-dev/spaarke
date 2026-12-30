@@ -223,6 +223,10 @@ internal sealed partial class ClosureService
                     "The Task cannot be closed here: its right cannot be confirmed.");
         }
 
+        // Task 405d: a notice on a right, of exactly the kinds that are listed: its kind says how it is closed, never a release.
+        if (NoticeKinds.KindOf(own) is { } noticeKind)
+            return await CloseNoticeAsync(noticeKind, own, action, rightId, outcome, completedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
+
         // (4) The release: the outcome must be one the catalog declares for the Task type; the member's close mode and class (design 8.7).
         var release = await LoadReleaseAsync(ct).ConfigureAwait(false);
         if (release is null)
@@ -656,7 +660,8 @@ internal sealed partial class ClosureService
             // verified is a row an administrator can correct while the Task stays closed, so it keeps the retry answer.
             return recorded is { State: CompletionRecordState.Refused, Code: not (null or ExecutorCodes.ClaimHolderUnverified) }
                 ? ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.CompletionRefused,
-                    "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
+                    recorded.Code == CompletionCodes.DeletedByPerson ? CompletionCodes.DeletedByPersonDetail
+                        : "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
                 : NotEnqueued(recorded.Code);
         }
 

@@ -3,6 +3,7 @@
   "entitySet": "sprk_organizations",
   "primaryKey": "sprk_organizationid",
   "alternateKeyName": "sprk_organization_sourcekey",
+  "nameColumns": ["sprk_organizationname"],
   "columns": ["sprk_organizationname", "sprk_organization_number", "sprk_domain", "statuscode"],
   "parentLookups": [
     {
@@ -17,14 +18,18 @@
       "navigationProperty": "sprk_PrimaryContact1",
       "targetTable": "contact",
       "targetEntitySet": "contacts",
-      "deferred": true
+      "deferred": true,
+      "optional": true,
+      "withoutIt": "E-mails to the organization go to main contact 2. Without both, reminders have no address to fall back on."
     },
     {
       "column": "sprk_primarycontact2",
       "navigationProperty": "sprk_PrimaryContact2",
       "targetTable": "contact",
       "targetEntitySet": "contacts",
-      "deferred": true
+      "deferred": true,
+      "optional": true,
+      "withoutIt": "Without main contact 1 too, reminders have no address to fall back on."
     },
     {
       "column": "sprk_billingcontact",

@@ -35,14 +35,14 @@ public sealed class PlanExecutorTests
         var request = Request(Plan(Task("a")), RunA);
         var columns = new Dictionary<string, object?>();
 
-        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).IsTask
+        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None, decidedOn: null).IsTask
             .Should().BeTrue("a PlanEventKind.Task the CreateTask handler applies is a Task");
-        PlanExecutor.ClaimOf(request, Task("a") with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).IsTask
+        PlanExecutor.ClaimOf(request, Task("a") with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None, decidedOn: null).IsTask
             .Should().BeFalse("a SystemAction row is an Action: unassigned");
-        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Confirm), ContentGate.Confirm, mode: null, columns, GateSettings.None).IsTask
+        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Confirm), ContentGate.Confirm, mode: null, columns, GateSettings.None, decidedOn: null).IsTask
             .Should().BeFalse("a held item is no Task until a person confirms it");
-        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Manual), ContentGate.Manual, mode: null, columns, GateSettings.None).IsTask.Should().BeFalse();
-        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).IsTask
+        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Manual), ContentGate.Manual, mode: null, columns, GateSettings.None, decidedOn: null).IsTask.Should().BeFalse();
+        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None, decidedOn: null).IsTask
             .Should().BeFalse("another kind's claim row is not a Task");
     }
 
@@ -70,19 +70,19 @@ public sealed class PlanExecutorTests
             },
         };
 
-        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).AssigneeRoles
+        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None, decidedOn: null).AssigneeRoles
             .Should().Be(new TaskAssigneeCodes("assignedAttorney1", "assignedParalegal1", null), "the rule's map, in its schema spelling");
-        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType).AssigneeRoles
+        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType, decidedOn: null).AssigneeRoles
             .Should().Be(new TaskAssigneeCodes("assignedToExternal", null, null), "a Task type override replaces the whole map, before a rule override");
-        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byRule).AssigneeRoles
+        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byRule, decidedOn: null).AssigneeRoles
             .Should().Be(new TaskAssigneeCodes(null, null, "assignedAttorney2"));
-        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).AssigneeRoles.Should().BeNull("an unmapped rule Task is task 404");
+        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None, decidedOn: null).AssigneeRoles.Should().BeNull("an unmapped rule Task is task 404");
 
-        PlanExecutor.ClaimOf(request, mapped with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType).AssigneeRoles
+        PlanExecutor.ClaimOf(request, mapped with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType, decidedOn: null).AssigneeRoles
             .Should().BeNull("a SystemAction is never assigned");
-        PlanExecutor.ClaimOf(request, mapped with { Gate = ContentGate.Confirm }, ContentGate.Confirm, mode: null, columns, byType).AssigneeRoles
+        PlanExecutor.ClaimOf(request, mapped with { Gate = ContentGate.Confirm }, ContentGate.Confirm, mode: null, columns, byType, decidedOn: null).AssigneeRoles
             .Should().BeNull("a held item is no Task until a person confirms it");
-        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType).AssigneeRoles.Should().BeNull();
+        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType, decidedOn: null).AssigneeRoles.Should().BeNull();
     }
 
     [Fact]
@@ -330,7 +330,7 @@ public sealed class PlanExecutorTests
 
     // ── Task 405c: a Task planned closed is claimed closed, or not at all ───────────────────────────────────────
 
-    [Fact(DisplayName = "405c must-fire: a Task planned closed is claimed closed on the plan's date and carries no assignee, not even a customer's override")]
+    [Fact(DisplayName = "405c must-fire: a Task planned closed is claimed closed on the day of the decision, never on the plan's, and carries no assignee, not even a customer's override")]
     public async Task ATaskPlannedClosed_IsClaimedClosed_AndUnassigned()
     {
         var plan = Plan(Raise(), Record(), Open("due"), Task("b"));
@@ -346,7 +346,8 @@ public sealed class PlanExecutorTests
 
         result.Intents!.Select(i => i.State).Should().Equal("Applied", "Applied", "NotChosen", "Applied");
         var closed = _store.Rows[IdOf(RecordMember)].Create;
-        closed.Closed.Should().Be(new EngineEventClosed(ContentCompletionOutcome.Abandoned, plan.AsOf.ToDateOnly()));
+        closed.Closed.Should().Be(new EngineEventClosed(ContentCompletionOutcome.Abandoned, DecidedOn));
+        closed.Closed!.ClosedOn.Should().Be(DateOnly.FromDateTime(DecidedOn)).And.NotBe(plan.AsOf.ToDateOnly(), "the test's premise");
         closed.IsTask.Should().BeTrue();
         closed.AssigneeRoles.Should().BeNull();
         var open = _store.Rows[IdOf("b")].Create;
@@ -354,7 +355,35 @@ public sealed class PlanExecutorTests
         open.AssigneeRoles.Should().NotBeNull();
     }
 
-    [Theory(DisplayName = "405c must-fire: a Task planned closed whose gate a customer tightened is refused, and nothing is written (a held item would be open work)")]
+    [Theory(DisplayName = "405ap must-fire: a period stands abandoned and the answer has no moment of the decision, or one that is not in UTC: no record and no Task, the run is tried again, and on the last delivery the period is still owed while the rest runs; with the moment the retry makes the record")]
+    [InlineData("none", false)]
+    [InlineData("none", true)]
+    [InlineData("not in UTC", false)]
+    public async Task AnAbandonmentWithoutItsMoment_GivesNeitherSide(string moment, bool finalDelivery)
+    {
+        var plan = Plan(Raise(), Record(), Open("due"), Task("b"));
+        var unsaid = new RecordingHandler(IntentKind.RaiseRenewal)
+        {
+            Answer = OutcomeApplyResult.Done with
+            {
+                PeriodStanding = IpRenewalPeriodStanding.StandingAbandoned,
+                DecidedOn = moment == "none" ? null : DateTime.SpecifyKind(DecidedOn, DateTimeKind.Unspecified),
+            },
+        };
+
+        var result = await Executor(GateSettings.None, new RecordingHandler(IntentKind.CreateTask), unsaid)
+            .ExecuteAsync(Request(plan, RunA) with { FinalDelivery = finalDelivery }, CancellationToken.None);
+
+        (result.State, result.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.PeriodDecisionMomentMissing));
+        result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Failed) && i.Code == ExecutorCodes.PeriodDecisionMomentMissing);
+        _store.Rows.Keys.Should().Equal(finalDelivery ? [Raise().IntentId, IdOf("b")] : [Raise().IntentId]);
+
+        (await Executor(GateSettings.None, new RecordingHandler(IntentKind.CreateTask), Confirming()).ExecuteAsync(Request(plan, RunA), CancellationToken.None))
+            .State.Should().Be(PlanExecutionState.Executed);
+        _store.Rows.Keys.Should().BeEquivalentTo(Raise().IntentId, IdOf(RecordMember), IdOf("b"));
+    }
+
+    [Theory(DisplayName = "405c must-fire: a Task planned closed whose gate a customer tightened is refused, listed once with its rule and period, and nothing is written (a held item would be open work)")]
     [InlineData(ContentGate.Confirm)]
     [InlineData(ContentGate.Manual)]
     [InlineData(ContentGate.Draft)]
@@ -362,12 +391,14 @@ public sealed class PlanExecutorTests
     {
         var handler = new RecordingHandler(IntentKind.CreateTask) { CanDraft = true };
 
-        // The gate is tightened on the record alone, so its period is still raised and confirmed.
+        // The gate of the rule's Tasks, the record among them; the period is raised and confirmed.
         var result = await Executor(GateSettings.None, handler, Confirming())
-            .ExecuteAsync(Request(Plan(Raise(), Record() with { Gate = gate }, Open("due")), RunA), CancellationToken.None);
+            .ExecuteAsync(Request(Plan(Raise(), Record() with { Gate = gate }, Open("due") with { Gate = gate }), RunA), CancellationToken.None);
 
         result.State.Should().Be(PlanExecutionState.Executed);
         result.Intents![1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClosedRecordHeld);
+        result.Reviews.Should().Equal(new RunDiagnostic(
+            RunDiagnostics.RenewalPeriodReviewKind, RunDiagnosticSeverity.Review, Rule().RuleKey, "period:1", Code: ExecutorCodes.ClosedRecordHeld));
         _store.Rows.Keys.Should().Equal(Raise().IntentId);
         handler.Modes.Should().BeEmpty();
     }
@@ -553,7 +584,10 @@ public sealed class PlanExecutorTests
 
     /// <summary>A RaiseRenewal stand-in that answers as W3 does when W5 confirms the abandonment; W5's own answer is in <c>DoNotRenewExecutionTests</c>.</summary>
     private static RecordingHandler Confirming() =>
-        new(IntentKind.RaiseRenewal) { Answer = OutcomeApplyResult.Done with { PeriodStanding = IpRenewalPeriodStanding.StandingAbandoned } };
+        new(IntentKind.RaiseRenewal) { Answer = OutcomeApplyResult.Done with { PeriodStanding = IpRenewalPeriodStanding.StandingAbandoned, DecidedOn = DecidedOn } };
+
+    /// <summary>When the period was decided, as IP says it.</summary>
+    private static readonly DateTime DecidedOn = new(2026, 5, 3, 23, 59, 59, DateTimeKind.Utc);
 
     private static CreateTaskIntent Record() =>
         Task(RecordMember) with { ClosedOutcome = ContentCompletionOutcome.Abandoned, Alternative = PlanAlternative.DoNotPayRecord };

@@ -82,6 +82,7 @@ jest.mock('@spaarke/auth', () => {
   };
 });
 jest.mock('@spaarke/ui-components', () => ({
+  personalStorage: () => null,
   // The REAL hook, from source (the package dist is ESM).
   useDocumentActions: jest.requireActual('../../../Spaarke.UI.Components/src/hooks/useDocumentActions')
     .useDocumentActions,

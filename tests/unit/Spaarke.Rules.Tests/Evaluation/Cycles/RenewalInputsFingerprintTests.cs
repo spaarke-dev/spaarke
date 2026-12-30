@@ -19,7 +19,7 @@ public sealed class RenewalInputsFingerprintTests
 
     private static RenewalFingerprint Compute(
         Dictionary<string, FactValue> facts, string slot = PatentSlot, string? release = null, RenewalPeriodOutcome? outcome = RenewalPeriodOutcome.NoOutcome, RenewalMilestoneDate? recorded = null,
-        int? period = 2, params RenewalHistoryEntry[] history) =>
+        int? period = 2, int planner = RenewalInputsFingerprint.PlannerNumber, params RenewalHistoryEntry[] history) =>
         RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
         {
             Slot = slot,
@@ -30,7 +30,11 @@ public sealed class RenewalInputsFingerprintTests
             PeriodOutcome = outcome,
             History = history is null ? null : RenewalHistory.Of(history),
             ParentHistoryUnreadable = false,
+            PlannerNumber = planner,
         });
+
+    /// <summary>The last planner whose text names no source of a standing instruction. The values this build gives for it are the ones that planner gave (task 405ap).</summary>
+    private const int BeforeSources = 7;
 
     private static string Value(RenewalFingerprint fingerprint)
     {
@@ -45,7 +49,9 @@ public sealed class RenewalInputsFingerprintTests
 
     [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value under the text format's number: nothing else, such as today's date, goes into it; a change of the text raises TextFormat")]
     public void FixedInputs_FixedValue() =>
-        Assert.Equal((2, "a9d73da319b988cb15e4a96c678dd26e"), (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot))));
+        Assert.Equal(
+            (2, "a9d73da319b988cb15e4a96c678dd26e", "eb89935d989f032dc1f7df9ee2d9cc3a"),
+            (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot, planner: BeforeSources)), Value(Compute(Right1, ReissueSlot, planner: 8))));
 
     [Fact(DisplayName = "The same facts on two days give one fingerprint, whatever is planned on each day")]
     public void TwoDays_Equal()
@@ -96,11 +102,11 @@ public sealed class RenewalInputsFingerprintTests
             "asset.parent.dates.filing", "asset.parent.dates.grant", "asset.parent.filingTypeCode", "asset.parent.lastPaidPeriod",
             "asset.parentChain.firstApplication.filingDate", "asset.parentChain.firstApplication.filingTypeCode",
             "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod",
-            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate",
+            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate", "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.source",
             "asset.renewalInstruction.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.fromPeriod",
-            "asset.renewalInstruction.belowFromPeriod.serviceStartDate",
+            "asset.renewalInstruction.belowFromPeriod.serviceStartDate", "asset.renewalInstruction.belowFromPeriod.source",
             "asset.renewalInstruction.code", "asset.renewalInstruction.fromPeriod",
-            "asset.renewalInstruction.serviceStartDate", "asset.renewalScope.code", "asset.status.lifecycle", "asset.status.stageCode",
+            "asset.renewalInstruction.serviceStartDate", "asset.renewalInstruction.source", "asset.renewalScope.code", "asset.status.lifecycle", "asset.status.stageCode",
         ],
         RenewalInputsFingerprint.Facts.Where(f => f.Value.IsInput).Select(f => f.Key));
 
@@ -231,7 +237,7 @@ public sealed class RenewalInputsFingerprintTests
     [Fact(DisplayName = "405ad: a right without a not payable period keeps its value, whatever else its history holds; so do the ones whose only not payable period is the fingerprint's own, and an unreadable history")]
     public void NoNotPayablePeriod_FingerprintIsUnchanged()
     {
-        static string With(params RenewalHistoryEntry[] history) => Value(Compute(Right1, ReissueSlot, history: history));
+        static string With(params RenewalHistoryEntry[] history) => Value(Compute(Right1, ReissueSlot, planner: BeforeSources, history: history));
 
         // The values of planner number 3.
         Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", With());
@@ -239,7 +245,7 @@ public sealed class RenewalInputsFingerprintTests
         Assert.Equal("c84c33555d20a0edb592585938b1d7da", With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid)));
         Assert.Equal("bd5f6ec7e9da11bdb4a7d7900fbe1c4f", With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Abandoned)));
         Assert.Equal("b8efd51ae0659794966f1729f65347d1", With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid), new RenewalHistoryEntry(3, 3, RenewalPeriodOutcome.NoOutcome)));
-        Assert.Equal("6fa278eb090d3c52388174e3c994446d", Value(Compute(Right1, ReissueSlot, outcome: RenewalPeriodOutcome.NotPayable, history: new RenewalHistoryEntry(2, 2, RenewalPeriodOutcome.NotPayable))));
+        Assert.Equal("6fa278eb090d3c52388174e3c994446d", Value(Compute(Right1, ReissueSlot, planner: BeforeSources, outcome: RenewalPeriodOutcome.NotPayable, history: new RenewalHistoryEntry(2, 2, RenewalPeriodOutcome.NotPayable))));
         Assert.Equal("381789f8c9d969e52545806fe532175d", Value(RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
         {
             Slot = ReissueSlot,
@@ -250,6 +256,7 @@ public sealed class RenewalInputsFingerprintTests
             PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
             History = RenewalHistory.Unreadable,
             ParentHistoryUnreadable = false,
+            PlannerNumber = BeforeSources,
         })));
     }
 
@@ -310,10 +317,11 @@ public sealed class RenewalInputsFingerprintTests
 
         var (notPayable, paid) = (new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.NotPayable), new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.Paid));
         Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", Of(3, notPayable));
-        Assert.Equal(Of(null, paid), Of(3, paid));
+        Assert.Equal(Of(BeforeSources, paid), Of(3, paid));
         Assert.NotEqual(Of(3, notPayable), Of(3, paid));
 
-        Assert.Equal(Of(null, notPayable), Of(4, notPayable));
+        Assert.Equal(Of(null, notPayable), Of(RenewalInputsFingerprint.PlannerNumber, notPayable));
+        Assert.Equal(Of(BeforeSources, notPayable), Of(4, notPayable));
         Assert.NotEqual(Of(3, notPayable), Of(4, notPayable));
         Assert.Equal(Of(4, notPayable), Of(5, notPayable)); // a later planner's value: this build says what it knows
     }
@@ -336,7 +344,7 @@ public sealed class RenewalInputsFingerprintTests
 
         // Null for a right without a parent that came through no PCT: the values pinned above stay.
         Assert.Equal(SincePlanner5, RenewalInputsFingerprint.Facts.Where(f => f.Value.CountsFrom == 5).Select(f => f.Key));
-        Assert.DoesNotContain(RenewalInputsFingerprint.Facts.Values, decision => decision.CountsFrom is not null and not 5);
+        Assert.DoesNotContain(RenewalInputsFingerprint.Facts.Values, decision => decision.CountsFrom is not null and not 5 and not RenewalInputsFingerprint.InstructionSourcePlanner);
     }
 
     [Fact(DisplayName = "405al: the date that decides the first term and the date the end is counted from are inputs like every other fact of the rule: one that does not count is named, and another grant date is another value")]
@@ -391,6 +399,37 @@ public sealed class RenewalInputsFingerprintTests
         Assert.Equal(Value(Of(5, Right1.With("asset.dates.nationalPhaseEntry", Day("2024-09-20")))), Value(Of(5, Right1, entry)));
     }
 
+    // ── whose level an instruction is (task 405ap) ──────────────────────────────────────────────────────────────────
+
+    private static readonly string[] Sources =
+        ["asset.renewalInstruction.belowFromPeriod.belowFromPeriod.source", "asset.renewalInstruction.belowFromPeriod.source", "asset.renewalInstruction.source"];
+
+    [Fact(DisplayName = "405ap: the source alone, on each of the three levels, changes the value of planner 8; the values of planners 1 to 7 name no source, whatever it is and also when it is missing")]
+    public void TheSourceOfEachLevel_CountsFromPlanner8()
+    {
+        Assert.Equal(8, RenewalInputsFingerprint.InstructionSourcePlanner);
+        Assert.Equal(Sources, RenewalInputsFingerprint.Facts.Where(f => f.Value.CountsFrom == RenewalInputsFingerprint.InstructionSourcePlanner).Select(f => f.Key));
+
+        var three = Right1.Instructed("PAY_AUTO", 9);
+        foreach (var (prefix, source) in new[] { (".belowFromPeriod", "PARENT"), (".belowFromPeriod.belowFromPeriod", "FAMILY") })
+        {
+            three = three.With("asset.renewalInstruction" + prefix + ".code", "PAY_AUTO").With("asset.renewalInstruction" + prefix + ".source", source);
+        }
+
+        foreach (var fact in Sources)
+        {
+            string Of(int planner, string source) => Value(Compute(three.With(fact, source), ReissueSlot, planner: planner));
+            Assert.Equal(3, new[] { "RIGHT", "PARENT", "FAMILY" }.Select(source => Of(8, source)).Distinct(StringComparer.Ordinal).Count());
+            Assert.Equal(fact, Compute(three.Without(fact), ReissueSlot, planner: 8).NotReadable);
+            for (var planner = 1; planner <= BeforeSources; planner++)
+            {
+                Assert.Equal(Of(planner, "RIGHT"), Of(planner, "PARENT"));
+                Assert.Equal(Of(planner, "RIGHT"), Value(Compute(three.Without(fact), ReissueSlot, planner: planner)));
+                Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", Value(Compute(Right1.Without(fact), ReissueSlot, planner: planner)));
+            }
+        }
+    }
+
     // ── a reinstated right (task 405d) ───────────────────────────────────────────────────────────────────────────────
 
     private const string Record = "asset.renewal.reinstatement";
@@ -411,8 +450,8 @@ public sealed class RenewalInputsFingerprintTests
             Reinstated1.With(Record + ".hasDesignItemRows", FactValue.OfBoolean(true)),
         }.Select(facts => Value(Compute(facts, ReissueSlot))).ToList();
         Assert.Equal(values.Count, values.Distinct(StringComparer.Ordinal).Count());
-        Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", values[0]); // the value it had before the planner knew reinstatements
-        Assert.Equal("a0a0fa21e6f84645cf21ade293da052c", values[1]);
+        Assert.Equal("a9d73da319b988cb15e4a96c678dd26e", Value(Compute(Right1, ReissueSlot, planner: BeforeSources))); // the value it had before the planner knew reinstatements
+        Assert.Equal("a0a0fa21e6f84645cf21ade293da052c", Value(Compute(Reinstated1, ReissueSlot, planner: BeforeSources)));
 
         // The rest of the record does not count, and neither does another fact the source could not give.
         foreach (var facts in new[]
@@ -678,7 +717,7 @@ public sealed class RenewalInputsFingerprintTests
     [Fact(DisplayName = "Pinned: every fact of the IP fact contract has a decision; a new one has none, and a fact that does not count says why")]
     public void EveryContractFact_HasADecision()
     {
-        var contract = GoldenFactFiles().SelectMany(file => GoldenFacts(file).Names).ToHashSet(StringComparer.Ordinal);
+        var contract = GoldenFactFiles().SelectMany(file => GoldenFacts(file).Names).Concat(InstructionCaseFacts()).ToHashSet(StringComparer.Ordinal);
         Assert.True(contract.Count > 60, "the scan sees the contract's facts: " + contract.Count);
         Assert.Superset(RenewalInputsFingerprint.WhenPresent.Keys.ToHashSet(StringComparer.Ordinal), contract); // one sample holds a reinstatement
         Assert.Superset(contract, RenewalInputsFingerprint.Facts.Keys.ToHashSet(StringComparer.Ordinal));
@@ -689,5 +728,23 @@ public sealed class RenewalInputsFingerprintTests
         json["dates"]!["annuityHoliday"] = "2027-01-01";
         using var document = System.Text.Json.JsonDocument.Parse(json.ToJsonString());
         Assert.Equal(["asset.dates.annuityHoliday"], IpFactDocument.Read(document.RootElement).Facts.Names.Where(name => !RenewalInputsFingerprint.Facts.ContainsKey(name)));
+    }
+
+    /// <summary>The names of the shared instruction cases' documents: they hold the members of a standing instruction that no golden document has.</summary>
+    private static List<string> InstructionCaseFacts()
+    {
+        var cases = JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "ip-renewal-instruction-levels", "cases.json")))!["cases"]!.AsArray();
+        var golden = File.ReadAllText(RepoPath("content", "docketing", "golden", "facts", "patent-us-continuation.json"));
+        var names = new List<string>();
+        foreach (var expected in cases.Select(item => item!["expectedDocument"]).OfType<JsonObject>())
+        {
+            var json = JsonNode.Parse(golden)!.AsObject();
+            json["renewalInstruction"] = expected.DeepClone();
+            using var document = System.Text.Json.JsonDocument.Parse(json.ToJsonString());
+            names.AddRange(IpFactDocument.Read(document.RootElement).Facts.Names);
+        }
+
+        Assert.NotEmpty(names);
+        return names;
     }
 }

@@ -151,17 +151,35 @@ describe('rulesReadService wording', () => {
     return Array.from(body.matchAll(/public const string \w+ = "([^"]+)";/g), m => m[1]);
   };
 
+  const TIMELINE_MODELS = path.join(SERVER, 'api/Sprk.Bff.Api/Services/Rules/Timeline/TimelineModels.cs');
+
+  /** The codes of the notes a timeline carries: each `TimelineDiagnostic` the server makes, which brings its own sentence. */
+  const timelineNoteCodes = (): string[] => {
+    const source = fs.readFileSync(TIMELINE_MODELS, 'utf8');
+    return Array.from(
+      source.matchAll(/public static TimelineDiagnostic \w+ \{ get; \} = new\(\s*TimelineCodes\.(\w+),\s*"[^"]+"\)/g),
+      m => {
+        const value = new RegExp(`public const string ${m[1]} = "([^"]+)";`).exec(source);
+        expect(value).not.toBeNull();
+        return value![1];
+      }
+    );
+  };
+
   it('every documented timeline errorCode has its own sentence (source scan of TimelineCodes)', () => {
-    const codes = codesOf(
-      path.join(SERVER, 'api/Sprk.Bff.Api/Services/Rules/Timeline/TimelineModels.cs'),
-      'TimelineCodes'
-    )
-      // The caveat code is not an error.
-      .filter(code => code !== 'rules.timeline.caller_scoped_facts');
+    const notes = timelineNoteCodes();
+    const codes = codesOf(TIMELINE_MODELS, 'TimelineCodes').filter(code => !notes.includes(code));
     expect(codes.length).toBeGreaterThan(5);
-    for (const code of codes) {
-      expect(messageForRulesRead(500, code)).not.toBe(messageForRulesRead(500, null));
-    }
+    const withoutSentence = codes.filter(code => messageForRulesRead(500, code) === messageForRulesRead(500, null));
+    expect(withoutSentence).toEqual([]);
+  });
+
+  it('only the notes that bring their own sentence are left out of that scan', () => {
+    const notes = timelineNoteCodes();
+    expect(notes).toContain('rules.timeline.caller_scoped_facts');
+    expect(notes).toContain('rules.timeline.action_corrected');
+    expect(notes).not.toContain('rules.timeline.not_found');
+    expect(notes).not.toContain('rules.timeline.engine_fault');
   });
 
   it('every provenance errorCode the panel can get has its own sentence (source scan of ProvenanceErrors)', () => {

@@ -69,6 +69,68 @@ public sealed partial class IpRenewalHistoryReadersTests
         (await AgreesAsync(scenario, doc)).Should().BeTrue();
     }
 
+    /// <summary>
+    /// Contract 1.10.0: the document and the engine count the last Not payable period alike, by the same judge, through the last period a row covers and with the
+    /// rows a reinstatement left behind. The other renewal facts keep their meaning, and W3 takes the period after it.
+    /// </summary>
+    [Theory]
+    [InlineData("none", null, null)]
+    [InlineData("one period", null, 4)]
+    [InlineData("a block of 4 and 5", null, 5)]
+    [InlineData("a block of 4 and 5", 5, 5)]
+    [InlineData("two, the higher one first", null, 5)]
+    [InlineData("of a design item", null, null)]
+    [InlineData("by a person", null, null)]
+    public async Task TheDocument_W3_AndTheEnginesCheck_CountTheSameLastNotPayablePeriod(string rows, int? lapsedPeriod, int? expected)
+    {
+        const long notPayable = IpFactCodes.OutcomeNotPayable;
+        var scenario = Scenario();
+        Store(scenario, IpRenewalHistoryCases.Row(Right, 3, IpFactCodes.OutcomePaid));
+        switch (rows)
+        {
+            case "one period": Store(scenario, IpRenewalHistoryCases.Row(Right, 4, notPayable)); break;
+            case "a block of 4 and 5": Store(scenario, IpRenewalHistoryCases.With(IpRenewalHistoryCases.Row(Right, 4, notPayable), "sprk_periodscovered", 2)); break;
+            case "two, the higher one first":
+                Store(scenario, IpRenewalHistoryCases.Row(Right, 5, notPayable));
+                Store(scenario, IpRenewalHistoryCases.Row(Right, 4, notPayable));
+                break;
+            case "of a design item": Store(scenario, IpRenewalHistoryCases.Row(Right, 4, notPayable, item: IpRenewalHistoryCases.Item)); break;
+            case "by a person": Store(scenario, IpRenewalHistoryCases.Row(Right, 4, notPayable, creator: IpRenewalHistoryCases.Person)); break;
+        }
+
+        if (lapsedPeriod is not null)
+            IpReinstatementSamples.Store(scenario.World, IpReinstatementSamples.Record(IpReinstatementSamples.Facts(Right, lapsedPeriod)));
+
+        var doc = await DocumentAsync(scenario);
+        var renewal = doc.GetProperty("renewal");
+
+        renewal.TryGetProperty("lastNotPayablePeriod", out _).Should().Be(expected is not null, "it is left out when there is none");
+        if (expected is not null)
+            Number(renewal, "lastNotPayablePeriod").Should().Be(expected);
+        (Number(renewal, "lastRecordedPeriod"), Number(renewal, "lastPaidPeriod"), Number(renewal, "openPeriodNumber")).Should().Be((3, 3, null));
+        (await W3Async(scenario, 6)).Should().Be(IpRenewalPeriodRules.WrittenCode);
+        // The engine reads its own application's rows alone, so a person's row is a matter of the document.
+        if (rows is not ("by a person" or "of a design item"))
+            (await AgreesAsync(scenario, doc)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ANotPayablePeriod_ThatTakesAnotherOutcome_LeavesTheFact_AndTheEngineSeesTheChange()
+    {
+        var scenario = Scenario();
+        Store(scenario, IpRenewalHistoryCases.Row(Right, 4, IpFactCodes.OutcomeNotPayable));
+        var row = Store(scenario, IpRenewalHistoryCases.Row(Right, 5, IpFactCodes.OutcomeNotPayable));
+        var before = await DocumentAsync(scenario);
+        Number(before.GetProperty("renewal"), "lastNotPayablePeriod").Should().Be(5);
+
+        scenario.World.Row(row.LogicalName, row.Id)["sprk_outcome"] = InMemoryEntityWorld.Opt(IpFactCodes.OutcomePaid);
+
+        (await AgreesAsync(scenario, before)).Should().BeFalse("the control: a row that changed since is seen");
+        var after = await DocumentAsync(scenario);
+        (Number(after.GetProperty("renewal"), "lastNotPayablePeriod"), Number(after.GetProperty("renewal"), "lastPaidPeriod")).Should().Be((4, 5));
+        (await AgreesAsync(scenario, after)).Should().BeTrue();
+    }
+
     /// <summary>Period 5 lapsed and its row was never given an outcome; period 6 was paid. The right then lapsed and was reinstated a second time.</summary>
     [Theory]
     [InlineData(5, null, true, 5, null, IpRenewalPeriodRules.WrittenCode)]

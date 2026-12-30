@@ -47,8 +47,7 @@ internal abstract class ConnectorOptions
         TimeSpan.FromSeconds(MaxInlineRetryWaitSeconds),
         InitialLookbackDays,
         MaxConsecutiveFailures,
-        TimeSpan.FromMinutes(MaxRunMinutes),
-        MinRequestInterval);
+        TimeSpan.FromMinutes(MaxRunMinutes));
 }
 
 /// <summary>The startup check of a connector's settings (ADR-018). A connector that is off is not checked.</summary>

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Auth;
@@ -26,6 +28,32 @@ public sealed record OnboardingBatchDto(Guid BatchId, string Status, bool Create
 /// <summary>The trigger policy request response (task 048): the batch, its status after the call, and whether anything was written.</summary>
 public sealed record OnboardingTriggerPolicyRequestDto(Guid BatchId, string Status, bool Changed);
 
+/// <summary>The fallback team response (task 035).</summary>
+/// <param name="BatchId">The batch.</param>
+/// <param name="Status">Its status.</param>
+/// <param name="Changed">Whether anything was written.</param>
+/// <param name="TeamId">The team the batch now holds; null when it holds none.</param>
+/// <param name="TeamName">Its name.</param>
+/// <param name="EnabledPeople">How many enabled people are in it; null when that is not known, which is not zero.</param>
+public sealed record OnboardingFallbackTeamDto(Guid BatchId, string Status, bool Changed, Guid? TeamId, string? TeamName, int? EnabledPeople);
+
+/// <summary>The match confirmation request (task 034).</summary>
+/// <param name="File">The file the pairs were shown from (<see cref="MatchPairsPage.File"/>).</param>
+/// <param name="Pairs">1 to <see cref="MatchConfirmationService.MaxPairsPerCall"/> pairs, each once.</param>
+public sealed record OnboardingMatchConfirmationsRequest(
+    [property: JsonPropertyName("file")] string? File, [property: JsonPropertyName("pairs")] IReadOnlyList<OnboardingMatchToConfirm?>? Pairs);
+
+/// <summary>One pair of an <see cref="OnboardingMatchConfirmationsRequest"/>.</summary>
+/// <param name="PairId">The pair.</param>
+/// <param name="ShownHash">The hash it was shown with (<see cref="MatchShownPair.ShownHash"/>).</param>
+public sealed record OnboardingMatchToConfirm(
+    [property: JsonPropertyName("pairId")] Guid PairId, [property: JsonPropertyName("shownHash")] string? ShownHash);
+
+/// <summary>The match confirmation response (task 034).</summary>
+/// <param name="BatchId">The batch.</param>
+/// <param name="Pairs">One answer per pair asked, in that order.</param>
+public sealed record OnboardingMatchConfirmationsDto(Guid BatchId, IReadOnlyList<MatchConfirmed> Pairs);
+
 /// <summary>
 /// The onboarding admin routes (spaarke-data-onboarding-r1 task 036c, spec FR-03). The group requires an authenticated caller (401
 /// otherwise); each route adds <see cref="ImportBatchAuthorizationFilter"/> with its capability (ADR-008). Every non-2xx is ProblemDetails
@@ -47,7 +75,7 @@ public static class OnboardingAdminEndpoints
             .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch, "batchId")
             .WithName("AdminOnboardingBatchApprove")
             .WithSummary("Approve a validated import batch")
-            .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team, for a batch that team owns; an unknown batch, one the caller cannot read and one the caller may not approve are the same 404 ONBOARDING_BATCH_NOT_FOUND, and any other failed check is 403 ONBOARDING_CAPABILITY_REQUIRED. The batch must be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged (409 ONBOARDING_BATCH_CHANGED). A batch whose creator is not known is refused (409 ONBOARDING_STAGER_UNKNOWN). With four-eyes on, an approver who created, staged or validated the batch, or wrote its policy request, is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and any other unknown person refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing.")
+            .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team, for a batch that team owns; an unknown batch, one the caller cannot read and one the caller may not approve are the same 404 ONBOARDING_BATCH_NOT_FOUND, and any other failed check is 403 ONBOARDING_CAPABILITY_REQUIRED. The batch must be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged and stating the batch's fallback team, or that it has none (409 ONBOARDING_BATCH_CHANGED). With a fallback team the report states at least one enabled person in it (409 ONBOARDING_FALLBACK_TEAM_WITHOUT_PEOPLE). A batch whose creator is not known is refused (409 ONBOARDING_STAGER_UNKNOWN). With four-eyes on, an approver who created, staged or validated the batch, wrote its policy request, or chose or cleared its fallback team, is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and any other unknown person refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing. A batch whose fallback team cannot be read, as in an environment without its columns, is 503 ONBOARDING_APPROVAL_UNAVAILABLE and nothing is written.")
             .Produces<OnboardingBatchApprovalDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -83,8 +111,152 @@ public static class OnboardingAdminEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        // Task 035: the team that owns the rows of the load nothing else gives an owner. Component justification (CLAUDE.md §11):
+        // Existing - the trigger policy route, whose shape it copies. Extension - that one replaces another value, under another status rule.
+        // Cost of doing nothing - no person can choose the team, and such a row is refused.
+        group.MapPut("/batches/{batchId:guid}/fallback-team", SetFallbackTeamAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.OperateBatch, "batchId")
+            .WithName("AdminOnboardingBatchFallbackTeam")
+            .WithSummary("Choose or clear an import batch's fallback team")
+            .WithDescription("Body { teamId }: a team's id, or null to have none; the member is required. The team owns the rows of the load that name no record and have no creator who may own them. Only members of the batch's owner team; an unknown batch and one the caller may not operate are the same 404 ONBOARDING_BATCH_NOT_FOUND. Only while the batch is Staged (409 ONBOARDING_BATCH_WRONG_STATE). The team is a non-default Owner team in the customer's business units that may own such rows (409 ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED). The caller is recorded as the person who chose or cleared it, whom four-eyes bars from approving. The choice the batch already holds writes nothing. The answer states the team's name and how many enabled people are in it (null when not known). A batch or a team that cannot be read, as in an environment without the columns, is 503 ONBOARDING_FALLBACK_TEAM_UNAVAILABLE and nothing is written.")
+            .Produces<OnboardingFallbackTeamDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // Task 034: a person looks at the matches of the last validation and confirms them. Component justification (CLAUDE.md §11): Existing - the
+        // approve route. Extension - it judges a Validated batch as a whole and shows no row. Cost of doing nothing - a batch with a match that a
+        // person must judge can never be validated.
+        group.MapGet("/batches/{batchId:guid}/match-pairs", ListMatchPairsAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch, "batchId")
+            .WithName("AdminOnboardingBatchMatchPairs")
+            .WithSummary("Show the matches of an import batch that a person has to confirm")
+            .WithDescription("Query skip (0 or more; default 0): 50 pairs at a time, from the batch's last validation. Only members of the configured batch approver team, for a batch that team owns and the caller can read; every other batch is the same 404 ONBOARDING_BATCH_NOT_FOUND. Only while the batch is Staged (409 ONBOARDING_BATCH_WRONG_STATE), and only when its last validation is about its last map run (409 ONBOARDING_MATCH_PAIRS_CHANGED). A record is shown as the caller can read it: a value they cannot read is marked so. A pair without shownHash cannot be confirmed by the caller; code says why.")
+            .Produces<MatchPairsPage>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/batches/{batchId:guid}/match-confirmations", ConfirmMatchesAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch, "batchId")
+            .WithMetadata(new RequestSizeLimitAttribute(MaxMatchConfirmationsBytes))
+            .WithName("AdminOnboardingBatchMatchConfirmations")
+            .WithSummary("Confirm matches of an import batch")
+            .WithDescription("Body { file, pairs: [{ pairId, shownHash }] }: 1 to 50 pairs with the hashes the match-pairs route gave. Authorized as that route is, with the same 404 and 409 answers. Whoever created or staged the batch, or started one of its stages, cannot confirm (403 ONBOARDING_FOUR_EYES_REQUIRED), and nobody can while one of them is not known (409 ONBOARDING_STAGER_UNKNOWN). Each pair is answered on its own: confirmed, or a code. Each confirmation is one Decision Record; a repeat writes nothing.")
+            .Produces<OnboardingMatchConfirmationsDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         return app;
     }
+
+    /// <summary>The request about matches is not valid (400).</summary>
+    public const string MatchInvalidRequestCode = "ONBOARDING_MATCH_INVALID_REQUEST";
+
+    /// <summary>The batch's last validation left no pairs for its last map run, or not those that the request names (409).</summary>
+    public const string MatchPairsChangedCode = "ONBOARDING_MATCH_PAIRS_CHANGED";
+
+    /// <summary>Something that the call needs could not be read (503).</summary>
+    public const string MatchUnavailableCode = "ONBOARDING_MATCH_UNAVAILABLE";
+
+    private const int MaxMatchConfirmationsBytes = 64 * 1024;
+
+    private static readonly JsonSerializerOptions StrictJson = new()
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
+        MaxDepth = 8,
+    };
+
+    private static async Task<IResult> ListMatchPairsAsync(
+        Guid batchId, HttpContext http, MatchConfirmationService matches, CancellationToken cancellationToken)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: { } caller })
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        // Read here, not bound by the framework, so that a value that is no number gets this route's own 400.
+        var stated = http.Request.Query["skip"];
+        int? skip = stated.Count switch
+        {
+            0 => 0,
+            1 when int.TryParse(stated[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) => number,
+            _ => null,
+        };
+        var (outcome, page) = await matches.ListAsync(batchId, skip, caller, http.User, TokenHelper.ExtractBearerTokenOrNull(http), cancellationToken)
+            .ConfigureAwait(false);
+        return page is null ? MatchRefusal(http, outcome, "skip") : Results.Ok(page);
+    }
+
+    private static async Task<IResult> ConfirmMatchesAsync(
+        Guid batchId, HttpContext http, MatchConfirmationService matches, CancellationToken cancellationToken)
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        // The person recorded is the caller the filter resolved from their own token; nothing in the body names a person.
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: { } caller })
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        var request = await ReadConfirmationsAsync(http, cancellationToken).ConfigureAwait(false);
+        var wrong = request is null ? "body"
+            : !MatchPairs.IsHash(request.File) ? "file"
+            : request.Pairs is not { Count: >= 1 and <= MatchConfirmationService.MaxPairsPerCall } pairs
+                || pairs.Any(pair => pair is null || pair.PairId == Guid.Empty || !MatchPairs.IsHash(pair.ShownHash))
+                || pairs.DistinctBy(pair => pair!.PairId).Count() != pairs.Count ? "pairs" : null;
+
+        // The service says that a request is not whole, after it asked whether the caller may see the batch.
+        var (outcome, confirmed) = await matches.ConfirmAsync(
+                batchId, request?.File, wrong is null ? [.. request!.Pairs!.Select(pair => new MatchToConfirm(pair!.PairId, pair.ShownHash!))] : null, caller, http.User,
+                TokenHelper.ExtractBearerTokenOrNull(http), cancellationToken)
+            .ConfigureAwait(false);
+        return confirmed is null ? MatchRefusal(http, outcome, wrong ?? "body") : Results.Ok(new OnboardingMatchConfirmationsDto(batchId, confirmed));
+    }
+
+    private static async Task<OnboardingMatchConfirmationsRequest?> ReadConfirmationsAsync(HttpContext http, CancellationToken ct)
+    {
+        if (!http.Request.HasJsonContentType())
+        {
+            return null;
+        }
+
+        try
+        {
+            return await http.Request.ReadFromJsonAsync<OnboardingMatchConfirmationsRequest>(StrictJson, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
+        {
+            return null;
+        }
+    }
+
+    private static IResult MatchRefusal(HttpContext http, MatchCallOutcome outcome, string field) => outcome switch
+    {
+        MatchCallOutcome.Invalid => InvalidRequest(http, MatchInvalidRequestCode, field),
+        MatchCallOutcome.NotFound => ImportBatchAuthorizationFilter.BatchNotFound(http),
+        MatchCallOutcome.WrongState => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStateMachine.WrongStateCode,
+            "Matches can be looked at and confirmed only while the batch is Staged; re-stage a Validated batch first."),
+        MatchCallOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", MatchPairsChangedCode,
+            "The batch has no matches of a validation of its last map run, or not those that were shown; validate it, or read them again."),
+        MatchCallOutcome.StagerUnknown => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.StagerUnknownCode,
+            "Who created or staged the batch is not known, so nobody can confirm its matches."),
+        MatchCallOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode,
+            "Someone who did not create or stage the batch, or start one of its stages, confirms its matches."),
+        _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", MatchUnavailableCode,
+            "The batch's matches could not be read; nothing was recorded. Try again later."),
+    };
 
     private static async Task<IResult> CreateBatchAsync(HttpContext http, OnboardingBatchCreateService batches, CancellationToken cancellationToken)
     {
@@ -155,6 +327,51 @@ public static class OnboardingAdminEndpoints
                 "The trigger policy request can be changed only while the batch is Draft or Staged; re-stage a Validated batch first."),
         };
     }
+
+    private static async Task<IResult> SetFallbackTeamAsync(
+        Guid batchId, HttpContext http, OnboardingBatchCreateService batches, CancellationToken cancellationToken)
+    {
+        // The person recorded is the caller the filter resolved from their own token; nothing in the body names a person.
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: { } caller })
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        using var document = await ReadJsonAsync(http, cancellationToken).ConfigureAwait(false);
+        if (document is null)
+        {
+            return InvalidRequest(http, OnboardingBatchRequests.InvalidRequestCode, "body");
+        }
+
+        var (teamId, refusal) = OnboardingBatchRequests.ParseFallbackTeam(document.RootElement);
+        if (refusal is not null)
+        {
+            return InvalidRequest(http, refusal.Code, refusal.Field);
+        }
+
+        var result = await batches.SetFallbackTeamAsync(batchId, teamId, caller, cancellationToken).ConfigureAwait(false);
+        return result.Outcome switch
+        {
+            OnboardingFallbackTeamOutcome.Stored or OnboardingFallbackTeamOutcome.Unchanged => Results.Ok(new OnboardingFallbackTeamDto(
+                batchId, StatusName(result.Status), Changed: result.Outcome == OnboardingFallbackTeamOutcome.Stored,
+                result.TeamId, result.TeamName, result.EnabledPeople)),
+            OnboardingFallbackTeamOutcome.NotFound => ImportBatchAuthorizationFilter.BatchNotFound(http),
+            OnboardingFallbackTeamOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode,
+                "The batch changed while the fallback team was being stored; read it again and retry."),
+            OnboardingFallbackTeamOutcome.WrongState => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStateMachine.WrongStateCode,
+                "The fallback team can be changed only while the batch is Staged; re-stage a Validated batch first."),
+            OnboardingFallbackTeamOutcome.TeamNotAllowed => Problem(http, StatusCodes.Status409Conflict, "Conflict", FallbackTeamNotAllowedCode,
+                "The team cannot be a fallback team; choose another Owner team of the customer's business units."),
+            _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", FallbackTeamUnavailableCode,
+                "The batch or the team could not be read, so nothing was stored; try again later."),
+        };
+    }
+
+    /// <summary>The chosen team may not own the rows of a load (409; nothing written). The answer does not say which rule refused it.</summary>
+    public const string FallbackTeamNotAllowedCode = "ONBOARDING_FALLBACK_TEAM_NOT_ALLOWED";
+
+    /// <summary>The batch or the team could not be read, or the check of the team could not finish (503; nothing written).</summary>
+    public const string FallbackTeamUnavailableCode = "ONBOARDING_FALLBACK_TEAM_UNAVAILABLE";
 
     /// <summary>A repeat of a create with other fields (409).</summary>
     public const string BatchExistsCode = "ONBOARDING_BATCH_EXISTS";
@@ -232,6 +449,7 @@ public static class OnboardingAdminEndpoints
             OnboardingApprovalOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode, result.Detail),
             OnboardingApprovalOutcome.StagerUnknown => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.StagerUnknownCode, result.Detail),
             OnboardingApprovalOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode, result.Detail),
+            OnboardingApprovalOutcome.FallbackTeamWithoutPeople => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.FallbackTeamWithoutPeopleCode, result.Detail),
             _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", OnboardingApprovalService.UnavailableCode, result.Detail),
         };
     }

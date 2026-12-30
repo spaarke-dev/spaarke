@@ -199,13 +199,13 @@ internal sealed partial class CandidateWorld
         }
     }
 
-    // Dataverse's own stamps. Each write is a second later than the one before.
+    // Dataverse's own stamps, at the world's time. Each write is a second later than the one before.
     private void Written(Entity row, bool created)
     {
         if (created)
             row["createdby"] = new EntityReference("systemuser", Identity);
         row["modifiedby"] = new EntityReference("systemuser", Identity);
-        row["modifiedon"] = new DateTime(2026, 12, 11, 9, 0, 0, DateTimeKind.Utc).AddSeconds(++_entryWrites);
+        row["modifiedon"] = Clock.GetUtcNow().UtcDateTime.AddSeconds(++_entryWrites);
     }
 
     private EntityCollection AnswerRegister(QueryExpression query)
@@ -261,6 +261,7 @@ internal sealed partial class CandidateWorld
             ConditionOperator.Equal => Equals(value, condition.Values[0]),
             ConditionOperator.NotEqual => value is not null && !Equals(value, condition.Values[0]),
             ConditionOperator.In => condition.Values.Contains(value),
+            ConditionOperator.LessThan => value is DateTime then && then < (DateTime)condition.Values[0],
             ConditionOperator.BeginsWith => value is string text && text.StartsWith((string)condition.Values[0], StringComparison.OrdinalIgnoreCase),
             _ => throw new InvalidOperationException($"The register does not know {condition.AttributeName} {condition.Operator}."),
         };

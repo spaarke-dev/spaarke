@@ -120,6 +120,21 @@ public enum ParametersCycleAccumulatedMode
     YearBeforeGrant = 3,
 }
 
+/// <summary>Which terms the payment after the grant takes (parameter 11, mode toGrantDate). Absent means <see cref="Grant"/>.</summary>
+public enum ParametersCycleAccumulatedThrough
+{
+    /// <summary>The terms whose due date, moved to the month end when the cycle does that, is on or before the grant.</summary>
+    [ContentSchemaName("grant")]
+    Grant = 0,
+
+    /// <summary>
+    /// The terms whose anniversary, the base plus the offset before any month-end move, is on or before the grant plus the due offset, before any month-end
+    /// move either (Patents Rules 2007, rule 37(3); Patents (Fees) Rules 2007, rule 4(2) and (4)).
+    /// </summary>
+    [ContentSchemaName("dueDay")]
+    DueDay = 1,
+}
+
 /// <summary>A fact the fee (not the date) depends on (parameter 13). A label for the Task only; fees are out of scope.</summary>
 public enum ParametersCycleFeeFactor
 {
@@ -183,7 +198,21 @@ public sealed record ParametersCycleRoll(ParametersCycleRollMode Mode, string? C
 /// <param name="Mode">One of the four Helios modes.</param>
 /// <param name="DueOffset">Due date offset.</param>
 /// <param name="TermCount">Number of terms (byTerms only), 1-50; null otherwise.</param>
-public sealed record ParametersCycleAccumulatedAtGrant(ParametersCycleAccumulatedMode Mode, ParametersPeriod DueOffset, int? TermCount);
+public sealed record ParametersCycleAccumulatedAtGrant(ParametersCycleAccumulatedMode Mode, ParametersPeriod DueOffset, int? TermCount)
+{
+    /// <summary>
+    /// Which terms the payment takes (toGrantDate only, RV083; task 405am); null when the rule does not say, which reads as
+    /// <see cref="ParametersCycleAccumulatedThrough.Grant"/>. Kept as written, so the document's canonical bytes round-trip. Not positional, so existing
+    /// constructions need no change.
+    /// </summary>
+    public ParametersCycleAccumulatedThrough? Through { get; init; }
+
+    /// <summary>
+    /// True when the payment's due day moves to the last day of its month (toGrantDate only, RV083; task 405am). It is apart from
+    /// <see cref="ParametersCycleSchedule.EndOfMonth"/>, which moves the due dates of the later terms.
+    /// </summary>
+    public bool EndOfMonth { get; init; }
+}
 
 /// <summary>Legacy G8: the rule produces only cycles whose unrolled due date falls in this range (a regime split on the cycle date).</summary>
 /// <param name="From">First day, or null (open start).</param>

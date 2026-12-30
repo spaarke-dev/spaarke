@@ -37,6 +37,8 @@ public sealed class NotificationRecipientAccessTests
     private const string Message = "sprk_communication";
     private const string Signal = "sprk_signal";
     private const string Organization = "sprk_organization";
+    private const string Renewal = "sprk_iprenewal";
+    private const string Family = "sprk_ipfamily";
     private const int RecordThreadType = 100000000;
     private const int DirectThreadType = 100000001;
 
@@ -55,6 +57,8 @@ public sealed class NotificationRecipientAccessTests
     private static readonly Guid MessageInTheSecureMattersThread = Guid.Parse("15480000-0000-4000-8000-0000000000e1");
     private static readonly Guid SignalAboutTheSecureMatter = Guid.Parse("15480000-0000-4000-8000-0000000000f1");
     private static readonly Guid AnOrganization = Guid.Parse("15480000-0000-4000-8000-0000000000f2");
+    private static readonly Guid AnOrdinaryFamily = Guid.Parse("15480000-0000-4000-8000-0000000000f3");
+    private static readonly Guid ARenewalOfItsRight = Guid.Parse("15480000-0000-4000-8000-0000000000f4");
 
     // ── Must fire: no notification ──────────────────────────────────────────────────────────────────────────────────
 
@@ -135,6 +139,22 @@ public sealed class NotificationRecipientAccessTests
         var (result, created) = await rig.CreateAsync(Input(Organization, AnOrganization));
 
         AssertUnverified(result, created);
+    }
+
+    /// <summary>A renewal period is stamped outside the access taxonomy like a Signal, but its stamp isn't read here: a notification that names one
+    /// stays withheld, for a recipient who could read the row and its family.</summary>
+    [Fact]
+    public async Task ARenewalPeriod_StampedWithAnOrdinaryFamily_IsUnverified_ForARecipientWhoCouldReadBoth()
+    {
+        var rig = new Rig();
+        rig.Rights[ARenewalOfItsRight] = AccessRights.Read;
+        rig.Rights[AnOrdinaryFamily] = AccessRights.Read;
+
+        var (result, created) = await rig.CreateAsync(Input(Renewal, ARenewalOfItsRight));
+
+        AssertUnverified(result, created);
+        CoreAncestorResolver.StampedOutsideAccessTaxonomy.Should().Contain(Renewal, "it is stamped, and that alone answers nothing here");
+        NotificationRecipientAccess.GovernedByTheirStamp.Should().Equal(Signal, "sprk_decisionrecord");
     }
 
     [Fact]
@@ -521,7 +541,9 @@ public sealed class NotificationRecipientAccessTests
                 .Add(Message, MessageInTheSecureMattersThread,
                     ("sprk_communicationthread", new EntityReference(Thread, RecordThreadOfSecureMatter)))
                 .Add(Signal, SignalAboutTheSecureMatter, ("sprk_regardingmatter", new EntityReference(Matter, SecureMatter)))
-                .Add(Organization, AnOrganization);
+                .Add(Organization, AnOrganization)
+                .OrdinaryRoot(Family, AnOrdinaryFamily)
+                .Add(Renewal, ARenewalOfItsRight, ("sprk_regardingipfamily", new EntityReference(Family, AnOrdinaryFamily)));
             Flags.Flags[SecureMatter] = new RootRecordFlags(IsSecure: true, IsRestricted: false);
         }
 

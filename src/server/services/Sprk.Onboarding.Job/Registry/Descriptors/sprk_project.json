@@ -3,6 +3,7 @@
   "entitySet": "sprk_projects",
   "primaryKey": "sprk_projectid",
   "alternateKeyName": "sprk_project_sourcekey",
+  "nameColumns": ["sprk_projectname"],
   "columns": [
     "sprk_projectname",
     "sprk_projectnumber",

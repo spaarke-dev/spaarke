@@ -10,11 +10,13 @@
 // are the only doubles, ADR-038 §4).
 
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Communication;
@@ -85,6 +87,46 @@ public sealed class UpdateRecordActionCoreInheritedAccessTests
         services.AddSingleton(_world.Restamper);
         return new UpdateRecordActionCore(
             FieldWrites(), services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), NullLogger.Instance);
+    }
+
+    // #4817: a person's confirmed update of a table that carries a standing grant makes the request forget its access reads.
+    [Theory]
+    [InlineData("sprk_organization", false, true)]
+    [InlineData("sprk_organization", true, true)]
+    [InlineData("sprk_document", false, false)]
+    public async Task AWriteOfAnOrganization_MakesTheRequestForgetItsAccessReads_AlsoWhenTheWriteThrows(
+        string table, bool writeThrows, bool forgets)
+    {
+        var fields = new Mock<IFieldMappingDataverseService>(MockBehavior.Strict);
+        fields
+            .Setup(f => f.UpdateExistingRecordFieldsAsync(
+                table, Ordinary, It.IsAny<Dictionary<string, object?>>(), Person, It.IsAny<CancellationToken>()))
+            .Returns(writeThrows ? Task.FromException(new HttpRequestException("the write timed out")) : Task.CompletedTask);
+        var request = new DefaultHttpContext();
+        var memo = RequestAccessMemo.For(request)!;
+        await memo.GetOrReadAsync(
+            RequestAccessMemo.StandingGrantKey("sprk_organization", Ordinary), _ => Task.FromResult(StandingGrantState.NotHeld),
+            standing => standing.IsProven, CancellationToken.None);
+        var accessor = new Mock<IHttpContextAccessor>();
+        accessor.SetupGet(a => a.HttpContext).Returns(request);
+        var scopes = new ServiceCollection().AddSingleton(accessor.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+
+        var update = () => new UpdateRecordActionCore(fields.Object, scopes, NullLogger.Instance).UpdateAsync(
+            new UpdateRecordActionInput(table, Ordinary, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { ["sprk_description"] = "Renamed" }, Lookups: null,
+                ImpersonateSystemUserId: Person, PayloadSource: UpdateRecordPayloadSource.ConfirmedProposal),
+            CancellationToken.None);
+        if (writeThrows)
+        {
+            await update.Should().ThrowAsync<HttpRequestException>();
+        }
+        else
+        {
+            await update();
+        }
+
+        fields.Invocations.Should().ContainSingle("the write was attempted");
+        memo.Count.Should().Be(forgets ? 0 : 1);
     }
 
     private static UpdateRecordActionInput MoveToNewMatter(Guid? person) => new(

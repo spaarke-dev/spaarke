@@ -57,6 +57,10 @@
       "maximum": 1000,
       "description": "Required for hitPolicy Priority, forbidden otherwise. Higher wins."
     },
+    "closedRight": {
+      "const": true,
+      "description": "The rule is for a closed right, one that has lapsed or was given up. Absent means an ordinary rule. A marked rule is a DeadlineFamily with members and closure groups only, triggered by SYS.RIGHT.LAPSED_FEE, SYS.RIGHT.LAPSED_ANSWER or SYS.RIGHT.GIVEN_UP; no other rule is triggered by a SYS.RIGHT code."
+    },
     "members": {
       "type": "array",
       "minItems": 1,
@@ -178,6 +182,32 @@
         "propertyNames": { "not": { "enum": ["members", "closureGroups", "blockClosingActions", "watch", "cycle"] } },
         "properties": {
           "outcomes": { "items": { "properties": { "type": { "enum": ["Notify", "Email"] } } } }
+        }
+      }
+    },
+    {
+      "if": { "required": ["closedRight"] },
+      "then": {
+        "propertyNames": { "not": { "enum": ["outcomes", "blockClosingActions"] } },
+        "properties": {
+          "ruleType": { "const": "DeadlineFamily" },
+          "match": {
+            "properties": {
+              "trigger": { "enum": ["SYS.RIGHT.LAPSED_FEE", "SYS.RIGHT.LAPSED_ANSWER", "SYS.RIGHT.GIVEN_UP"] }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "match": {
+            "properties": {
+              "trigger": {
+                "not": { "type": "string", "pattern": "^SYS\\.RIGHT\\." },
+                "items": { "not": { "pattern": "^SYS\\.RIGHT\\." } }
+              }
+            }
+          }
         }
       }
     }
@@ -1132,7 +1162,15 @@
               "description": "The four Helios modes."
             },
             "dueOffset": { "$ref": "#/$defs/period" },
-            "termCount": { "type": "integer", "minimum": 1, "maximum": 50 }
+            "termCount": { "type": "integer", "minimum": 1, "maximum": 50 },
+            "through": {
+              "enum": ["grant", "dueDay"],
+              "description": "Which terms the payment takes. grant (the meaning when absent): the terms due on or before the grant. dueDay: the terms whose anniversary (the base plus the offset, before the month-end move) is on or before the grant plus dueOffset, before any month-end move. With mode toGrantDate only (RV083)."
+            },
+            "endOfMonth": {
+              "const": true,
+              "description": "Move the payment's due day to the last day of its month. The grace end does not move with it: grant plus dueOffset plus grace in one step (graceAndWindowFrom anchor), then the month end where the cycle has endOfMonth. With mode toGrantDate only (RV083)."
+            }
           },
           "if": { "properties": { "mode": { "const": "byTerms" } }, "required": ["mode"] },
           "then": { "required": ["termCount"] },

@@ -21,7 +21,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <param name="RequestedByObjectId">The sender's Entra object id: the archive document's requester (task 146 c1-r1). For a saved
 /// email, the person who saved it (#4448). Null when unknown.</param>
 /// <param name="Archive">True when the send decided to archive the .eml (D-217 or <c>ArchiveToSpe</c>, and the sender's opt-in).</param>
-/// <param name="Enrich">True when the send would have enriched the email inline.</param>
+/// <param name="Enrich">True when the send would have enriched the email inline. False with a <paramref name="Message"/> is a post from
+/// the external site or the Front Door, which is only announced (#4678).</param>
 /// <param name="CreateThreadPrivate">The one fact not on the row: a thread this email creates is created Private (task 176, D-216).</param>
 /// <param name="SenderSystemUserId">The sending systemuser the request resolved (the row's <c>sprk_sentby</c> as written). The archive
 /// bell goes to it when the row names no sender (ontology-r1 condition b). Null when the send resolved none.</param>
@@ -38,10 +39,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// alone, as Incoming, after adding the AI labels the save left out (task 167). False (a send, and every payload queued before this member existed) runs the whole post-send work.</param>
 /// <param name="Message">#4504: the communication is a sent Message; the job runs its enrichment, its Direct grant after it and
 /// communication-arrived, and nothing else. Null (an email, and every payload queued before this member existed).</param>
+/// <param name="ThreadNameRecordId">#4934: whose name a thread this job creates may take. Null: any (no person sent the email, or the
+/// payload was queued before this member existed). Otherwise only this record's, which the sender may read; empty: none.</param>
 public sealed record CommunicationPostSendPayload(
     Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null,
     bool ArchiveAttachments = false, Guid? ThreadId = null, IReadOnlyList<CommunicationPostSendAttachment>? SentAttachments = null,
-    bool CapturedIncoming = false, CommunicationPostSendMessage? Message = null);
+    bool CapturedIncoming = false, CommunicationPostSendMessage? Message = null,
+    Guid? ThreadNameRecordId = null);
 
 /// <summary>What the request decided about a sent Message and its row does not say (#4504). Ids and flags only (ADR-004).</summary>
 /// <param name="Announce">False for a message only its sender can read: it notifies nobody.</param>
@@ -104,7 +108,8 @@ public static class CommunicationPostSendEvents
 /// (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>), and nothing else for it: the save threads the email itself, and has
 /// never archived it, indexed its participants or announced its arrival here.</para>
 /// <para>#4504: for a sent Message (<see cref="CommunicationPostSendPayload.Message"/>) it runs the enrichment, the Direct grant of the
-/// rows enrichment wrote and communication-arrived. Whether the message could be stored and read was settled before the answer.</para>
+/// rows enrichment wrote and communication-arrived. Whether the message could be stored and read was settled before the answer.
+/// #4678: for a post from the external site or the Front Door it runs communication-arrived alone.</para>
 /// </summary>
 /// <remarks>
 /// <para><b>Once per communication.</b> A completion entry under <c>comm-postsend:{id:N}</c> (set after a successful run) and a processing
@@ -362,8 +367,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
             var announced = "withdrawn";
             if (!IsWithdrawn(row))
             {
-                enriched = await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, CancellationToken.None))
-                    .ConfigureAwait(false);
+                enriched = payload.Enrich
+                    ? await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, CancellationToken.None))
+                        .ConfigureAwait(false)
+                    : "not-requested";
                 await _communication.GrantSentMessageAfterEnrichmentAsync(id, sentMessage, job.CorrelationId, CancellationToken.None)
                     .ConfigureAwait(false);
 
@@ -400,7 +407,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 InReplyToMessageId = row.GetAttributeValue<string>("sprk_inreplyto"),
                 CreateThreadPrivate = payload.CreateThreadPrivate,
                 ThreadId = payload.ThreadId,
-            }, job.CorrelationId, CancellationToken.None, ownerLookups)).ConfigureAwait(false);
+            }, job.CorrelationId, CancellationToken.None, ownerLookups,
+            payload.ThreadNameRecordId is { } readable ? (_, recordId, _) => Task.FromResult(recordId == readable) : null)).ConfigureAwait(false);
             threadStep = "resolved";
         }
 
@@ -425,7 +433,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;
             }
-            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode) || ex.Code is "ARCHIVE_NOT_CONFIGURED" or "ATTACHMENT_NOT_FOUND" or "ATTACHMENT_MISSING_SPE_REF")
+            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode && !RecordContainerResolver.IsReadFault(ex)) || ex.Code is "ARCHIVE_NOT_CONFIGURED" or "ATTACHMENT_NOT_FOUND" or "ATTACHMENT_MISSING_SPE_REF")
             {
                 LogArchiveFailedFinal(job, id, ex.GetType().Name, ex.Code);
                 archiveFailure = JobOutcome.Poisoned(job.JobId, JobType, $"{ex.GetType().Name} {ex.Code}", job.Attempt, stopwatch.Elapsed);

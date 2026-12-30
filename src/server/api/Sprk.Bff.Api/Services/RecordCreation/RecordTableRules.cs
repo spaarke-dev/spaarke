@@ -409,7 +409,8 @@ internal static partial class RecordTableRules
         // (a field-mapping rule, an AI output mapping, the Update Record node, the record-creation mapping) sets, moves or clears it: a user-set stamp
         // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. ISS-082 (uac-r2 review of
         // PR #4460) adds the version's Procedure lookup: the column is set by its own writer (ProcedureService.CreateVersionAsync), once, at create.
-        // Registered for those two columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
+        // #4482 adds who published, re-dated and retired the version, and when: each is set by its own writer, in the write that makes the change.
+        // Registered for those columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
         // create is refused (GenericCreateOnlyRefused): RecordCreationService answers record_creation.table_unsupported, the same as for an unregistered
         // table, and the chat create tool answers in its own words (DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage). Repair
         // skips the table (RecordCreationService.AppendOnlyTables) because it has no generic owner to repair.
@@ -419,10 +420,44 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             MappingProtectedColumns = Columns(
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn,
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
             WriterOnlyColumns = Columns(
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionDatesChangedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn,
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
+            GenericCreateOnlyRefused = true,
+        },
+        // ebilling-r1 #4482: who retired a Procedure (ProcedureService.RetireAsync) and who published a rate card (RateCardImportService.PublishAsync),
+        // and when. Each is set by its own writer. Registered for those two columns of each table only (the DEF-061 mechanism above); both tables'
+        // rows are created by their typed writers alone, so the generic create stays refused (as when they were not registered) and Repair does not
+        // touch them (RecordCreationService.NotCreatedHereTables).
+        new RecordTableRule
+        {
+            Table = "sprk_procedure",
+            Kind = RecordTableKind.Child,
+            MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn, Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn),
+            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredByColumn, Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.RetiredOnColumn),
+            GenericCreateOnlyRefused = true,
+        },
+        new RecordTableRule
+        {
+            Table = "sprk_ratecard",
+            Kind = RecordTableKind.Child,
+            MappingProtectedColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedOnColumn),
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedByColumn,
+                Sprk.Bff.Api.Services.Finance.RateCardImportService.CardPublishedOnColumn),
             GenericCreateOnlyRefused = true,
         },
         // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the columns the run row's read decision reads
@@ -607,12 +642,12 @@ internal static partial class RecordTableRules
         },
 
         // ── The job and run record: written only by its typed writers (uac-r2 access review of spaarke-rules-engine-r1 task 401) ──────────
-        // A sprk_processingjob row is an Office job (types 0-6), an intake run (7), an onboarding stage run (8) or a rules run (9). Each has a
-        // typed writer that sends its rows through IGenericEntityService / IProcessingJobService (OfficeJobStatusService, the Office workers,
-        // IntakeRunStore, RunRecorder, OnboardingStageRunCreator), none of which asks a generic refusal. The generic update paths take the
+        // A sprk_processingjob row is an Office job (types 0-6), an intake run (7), an onboarding stage run (8), a rules run (9) or an IP
+        // change request (10). Each has a typed writer that sends its rows through IGenericEntityService / IProcessingJobService (OfficeJobStatusService, the Office workers,
+        // IntakeRunStore, RunRecorder, OnboardingStageRunCreator, IpProcessingJobStore), none of which asks a generic refusal. The generic update paths take the
         // table and id from caller, model or playbook configuration, and a system-started playbook run (PlaybookSchedulerJob, AppOnlyAnalysisService,
         // InsightsOrchestrator) reaches them app-only; an app-only write there resets modifiedby to the BFF user, which would defeat the rules run
-        // row's identity check (RunRecorder.IntegrityOf: created and last modified by the BFF app user). So every generic create, update and delete
+        // row's identity check (RunRecorder.IntegrityOf: created and last modified by the BFF app user), which the IP rows use too. So every generic create, update and delete
         // of the table is refused (CreatedOnlyByItsWriter), for every identity. Nothing else about the table is declared: it is not mapped, owned or
         // repaired here (the repair pass skips a writer-only table).
         new RecordTableRule
@@ -1310,10 +1345,20 @@ internal sealed record NamedRule
 /// fails closed.</param>
 /// <param name="ActingUser">spaarke-ip-module-r1: the caller's <c>systemuserid</c>, as the create resolved it before step 5, for a rule that
 /// names the caller on the row. Null: such a rule fails closed.</param>
+/// <param name="Clock">spaarke-ip-module-r1: the create's clock, for a rule whose answer holds for a limited time (<see cref="PreWriteResult.Limit"/>).
+/// Null: the system's.</param>
+/// <param name="Entities">spaarke-ip-module-r1: the APP-ONLY reader, for a rule that asks the application one question after the caller's own read
+/// (<see cref="Ip.IpInternationalFilingDateRule"/>). Null: such a rule fails closed.</param>
 internal sealed record PreWriteRow(
     IDataverseUserClient Caller, string Table, DataverseWriteItemMapper.MappedItem Item,
     InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null,
-    Guid? ActingUser = null);
+    Guid? ActingUser = null, TimeProvider? Clock = null, Spaarke.Dataverse.IGenericEntityService? Entities = null);
+
+/// <summary>
+/// spaarke-ip-module-r1: how long a rule's answer holds. The create sends nothing once <paramref name="Time"/> is past; it answers with
+/// <paramref name="Past"/>, and nothing was created. Of several rules' limits the earliest counts.
+/// </summary>
+internal sealed record PreWriteTimeLimit(WriteTimeLimit Time, PreWriteRefusal Past);
 
 /// <summary>
 /// Task 045d (owner ruling Q8 (a)): a pre-write rule's answer — a <see cref="PreWriteRefusal"/> (nothing is created), or the
@@ -1337,6 +1382,9 @@ internal sealed record PreWriteResult
 
     /// <summary>The columns the rule sets on the row (empty for a refusal, and for a rule that adds nothing).</summary>
     public IReadOnlyDictionary<string, object?> AdditionalColumns { get; }
+
+    /// <summary>How long the answer holds; <c>null</c> (almost every rule): no limit. Read for an answer that lets the row be written.</summary>
+    public PreWriteTimeLimit? Limit { get; init; }
 
     /// <summary>The row may be written as it is.</summary>
     public static PreWriteResult Admit { get; } = new(null, NoColumns);

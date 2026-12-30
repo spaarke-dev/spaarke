@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Tests.Integration.Seam.Ai;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 509: the token-probability read, from the Action runner to the wire and back. The scored run adds one option to
-/// the request and nothing else; every existing caller keeps sending what it sent.
+/// the request and sends the same prompt from every system; every existing caller keeps sending what it sent.
 /// </summary>
 public sealed class TokenProbabilitySeamTests : IDisposable
 {
@@ -84,7 +84,7 @@ public sealed class TokenProbabilitySeamTests : IDisposable
             ["id"] = "c1",
             ["object"] = "chat.completion",
             ["created"] = 1,
-            ["model"] = "fast-model",
+            ["model"] = "answering-model-2025-04-14", // The service names the model behind the deployment, not the deployment.
             ["choices"] = new JsonArray(choice),
             ["usage"] = new JsonObject { ["prompt_tokens"] = 1, ["completion_tokens"] = 1, ["total_tokens"] = 2 },
         };
@@ -94,8 +94,31 @@ public sealed class TokenProbabilitySeamTests : IDisposable
 
     private JsonObject Sent() => JsonNode.Parse(_server.LogEntries.Last().RequestMessage!.Body!)!.AsObject();
 
+    private string SentPrompt() => string.Concat(Sent()["messages"]!.AsArray().Select(m => m!["content"]!.GetValue<string>()));
+
     private static readonly (string, double)[] Tokens =
         [("{\"note\":\"actionTypeCode\",\"actionTypeCode\":\"", -5), ("US", -0.1), (".A", -0.2), ("\",\"", -0.3), ("confidence\":1}", -7)];
+
+    /// <summary>Both calls send the shared ceiling unless the run's context asks for another limit (contracts-r2 task 043: a whole position plan).</summary>
+    [Theory]
+    [InlineData(null, ActionRunner.MaxOutputTokensCeiling)]
+    [InlineData(16000, 16000)]
+    public async Task TheOutputLimit_IsTheSharedCeiling_UnlessTheRunAsksForAnother(int? asked, int sent)
+    {
+        ServiceReturns(Tokens);
+        var context = Context with { MaxOutputTokens = asked };
+
+        await Runner().RunAsync(Action, Inputs, context, CancellationToken.None);
+        Limit().Should().Be(sent);
+        await Runner().RunScoredAsync(Action, Inputs, "actionTypeCode", context, CancellationToken.None);
+        Limit().Should().Be(sent);
+
+        int Limit()
+        {
+            var body = Sent();
+            return (body["max_completion_tokens"] ?? body["max_tokens"])!.GetValue<int>();
+        }
+    }
 
     [Fact]
     public async Task AScoredRun_ReturnsTheProbabilityOfTheFieldsValueAndItsClosingQuote()
@@ -106,6 +129,8 @@ public sealed class TokenProbabilitySeamTests : IDisposable
 
         result.Output.GetProperty("actionTypeCode").GetString().Should().Be("US.A");
         result.Probability.Should().BeApproximately(Math.Exp(-0.6), 1e-6);
+        result.Model.Should().Be("answering-model-2025-04-14");
+        Sent()["model"]!.GetValue<string>().Should().Be("fast-model");
     }
 
     [Fact]
@@ -124,6 +149,25 @@ public sealed class TokenProbabilitySeamTests : IDisposable
         sentScored["logprobs"]!.GetValue<bool>().Should().BeTrue();
         sentScored.Remove("logprobs");
         JsonNode.DeepEquals(sentPlain, sentScored).Should().BeTrue();
+    }
+
+    /// <summary>A threshold holds for one request, so the prompt may not depend on the line endings of the system that built it (#4774).</summary>
+    [Fact]
+    public async Task AScoredRun_SendsLinuxLineEndings_AndAnOrdinaryRunSendsItsPromptUnchanged()
+    {
+        ServiceReturns(Tokens);
+        var action = Action with { SystemPrompt = "Read\r\nthe item." };
+        var inputs = Inputs with { Operand = Inputs.Operand with { Input = JsonDocument.Parse("""{"text":"first\r\nsecond"}""").RootElement } };
+
+        await Runner().RunAsync(action, inputs, Context, CancellationToken.None);
+        var ordinary = SentPrompt();
+        await Runner().RunScoredAsync(action, inputs, "actionTypeCode", Context, CancellationToken.None);
+        var scored = SentPrompt();
+
+        ordinary.Should().Contain("Read\r\nthe item.");
+        scored.Should().Contain("Read\nthe item.").And.NotContain("\r");
+        scored.Should().Contain("""first\r\nsecond""", "a line break of the document is escaped in the input and stays as it is");
+        scored.Should().Be(ordinary.Replace("\r\n", "\n"));
     }
 
     [Fact]

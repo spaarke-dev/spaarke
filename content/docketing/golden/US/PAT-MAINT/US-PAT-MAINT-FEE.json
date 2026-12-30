@@ -6,6 +6,7 @@
   "facts": {
     "asset.renewalScope.code": "ENGINE_MANAGED",
     "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.source": "DEFAULT",
     "asset.renewalInstruction.fromPeriod": null
   },
   "cases": [
@@ -828,7 +829,8 @@
         "asset.dates.grant": "2023-06-13",
         "asset.renewal": null,
         "asset.renewalScope.code": "MONITOR_ONLY",
-        "asset.renewalInstruction.code": "DO_NOT_RENEW"
+        "asset.renewalInstruction.code": "DO_NOT_RENEW",
+        "asset.renewalInstruction.source": "RIGHT"
       },
       "expect": {
         "tasks": [
@@ -873,7 +875,8 @@
         "asset.entitySize": "LARGE",
         "asset.dates.grant": "2023-06-13",
         "asset.renewal": null,
-        "asset.renewalInstruction.code": "DO_NOT_RENEW"
+        "asset.renewalInstruction.code": "DO_NOT_RENEW",
+        "asset.renewalInstruction.source": "RIGHT"
       },
       "expect": {
         "tasks": [
@@ -931,6 +934,7 @@
         "asset.dates.grant": "2023-06-13",
         "asset.renewal": null,
         "asset.renewalInstruction.code": "DO_NOT_RENEW",
+        "asset.renewalInstruction.source": "RIGHT",
         "asset.renewalInstruction.fromPeriod": 2,
         "asset.renewalInstruction.belowFromPeriod": null
       },

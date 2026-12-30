@@ -283,6 +283,7 @@ jobs:
               - 'tests/Insights/**'
               - 'tests/fixtures/**'
               - 'infrastructure/bicep/**'
+              - 'infrastructure/ai-search/**'
               - 'config/**'
               - 'src/dataverse/**'
               - 'scripts/**'
@@ -601,9 +602,14 @@ jobs:
       # `src/client/shared/Spaarke.Auth/**` and installs the package here, but only built it.
       # Its tenant-authority rules (#1453 — a Dataverse host never signs in through
       # /organizations, which locks B2B guests out) live in these tests.
-      - name: "Test @spaarke/auth"
+      #
+      # Run against every @azure/msal-browser the library declares as a peer (#3891): consumers build it
+      # from source with their own MSAL (3.x, 4.x or 5.x), so a green run on the library's own 3.30 alone says
+      # nothing about them. Each leg is a typecheck plus the full jest suite; versions are the npm-alias
+      # devDependencies in the package's package.json, and a failing leg does not stop the others.
+      - name: "Test @spaarke/auth on every supported MSAL (3.30, 4.28, 5.6, 5.31)"
         working-directory: src/client/shared/Spaarke.Auth
-        run: npx jest --ci --maxWorkers=2
+        run: npm run test:msal-matrix -- --ci --maxWorkers=2
 
       # sprk_/scripts/bff_auth.js (Spaarke.BffAuth, the form scripts' sign-in) is BUILT from this library
       # (#1655). A library change that is not rebuilt into it, or a hand edit of the generated file, fails here.

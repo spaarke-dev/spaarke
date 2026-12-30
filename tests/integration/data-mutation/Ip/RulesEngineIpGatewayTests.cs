@@ -13,6 +13,8 @@ using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Deletion;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Deletion;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -51,6 +53,9 @@ public sealed class RulesEngineIpGatewayTests
         return entry;
     }
 
+    private static RulesEngineIpGateway Gateway(IpActionEntry entry, IGenericEntityService? dataverse = null, ILogger<RulesEngineIpGateway>? logger = null) =>
+        new(entry, dataverse ?? new Mock<IGenericEntityService>(MockBehavior.Strict).Object, logger ?? NullLogger<RulesEngineIpGateway>.Instance);
+
     [Fact]
     public Task Raise_Created_IsRaisedAsCreated_WithEveryIdAndTheActingUserPassedThrough() => AssertTriggerMapped(IpCreatingTrigger.Created, IpActionTrigger.Created);
 
@@ -60,7 +65,7 @@ public sealed class RulesEngineIpGatewayTests
     private static async Task AssertTriggerMapped(IpCreatingTrigger trigger, IpActionTrigger expected)
     {
         var calls = new List<(Guid, Guid, Guid?, IpActionTrigger, Guid?)>();
-        var gateway = new RulesEngineIpGateway(Entry(IpActionEntryResult.Enqueued(RunId), calls).Object);
+        var gateway = Gateway(Entry(IpActionEntryResult.Enqueued(RunId), calls).Object);
 
         await gateway.RaiseCreatingActionAsync(ActionId, RightId, FamilyId, trigger, ActingUser, CancellationToken.None);
 
@@ -72,7 +77,7 @@ public sealed class RulesEngineIpGatewayTests
     public async Task Raise_ANullFamily_IsPassedAsNull()
     {
         var calls = new List<(Guid, Guid, Guid?, IpActionTrigger, Guid?)>();
-        var gateway = new RulesEngineIpGateway(Entry(IpActionEntryResult.Enqueued(RunId), calls).Object);
+        var gateway = Gateway(Entry(IpActionEntryResult.Enqueued(RunId), calls).Object);
 
         await gateway.RaiseCreatingActionAsync(ActionId, RightId, null, IpCreatingTrigger.Created, ActingUser, CancellationToken.None);
 
@@ -90,7 +95,7 @@ public sealed class RulesEngineIpGatewayTests
     [Fact]
     public async Task Raise_Enqueued_IsEnqueued()
     {
-        var gateway = new RulesEngineIpGateway(Entry(IpActionEntryResult.Enqueued(RunId)).Object);
+        var gateway = Gateway(Entry(IpActionEntryResult.Enqueued(RunId)).Object);
 
         var outcome = await gateway.RaiseCreatingActionAsync(ActionId, RightId, FamilyId, IpCreatingTrigger.Created, ActingUser, CancellationToken.None);
 
@@ -101,7 +106,7 @@ public sealed class RulesEngineIpGatewayTests
     [Fact]
     public async Task Raise_AlreadyEnqueued_IsAlreadyEnqueued()
     {
-        var gateway = new RulesEngineIpGateway(Entry(IpActionEntryResult.AlreadyEnqueued(RunId)).Object);
+        var gateway = Gateway(Entry(IpActionEntryResult.AlreadyEnqueued(RunId)).Object);
 
         var outcome = await gateway.RaiseCreatingActionAsync(ActionId, RightId, FamilyId, IpCreatingTrigger.Confirmed, ActingUser, CancellationToken.None);
 
@@ -112,7 +117,7 @@ public sealed class RulesEngineIpGatewayTests
     [Fact]
     public async Task Raise_Refused_IsRefused_WithTheEnginesCode()
     {
-        var gateway = new RulesEngineIpGateway(Entry(IpActionEntryResult.Refused(IpActionEntryCodes.CodeMismatch)).Object);
+        var gateway = Gateway(Entry(IpActionEntryResult.Refused(IpActionEntryCodes.CodeMismatch)).Object);
 
         var outcome = await gateway.RaiseCreatingActionAsync(ActionId, RightId, FamilyId, IpCreatingTrigger.Created, ActingUser, CancellationToken.None);
 
@@ -123,7 +128,7 @@ public sealed class RulesEngineIpGatewayTests
     [Fact]
     public async Task Raise_Unavailable_IsUnavailable_WithTheEnginesCode()
     {
-        var gateway = new RulesEngineIpGateway(Entry(IpActionEntryResult.Unavailable(IpActionEntryCodes.Unavailable)).Object);
+        var gateway = Gateway(Entry(IpActionEntryResult.Unavailable(IpActionEntryCodes.Unavailable)).Object);
 
         var outcome = await gateway.RaiseCreatingActionAsync(ActionId, RightId, FamilyId, IpCreatingTrigger.Created, ActingUser, CancellationToken.None);
 
@@ -147,7 +152,7 @@ public sealed class RulesEngineIpGatewayTests
         var entry = Entry(IpActionEntryResult.Enqueued(RunId));
         entry.Setup(e => e.RaiseAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<IpActionTrigger>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException());
-        var gateway = new RulesEngineIpGateway(entry.Object);
+        var gateway = Gateway(entry.Object);
 
         var act = () => gateway.RaiseCreatingActionAsync(ActionId, RightId, FamilyId, IpCreatingTrigger.Created, ActingUser, CancellationToken.None);
 
@@ -164,17 +169,24 @@ public sealed class RulesEngineIpGatewayTests
         services.AddLogging();
         services.AddIpModule();
         if (engineWired)
+        {
             services.AddScoped(_ => Entry(IpActionEntryResult.Enqueued(RunId)).Object);
+            services.AddSingleton(new DeletionDocket().Dataverse.Object);
+        }
+
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = false });
     }
 
     [Fact]
-    public void Registration_WithTheEnginesEntryPointWired_ResolvesTheRulesEngineGateway()
+    public async Task Registration_WithTheEnginesEntryPointWired_ResolvesTheRulesEngineGateway_WhichReadsTheMarks()
     {
         using var provider = Provider(engineWired: true);
         using var scope = provider.CreateScope();
 
-        scope.ServiceProvider.GetRequiredService<IIpRulesEngineGateway>().Should().BeOfType<RulesEngineIpGateway>();
+        var gateway = scope.ServiceProvider.GetRequiredService<IIpRulesEngineGateway>();
+
+        gateway.Should().BeOfType<RulesEngineIpGateway>();
+        (await gateway.ReadDeletedByPersonAsync([ActionId], CancellationToken.None))[ActionId].Should().Be(IpActionDeletedAnswer.NotDeleted);
     }
 
     [Fact]
@@ -199,6 +211,7 @@ public sealed class RulesEngineIpGatewayTests
         services.AddSingleton<IIpRulesEngineGateway>(own);
         services.AddIpModule();
         services.AddScoped(_ => Entry(IpActionEntryResult.Enqueued(RunId)).Object);
+        services.AddSingleton(Mock.Of<IGenericEntityService>());
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         using var scope = provider.CreateScope();
 
@@ -211,7 +224,7 @@ public sealed class RulesEngineIpGatewayTests
     {
         var entry = Entry(IpActionEntryResult.Enqueued(RunId));
 
-        (await new RulesEngineIpGateway(entry.Object).RaiseReopenedAsync(Guid.NewGuid(), 7, Guid.NewGuid(), CancellationToken.None))
+        (await Gateway(entry.Object).RaiseReopenedAsync(Guid.NewGuid(), 7, Guid.NewGuid(), CancellationToken.None))
             .Should().Be(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, RulesEngineIpGateway.ReopenNotTakenCode));
         (await new NoEngineGateway(NullLogger<NoEngineGateway>.Instance).RaiseReopenedAsync(Guid.NewGuid(), 7, Guid.NewGuid(), CancellationToken.None))
             .Should().Be(IpRaiseOutcome.NoEngine);
@@ -228,10 +241,10 @@ public sealed class RulesEngineIpGatewayTests
         var mistake = new IpClosedByMistakeRaise(
             "1", Guid.NewGuid(), RightId, null, 4, Guid.NewGuid(), null, null, new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), DateTimeOffset.UnixEpoch);
 
-        foreach (var gateway in new IIpRulesEngineGateway[] { new RulesEngineIpGateway(entry.Object), new NoEngineGateway(NullLogger<NoEngineGateway>.Instance) })
+        foreach (var gateway in new IIpRulesEngineGateway[] { Gateway(entry.Object), new NoEngineGateway(NullLogger<NoEngineGateway>.Instance) })
         {
             IpRaiseOutcome NotTaken(string code) => gateway is NoEngineGateway ? IpRaiseOutcome.NoEngine : new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, code);
-            gateway.Capabilities.Should().Be(new IpRulesEngineCapabilities(false, false, false, TakesReinstatement: false));
+            gateway.Capabilities.Should().Be(new IpRulesEngineCapabilities(false, false, TakesReinstatement: false));
             (await gateway.RaisePeriodCompletedAsync(closed, ActingUser, CancellationToken.None))
                 .Should().Be(NotTaken(RulesEngineIpGateway.PeriodCompletedNotTakenCode));
             (await gateway.RaisePeriodNotPayableAsync(closed, ActingUser, CancellationToken.None))
@@ -241,6 +254,153 @@ public sealed class RulesEngineIpGatewayTests
         }
 
         entry.Invocations.Should().BeEmpty("the creating Action's entry takes none of them");
+    }
+
+    [Fact]
+    public async Task AChangedFact_IsUnavailable_FromBothGateways_AndAnAnswerNobodyMadeIsNoAcceptance()
+    {
+        var entry = Entry(IpActionEntryResult.Enqueued(RunId));
+        foreach (var gateway in new IIpRulesEngineGateway[] { Gateway(entry.Object), new NoEngineGateway(NullLogger<NoEngineGateway>.Instance) })
+            (await gateway.FactsChangedAsync(RightId, Guid.NewGuid(), DateTimeOffset.UnixEpoch, ActingUser, CancellationToken.None)).Should().Be(IpFactsChangedOutcome.Unavailable);
+
+        entry.Invocations.Should().BeEmpty("the creating Action's entry takes none of them");
+        default(IpFactsChangedOutcome).Kind.Should().Be(IpFactsChangedOutcomeKind.Unavailable);
+        IpFactsChangedOutcome.Accepted.Should().NotBe(default(IpFactsChangedOutcome));
+        IpFactsChangedOutcome.Refused("a.code").Should().Match<IpFactsChangedOutcome>(o => o.Kind == IpFactsChangedOutcomeKind.Refused && o.Code == "a.code");
+        FluentActions.Invoking(() => IpFactsChangedOutcome.Refused(" ")).Should().Throw<ArgumentException>();
+    }
+
+    // =====================================================================================
+    // Task 405an: did a person delete these Actions? Read over the engine's own marks
+    // =====================================================================================
+
+    private readonly DeletionDocket _docket = new DeletionDocket().ThreePeriods();
+    private readonly IpCreatingActionRaiseTests.ListLogger<RulesEngineIpGateway> _log = new();
+
+    private Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeleted(IReadOnlyCollection<Guid> actionIds, CancellationToken ct = default) =>
+        Gateway(Entry(IpActionEntryResult.Enqueued(RunId)).Object, _docket.Dataverse.Object, _log).ReadDeletedByPersonAsync(actionIds, ct);
+
+    /// <summary>Deletes the first Action of the docket as a person does, with its mark; the two later ones stay.</summary>
+    private async Task DeleteTheFirstAsync()
+    {
+        var read = await _docket.ReadAsync();
+        _docket.Apply(read, await _docket.Deletion().PrepareAsync(read, ActionDeletionChoice.ThisAction, DeletionDocket.Person, CancellationToken.None));
+        _docket.Dataverse.Invocations.Clear();
+    }
+
+    /// <summary>Each answer side by side, a repeated id once. One log line names what could not be told, by id and code, and never the fault's own text.</summary>
+    [Fact]
+    public async Task ReadDeleted_EachIdHasItsAnswer_AndOneLineNamesWhatCannotBeTold()
+    {
+        await DeleteTheFirstAsync();
+        _docket.Dataverse.Setup(d => d.RetrieveAsync(
+                RunRecorder.RunEntity, RunRecorder.DeletedActionMarkIdOf(DeletionDocket.Second), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("the fault's own text"));
+
+        var answers = await ReadDeleted([DeletionDocket.First, DeletionDocket.Second, DeletionDocket.Third, DeletionDocket.First, Guid.Empty, Guid.Empty]);
+
+        answers.Should().Equal(new Dictionary<Guid, IpActionDeletedAnswer>
+        {
+            [DeletionDocket.First] = IpActionDeletedAnswer.DeletedByPerson,
+            [DeletionDocket.Second] = IpActionDeletedAnswer.CannotTell,
+            [DeletionDocket.Third] = IpActionDeletedAnswer.NotDeleted,
+            [Guid.Empty] = IpActionDeletedAnswer.CannotTell,
+        });
+        var (level, message) = _log.Entries.Should().ContainSingle().Subject;
+        level.Should().Be(LogLevel.Warning);
+        message.Should().Contain($"{DeletionDocket.Second:D} {nameof(TimeoutException)}").And.Contain($"{Guid.Empty:D} ")
+            .And.NotContain(DeletionDocket.First.ToString("D")).And.NotContain(DeletionDocket.Third.ToString("D")).And.NotContain("own text");
+        _docket.Dataverse.Invocations.Select(i => i.Method.Name).Distinct().Should().BeSubsetOf(
+            [nameof(IGenericEntityService.GetCurrentIdentityIdAsync), nameof(IGenericEntityService.RetrieveAsync)], "it is a read");
+    }
+
+    /// <summary>An Action that is gone with no mark (deleted directly in Dataverse) reads as not deleted, and nothing is logged.</summary>
+    [Fact]
+    public async Task ReadDeleted_AnActionGoneWithoutAMark_IsNotDeleted()
+    {
+        _docket.Rows.Remove(DeletionDocket.First);
+
+        (await ReadDeleted([DeletionDocket.First])).Should().Equal(new Dictionary<Guid, IpActionDeletedAnswer> { [DeletionDocket.First] = IpActionDeletedAnswer.NotDeleted });
+        _log.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MapDeleted_OnlyTheEnginesPlainAnswersPass_AndAStateThisBuildDoesNotKnow_CannotBeTold()
+    {
+        RulesEngineIpGateway.MapDeleted(ActionDeletedState.Found).Should().Be(IpActionDeletedAnswer.DeletedByPerson);
+        RulesEngineIpGateway.MapDeleted(ActionDeletedState.NotFound).Should().Be(IpActionDeletedAnswer.NotDeleted);
+        RulesEngineIpGateway.MapDeleted(ActionDeletedState.CannotTell).Should().Be(IpActionDeletedAnswer.CannotTell);
+        RulesEngineIpGateway.MapDeleted((ActionDeletedState)99).Should().Be(IpActionDeletedAnswer.CannotTell);
+        default(IpActionDeletedAnswer).Should().Be(IpActionDeletedAnswer.CannotTell, "an answer nobody gave lets nobody act");
+    }
+
+    /// <summary>A fault of every read, of the application's identity, or a cancellation that is not the caller's: no id has another answer, and one line is logged.</summary>
+    [Theory]
+    [InlineData("read")]
+    [InlineData("identity")]
+    [InlineData("cancelled elsewhere")]
+    public async Task ReadDeleted_AFault_CannotTellAnyId(string fault)
+    {
+        await DeleteTheFirstAsync();
+        if (fault == "identity")
+            _docket.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("dataverse"));
+        else
+            _docket.ReadFault = fault == "read" ? new TimeoutException("dataverse") : new TaskCanceledException("dataverse");
+
+        (await ReadDeleted([DeletionDocket.First, DeletionDocket.Third])).Should().Equal(new Dictionary<Guid, IpActionDeletedAnswer>
+        {
+            [DeletionDocket.First] = IpActionDeletedAnswer.CannotTell,
+            [DeletionDocket.Third] = IpActionDeletedAnswer.CannotTell,
+        });
+        _log.Entries.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ReadDeleted_TheCallersCancellation_PassesThrough()
+    {
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        _docket.ReadFault = new OperationCanceledException(cancelled.Token);
+
+        var act = () => ReadDeleted([DeletionDocket.First], cancelled.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    /// <summary>No id: no answer and no read. The most ids of one call are read; with one more nothing is read, and none can be told.</summary>
+    [Fact]
+    public async Task ReadDeleted_ReadsUpToTheMostIdsOfOneCall_AndNothingBeyondIt()
+    {
+        (await ReadDeleted([])).Should().BeEmpty();
+        _docket.Dataverse.Invocations.Should().BeEmpty();
+
+        var most = Enumerable.Range(0, RulesEngineIpGateway.MostActionsPerRead).Select(_ => Guid.NewGuid()).ToList();
+        var answers = await ReadDeleted([.. most, .. most]);
+        answers.Keys.Should().BeEquivalentTo(most);
+        answers.Values.Should().OnlyContain(a => a == IpActionDeletedAnswer.NotDeleted, "a repeated id does not count twice");
+        _log.Entries.Should().BeEmpty();
+
+        _docket.Dataverse.Invocations.Clear();
+        List<Guid> more = [.. most, Guid.NewGuid()];
+        answers = await ReadDeleted(more);
+        answers.Keys.Should().BeEquivalentTo(more);
+        answers.Values.Should().OnlyContain(a => a == IpActionDeletedAnswer.CannotTell);
+        _docket.Dataverse.Invocations.Should().BeEmpty();
+        _log.Entries.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ReadDeleted_WithNoEngine_NothingWasDeleted_AndAnEmptyIdCannotBeTold()
+    {
+        var gateway = new NoEngineGateway(NullLogger<NoEngineGateway>.Instance);
+
+        (await gateway.ReadDeletedByPersonAsync([ActionId, RightId, ActionId, Guid.Empty], CancellationToken.None)).Should().Equal(new Dictionary<Guid, IpActionDeletedAnswer>
+        {
+            [ActionId] = IpActionDeletedAnswer.NotDeleted,
+            [RightId] = IpActionDeletedAnswer.NotDeleted,
+            [Guid.Empty] = IpActionDeletedAnswer.CannotTell,
+        });
+        (await gateway.ReadDeletedByPersonAsync([], CancellationToken.None)).Should().BeEmpty();
     }
 
     private sealed class RecordingGateway : IIpRulesEngineGateway
@@ -265,5 +425,11 @@ public sealed class RulesEngineIpGatewayTests
 
         public Task<IpRaiseOutcome> RaiseClosedByMistakeAsync(IpClosedByMistakeRaise raise, Guid actingUserId, CancellationToken ct) =>
             Task.FromResult(IpRaiseOutcome.NoEngine);
+
+        public Task<IpFactsChangedOutcome> FactsChangedAsync(Guid rightId, Guid changeId, DateTimeOffset passStartedOn, Guid? actingUserId, CancellationToken ct) =>
+            Task.FromResult(IpFactsChangedOutcome.Unavailable);
+
+        public Task<IReadOnlyDictionary<Guid, IpActionDeletedAnswer>> ReadDeletedByPersonAsync(IReadOnlyCollection<Guid> actionIds, CancellationToken ct) =>
+            throw new NotSupportedException();
     }
 }

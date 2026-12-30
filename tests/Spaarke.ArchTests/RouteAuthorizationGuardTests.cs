@@ -2878,6 +2878,12 @@ public partial class RouteAuthorizationGuardTests
     /// <c>Configure&lt;AuthorizationOptions&gt;</c> re-registration replaces a policy just the same (task 167 f2).</summary>
     private static readonly Regex NonAuthorizationPolicyHost = new(@"(?<![\w])(?:AddRateLimiter|AddCors)\s*\(", RegexOptions.Compiled);
 
+    /// <summary>The two arguments of System.ClientModel's <c>AddPolicy(new SomePolicy(...), PipelinePosition.PerTry)</c>: an HTTP
+    /// pipeline step of a client library (OpenAiClient's retry log), not an authorization policy. Both arguments must have
+    /// exactly this shape: an authorization registration takes a name first and a builder or a policy second, so it cannot.</summary>
+    private static readonly Regex ClientPipelinePolicy = new(@"^\s*new\s+\w+Policy\s*\(", RegexOptions.Compiled);
+    private static readonly Regex ClientPipelinePosition = new(@"^\s*PipelinePosition\.(?:PerCall|PerTry|BeforeTransport)\s*$", RegexOptions.Compiled);
+
     /// <summary><c>DefaultPolicy = …</c> / <c>FallbackPolicy = …</c> (an assignment, not <c>==</c> or <c>=&gt;</c>), and the
     /// AuthorizationBuilder forms <c>SetDefaultPolicy(…)</c> / <c>SetFallbackPolicy(…)</c>.</summary>
     private static readonly Regex PolicySlotAssignment = new(
@@ -2974,6 +2980,12 @@ public partial class RouteAuthorizationGuardTests
                 }
 
                 var nameText = unit.Text[args[0].Start..args[0].End];
+                if (args.Count == 2 && !p.Groups["slot"].Success
+                    && ClientPipelinePolicy.IsMatch(nameText) && ClientPipelinePosition.IsMatch(unit.Text[args[1].Start..args[1].End]))
+                {
+                    continue;   // a client library's HTTP pipeline step
+                }
+
                 var requires = PolicyBuilderRequiresAuthenticatedUser(unit.Text[args[1].Start..args[1].End], shadowed);
                 if (p.Groups["slot"].Success)
                 {
@@ -3576,6 +3588,28 @@ public partial class RouteAuthorizationGuardTests
             + "        services.AddCors(o => o.AddPolicy(CorsName, b => b.AllowAnyOrigin()));\n");
         Assert.Empty(hosts.Unresolved);
         Assert.True(SystemAdminIsSignIn(hosts));
+
+        // Nor is a client library's HTTP pipeline step (System.ClientModel) — in its exact shape only: with a name first, another
+        // second argument, a third one, or in a default / fallback slot, it is read as a registration and stops the proof.
+        var pipeline = Catalog(proven, "        clientOptions.AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry);\n");
+        Assert.Empty(pipeline.Unresolved);
+        Assert.True(SystemAdminIsSignIn(pipeline));
+        foreach (var call in new[]
+                 {
+                     "AddPolicy(new RetryLogPolicy(_logger), p => p.RequireAssertion(_ => true))",
+                     "AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.Permissive)",
+                     "AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry.Permissive())",
+                     "AddPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry, p => p.RequireAssertion(_ => true))",
+                     "AddPolicy(new string(name), PipelinePosition.PerTry)",
+                     "AddPolicy(NameOf(new RetryLogPolicy(_logger)), PipelinePosition.PerTry)",
+                     "AddDefaultPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry)",
+                     "AddFallbackPolicy(new RetryLogPolicy(_logger), PipelinePosition.PerTry)",
+                 })
+        {
+            var catalog = Catalog(proven, $"        options.{call};\n");
+            Assert.True(catalog.Unresolved.Count == 1, call);
+            Assert.False(SystemAdminIsSignIn(catalog), call);
+        }
     }
 
     // =============================================================================================
@@ -6989,6 +7023,11 @@ public partial class RouteAuthorizationGuardTests
         Assert.Null(WaiverOf(chatContext));
         Assert.False(byKey.ContainsKey("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
         Assert.Null(WaiverOf("GET /api/ai/chat/context-mappings/analysis/{analysisId}"));
+        // The lookup of a session by Analysis asks for the caller's Read on the Analysis: the same filter, credited per resource.
+        var sessionByAnalysis = "GET /api/ai/chat/sessions/by-analysis/{analysisId:guid}";
+        Assert.Equal(Credit.PerResource, byKey[sessionByAnalysis].Credit);
+        Assert.Contains(byKey[sessionByAnalysis].Route.Chain, c => c.Name == "AddAnalysisRecordAuthorizationFilter");
+        Assert.Null(WaiverOf(sessionByAnalysis));
         // GET /api/reporting/reports: task 166 r1 runs its query AS THE CALLER — a verified HandlerDecision, no waiver.
         Assert.Equal(Credit.HandlerDecision, byKey["GET /api/reporting/reports"].Credit);
         Assert.Null(WaiverOf("GET /api/reporting/reports"));

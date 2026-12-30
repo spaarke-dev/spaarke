@@ -676,7 +676,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     var plan = resaveFaulted
                         ? null
                         : await PlanEmailAttachmentAddAsync(
-                            request, candidate, existingJob, idempotencyKey, cancellationToken, resaveFiling?.AtCreate?.Targets);
+                            request, candidate, existingJob, cancellationToken, resaveFiling?.AtCreate?.Targets);
 
                     // Names the selection asked for that the stored .eml does not hold are reported on either answer (an add or
                     // the duplicate one); a plan with no name to add is only that report.
@@ -1340,8 +1340,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 {
                     // Task 138: no .eml is built, uploaded or created — it exists. The worker creates the missing children
                     // under it through its own child create, with the owner team and the communication this save resolved
-                    // above (the same questions the first save asked). Its message key is this job's own, so the first
-                    // save's "already processed" mark does not skip it and a redelivery of this message is still skipped.
+                    // above (the same questions the first save asked).
                     //
                     // The queued state is recorded BEFORE the message is queued, never after: the worker records its own
                     // outcome (AttachmentsAdded / AttachmentsIncomplete) on this same row, and a save that recorded the
@@ -1359,7 +1358,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
                     await _jobQueue.QueueUploadFinalizationAsync(
                         jobId,
-                        EmailAttachmentAddPlanner.AddJobMessageKey(idempotencyKey, jobId),
                         correlationId,
                         userId,
                         request with
@@ -1635,7 +1633,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 if (versionTarget is not null)
                 {
                     return await CompleteVersionSaveAsync(
-                        versionTarget, request, userId, httpContext, jobId, jobRecord, idempotencyKey,
+                        versionTarget, request, userId, httpContext, jobId, jobRecord,
                         correlationId, contentStream, fileName, fileSize, initiatedBySystemUserId, cancellationToken);
                 }
 
@@ -2092,7 +2090,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // and optionally triggers AI processing based on TriggerAiProcessing flag in payload
                 await _jobQueue.QueueUploadFinalizationAsync(
                     jobId,
-                    idempotencyKey,
                     correlationId,
                     userId,
                     request,
@@ -3209,10 +3206,11 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
     /// <summary>
     /// Task 171: whether <paramref name="plan"/>'s <c>.eml</c> is where Spaarke's own archiving puts it. An email sent from
-    /// Spaarke, or captured from a mailbox, is stored in <c>Communication:ArchiveContainerId</c> whatever record it is filed to, so
-    /// its drive differs from the record's business-unit container and every add to it was refused (OFFICE_009).
+    /// Spaarke, or captured from a mailbox, is stored in <c>Communication:ArchiveContainerId</c>, or (task 172, when switched on) in
+    /// the container of the record it is filed to, so its drive can differ from the pick's container and every add to it was refused
+    /// (OFFICE_009).
     /// <see langword="true"/> only when the .eml row's own communication (<paramref name="communicationId"/>, never the request's)
-    /// resolves NOW, by the archiver's own rule (<see cref="RecordContainerResolver.DeriveCommunicationContainersAsync"/>), to a
+    /// resolves NOW, by the archiver's own rule (<see cref="RecordContainerResolver.IsWhereSpaarkeStoresTheEmailAsync"/>), to a
     /// container that is not secure and is the <c>.eml</c>'s drive, and the children cannot be secure-owned
     /// (<see cref="AddsChildrenMayBeSecureOwnedAsync"/>). The caller has already refused a secure pick. The attachment's bytes are
     /// already in that container, inside the <c>.eml</c>. An undecided communication, or a fault, is <see langword="false"/>.
@@ -3229,9 +3227,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             return false;
         }
 
-        var archive = await _containerResolver.DeriveCommunicationContainersAsync(communication, cancellationToken);
-        return archive is { Decided: true, IsSecure: false }
-            && archive.Allows(plan.DriveId)
+        return await _containerResolver.IsWhereSpaarkeStoresTheEmailAsync(communication, plan.DriveId, cancellationToken)
             && !await AddsChildrenMayBeSecureOwnedAsync(request, plan, communication, userId, cancellationToken);
     }
 
@@ -3650,7 +3646,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         SaveRequest request,
         EmailAttachmentAddCandidate candidate,
         JobStatusResponse existingJob,
-        string idempotencyKey,
         CancellationToken cancellationToken,
         IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?>? filedAs = null)
     {
@@ -3659,7 +3654,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // While the matched job has not finished creating its documents they are not all there to be counted: no add yet,
             // the duplicate answer (the pane tells the user to save again if they do not appear). This runs after the
             // caller's rights, so a refused caller learns nothing from what the app holds.
-            if (await _attachmentAddPlanner.IsFinalizationPendingAsync(existingJob, idempotencyKey, cancellationToken))
+            if (await _attachmentAddPlanner.IsFinalizationPendingAsync(existingJob, candidate.Id, cancellationToken))
             {
                 return null;
             }
@@ -4340,7 +4335,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         HttpContext httpContext,
         Guid jobId,
         JobStatusResponse jobRecord,
-        string idempotencyKey,
         string correlationId,
         Stream content,
         string sanitizedFileName,
@@ -4399,7 +4393,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         // version just written instead of being answered "already processed" by the first save's keys.
         await _jobQueue.QueueUploadFinalizationAsync(
             jobId,
-            idempotencyKey,
             correlationId,
             userId,
             request,

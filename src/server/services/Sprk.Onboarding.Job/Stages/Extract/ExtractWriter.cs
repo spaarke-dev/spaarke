@@ -9,9 +9,6 @@ namespace Sprk.Onboarding.Job.Stages.Extract;
 /// </summary>
 internal sealed class ExtractWriter(IStagingStore staging, Guid batchId, Guid runId, int rowsPerPart)
 {
-    /// <summary>The text one part may hold, in characters: wide rows make a part shorter.</summary>
-    private const long MaxPartCharacters = 64 * 1024 * 1024;
-
     /// <summary>The unreadable rows held before they are written.</summary>
     private const int ErrorsPerPart = 10_000;
 
@@ -21,44 +18,25 @@ internal sealed class ExtractWriter(IStagingStore staging, Guid batchId, Guid ru
     /// <summary>Stages the rows of <paramref name="set"/> under <paramref name="key"/> and returns its entry for the summary.</summary>
     public async Task<ExtractedSet> CopyAsync(string key, SourceSet set, IAsyncEnumerable<SourceRow> rows, CancellationToken ct)
     {
-        var table = StagingPaths.ExtractTable(runId, key);
-        long staged = 0, failed = 0;
-        await using var source = rows.GetAsyncEnumerator(ct);
-        var next = await NextReadableAsync().ConfigureAwait(false);
-        for (var part = 0; next is not null; part++)
-        {
-            staged += await staging.WriteRowsAsync(batchId, StagingArea.Raw, table, part, PartAsync(), ct: ct).ConfigureAwait(false);
-        }
+        long failed = 0;
+        var (_, staged) = await RowPartWriter.WriteAsync(
+            staging, batchId, StagingArea.Raw, StagingPaths.ExtractTable(runId, key), rowsPerPart, ReadableAsync(), ct).ConfigureAwait(false);
+        return new ExtractedSet(key, set.Name, set.Columns, staged, failed, set.ColumnsFromData);
 
-        return new ExtractedSet(key, set.Name, set.Columns, staged, failed);
-
-        async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> PartAsync()
+        async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadableAsync()
         {
-            long count = 0, characters = 0;
-            while (next is { } row && count < rowsPerPart && characters < MaxPartCharacters)
-            {
-                count++;
-                characters += row.Values.Sum(value => value.Key.Length + (value.Value is string text ? text.Length : 0L));
-                yield return Numbered(row, set.Columns);
-                next = await NextReadableAsync().ConfigureAwait(false);
-            }
-        }
-
-        async Task<SourceRow?> NextReadableAsync()
-        {
-            while (await source.MoveNextAsync().ConfigureAwait(false))
+            await foreach (var row in rows.WithCancellation(ct).ConfigureAwait(false))
             {
                 ct.ThrowIfCancellationRequested();
-                if (source.Current.Error is not { } error)
+                if (row.Error is not { } error)
                 {
-                    return source.Current;
+                    yield return Numbered(row, set.Columns);
+                    continue;
                 }
 
                 failed++;
-                await AddErrorAsync(key, source.Current.RowNumber, error, ct).ConfigureAwait(false);
+                await AddErrorAsync(key, row.RowNumber, error, ct).ConfigureAwait(false);
             }
-
-            return null;
         }
     }
 

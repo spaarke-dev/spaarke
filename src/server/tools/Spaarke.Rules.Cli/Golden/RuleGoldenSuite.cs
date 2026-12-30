@@ -299,11 +299,11 @@ internal static class RuleGoldenSuite
         // The periods with no record that the rule names (task 405al).
         var expectedPassed = (expect["passedOver"] as JsonArray ?? [])
             .Select(p => p as JsonObject ?? throw new InvalidDataException("an expected passed-over period is not an object"))
-            .Select(p => PassedOver(CycleMemberKeys.PeriodPrefix + Integer(p, "period"), Optional(p, "lastPayable")))
+            .Select(p => PassedOver(CycleMemberKeys.Of(Whole(p, "period")), Optional(p, "lastPayable")))
             .Order(StringComparer.Ordinal)
             .ToList();
         var passedOver = plan.PassedOver.Where(p => string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal)).ToDictionary(
-            p => CycleMemberKeys.PeriodPrefix + p.Period.ToString(System.Globalization.CultureInfo.InvariantCulture), p => Format(p.LastPayableDay), StringComparer.Ordinal);
+            p => CycleMemberKeys.Of(p.Period), p => Format(p.LastPayableDay), StringComparer.Ordinal);
         var actualPassed = diagnostics.Where(d => d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver)
             .Select(d => PassedOver(d.MemberKey!, passedOver.GetValueOrDefault(d.MemberKey!, "-")))
             .Order(StringComparer.Ordinal)
@@ -413,9 +413,11 @@ internal static class RuleGoldenSuite
         "renewal " + member + " period " + period + " through " + through + " " + kind + " design " + designItem + " basis " + basis + " " + basisKind
         + " due " + due + " grace " + graceEnd + " window " + windowOpen + " instruction " + instruction + " next " + nextRenewal + " " + paidOther + " standing " + standing;
 
-    private static string Integer(JsonObject node, string name) =>
+    private static string Integer(JsonObject node, string name) => Whole(node, name).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static int Whole(JsonObject node, string name) =>
         node[name] is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<int>(out var number)
-            ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ? number
             : throw new InvalidDataException("'" + name + "' is missing or not an integer");
 
     private static string ExpectedClose(JsonObject close)

@@ -205,7 +205,13 @@ public partial class RunRecorder
     public static Guid RunIdFor(Guid actionEventId, Guid rightId, string passKey)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(passKey);
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"rules-run|{actionEventId:N}|{rightId:N}|{passKey}"));
+        return NameBasedId($"rules-run|{actionEventId:N}|{rightId:N}|{passKey}");
+    }
+
+    /// <summary>The id a text names: the same text always gives the same id (a name-based Guid, version 5 layout).</summary>
+    private static Guid NameBasedId(string name)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(name));
         var bytes = hash.AsSpan(0, 16).ToArray();
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50);
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);

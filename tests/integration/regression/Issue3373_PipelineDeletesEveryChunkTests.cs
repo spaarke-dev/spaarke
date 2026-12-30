@@ -1,5 +1,5 @@
 // Regression anchor for GitHub issue #3373, sibling defect. RagIndexingPipeline's session-file and discovery-index delete steps
-// (the "remove the old chunks, then write the new ones" half of a re-index) each searched ONE page of 1,000 chunks and deleted only
+// (the removal of old chunks in a re-index) each searched ONE page of 1,000 chunks and deleted only
 // that page, so re-indexing a file with more than 1,000 chunks left the rest behind next to the new ones. They now page through every
 // chunk and delete them all in batches the index accepts (at most 1,000 actions per request).
 //
@@ -27,7 +27,7 @@ public sealed class Issue3373_PipelineDeletesEveryChunkTests
     private const string SessionFilesIndex = "session-files-test";
     private const string OldPrefix = "old-chunk_";
 
-    private static RagIndexingPipeline CreatePipeline(FakeChunkIndex index)
+    private static RagIndexingPipeline CreatePipeline(FakeChunkIndex index, int newChunkCount = 1)
     {
         var searchIndexClient = new Mock<SearchIndexClient>();
         searchIndexClient.Setup(c => c.GetSearchClient(DiscoveryIndex)).Returns(index.CreateSearchClient(DiscoveryIndex));
@@ -36,7 +36,9 @@ public sealed class Issue3373_PipelineDeletesEveryChunkTests
         var chunking = new Mock<ITextChunkingService>();
         chunking
             .Setup(c => c.ChunkTextAsync(It.IsAny<string>(), It.IsAny<ChunkingOptions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new TextChunk { Content = "new chunk", Index = 0, StartPosition = 0, EndPosition = 9 }]);
+            .ReturnsAsync(Enumerable.Range(0, newChunkCount)
+                .Select(i => new TextChunk { Content = "new chunk", Index = i, StartPosition = 0, EndPosition = 9 })
+                .ToList());
 
         var openAi = new Mock<IOpenAiClient>();
         openAi
@@ -81,7 +83,7 @@ public sealed class Issue3373_PipelineDeletesEveryChunkTests
     [InlineData(1001)]
     [InlineData(1000)]
     [InlineData(37)]
-    public async Task IndexSessionFile_ReindexingAFileWithManyChunks_RemovesEveryOldChunkBeforeWritingTheNewOnes(int chunkCount)
+    public async Task IndexSessionFile_ReindexingAFileWithManyChunks_WritesTheNewChunksThenRemovesEveryOldOne(int chunkCount)
     {
         var index = new FakeChunkIndex(chunkCount, OldPrefix);
 
@@ -90,6 +92,7 @@ public sealed class Issue3373_PipelineDeletesEveryChunkTests
         AssertEveryOldChunkRemoved(index, chunkCount);
         index.Filters.Should().OnlyContain(f =>
             f.Contains($"documentId eq '{DocumentId}'") && f.Contains($"tenantId eq '{Tenant}'") && f.Contains($"sessionId eq '{Session}'"));
+        index.Operations[0].Should().Be("upload", "the new chunks are written before any earlier one is removed");
         index.Rows.Should().Equal($"{DocumentId}_s_0");
         result.KnowledgeChunksIndexed.Should().Be(1);
     }
@@ -108,6 +111,18 @@ public sealed class Issue3373_PipelineDeletesEveryChunkTests
         AssertEveryOldChunkRemoved(index, chunkCount);
         index.Filters.Should().OnlyContain(f => f.Contains($"documentId eq '{DocumentId}'") && f.Contains($"tenantId eq '{Tenant}'"));
         index.Rows.Should().Equal($"{DocumentId}_d_0");
+    }
+
+    [Fact]
+    public async Task IndexSessionFile_AWholePageOfRewrittenChunks_StillRemovesTheSurplusAfterIt()
+    {
+        // The first search page holds only chunks that were just written again; the surplus is on the next one.
+        var index = new FakeChunkIndex(1200, $"{DocumentId}_s_");
+
+        await CreatePipeline(index, newChunkCount: 1000).IndexSessionFileAsync(Parsed(), DocumentId, Tenant, Session, "file.docx", "spe-1");
+
+        index.DeletedIds.Should().BeEquivalentTo(Enumerable.Range(1000, 200).Select(i => $"{DocumentId}_s_{i}"));
+        index.Rows.Should().HaveCount(1000);
     }
 
     [Fact]

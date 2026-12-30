@@ -184,6 +184,9 @@ export * from './DocumentRowMenu';
 // EmptyState - Generic centered icon+heading+description empty-state shell (C-11, spaarke-ontology-platform-r1 reuse audit D6)
 export * from './EmptyState';
 
+// ContentStateMessage - what a surface shows for content the server returned with a state (unavailable / try again)
+export * from './ContentStateMessage';
+
 // DataGrid - Spaarke DataGrid Framework R1 (task 001: tokens; tasks 003-008: component + chips + command bar)
 export * from './DataGrid';
 

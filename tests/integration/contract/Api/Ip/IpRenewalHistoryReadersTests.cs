@@ -53,7 +53,7 @@ public sealed partial class IpRenewalHistoryReadersTests
     {
         var read = await Source(scenario).ReadAsync(right ?? Right, Now, FactCaller.ForBackgroundRun());
         read.Status.Should().Be(IpFactReadStatus.Found);
-        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.9.0", "the engine's reader reads it");
+        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.13.0", "the engine's reader reads it");
         return read.Document!.Value;
     }
 
@@ -67,7 +67,7 @@ public sealed partial class IpRenewalHistoryReadersTests
     {
         var lease = new ProcessLocalScheduledJobLease();
         return new IpRenewalPeriodWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), lease, Decisions(scenario, lease),
-            IpReinstatementSamples.Reader(scenario.World.Entities.Object), _w3Log);
+            IpReinstatementSamples.Reader(scenario.World.Entities.Object), new Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper, _w3Log);
     }
 
     private static IpRenewalDecisionWriter Decisions(IpFactsScenario scenario, IScheduledJobLease lease) =>

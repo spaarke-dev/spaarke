@@ -44,20 +44,21 @@ public class EngineRightStampGuardTests
 
     /// <summary>The reviewed create sites (uac-r2 ruling C). Named, never a namespace.</summary>
     private static readonly Type[] CreateSites =
-        [typeof(PlanExecutor), typeof(ClaimOnlyRow), typeof(CompletionActionEnqueuer), typeof(HeldFieldChange)];
+        [typeof(PlanExecutor), typeof(ClaimOnlyRow), typeof(CompletionActionEnqueuer), typeof(HeldFieldChange),
+         typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.RightNotice)]; // task 405d: a notice on a right; who gives it the right is pinned in RightNoticeGuardTests
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
     // ── 1. Who names the right ──
 
-    [Fact(DisplayName = "411c condition 4: only the four reviewed create sites build an engine create (and so name its engine right); none re-points it")]
+    [Fact(DisplayName = "411c condition 4: only the reviewed create sites build an engine create (and so name its engine right); none re-points it")]
     public void OnlyTheReviewedSites_NameTheEngineRight()
     {
         var builders = Builders(BffTypes.Value);
 
         Assert.True(builders.All(CreateSites.Contains),
-            "An engine create's EngineRightId is bound as sprk_engineright, set once. Only PlanExecutor, ClaimOnlyRow, HeldFieldChange and " +
-            "CompletionActionEnqueuer may build one (uac-r2 ruling C). Found:\n" + string.Join("\n", builders.Where(b => !CreateSites.Contains(b)).Select(b => b.FullName)));
+            "An engine create's EngineRightId is bound as sprk_engineright, set once. Only PlanExecutor, ClaimOnlyRow, HeldFieldChange, " +
+            "CompletionActionEnqueuer and RightNotice may build one (uac-r2 ruling C). Found:\n" + string.Join("\n", builders.Where(b => !CreateSites.Contains(b)).Select(b => b.FullName)));
         Assert.True(CreateSites.All(builders.Contains), "every reviewed site is found building a create (the allowance is not stale)");
         Assert.Empty(RightSetters(BffTypes.Value));
     }
@@ -243,11 +244,14 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/Intake/DataverseCandidateStore.cs", // task 500b: the join to the right's office; never writes it
         "Services/Rules/Intake/Gate/FactResolverCandidateAccess.cs", // task 500b: a filter of a read as the caller, for an Action already on the right; never writes it
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
+        "Services/Rules/Execution/Outcomes/Events/RightNotice.cs", // task 405d: hands its caller's right to the creator and finds the right's notices by the stamp (the check follows)
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
         "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
+        "Services/Rules/Execution/Outcomes/Ip/EngineRenewalCloseInProgress.cs", // task 405ad: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs", // task 405b part 2: reads by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
+        "Services/Rules/Timeline/ActualEventReader.cs", // task 405ad (uac-r2 2026-12-26): in the one method TimelineFilter names: finds rows by the stamp for rights the caller was resolved for; the check follows; never writes
     ];
 
     /// <summary>
@@ -473,8 +477,12 @@ public class EngineRightStampGuardTests
         typeof(EngineEventRegardingLock), // task 405ag: an Action may go back only to the right all its verified rows are sealed to
         typeof(CompletionActionEnqueuer), typeof(CompletionRegarding), typeof(TaskMissedRegarding),
         typeof(EngineRenewalTaskConfirmation), typeof(IpRenewalCompletionIntake),
+        typeof(IpRenewalCorrectionIntake), // task 405ad: a period's Action and people count for a correction Task only from rows sealed to the raise's right; it reads, and writes no stamp
+        typeof(EngineRenewalCloseInProgress), // task 405ad: a Task counts for the asked right only when it is sealed to it; it reads, and writes nothing
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.EngineOpenBlockReader),
         typeof(RecalculationService),
+        typeof(RecalculationCorrections), // task 405ad (uac-r2 2026-12-26): in the one method CorrectedActionLookUp names; gives ids and the right to the correction check only
+        typeof(Sprk.Bff.Api.Services.Rules.Execution.Deletion.ActionDeletion), // task 405an: in the methods ActionDeletionReaders names; the right goes into the answer and the marks of a delete; it writes no stamp
         typeof(SourceDeletedAction), // task 405h: the right the key is for, and the one its answer gives the run (its readers: EngineRowSealGuardTests)
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem), // task 405n (uac-r2 2026-12-24, item 1): the comparison is about the held item's own right
@@ -498,9 +506,105 @@ public class EngineRightStampGuardTests
         "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindHeldAsync",
         "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Sprk.Bff.Api.Services.Rules.Evaluation.RenewalCheckPeriod", "System.Threading.CancellationToken");
 
-    private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString()];
+    /// <summary>
+    /// The one method of <c>RecalculationCorrections</c> that reads a row's right (task 405ad, uac-r2 2026-12-26). Reason: whether an Action is a verified
+    /// completion Action of a renewal period, and of which right. It reads, and gives ids and the right to the correction check only.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig CorrectedActionLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Recalculation.RecalculationCorrections", "RecordedAsync",
+        "Spaarke.Dataverse.IGenericEntityService", "System.Collections.Generic.IReadOnlyList`1<System.Guid>", "System.Collections.Generic.ICollection`1<System.Guid>",
+        "System.Threading.CancellationToken");
 
-    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period's two look-ups, for its Task and for its held items, each ask the shared check, and the first alone reads the right, pinned by full signature")]
+    /// <summary>The methods of <paramref name="type"/>, by full signature, that ask the shared check or read a row's right.</summary>
+    private static List<string> RowReadersOf(Mono.Cecil.ModuleDefinition module, string type) =>
+        IpCloseWriterCallSiteGuardTests.References(module)
+            .Where(r => r.Outer == type
+                && ((r.TargetType == typeof(EngineRowSeal).FullName && r.TargetName is nameof(EngineRowSeal.Verify) or nameof(EngineRowSeal.VerifyAndLog))
+                    || (r.TargetType == typeof(VerifiedEngineRow).FullName && r.TargetName == "get_" + nameof(VerifiedEngineRow.RightId))
+                    || (r.TargetType == typeof(EngineEventColumns).FullName && r.TargetName is nameof(EngineEventColumns.StillNames) or nameof(EngineEventColumns.ReadEngineRight))))
+            .Select(r => r.Source).Distinct().Order(StringComparer.Ordinal).ToList();
+
+    [Fact(DisplayName = "405ad (uac-r2 2026-12-26): of RecalculationCorrections one method reads a row's right, pinned by full signature; a second method of a type fires")]
+    public void TheCorrectedActionLookUp_IsOneMethod()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        Assert.Equal([CorrectedActionLookUp.ToString()], RowReadersOf(module, CorrectedActionLookUp.Type));
+
+        using var controls = Mono.Cecil.ModuleDefinition.ReadModule(typeof(RowRightControlSecondMethod).Assembly.Location);
+        var found = RowReadersOf(controls, typeof(RowRightControlSecondMethod).FullName!);
+        Assert.Equal(3, found.Count);
+        Assert.All(new[] { "::RecordedAsync(", "::Another(", "::Asks(" }, name => Assert.Contains(found, f => f.Contains(name, StringComparison.Ordinal)));
+    }
+
+    private const string TimelineReader = "Sprk.Bff.Api.Services.Rules.Timeline.ActualEventReader";
+
+    /// <summary>
+    /// The one method of the timeline's reader that names the engine's right as a column (task 405ad, uac-r2 2026-12-26). Reason: the read as the signed-in person
+    /// finds rows by it, for rights that person was resolved for. <see cref="TimelineAnswer"/> takes its value from the answer, <see cref="TimelineCheck"/> follows,
+    /// and nothing is written.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig TimelineFilter = IpCloseWriterCallSiteGuardTests.Sig(TimelineReader, "FetchXmlOf",
+        "System.Collections.Generic.IReadOnlyList`1<System.Guid>");
+
+    /// <summary>The one method that takes the value of the column from the caller's answer: it only says that the row is one to ask about.</summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig TimelineAnswer = IpCloseWriterCallSiteGuardTests.Sig(TimelineReader, "EventOf",
+        "System.Text.Json.JsonElement", "System.Collections.Generic.IReadOnlySet`1<System.Guid>");
+
+    /// <summary>The one method that asks, as the application, which rows are verified and of which right (<see cref="EvaluateActionJobHandler.VerifiedRightsAsync"/>).</summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig TimelineCheck = IpCloseWriterCallSiteGuardTests.Sig(TimelineReader, "ShownAsync",
+        $"System.Collections.Generic.List`1<{TimelineReader}/ReadRow>", "System.Collections.Generic.HashSet`1<System.Guid>", "System.Threading.CancellationToken");
+
+    /// <summary>
+    /// The methods of <paramref name="type"/>, with its nested and generated types, whose code has a text that names the engine's right:
+    /// <paramref name="asColumn"/>, the column itself; otherwise in any other form.
+    /// </summary>
+    private static List<string> NamersOf(Mono.Cecil.ModuleDefinition module, string type, bool asColumn)
+    {
+        static IEnumerable<Mono.Cecil.TypeDefinition> WithNested(Mono.Cecil.TypeDefinition t) => t.NestedTypes.SelectMany(WithNested).Prepend(t);
+        return WithNested(module.GetType(type)).SelectMany(t => t.Methods).Where(m => m.HasBody
+                && m.Body.Instructions.Any(i => i.Operand is string text && text.Contains("engineright", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(text, Column, StringComparison.OrdinalIgnoreCase) == asColumn))
+            .Select(m => $"{m.DeclaringType.FullName}::{m.Name}({string.Join(",", m.Parameters.Select(p => p.ParameterType.FullName))})").Order(StringComparer.Ordinal).ToList();
+    }
+
+    [Fact(DisplayName = "405ad (uac-r2 2026-12-26): of the timeline's reader one method finds rows by the engine's right, one takes its value from the answer and one asks the check, which nobody else asks, pinned by full signature; another method of a type fires")]
+    public void TheTimelinesStamp_IsOneMethod_AndTheCheckFollows()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        Assert.Equal([TimelineFilter.ToString()], NamersOf(module, TimelineReader, asColumn: true));
+        Assert.Equal([TimelineAnswer.ToString()], NamersOf(module, TimelineReader, asColumn: false));
+        Assert.Equal([TimelineCheck.ToString()], IpCloseWriterCallSiteGuardTests.References(module)
+            .Where(r => r.TargetType == typeof(EvaluateActionJobHandler).FullName && r.TargetName == nameof(EvaluateActionJobHandler.VerifiedRightsAsync))
+            .Select(r => r.Source).Distinct().ToList());
+
+        using var controls = Mono.Cecil.ModuleDefinition.ReadModule(typeof(StampNameControl).Assembly.Location);
+        var found = NamersOf(controls, typeof(StampNameControl).FullName!, asColumn: true);
+        Assert.Equal(3, found.Count);
+        Assert.All(new[] { "::Filter(", "::.cctor(", "b__" }, name => Assert.Contains(found, f => f.Contains(name, StringComparison.Ordinal)));
+        Assert.Contains("::Answer(", Assert.Single(NamersOf(controls, typeof(StampNameControl).FullName!, asColumn: false)));
+    }
+
+    /// <summary>Task 405an: the methods of <c>ActionDeletion</c> that ask the check or read a row's right: the read of the chosen Action, of the rows under it, and what each is.</summary>
+    private static readonly string[] ActionDeletionReaders = ["ChosenAsync", "NodeOf", "ReadAllAsync", "WhenKeptOf"];
+
+    [Fact(DisplayName = "405an: of ActionDeletion only the listed methods ask the check or read a row's right")]
+    public void TheReadOfADelete_IsTheListedMethods()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        var found = RowReadersOf(module, typeof(Sprk.Bff.Api.Services.Rules.Execution.Deletion.ActionDeletion).FullName!);
+
+        Assert.True(found.Count == ActionDeletionReaders.Length && ActionDeletionReaders.All(name => found.Count(f => f.Contains($"::{name}(", StringComparison.Ordinal)) == 1),
+            "ActionDeletion asks the check or reads a row's right in other methods than the listed ones. Found:\n" + string.Join("\n", found));
+    }
+
+    /// <summary>Task 405ap: the right's open renewal Tasks, whose description may have to say that an instruction was not applied. The write checks the right again.</summary>
+    private static readonly IpCloseWriterCallSiteGuardTests.MemberSig OpenTasksLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindOpenAsync",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "System.Threading.CancellationToken");
+
+    private static readonly string[] PeriodLookUps = [PeriodTaskLookUp.ToString(), PeriodHeldItemLookUp.ToString(), OpenTasksLookUp.ToString()];
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period's look-ups, for its Task, for its held items and for the open Tasks (405ap), each ask the shared check, and the first alone reads the right, pinned by full signature")]
     public void ThePeriodLookUps_AskTheCheck()
     {
         using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
@@ -579,6 +683,34 @@ public class EngineRightStampGuardTests
 internal static class RowRightControlMethod
 {
     internal static bool Ask(Microsoft.Xrm.Sdk.Entity row, Guid action, Guid right) => EngineEventColumns.StillNames(row, action, right);
+}
+
+/// <summary>MUST FIRE (the pin of one method): a second method of a type reads the right, in a lambda, and a third asks the check.</summary>
+internal static class RowRightControlSecondMethod
+{
+    internal static async Task<Guid?> RecordedAsync(VerifiedEngineRow row)
+    {
+        await Task.Yield();
+        return row.RightId;
+    }
+
+    internal static Func<Guid?> Another(VerifiedEngineRow row) => () => row.RightId;
+
+    internal static object Asks(Microsoft.Xrm.Sdk.Entity row, Guid app) => EngineRowSeal.Verify(row, app);
+}
+
+/// <summary>MUST FIRE (task 405ad): beside the one method, a static list and a lambda name the column, and one method its value. The last method names neither.</summary>
+internal static class StampNameControl
+{
+    private static readonly string[] Listed = ["sprk_eventid", EngineEventColumns.EngineRight];
+
+    internal static string Filter() => EngineEventColumns.EngineRight;
+
+    internal static string Answer() => $"_{EngineEventColumns.EngineRight}_value";
+
+    internal static Func<string> Lambda() => () => EngineEventColumns.EngineRight.Trim(Listed[0][0]);
+
+    internal static string Another() => EngineEventColumns.SourceAction;
 }
 
 /// <summary>MUST FIRE (2c): takes the comparison in a static initializer.</summary>
@@ -693,7 +825,7 @@ internal static class ClosedCreateControlWith
 /// <summary>MUST FIRE: builds the closed part, whoever sets it.</summary>
 internal static class ClosedCreateControlConstructor
 {
-    internal static EngineEventClosed Build() => new(ContentCompletionOutcome.Abandoned, new DateOnly(2026, 12, 22));
+    internal static EngineEventClosed Build() => new(ContentCompletionOutcome.Abandoned, new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc));
 }
 
 /// <summary>MUST FIRE: a <c>with</c> on the closed part itself.</summary>

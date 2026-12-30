@@ -1,4 +1,5 @@
 using Sprk.Bff.Api.Infrastructure.Cache;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Sessions;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -220,20 +221,110 @@ public class ChatSessionManager
     /// <param name="sessionId">Session ID to look up.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The <see cref="ChatSession"/> or <c>null</c> if not found.</returns>
-    public virtual async Task<ChatSession?> GetSessionAsync(
+    public virtual Task<ChatSession?> GetSessionAsync(
+        string tenantId,
+        string sessionId,
+        CancellationToken ct = default) =>
+        ReadSessionAsync(tenantId, sessionId, reportReadFaults: false, ct);
+
+    /// <summary>
+    /// <see cref="GetSessionAsync"/> for a caller that must tell "not there" from "could not be read": a session-store
+    /// (Cosmos DB) read that fails is thrown. A session the store does not hold is read on as in
+    /// <see cref="GetSessionAsync"/>, and a Redis fault that the session store can answer is not a failed read.
+    /// </summary>
+    /// <param name="tenantId">Tenant ID (multi-tenant isolation).</param>
+    /// <param name="sessionId">Session ID to look up.</param>
+    /// <param name="ct">Cancellation token.</param>
+    internal virtual Task<ChatSession?> GetSessionReportingFaultsAsync(
+        string tenantId,
+        string sessionId,
+        CancellationToken ct = default) =>
+        ReadSessionAsync(tenantId, sessionId, reportReadFaults: true, ct);
+
+    /// <summary>
+    /// The session as it is stored now, for a caller that ends longer work: it adds its own result to this session and saves it at
+    /// once (<see cref="UpdateSessionCacheAsync"/>), so what was saved while the work ran stays. Only the deleted-session marker
+    /// (<see cref="DeletedSessionMarker"/>) says that a session is deleted: a session that is not found is one that cannot be read now.
+    /// </summary>
+    /// <param name="tenantId">Tenant ID (multi-tenant isolation).</param>
+    /// <param name="sessionId">Session ID to look up.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="SdapProblemException">
+    /// The session is not there and marked as deleted (<see cref="DeletedSessionMarker.SessionDeletedCode"/>, 404), or not there or not
+    /// readable without that mark (<see cref="SessionPersistenceService.StoreUnavailableCode"/>, 503).
+    /// </exception>
+    internal async Task<ChatSession> GetSessionToSaveAsync(
         string tenantId,
         string sessionId,
         CancellationToken ct = default)
     {
+        Exception? fault = null;
+        try
+        {
+            if (await GetSessionReportingFaultsAsync(tenantId, sessionId, ct).ConfigureAwait(false) is { } stored)
+            {
+                return stored;
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            fault = ex;
+        }
+
+        if (await DeletedSessionMarker.IsSetAsync(_cache, _logger, tenantId, sessionId).ConfigureAwait(false))
+        {
+            throw DeletedSessionMarker.SessionDeleted();
+        }
+
+        _logger.LogWarning(fault,
+            "Session {SessionId} could not be read before a save (tenant={TenantId}, code={Code})",
+            sessionId, tenantId, SessionPersistenceService.StoreUnavailableCode);
+        throw new SdapProblemException(
+            SessionPersistenceService.StoreUnavailableCode, "Service Unavailable",
+            "The session could not be read right now, so nothing was saved. Try again shortly.",
+            StatusCodes.Status503ServiceUnavailable, innerException: fault);
+    }
+
+    /// <summary>
+    /// The one way a session is loaded. Every writer of a session starts from one, so an output without a stored
+    /// <see cref="SessionOutput.DocumentRef"/> gets what the session is about before that writer changes it.
+    /// </summary>
+    private async Task<ChatSession?> ReadSessionAsync(
+        string tenantId,
+        string sessionId,
+        bool reportReadFaults,
+        CancellationToken ct) =>
+        await ReadStoredSessionAsync(tenantId, sessionId, reportReadFaults, ct) is { } session
+            ? SessionLedger.WithDocumentRefs(session)
+            : null;
+
+    private async Task<ChatSession?> ReadStoredSessionAsync(
+        string tenantId,
+        string sessionId,
+        bool reportReadFaults,
+        CancellationToken ct)
+    {
+        // A reporting read with a session store behind the cache lets the store answer when Redis faults.
+        var storeAnswersForCache = reportReadFaults && _persistence is not null;
+
         // Hot path: Redis cache (ADR-009 — Redis first). Tenant-scoped key produced by
         // ITenantCache: tenant:{tenantId}:session:{sessionId}:v1 (spaarke-redis-cache-remediation-r1 FR-05).
-        var cached = await _cache.GetAsync<ChatSession>(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
-        if (cached is not null)
+        try
         {
-            _logger.LogDebug("Cache HIT for session {SessionId} (tenant={TenantId})", sessionId, tenantId);
-            // Refresh sliding TTL on access
-            await _cache.RefreshAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
-            return cached;
+            var cached = await _cache.GetAsync<ChatSession>(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
+            if (cached is not null)
+            {
+                _logger.LogDebug("Cache HIT for session {SessionId} (tenant={TenantId})", sessionId, tenantId);
+                // Refresh sliding TTL on access
+                await _cache.RefreshAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
+                return cached;
+            }
+        }
+        catch (Exception ex) when (storeAnswersForCache && ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Redis read failed for session {SessionId} (tenant={TenantId}) — reading the session store",
+                sessionId, tenantId);
         }
 
         // Warm path: Cosmos DB fallback (decision D-06 — checked before Dataverse on Redis miss).
@@ -253,9 +344,11 @@ public class ChatSessionManager
             StoredSession? storedSession = null;
             try
             {
-                storedSession = await _persistence.LoadSessionAsync(tenantId, sessionId, ct);
+                storedSession = reportReadFaults
+                    ? await _persistence.LoadSessionReportingFaultsAsync(tenantId, sessionId, ct)
+                    : await _persistence.LoadSessionAsync(tenantId, sessionId, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!reportReadFaults && ex is not OperationCanceledException)
             {
                 _logger.LogWarning(ex,
                     "Cosmos DB read failed for session {SessionId} (tenant={TenantId}) — " +
@@ -267,7 +360,7 @@ public class ChatSessionManager
             {
                 // Map StoredSession back to ChatSession and re-warm the Redis hot cache
                 var cosmosSession = MapStoredSessionToChatSession(storedSession);
-                await CacheSessionAsync(cosmosSession, ct);
+                await RewarmCacheAsync(cosmosSession, storeAnswersForCache, ct);
 
                 _logger.LogDebug(
                     "Cosmos DB HIT for session {SessionId} — Redis re-warmed (tenant={TenantId})",
@@ -285,9 +378,27 @@ public class ChatSessionManager
             return null;
         }
 
-        // Re-warm the cache so subsequent requests hit Redis
-        await CacheSessionAsync(session, ct);
-        return session;
+        // Re-warm the cache so subsequent requests hit Redis. Dataverse keeps the records of a deleted session: they are not the session.
+        return await RewarmCacheAsync(session, storeAnswersForCache, ct) ? session : null;
+    }
+
+    /// <summary>
+    /// <see cref="CacheSessionAsync"/> after a read, which a delete can overtake: a deleted session is not put back.
+    /// <paramref name="faultIsIgnored"/> keeps a session that was read when Redis cannot take it back. False when it is deleted.
+    /// </summary>
+    private async Task<bool> RewarmCacheAsync(ChatSession session, bool faultIsIgnored, CancellationToken ct)
+    {
+        try
+        {
+            return await CacheSessionAsync(session, ct);
+        }
+        catch (Exception ex) when (faultIsIgnored && ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Redis write failed for session {SessionId} (tenant={TenantId}) — continuing without hot cache",
+                session.SessionId, session.TenantId);
+            return true;
+        }
     }
 
     /// <summary>
@@ -345,8 +456,8 @@ public class ChatSessionManager
         //    no manifest at all.
         var manifestFileIds = await TryReadManifestFileIdsAsync(tenantId, sessionId, ct);
 
-        // 1. FR-B06 — the durable byte copies. This is the only step that can ABORT the delete: an
-        //    erasure that quietly skipped bytes is indistinguishable from a completed one, so
+        // 1. FR-B06 — the durable byte copies. This step can ABORT the delete (the stored document
+        //    below can too, with a 503): an erasure that quietly skipped bytes is indistinguishable from a completed one, so
         //    "Incomplete" stops here with the record intact rather than reporting a success it cannot
         //    substantiate.
         var erasure = await SessionFileEraser.EraseSessionFilesAsync(
@@ -370,34 +481,155 @@ public class ChatSessionManager
         await SessionFileEraser.EvictUploadCachesAsync(
             _cache, tenantId, sessionId, manifestFileIds.Concat(erasure.FileIds), _logger, ct);
 
-        // Remove from Redis hot cache (tenant-scoped key per FR-05).
-        await _cache.RemoveAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: ct);
-
-        // Mark as archived in Dataverse (preserves audit trail — archive-not-delete pattern)
+        // 3. Mark as archived in Dataverse (preserves audit trail — archive-not-delete pattern), once Redis answers. The session is
+        //    still stored here, so when archiving fails, deleting again completes both.
+        await RequireRedisAsync(tenantId, sessionId, ct);
         await _dataverseRepository.ArchiveSessionAsync(tenantId, sessionId, ct);
 
-        // Remove from Cosmos DB (warm path, D-06) — failure is non-fatal, logged at Warning.
+        // 4. The stored document (D-06), then the conversation in the Redis hot cache (tenant-scoped key per FR-05), both while the
+        //    session is marked as deleted for a few minutes, then the marker for a day. When a store does not carry out its step,
+        //    the delete ends there with a 503.
         if (_persistence is not null)
         {
-            try
-            {
-                await _persistence.DeleteSessionAsync(tenantId, sessionId, ct);
-                _logger.LogDebug(
-                    "Cosmos DB session {SessionId} deleted successfully (tenant={TenantId})",
-                    sessionId, tenantId);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex,
-                    "Cosmos DB delete failed for session {SessionId} (tenant={TenantId}) — Dataverse archive still succeeded",
-                    sessionId, tenantId);
-            }
+            await _persistence.DeleteSessionAsync(tenantId, sessionId, ct);
+            _logger.LogDebug(
+                "Stored session {SessionId} deleted (tenant={TenantId})",
+                sessionId, tenantId);
+        }
+        else
+        {
+            await MarkWithoutStoreAsync(tenantId, sessionId);
         }
 
-        // R5 task 007 — fire-and-forget signal to the session-files cleanup hosted service
-        // (spec NFR-02 "Aggressive cleanup on session-end"). Mirrors the Cosmos
-        // fire-and-forget convention above: log-and-swallow on failure; never throws.
-        // Null when AI compound gate is OFF — existing behaviour preserved.
+        // 5. The files once more, now that the session is marked: an upload that stored its bytes after step 1 is erased here, and
+        //    one that stores them later finds the marker (EraseUploadIfSessionDeletedAsync).
+        await EraseFilesOfMarkedSessionAsync(tenantId, sessionId);
+
+        // 6. The conversation, the marker for a day, and the signal for the AI-Search hot chunks.
+        await DeleteHotCopyAsync(tenantId, sessionId);
+
+        return erasure;
+    }
+
+    /// <summary>Marks the session as deleted where no session store does it. Ends the delete with a 503 when Redis does not take it.</summary>
+    private async Task MarkWithoutStoreAsync(string tenantId, string sessionId)
+    {
+        try
+        {
+            await DeletedSessionMarker.SetAsync(_cache, tenantId, sessionId, DeletedSessionMarker.RunningDeleteTtl);
+        }
+        catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, CancellationToken.None))
+        {
+            _logger.LogWarning(ex,
+                "Session {SessionId} could not be marked as deleted (tenant={TenantId}) — uploaded files deleted, conversation kept",
+                sessionId, tenantId);
+            await DeletedSessionMarker.WithdrawAsync(_cache, _logger, tenantId, sessionId);
+            throw SessionPersistenceService.DeleteIncomplete();
+        }
+    }
+
+    /// <summary>
+    /// Erases the files of a session that is marked as deleted. Not tied to the request. When bytes may remain, or a store gave up
+    /// on a call, the marker is withdrawn and the delete ends with a 503: the conversation is still in the Redis hot cache, so the
+    /// session is found and can be deleted again.
+    /// </summary>
+    private async Task EraseFilesOfMarkedSessionAsync(string tenantId, string sessionId)
+    {
+        try
+        {
+            var manifestFileIds = await TryReadManifestFileIdsAsync(tenantId, sessionId, CancellationToken.None);
+            var erasure = await SessionFileEraser.EraseSessionFilesAsync(
+                _durableFileStore, tenantId, sessionId, _logger, CancellationToken.None);
+            if (erasure.State != SessionFileErasureState.Incomplete)
+            {
+                await SessionFileEraser.EvictUploadCachesAsync(
+                    _cache, tenantId, sessionId, manifestFileIds.Concat(erasure.FileIds), _logger, CancellationToken.None);
+                return;
+            }
+
+            _logger.LogError(
+                "Session {SessionId} (tenant={TenantId}): file bytes could not be confirmed erased after the session was marked " +
+                "(reason={Reason}, remaining={Remaining}, failures={Failures}). The conversation is kept so the deletion can be retried.",
+                sessionId, tenantId, erasure.Reason, erasure.BlobsRemaining, erasure.Failures);
+        }
+        catch (OperationCanceledException ex)
+        {
+            // No caller can cancel these calls, so this is a store's own timeout.
+            _logger.LogError(ex,
+                "Session {SessionId} (tenant={TenantId}): a store gave up while file bytes were erased after the session was marked. " +
+                "The conversation is kept so the deletion can be retried.",
+                sessionId, tenantId);
+        }
+
+        await DeletedSessionMarker.WithdrawAsync(_cache, _logger, tenantId, sessionId);
+        throw SessionPersistenceService.DeleteIncomplete();
+    }
+
+    /// <summary>Ends the delete with a 503 when Redis does not answer: no later step can be completed without it.</summary>
+    private async Task RequireRedisAsync(string tenantId, string sessionId, CancellationToken ct)
+    {
+        try
+        {
+            await _cache.GetAsync<bool>(
+                tenantId, DeletedSessionMarker.CacheResource, sessionId, DeletedSessionMarker.CacheVersion, ct: ct);
+        }
+        catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, ct))
+        {
+            _logger.LogWarning(ex,
+                "Redis did not answer the delete of session {SessionId} (tenant={TenantId}) — the session is still stored, its " +
+                "uploaded files are deleted",
+                sessionId, tenantId);
+            throw SessionPersistenceService.DeleteIncomplete();
+        }
+    }
+
+    /// <summary>
+    /// Removes the conversation from the Redis hot cache while the session is marked as deleted, then marks the session for
+    /// <see cref="DeletedSessionMarker.Ttl"/>. Not tied to the request: the stored document is gone.
+    /// </summary>
+    /// <remarks>
+    /// Until the last step the marker lasts <see cref="DeletedSessionMarker.RunningDeleteTtl"/>, so a delete that stops here refuses
+    /// writes for no longer. When the conversation is not removed, the marker is withdrawn: the session goes on and can be deleted
+    /// again. When only the last step fails, the marker stays as it is: no copy of the session is left. The search chunks are
+    /// signalled for removal (spec NFR-02) once the conversation is gone, also when that last step fails.
+    /// </remarks>
+    private async Task DeleteHotCopyAsync(string tenantId, string sessionId)
+    {
+        var removed = false;
+        try
+        {
+            await _cache.RemoveAsync(tenantId, CacheResource, sessionId, CacheVersion, ct: CancellationToken.None);
+            removed = true;
+            await DeletedSessionMarker.SetAsync(_cache, tenantId, sessionId, DeletedSessionMarker.Ttl);
+        }
+        catch (Exception ex) when (SessionPersistenceService.IsStoreFault(ex, CancellationToken.None))
+        {
+            _logger.LogWarning(ex,
+                "Redis delete failed for session {SessionId} (tenant={TenantId}) — uploaded files and stored document deleted, " +
+                "conversation removed from Redis: {Removed}",
+                sessionId, tenantId, removed);
+            if (!removed)
+            {
+                await DeletedSessionMarker.WithdrawAsync(_cache, _logger, tenantId, sessionId);
+            }
+
+            throw SessionPersistenceService.DeleteIncomplete();
+        }
+        finally
+        {
+            if (removed)
+            {
+                SignalSessionEnded(tenantId, sessionId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Fire-and-forget signal to the session-files cleanup hosted service (R5 task 007): logged and swallowed on failure. The
+    /// signal is null when the AI compound gate is off.
+    /// </summary>
+    private void SignalSessionEnded(string tenantId, string sessionId)
+    {
         try
         {
             _cleanupSignal?.SignalSessionEnded(tenantId, sessionId);
@@ -408,8 +640,78 @@ public class ChatSessionManager
                 "Session-files cleanup signal failed for session {SessionId} (tenant={TenantId}) — eviction will run on the next scheduled scan",
                 sessionId, tenantId);
         }
+    }
 
-        return erasure;
+    /// <summary>
+    /// For an upload that ends without its session write, which asks for the marker itself: when the session is marked as
+    /// deleted, removes what the upload stored (<see cref="EraseUploadOfDeletedSessionAsync"/>). True when it is deleted.
+    /// </summary>
+    internal async Task<bool> EraseUploadIfSessionDeletedAsync(string tenantId, string sessionId, string fileId)
+    {
+        if (!await DeletedSessionMarker.IsSetAsync(_cache, _logger, tenantId, sessionId))
+        {
+            return false;
+        }
+
+        await EraseUploadOfDeletedSessionAsync(tenantId, sessionId, fileId);
+        return true;
+    }
+
+    /// <summary>
+    /// Removes what an upload stored for a session that is deleted: its durable copy, its <c>doc-upload-*</c> entries and its search
+    /// chunks, with the steps <see cref="DeleteSessionAsync"/> uses. Not tied to the request, and never throws.
+    /// </summary>
+    internal async Task EraseUploadOfDeletedSessionAsync(string tenantId, string sessionId, string fileId)
+    {
+        try
+        {
+            await SessionFileEraser.EraseSessionFilesAsync(
+                _durableFileStore, tenantId, sessionId, _logger, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                "Durable copy of file {FileId} of deleted session {SessionId} not erased (tenant={TenantId}, fault={Fault})",
+                fileId, sessionId, tenantId, ex.GetType().Name);
+        }
+
+        try
+        {
+            await SessionFileEraser.EvictUploadCachesAsync(
+                _cache, tenantId, sessionId, [fileId], _logger, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Cache entries of file {FileId} of deleted session {SessionId} not removed (tenant={TenantId}, fault={Fault})",
+                fileId, sessionId, tenantId, ex.GetType().Name);
+        }
+
+        SignalSessionEnded(tenantId, sessionId);
+    }
+
+    /// <summary>
+    /// Removes what one refused file stored, its durable copy and its <c>doc-upload-*</c> entries, and nothing else of the
+    /// session. Only for a file the session does not list. Not tied to the request, and never throws.
+    /// </summary>
+    internal async Task EraseRefusedUploadAsync(string tenantId, string sessionId, string fileId)
+    {
+        try
+        {
+            await SessionFileEraser.EvictUploadCachesAsync(
+                _cache, tenantId, sessionId, [fileId], _logger, CancellationToken.None);
+
+            if (_durableFileStore is not null)
+            {
+                await _durableFileStore.DeleteAsync(tenantId, sessionId, fileId, CancellationToken.None);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "Stored copies of refused file {FileId} of session {SessionId} not removed (tenant={TenantId}, fault={Fault})",
+                fileId, sessionId, tenantId, ex.GetType().Name);
+        }
     }
 
     /// <summary>
@@ -466,13 +768,19 @@ public class ChatSessionManager
     /// Every other caller (and every later turn) keeps the default <c>false</c> — no latency
     /// regression on turns 2+ (NFR-03).
     /// </param>
+    /// <exception cref="SdapProblemException">
+    /// The session is deleted (<see cref="DeletedSessionMarker.SessionDeletedCode"/>, 404): nothing was saved.
+    /// </exception>
     internal virtual async Task UpdateSessionCacheAsync(
         ChatSession session,
         CancellationToken ct = default,
         bool awaitCosmosWrite = false)
     {
         // 1. Refresh Redis hot cache
-        await CacheSessionAsync(session, ct);
+        if (!await CacheSessionAsync(session, ct))
+        {
+            throw DeletedSessionMarker.SessionDeleted();
+        }
 
         // 2. Write-through to Cosmos DB (warm path, D-06).
         if (awaitCosmosWrite)
@@ -717,7 +1025,8 @@ public class ChatSessionManager
             WorkspaceType: session.HostContext?.WorkspaceType,
             PageType: session.HostContext?.PageType);
 
-        var updated = session with { HostContext = analysisHostContext };
+        var stored = await GetSessionToSaveAsync(tenantId, sessionId, ct).ConfigureAwait(false);
+        var updated = stored with { HostContext = analysisHostContext };
         await UpdateSessionCacheAsync(updated, ct).ConfigureAwait(false);
 
         _logger.LogInformation(
@@ -730,21 +1039,24 @@ public class ChatSessionManager
     // === Private helpers ===
 
     /// <summary>
-    /// Serialises the session to JSON and stores it in Redis with the configured sliding TTL.
+    /// Serialises the session to JSON and stores it in Redis with the configured sliding TTL. The one way the hot copy is
+    /// written; false when the session is deleted, so Redis does not hold it.
     /// </summary>
-    private async Task CacheSessionAsync(ChatSession session, CancellationToken ct)
-    {
+    private Task<bool> CacheSessionAsync(ChatSession session, CancellationToken ct) =>
         // Sliding expiry: resets on every RefreshAsync/GetAsync access (ADR-009, NFR-07).
         // Tenant-scoped key produced by ITenantCache per FR-05.
-        await _cache.SetSlidingAsync(
-            session.TenantId,
-            CacheResource,
-            session.SessionId,
-            CacheVersion,
-            session,
-            SessionCacheTtl,
-            ct: ct);
-    }
+        DeletedSessionMarker.WriteUnlessDeletedAsync(
+            _cache, _logger, session.TenantId, session.SessionId,
+            write: () => _cache.SetSlidingAsync(
+                session.TenantId,
+                CacheResource,
+                session.SessionId,
+                CacheVersion,
+                session,
+                SessionCacheTtl,
+                ct: ct),
+            takeBack: () => _cache.RemoveAsync(
+                session.TenantId, CacheResource, session.SessionId, CacheVersion, ct: CancellationToken.None));
 
     /// <summary>
     /// Launches a fire-and-forget Cosmos DB upsert for <paramref name="session"/>.

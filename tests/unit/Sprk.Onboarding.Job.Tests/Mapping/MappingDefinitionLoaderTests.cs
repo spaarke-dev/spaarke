@@ -162,8 +162,21 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
     // Columns the server owns are in no descriptor, so no rule fills them.
     [InlineData("sprk_highpriority: {", "ownerid: {", "ownerid: {", "The table 'sprk_matter' has no column 'ownerid' that a mapping may fill.")]
     [InlineData("sprk_highpriority: {", "overriddencreatedon: {", "overriddencreatedon: {", "The table 'sprk_matter' has no column 'overriddencreatedon' that a mapping may fill.")]
-    [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: sample_required.")]
+    [InlineData("rule: sample_required", "rule: guess", "guess", "There is no quality rule 'guess'. The rules are: dateOrder, oneOf, range, required, sample_required.")]
     [InlineData("args: [sprk_mattername]", "args: [sprk_nosuchcolumn]", "sprk_nosuchcolumn", "The quality rule 'sample_required': it takes one column of the table.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_nosuchcolumn, 1]", "sprk_nosuchcolumn", "The quality rule 'range': the table has no column 'sprk_nosuchcolumn'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_openeddate, 2026-02-01, 2026-01-01]", "2026-02-01", "The quality rule 'range': the lowest value is above the highest.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_openeddate, \"\", soon]", "soon", "The quality rule 'range': argument 3 is neither a number nor a date such as 2026-01-31.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, severity: warn, args: [sprk_openeddate, 1]", "severity", "This member is not known here.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: oneOf, args: [sprk_mattername]", "oneOf", "The quality rule 'oneOf': it takes a column and at least one value.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: dateOrder, args: [sprk_openeddate, sprk_closed]", "sprk_closed", "The quality rule 'dateOrder': the table has no column 'sprk_closed'.")]
+    // A rule names only a column that its entity fills: a mapped row has no other.
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: sample_required, args: [sprk_closeddate]", "sprk_closeddate", "The quality rule 'sample_required': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: required, args: [sprk_mattername, sprk_closeddate]", "sprk_closeddate", "The quality rule 'required': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: range, args: [sprk_closeddate, 2026-01-01]", "sprk_closeddate", "The quality rule 'range': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: oneOf, args: [sprk_matternumber, A]", "sprk_matternumber", "The quality rule 'oneOf': the entity 'patents' fills no column 'sprk_matternumber'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: dateOrder, args: [sprk_openeddate, sprk_closeddate]", "sprk_closeddate", "The quality rule 'dateOrder': the entity 'patents' fills no column 'sprk_closeddate'.")]
+    [InlineData("rule: sample_required, args: [sprk_mattername]", "rule: required, args: [sprk_assignedlawfirm2]", "sprk_assignedlawfirm2", "The quality rule 'required': the entity 'patents' fills no column 'sprk_assignedlawfirm2'.")]
     [InlineData("key: [sprk_mattername,", "key: [sprk_nosuchcolumn,", "sprk_nosuchcolumn", "The table 'sprk_matter' has no column 'sprk_nosuchcolumn'")]
     [InlineData("  qualityRules:\n    patents:", "  qualityRules:\n    designs:", "    designs:", "The definition has no entity 'designs'.")]
     // Values a row's value is compared with, after trimming.
@@ -191,6 +204,26 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         var yaml = MappingFixture.With(text, replacement);
 
         ErrorsOf(yaml).Should().Contain(error => error.Line == MappingFixture.LineOf(yaml, marker) && error.Reason.Contains(reason, StringComparison.Ordinal));
+    }
+
+    /// <summary>A bound and a list keep the form the file writes: a date is no moment, and 1.50 is a number.</summary>
+    [Theory]
+    [InlineData("rule: range, args: [sprk_openeddate, 2026-01-01, 2026-12-31]", "sprk_openeddate|2026-01-01|2026-12-31")]
+    [InlineData("rule: range, args: [sprk_openeddate, \"\", 1.50]", "sprk_openeddate||1.50")]
+    [InlineData("rule: oneOf, args: [sprk_mattername, 007, no, true]", "sprk_mattername|007|no|true")]
+    [InlineData("rule: dateOrder, args: [sprk_openeddate, sprk_closeddate]", "sprk_openeddate|sprk_closeddate")]
+    // Filled by a field and by a relationship; a listed value is no column, also when a column has its name.
+    [InlineData("rule: required, args: [sprk_mattername, sprk_assignedlawfirm1, sprk_billingfirm]", "sprk_mattername|sprk_assignedlawfirm1|sprk_billingfirm")]
+    [InlineData("rule: oneOf, args: [sprk_mattername, sprk_matternumber]", "sprk_mattername|sprk_matternumber")]
+    public void Load_AQualityRule_TakesItsArgumentsAsTheFileWritesThem(string rule, string arguments)
+    {
+        var yaml = MappingFixture.With("rule: sample_required, args: [sprk_mattername]", rule)
+            .Replace("sprk_highpriority: {", "sprk_closeddate: { fn: copy, args: [CLOSED] }\n        sprk_highpriority: {", StringComparison.Ordinal);
+
+        var result = _fixture.Loader.Load(yaml);
+
+        result.Errors.Should().BeEmpty();
+        result.Definition!.QualityRules["patents"].Checks.Should().ContainSingle().Which.Arguments.Should().Equal(arguments.Split('|'));
     }
 
     /// <summary>Every lookup of the shipped descriptors to a table that holds people or that gives access takes no <c>matchOn</c>; every other
@@ -370,6 +403,60 @@ public sealed class MappingDefinitionLoaderTests : IDisposable
         _fixture.Loader.Load(good).Errors.Should().BeEmpty();
         ErrorsOf(bad).Should().ContainSingle().Which.Line.Should().Be(MappingFixture.LineOf(bad, "const: US"));
     }
+
+    private const string Automated = "00000000-0000-0000-0000-0000000000a1";
+
+    private static string WithAutomations(string section) => MappingFixture.With("  qualityRules:\n", $"  automations: {section}\n\n  qualityRules:\n");
+
+    private static string OneAutomation(string rest, string id = Automated, string? fingerprint = null) =>
+        WithAutomations($"{{ items: {{ {id}: {{ fingerprint: {fingerprint ?? new string('a', 64)}, {rest} }} }} }}");
+
+    [Fact]
+    public void Load_Automations_AreReadByTheirIds_AndAbsentMeansNothingIsSaid()
+    {
+        const string Later = "00000000-0000-0000-0000-0000000000a2";
+        var hash = new string('a', 64);
+
+        var result = _fixture.Loader.Load(WithAutomations(
+            $"{{ cloudFlows: suppressed, items: {{ {Automated}: {{ fingerprint: {hash}, disposition: harmless, reason: It fills a free text. }}, "
+            + $"{Later}: {{ fingerprint: {hash}, disposition: deferred, reason: It sends a notice., later: One notice for the batch., step: post-load pass }} }} }}"));
+
+        result.Errors.Should().BeEmpty();
+        result.Definition!.Automations.SuppressesCloudFlows.Should().BeTrue();
+        result.Definition.Automations.Items.Should().BeEquivalentTo(new Dictionary<Guid, AutomationDisposition>
+        {
+            [new Guid(Automated)] = new(hash, false, "It fills a free text.", null, null),
+            [new Guid(Later)] = new(hash, true, "It sends a notice.", "One notice for the batch.", "post-load pass"),
+        });
+        _fixture.Loader.Load(MappingFixture.Definition).Definition!.Automations.Should().BeSameAs(AutomationDispositions.None);
+    }
+
+    [Theory]
+    [InlineData("{ cloudFlows: harmless }")]
+    [InlineData("{ cloudFlows: true }")]
+    [InlineData("{ all: harmless }")]
+    [InlineData("{}")]
+    public void Load_AutomationsInAnotherShape_AreRefused(string section) => ErrorsOf(WithAutomations(section)).Should().NotBeEmpty();
+
+    [Theory]
+    [InlineData("disposition: suppressed, reason: x")]
+    [InlineData("disposition: harmless")]
+    [InlineData("disposition: harmless, reason: ' '")]
+    [InlineData("disposition: harmless, reason: x, later: y")]
+    [InlineData("disposition: harmless, reason: x, step: y")]
+    [InlineData("disposition: deferred, reason: x")]
+    [InlineData("disposition: deferred, reason: x, later: y")]
+    [InlineData("disposition: deferred, reason: x, step: y")]
+    [InlineData("disposition: deferred, reason: x, later: ' ', step: y")]
+    [InlineData("reason: x")]
+    public void Load_AnAutomationWithoutAWholeAnswer_IsRefused(string answer) => ErrorsOf(OneAutomation(answer)).Should().NotBeEmpty();
+
+    [Theory]
+    [InlineData("'*'", null)]
+    [InlineData("00000000-0000-0000-0000-0000000000A1", null)]
+    [InlineData(Automated, "abc")]
+    public void Load_AnAutomationWithoutAnIdOrAFingerprint_IsRefused(string id, string? fingerprint) =>
+        ErrorsOf(OneAutomation("disposition: harmless, reason: x", id, fingerprint)).Should().NotBeEmpty();
 
     // The file comes from a customer: whatever it holds, the outcome is a line and a reason.
     [Theory]

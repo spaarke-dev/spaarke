@@ -203,3 +203,7 @@ Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widge
 ## Task 043 publish size (2026-12-14)
 
 Fresh worktrees, `dotnet publish -c Release`, Compress-Archive Optimal, no widget pages built: master merge-base 42.864 MB → 043 commit 93c2ca4d95 43.034 MB (+0.170 MB project total; 043 itself +0.023 MB over 042's 43.011). No package change; no new CVE.
+
+## NFR-01 — a create with about 30 MB of files may exceed 30 s (owner, 2026-12-29)
+
+Owner accepted: `spaarke_commit_record_create` with a draft near the file limit (5 files, about 30 MB) may take longer than the 30 s target. Measured on DEV: 33.3 s (build 109) and 29.5 s (build 110). Copilot stops waiting at about 30 s; since PR 4870 the server finishes, keeps every file, and the form asks again and shows the result, with one record. Every other tool call keeps the 30 s target. Rejected: saving the files in a background job (files would appear on the record later; more to build and test).

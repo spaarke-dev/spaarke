@@ -75,8 +75,12 @@ internal static class CycleText
 
         if (cycle.AccumulatedAtGrant is { } accumulated)
         {
-            lines.Add("Terms that fell due before grant are payable together after grant: " + Accumulated(accumulated)
-                + " (due date offset " + ExplanationFormat.Period(accumulated.DueOffset) + ")");
+            var offset = ExplanationFormat.Period(accumulated.DueOffset);
+            lines.Add((accumulated.Through == ParametersCycleAccumulatedThrough.DueDay
+                    ? "Terms are payable together after grant: all terms whose anniversary of the base date is on or before the day " + offset
+                        + " after the grant date (before any month-end move)"
+                    : "Terms that fell due before grant are payable together after grant: " + Accumulated(accumulated))
+                + " (due date offset " + offset + (accumulated.EndOfMonth ? ", moved to the last day of its month" : string.Empty) + ")");
         }
 
         if (cycle.TermsPerBlock is { } perBlock)

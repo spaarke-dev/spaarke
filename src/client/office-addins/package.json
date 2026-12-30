@@ -19,7 +19,7 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "@azure/msal-browser": "^3.10.0",
+    "@azure/msal-browser": "3.30.0",
     "@fluentui/react-components": "^9.54.0",
     "@fluentui/react-icons": "^2.0.245",
     "@lexical/html": "0.41.0",

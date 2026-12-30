@@ -133,6 +133,17 @@ public sealed class EngineEventWriterCloseTests
         _rig.Writes.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405an: the kind of the mark \"deleted by a person\" writes no engine event: an update and a close on it are refused, and nothing is written")]
+    public async Task TheKindOfADeletionMark_WritesNoEvent()
+    {
+        var route = new EngineRunRoute(EngineRunKind.ActionDeleted, Run);
+
+        (await _rig.Writer().UpdateAsync(route, new EngineEventUpdate(ClosureTestRig.TaskA, Stamp) { FinalDueDate = new DateOnly(2027, 6, 30) }, CancellationToken.None)).ReasonCode
+            .Should().Be(EngineEventWriter.CloseRouteCode);
+        (await _rig.Writer().CloseAsync(route, [Close(ClosureTestRig.TaskA, Completed)], CancellationToken.None)).ReasonCode.Should().Be(EngineEventWriter.CloseRouteCode);
+        _rig.Writes.Should().BeEmpty();
+    }
+
     [Theory(DisplayName = "409a: a close on any route but Closure is refused; a close or closure member on the field-update route is refused")]
     [InlineData((int)EngineRunKind.Evaluation)]
     [InlineData((int)EngineRunKind.HeldChangeAccept)]

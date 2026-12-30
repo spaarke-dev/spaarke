@@ -8,6 +8,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Scheduling;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Tests.Domain.Ip;
@@ -39,6 +40,9 @@ public sealed partial class IpRenewalPeriodWriterTests
     private readonly IpRenewalDecisionWriterTests.LosableLease _lease = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalPeriodWriter> _log = new();
 
+    /// <summary>W3's step after a create. Here over rows it doesn't hold, so it finds nothing to stamp; the step's own tests put W3's rows under it.</summary>
+    private CoreAncestorRestamper _restamper = new CoreAncestorStamping.StampWorld().Restamper;
+
     // Task 064a: W5, for W3's post-commit standing hand-off, over the same scripted Dataverse.
     private static readonly Guid RecordWriter = Guid.Parse("06400000-0000-4000-8000-0000000000ab");
     private readonly Dictionary<Guid, Entity> _families = [];
@@ -60,6 +64,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
             [IpRenewalPeriodWriter.NextRenewalDateColumn] = OldNextRenewal,
         };
+        _families[Family] = new Entity("sprk_ipfamily", Family);
         _standing = new IpRenewalDecisionWriterTests.StandingRecords(_records, RecordWriter);
 
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() =>
@@ -89,7 +94,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             });
     }
 
-    private IpRenewalPeriodWriter Writer() => new(_entities.Object, _resolver, _lease, Decisions(), IpReinstatementSamples.Reader(_entities.Object), _log);
+    private IpRenewalPeriodWriter Writer() => new(_entities.Object, _resolver, _lease, Decisions(), IpReinstatementSamples.Reader(_entities.Object), _restamper, _log);
 
     private IpRenewalDecisionWriter Decisions() => new(
         _entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync,

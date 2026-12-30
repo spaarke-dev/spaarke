@@ -144,7 +144,7 @@ public partial class FieldMappingPushAuthorizationContractTests
             Times.Never, "the app-only child query (and its double-prefix bug) is no longer on this path");
     }
 
-    [Theory(DisplayName = "rules-engine 405b: a push that would set a renewal Task to Completed is refused for that child by the route itself while renewals are on; while they are off it is written as before and its stamps are never read")]
+    [Theory(DisplayName = "rules-engine 405b: a push that would set a renewal Task to Completed is refused for that child by the route itself while renewals are on; while they are off it is written as before. Each child's stamps are read once in both positions, for whether it is a notice on a right (task 405d)")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Push_CompletingARenewalTask_FollowsTheSwitch(bool renewalsOn)
@@ -166,7 +166,7 @@ public partial class FieldMappingPushAuthorizationContractTests
         JsonNode.Parse(text)!["updatedCount"]!.GetValue<int>().Should().Be(renewalsOn ? 1 : 2, text);
         host.UpdateOnlyWrites.Select(w => w.Id).Should().BeEquivalentTo(renewalsOn ? [ChildB] : new[] { ChildA, ChildB });
         text.Contains("rules.close.use_closure_route", StringComparison.Ordinal).Should().Be(renewalsOn);
-        stamps.Asked.Should().HaveCount(renewalsOn ? 2 : 0);
+        stamps.Asked.Should().HaveCount(2);
     }
 
     [Fact]

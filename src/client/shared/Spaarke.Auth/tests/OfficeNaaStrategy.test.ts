@@ -60,6 +60,7 @@ jest.mock('@azure/msal-browser', () => ({
 }));
 
 import { OfficeNaaStrategy } from '../src/strategies/OfficeNaaStrategy';
+import { serverError } from './fixtures/msalErrors';
 
 /** MSAL's real error classes, so the codes are the ones MSAL produces (the module itself is mocked above). */
 const realMsal = jest.requireActual<typeof import('@azure/msal-browser')>('@azure/msal-browser');
@@ -190,7 +191,7 @@ describe('OfficeNaaStrategy — which MSAL client the host gets', () => {
     naaInstance.acquireTokenSilent.mockRejectedValue(new realMsal.InteractionRequiredAuthError('interaction_required'));
     // What NestedAppAuthAdapter.fromBridgeError makes of a PersistentError from Entra.
     naaInstance.acquireTokenPopup.mockRejectedValue(
-      new realMsal.ServerError('invalid_request', 'AADSTS700046: Invalid Reply Address. must have scheme brk-…')
+      serverError('invalid_request', 'AADSTS700046: Invalid Reply Address. must have scheme brk-…')
     );
     const strategy = new OfficeNaaStrategy(baseConfig, { fallbackRedirectUri: FALLBACK });
 
@@ -228,10 +229,7 @@ describe('OfficeNaaStrategy — which MSAL client the host gets', () => {
     ['a user cancel, browser spelling (user_cancelled)', () => new realMsal.BrowserAuthError('user_cancelled')],
     ['no network', () => new realMsal.ClientAuthError(realMsal.ClientAuthErrorCodes.noNetworkConnectivity)],
     ['no account', () => new realMsal.ClientAuthError(realMsal.ClientAuthErrorCodes.noAccountFound)],
-    [
-      'a transient server error without an AADSTS code',
-      () => new realMsal.ServerError('temporarily_unavailable', 'try later'),
-    ],
+    ['a transient server error without an AADSTS code', () => serverError('temporarily_unavailable', 'try later')],
     ['interaction required', () => new realMsal.InteractionRequiredAuthError('interaction_required')],
   ])('%s on the NAA prompt does not switch to the popup client', async (_label, makeError) => {
     installOffice({ host: 'Outlook', platform: 'OfficeOnline', nestedAppAuth: true });

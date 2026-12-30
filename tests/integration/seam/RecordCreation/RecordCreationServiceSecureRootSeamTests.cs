@@ -325,8 +325,9 @@ public sealed class RecordCreationServiceSecureRootSeamTests : IClassFixture<Pro
 
         var outcome = await Service(entities, resolver: resolver).CreateAsync(request, AsCaller(), CancellationToken.None);
         var answer = (await new OwnerAnswersService(
-                Service(entities, resolver: resolver), entities, configuration, NullLogger<OwnerAnswersService>.Instance)
-            .AnswerAsync([new(Guid.NewGuid(), new OwnerQuestion("sprk_project", [], type, matter, null))], CancellationToken.None)).Single();
+                Service(entities, resolver: resolver), entities, configuration,
+                Sprk.Bff.Api.Tests.TestInfrastructure.DirectMessageOwnerTeamDouble.Unconfigured(), NullLogger<OwnerAnswersService>.Instance)
+            .AnswerAsync([new(Guid.NewGuid(), new OwnerQuestion("sprk_project", [], type, matter, null))], null, CancellationToken.None)).Single();
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         outcome.Isolated.Should().Be(isSecure);

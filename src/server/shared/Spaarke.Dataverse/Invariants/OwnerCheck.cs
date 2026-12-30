@@ -6,8 +6,9 @@ namespace Spaarke.Dataverse.Invariants;
 /// </summary>
 /// <remarks>
 /// <para><b>Create.</b> The bound <c>ownerid</c> is that team. When no lookup of the row decides its owner, it belongs to the team of
-/// its mapped creator (<see cref="InvariantRow.MappedCreatorId"/>); a row that names nothing and has none is refused. A contact
-/// needs no creator: it belongs to the customer's own team.</para>
+/// its mapped creator (<see cref="InvariantRow.MappedCreatorId"/>); a row that names nothing and has none, or one who may not act,
+/// belongs to the batch's fallback team or is refused, as the BFF answers. A contact needs no creator: it belongs to the customer's own
+/// team.</para>
 /// <para><b>Update.</b> A load never changes an owner. Only one that fills an empty filing is compared, a lookup the stamp derivation
 /// fills included.</para>
 /// <para><b>The answer must be about this row:</b> decided over exactly the ownership parents of the derived row. A project with a
@@ -28,9 +29,6 @@ public sealed class OwnerCheck : IRowCheck
 
     /// <summary>The BFF refuses an owner for the row.</summary>
     public const string RefusedCode = "invariant.I-6.owner_refused";
-
-    /// <summary>The row is filed under nothing and has no mapped creator.</summary>
-    public const string NoSourceCode = "invariant.I-6.no_owner_source";
 
     /// <summary>Who owns the row could not be told.</summary>
     public const string UndecidedCode = "invariant.I-6.owner_undecided";
@@ -72,11 +70,7 @@ public sealed class OwnerCheck : IRowCheck
 
         if (question is null)
         {
-            return isNew
-                ? CheckResult.Reject(NoSourceCode, OwnerJudgment.OwnerColumn,
-                    $"This {_judgment.Table} is filed under nothing and names no creator, so nothing says who owns it. Map its legacy creator to "
-                    + "a Spaarke user, or name the record it is filed under, and load the row again.")
-                : _judgment.Undecided(OwnerJudgment.OwnerColumn, "the row names no record its owner can be decided from");
+            return _judgment.Undecided(OwnerJudgment.OwnerColumn, "the row names no record its owner can be decided from");
         }
 
         if (_judgment.Use(row, question, refs, out var answer) is { IsAccepted: false } unusable)

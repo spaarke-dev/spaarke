@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="admin-monitoring-list-r1">
+  <metadata>
+    <title>Project wrap-up</title>
+    <phase>Wrap-up</phase>
+    <gate>all other tasks done or deferred by the owner</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag testing; project close</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Follows the close procedure</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Last task</parallel-reason>
+    <deps>005, 018, 023d, 024, 025, 026, 027, 028, 032</deps>
+    <tags>testing</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+  <prompt>Close the project: final gates, test diet, clean-up, documents, lessons learned and archive.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET Minimal APIs, scheduled background work and Dataverse.</role>
+  <goal>The project is complete on the board and in its files, with no open fix-now finding.</goal>
+  <context>
+    <background>Mandatory last task (task-create Step 3.7). Requirements: all.</background>
+    <relevant-files>
+      <file role="new">projects/admin-monitoring-list-r1/notes/lessons-learned.md</file>
+      <file role="modify">projects/admin-monitoring-list-r1/README.md</file>
+      <file role="modify">projects/admin-monitoring-list-r1/plan.md</file>
+      <file role="modify">projects/admin-monitoring-list-r1/tasks/TASK-INDEX.md</file>
+      <file role="modify">projects/INDEX.md</file>
+      <file role="canonical-reference">.claude/skills/repo-cleanup/SKILL.md</file>
+      <file role="canonical-reference">.claude/skills/test-diet/SKILL.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="005" status="pending">Bring the created parts into the SpaarkeMaster source</dependency>
+      <dependency task="018" status="pending">Step 1 on dev</dependency>
+      <dependency task="023d" status="pending">Held e-mail: remove the bells the row replaces</dependency>
+      <dependency task="024" status="pending">Rules: runs that failed for good</dependency>
+      <dependency task="025" status="pending">Rules: daily check not finished, rights without a paralegal</dependency>
+      <dependency task="026" status="pending">Rules: Tasks nobody could be given, run stopped at its limit</dependency>
+      <dependency task="027" status="pending">Rules: job outside the BFF</dependency>
+      <dependency task="028" status="pending">Step 2 on dev</dependency>
+      <dependency task="032" status="pending">Step 3 on dev</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="CLAUDE.md §7">The /test-diet gate runs on all tests this project added.</constraint>
+    <constraint source="project">The project folder is not renamed or moved.</constraint>
+    <constraint source="project">Code, notes and the pull request of this task use neutral wording: no names of people or members of roles, and nothing about what is missing or unprotected (NFR-07).</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/admin-monitoring-list-r1/CLAUDE.md</file>
+      <file>projects/admin-monitoring-list-r1/spec.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/devops-project-archive/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="SKILL.md" location=".claude/skills/repo-cleanup/SKILL.md">Reference to follow for this task</pattern>
+      <pattern name="SKILL.md" location=".claude/skills/test-diet/SKILL.md">Reference to follow for this task</pattern>
+    </patterns>
+  </knowledge>
+  <steps mode="prescriptive">
+    <step order="1">Run /code-review and /adr-check on all project code and fix every fix-now finding.</step>
+    <step order="2">Run /test-diet.</step>
+    <step order="3">Run /repo-cleanup projects/admin-monitoring-list-r1 and approve the removals.</step>
+    <step order="4">Set README.md and plan.md to Complete, with every criterion checked.</step>
+    <step order="5">Write notes/lessons-learned.md, one lesson per entry.</step>
+    <step order="6">Check that every task is done and that the status matches in both places (scripts/check-task-status-drift.ps1).</step>
+    <step order="7">Remove this project's temporary worktrees with scripts/worktree/Remove-WorktreeSafe.ps1.</step>
+    <step order="8">Run /devops-project-archive.</step>
+    <step order="9">Update this task's status here and in TASK-INDEX.md (`✅ [done]`), and run scripts/check-task-status-drift.ps1.</step>
+    <step order="10">Record deviations from this plan in projects/admin-monitoring-list-r1/notes/.</step>
+  </steps>
+  <justification>
+    <existing>projects/*/notes/lessons-learned.md is one file per project</existing>
+    <extension>No. Each project has its own.</extension>
+    <cost-of-doing-nothing>The lessons are lost.</cost-of-doing-nothing>
+  </justification>
+  <outputs>
+    <output type="docs">projects/admin-monitoring-list-r1/notes/lessons-learned.md</output>
+    <output type="docs">projects/admin-monitoring-list-r1/README.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">No fix-now finding is open.</criterion>
+    <criterion testable="true">Every success criterion in spec.md is checked with its evidence, or deferred by the owner.</criterion>
+    <criterion testable="true">check-task-status-drift.ps1 reports no difference.</criterion>
+    <criterion testable="true">The board shows the project as closed.</criterion>
+  </acceptance-criteria>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

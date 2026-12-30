@@ -26,6 +26,7 @@
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_ipright.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_ipright.NewRecord" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipright.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_ipright.AddNewStandard" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipright.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_ipright.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipright.AddExistingStandard.Hide" Location="Mscrm.SubGrid.sprk_ipright.AddExistingStandard" />
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>

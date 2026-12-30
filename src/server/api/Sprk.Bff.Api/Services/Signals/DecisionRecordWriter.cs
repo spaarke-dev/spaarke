@@ -394,6 +394,10 @@ public static class ImportBatchDecisionKey
 /// <param name="PolicyRequestedBy">Task 048 (uac-r2 F1(A)): the batch's <c>sprk_triggerpolicyrequestedby</c>, the author of the trigger
 /// policy request in force; null when unknown. Additive like <paramref name="CreatedBy"/>: in the facts only, outside the key and the hash
 /// (the policy hash, which the hash covers, already fixes what was approved).</param>
+/// <param name="FallbackTeamId">Task 035: the fallback team approved (<c>sprk_approvedfallbackteam</c> once Approved); null when the batch
+/// has none. Always stated in the facts. Outside the key and the hash: the report hash, which both cover, is of a report that states it.</param>
+/// <param name="FallbackTeamBy">Task 035: the batch's <c>sprk_fallbackteamby</c>, the person who chose the fallback team or cleared it; null when
+/// nobody is recorded. Additive like <paramref name="PolicyRequestedBy"/>: in the facts only, outside the key and the hash.</param>
 public sealed record ImportBatchDecisionRecordRequest(
     Guid BatchId,
     Guid ApproverSystemUserId,
@@ -407,7 +411,44 @@ public sealed record ImportBatchDecisionRecordRequest(
     DateTime ValidatedOn,
     DateTimeOffset? DecidedOn = null,
     Guid? CreatedBy = null,
-    Guid? PolicyRequestedBy = null);
+    Guid? PolicyRequestedBy = null,
+    Guid? FallbackTeamId = null,
+    Guid? FallbackTeamBy = null);
+
+/// <summary>
+/// spaarke-data-onboarding-r1 task 034: the ONE idempotency key of a confirmed import match's Decision Record: the batch, the pair, the hash of
+/// what was confirmed, and who confirmed it. Its prefix (<c>onboarding-match-dr-</c>) differs from every other key's.
+/// </summary>
+public static class MatchConfirmationKey
+{
+    /// <summary>The key as the log carries it: <c>onboarding-match-dr-{batchId}-{pairId}-{hash}-{person}</c>.</summary>
+    public static string Of(Guid batchId, Guid pairId, string hash, Guid confirmedBy)
+    {
+        ArgumentNullException.ThrowIfNull(hash);
+        return $"onboarding-match-dr-{batchId:D}-{pairId:D}-{hash}-{confirmedBy:D}";
+    }
+
+    /// <summary>The key as a <see cref="Guid"/>, the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid batchId, Guid pairId, string hash, Guid confirmedBy) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(batchId, pairId, hash, confirmedBy))).AsSpan(0, 16));
+}
+
+/// <summary>spaarke-data-onboarding-r1 task 034: ONE confirmed pair, for <see cref="DecisionRecordWriter.WriteMatchConfirmationAsync"/>.</summary>
+/// <param name="BatchId">The batch, under which the record is filed.</param>
+/// <param name="ConfirmedByUserId">The confirming person, resolved by the BFF from the authenticated caller.</param>
+/// <param name="Match">What is confirmed: ids, kinds and hashes, never a value of the pair.</param>
+/// <param name="CreatedBy">The batch's creator; stated in the facts.</param>
+/// <param name="StagedBy">The batch's stager; stated in the facts.</param>
+/// <param name="StageRunPersons">The person of every stage run; stated in the facts.</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+public sealed record MatchConfirmationRecordRequest(
+    Guid BatchId,
+    Guid ConfirmedByUserId,
+    Spaarke.Dataverse.Onboarding.MatchQuestion Match,
+    Guid CreatedBy,
+    Guid StagedBy,
+    IReadOnlyList<Guid> StageRunPersons,
+    DateTimeOffset? DecidedOn = null);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
@@ -601,12 +642,13 @@ internal sealed record IpFamilyWizardDecisionRecordRequest(
 /// period, for <see cref="DecisionRecordWriter.WriteIpRenewalDecisionAsync"/>. Its one builder is W5's standing path
 /// (<c>IpRenewalDecisionWriter</c>), from the trusted renewal row and the right's stored data read as the application under the right's lease;
 /// nothing comes from a message or a request body. No person (uac-r2 U3: nobody asked). Codes, dates and ids only (ADR-015).
+/// Or the withdrawal of such a decision (<see cref="Withdrawal"/>), which has no decision, source or dates of its own.
 /// </summary>
 /// <param name="RenewalId">The renewal row (its W3 id); with the prior decision and decided-on and <paramref name="StandingDecision"/>, the
 /// record's key (<c>IpRenewalDecisionKey.StandingKeyOf</c>).</param>
 /// <param name="RightId">The renewal's right: the record's subject (secure-if-any, uac-r2 U7).</param>
 /// <param name="PeriodNumber">The period the row's W3 id encodes.</param>
-/// <param name="StandingDecision">PAY_AUTO or DO_NOT_RENEW.</param>
+/// <param name="StandingDecision">PAY_AUTO or DO_NOT_RENEW; null for a withdrawal, as the source and the dates are.</param>
 /// <param name="InstructionSource">Where the instruction was resolved: RIGHT, PARENT or FAMILY.</param>
 /// <param name="DueDate">The period's due date, as decided (the 064f sweep's lapse date comes from the record, not the row).</param>
 /// <param name="GraceEnd">The period's grace end, as decided; null when there is no grace.</param>
@@ -615,12 +657,25 @@ internal sealed record IpRenewalDecisionRecordRequest(
     Guid RenewalId,
     Guid RightId,
     int PeriodNumber,
-    string StandingDecision,
-    string InstructionSource,
-    DateOnly DueDate,
+    string? StandingDecision,
+    string? InstructionSource,
+    DateOnly? DueDate,
     DateOnly? GraceEnd,
     DateTimeOffset DecidedOn)
 {
+    /// <summary>The kind of level the look-up ended at (<c>IpRenewalStandingDerivation.EndedBy</c>). Set for a withdrawal only.</summary>
+    public string? EndedBy { get; private init; }
+
+    /// <summary>The withdrawal of the standing decision that the row holds, <paramref name="priorDecision"/> decided on <paramref name="priorDecidedOn"/>.</summary>
+    internal static IpRenewalDecisionRecordRequest Withdrawal(
+        Guid renewalId, Guid rightId, int periodNumber, string endedBy, long? priorDecision, DateTime? priorDecidedOn, DateTimeOffset decidedOn) =>
+        new(renewalId, rightId, periodNumber, StandingDecision: null, InstructionSource: null, DueDate: null, GraceEnd: null, decidedOn)
+        {
+            EndedBy = endedBy,
+            PriorDecision = priorDecision,
+            PriorDecidedOn = priorDecidedOn,
+        };
+
     /// <summary>The row's decision before this one, as W5 read it (uac-r2 review 2, F1): part of the record's key, and stored in its facts so
     /// a reader can recompute the key from the record alone (064f).</summary>
     public long? PriorDecision { get; init; }
@@ -1002,6 +1057,7 @@ public sealed class DecisionRecordWriter
         Billing,
         RecordProcedure,
         ImportBatch,
+        MatchConfirmation,
     }
 
     /// <summary>
@@ -1016,6 +1072,8 @@ public sealed class DecisionRecordWriter
         KeyedEntry.RecordProcedure,
         // spaarke-data-onboarding-r1 task 036c: a batch approval is one record per (batch, report, version, policy), whoever retries.
         KeyedEntry.ImportBatch,
+        // spaarke-data-onboarding-r1 task 034: a confirmed pair is one record per (batch, pair, hash, person).
+        KeyedEntry.MatchConfirmation,
     }.ToFrozenSet();
 
     /// <summary>Task 084h-5: the entry points this writer creates with a derived record id; <see cref="DerivedRecordIdEntriesByDefault"/> in
@@ -2667,7 +2725,7 @@ public sealed class DecisionRecordWriter
     /// <remarks>
     /// <para><b>Closed field semantics.</b> Class: the catalog's (Judgement). Outcome: Authorized. Action code: <c>onboarding.batch.approve</c>
     /// (the code the batch store requires of an approval link). Confirmer: the approver. One taken step with the approved values. Facts: the
-    /// batch, the report hash, the mapping version, the trigger policy hash, the approver, the stager (<c>sprk_stagedby</c>) and every stage
+    /// batch, the report hash, the mapping version, the trigger policy hash, the fallback team, the approver, the stager (<c>sprk_stagedby</c>) and every stage
     /// run's person, whether four-eyes was on, and the report file. No core, no policy version, no Signal, no assignee.</para>
     /// </remarks>
     /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup
@@ -2749,7 +2807,8 @@ public sealed class DecisionRecordWriter
     /// A stable hash of what the batch approval IS, stored in <c>sprk_steps</c> beside the key (the billing hash's shape). Covered: the code,
     /// the batch, the approver, the report hash, the mapping version, the policy hash, the validation cycle, the stager, every stage run's
     /// person (ordered), the four-eyes state and the report file. Not covered: the decision time (an honest retry has another) and the
-    /// batch's creator and the policy request's author (task 048, additive: in the facts only, so records written before them keep their hash).
+    /// batch's creator, the policy request's author (task 048), the fallback team and who chose it (task 035) (additive: in the facts only, so records
+    /// written before them keep their hash).
     /// </summary>
     internal static string ImportBatchDecisionHash(ImportBatchDecisionRecordRequest r)
     {
@@ -2783,18 +2842,20 @@ public sealed class DecisionRecordWriter
         {
             ["batchId"] = r.BatchId,
             ["approver"] = r.ApproverSystemUserId,
-            // uac-r2 gate K-b: the store reads these four back (ImportBatchStore.ApprovalFact*) and refuses Validated to Approved unless
+            // uac-r2 gate K-b: the store reads these five back (ImportBatchStore.ApprovalFact*) and refuses Validated to Approved unless
             // they equal the approved columns written and the validation cycle read.
             [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactReportHash] = r.ReportHash.ToLowerInvariant(),
             [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactMappingVersion] = r.MappingVersion,
             [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactTriggerPolicyHash] = r.TriggerPolicyHash.ToLowerInvariant(),
             [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactValidatedOn] = ImportBatchDecisionCycle(r.ValidatedOn),
+            [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactFallbackTeam] = r.FallbackTeamId?.ToString("D"),
             ["stagedBy"] = r.StagedBy,
             ["stageRunPersons"] = (r.StageRunPersons ?? []).ToArray(),
             ["fourEyes"] = r.FourEyesRequired ? "on" : "off",
             ["reportFileId"] = r.ReportFileId,
             ["createdBy"] = r.CreatedBy,
             ["policyRequestedBy"] = r.PolicyRequestedBy,
+            ["fallbackTeamBy"] = r.FallbackTeamBy,
         };
 
     /// <summary>The review shape the shared builders read: no policy version, no core, no Signal, no assignee; filed under the batch.</summary>
@@ -2836,18 +2897,20 @@ public sealed class DecisionRecordWriter
         if (r.ReportFileId == Guid.Empty) throw Invalid("ReportFileId is required: the approval names the report it covers.");
         if (r.ValidatedOn == default) throw Invalid("ValidatedOn is required: the approval names the validation cycle it covers.");
         if (r.StageRunPersons is null) throw Invalid("StageRunPersons is required (empty when the batch has no stage run).");
+        if (r.FallbackTeamId == Guid.Empty) throw Invalid("FallbackTeamId is a team's id, or null when the batch has no fallback team.");
         if (r.FourEyesRequired
             && (r.StagedBy is not { } stager || stager == Guid.Empty || r.StageRunPersons.Count == 0 || r.StageRunPersons.Any(p => p is null || p == Guid.Empty)
-                || r.CreatedBy is not { } creator || creator == Guid.Empty || r.PolicyRequestedBy is not { } requester || requester == Guid.Empty))
+                || r.CreatedBy is not { } creator || creator == Guid.Empty || r.PolicyRequestedBy is not { } requester || requester == Guid.Empty
+                || r.FallbackTeamBy == Guid.Empty || (r.FallbackTeamId is not null && r.FallbackTeamBy is null)))
         {
-            throw Invalid("With four-eyes on, the creator, the policy request's author, the stager and every stage run's person are known.");
+            throw Invalid("With four-eyes on, the creator, the policy request's author, the stager, every stage run's person and who chose the fallback team are known.");
         }
 
         if (r.FourEyesRequired
             && (r.StagedBy == r.ApproverSystemUserId || r.StageRunPersons.Contains(r.ApproverSystemUserId) || r.CreatedBy == r.ApproverSystemUserId
-                || r.PolicyRequestedBy == r.ApproverSystemUserId))
+                || r.PolicyRequestedBy == r.ApproverSystemUserId || r.FallbackTeamBy == r.ApproverSystemUserId))
         {
-            throw Invalid("With four-eyes on, the approver cannot be a person who created, staged or validated the batch or wrote its policy request.");
+            throw Invalid("With four-eyes on, the approver cannot be a person who created, staged or validated the batch, wrote its policy request, or chose or cleared its fallback team.");
         }
 
         var values = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -2873,8 +2936,205 @@ public sealed class DecisionRecordWriter
             ImportBatchLookupCodes,
             static code => DecisionActionCatalog.TryGetOnboarding(code, out _),
             DecisionRecordRefusalReason.ImportBatchLookupFailed,
-            "Whether the batch approval's Decision Record already exists could not be checked, so nothing was written.",
+            "Whether the onboarding decision's Decision Record (batch approval or match confirmation) already exists could not be checked, so nothing was written.",
             ct);
+
+    // ── spaarke-data-onboarding-r1 task 034, slice 10: a person confirms a match ────────────────────────────────────────────────────
+
+    private const string MatchFact = "match";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a confirmed pair, filed under the batch and owned as its approval is, keyed by
+    /// <see cref="MatchConfirmationKey"/> with a derived record id: a repeat by the same person finds the first record and writes nothing. An
+    /// additive entry point beside <see cref="WriteImportBatchDecisionAsync"/>, over the same content, filing, owner and create.
+    /// </summary>
+    /// <remarks>Class Judgement, outcome Authorized, code <c>onboarding.match.confirm</c>. The facts hold ids, kinds and hashes, no value of the
+    /// pair. That the person may confirm is the caller's judgment; here a person who staged or created the batch is refused once more.</remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation), as for the approval.</exception>
+    public async Task<DecisionRecordWriteResult> WriteMatchConfirmationAsync(MatchConfirmationRecordRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        try
+        {
+            var plan = ValidateMatchConfirmation(request);
+            var subject = new DecisionRecordRef(ImportBatchSubjectEntity, request.BatchId);
+            var key = MatchConfirmationKey.IdOf(request.BatchId, request.Match.PairId, request.Match.Hash, request.ConfirmedByUserId);
+            var (existing, hash) = await RecordedAsync().ConfigureAwait(false);
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing);
+            }
+
+            try
+            {
+                var written = await CreateAsync(
+                        MatchConfirmationReview(request, plan, key) with { ReviewHash = hash },
+                        plan with { RecordId = RecordIdFor(KeyedEntry.MatchConfirmation, key) }, resolvedOwner: null, ct).ConfigureAwait(false);
+                return written with { ConfirmedByUserId = request.ConfirmedByUserId };
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                var (found, _) = await RecordedAsync().ConfigureAwait(false);
+                if (found.Id == Guid.Empty)
+                {
+                    throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.ImportBatchLookupFailed, taken);
+                }
+
+                await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                return AlreadyRecorded(found);
+            }
+
+            async Task<((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) Existing, string Hash)> RecordedAsync() => AlreadyRecordedOrRefuse(
+                await FindImportBatchRecordsAsync(subject, key, ct).ConfigureAwait(false),
+                Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode, () => MatchConfirmationHash(request),
+                "This confirmation's key is already recorded with another onboarding decision; nothing was written.",
+                "This confirmation is already recorded with other content; nothing was written.",
+                "This confirmation is already recorded, but the recorded content cannot be read; nothing was written.");
+
+            DecisionRecordWriteResult AlreadyRecorded((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) record) =>
+                new(record.Id, plan.Class, []) { AlreadyRecorded = true, ConfirmedByUserId = record.ConfirmedBy };
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.BatchId, ex);
+            throw;
+        }
+    }
+
+    /// <summary>What a confirmation IS. The stagers are in the facts only: a later stage run does not make another confirmation of it.</summary>
+    internal static string MatchConfirmationHash(MatchConfirmationRecordRequest r) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            code = Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode,
+            batch = r.BatchId,
+            person = r.ConfirmedByUserId,
+            match = r.Match,
+        }))));
+
+    private static DecisionRecordRequest MatchConfirmationReview(MatchConfirmationRecordRequest r, Plan plan, Guid key) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: null,
+        ItemSubject: new DecisionRecordRef(ImportBatchSubjectEntity, r.BatchId),
+        ConfirmedByUserId: r.ConfirmedByUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["batchId"] = r.BatchId,
+            ["confirmedBy"] = r.ConfirmedByUserId,
+            [MatchFact] = r.Match,
+            ["createdBy"] = r.CreatedBy,
+            ["stagedBy"] = r.StagedBy,
+            ["stageRunPersons"] = r.StageRunPersons.ToArray(),
+        },
+        DeciderRole: ImportBatchDeciderRole,
+        Because: null,
+        Reason: null);
+
+    private static Plan ValidateMatchConfirmation(MatchConfirmationRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (!DecisionActionCatalog.TryGetOnboarding(Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The match confirmation is not an onboarding action in the catalog, so the record class cannot be derived.");
+        }
+
+        if (r.BatchId == Guid.Empty) throw Invalid("BatchId is required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: a confirmation is always a person's.");
+        if (r.Match?.IsValid() != true) throw Invalid("Match is required and must be a whole question about one pair.");
+        if (r.CreatedBy == Guid.Empty || r.StagedBy == Guid.Empty || r.StageRunPersons is not { Count: > 0 } || r.StageRunPersons.Contains(Guid.Empty))
+            throw Invalid("The creator, the stager and every stage run's person are known.");
+        if (r.ConfirmedByUserId == r.CreatedBy || r.ConfirmedByUserId == r.StagedBy || r.StageRunPersons.Contains(r.ConfirmedByUserId))
+            throw Invalid("A person who created or staged the batch cannot confirm its matches.");
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal) { ["pairId"] = r.Match.PairId, ["hash"] = r.Match.Hash };
+        var step = new DecisionRecordStep(
+            definition.Code, Taken: true, values, "Confirmed", r.Match.RecordId is { } record ? [new DecisionRecordRef(r.Match.Table, record)] : null);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        return new Plan(RecordedDecisionClass.Judgement, AuthorizedOutcome, steps, steps, Name: "Confirmation: import match");
+    }
+
+    /// <summary>How many records one page of <see cref="ReadMatchConfirmationsAsync"/> holds, and how many pages it reads.</summary>
+    internal const int MatchPageSize = 500, MatchMaxPages = 20;
+
+    /// <summary>
+    /// The confirmations of one map run of a batch that still stand as records: written by this application, active, authorized, with the
+    /// confirmation's code, about the batch, and with a person and whole facts that name the batch and that person. A record that lacks one of
+    /// these is left out. Whether the person may still confirm is the caller's judgment.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There are more records than are read. A fault of a read propagates too.</exception>
+    public async Task<IReadOnlyList<(Guid ConfirmedBy, Spaarke.Dataverse.Onboarding.MatchQuestion Match)>> ReadMatchConfirmationsAsync(
+        Guid batchId, Guid mapRunId, CancellationToken ct)
+    {
+        var query = new QueryExpression(Table)
+        {
+            ColumnSet = new ColumnSet("sprk_confirmedby", "sprk_factsnapshot"),
+            PageInfo = new PagingInfo { Count = MatchPageSize, PageNumber = 1 },
+        };
+        query.Criteria.AddCondition(SubjectLookupByEntity[ImportBatchSubjectEntity], ConditionOperator.Equal, batchId);
+        query.Criteria.AddCondition("sprk_actioncode", ConditionOperator.Equal, Spaarke.Dataverse.Onboarding.MatchPairs.ConfirmActionCode);
+        query.Criteria.AddCondition("sprk_decisionoutcome", ConditionOperator.Equal, AuthorizedOutcome);
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
+        query.Criteria.AddCondition("sprk_factsnapshot", ConditionOperator.Like, $"%\"mapRunId\":\"{mapRunId:D}\"%");
+        WriterCreatedRecord.AddConditions(query.Criteria, await WriterUserIdAsync(ct).ConfigureAwait(false));
+        query.AddOrder($"{Table}id", OrderType.Ascending);
+
+        var found = new List<(Guid, Spaarke.Dataverse.Onboarding.MatchQuestion)>();
+        while (true)
+        {
+            var page = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The batch's match confirmations could not be read.");
+            foreach (var row in page.Entities)
+            {
+                if (row.GetAttributeValue<EntityReference>("sprk_confirmedby") is { LogicalName: "systemuser" } person && person.Id != Guid.Empty
+                    && MatchOf(row.GetAttributeValue<string>("sprk_factsnapshot"), batchId, person.Id) is { } match && match.MapRunId == mapRunId)
+                {
+                    found.Add((person.Id, match));
+                }
+            }
+
+            if (!page.MoreRecords)
+            {
+                return found;
+            }
+
+            if (query.PageInfo.PageNumber >= MatchMaxPages)
+            {
+                throw new InvalidOperationException("The batch has more match confirmations than are read.");
+            }
+
+            query.PageInfo.PageNumber++;
+            query.PageInfo.PagingCookie = page.PagingCookie;
+        }
+    }
+
+    private static Spaarke.Dataverse.Onboarding.MatchQuestion? MatchOf(string? snapshot, Guid batchId, Guid person)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(snapshot ?? "{}");
+            return json.RootElement.ValueKind == JsonValueKind.Object
+                && json.RootElement.TryGetProperty("facts", out var facts) && facts.ValueKind == JsonValueKind.Object
+                && Is(facts, "batchId", batchId) && Is(facts, "confirmedBy", person)
+                && facts.TryGetProperty(MatchFact, out var match)
+                && match.Deserialize<Spaarke.Dataverse.Onboarding.MatchQuestion>() is { } question && question.IsValid()
+                ? question : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        static bool Is(JsonElement facts, string name, Guid id) =>
+            facts.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.TryGetGuid(out var stated) && stated == id;
+    }
 
     // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──────────
 
@@ -3695,6 +3955,7 @@ public sealed class DecisionRecordWriter
     /// asked; no <c>sprk_confirmedby</c>, no requester, an <c>automated:</c> decider), at the primary id derived from the renewal and the decision
     /// (<c>IpRenewalDecisionKey.StandingRecordIdOf</c>; the key's guid is the review id). Exactly once per (renewal, decision): a second call
     /// with the same content returns the first record (AlreadyRecorded), whatever its dates.
+    /// The withdrawal of such a decision (<see cref="IpRenewalDecisionRecordRequest.Withdrawal"/>) goes the same way, at an id and with a code of its own.
     /// </summary>
     /// <remarks>
     /// <para><b>Order</b> (the family wizard entry's): (1) <see cref="ValidateIpRenewalDecision"/>, no I/O; (2) the "already recorded" lookup
@@ -3720,8 +3981,9 @@ public sealed class DecisionRecordWriter
         try
         {
             var plan = ValidateIpRenewalDecision(request);
-            var key = Ip.Renewals.IpRenewalDecisionKey.KeyIdOf(Ip.Renewals.IpRenewalDecisionKey.StandingKeyOf(
-                request.RenewalId, request.PriorDecision, request.PriorDecidedOn, request.StandingDecision));
+            var key = Ip.Renewals.IpRenewalDecisionKey.KeyIdOf(request.StandingDecision is { } decision
+                ? Ip.Renewals.IpRenewalDecisionKey.StandingKeyOf(request.RenewalId, request.PriorDecision, request.PriorDecidedOn, decision)
+                : Ip.Renewals.IpRenewalDecisionKey.WithdrawalKeyOf(request.RenewalId, request.PriorDecision, request.PriorDecidedOn));
             reviewId = key;
             var code = plan.Steps[0].Def.Code;
             var subject = new DecisionRecordRef(IpRightTable, request.RightId);
@@ -3820,12 +4082,26 @@ public sealed class DecisionRecordWriter
         if (r.RenewalId == Guid.Empty) throw Invalid("RenewalId is required: the record's key is the renewal row.");
         if (r.RightId == Guid.Empty) throw Invalid("RightId is required.");
         if (r.PeriodNumber < 1) throw Invalid("PeriodNumber is a period (1 or more).");
-        if (r.InstructionSource is not ("RIGHT" or "PARENT" or "FAMILY")) throw Invalid("InstructionSource is RIGHT, PARENT or FAMILY.");
-        if (r.StandingDecision is null || !Ip.Renewals.IpRenewalDecisionKey.StandingDecisions.Contains(r.StandingDecision, StringComparer.Ordinal))
-            throw Invalid("StandingDecision is PAY_AUTO or DO_NOT_RENEW.");
-        if (r.GraceEnd is { } grace && grace < r.DueDate) throw Invalid("The grace end is not before the due date.");
+        if (r.EndedBy is not null)
+        {
+            if (!Ip.Renewals.IpRenewalDecisionKey.LevelKinds.Contains(r.EndedBy, StringComparer.Ordinal)) throw Invalid("EndedBy is a kind of level.");
+            if (r.StandingDecision is not null) throw Invalid("A withdrawal has no standing decision of its own.");
+            if (!Ip.Renewals.IpRenewalDecisionKey.CanWithdraw(r.PriorDecision, r.PriorDecidedOn))
+                throw Invalid("A withdrawal names the decision it takes back, and when that was made.");
+        }
+        else
+        {
+            if (r.InstructionSource is not ("RIGHT" or "PARENT" or "FAMILY")) throw Invalid("InstructionSource is RIGHT, PARENT or FAMILY.");
+            if (r.StandingDecision is null || !Ip.Renewals.IpRenewalDecisionKey.StandingDecisions.Contains(r.StandingDecision, StringComparer.Ordinal))
+                throw Invalid("StandingDecision is PAY_AUTO or DO_NOT_RENEW.");
+            if (r.DueDate is not { } due) throw Invalid("DueDate is required.");
+            if (r.GraceEnd is { } grace && grace < due) throw Invalid("The grace end is not before the due date.");
+        }
 
-        if (!DecisionActionCatalog.TryGetIpRenewal(Ip.Renewals.IpRenewalDecisionKey.StandingActionCodeOf(r.StandingDecision), out var definition)
+        var actionCode = r.StandingDecision is { } decided
+            ? Ip.Renewals.IpRenewalDecisionKey.StandingActionCodeOf(decided)
+            : Ip.Renewals.IpRenewalDecisionKey.WithdrawalActionCode();
+        if (!DecisionActionCatalog.TryGetIpRenewal(actionCode, out var definition)
             || definition.Gate is null)
         {
             throw new DecisionRecordRefusedException(
@@ -3833,13 +4109,19 @@ public sealed class DecisionRecordWriter
                 "The standing renewal decision is not in the catalog, so the record class cannot be derived; nothing was written.");
         }
 
-        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal) { ["renewal"] = r.RenewalId };
+        if (r.StandingDecision is not null)
         {
-            ["renewal"] = r.RenewalId,
-            ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            values["dueDate"] = r.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            values["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        var outcome = r.StandingDecision switch
+        {
+            null => "Withdrawn",
+            Ip.Renewals.IpRenewalDecisionKey.PayAuto => "Instructed to pay",
+            _ => "Abandoned",
         };
-        var outcome = r.StandingDecision == Ip.Renewals.IpRenewalDecisionKey.PayAuto ? "Instructed to pay" : "Abandoned";
         var step = new DecisionRecordStep(definition.Code, Taken: true, values, outcome, [new DecisionRecordRef(IpRightTable, r.RightId)]);
         var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
         var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
@@ -3847,7 +4129,8 @@ public sealed class DecisionRecordWriter
     }
 
     /// <summary>The review shape the shared builders read: no confirmer, no policy version, no Signal, filed under the right, the family as core.
-    /// The facts carry the renewal, the period, the decision, where it was resolved, and the due date and grace end as decided (064f).</summary>
+    /// The facts carry the renewal, the period, the decision, where it was resolved, and the due date and grace end as decided (064f). Those of a
+    /// withdrawal carry the renewal, the decision taken back and the kind of level the look-up ended at, and nothing else.</summary>
     private static DecisionRecordRequest IpRenewalDecisionReview(IpRenewalDecisionRecordRequest r, Plan plan, Guid key, DecisionRecordCore core) => new(
         ReviewId: key,
         PolicyVersionId: Guid.Empty,
@@ -3859,14 +4142,20 @@ public sealed class DecisionRecordWriter
         FollowOns: [],
         GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
         ResolvedSignalIds: [],
-        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        FactValues: r.EndedBy is { } endedBy ? new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["renewalId"] = r.RenewalId.ToString("D", CultureInfo.InvariantCulture),
+            ["priorDecision"] = Ip.Renewals.IpRenewalDecisionKey.PriorText(r.PriorDecision),
+            ["priorDecidedOn"] = Ip.Renewals.IpRenewalDecisionKey.PriorDecidedOnFact(r.PriorDecidedOn),
+            ["endedBy"] = endedBy,
+        } : new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["renewalId"] = r.RenewalId.ToString("D", CultureInfo.InvariantCulture),
             ["rightId"] = r.RightId.ToString("D", CultureInfo.InvariantCulture),
             ["periodNumber"] = r.PeriodNumber,
             ["standingDecision"] = r.StandingDecision,
             ["instructionSource"] = r.InstructionSource,
-            ["dueDate"] = r.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["dueDate"] = r.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["graceEnd"] = r.GraceEnd?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ["priorDecision"] = Ip.Renewals.IpRenewalDecisionKey.PriorText(r.PriorDecision),
             ["priorDecidedOn"] = Ip.Renewals.IpRenewalDecisionKey.PriorDecidedOnFact(r.PriorDecidedOn),
@@ -3901,7 +4190,7 @@ public sealed class DecisionRecordWriter
     /// </remarks>
     /// <exception cref="DecisionRecordRefusedException">The only exception type besides cancellation: the request is invalid, or the same close is recorded
     /// with other content; <see cref="DecisionRecordRefusalReason.IpPeriodCloseLookupFailed"/>; the right cannot be filed under one family; the owner was
-    /// refused; or the create failed.</exception>
+    /// refused; or the create failed, and the record may be there (<see cref="DecisionRecordRefusalReason.CreateFailed"/>).</exception>
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
     internal Task<DecisionRecordWriteResult> WriteIpPeriodCloseAsync(
         Ip.Renewals.IpPeriodCloseFacts facts, string reason, ApplicationRecordIdentities identities, CancellationToken ct)
@@ -3984,16 +4273,27 @@ public sealed class DecisionRecordWriter
             }
             catch (DerivedRecordIdTakenException taken)
             {
-                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above.
-                var stored = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
-                var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
-                if (found.Id != Guid.Empty)
+                // A concurrent attempt (or the SDK's retry of this create) wrote it first: the same lookup and the same rules as above. When that
+                // record is not read or not found it may be this very create's, so the answer is that of a create that may have been written.
+                DecisionRecordRefusedException? unread = null;
+                try
                 {
-                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
-                    return AlreadyRecorded(found.Id, plan);
+                    var stored = await FindIpPeriodRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                    var (found, _) = AlreadyRecordedOrRefuse(stored, code, () => hash, otherCodeRefusal, otherContentRefusal, unreadableRefusal);
+                    if (found.Id != Guid.Empty)
+                    {
+                        await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                        return AlreadyRecorded(found.Id, plan);
+                    }
+                }
+                catch (DecisionRecordRefusedException ex) when (ex.Reason == DecisionRecordRefusalReason.IpPeriodCloseLookupFailed)
+                {
+                    unread = ex;
                 }
 
-                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpPeriodCloseLookupFailed, taken);
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.CreateFailed, "The Decision Record's id is taken and the record there was not found; it may be this entry's own.",
+                    innerException: unread ?? taken.InnerException);
             }
         }
         catch (DecisionRecordRefusedException ex)

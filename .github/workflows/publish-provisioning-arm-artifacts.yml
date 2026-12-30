@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           # Same convention as build-provisioning-sidecar.yml (task 115) and
-          # deploy-bff-api.yml's H9 extension (task 116): date + monotonic
+          # publish-bff-artifact.yml (task 116): date + monotonic
           # run-number -- deterministic, stable, human-sortable, and immune to
           # same-day-dispatch collisions. sha is carried separately.
           build_id="$(date -u +%Y.%m.%d)-${{ github.run_number }}"

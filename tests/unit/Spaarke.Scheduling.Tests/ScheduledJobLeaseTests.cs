@@ -76,6 +76,7 @@ public class ScheduledJobLeaseTests
         var tick = store.RunRecords.Single();
         tick.ScheduledFireUtc.Should().Be(Start.AddSeconds(10));
         tick.Result!.Skipped.Should().BeTrue();
+        tick.Result.Cancelled.Should().BeFalse("a tick that was never dispatched was not stopped");
         tick.Result.ResultJson.Should().Contain("occurrence-already-dispatched");
     }
 
@@ -181,8 +182,9 @@ public class ScheduledJobLeaseTests
         var grants = lease.Grants.Where(g => g.JobId == "stuck-job").Select(g => g.At).ToList();
         grants[1].Should().BeOnOrAfter(grants[0] + LeaseDuration,
             "the job ran again only once the first lease had expired — never while it was live");
-        storeA.RunRecords.First(r => r.Result is { Skipped: false, Success: false }).Result!.ErrorMessage
-            .Should().Contain("could not be renewed", "a holder that cannot renew stops rather than overlap");
+        var stopped = storeA.RunRecords.First(r => r.Result is { Skipped: false, Success: false }).Result!;
+        stopped.ErrorMessage.Should().Contain("could not be renewed", "a holder that cannot renew stops rather than overlap");
+        stopped.Cancelled.Should().BeTrue("the host stopped the run");
     }
 
     [Fact]
@@ -318,6 +320,7 @@ public class ScheduledJobLeaseTests
         var run = store.RunRecords.Single(r => r.RunId == manual.RunId);
         run.Result.Should().NotBeNull("the drain waits for the cancelled run to record its completion");
         run.Result!.ErrorMessage.Should().Contain("host shutdown");
+        run.Result.Cancelled.Should().BeTrue("the host stopped the run");
         lease.HolderOf("manual-long").Should().BeNull("a run that stops on shutdown gives its lease back");
     }
 
@@ -343,6 +346,7 @@ public class ScheduledJobLeaseTests
         var run = store.RunRecords.Single(r => r.Result is { Skipped: false });
         run.Result!.Success.Should().BeFalse();
         run.Result.ErrorMessage.Should().Contain("another holder took the scheduler lease");
+        run.Result.Cancelled.Should().BeTrue("the host stopped the run");
         lease.HolderOf("stolen-job").Should().Be("thief", "a run that lost its lease never releases the new holder's");
     }
 
@@ -464,6 +468,7 @@ public class ScheduledJobLeaseTests
         tick.Result!.Skipped.Should().BeFalse("nobody ran it — a fleet-wide miss is a failure, not a skip");
         tick.Result.Success.Should().BeFalse();
         tick.Result.ErrorMessage.Should().Contain("lease store unavailable");
+        tick.Result.Cancelled.Should().BeFalse("an unreachable lease store is a failure, not a stopped run");
         lease.AcquireAttempts.Should().Be(new JobRetryPolicy().MaxAttempts, "the acquire is retried with the job backoff first");
         log.Count(LogLevel.Error, "NOT dispatched").Should().Be(1);
     }

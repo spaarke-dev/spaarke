@@ -39,7 +39,7 @@ internal delegate Task<CandidateReading> CandidateReader(Guid candidateId, Guid 
 /// evaluation asks this before it plans anything from such an Action (<see cref="Evaluation.Ip.IpActionEntry.CheckBaseDateAsync"/>).
 /// </summary>
 /// <remarks>
-/// <para><b>Whose Action it is</b> (<see cref="CandidateOf"/>): its id is the id derived from the candidate its claim names, the claim is written as
+/// <para><b>Whose Action it is</b> (<see cref="CandidateOf"/>): its id is one of the ids derived from the candidate its claim names, whatever the entry, the claim is written as
 /// <see cref="CandidateActionRecorder.ClaimOf"/> writes it, its origin is System, and this application created it on nobody's behalf. All of that is asked of columns
 /// the caller did read: a column that was not read proves nothing. Nothing of a candidate is read before.</para>
 /// <para><b>What it is compared with</b>: the payload of the candidate, read as the application by the store's own check (<see cref="CandidateRow.Check"/>). The
@@ -69,7 +69,7 @@ internal static class CandidateActionCheck
                && action.GetAttributeValue<EntityReference>(RunRecorder.CreatedOnBehalfByColumn) is null
                && action.GetAttributeValue<OptionSetValue>(EngineEventColumns.Source)?.Value == EngineEventRegardingLock.SystemSourceValue
                && CandidateActionRecorder.CandidateOfClaim(action.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is { } candidate
-               && CandidateActionRecorder.ActionIdOf(candidate) == action.Id
+               && CandidateActionRecorder.ActionIdsOf(candidate).Contains(action.Id)
             ? candidate
             : null;
     }
@@ -95,12 +95,97 @@ internal static class CandidateActionCheck
                 : CandidateActionVerdict.NotAsConfirmed);
     }
 
+    /// <summary>The columns <see cref="CompareRowAsync"/> needs.</summary>
+    internal static readonly string[] ActionColumns = EngineRowSeal.With(
+        [.. ProofColumns, EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, EvaluateActionJobHandler.TypeCodeColumn]);
+
+    /// <summary>
+    /// The same comparison for an Action nobody is evaluating now: <paramref name="action"/>, the row at an id derived from <paramref name="candidateId"/>, read with
+    /// <see cref="ActionColumns"/>, on the type, the date and the right it has now. What the evaluation would refuse for another reason is not as confirmed either:
+    /// a row that is not proven to be this candidate's, one that has engine stamps, no type or no date, or a type whose date belongs on the right. No right is
+    /// another right.
+    /// </summary>
+    internal static async Task<CandidateActionAnswer> CompareRowAsync(CandidateReader read, Guid candidateId, Entity action, Guid app, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var typeCode = action.GetAttributeValue<string>(EvaluateActionJobHandler.TypeCodeColumn);
+        if (CandidateOf(action, ActionColumns, app) != candidateId || EvaluateActionJobHandler.ClaimsEngine(action) || string.IsNullOrWhiteSpace(typeCode)
+            || action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is not { } date || Evaluation.Ip.IpCreatingActionBaseDate.RightDateColumnOf(typeCode) is not null)
+        {
+            return new CandidateActionAnswer(CandidateActionVerdict.NotAsConfirmed);
+        }
+
+        var right = action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id ?? Guid.Empty;
+        return await CompareAsync(read, candidateId, action.Id, typeCode, new LocalDate(date.Year, date.Month, date.Day), right, app, ct).ConfigureAwait(false);
+    }
+
     /// <summary>The reader of one candidate: the column metadata, then one query.</summary>
     internal static CandidateReader ReaderOver(IGenericEntityService dataverse, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(logger);
         return (candidateId, app, ct) => ReadAsync(dataverse, logger, candidateId, app, ct);
+    }
+
+    /// <summary>The Actions asked for in one query of <see cref="ReadAllAsync"/>, and the candidates, whose rows carry a payload.</summary>
+    private const int ActionsPerQuery = 500, CandidatesPerQuery = 100;
+
+    /// <summary>
+    /// The reader of a batch: the candidates of those of <paramref name="actionIds"/> that are a candidate's Action, read now. With none of them no candidate is
+    /// read. A candidate the batch did not ask for, and every one after a fault, is unavailable: never "not there". A row without its payload is no confirmation when
+    /// another row came with one; when none did, the column is not readable and all are unavailable. Only the caller's cancellation is thrown.
+    /// </summary>
+    internal static async Task<CandidateReader> ReadAllAsync(IGenericEntityService dataverse, ILogger logger, IReadOnlyCollection<Guid> actionIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(actionIds);
+        var readings = new Dictionary<Guid, CandidateReading>();
+        var missing = new CandidateReading(null, "NotInTheBatch");
+        try
+        {
+            var reader = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+            foreach (var some in actionIds.Distinct().Chunk(ActionsPerQuery))
+            {
+                var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(ProofColumns), TopCount = some.Length };
+                query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.In, some.Select(id => (object)id).ToArray());
+                query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.BeginsWith, CandidateActionRecorder.ClaimPrefix);
+                foreach (var action in (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities)
+                {
+                    if (CandidateOf(action, ProofColumns, reader) is { } candidate)
+                        readings[candidate] = new CandidateReading(null);
+                }
+            }
+
+            if (readings.Count > 0 && await CandidateRow.UnsecuredColumnAsync(dataverse, ct).ConfigureAwait(false) is not null)
+                return (_, _, _) => Task.FromResult(new CandidateReading(null, "ColumnNotSecured"));
+
+            var emptied = new List<Guid>();
+            var readable = false;
+            foreach (var some in readings.Keys.ToArray().Chunk(CandidatesPerQuery))
+            {
+                var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(CandidateColumns), TopCount = some.Length };
+                query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.In, some.Select(id => (object)id).ToArray());
+                foreach (var row in (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities)
+                {
+                    readings[row.Id] = ReadingOf(row, reader, logger);
+                    if (row.GetAttributeValue<object>(EngineEventColumns.CandidatePayload) is string { Length: > 0 })
+                        readable = true;
+                    else
+                        emptied.Add(row.Id);
+                }
+            }
+
+            if (readable)
+                emptied.ForEach(id => readings[id] = new CandidateReading(null));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var fault = new CandidateReading(null, ex.GetType().Name);
+            return (_, _, _) => Task.FromResult(fault);
+        }
+
+        return (candidateId, _, _) => Task.FromResult(readings.GetValueOrDefault(candidateId, missing));
     }
 
     private static async Task<CandidateReading> ReadAsync(IGenericEntityService dataverse, ILogger logger, Guid candidateId, Guid app, CancellationToken ct)
@@ -127,16 +212,22 @@ internal static class CandidateActionCheck
     /// </summary>
     private static CandidateReading ReadingOf(Entity row, Guid app, ILogger logger)
     {
-        var (checkedRow, reason) = CandidateRow.Check(row, app);
-        if (reason is CandidateRow.PayloadMissing or CandidateRow.VersionMissing)
-            return new CandidateReading(null, "RowIncomplete"); // it was not read whole: nothing is known of it
-
-        if (checkedRow is { Candidate.State: var state } && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value is var copy && copy != (int)state)
+        var verdict = CandidateRow.Check(row, app);
+        if (verdict.Row is { Candidate.State: var state } && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value is var copy && copy != (int)state)
         {
             logger.LogWarning("[RULES-INTAKE] candidate {CandidateId}: its state column says {Copy} and its payload {State}; the payload counts.", row.Id, copy, (int)state);
         }
 
-        return checkedRow?.Candidate is { State: CandidateState.Confirmed or CandidateState.Corrected, DispositionedBy: { } person } candidate && person != Guid.Empty
+        return ReadingOf(verdict);
+    }
+
+    /// <summary>What the store's own check of a candidate's row says: the candidate when a person confirmed or corrected it.</summary>
+    internal static CandidateReading ReadingOf(CandidateRowVerdict verdict)
+    {
+        if (verdict.Reason is CandidateRow.PayloadMissing or CandidateRow.VersionMissing)
+            return new CandidateReading(null, "RowIncomplete"); // it was not read whole: nothing is known of it
+
+        return verdict.Row?.Candidate is { State: CandidateState.Confirmed or CandidateState.Corrected, DispositionedBy: { } person } candidate && person != Guid.Empty
             ? new CandidateReading(candidate)
             : new CandidateReading(null);
     }

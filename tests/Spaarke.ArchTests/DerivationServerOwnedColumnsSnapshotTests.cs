@@ -18,8 +18,8 @@ namespace Spaarke.ArchTests;
 /// <see cref="IpInvariantRegistration.Entries"/> (the IP module's): a derivation is registered per table, and the registration is
 /// what scopes its declaration (the registry reads only the declarations of the table it evaluates). The shared derivations are the
 /// core ancestor stamp (data-onboarding task 015 slice 4d-2), which declares no column, the inherited Access Permission (slice 4d-3)
-/// and the mapping from the filing parent (slice 4d-4), which declares none. The IP module has four: <c>IpIdentityDerivation</c> and
-/// <c>IpLinkDerivation</c> declare nothing, the reference-number and status derivations declare the writer-only columns they
+/// and the mapping from the filing parent (slice 4d-4), which declares none. The IP module has five: <c>IpIdentityDerivation</c>,
+/// <c>IpLinkDerivation</c> and <c>IpInternationalFilingDateDerivation</c> (a filing date the row does not give) declare nothing, the reference-number and status derivations declare the writer-only columns they
 /// propose (uac-r2, 2026-12-17).</para>
 /// <para><b>Snapshot.</b> Each list must equal its literal expected list exactly, so a new derivation, a new registration or a
 /// new declared column fails until uac-r2 reviews it and the literal is updated. Enforced by: this ArchTest (CLAUDE.md §16
@@ -29,13 +29,14 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
 {
     private const string ReviewMessage = "a change to this snapshot needs uac-r2 review";
 
-    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name: the shared ones and the IP module's four.</summary>
+    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name: the shared ones and the IP module's five.</summary>
     private static readonly string[] ExpectedDerivationTypes =
     [
         "Spaarke.Dataverse.Invariants.CoreAncestorStampDerivation",
         "Spaarke.Dataverse.Invariants.FieldMappingFromFilingParentDerivation",
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation",
         "Spaarke.Dataverse.Ip.IpIdentityDerivation",
+        "Spaarke.Dataverse.Ip.IpInternationalFilingDateDerivation",
         "Spaarke.Dataverse.Ip.IpLinkDerivation",
         "Spaarke.Dataverse.Ip.IpReferenceNumberDerivation",
         "Spaarke.Dataverse.Ip.IpStatusDerivation",
@@ -43,7 +44,7 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
 
     /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations: slice
     /// 4d-3's row 7, the Access Permission of the three filed tables and the access record of the two that keep one; slice 4d-4's
-    /// mapping from the filing parent declares none. The IP identity and link derivations declare nothing; the reference-number
+    /// mapping from the filing parent declares none. The IP identity, link and filing date derivations declare nothing; the reference-number
     /// derivation declares the number and its key copy on the family and the right, the status derivation the lifecycle and the two
     /// ST.27 columns on the right (all writer-only, <c>RecordTableRules.Ip</c>).</summary>
     private static readonly string[] ExpectedDeclarations =

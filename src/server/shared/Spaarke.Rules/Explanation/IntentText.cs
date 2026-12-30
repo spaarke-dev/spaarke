@@ -225,16 +225,18 @@ internal static class IntentText
     }
 
     /// <summary>
-    /// The standing instruction of the period, in plain words. <c>NONE</c> has several causes, so the text names none of them.
+    /// The standing instruction of the period, in plain words. <c>NONE</c> has several causes, so the text names none of them, but for a walk that ended at a
+    /// parent or family level: then it is what the period's Tasks say (<see cref="InstructionWalk.NotAppliedText"/>).
     /// Null is a plan stored before the plan carried the decision: not known, never the text of <c>NONE</c>. Pay automatically decides nothing for a
     /// period due before the service start, so the text then says from when it does; a period due on that date is in service.
     /// </summary>
     private static string StandingInstruction(RaiseRenewalIntent renewal) => renewal.StandingDecision switch
     {
         RenewalStandingDecision.PayAuto => "Standing instruction for this period: pay automatically"
-            + (CyclePlanner.TracedServiceStart(renewal) is { } start && start > renewal.DueDate ? ", from service start " + ExplanationFormat.Date(start) : string.Empty),
+            + (InstructionWalk.TracedServiceStart(renewal) is { } start && start > renewal.DueDate ? ", from service start " + ExplanationFormat.Date(start) : string.Empty),
         RenewalStandingDecision.DoNotRenew => "Standing instruction for this period: do not renew",
         RenewalStandingDecision.PaidOtherChannel => "Standing instruction for this period: paid by another channel",
+        RenewalStandingDecision.None when InstructionWalk.EndedAtRelatedLevel(renewal) => InstructionWalk.NotAppliedText,
         RenewalStandingDecision.None => "No standing instruction decides this period",
         null => "Standing instruction for this period: not known",
         _ => throw new ExplanationException("The standing decision is not one of the four the plan can hold."),
@@ -252,7 +254,7 @@ internal static class IntentText
             PlanDiagnosticKind.ContentDefect => "Content defect",
             PlanDiagnosticKind.NotStarted => "Not started (information only, not for review)",
             PlanDiagnosticKind.ScopeOff => "Renewal planning is off (information only, not for review)",
-            PlanDiagnosticKind.Abandoned => "Renewals ended by an abandoned period (information only, not for review)",
+            PlanDiagnosticKind.Abandoned => "Renewals ended by a period that was abandoned or not paid (information only, not for review)",
             PlanDiagnosticKind.SeriesComplete => "Renewal series complete (information only, not for review)",
             PlanDiagnosticKind.OutsideRuleRange => "Outside the dates of the rule (information only, not for review)",
             PlanDiagnosticKind.RuleNotMatched => "Rule does not apply (information only, not for review)",
@@ -260,11 +262,12 @@ internal static class IntentText
             PlanDiagnosticKind.ReinstatementDesignItems => "Reinstated right with renewal periods of design items",
             PlanDiagnosticKind.FirstApplicationTypeNotCounted => "First application of a type the rule does not count from",
             PlanDiagnosticKind.RenewalPeriodPassedOver => "Renewal period without a record",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange, RuleNotMatched, ReinstatementNotTrusted, ReinstatementDesignItems, FirstApplicationTypeNotCounted or RenewalPeriodPassedOver."),
+            PlanDiagnosticKind.LeftOutByPerson => "Not planned, because its task block is not open and a person left out a Task of it (information only, not for review)",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange, RuleNotMatched, ReinstatementNotTrusted, ReinstatementDesignItems, FirstApplicationTypeNotCounted, RenewalPeriodPassedOver or LeftOutByPerson."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")
-            + ": " + ExplanationFormat.Text(diagnostic.Message);
+            + (diagnostic.Kind == PlanDiagnosticKind.LeftOutByPerson ? "." : ": " + ExplanationFormat.Text(diagnostic.Message));
         if (diagnostic.MissingFacts.Count > 0)
         {
             text += " Missing: " + string.Join(", ", diagnostic.MissingFacts) + ".";
@@ -310,7 +313,8 @@ internal static class IntentText
         var about = plan.Diagnostics.Where(d => d.IsAboutTheOutcome()).ToList();
         AddDiagnostics(lines, "Reasons nothing was decided", about.Where(d => !IsPlanned(plan, d)).ToList(), planned: false);
         AddDiagnostics(lines, "Planned, and for review", about.Where(d => IsPlanned(plan, d)).ToList(), planned: true);
-        AddDiagnostics(lines, "Renewal periods without a record, for review", plan.Diagnostics.Except(about).ToList(), planned: false);
+        AddDiagnostics(lines, "Renewal periods without a record, for review", plan.Diagnostics.Where(d => d.Kind == PlanDiagnosticKind.RenewalPeriodPassedOver).ToList(), planned: false);
+        AddDiagnostics(lines, "Tasks not planned after a person left out a Task, information only", plan.Diagnostics.Where(d => d.Kind == PlanDiagnosticKind.LeftOutByPerson).ToList(), planned: false);
         return lines.Join();
     }
 

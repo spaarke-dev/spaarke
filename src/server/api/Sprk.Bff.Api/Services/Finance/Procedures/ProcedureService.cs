@@ -35,6 +35,11 @@ public static class ProcedureEntity
     public const string StatusColumn = "sprk_status";
     public const string NotesColumn = "sprk_notes";
 
+    /// <summary>#4482: who retired the Procedure (a <c>systemuser</c>) and when (UTC instant). Written only by <c>ProcedureService.RetireAsync</c>,
+    /// in the write that makes it Retired. The same two column names are on the Procedure Version, written by <c>RetireVersionAsync</c>.</summary>
+    public const string RetiredByColumn = "sprk_retiredby";
+    public const string RetiredOnColumn = "sprk_retiredon";
+
     /// <summary>statecode Active (the platform state, not the sprk_status choice); a Procedure deactivated in Dataverse reads anything else.</summary>
     public const int StateActive = 0;
 
@@ -55,6 +60,14 @@ public static class ProcedureEntity
     /// and on a version published before the column existed. <c>ProcedureResolver</c> reads "has this version opened a window" from it.
     /// </summary>
     public const string VersionPublishedOnColumn = "sprk_publishedon";
+
+    // #4482: the person (a systemuser) who asked for each change of a version, in the write that makes it. The BFF writes these rows as the
+    // application, so modifiedby names nobody. Empty on a version changed before the columns existed.
+    public const string VersionPublishedByColumn = "sprk_publishedby";
+
+    /// <summary>The LAST date change made through the dates route. A publish that ends this version's window is on the version that replaced it.</summary>
+    public const string VersionDatesChangedByColumn = "sprk_dateschangedby";
+    public const string VersionDatesChangedOnColumn = "sprk_dateschangedon";
 
     public const int VersionStatusDraft = 100000000;
     public const int VersionStatusActive = 100000001;
@@ -281,7 +294,7 @@ public class ProcedureService
         ProcedureEntity.VersionPublishedOnColumn, RuleSetService.RowVersionColumn,
     };
 
-    /// <summary>The clock the publish stamp reads (DEF-061); a test sets it.</summary>
+    /// <summary>The clock the publish, date-change and retire times read (DEF-061, #4482); a test sets it.</summary>
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     private readonly IGenericEntityService _entities;
@@ -731,11 +744,12 @@ public class ProcedureService
     /// <summary>
     /// Changes a version's dates (I-P1, half-open). A Draft's dates change freely; an Active version's change only if no other in-force version
     /// (Active or Superseded) then overlaps (409 <c>procedure.version_overlap</c>, nothing written). Superseded and Retired versions are not
-    /// changed here (409 <c>procedure.version_not_editable</c>).
+    /// changed here (409 <c>procedure.version_not_editable</c>). The same write records <paramref name="personId"/> and the time (#4482).
     /// </summary>
     public virtual async Task<RuleSetOutcome<ProcedureVersionView>> ChangeDatesAsync(
-        Guid procedureId, Guid versionId, DateOnly? effectiveFrom, DateOnly? effectiveTo, bool clearEffectiveTo, CancellationToken ct)
+        Guid procedureId, Guid versionId, DateOnly? effectiveFrom, DateOnly? effectiveTo, bool clearEffectiveTo, Guid personId, CancellationToken ct)
     {
+        RequirePerson(personId);
         if (effectiveFrom is null && effectiveTo is null && !clearEffectiveTo)
         {
             return RuleSetOutcome<ProcedureVersionView>.Invalid(CodeInvalid, new[] { Error("effectiveFrom", "Name effectiveFrom, effectiveTo or clearEffectiveTo.") });
@@ -783,6 +797,7 @@ public class ProcedureService
         if (effectiveFrom is { } newFrom) fields[ProcedureEntity.VersionEffectiveFromColumn] = ToDate(newFrom);
         if (effectiveTo is { } newTo) fields[ProcedureEntity.VersionEffectiveToColumn] = ToDate(newTo);
         if (clearEffectiveTo) fields[ProcedureEntity.VersionEffectiveToColumn] = DBNull.Value;
+        Record(fields, ProcedureEntity.VersionDatesChangedByColumn, ProcedureEntity.VersionDatesChangedOnColumn, personId);
 
         if (ConditionalUpdate(ProcedureEntity.VersionEntity, version.Row, fields) is not { } update || Touch(procedure!) is not { } touch)
         {
@@ -802,7 +817,8 @@ public class ProcedureService
     /// Publishes a Draft version from <paramref name="effectiveFrom"/> (or its own effective-from), in ONE transaction (I-P1): the version goes
     /// Active; the previous Active version gets <c>to</c> = that date and goes Superseded; the version's Accepted rules are marked Published and
     /// each policy's <c>sprk_currentversion</c> moves to its newest published version (model 7.2). The same write stamps
-    /// <c>sprk_publishedon</c> with the server's UTC now (DEF-061); this is the only writer of it. Refused, with nothing written, without one
+    /// <c>sprk_publishedon</c> with the server's UTC now (DEF-061) and <c>sprk_publishedby</c> with <paramref name="personId"/> (#4482); this is
+    /// the only writer of both. Refused, with nothing written, without one
     /// Servable Procedure-source Stored File (400 <c>file</c>), without an effective-from (400), with a Proposed rule (400), or when the dates
     /// overlap another version in force (409 <c>procedure.version_overlap</c>). No invoice is re-checked (model 8.2).
     /// <para><b>A Rate card Procedure (ISS-083)</b> is also refused when billing would find no Published rate for any line in the version's window
@@ -811,8 +827,9 @@ public class ProcedureService
     /// billing never uses one, and the page lists it.</para>
     /// </summary>
     public virtual async Task<RuleSetOutcome<ProcedureVersionPublished>> PublishVersionAsync(
-        Guid procedureId, Guid versionId, DateOnly? effectiveFrom, CancellationToken ct)
+        Guid procedureId, Guid versionId, DateOnly? effectiveFrom, Guid personId, CancellationToken ct)
     {
+        RequirePerson(personId);
         var (procedure, versions, version, refusal) = await LoadForVersionAsync<ProcedureVersionPublished>(procedureId, versionId, ct);
         if (refusal is not null)
         {
@@ -934,6 +951,7 @@ public class ProcedureService
         {
             [ProcedureEntity.VersionStatusColumn] = new OptionSetValue(ProcedureEntity.VersionStatusActive),
             [ProcedureEntity.VersionEffectiveFromColumn] = ToDate(start),
+            [ProcedureEntity.VersionPublishedByColumn] = Person(personId),
         };
         // DEF-061: the publish stamp, in the write that makes the version Active (the only writer). Only a Draft reaches this point (an
         // Active, Superseded or Retired version was refused 409 above, and nothing returns a version to Draft), so a re-publish cannot
@@ -998,10 +1016,13 @@ public class ProcedureService
 
     /// <summary>
     /// Retires one version (I-P5, model 8.2): it is never selected again. Its policies stay enabled (other versions use them), nothing is
-    /// re-checked and no Signal is closed. Retiring a Retired version is a no-op.
+    /// re-checked and no Signal is closed. The same write records <paramref name="personId"/> and the time (#4482). Retiring a Retired version is a
+    /// no-op, so the person who retired it stays.
     /// </summary>
-    public virtual async Task<RuleSetOutcome<ProcedureVersionView>> RetireVersionAsync(Guid procedureId, Guid versionId, CancellationToken ct)
+    public virtual async Task<RuleSetOutcome<ProcedureVersionView>> RetireVersionAsync(
+        Guid procedureId, Guid versionId, Guid personId, CancellationToken ct)
     {
+        RequirePerson(personId);
         var (procedure, _, version, refusal) = await LoadForVersionAsync<ProcedureVersionView>(procedureId, versionId, ct, allowRetiredProcedure: true);
         if (refusal is not null)
         {
@@ -1014,6 +1035,7 @@ public class ProcedureService
         }
 
         var fields = new Dictionary<string, object> { [ProcedureEntity.VersionStatusColumn] = new OptionSetValue(ProcedureEntity.VersionStatusRetired) };
+        Record(fields, ProcedureEntity.RetiredByColumn, ProcedureEntity.RetiredOnColumn, personId);
         if (ConditionalUpdate(ProcedureEntity.VersionEntity, version.Row, fields) is not { } update || Touch(procedure!) is not { } touch)
         {
             return WriteFailed<ProcedureVersionView>("The version could not be retired. Reload the Procedure and try again.");
@@ -1081,10 +1103,13 @@ public class ProcedureService
     /// closed, including Signals on invoices the caller cannot Read; a Signal a person resolved since is left as the close leaves it). A close
     /// that fails leaves the policy Off, so the job's D-170 sweep closes the rest, and the result says the close is incomplete. Calling it again
     /// on a Retired Procedure finishes an incomplete run. The result's count is the caller-scoped count of the invoices whose findings closed.
-    /// No re-check, no banner write (model 8.2).
+    /// No re-check, no banner write (model 8.2). The write that makes the Procedure Retired records <paramref name="personId"/> and the time
+    /// (#4482); a call that only finishes an incomplete run leaves them as they are.
     /// </summary>
-    public virtual async Task<RuleSetOutcome<ProcedureRetired>> RetireAsync(Guid procedureId, string? callerBearerToken, CancellationToken ct)
+    public virtual async Task<RuleSetOutcome<ProcedureRetired>> RetireAsync(
+        Guid procedureId, string? callerBearerToken, Guid personId, CancellationToken ct)
     {
+        RequirePerson(personId);
         var procedure = await LoadProcedureAsync(procedureId, ct);
         if (procedure is null)
         {
@@ -1109,10 +1134,9 @@ public class ProcedureService
         var requests = new List<OrganizationRequest>();
         if (!IsRetired(procedure))
         {
-            if (ConditionalUpdate(ProcedureEntity.Entity, procedure, new Dictionary<string, object>
-            {
-                [ProcedureEntity.StatusColumn] = new OptionSetValue(ProcedureEntity.StatusRetired),
-            }) is not { } retire)
+            var retired = new Dictionary<string, object> { [ProcedureEntity.StatusColumn] = new OptionSetValue(ProcedureEntity.StatusRetired) };
+            Record(retired, ProcedureEntity.RetiredByColumn, ProcedureEntity.RetiredOnColumn, personId);
+            if (ConditionalUpdate(ProcedureEntity.Entity, procedure, retired) is not { } retire)
             {
                 return WriteFailed<ProcedureRetired>("The Procedure could not be retired. Reload it and try again.");
             }
@@ -1177,6 +1201,24 @@ public class ProcedureService
         return RuleSetOutcome<ProcedureRetired>.Done(new ProcedureRetired(
             procedureId, "Retired", switchedOff.Count, outcome.IsComplete, AffectedText(count), count,
             outcome.IsComplete ? null : "Some findings could not be closed now. The rules are off, so the nightly run closes the rest."));
+    }
+
+    /// <summary>#4482: a change that must name its person is never made without one (the route resolves the caller and refuses first).</summary>
+    internal static void RequirePerson(Guid personId)
+    {
+        if (personId == Guid.Empty)
+        {
+            throw new ArgumentException("The person who asked for the change is required.", nameof(personId));
+        }
+    }
+
+    internal static EntityReference Person(Guid personId) => new(InvoiceLineDecisionService.SystemUserEntity, personId);
+
+    /// <summary>Adds who and when to the update that makes the change, so the two are saved together or not at all.</summary>
+    private void Record(Dictionary<string, object> fields, string byColumn, string onColumn, Guid personId)
+    {
+        fields[byColumn] = Person(personId);
+        fields[onColumn] = Clock.GetUtcNow().UtcDateTime;
     }
 
     /// <summary>"N open invoices you can see are affected." (model 15 answer 2); null when the count is unknown.</summary>

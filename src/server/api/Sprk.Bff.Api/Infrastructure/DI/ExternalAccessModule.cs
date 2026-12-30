@@ -529,6 +529,7 @@ public static class ExternalAccessModule
             RecordEntity = "sprk_project",
             RecordIdAttribute = "sprk_projectid",
             AccessibleRecordIds = principal => principal.GetAccessibleProjectIds().ToHashSet(),
+            StatedRootTypes = ExternalRootTypes.Of(ExternalGrantRootType.Project), // #4817
             SavedQueryIds = NoSavedQueries, // grid source inline (live 2026-10-02): no registered view
             PrimaryNameAttribute = "sprk_projectnumber",
             ReadableColumns = new HashSet<string>
@@ -668,6 +669,7 @@ public static class ExternalAccessModule
             RecordEntity = "sprk_workassignment",
             RecordIdAttribute = "sprk_workassignmentid",
             AccessibleRecordIds = p => p.GetAccessibleWorkAssignmentIds(),
+            StatedRootTypes = ExternalRootTypes.Of(ExternalGrantRootType.WorkAssignment), // #4817
             // Grid 42f4102c. Primary name = sprk_name (on the grid since r3 task 002; also the /record default
             // projection). Task 157 dropped (rule (b) only): statecode, createdon, ownerid, sprk_assignedto.
             SavedQueryIds = NoSavedQueries, // grid source inline (live 2026-10-02): no registered view
@@ -699,6 +701,7 @@ public static class ExternalAccessModule
             RecordEntity = "sprk_matter",
             RecordIdAttribute = "sprk_matterid",
             AccessibleRecordIds = p => p.GetAccessibleMatterIds(),
+            StatedRootTypes = ExternalRootTypes.Of(ExternalGrantRootType.Matter), // #4817
             // Grid 583a2a33. Primary name = sprk_matternumber. Task 157 dropped (rule (b) only): statecode,
             // createdon, sprk_mattertype, sprk_practicearea. r3 task 002 re-admitted sprk_mattertype as a grid
             // column (referenced by the grid configuration once the r3 task 002 grid update follows this deploy, rule (a)).
@@ -741,6 +744,7 @@ public static class ExternalAccessModule
             RecordEntity = "sprk_gridconfiguration",
             RecordIdAttribute = "sprk_gridconfigurationid",
             AccessibleRecordIds = _ => OutsideCounselGridConfigurationIds,
+            StatedRootTypes = ExternalRootTypes.None, // #4817: a fixed list of ids
             // The only external read of this entity is the shared DataGrid's config load,
             // `retrieveRecord('sprk_gridconfiguration', configId, ['sprk_configjson'])`
             // (Spaarke.UI.Components DataGrid.tsx fetchConfigRecord) + the /record default projection.
@@ -1022,6 +1026,7 @@ public static class ExternalAccessModule
                 || (partnerServiceRequestsEnabled && p.Plane == CallerPrincipalPlane.CiamContact))
                 ? new HashSet<Guid> { p.ContactId }
                 : EmptyRecordIds,
+        StatedRootTypes = ExternalRootTypes.None, // #4817: scoped by the caller's contact, no record root
         // Grid 403e5d37. Primary name = sprk_name. Task 157 dropped nothing here (task 134 admitted no sibling-view
         // column); r3 task 002 added modifiedon as a grid column.
         SavedQueryIds = NoSavedQueries, // grid source inline (live 2026-10-02): no registered view

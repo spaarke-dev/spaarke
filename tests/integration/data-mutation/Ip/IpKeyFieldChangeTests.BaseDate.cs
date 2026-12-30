@@ -65,7 +65,7 @@ public partial class IpKeyFieldChangeTests
         ActiveRightMovingTo("ASSET.NATIONAL_PHASE_ENTRY.RECORDED", filingDate: "2026-03-14", entryDate: "2026-05-01");
 
         (await ToNewFilingType()).Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        WrittenByTheApplication();
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public partial class IpKeyFieldChangeTests
         ActiveRightMovingTo("NONE", filingDate: null, entryDate: null);
 
         (await ToNewFilingType()).Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        WrittenByTheApplication();
     }
 
     [Theory]

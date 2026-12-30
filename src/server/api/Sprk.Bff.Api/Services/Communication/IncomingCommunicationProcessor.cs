@@ -136,6 +136,7 @@ public sealed class IncomingCommunicationProcessor
     /// <param name="ct">Cancellation token.</param>
     /// <param name="jobId">The job of this delivery (part of the lock's owner).</param>
     /// <param name="isRetry">An earlier delivery of the job did not succeed.</param>
+    /// <param name="jobCreatedAt">When the job was made. A job that is sent again from the dead-letter keeps it.</param>
     /// <remarks>
     /// #2625: a run finishes what an earlier run started. The whole run holds a lock and leaves markers (<see cref="InboundRun"/>); a
     /// row whose run did not finish is resumed (<see cref="ResumeAsync"/>). A failure after the row exists, and a file that could not
@@ -143,18 +144,25 @@ public sealed class IncomingCommunicationProcessor
     /// </remarks>
     public async Task ProcessAsync(
         string mailboxEmail, string graphMessageId, string? subscriptionId = null, CancellationToken ct = default, Guid jobId = default,
-        bool isRetry = false)
+        bool isRetry = false, DateTimeOffset? jobCreatedAt = null)
     {
         // IIdempotencyService is Scoped; the run keeps its scope. None (a bare test host): no lock and no markers.
         using var runScope = _scopeFactory.CreateScope();
         var run = new InboundRun(runScope.ServiceProvider.GetService<IIdempotencyService>(), graphMessageId, jobId, _logger)
         {
             IsRetry = isRetry,
+            IsOlderThanItsMarkers = jobCreatedAt <= (runScope.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow()
+                - InboundRun.MarkerRetention,
         };
         await run.AcquireAsync(ct);
         try
         {
             await RunAsync(run, mailboxEmail, graphMessageId, subscriptionId, ct);
+            if (run.MayBeUnfinished)
+            {
+                // #4825: the email is as it was found. Success would take its job out of the dead-letter, and nobody would look at it again.
+                throw new InboundEmailUnfinishedException(InboundEmailUnfinishedReason.TooOldToResume, run.CommunicationId);
+            }
         }
         catch (Exception ex) when (ex is not InboundEmailUnfinishedException { Reason: InboundEmailUnfinishedReason.LockNotAcquired })
         {
@@ -288,7 +296,7 @@ public sealed class IncomingCommunicationProcessor
 
         if (onlyTheDoor && account is not null && !await IsIntakeMailboxAsync(account.Id, ct))
         {
-            await run.MarkAsync(InboundRun.Finished);
+            await run.MarkAsync(InboundRun.DoorDone);
             return;
         }
 
@@ -328,7 +336,7 @@ public sealed class IncomingCommunicationProcessor
                 // Most likely an old, finished email that was moved: nothing says that anything of it is missing.
                 _logger.LogWarning(
                     "Inbound email {CommunicationId} left the mailbox; whether the email door owed it a request is not known.", run.CommunicationId);
-                await run.MarkAsync(InboundRun.Finished);
+                await run.MarkAsync(InboundRun.DoorDone);
                 return;
             }
 
@@ -939,7 +947,8 @@ public sealed class IncomingCommunicationProcessor
     /// <summary>
     /// #2625: whether the run of this message's existing row is to be resumed: it was started and did not finish. A row without the
     /// start marker is an older one, or one whose markers are lost; it is left as it is. Markers that could not be read are not lost:
-    /// the delivery is retried.
+    /// the delivery is retried. #4825: a job made before any marker of today can have been written is not such a duplicate but an earlier
+    /// job sent again, and its markers have expired: the run ends unfinished (<see cref="InboundRun.MayBeUnfinished"/>).
     /// </summary>
     private async Task<bool> IsResumableAsync(InboundRun run, CancellationToken ct)
     {
@@ -952,6 +961,15 @@ public sealed class IncomingCommunicationProcessor
                     "Duplicate detected for GraphMessageId {GraphMessageId}. Skipping.",
                     run.GraphMessageId);
                 return false;
+        }
+
+        if (run.IsOlderThanItsMarkers)
+        {
+            run.MayBeUnfinished = true;
+            _logger.LogWarning(
+                "GraphMessageId {GraphMessageId} was sent again after its markers expired; whether its email is complete is not known.",
+                run.GraphMessageId);
+            return false;
         }
 
         // On a retry an earlier delivery failed, so the row may be unfinished with its markers lost.
@@ -2471,10 +2489,13 @@ public sealed class IncomingCommunicationProcessor
     ///
     /// <para><c>container_ancestor_stale</c> (task 156) is TRANSIENT and deliberately absent: the row's copy of the
     /// root of the record it is filed under is out of date, the resolver has enqueued its re-stamp, and a retry
-    /// succeeds once that lands (the reconciliation job repairs it within one cycle otherwise).</para>
+    /// succeeds once that lands (otherwise the reconciliation job repairs it, unless its table is held back there).</para>
+    ///
+    /// <para><c>container_ancestor_unverifiable</c> that carries a failed read (task 172) is TRANSIENT too: nothing was decided.</para>
     /// </remarks>
     internal static bool IsPermanentContainerRefusal(Infrastructure.Exceptions.SdapProblemException ex)
-        => ex.Code is "secure_record_container_missing"
+        => !Infrastructure.Dataverse.RecordContainerResolver.IsReadFault(ex)
+           && (ex.Code is "secure_record_container_missing"
                or "communication_secure_container_ambiguous"
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorAmbiguousCode
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorUnverifiableCode
@@ -2483,7 +2504,7 @@ public sealed class IncomingCommunicationProcessor
                // container_ancestor_unresolved at 409, below.)
                or Infrastructure.Dataverse.RecordContainerResolver.IpSecureFamilyNotSupportedCode
            || (ex.Code == Infrastructure.Dataverse.RecordContainerResolver.AncestorUnresolvedCode
-               && ex.StatusCode == 409);
+               && ex.StatusCode == 409));
 
     /// <summary>
     /// Archives the incoming email as a .eml file in SPE and creates a sprk_document record.
@@ -2854,8 +2875,9 @@ public sealed class IncomingCommunicationProcessor
             {
                 // Final: the job completes, so this line is the floor when no administrator can be told.
                 _logger.LogError("Inbound email {CommunicationId} is filed, but the email door does not take it ({Outcome}); a person must act",
-                    communicationId, outcome.Outcome);
-                await AlertIntakeRefusedAsync(run.GraphMessageId, communicationId, sender, missingFiles, ct, outcome.LeftRequestId);
+                    communicationId, outcome.RecordToRepair is { } record ? $"{outcome.Outcome}: {record.Table} {record.Id:D}" : outcome.Outcome);
+                await AlertIntakeRefusedAsync(
+                    run.GraphMessageId, communicationId, sender, missingFiles, ct, outcome.LeftRequestId, outcome.RecordToRepair);
             }
         }
         catch (Exception ex) when (!IsStopping(ex, ct))
@@ -2898,7 +2920,7 @@ public sealed class IncomingCommunicationProcessor
     private async Task<bool> IntakeDoorMayBeOwedAsync(InboundRun run, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
-        return IsIntakeDoorOn(scope) && await run.ReadStateAsync(ct) is null;
+        return IsIntakeDoorOn(scope) && await run.ReadStateAsync(ct) is null && !await run.HasAsync(InboundRun.DoorDone, ct);
     }
 
     /// <summary>
@@ -2954,32 +2976,35 @@ public sealed class IncomingCommunicationProcessor
     /// <summary>
     /// Tells the administrators that the door does not take an email: once per sender and day, because anyone can send such emails without
     /// end. The email's own Error log line is written every time, and an email with files missing, or of which a part
-    /// may be on a request already, or that has no sender, is always told: this can be the only word about it.
+    /// may be on a request already, or that has no sender, is always told: this can be the only word about it. A record to repair
+    /// (<paramref name="recordToRepair"/>) counts apart, once per sender, record and day: another alert about the sender does not name it.
     /// </summary>
     internal async Task AlertIntakeRefusedAsync(
-        string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct, Guid? leftRequestId = null)
+        string graphMessageId, Guid? communicationId, string? senderHash, int missingFiles, CancellationToken ct, Guid? leftRequestId = null,
+        (string Table, Guid Id)? recordToRepair = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var idempotency = scope.ServiceProvider.GetService<IIdempotencyService>();
-        var told = $"comm-intake:refused:{senderHash}";
-        if (senderHash is not null && missingFiles == 0 && leftRequestId is null && idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
+        var told = senderHash is null ? null
+            : recordToRepair is { } record ? $"comm-intake:refused:record:{record.Id:N}:{senderHash}" : $"comm-intake:refused:{senderHash}";
+        if (told is not null && missingFiles == 0 && leftRequestId is null && idempotency is not null && await idempotency.IsEventProcessedAsync(told, ct))
         {
             return;
         }
 
-        if (await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct, leftRequestId)
-            && senderHash is not null && idempotency is not null)
+        if (await AlertAdministratorsAsync(InboundAlert.IntakeRefused, graphMessageId, communicationId, missingFiles, ct, leftRequestId, recordToRepair)
+            && told is not null && idempotency is not null)
         {
             await idempotency.MarkEventAsProcessedAsync(told, TimeSpan.FromDays(1), CancellationToken.None);
         }
     }
 
-    /// <summary>The door alone, then the end marker, so the next delivery of the email asks nothing.</summary>
+    /// <summary>The door alone, then its own end marker, so the next delivery of the email asks nothing.</summary>
     private async Task RunOwedIntakeDoorAsync(
         InboundRun run, CommunicationAccount? account, string mailboxEmail, Message message, Guid communicationId, CancellationToken ct)
     {
         await RunIntakeDoorOnCopyAsync(run, account, mailboxEmail, message, communicationId, ct);
-        await run.MarkAsync(InboundRun.Finished);
+        await run.MarkAsync(InboundRun.DoorDone);
     }
 
     /// <summary>
@@ -3125,6 +3150,9 @@ public sealed class IncomingCommunicationProcessor
         /// <summary>The email is filed; whether its processing finished could not be read, to the last try.</summary>
         StateUnknown,
 
+        /// <summary>The email is filed; its job was sent again too late for a run to know what is missing (#4825).</summary>
+        TooOldToResume,
+
         /// <summary>The email is filed at an intake mailbox; its request or the request's run is not complete, to the last try.</summary>
         IntakeIncomplete,
 
@@ -3150,7 +3178,8 @@ public sealed class IncomingCommunicationProcessor
     /// </summary>
     /// <returns>Whether at least one administrator was told now.</returns>
     internal async Task<bool> AlertAdministratorsAsync(
-        InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct, Guid? leftRequestId = null)
+        InboundAlert alert, string graphMessageId, Guid? communicationId, int missingFiles, CancellationToken ct, Guid? leftRequestId = null,
+        (string Table, Guid Id)? recordToRepair = null)
     {
         var recipients = AlertedAdministrators;
         if (recipients.Count == 0)
@@ -3169,6 +3198,8 @@ public sealed class IncomingCommunicationProcessor
             ? InboundRun.AlertedAbsent
             : alert is InboundAlert.IntakeRefused // a fact of its own: a later alert about missing files must still be told
             ? $"{InboundRun.AlertedMarker(communicationId)}:intake{(leftRequestId is null ? string.Empty : ":left")}"
+            : alert is InboundAlert.TooOldToResume // "send it again" was told of the same email before; that this no longer helps is news
+            ? $"{InboundRun.AlertedMarker(communicationId)}:too-old"
             : InboundRun.AlertedMarker(communicationId);
         if (await run.HasAsync(marker, ct))
         {
@@ -3201,6 +3232,10 @@ public sealed class IncomingCommunicationProcessor
                 "Inbound email may be incomplete",
                 "An inbound email is in Spaarke, but whether it is complete could not be read. Resubmit its message from the ingestion "
                 + "queue's dead-letter to finish it."),
+            InboundAlert.TooOldToResume => (
+                "Inbound email may be incomplete",
+                $"An inbound email is in Spaarke, but its message was sent again more than {InboundRun.MarkerRetention.Days} days later, too late "
+                + "to finish it. Check the email, add by hand what is missing, then remove its message from the ingestion queue's dead-letter."),
             InboundAlert.IntakeIncomplete => (
                 "Inbound email filed without its intake request",
                 "An inbound email at an intake mailbox is filed, but its intake request could not be completed, so its review may not have "
@@ -3211,9 +3246,12 @@ public sealed class IncomingCommunicationProcessor
                 // At most 500 characters with the line that names the email (NotificationService.MaxBodyLength): the request first, it must not be cut.
                 (leftRequestId is { } left ? $"Part of it may be on request {left:D}: withdraw what does not belong there. " : string.Empty)
                 + (missingFiles > 0 ? $"Up to {missingFiles} file(s) of it are not stored. " : string.Empty)
-                + "The email is filed, but starts no review by itself: it may belong to a protected record, has too many files or an attachment that "
-                + "is no file, or its reply could not be accepted. Create its request by hand if it needs one. Further ones of this sender "
-                + "are told again only after a day."),
+                + (recordToRepair is { } record
+                    ? $"The email is filed, but starts no review: the regarding of {record.Table} {record.Id:D} has a record type but no record. "
+                    + "Complete or clear it, then create the email's request by hand if it needs one. "
+                    : "The email is filed, but starts no review by itself: it may belong to a protected record, has too many files or an attachment that "
+                    + "is no file, or its reply could not be accepted. Create its request by hand if it needs one. ")
+                + "Further ones of this sender are told again only after a day."),
             InboundAlert.MessageGone => (
                 "Inbound email not finished",
                 "An inbound email is in Spaarke, but its processing did not finish: its message left the mailbox before that. Its files, "

@@ -61,6 +61,7 @@ jest.mock('@azure/msal-browser', () => ({
 }));
 
 import { OfficeNaaStrategy } from '../src/strategies/OfficeNaaStrategy';
+import { serverError } from './fixtures/msalErrors';
 
 const realMsal = jest.requireActual<typeof import('@azure/msal-browser')>('@azure/msal-browser');
 
@@ -125,6 +126,19 @@ describe('OfficeNaaStrategy — silent only, the user gesture and the account ch
     sessionStorage.clear();
   });
 
+  it('passes the account as loginHint but never writes the sign-in name to the console', async () => {
+    installOffice('naa');
+    naaInstance.getAllAccounts.mockReturnValue([account(T2, 'user@spaarke')]);
+    naaInstance.acquireTokenSilent.mockRejectedValue(new realMsal.InteractionRequiredAuthError('interaction_required'));
+
+    await strategy().acquire();
+
+    expect(naaInstance.acquireTokenPopup).toHaveBeenCalledWith(expect.objectContaining({ loginHint: 'user@spaarke' }));
+    const logged = [console.info, console.warn, console.error].flatMap(fn => (fn as jest.Mock).mock.calls);
+    expect(JSON.stringify(logged)).toContain('(hint)');
+    expect(JSON.stringify(logged)).not.toContain('user@spaarke');
+  });
+
   describe('requireSilentOnly', () => {
     it('under NAA: a failed silent step makes no interactive call and returns the no-token result', async () => {
       installOffice('naa');
@@ -154,7 +168,7 @@ describe('OfficeNaaStrategy — silent only, the user gesture and the account ch
       installOffice('naa');
       naaInstance.getAllAccounts.mockReturnValue([account(T2, 'user@spaarke')]);
       naaInstance.acquireTokenSilent.mockRejectedValue(
-        new realMsal.ServerError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
+        serverError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
       );
 
       const s = strategy({ requireSilentOnly: true });
@@ -213,7 +227,7 @@ describe('OfficeNaaStrategy — silent only, the user gesture and the account ch
         new realMsal.InteractionRequiredAuthError('interaction_required')
       );
       naaInstance.acquireTokenPopup.mockRejectedValue(
-        new realMsal.ServerError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
+        serverError('invalid_request', 'AADSTS700046: Invalid Reply Address.')
       );
       pcaInstance.getAllAccounts.mockReturnValue([account(T2, 'user@spaarke')]);
       pcaInstance.acquireTokenSilent.mockResolvedValue({ accessToken: freshJwt(), expiresOn: null });

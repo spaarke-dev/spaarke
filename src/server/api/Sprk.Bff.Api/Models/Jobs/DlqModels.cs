@@ -88,6 +88,11 @@ public class DlqMessage
 public class DlqJobInfo
 {
     /// <summary>
+    /// When the job was first made. A message that is sent again keeps it.
+    /// </summary>
+    public DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>
     /// The job ID.
     /// </summary>
     public Guid JobId { get; init; }

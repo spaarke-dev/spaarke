@@ -347,7 +347,8 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
     // ── Whose values may be copied ────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The team or user the row will belong to, once the owner answer covers the source; or the refusal.</summary>
+    /// <summary>Who the row will belong to, once the owner answer covers the source: the answered team for a new row, its stored owner for a
+    /// stored one; or the refusal.</summary>
     private FilingParentFill? OwnerOf(
         InvariantRow row, MappingSourceRecord source, IReferenceSnapshot refs, out EntityReference? owner)
     {
@@ -434,6 +435,19 @@ internal sealed class FieldMappingFromFilingParentJudgment
              && rule.MappingType is CreateTimeFieldMapping.MappingTypeConcat or CreateTimeFieldMapping.MappingTypeTemplate)
         && !MappingFloor.Holds(_table, rule.TargetField)
         && NeverFilledOnAnyRow(rule.TargetField, plan) is null;
+
+    /// <summary>The tables a rule can copy from: those <see cref="FindSource"/> takes a source of, in ordinal order.</summary>
+    internal IReadOnlyList<string> SourceTables =>
+    [
+        .. _owner.Lookups.Where(l => !OwnershipLookups.IsSecureOnly(_table, l.Column) && !_partyTables.Contains(l.Target))
+            .Select(l => l.Target).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal),
+    ];
+
+    /// <summary>Why no rule fills <paramref name="target"/> on any row, the fixed floor and the columns that file a row included, in the order a
+    /// row is judged; null when one may.</summary>
+    internal string? WhyNeverFilled(string target, MappingPlan plan) =>
+        MappingFloor.Refusal(_table, target) ?? NeverFilledOnAnyRow(target, plan) ?? MappingFloor.ProtectedReason(_table, target)
+        ?? (FilingParentMapping.IsFilingColumn(_table, target) ? FieldMappingReason.ValueWouldRefile : null);
 
     /// <summary>Why a load never fills <paramref name="target"/>, whatever the row; null when it may. Beside the fixed floor, which has its
     /// own reasons (<see cref="MappingFloor"/>).</summary>

@@ -416,6 +416,26 @@ describe('dispatchConsumer SSE → workspace-channel bridging', () => {
     expect(JSON.stringify(events)).not.toContain('boom');
   });
 
+  it.each([
+    [
+      'the code of an error chunk',
+      () => sseResponse(['{"type":"error","error":"boom","errorCode":"dispatch.files-required"}']),
+      'dispatch.files-required',
+    ],
+    ['no code when an error chunk has none', () => sseResponse(['{"type":"error","error":"boom"}']), undefined],
+    [
+      'the code of a refused request',
+      () => problemResponse(404, 'dispatch.binding-not-found'),
+      'dispatch.binding-not-found',
+    ],
+  ])('rejects with %s', async (_name, response, code) => {
+    const { publish } = makePublishSpy();
+    mockFetch.mockResolvedValueOnce(response());
+    const error = await makeDispatcher(publish)(BINDING_ID).catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ name: 'DispatchFailedError', code });
+    expect((error as Error).message).not.toContain('boom');
+  });
+
   it('HTTP non-OK surfaces the ADR-019 errorCode, publishes declined, rejects', async () => {
     const { publish, events } = makePublishSpy();
     const dispatchConsumer = makeDispatcher(publish);
