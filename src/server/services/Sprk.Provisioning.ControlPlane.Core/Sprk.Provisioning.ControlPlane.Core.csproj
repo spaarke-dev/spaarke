@@ -275,8 +275,8 @@
   </ItemGroup>
 
   <!-- Task 124 (Wave G-2): the 7 canonical AI Search index JSON schemas,
-       embedded verbatim (byte-identical, checksum-verified at copy time)
-       from infrastructure/ai-search/*.json so the L2 App Service publish
+       linked from infrastructure/ai-search/ (never copied: a copy here fell
+       behind the originals) so the L2 App Service publish
        output is self-contained (no repo-checkout dependency at runtime,
        unlike the retired DeployAllIndexesScriptProvisioner's local-path
        script read). Explicit <LogicalName> (rather than relying on the SDK's
@@ -286,7 +286,8 @@
        project-header comment above) — SearchIndexClientProvisioner.LoadAndStripSchema
        reads by this exact logical name. -->
   <ItemGroup>
-    <EmbeddedResource Include="Handlers\AiSearchIndex\IndexSchemas\*.json">
+    <EmbeddedResource Include="..\..\..\..\infrastructure\ai-search\spaarke-*.json"
+                      Link="Handlers\AiSearchIndex\IndexSchemas\%(Filename)%(Extension)">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AiSearchIndex.IndexSchemas.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
 
