@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
-| **Next action** | mcp-r3's memory test 06:00Z to 07:00Z (it asks first); the after 07:00Z the word to specialist-legal-agents (ten reviews), intake (NDA) and then ai-consolidation (one chat delete) |
+| **Next action** | mcp-r3's memory test 06:00Z to 07:00Z (OK given 05:58Z, start 06:00Z); after its end message the word to specialist-legal-agents (ten reviews), intake (NDA) and then ai-consolidation (one chat delete) |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -84,7 +84,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest from `e25dd1a715` (2026-12-26): CommunicationActions 1.3.36, CommunicationConversationPanel 1.18.21, CommunicationMessageActions 1.0.15, SemanticSearchControl 1.1.103; CommunicationTimeline 1.0.17 from `aee6f64718`; FormWizardHost 1.0.2 from `4b9813e656` (2026-12-28 11:52Z) | Previous solution version; live files `pcf\*-build102-round` |
 
-## Open for the owner (survey of the sessions, 2026-12-30 05:52Z; next check compares with it)
+## Open for the owner (survey of the sessions, 2026-12-30 05:59Z; next check compares with it)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6. Security details stay in the session that asked: this file is public.
 
@@ -107,8 +107,8 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 28. spa-r4: bell every 5 minutes (#4938) and message threads (#4947) answered, both live on the dev portal; its check of #4947 is running.
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: PC restart: the hang has eased, it now suggests waiting; nothing to decide. My two-hourly check is session-only: after a restart look at CronList.
 
-25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, told 05:52Z. messaging the same for #4952; its test Message on dev stays open. rre-601: done, can be archived.
-30. ai-consolidation: ADR-052 exception ANSWERED yes, #4928 merged; nothing open.
+25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: look at the empty "Held e-mails" view on dev. Its merge question (#4940) is covered by root CLAUDE.md section 6, and it is merged (`e33aa4b318`). messaging `local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`: auto-merge for #4952 asked again after the rule was named (recommend yes; no second message from me), and its test Message on dev. rre-601: done, can be archived.
+30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW: two checks that need the owner: a second person in the same browser profile (#4901), a source withdrawn and given back. uac-r2 asked 05:55Z whether the ACME cut waits for them.
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: NEW: six sign-in steps in an incognito window (about 5 minutes; needed before library 2.2.0 goes anywhere else, ACME included). Then: the sign-in screen for 18 older pages, and the go for 2.2.0.
 31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).
