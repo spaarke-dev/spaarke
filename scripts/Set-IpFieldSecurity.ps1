@@ -64,7 +64,11 @@
           1. everyone who has Read on sprk_ipright by any role, own or through a team, can read both columns of the target;
           2. nobody of a reserved business unit has Read on sprk_ipright.
         IpRightTypeAndParent asks a third: nobody holds Create, Write or Delete on sprk_ipfilingtype_ref, by any role, own or through a team,
-        except System Administrators and the application users that the run names. The dry run shows the same count as not yet met.
+        except System Administrators, the application users that the run names, and an application user whose every such right comes from
+        the platform's own roles Service Writer, Service Deleter or System Customizer. These are counted per role in one INFO line. One other
+        role that gives one of the rights is a FAIL, and so are an account that is not known to be a person or an application user, and roles
+        that cannot be read. System Customizer is known by its role template id, the other two by their exact name and by being managed; the copy
+        of a role in a business unit counts as its root role. The dry run shows the same counts as not yet met.
       Part 2, per role: the platform answers that every enabled holder, directly or through a team, who is not a System Administrator can
         read each column. A role without such a holder is reported as "NOT CHECKED: no holder", and Read is not asked for it.
     EXIT CODES of -Verify:
@@ -73,6 +77,9 @@
       3  no FAIL, but at least one role was not checked. Required next: -Verify again, with no FAIL, before the first IP role is given in
          the environment; then assign the first holders of both IP roles together, and run the full -Verify with exit code 0 before
          either of them works with the role. If it fails, both roles are taken back.
+
+    THE ACCESS TOKEN: -Apply refuses, with exit code 1 and before it reads or writes anything, while the token has less than 30 minutes left or
+    when its expiry cannot be read. Run 'az logout', then 'az login', and start again. -Verify, the dry run and -Revert do not ask it.
 
     ORDER, per target: deploy the build the target needs -> dry run, every precondition OK -> the owner's go -> -Apply with the
     confirmation switch -> -Verify. IpRenewalRow comes after the key removal. While a column is being secured, only a System Administrator
@@ -138,7 +145,7 @@
     States that the BFF is stopped while -Apply runs. -Apply needs it unless every BFF application user holds System Administrator.
 
 .PARAMETER Apply
-    Write mode. Without it the script never writes.
+    Write mode. Without it the script never writes. Needs an access token with at least 30 minutes left.
 
 .PARAMETER Verify
     Read-only check: exit code 0, 1 (names each gap) or 3 (no gap, but an IP role has no holder to ask); see EXIT CODES above. Cannot be

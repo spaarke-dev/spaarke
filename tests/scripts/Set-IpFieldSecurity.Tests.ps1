@@ -88,6 +88,12 @@ BeforeAll {
             Rights = [System.Collections.Generic.List[object]]::new()
             # The filing types' own privileges as the metadata names them; what the platform answers for a user who holds one of them.
             TypePrivileges = @('Create', 'Read', 'Write', 'Delete' | ForEach-Object { @{ Name = "prv$($_)sprk_ipfilingtype_ref"; PrivilegeType = $_ } }); TypeHeld = $null
+            # The root roles by id, with what each gives on the filing types. A person's Roles and TeamRoles name them; 'copy:<id>' is the copy of a business unit.
+            RootRoles = @{
+                writer = @{ name = 'Service Writer'; ismanaged = $true; Gives = @('Create', 'Write') }; deleter = @{ name = 'Service Deleter'; ismanaged = $true; Gives = @('Delete') }
+                customizer = @{ name = 'System Customizer'; ismanaged = $true; _roletemplateid_value = '119f245c-3cc8-4b62-b31c-d1a046ced15d'; Gives = @('Create', 'Read', 'Write', 'Delete') }
+                plain = @{ name = 'Role Without'; ismanaged = $false; Gives = @('Read') }; other = @{ name = 'Role With'; ismanaged = $false; Gives = @('Write') }
+            }
         }
         # Every user of the environment: the unit, whether disabled, whether any role gives Read on the right, and what any role gives on the filing types.
         $w.People = [System.Collections.Generic.List[object]]@(
@@ -112,6 +118,12 @@ BeforeAll {
         $w
     }
 
+    # A made-up token without a signature. -Minutes: how long it still lives; $null leaves the claim out.
+    function script:New-TestToken($Minutes, $Expiry) {
+        $claims = @{ aud = 'claim-content' }
+        if ($null -ne $Expiry) { $claims.exp = $Expiry } elseif ($null -ne $Minutes) { $claims.exp = [DateTimeOffset]::UtcNow.AddMinutes($Minutes).ToUnixTimeSeconds() }
+        "test-token.$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($claims | ConvertTo-Json -Compress))).TrimEnd('=').Replace('+', '-').Replace('/', '_')).none"
+    }
     function script:Invoke-Script([string]$Target, [hashtable]$Extra = @{}, [switch]$NoOntologyWriter) {
         $arguments = @{ EnvironmentUrl = 'https://example.crm.dynamics.com'; BffApplicationIds = @($script:BffAppId); Target = $Target }
         if ($Target -in 'IpRightStatus', 'IpRightBaseDates', 'IpRightTypeAndParent', 'IpRightLastChangedBy' -and -not $NoOntologyWriter) { $arguments.OntologyWriterApplicationId = $script:OntologyAppId }
@@ -121,6 +133,7 @@ BeforeAll {
         $failure = $null
         try { & $script:EntryPoint @arguments 6>&1 2>&1 | ForEach-Object { $stream.Add($_) }; $code = $LASTEXITCODE } catch { $failure = $_.Exception.Message; $code = -1 }
         $output = $stream | Out-String -Width 4000
+        $output | Should -Not -Match 'test-token|claim-content' -Because 'the output holds nothing of the token'
         foreach ($name in $script:Identities) { $output | Should -Not -Match ([regex]::Escape($name)) -Because 'the output holds counts, never identities' }
         [pscustomobject]@{ ExitCode = $code; Output = $output; Error = $failure }
     }
@@ -140,7 +153,7 @@ AfterAll {
 
 Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
     BeforeEach {
-        Mock az { 'test-token' }
+        Mock az { New-TestToken 60 }
         Mock pwsh { $c = $global:IpFieldSecurityTestWorld.RowCheck; $global:LASTEXITCODE = $c.Exit; $c.Out }
         Mock Start-Sleep { }
         Mock Invoke-RestMethod {
@@ -214,7 +227,10 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         $found = switch ($Matches[1]) { $w.BffAppId { $w.Bff } }
                         return @{ value = @(if ($found) { & $row @{ systemuserid = $found; fullname = (& $userName $found) } }) }
                     }
-                    '^systemusers\?.*filter=isdisabled eq false$' { return @{ value = @($w.People | Where-Object { -not $_.Disabled } | ForEach-Object { & $row @{ systemuserid = $_.Id; applicationid = $_.App; _businessunitid_value = $_.Unit } }) } }
+                    '^systemusers\?.*filter=isdisabled eq false$' { return @{ value = @($w.People | Where-Object { -not $_.Disabled } | ForEach-Object {
+                                    $user = @{ systemuserid = $_.Id; applicationid = $_.App; accessmode = $(if ($_.ContainsKey('Mode')) { $_.Mode } else { 0 }); _businessunitid_value = $_.Unit }
+                                    if ($_.NoApplicationAnswer) { $user.Remove('applicationid') }
+                                    & $row $user }) } }
                     '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrieveUserSetOfPrivilegesByNames\(PrivilegeNames=@p1\)\?@p1=\["prvReadsprk_IPRight"\]$' {
                         $who = $Matches[1]
                         return & $row @{ RolePrivileges = @(if (@($w.People | Where-Object { $_.Id -eq $who }).Read) { $w.Held | ForEach-Object { & $row $_ } }) }
@@ -229,6 +245,22 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                     '^roles\(System Administrator\)/systemuserroles_association' {
                         return @{ value = @(& $row @{ systemuserid = $w.Admin; fullname = 'Alice Admin'; applicationid = $null; isdisabled = $false }
                                 if ($w.BffAdmin) { & $row @{ systemuserid = $w.Bff; fullname = 'Bea Backend'; applicationid = 'x'; isdisabled = $false } }) }
+                    }
+                    '^systemusers\(([0-9a-f-]+)\)/systemuserroles_association\?\$select=roleid,_parentrootroleid_value$' {
+                        $who = $Matches[1]
+                        return @{ value = @(($w.People | Where-Object { $_.Id -eq $who }).Roles | Where-Object { $_ } | ForEach-Object { & $row @{ roleid = $_; _parentrootroleid_value = $(if ($_ -ne 'rootless') { $_ -replace '^copy:', '' }) } }) }
+                    }
+                    '^systemusers\(([0-9a-f-]+)\)/teammembership_association\?\$select=teamid$' {
+                        $who = $Matches[1]
+                        return @{ value = @(($w.People | Where-Object { $_.Id -eq $who }).TeamRoles | Where-Object { $_ } | ForEach-Object { & $row @{ teamid = "with-$_" } }) }
+                    }
+                    '^teams\(with-([^)]+)\)/teamroles_association\?\$select=roleid,_parentrootroleid_value$' { return @{ value = @(& $row @{ roleid = $Matches[1]; _parentrootroleid_value = $Matches[1] -replace '^copy:', '' }) } }
+                    '^roles\(([^)]+)\)\?\$select=roleid,name,ismanaged,_roletemplateid_value,_parentrootroleid_value$' {
+                        $role = $w.RootRoles[$Matches[1]]
+                        return & $row @{ roleid = $Matches[1]; name = $role.name; ismanaged = $role.ismanaged; _roletemplateid_value = $role._roletemplateid_value; _parentrootroleid_value = $(if ($role.ContainsKey('Root')) { $role.Root } else { $Matches[1] }) }
+                    }
+                    '^roles\(([^)]+)\)/roleprivileges_association\?\$select=name$' {
+                        return @{ value = @(& $row @{ name = 'prvReadAccount' }; $w.RootRoles[$Matches[1]].Gives | ForEach-Object { & $row @{ name = $(if ($_ -ne 'nameless') { "prv$($_)sprk_ipfilingtype_ref" }) } }) }
                     }
                     '^systemusers\(([0-9a-f-]+)\)/systemuserroles_association' {
                         return @{ value = @(& $row @{ name = 'Another role'; _roletemplateid_value = $null }
@@ -1001,6 +1033,55 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
         }
     }
 
+    Context 'the access token: -Apply needs one with at least 30 minutes left' {
+        It '<Name>: -Apply refuses and reads and writes nothing: <Case> (must fire)' -ForEach @(
+            foreach ($t in $script:TargetCases) {
+                @{ Name = $t.Name; Case = '29 minutes left'; Minutes = 29; Pattern = 'the access token has less than 30 minutes left' }
+                @{ Name = $t.Name; Case = 'no expiry in it'; Minutes = $null; Pattern = 'when the access token expires could not be read' }
+            }
+            @{ Name = 'IpRightStatus'; Case = 'expired'; Minutes = -5; Pattern = 'the access token has less than 30 minutes left' }
+            @{ Name = 'IpRightStatus'; Case = 'an expiry that is no number'; Expiry = '2099-01-01'; Pattern = 'when the access token expires could not be read' }
+            @{ Name = 'IpRightStatus'; Case = 'no JSON Web Token'; Raw = 'test-token'; Pattern = 'when the access token expires could not be read' }
+            @{ Name = 'IpRightStatus'; Case = 'a part that cannot be decoded'; Raw = 'test-token.!.none'; Pattern = 'when the access token expires could not be read' }
+        ) {
+            $token = if ($Raw) { $Raw } else { New-TestToken $Minutes $Expiry }
+            Mock az { $token }.GetNewClosure()
+            $w = Reset-World $Name 'Before'
+            $r = Invoke-Apply $Name
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "REFUSED: $Pattern; -Apply needs a token with at least 30 minutes left\. Nothing was written\."
+            $r.Output | Should -Match "run 'az logout', then 'az login', and run this command again"
+            $w.Writes.Count | Should -Be 0
+            Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+        }
+        It '<Name>: -Apply goes on with 31 minutes left (must not fire)' -ForEach $script:TargetCases {
+            Mock az { New-TestToken 31 }
+            $w = Reset-World $Name 'Before'
+            $r = Invoke-Apply $Name
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Not -Match 'az logout'
+            $w.Writes.Count | Should -BeGreaterThan 0
+        }
+        It '<Case> does not ask it: 29 minutes, or a token that cannot be read (must not fire)' -ForEach @(
+            @{ Case = '-Verify'; State = 'Locked'; Extra = @{ Verify = $true }; Done = 'PASS:|NOT COMPLETE' }
+            @{ Case = 'the dry run'; State = 'Before'; Extra = @{}; Done = 'DRY RUN complete' }
+            @{ Case = '-Revert'; State = 'Locked'; Extra = @{ Revert = $true }; Done = 'DRY RUN complete' }
+            @{ Case = '-Revert -Apply'; State = 'Locked'; Extra = @{ Revert = $true; Apply = $true }; Done = 'REVERTED:' }
+        ) {
+            foreach ($t in 'IpRightStatus', 'IpRightTypeAndParent') {
+                foreach ($token in (New-TestToken 29), 'test-token') {
+                    Mock az { $token }.GetNewClosure()
+                    $w = Reset-World $t $State; $w.AllowWrites = [bool]$Extra.Apply
+                    $r = Invoke-Script $t $Extra
+                    $r.ExitCode | Should -Be 0
+                    $r.Output | Should -Match $Done
+                    $r.Output | Should -Not -Match 'az logout'
+                }
+            }
+        }
+    }
+
     Context 'the filing types: only System Administrators and the named application users create, change or delete one' {
         BeforeAll {
             function script:Invoke-TypeRun([hashtable]$Extra = @{ Verify = $true }) {
@@ -1010,7 +1091,8 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 $global:IpFieldSecurityTestWorld.Writes.Count | Should -Be 0
                 $r
             }
-            $script:TypeOk = 'OK\s+0 enabled users hold Create, Write or Delete on sprk_ipfilingtype_ref, except System Administrators and the application users that this run names'
+            $script:OtherAppId = '00000000-0000-4000-8000-000000000051'
+            $script:TypeOk = 'OK\s+0 enabled users hold Create, Write or Delete on sprk_ipfilingtype_ref, except System Administrators, the application users that this run names(\r|\n|$)'
         }
         It '-Verify passes while only a System Administrator and the BFF hold one (must not fire); the Ontology writer is named, too' {
             $w = Reset-World 'IpRightTypeAndParent' 'Locked'
@@ -1025,14 +1107,14 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             @{ Case = 'a person with Write'; Change = { param($w) $w.People[2].Types = @('Write') }; People = 1; Apps = 0 }
             @{ Case = 'a person with Delete'; Change = { param($w) $w.People[2].Types = @('Delete') }; People = 1; Apps = 0 }
             @{ Case = 'a person without Read on a right'; Change = { param($w) $w.People[5].Types = @('Write') }; People = 1; Apps = 0 }
-            @{ Case = 'an application user that the run does not name'; Change = { param($w) $w.People[5].Types = @('Write'); $w.People[5].App = 'x' }; People = 1; Apps = 1 }
-            @{ Case = 'two people and an unnamed application user'; Change = { param($w) foreach ($i in 2, 4, 5) { $w.People[$i].Types = @('Write', 'Delete') }; $w.People[5].App = 'x' }; People = 3; Apps = 1 }
+            @{ Case = 'an application user that the run does not name'; Change = { param($w) $w.People[5].Types = @('Write'); $w.People[5].App = '00000000-0000-4000-8000-000000000051'; $w.People[5].Roles = @('other') }; People = 1; Apps = 1 }
+            @{ Case = 'two people and an unnamed application user'; Change = { param($w) foreach ($i in 2, 4, 5) { $w.People[$i].Types = @('Write', 'Delete') }; $w.People[5].App = '00000000-0000-4000-8000-000000000051'; $w.People[5].Roles = @('other') }; People = 3; Apps = 1 }
             @{ Case = 'the last user, on the second page'; Change = { param($w) $w.People[5].Types = @('Write'); $w.Paged = '^systemusers\?.*isdisabled eq false' }; People = 1; Apps = 0 }
         ) {
             $w = Reset-World 'IpRightTypeAndParent' 'Locked'; & $Change $w
             $r = Invoke-TypeRun
             $r.ExitCode | Should -Be 1
-            $r.Output | Should -Match "FAIL\s+$People enabled user\(s\), $Apps of them application user\(s\), hold Create, Write or Delete on sprk_ipfilingtype_ref; only System Administrators and the application users that this run names may"
+            $r.Output | Should -Match "FAIL\s+$People enabled user\(s\), $Apps of them application user\(s\), hold Create, Write or Delete on sprk_ipfilingtype_ref; only System Administrators, the application users that this run names, and an application user by Service Writer, Service Deleter or System Customizer alone may"
             $r.Output | Should -Match 'FAIL \(1\):'
             $r.Output | Should -Not -Match $script:TypeOk
         }
@@ -1066,6 +1148,115 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.ExitCode | Should -Be 0
             $r.Output | Should -Match "INFO\s+$Pattern[^\r\n]*\(not yet met: -Verify requires it\)"
             $r.Output | Should -Match 'DRY RUN complete'
+            $r.Output | Should -Not -Match '(?m)^\s+FAIL\s'
+        }
+        It 'an application user passes by the platform''s own roles alone and is counted per role: <Case> (must not fire)' -ForEach @(
+            @{ Case = 'Service Writer'; Types = @('Create', 'Write'); Roles = @('writer'); Count = 'Service Writer 1, Service Deleter 0, System Customizer 0' }
+            @{ Case = 'Service Deleter'; Types = @('Delete'); Roles = @('deleter'); Count = 'Service Writer 0, Service Deleter 1, System Customizer 0' }
+            @{ Case = 'System Customizer'; Types = @('Create', 'Write', 'Delete'); Roles = @('customizer'); Count = 'Service Writer 0, Service Deleter 0, System Customizer 1' }
+            @{ Case = 'two of them, and a role that gives only Read'; Types = @('Create', 'Write', 'Delete'); Roles = @('writer', 'deleter', 'plain'); Count = 'Service Writer 1, Service Deleter 1, System Customizer 0' }
+            @{ Case = 'through a team'; Types = @('Create', 'Write'); TeamRoles = @('writer'); Count = 'Service Writer 1, Service Deleter 0, System Customizer 0' }
+            @{ Case = 'the copy of a business unit, own and through a team'; Types = @('Create', 'Write'); Roles = @('copy:writer'); TeamRoles = @('copy:writer'); Count = 'Service Writer 1, Service Deleter 0, System Customizer 0' }
+            @{ Case = 'System Customizer under another name, by its template id'; Types = @('Write'); Roles = @('customizer'); Change = { param($w) $w.RootRoles.customizer.name = 'Anpassung'; $w.RootRoles.customizer.ismanaged = $false }; Count = 'Service Writer 0, Service Deleter 0, System Customizer 1' }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.People[5].App = $script:OtherAppId; $w.People[5].Types = $Types; $w.People[5].Roles = $Roles; $w.People[5].TeamRoles = $TeamRoles
+            if ($Change) { & $Change $w }
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match "INFO\s+1 application user\(s\) hold Create, Write or Delete on sprk_ipfilingtype_ref by the platform's own roles only: $Count\."
+            $r.Output | Should -Match 'OK\s+0 enabled users hold Create, Write or Delete on sprk_ipfilingtype_ref, except System Administrators, the application users that this run names, and those that hold them by the platform''s own roles only'
+        }
+        It 'the count is one line for all of them, and stays beside a FAIL' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'
+            foreach ($i in 4, 5) { $w.People[$i].App = $script:OtherAppId; $w.People[$i].Types = @('Create', 'Write'); $w.People[$i].Roles = @('writer') }
+            $w.People[5].Types = @('Create', 'Write', 'Delete'); $w.People[5].Roles = @('writer', 'customizer'); $w.People[2].Types = @('Write')
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'INFO\s+2 application user\(s\) hold [^\r\n]*: Service Writer 2, Service Deleter 0, System Customizer 1\.'
+            @([regex]::Matches($r.Output, 'platform''s own roles only')).Count | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+1 enabled user\(s\), 0 of them application user\(s\), hold'
+        }
+        It 'an application user with another role that gives one of the rights is a FAIL: <Case> (must fire)' -ForEach @(
+            @{ Case = 'another role'; Roles = @('other') }
+            @{ Case = 'Service Writer and another role that gives the same right'; Roles = @('writer', 'other') }
+            @{ Case = 'Service Writer, and another role through a team'; Roles = @('writer'); TeamRoles = @('other') }
+            @{ Case = 'a role with the name Service Writer that is not managed'; Roles = @('writer'); Change = { param($w) $w.RootRoles.writer.ismanaged = $false } }
+            @{ Case = 'a role with the name Service Writer whose managed state was not answered'; Roles = @('writer'); Change = { param($w) $w.RootRoles.writer.ismanaged = $null } }
+            @{ Case = 'the copy of an unmanaged role with the name Service Writer'; Roles = @('copy:writer'); Change = { param($w) $w.RootRoles.writer.ismanaged = $false } }
+            @{ Case = 'a managed role with the name in another case'; Roles = @('writer'); Change = { param($w) $w.RootRoles.writer.name = 'service writer' } }
+            @{ Case = 'a role with the name Service Deleter that is not managed'; Roles = @('deleter'); Types = @('Delete'); Change = { param($w) $w.RootRoles.deleter.ismanaged = $false } }
+            @{ Case = 'a managed role with the name System Customizer without the template id'; Roles = @('customizer'); Change = { param($w) $w.RootRoles.customizer._roletemplateid_value = $null } }
+            @{ Case = 'a managed role with the name System Customizer and another template id'; Roles = @('customizer'); Change = { param($w) $w.RootRoles.customizer._roletemplateid_value = '236750cd-45ae-4939-ab12-b24b920ced93' } }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.People[5].App = $script:OtherAppId; $w.People[5].Types = $(if ($Types) { $Types } else { @('Write') }); $w.People[5].Roles = $Roles; $w.People[5].TeamRoles = $TeamRoles
+            if ($Change) { & $Change $w }
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+1 enabled user\(s\), 1 of them application user\(s\), hold Create, Write or Delete on sprk_ipfilingtype_ref;'
+            $r.Output | Should -Not -Match 'platform''s own roles only|OK\s+0 enabled users hold Create, Write or Delete'
+        }
+        It 'an application user whose roles, or the origin of a right, cannot be read or told is a FAIL: <Case> (must fire)' -ForEach @(
+            @{ Case = 'its own roles'; Change = { param($w) $w.FailRead = '/systemuserroles_association\?\$select=roleid' } }
+            @{ Case = 'its own roles without a list'; Change = { param($w) $w.NoList = '/systemuserroles_association\?\$select=roleid' } }
+            @{ Case = 'its teams'; Change = { param($w) $w.FailRead = '/teammembership_association\?\$select=teamid$' } }
+            @{ Case = 'the roles of a team'; Change = { param($w) $w.FailRead = '^teams\(with-plain\)/teamroles_association' } }
+            @{ Case = 'the roles of a team without a list'; Change = { param($w) $w.NoList = '^teams\(with-plain\)/teamroles_association' } }
+            @{ Case = 'a role without its root role'; Change = { param($w) $w.People[5].Roles += 'rootless' } }
+            @{ Case = 'the root role'; Change = { param($w) $w.FailRead = '^roles\(writer\)\?' } }
+            @{ Case = 'a root role without a name'; Change = { param($w) $w.RootRoles.plain.name = $null } }
+            @{ Case = 'a root role that names another root role'; Change = { param($w) $w.RootRoles.writer.Root = 'other' } }
+            @{ Case = 'what another role gives'; Change = { param($w) $w.FailRead = '^roles\(plain\)/roleprivileges_association' } }
+            @{ Case = 'what another role gives, without a list'; Change = { param($w) $w.NoList = '^roles\(plain\)/roleprivileges_association' } }
+            @{ Case = 'a privilege of a role without its name'; Change = { param($w) $w.RootRoles.plain.Gives = @('nameless') } }
+            @{ Case = 'a right that none of its roles gives'; Change = { param($w) $w.People[5].Types = @('Create', 'Write', 'Delete') } }
+            @{ Case = 'no role at all'; Change = { param($w) $w.People[5].Roles = @(); $w.People[5].TeamRoles = @() } }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.People[5].App = $script:OtherAppId; $w.People[5].Types = @('Create', 'Write'); $w.People[5].Roles = @('writer'); $w.People[5].TeamRoles = @('plain')
+            (Invoke-TypeRun).ExitCode | Should -Be 0 -Because 'it passes before the change'
+            & $Change $w
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+1 application user\(s\) hold Create, Write or Delete on sprk_ipfilingtype_ref by roles that could not be read or told, so it is not proved who can'
+            $r.Output | Should -Match 'FAIL \(1\):'
+            $r.Output | Should -Not -Match 'platform''s own roles only|OK\s+0 enabled users hold Create, Write or Delete'
+        }
+        It 'the only other role on the second page is read: own and through a team (must fire)' {
+            foreach ($case in @(@{ Roles = @('writer', 'other') }, @{ Roles = @('writer'); TeamRoles = @('plain', 'other') })) {
+                $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.People[5].App = $script:OtherAppId; $w.People[5].Types = @('Write'); $w.People[5].Roles = $case.Roles; $w.People[5].TeamRoles = $case.TeamRoles
+                $w.Paged = "^systemusers\($($w.Stranger)\)/(systemuserroles_association\?.select=roleid|teammembership_association\?.select=teamid(&|$))"
+                (Invoke-TypeRun).Output | Should -Match 'FAIL\s+1 enabled user\(s\), 1 of them application user\(s\), hold'
+            }
+        }
+        It 'a person with one of the platform''s own roles is a FAIL, own or through a team (must fire)' {
+            foreach ($how in 'Roles', 'TeamRoles') {
+                $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.People[5].Types = @('Create', 'Write'); $w.People[5][$how] = @('writer')
+                $r = Invoke-TypeRun
+                $r.ExitCode | Should -Be 1
+                $r.Output | Should -Match 'FAIL\s+1 enabled user\(s\), 0 of them application user\(s\), hold'
+            }
+        }
+        It 'an account that is not known to be a person or an application user is a FAIL, whatever its role: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the access mode of a support user'; User = @{ Mode = 3 } }
+            @{ Case = 'non-interactive without an application id'; User = @{ Mode = 4 } }
+            @{ Case = 'no access mode in the answer'; User = @{ Mode = $null } }
+            @{ Case = 'an application id that is no id'; User = @{ App = 'x' } }
+            @{ Case = 'an empty application id'; User = @{ App = '00000000-0000-0000-0000-000000000000' } }
+            @{ Case = 'no application id in the answer'; User = @{ NoApplicationAnswer = $true } }
+        ) {
+            $w = Reset-World 'IpRightTypeAndParent' 'Locked'; $w.People[5].Types = @('Create', 'Write'); $w.People[5].Roles = @('writer')
+            foreach ($k in $User.Keys) { $w.People[5][$k] = $User[$k] }
+            $r = Invoke-TypeRun
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+1 enabled user\(s\), 0 of them application user\(s\) and 1 not known to be a person or an application user, hold'
+        }
+        It 'the dry run gives the same counts and goes on' {
+            $w = Reset-World 'IpRightTypeAndParent' 'Before'
+            foreach ($i in 4, 5) { $w.People[$i].App = $script:OtherAppId; $w.People[$i].Types = @('Create', 'Write'); $w.People[$i].Roles = @('writer') }
+            $w.People[4].Types = @('Delete')
+            $r = Invoke-TypeRun @{}
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match 'INFO\s+1 application user\(s\) hold [^\r\n]*: Service Writer 1, Service Deleter 0, System Customizer 0\.'
+            $r.Output | Should -Match 'INFO\s+1 application user\(s\) hold [^\r\n]* by roles that could not be read or told[^\r\n]*\(not yet met: -Verify requires it\)'
             $r.Output | Should -Not -Match '(?m)^\s+FAIL\s'
         }
         It 'no other target asks it' {
