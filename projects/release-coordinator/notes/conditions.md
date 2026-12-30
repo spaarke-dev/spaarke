@@ -139,3 +139,7 @@ Applies to every later master SHA too, whatever project asks for the build. The 
 - **In the same window as the next server build, not on 111** (IP, 2026-12-29, read from the code): a Console from `973580ff5c` or later against the server of 111 saves a right without its filing date, silently (Create IP Right; Right actions, new parent). The same holds for the pages `sprk_createiprightwizard` and `sprk_iprightactions`: never before that server. code-reuse told.
 - **The 14 pages on MSAL 5, on dev only from `f636406ab5` or later, never from `bca7946f89` up to it:** AgentProfile, ApExport, CommunicationReconciliation, DailyBriefing, EmailPage, InvoiceFiles, InvoiceReview, IpAdministration, ProceduresPage, RecordProcedures, RuleReview, RulesBrowser, SmartTodo, `sprk_communicationconversationpage`. A sign-in window abandoned on one of them can block the Sign in button of an older page in the same tab for up to 5 minutes. An ACME cut includes pages: ask code-reuse before naming it.
 - Form controls, MSAL 3 and 4 pages and the add-ins take it at their next normal rebuild.
+
+## ACME cut: one more commit it must contain (uac-r2, through provisioning, 2026-12-30)
+
+ai-consolidation's "fix(chat): the session files cleanup job keeps one wait per timer and signal". Name no cut commit before it is on master; provisioning passes on the SHA from uac-r2. The other open items are unchanged.
