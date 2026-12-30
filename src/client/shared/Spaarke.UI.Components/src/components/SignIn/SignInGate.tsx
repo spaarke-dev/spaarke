@@ -12,7 +12,7 @@
  */
 import * as React from 'react';
 import { FluentProvider } from '@fluentui/react-components';
-import { ensureAuthFromRuntimeConfig } from '@spaarke/auth';
+import { ensureAuthFromRuntimeConfig, getAuthProvider } from '@spaarke/auth';
 import { resolveCodePageTheme, setupCodePageThemeListener } from '../../utils/themeStorage';
 import { mountWizardPage, WizardPageInitializing } from '../../utils/mountWizardPage';
 import { SignInPrompt } from './SignInPrompt';
@@ -31,6 +31,20 @@ export interface SignInGateProps {
 }
 
 const initialiseFromRuntimeConfig = (): Promise<unknown> => ensureAuthFromRuntimeConfig();
+
+/** Longer than a click lets a page open a window (about 5 s in the browsers we support). */
+export const DECLINED_POPUP_HOLD_MS = 6000;
+
+/**
+ * The user goes on without signing in. The page's first requests must not wait for a sign-in window the user left, and
+ * must not open one either: this click would let it through the pop-up blocker. After the hold, requests behave as on any page.
+ */
+function declineSignIn(ready: boolean): void {
+  if (!ready) return; // no auth provider, so there is no window and nothing that could open one
+  const provider = getAuthProvider();
+  provider.stopWaitingForPopup();
+  setTimeout(provider.holdAutomaticPopups(), DECLINED_POPUP_HOLD_MS);
+}
 
 /** Everything before the content; unmounting it ends the probe. */
 function SignInWait({
@@ -54,10 +68,21 @@ function SignInWait({
     if (isAuthenticated) onDone();
   }, [isAuthenticated, onDone]);
 
+  const handleContinue = (): void => {
+    declineSignIn(providerReady);
+    onDone();
+  };
+
   if (isAuthenticated || !signInDue) return <WizardPageInitializing theme={theme} />;
   return (
     <FluentProvider theme={theme} style={{ height: '100%' }}>
-      <SignInPrompt ready={providerReady} onSignedIn={retry} pageName={pageName} onContinue={onDone} label={label} />
+      <SignInPrompt
+        ready={providerReady}
+        onSignedIn={retry}
+        pageName={pageName}
+        onContinue={handleContinue}
+        label={label}
+      />
     </FluentProvider>
   );
 }

@@ -44,6 +44,29 @@ export const AUTH_PROBE_RETRY_DELAYS_MS = [500, 1500, 3000, 5000];
 /** How long after mount the probe asks for a sign-in click while its attempts continue. */
 export const SIGN_IN_PROMPT_AFTER_MS = 9000;
 
+/**
+ * Resolves when the user comes back to this page (the window gets focus, or the tab is shown again), e.g. from a sign-in
+ * window that took longer than the attempts did. `onListen` receives the function that stops listening.
+ */
+function userReturns(onListen: (stop: () => void) => void): Promise<void> {
+  return new Promise(resolve => {
+    const stop = (): void => {
+      window.removeEventListener('focus', back);
+      document.removeEventListener('visibilitychange', shown);
+    };
+    const back = (): void => {
+      stop();
+      resolve();
+    };
+    const shown = (): void => {
+      if (document.visibilityState === 'visible') back();
+    };
+    window.addEventListener('focus', back);
+    document.addEventListener('visibilitychange', shown);
+    onListen(stop);
+  });
+}
+
 /** How often to look for the auth provider while initialisation is still creating it. */
 const PROVIDER_POLL_MS = 100;
 
@@ -110,8 +133,7 @@ export interface AuthProbeState {
  * Probes `getAuthProvider().getAccessToken()` once at mount, retrying with
  * backoff (see {@link AUTH_PROBE_RETRY_DELAYS_MS}) while it returns an empty
  * token (or throws). `isAuthenticated` becomes `true` as soon as any attempt
- * yields a non-empty token; it stays `false` once retries are exhausted (a
- * subsequent remount — e.g. a page reload — starts a fresh probe).
+ * yields a non-empty token.
  *
  * `signInDue` flips to `true` when the last attempt has failed (#4110) or after
  * SIGN_IN_PROMPT_AFTER_MS, whichever is first (#4627). Silent
@@ -123,6 +145,9 @@ export interface AuthProbeState {
  * rescue a slow first load, one of them may open the page load's one automatic
  * popup, and one that succeeds replaces the button. A click does not wait for them (`@spaarke/auth` lets it
  * take over).
+ *
+ * After the last attempt a new round starts each time the user comes back to the page: a sign-in window can take
+ * longer than the attempts (slow MFA), and the sign-in completed there must open the page without another click (#4113).
  *
  * UI-gating flag only — NEVER the token itself. Downstream BFF calls MUST
  * continue to acquire fresh tokens per-request via `authenticatedFetch` /
@@ -150,25 +175,28 @@ export function useAuthProbe({ initialise, label, promptAfterFirstFailure = fals
     const delays = run === 0 ? AUTH_PROBE_RETRY_DELAYS_MS : [];
     const promptTimer = setTimeout(() => setSignInDue(true), SIGN_IN_PROMPT_AFTER_MS);
 
-    const probeAuth = async (): Promise<void> => {
+    let stopListening: () => void = () => undefined;
+
+    /** One round of attempts; true when one gave a token. */
+    const attemptAll = async (): Promise<boolean> => {
       for (let attempt = 0; attempt <= delays.length; attempt++) {
-        if (isCancelled()) return;
+        if (isCancelled()) return false;
         try {
           // Inside the try: a provider that failed to initialise throws here, and must still end
           // in `signInDue` (the sign-in prompt) rather than an unhandled rejection and a spinner.
           await waitForAuthProvider(() => initialiseRef.current(), isCancelled);
-          if (isCancelled()) return;
+          if (isCancelled()) return false;
           setProviderReady(true);
           const accessToken = await getAuthProvider().getAccessToken();
-          if (isCancelled()) return;
+          if (isCancelled()) return false;
           if (accessToken) {
             clearTimeout(promptTimer);
             setSignInDue(false);
             setIsAuthenticated(true);
-            return;
+            return true;
           }
         } catch (err) {
-          if (isCancelled()) return;
+          if (isCancelled()) return false;
           console.warn(`[${label}] Auth probe attempt failed:`, err);
         }
         if (promptAfterFirstFailure) setSignInDue(true);
@@ -178,10 +206,14 @@ export function useAuthProbe({ initialise, label, promptAfterFirstFailure = fals
         }
       }
 
-      if (!isCancelled()) {
+      return false;
+    };
+
+    const probeAuth = async (): Promise<void> => {
+      while (!(await attemptAll()) && !isCancelled()) {
         console.warn(`[${label}] Auth probe exhausted all retries — no token acquired. isAuthenticated remains false.`);
-        setIsAuthenticated(false);
         setSignInDue(true);
+        await userReturns(stop => (stopListening = stop));
       }
     };
 
@@ -189,6 +221,7 @@ export function useAuthProbe({ initialise, label, promptAfterFirstFailure = fals
 
     return () => {
       cancelled = true;
+      stopListening();
       clearTimeout(promptTimer);
     };
   }, [run, label, promptAfterFirstFailure]);

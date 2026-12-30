@@ -378,6 +378,43 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
     expect(popups).toHaveLength(1);
   });
 
+  it('the user abandons the popup and goes on without signing in: nobody keeps waiting for it', async () => {
+    const { provider } = await signedOutProvider();
+    const pageLoad = provider.getAccessToken();
+    await until(() => !!popups[0]?.url, 'the page-load popup');
+    if (!V5) {
+      popups[0].close();
+      expect(await pageLoad).toBe('');
+    }
+    const click = provider.signInInteractive();
+    const opened = V5 ? 2 : popups.length + 1;
+    await until(() => !!popups[opened - 1]?.url, "the click's popup");
+
+    provider.stopWaitingForPopup();
+
+    expect(await click).toEqual({ ok: false, failure: 'failed' });
+    expect(await pageLoad).toBe('');
+    // A new request runs its silent steps and answers; it neither joins the old popup nor opens another.
+    expect(await provider.getAccessToken()).toBe('');
+    expect(popups).toHaveLength(opened);
+
+    // The user finishes in that window after all: the next request finds the sign-in.
+    completeSignIn(popups[opened - 1], USER);
+    await until(() => provider.popupInProgress() === null, 'the popup to end');
+    expect(await provider.getAccessToken()).toBe(accessTokenFor(USER));
+  });
+
+  it('stopWaitingForPopup() leaves a silent run alone when no popup is open', async () => {
+    const { provider } = await signedOutProvider();
+    const release = provider.holdAutomaticPopups();
+    const silent = provider.getAccessToken();
+    provider.stopWaitingForPopup();
+    expect(provider.getAccessToken()).toStrictEqual(expect.any(Promise));
+    expect(await silent).toBe('');
+    expect(popups).toHaveLength(0);
+    release();
+  });
+
   it('while the host holds automatic popups, getAccessToken() stays silent and a click still works', async () => {
     const { provider, strategy } = await signedOutProvider();
     const release = provider.holdAutomaticPopups();

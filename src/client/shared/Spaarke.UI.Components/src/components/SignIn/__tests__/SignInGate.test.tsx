@@ -10,6 +10,7 @@ const mockProvider = {
   signInInteractive: jest.fn(),
   holdAutomaticPopups: jest.fn(() => jest.fn()),
   popupInProgress: jest.fn(() => null),
+  stopWaitingForPopup: jest.fn(),
 };
 let mockHasProvider = false;
 const mockEnsureAuth = jest.fn();
@@ -21,7 +22,7 @@ jest.mock('@spaarke/auth', () => ({
   ensureAuthFromRuntimeConfig: () => mockEnsureAuth(),
 }));
 
-import { mountPageWithSignIn, SignInGate, type SignInGateProps } from '../SignInGate';
+import { DECLINED_POPUP_HOLD_MS, mountPageWithSignIn, SignInGate, type SignInGateProps } from '../SignInGate';
 import { AUTH_PROBE_RETRY_DELAYS_MS, SIGN_IN_PROMPT_AFTER_MS } from '../useAuthProbe';
 
 const mounted = jest.fn();
@@ -154,8 +155,79 @@ it('still opens the page when beforeOpen fails', async () => {
   expect(await screen.findByText('the page')).toBeTruthy();
 });
 
+it('on "Continue", stops waiting for a sign-in window and lets none open while the click still could', async () => {
+  jest.useFakeTimers();
+  const order: string[] = [];
+  const releases: jest.Mock[] = [];
+  mockProvider.holdAutomaticPopups.mockImplementation(((options?: unknown) => {
+    order.push(options ? 'hold repeats' : 'hold all');
+    const release = jest.fn();
+    releases.push(release);
+    return release;
+  }) as never);
+  mockProvider.stopWaitingForPopup.mockImplementation(() => void order.push('stop waiting'));
+  mounted.mockImplementation(() => void order.push('page'));
+  mockProvider.getAccessToken.mockResolvedValue('');
+  mockProvider.signInInteractive.mockReturnValue(new Promise(() => undefined)); // the user left the window
+  render(gate());
+  await act(async () => void (await jest.advanceTimersByTimeAsync(200)));
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Continue without signing in' }));
+  await act(async () => undefined);
+
+  expect(order).toEqual(['hold repeats', 'stop waiting', 'hold all', 'page']);
+  expect(releases[0]).toHaveBeenCalledTimes(1); // the screen's own hold ends with the screen
+  await act(async () => void (await jest.advanceTimersByTimeAsync(DECLINED_POPUP_HOLD_MS - 1)));
+  expect(releases[1]).not.toHaveBeenCalled();
+  await act(async () => void (await jest.advanceTimersByTimeAsync(1)));
+  expect(releases[1]).toHaveBeenCalledTimes(1);
+  mounted.mockReset();
+});
+
+it('does not run beforeOpen again when a token arrives after "Continue"', async () => {
+  jest.useFakeTimers();
+  mockProvider.getAccessToken.mockResolvedValueOnce('').mockResolvedValue('tok');
+  let finish: () => void = () => undefined;
+  const beforeOpen = jest.fn(() => new Promise<void>(resolve => (finish = resolve)));
+  render(gate({ beforeOpen }));
+  await act(async () => void (await jest.advanceTimersByTimeAsync(200)));
+  fireEvent.click(screen.getByRole('button', { name: 'Continue without signing in' }));
+  await act(async () => void (await jest.advanceTimersByTimeAsync(AUTH_PROBE_RETRY_DELAYS_MS[0])));
+  expect(mockProvider.getAccessToken).toHaveBeenCalledTimes(2); // the token did arrive
+  expect(beforeOpen).toHaveBeenCalledTimes(1);
+  await act(async () => finish());
+  expect(mounted).toHaveBeenCalledTimes(1);
+});
+
+it('opens the page when the user comes back from a sign-in window that outlasted every attempt', async () => {
+  jest.useFakeTimers();
+  mockProvider.getAccessToken.mockResolvedValue('');
+  render(gate());
+  await act(async () => void (await jest.advanceTimersByTimeAsync(60_000)));
+  expect(mockProvider.getAccessToken).toHaveBeenCalledTimes(AUTH_PROBE_RETRY_DELAYS_MS.length + 1);
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+
+  mockProvider.getAccessToken.mockResolvedValue('tok');
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  expect(screen.getByText('the page')).toBeTruthy();
+});
+
+it('keeps the screen, and its focus, when the user comes back without having signed in', async () => {
+  jest.useFakeTimers();
+  mockProvider.getAccessToken.mockResolvedValue('');
+  render(gate());
+  await act(async () => void (await jest.advanceTimersByTimeAsync(60_000)));
+  const button = screen.getByRole('button', { name: 'Sign in' });
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  await act(async () => void (await jest.advanceTimersByTimeAsync(60_000)));
+  expect(screen.getByRole('button', { name: 'Sign in' })).toBe(button);
+  expect(document.activeElement).toBe(button);
+  expect(mockProvider.getAccessToken).toHaveBeenCalledTimes(2 * (AUTH_PROBE_RETRY_DELAYS_MS.length + 1));
+});
+
 it('mountPageWithSignIn mounts the page behind the gate, in StrictMode', async () => {
   document.body.innerHTML = '<div id="root"></div>';
   await act(async () => mountPageWithSignIn('Test', Page));
   await waitFor(() => expect(document.getElementById('root')?.textContent).toBe('the page'));
+  expect(mounted).toHaveBeenCalledTimes(2); // StrictMode runs effects twice in development
 });

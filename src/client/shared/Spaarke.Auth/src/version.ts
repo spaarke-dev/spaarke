@@ -9,4 +9,4 @@
  * (no auto-derive — `import ... from '../package.json'` is fragile across
  * bundler configs and we don't want a runtime JSON fetch in browser builds).
  */
-export const VERSION = '2.2.0';
+export const VERSION = '2.3.0';
