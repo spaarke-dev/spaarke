@@ -121,6 +121,72 @@ public sealed record MatchColumn
     public override string ToString() => $"{nameof(MatchColumn)} {{ {nameof(Column)} = {Column} }}";
 }
 
+/// <summary>The question whether a person confirmed a pair: what a confirmation's record states, without a value.</summary>
+public sealed record MatchQuestion
+{
+    /// <summary>The map run whose rows were compared.</summary>
+    [JsonPropertyName("mapRunId")]
+    public required Guid MapRunId { get; init; }
+
+    /// <summary>The mapping version.</summary>
+    [JsonPropertyName("mappingVersion")]
+    public required int MappingVersion { get; init; }
+
+    /// <summary>The hash of the mapping.</summary>
+    [JsonPropertyName("mappingHash")]
+    public required string MappingHash { get; init; }
+
+    /// <summary>The kinds of the pair, as <see cref="MatchPair.Kinds"/>.</summary>
+    [JsonPropertyName("kinds")]
+    public required IReadOnlyList<string> Kinds { get; init; }
+
+    /// <summary>The table of both sides.</summary>
+    [JsonPropertyName("table")]
+    public required string Table { get; init; }
+
+    /// <summary>The id of the pair (<see cref="MatchPairs.IdOf"/>), made from the batch, the run, the table and both sides.</summary>
+    [JsonPropertyName("pairId")]
+    public required Guid PairId { get; init; }
+
+    /// <summary>The record of the pair, or null when a row stands for the other.</summary>
+    [JsonPropertyName("recordId"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? RecordId { get; init; }
+
+    /// <summary>The hash of what is confirmed (<see cref="MatchPairs.HashOf"/>), values of both sides included.</summary>
+    [JsonPropertyName("hash")]
+    public required string Hash { get; init; }
+
+    /// <summary>The question about <paramref name="pair"/> of <paramref name="file"/>.</summary>
+    /// <param name="file">The file that holds the pair.</param>
+    /// <param name="pair">The pair.</param>
+    /// <param name="recordValues">As for <see cref="MatchPairs.HashOf"/>.</param>
+    public static MatchQuestion Of(MatchPairsFile file, MatchPair pair, IReadOnlyDictionary<string, string?>? recordValues) => new()
+    {
+        Hash = MatchPairs.HashOf(file, pair, recordValues),
+        PairId = MatchPairs.IdOf(file.BatchId, file.MapRunId, pair),
+        MapRunId = file.MapRunId,
+        MappingVersion = file.MappingVersion,
+        MappingHash = file.MappingHash,
+        Kinds = pair.Kinds,
+        Table = pair.Table,
+        RecordId = pair.RecordId,
+    };
+
+    /// <summary>Whether every part of it is there and in the form that <see cref="Of"/> gives it.</summary>
+    public bool IsValid() =>
+        MapRunId != Guid.Empty && PairId != Guid.Empty && MappingVersion >= 0 && MatchPairs.IsHash(MappingHash) && MatchPairs.IsHash(Hash)
+        && Table is { Length: > 0 and <= 64 } && Table.All(c => c is '_' or (>= 'a' and <= 'z') or (>= '0' and <= '9'))
+        && MatchPairs.AreKinds(Kinds) && Kinds.Contains(MatchPairs.KindRecord) == (RecordId is { } id && id != Guid.Empty)
+        && (RecordId is null || Kinds.Contains(MatchPairs.KindRecord));
+
+    /// <summary>Whether <paramref name="other"/> asks exactly the same.</summary>
+    public bool IsSameAs(MatchQuestion? other) =>
+        other is not null && MapRunId == other.MapRunId && MappingVersion == other.MappingVersion && PairId == other.PairId && RecordId == other.RecordId
+        && string.Equals(MappingHash, other.MappingHash, StringComparison.Ordinal) && string.Equals(Hash, other.Hash, StringComparison.Ordinal)
+        && string.Equals(Table, other.Table, StringComparison.Ordinal)
+        && Kinds is not null && other.Kinds is not null && Kinds.SequenceEqual(other.Kinds, StringComparer.Ordinal);
+}
+
 /// <summary>Why a pair cannot be confirmed by anybody.</summary>
 public enum MatchPairBar
 {
@@ -160,6 +226,9 @@ public static class MatchPairs
     /// <summary>The most pairs of one file.</summary>
     public const int MaxPairs = 1000;
 
+    /// <summary>The most bytes of the file. The job writes no larger one, and the BFF reads none.</summary>
+    public const int MaxFileBytes = 4 * 1024 * 1024;
+
     /// <summary>The most columns of one pair.</summary>
     public const int MaxColumns = 100;
 
@@ -178,6 +247,13 @@ public static class MatchPairs
     /// <summary>The kinds, in ordinal order.</summary>
     public static IReadOnlyList<string> Kinds { get; } = [KindDiffers, KindMoved, KindRecord];
 
+    /// <summary>Whether <paramref name="kinds"/> are those of one pair: each once and in order, and <see cref="KindRecord"/> alone.</summary>
+    public static bool AreKinds(IReadOnlyList<string>? kinds) =>
+        kinds is { Count: > 0 } && kinds.SequenceEqual(Kinds.Where(kinds.Contains)) && (kinds.Count == 1 || !kinds.Contains(KindRecord));
+
+    /// <summary>Whether <paramref name="hash"/> is 64 lower-case hex characters.</summary>
+    public static bool IsHash(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower);
+
     /// <summary>The first thing about <paramref name="pair"/> that is not as the job writes it, by its member's name, or null.</summary>
     public static string? InvalidMember(MatchPair? pair)
     {
@@ -186,16 +262,12 @@ public static class MatchPairs
             return "pair";
         }
 
-        if (pair.Kinds is not { Count: > 0 } kinds || !kinds.SequenceEqual(Kinds.Where(kinds.Contains)))
+        if (!AreKinds(pair.Kinds))
         {
             return "kinds";
         }
 
-        var isRecord = kinds.Contains(KindRecord);
-        if (isRecord && kinds.Count > 1)
-        {
-            return "kinds";
-        }
+        var isRecord = pair.Kinds.Contains(KindRecord);
 
         if (string.IsNullOrWhiteSpace(pair.Table))
         {

@@ -47,6 +47,9 @@ public static class OnboardingAdminModule
         // Task 035: the person answers. Scoped for the same reason.
         services.AddScoped<PersonAnswersService>();
 
+        // Task 034: a person confirms the matches of a batch. Scoped: per request, like the record probe it takes.
+        services.AddScoped<MatchConfirmationService>();
+
         // Task 063: the batch signal sender (Released; task 062 calls it). A concrete (ADR-010); the queue name is the one setting, validated at
         // start. It sends through the existing JobSubmissionService, so there is no new package and no new background work.
         services.AddOptions<OnboardingSignalOptions>()
