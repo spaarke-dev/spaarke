@@ -492,13 +492,14 @@ public sealed class CoreAncestorRestamper
 
         var carriable = CoreAncestorResolver.CarriableRootTypes(intermediate);
         var listed = new HashSet<Guid>();
+        var written = new HashSet<(string Table, Guid Id)>();
         for (var run = 1; ; run++)
         {
             var changedBefore = report.Changed;
             var plannedFrom = new List<CoreAncestorResult> { root };
             await GoThroughChildrenAsync(
-                childColumns, intermediate, intermediateId, root, carriable, depth, listed, plannedFrom, report, ct, holdTables)
-                .ConfigureAwait(false);
+                childColumns, intermediate, intermediateId, root, carriable, depth, listed, written, plannedFrom, report, ct,
+                holdTables).ConfigureAwait(false);
             if (report.Changed == changedBefore)
             {
                 break; // this run wrote nothing
@@ -536,6 +537,8 @@ public sealed class CoreAncestorRestamper
     /// <paramref name="root"/>.
     /// </summary>
     /// <param name="listed">Every row listed under the intermediate in this cascade, by any run.</param>
+    /// <param name="written">Every row the runs of this one cascade wrote. In a later run such a row is gone below also when it is
+    /// already equal: the rows filed under it may still hold the root an earlier run gave them.</param>
     /// <param name="plannedFrom">Each root a row was planned from in this run.</param>
     private async Task GoThroughChildrenAsync(
         IReadOnlyList<(string ChildTable, string Column)> childColumns,
@@ -545,6 +548,7 @@ public sealed class CoreAncestorRestamper
         IReadOnlySet<string> carriable,
         int depth,
         HashSet<Guid> listed,
+        HashSet<(string Table, Guid Id)> written,
         List<CoreAncestorResult> plannedFrom,
         RestampReport report,
         CancellationToken ct,
@@ -617,23 +621,31 @@ public sealed class CoreAncestorRestamper
                     }
 
                     var fields = PlanCopy(childTable, child, carriable, root, host);
-                    if (fields is null)
+                    if (fields is null && !written.Contains((childTable, child.Id)))
                     {
-                        continue; // already equal to the root
+                        continue; // already equal to the root, and not written by this cascade
                     }
 
-                    var done = await TryWriteAsync(childTable, child.Id, StampPlan.Of(child, fields, (intermediate, intermediateId), root),
-                        () => PlanChildOfAsync(childTable, child.Id, column, intermediate, intermediateId, host, report, ct),
-                        report, ct).ConfigureAwait(false);
-                    if (done is not { Kind: PlanKind.Write or PlanKind.NothingToWrite, Root: { } used })
+                    if (fields is not null)
                     {
-                        continue;
+                        var done = await TryWriteAsync(childTable, child.Id, StampPlan.Of(child, fields, (intermediate, intermediateId), root),
+                            () => PlanChildOfAsync(childTable, child.Id, column, intermediate, intermediateId, host, report, ct),
+                            report, ct).ConfigureAwait(false);
+                        if (done is not { Kind: PlanKind.Write or PlanKind.NothingToWrite, Root: { } used })
+                        {
+                            continue;
+                        }
+
+                        plannedFrom.Add(used);
+                        if (done.Kind == PlanKind.Write)
+                        {
+                            written.Add((childTable, child.Id));
+                        }
                     }
 
-                    plannedFrom.Add(used);
                     if (ChildColumnsOf(childTable).Count > 0)
                     {
-                        // Transitive: this child is itself an intermediate, and its copy just changed, here or by another writer.
+                        // Transitive: this child is itself an intermediate, and its copy changed, here or by another writer.
                         await CascadeAsync(childTable, child.Id, depth + 1, report, ct, holdTables).ConfigureAwait(false);
                     }
                 }

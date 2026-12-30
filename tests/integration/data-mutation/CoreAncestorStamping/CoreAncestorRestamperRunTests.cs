@@ -200,6 +200,39 @@ public class CoreAncestorRestamperRunTests
         world.Lookup("sprk_decisionrecord", SecondChild, MatterColumn).Should().Be(MatterA);
     }
 
+    [Theory(DisplayName = "Runs: a repeat goes below an equal row when an earlier run wrote it, and not when it was equal in every run")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Repeat_EqualRow_IsGoneBelowOnlyWhenThisCascadeWroteIt(bool writtenByTheFirstRun)
+    {
+        // The second communication is written last, when the first one's own cascade is over. By then the event is back in matter A,
+        // and another writer has put the first communication there too.
+        var decision = GrandChild;
+        var world = StaleChild("sprk_communication")
+            .Row("sprk_communication", SecondChild,
+                [(EventColumn, "sprk_event", Source), (MatterColumn, "sprk_matter", MatterA)], pairId: Source.ToString())
+            .Row("sprk_decisionrecord", decision,
+                [(CommunicationColumn, "sprk_communication", Child), (MatterColumn, "sprk_matter", writtenByTheFirstRun ? MatterA : MatterC)],
+                pairId: Child.ToString());
+        if (!writtenByTheFirstRun) world.OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterB);
+        Guid? decisionBefore = null;
+        AtWrite(world, writtenByTheFirstRun ? 3 : 1, () =>
+        {
+            decisionBefore = world.Lookup("sprk_decisionrecord", decision, MatterColumn);
+            world.OutOfBand("sprk_event", Source, MatterColumn, "sprk_matter", MatterA)
+                .OutOfBand("sprk_communication", Child, MatterColumn, "sprk_matter", MatterA);
+        });
+
+        var report = await world.Restamper.RestampChildrenOfAsync("sprk_event", Source);
+
+        decisionBefore.Should().Be(writtenByTheFirstRun ? MatterB : MatterC);
+        world.PatchesTo("sprk_communication", SecondChild).Should().HaveCount(2, "the cascade ran twice");
+        world.PatchesTo("sprk_communication", Child).Should().HaveCount(writtenByTheFirstRun ? 1 : 0);
+        world.Lookup("sprk_communication", Child, MatterColumn).Should().Be(MatterA);
+        world.Lookup("sprk_decisionrecord", decision, MatterColumn).Should().Be(writtenByTheFirstRun ? MatterA : MatterC);
+        report.Complete.Should().BeTrue();
+    }
+
     [Fact(DisplayName = "Runs: nothing is filed under the source only when no run listed a row")]
     public async Task NothingListed_OnlyWhenNoRunListedARow()
     {
