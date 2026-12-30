@@ -646,7 +646,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             ? message with { DeliveryCount = received.DeliveryCount }
             : null;
 
-    private async Task ProcessMessageAsync(ProcessMessageEventArgs args)
+    /// <summary>One delivery: runs the job, then completes, retries or dead-letters its message.</summary>
+    internal async Task ProcessMessageAsync(ProcessMessageEventArgs args)
     {
         _logger.LogWarning(
             "📨 UploadFinalizationWorker: Received message {MessageId}, Delivery Count: {DeliveryCount}",
@@ -767,7 +768,19 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             }
         };
 
-        await sender.SendMessageAsync(sbMessage);
+        try
+        {
+            await sender.SendMessageAsync(sbMessage);
+        }
+        catch (Exception ex)
+        {
+            // #4916: the queue that refused a job may refuse the retry too. The broker then delivers this message again, up to its own
+            // limit, and the delivery count makes that a retry. After the same wait, so a short outage does not use up every delivery.
+            _logger.LogError(ex, "The retry of job {JobId} could not be sent; its message goes back to the queue", message.JobId);
+            await Task.Delay(delay, args.CancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await args.AbandonMessageAsync(args.Message);
+            return;
+        }
 
         // Complete the original message since we've scheduled a retry
         await args.CompleteMessageAsync(args.Message);

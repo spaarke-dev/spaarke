@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Azure.Messaging.ServiceBus;
 using FluentAssertions;
 using Moq;
 using Sprk.Bff.Api.Services.Ai;
@@ -98,6 +99,44 @@ public class UploadFinalizationAiJobsNotQueuedTests
         (await world.Worker.ProcessAsync(message, CancellationToken.None)).IsSuccess.Should().BeTrue();
 
         world.JobUpdates[^1].Status.Should().Be(Completed);
+    }
+
+    [Theory(DisplayName = "#4916: when the retry cannot be sent either, the message goes back to the queue instead of the dead letters")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheRetryItself_CannotBeSent_TheBrokerDeliversAgain(bool retrySent)
+    {
+        var (world, message) = Save();
+        Refuse(world, "profile", times: 1);
+        var sender = new Mock<ServiceBusSender>();
+        sender.Setup(s => s.SendMessageAsync(It.IsAny<ServiceBusMessage>(), It.IsAny<CancellationToken>()))
+            .Returns(() => retrySent ? Task.CompletedTask : Task.FromException(new ServiceBusException("Test: down.", ServiceBusFailureReason.ServiceBusy)));
+        world.ServiceBus.Setup(c => c.CreateSender(It.IsAny<string>())).Returns(sender.Object);
+
+        // The wait before a retry is 5 seconds times 2 to the power of the attempt: a few milliseconds here.
+        var first = await DeliverAsync(world, message with { Attempt = -9 }, deliveryCount: 1);
+
+        first.Should().Equal(retrySent ? "CompleteMessageAsync" : "AbandonMessageAsync");
+        world.JobUpdates.Should().NotContain(u => u.Status == Failed);
+        if (!retrySent)
+        {
+            (await DeliverAsync(world, message with { Attempt = -9 }, deliveryCount: 2)).Should().Equal("CompleteMessageAsync");
+            ProfileJobs(world).Should().HaveCount(2);
+            world.JobUpdates[^1].Status.Should().Be(Completed);
+            world.Created.Should().HaveCount(2);
+            Artifacts(world).Should().Be(1);
+        }
+    }
+
+    /// <summary>What the worker did with one delivery of <paramref name="message"/>.</summary>
+    private static async Task<List<string>> DeliverAsync(S.World world, OfficeJobMessage message, int deliveryCount)
+    {
+        var receiver = new Mock<ServiceBusReceiver>();
+        var received = ServiceBusModelFactory.ServiceBusReceivedMessage(
+            BinaryData.FromString(JsonSerializer.Serialize(message, new JsonSerializerOptions(JsonSerializerDefaults.Web))),
+            messageId: "test", deliveryCount: deliveryCount);
+        await world.Worker.ProcessMessageAsync(new ProcessMessageEventArgs(received, receiver.Object, CancellationToken.None));
+        return receiver.Invocations.Select(i => i.Method.Name).Where(n => n.EndsWith("MessageAsync", StringComparison.Ordinal)).ToList();
     }
 
     private static (S.World World, OfficeJobMessage Message) Save()
