@@ -52,8 +52,9 @@ public sealed partial class CandidateNoticeTests
 
     private Task<ConnectorPollSummary> PollAsync(ICandidateStore? store = null) =>
         new ConnectorPoller(_cursors, new CandidateIntake(store ?? _world.Store(), NullLogger<CandidateIntake>.Instance), Notifier(), _world.Clock, _pollerLog).RunAsync(
-            Feed, [Asset()], _ => Task.FromResult<string?>(null), (next, _) => Task.FromResult(new WatchedRights(next, 0, false)),
+            Feed, [Asset()], _ => Task.FromResult<string?>(null),
             (_, _) => Task.FromResult(new ConnectorFetch(ConnectorFetchState.Ok, [Joining, Another])),
+            (_, _) => Task.FromResult(true),
             (asset, officeEvent, source) => new CandidateSignal
             {
                 Source = source,
@@ -61,7 +62,7 @@ public sealed partial class CandidateNoticeTests
                 Resolution = new CandidateResolution(Cand.Code, ResolutionMethod.Code),
                 OfficeDate = officeEvent.Date,
             },
-            new ConnectorLimits(100, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60), 183, 3, TimeSpan.FromMinutes(30), TimeSpan.FromSeconds(1)), default);
+            new ConnectorLimits(100, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60), 183, 3, TimeSpan.FromMinutes(30)), default);
 
     private async Task<IReadOnlyList<string>?> SeenAsync() => (await _cursors.ReadAsync(Feed, Asset(), default))?.Seen;
 
@@ -128,6 +129,22 @@ public sealed partial class CandidateNoticeTests
         await PollAsync();
 
         _world.Told.Should().Equal(Cand.Reviewer);
+        (await SeenAsync()).Should().Contain(Joining.Key);
+    }
+
+    [Theory(DisplayName = "502 must-not-fire: a person who may not read the right is not told of a joined event, the other one is")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APersonWhoMayNotReadTheRight_IsNotToldOfAJoinedEvent(bool isTheReviewer)
+    {
+        var (kept, told) = isTheReviewer ? (Cand.Reviewer, Cand.Person) : (Cand.Person, Cand.Reviewer);
+        _access.ReadableUsers.Remove(kept);
+        await DecidedAsync();
+
+        (await PollAsync()).NobodyTold.Should().Be(0);
+
+        _world.Told.Should().Equal(told);
+        _world.Outbox.SelectMany(o => o.Attributes.Values).Should().NotContain(v => $"{v}".Contains(kept.ToString()));
         (await SeenAsync()).Should().Contain(Joining.Key);
     }
 

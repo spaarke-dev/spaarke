@@ -11,11 +11,13 @@ using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Connectors;
 using Sprk.Bff.Api.Services.Rules.Intake.DualPath;
 using Sprk.Bff.Api.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Services.Rules.Intake.ReviewQueue;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Connectors;
 using Sprk.Bff.Api.Tests.Services.Rules.Intake.Gate;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Xunit;
@@ -34,11 +36,12 @@ public sealed partial class ReviewQueueTests
     private readonly InMemoryCandidateStore _store = new();
     private readonly FakeCandidateAccess _access = new();
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(Today.ToDateTime(new TimeOnly(10, 0)), TimeSpan.Zero));
+    private readonly FaultableTenantCache _cache = new(FeedWorld.NewCache());
     private readonly EphemeralDataProtectionProvider _protection = new();
     private readonly ListLogger<ReviewQueueService> _log = new();
     private ReviewQueueRelease _release = _ => Task.FromResult(new ReleaseContentRead(ReleaseContentState.NotFound));
 
-    private ReviewQueueService Service(ICandidateStore? store = null) => new(store ?? _store, _access, _release, _protection, _time, _log);
+    private ReviewQueueService Service(ICandidateStore? store = null) => new(store ?? _store, _access, _release, new ConnectorCursorStore(_cache), _protection, _time, _log);
 
     private static ClaimsPrincipal Person(string objectId = "oid-a", string tenant = "tenant-a") =>
         new(new ClaimsIdentity([new Claim("oid", objectId), new Claim("tid", tenant)], "test"));

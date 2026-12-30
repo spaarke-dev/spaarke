@@ -21,6 +21,7 @@
  * ADR-015: the log carries ids, the status and the codes only.
  */
 
+import { OFFICE_ANSWER_WAITING } from './DocketReviewQueueWidgetModel';
 import type {
   AttentionPage,
   CorrectionRequest,
@@ -119,8 +120,10 @@ const isItem = (value: unknown): boolean =>
   isRecord(value) && typeof value.candidateId === 'string' && isList(value.bandReasons) && isList(value.channels);
 
 const isPage = (json: unknown): boolean => isRecord(json) && isList(json.items) && json.items.every(isItem);
-const isAttention = (json: unknown): boolean =>
-  isRecord(json) && isList(json.cases) && json.cases.every(c => isRecord(c) && typeof c.candidateId === 'string');
+const isCase = (value: unknown): boolean =>
+  isRecord(value) &&
+  (typeof value.candidateId === 'string' || (value.candidateId === null && value.kind === OFFICE_ANSWER_WAITING));
+const isAttention = (json: unknown): boolean => isRecord(json) && isList(json.cases) && json.cases.every(isCase);
 const isCard = (json: unknown): boolean =>
   isRecord(json) && isItem(json.candidate) && isList(json.sources) && isList(json.facts) && isList(json.evidence);
 const isNotices = (json: unknown): boolean => isRecord(json) && isList(json.items) && json.items.every(isRecord);
