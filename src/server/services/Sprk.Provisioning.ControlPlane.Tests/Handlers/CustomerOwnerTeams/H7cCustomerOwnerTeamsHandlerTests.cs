@@ -740,6 +740,49 @@ public sealed partial class H7cCustomerOwnerTeamsHandlerTests
         dv.Teams.Should().Contain(t => t.Name == Set.IpOwner.TeamName);
     }
 
+    [Fact]
+    public void RecordedTeams_AnOutcomeWithoutTheIpTeam_OrAnyOtherDeclaredPart_IsNoPass()
+    {
+        var full = AppliedOutcome();
+
+        // Must not fire: every declared team and role is named; the two recorded teams are the ones returned.
+        var recorded = H7cCustomerOwnerTeamsHandler.RecordedTeams(Set, full);
+        recorded.Should().NotBeNull();
+        recorded!.Value.Restricted.File.Should().Be(CustomerOwnerRoleSet.RestrictedContentFile);
+        recorded.Value.Configuration.File.Should().Be(CustomerOwnerRoleSet.CustomerConfigurationFile);
+
+        // Must fire: the IP team first, then every declared team: absent, named twice, or without one of its ids or its role.
+        Set.TeamDefinitions.Should().Contain(Set.IpOwner);
+        foreach (var file in Set.TeamDefinitions.Select(d => d.File).OrderBy(f => f != CustomerOwnerRoleSet.IpOwnerFile))
+        {
+            var team = full.Teams.Single(t => t.File == file);
+            IReadOnlyList<CustomerOwnerTeamState> With(params CustomerOwnerTeamState[] instead) =>
+                [.. full.Teams.Where(t => t.File != file), .. instead];
+
+            H7cCustomerOwnerTeamsHandler.RecordedTeams(Set, full with { Teams = With() }).Should().BeNull($"{file} is absent");
+            H7cCustomerOwnerTeamsHandler.RecordedTeams(Set, full with { Teams = With(team, team) }).Should().BeNull($"{file} is named twice");
+            foreach (var partial in new[]
+                     {
+                         team with { TeamId = Guid.Empty }, team with { RoleId = Guid.Empty },
+                         team with { RoleCopyId = Guid.Empty }, team with { RoleName = "Another role" },
+                     })
+            {
+                H7cCustomerOwnerTeamsHandler.RecordedTeams(Set, full with { Teams = With(partial) }).Should().BeNull($"{partial}");
+            }
+        }
+        H7cCustomerOwnerTeamsHandler.RecordedTeams(Set, full with { Roles = [] }).Should().BeNull("the directly assigned role is absent");
+    }
+
+    /// <summary>An outcome that names every declared team and directly assigned role.</summary>
+    private static CustomerOwnerTeamsOutcome.Applied AppliedOutcome() => new(
+        [],
+        Set.TeamDefinitions.Select(d => new CustomerOwnerTeamState(
+            d.File, d.TeamName!, d.RoleName, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), d.Tables.Count)).ToArray(),
+        Set.UserDefinitions.Select(d => new CustomerUserRoleState(
+            d.File, d.RoleName, Guid.NewGuid(), Guid.NewGuid(), d.Tables.Count, 0)).ToArray(),
+        [],
+        DirectMessage: null!);
+
     // ------------------------------------------------------------ the declared set
 
     [Fact]

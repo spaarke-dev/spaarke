@@ -280,10 +280,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
                     new { setHash, writesBeforeRefusal = refused.Actions }, cancellationToken).ConfigureAwait(false);
 
             case CustomerOwnerTeamsOutcome.Applied applied:
-                var restricted = applied.Teams.SingleOrDefault(x => x.File == roleSet.RestrictedContent.File);
-                var configuration = applied.Teams.SingleOrDefault(x => x.File == roleSet.CustomerConfiguration.File);
-                if (restricted is null || configuration is null
-                    || roleSet.UserDefinitions.Any(d => !applied.Roles.Any(r => r.File == d.File)))
+                if (RecordedTeams(roleSet, applied) is not { } recorded)
                 {
                     // Defence in depth: the procedure verified every declared team and role, so this is a defect, never a pass.
                     return await FailAsync(run, etag, FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.VerifyFailed,
@@ -294,7 +291,7 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
                 _logger.LogInformation(
                     "H7c customer owner teams succeeded: runId={RunId} writes={Writes} durationMs={DurationMs}",
                     envelope.RunId, applied.Actions.Count, stopwatch.ElapsedMilliseconds);
-                return await MarkCompleteAsync(run, etag, idempotencyKey, envelope, restricted, configuration, new
+                return await MarkCompleteAsync(run, etag, idempotencyKey, envelope, recorded.Restricted, recorded.Configuration, new
                 {
                     setHash,
                     customerBusinessUnitId = customerUnitId,
@@ -309,6 +306,27 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
             default:
                 throw new InvalidOperationException($"Unknown customer owner teams outcome {outcome.GetType().Name}.");
         }
+    }
+
+    /// <summary>
+    /// The two teams whose ids the run records, or null when <paramref name="applied"/> does not name every declared team (its
+    /// team, role and unit's role copy) and every directly assigned role exactly once.
+    /// </summary>
+    internal static (CustomerOwnerTeamState Restricted, CustomerOwnerTeamState Configuration)? RecordedTeams(
+        CustomerOwnerRoleSet roleSet, CustomerOwnerTeamsOutcome.Applied applied)
+    {
+        ArgumentNullException.ThrowIfNull(roleSet);
+        ArgumentNullException.ThrowIfNull(applied);
+        var everyTeam = roleSet.TeamDefinitions.All(d => applied.Teams.Count(t => t.File == d.File) == 1
+            && applied.Teams.Any(t => t.File == d.File && t.TeamName == d.TeamName && t.RoleName == d.RoleName
+                && t.TeamId != Guid.Empty && t.RoleId != Guid.Empty && t.RoleCopyId != Guid.Empty));
+        var everyUserRole = roleSet.UserDefinitions.All(d => applied.Roles.Count(r => r.File == d.File) == 1
+            && applied.Roles.Any(r => r.File == d.File && r.RoleName == d.RoleName
+                && r.RoleId != Guid.Empty && r.RoleCopyId != Guid.Empty));
+        return everyTeam && everyUserRole
+            ? (applied.Teams.Single(t => t.File == roleSet.RestrictedContent.File),
+                applied.Teams.Single(t => t.File == roleSet.CustomerConfiguration.File))
+            : null;
     }
 
     /// <summary><c>customer-owner-teams-{customerId}-{setHash}</c>.</summary>
