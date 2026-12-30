@@ -3905,3 +3905,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29 onboarding 034 slice 9: the bulk writer's flow suppression is built in the same PR, stated by each caller; I read that shared change with the slice.
 - 2026-12-29 PR 4919: AGREE at e21829aea8cc607d57064b5206e581c38c51498a (a 401 or 403 and an empty answer are never kept); landed SHA to come.
 - 2026-12-29 PR 4918 landed fc88693685d0fca2ea0495b7139d9ba75662f041: verified, equal to the agreed head on master.
+- 2026-12-29 #4636 on build 111: four dev checks passed, one goes into #4877 part 1, the rest follow with the next build.
+- 2026-12-29 consolidation-r1's fix to the session files cleanup job: text agreed, exact head to come; required in the next dev build and in ACME's build.
