@@ -18,7 +18,8 @@
       "targetTable": "contact",
       "targetEntitySet": "contacts",
       "deferred": true,
-      "optional": true
+      "optional": true,
+      "withoutIt": "E-mails to the organization go to main contact 2. Without both, reminders have no address to fall back on."
     },
     {
       "column": "sprk_primarycontact2",
@@ -26,7 +27,8 @@
       "targetTable": "contact",
       "targetEntitySet": "contacts",
       "deferred": true,
-      "optional": true
+      "optional": true,
+      "withoutIt": "Without main contact 1 too, reminders have no address to fall back on."
     },
     {
       "column": "sprk_billingcontact",

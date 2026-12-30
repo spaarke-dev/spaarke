@@ -77,6 +77,14 @@ mapping:
       dedupe:
         by_name: { key: [sprk_mattername], withinSource: keepFirst, againstDataverse: skip }
         # withinSource: flag | keepFirst | keepLast; againstDataverse: flag | update | skip
+
+  automations:                          # what the validation report lists under environment.automations
+    cloudFlows: suppressed              # the only value; for all cloud flows together
+    items:                              # by the id and the fingerprint that the report gives; a changed item needs a new answer
+      00000000-0000-0000-0000-0000000000a1:
+        { fingerprint: <64 hex digits>, disposition: harmless, reason: It fills a free text. }
+      00000000-0000-0000-0000-0000000000a2:
+        { fingerprint: <64 hex digits>, disposition: deferred, reason: It sends a notice., later: One notice for the batch., step: post-load pass }
 ```
 
 Values: a plain `null`, `true`, `false` or a number written as JSON writes one has that type; everything else is text. So

@@ -33,7 +33,26 @@ public sealed record MappingDefinition
 
     /// <summary>The quality rules by entity name (applied by task 034).</summary>
     public IReadOnlyDictionary<string, EntityQuality> QualityRules { get; init; } = new Dictionary<string, EntityQuality>();
+
+    /// <summary>What becomes of the environment's automations while the batch is loaded.</summary>
+    public AutomationDispositions Automations { get; init; } = AutomationDispositions.None;
 }
+
+/// <summary>What a definition says of the automations that a load would start.</summary>
+/// <param name="SuppressesCloudFlows">Whether the load starts no cloud flow; it holds for all of them together.</param>
+/// <param name="Items">The plug-in steps, classic workflows, business rules and process flows by id.</param>
+public sealed record AutomationDispositions(bool SuppressesCloudFlows, IReadOnlyDictionary<Guid, AutomationDisposition> Items)
+{
+    public static readonly AutomationDispositions None = new(false, new Dictionary<Guid, AutomationDisposition>());
+}
+
+/// <summary>What a definition says of one automation. It runs during the load in either case.</summary>
+/// <param name="Fingerprint">The item it speaks of, as the validation report named it. A changed item has no disposition.</param>
+/// <param name="IsDeferred">Whether something is done after the load on its account; otherwise it is harmless.</param>
+/// <param name="Reason">Why.</param>
+/// <param name="Later">What is done later, when <paramref name="IsDeferred"/>.</param>
+/// <param name="Step">The step that does it, when <paramref name="IsDeferred"/>.</param>
+public sealed record AutomationDisposition(string Fingerprint, bool IsDeferred, string Reason, string? Later, string? Step);
 
 /// <summary>The source of a definition.</summary>
 /// <param name="System">The registered code of the source system, the <c>sprk_sourcesystem</c> of every row.</param>

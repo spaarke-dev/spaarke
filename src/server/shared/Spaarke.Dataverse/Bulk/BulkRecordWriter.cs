@@ -1247,7 +1247,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         var result = await SendWithThrottleAsync(
             run,
-            token => _entities.CreateMultipleAsync(rows.Select(r => CreateTargetOf(run, r)).ToList(), token),
+            token => _entities.CreateMultipleAsync(rows.Select(r => CreateTargetOf(run, r)).ToList(), suppressFlows: true, token),
             followUp,
             ct).ConfigureAwait(false);
 
@@ -1324,6 +1324,13 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         await SendCreatesRowByRowAsync(run, cleared, rows, followUp: true, reconciled, ct).ConfigureAwait(false);
     }
 
+    /// <summary>A loaded row starts no cloud flow. The parameter counts on the request that writes the row, not on the batch around it.</summary>
+    private static OrganizationRequest WithoutFlows(OrganizationRequest request)
+    {
+        request.Parameters[WriteRequestParameters.SuppressFlows] = true;
+        return request;
+    }
+
     /// <summary>
     /// Sends Create rows as one continue-on-error <c>ExecuteMultiple</c> of <c>CreateRequest</c>s, so each bad row is named. A
     /// row whose outcome is unknown or that met a duplicate key is resolved by a keyed read (once).
@@ -1335,7 +1342,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         var result = await SendWithThrottleAsync(
             run,
             token => _entities.ExecuteMultipleContinueOnErrorAsync(
-                rows.Select(r => (OrganizationRequest)new CreateRequest { Target = CreateTargetOf(run, r) }).ToList(),
+                rows.Select(r => WithoutFlows(new CreateRequest { Target = CreateTargetOf(run, r) })).ToList(),
                 token),
             followUp,
             ct).ConfigureAwait(false);
@@ -1428,11 +1435,11 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         var result = await SendWithThrottleAsync(
             run,
             token => _entities.ExecuteMultipleContinueOnErrorAsync(
-                rows.Select(r => (OrganizationRequest)new UpdateRequest
+                rows.Select(r => WithoutFlows(new UpdateRequest
                 {
                     Target = BuildUpdateTarget(run, r),
                     ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
-                })
+                }))
                     .ToList(),
                 token),
             followUp,

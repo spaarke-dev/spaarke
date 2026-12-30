@@ -108,6 +108,7 @@ Write-Host ""
 Write-Host "spaarke-data-onboarding-r1 task 021 - migration application user, role '$($C.RoleName)'" -ForegroundColor Cyan
 Write-Host "Environment: $EnvironmentUrl   Mode: $Mode$(if ($Mode -in 'DryRun', 'Verify', 'VerifyRoles') { ' (read-only)' })   Unit: $(if ($Remove -or $VerifyRoles) { '(not used)' } else { $BusinessUnitName })"
 Write-Host "Client id: $ClientId   Object id: $(if ($ObjectId) { $ObjectId } else { '(not used)' })"
+Write-Host "Plan file: config/onboarding-migration-role.json   sha256 $($C.PlanFileHash)"
 Write-Host $C.OutputNotice -ForegroundColor Yellow
 Write-Host ""
 
