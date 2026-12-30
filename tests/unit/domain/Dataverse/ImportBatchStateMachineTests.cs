@@ -68,6 +68,7 @@ public class ImportBatchStateMachineTests
     public static IEnumerable<object[]> AllowedPairs() =>
         from pair in ExpectedAllowed
         let parts = pair.Split('>')
+        where parts[1] != nameof(ImportBatchStatus.Staged) // TransitionAsync refuses this target: Store_TransitionAsync_NeverMovesToStaged
         select new object[] { Enum.Parse<ImportBatchStatus>(parts[0]), Enum.Parse<ImportBatchStatus>(parts[1]) };
 
     public static IEnumerable<object[]> RefusedPairs() =>
@@ -87,7 +88,7 @@ public class ImportBatchStateMachineTests
 
     /// <summary>The refused pairs whose store answer is a wrong state (the no-op repeats left out).</summary>
     public static IEnumerable<object[]> StoreRefusedPairs() =>
-        RefusedPairs().Where(row => !((ImportBatchStatus)row[0] == (ImportBatchStatus)row[1] && NoOpRepeats.Contains((ImportBatchStatus)row[0])));
+        RefusedPairs().Where(row => (ImportBatchStatus)row[1] != ImportBatchStatus.Staged && !((ImportBatchStatus)row[0] == (ImportBatchStatus)row[1] && NoOpRepeats.Contains((ImportBatchStatus)row[0])));
 
     // ── Choice values ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -540,7 +541,7 @@ public class ImportBatchStateMachineTests
             because = (string?)null,
         });
 
-    /// <summary>The acting person a move into <paramref name="to"/> needs (Staged, Released, Rolled back); null for every other move.</summary>
+    /// <summary>The acting person a move into <paramref name="to"/> needs (Released, Rolled back); null for every other move.</summary>
     private static Guid? PersonFor(ImportBatchStatus to) => ImportBatchStore.PersonColumnFor(to) is null ? null : Person;
 
     /// <summary>
@@ -674,7 +675,7 @@ public class ImportBatchStateMachineTests
             new OrganizationServiceFault { ErrorCode = -2147220969, Message = "does not exist" }, new FaultReason("does not exist"));
         var rig = new Rig(null, readFault: fault);
 
-        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None);
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Validated, null, null, CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.NotFound);
         result.Code.Should().Be("ONBOARDING_BATCH_NOT_FOUND");
@@ -686,7 +687,7 @@ public class ImportBatchStateMachineTests
     {
         var rig = new Rig(null, readFault: new TimeoutException("throttled"));
 
-        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None);
+        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Validated, null, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<TimeoutException>();
     }
@@ -700,7 +701,7 @@ public class ImportBatchStateMachineTests
         if (stored is { } value) row["sprk_batchstatus"] = new OptionSetValue(value);
         var rig = new Rig(row);
 
-        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None);
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Validated, null, null, CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
         result.From.Should().BeNull();
@@ -746,53 +747,38 @@ public class ImportBatchStateMachineTests
     }
 
     [Fact]
-    public async Task Store_ARemapVoidsTheApproval_ButAnotherMoveLeavesItAlone()
+    public async Task Store_TheMoveIntoLoading_LeavesTheApprovalAlone()
     {
-        var remap = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa", approval: Guid.NewGuid()));
-        await remap.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None);
-        var write = remap.Updates.Single().Fields;
-        write["sprk_approvedmappingversion"].Should().Be(DBNull.Value);
-        write["sprk_approvedreporthash"].Should().Be(DBNull.Value);
-        write["sprk_approval"].Should().Be(DBNull.Value);
-        write["sprk_triggerpolicyhash"].Should().Be(DBNull.Value, "D-ON-23: a re-map clears the approved policy hash with the other approved fields");
-        write.Keys.Should().BeEquivalentTo(
-            ["sprk_batchstatus", "sprk_statuschangedon", "sprk_stagedby", "sprk_approval", "sprk_approvedmappingversion", "sprk_approvedreporthash", "sprk_triggerpolicyhash",
-                "sprk_approvedfallbackteam"],
-            "a re-map clears exactly the five approval columns: the policy request and the chosen team stay as their authors wrote them");
-        write["sprk_approvedfallbackteam"].Should().Be(DBNull.Value);
-
         var load = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa", approval: Guid.NewGuid()));
+
         await load.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);
+
         load.Updates.Single().Fields.Keys.Should().BeEquivalentTo(new[] { "sprk_batchstatus", "sprk_statuschangedon" });
-
-        var revalidate = new Rig(Row(ImportBatchStatus.Validated));
-        await revalidate.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None);
-        revalidate.Updates.Single().Fields.Should().NotContainKey("sprk_approval", "only Approved to Staged voids an approval");
     }
 
-    [Fact]
-    public async Task Store_ARemapCannotAlsoSupplyTheApprovalColumns()
+    [Theory(DisplayName = "042: no overload of TransitionAsync moves a batch to Staged, with a person or without, and none reads the batch")]
+    [MemberData(nameof(AllStatusRows))]
+    public async Task Store_TransitionAsync_NeverMovesToStaged(ImportBatchStatus from)
     {
-        var rig = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa"));
+        var rig = new Rig(Row(from));
+        var snapshot = (await rig.Store.ReadAsync(BatchId, null, CancellationToken.None))!;
+        rig.Entities.Invocations.Clear();
 
-        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null,
-            new Dictionary<string, object> { ["sprk_approvedreporthash"] = "cccc" }, Person, CancellationToken.None);
+        foreach (var act in new Func<Task>[]
+                 {
+                     () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, CancellationToken.None),
+                     () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None),
+                     () => rig.Store.TransitionAsync(snapshot, ImportBatchStatus.Staged, null, null, CancellationToken.None),
+                     () => rig.Store.TransitionAsync(snapshot, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None),
+                 })
+        {
+            (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("target");
+        }
 
-        await act.Should().ThrowAsync<ArgumentException>();
-        rig.Updates.Should().BeEmpty();
+        rig.Entities.Invocations.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task Store_ARemapCannotSupplyTheApprovedPolicyHash_EitherAndNothingIsWritten()
-    {
-        var rig = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa"));
-
-        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null,
-            new Dictionary<string, object> { ["sprk_triggerpolicyhash"] = "cccc" }, Person, CancellationToken.None);
-
-        await act.Should().ThrowAsync<ArgumentException>();
-        rig.Updates.Should().BeEmpty();
-    }
+    public static IEnumerable<object[]> AllStatusRows() => Enum.GetValues<ImportBatchStatus>().Select(status => new object[] { status });
 
     [Fact]
     public async Task Store_TheApprovalSetsThePolicyHash_InTheSameUpdateAsTheStatus()
@@ -1002,7 +988,6 @@ public class ImportBatchStateMachineTests
     }
 
     [Theory]
-    [InlineData(ImportBatchStatus.Draft, ImportBatchStatus.Staged, "sprk_stagedby")]
     [InlineData(ImportBatchStatus.Loaded, ImportBatchStatus.RolledBack, "sprk_rolledbackby")]
     public async Task Store_TheActingPerson_IsWrittenToTheMovesOwnPersonColumn(ImportBatchStatus from, ImportBatchStatus to, string column)
     {
@@ -1036,7 +1021,7 @@ public class ImportBatchStateMachineTests
         foreach (var act in new Func<Task>[]
                  {
                      () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loaded, null, null, Person, CancellationToken.None),
-                     () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Guid.Empty, CancellationToken.None),
+                     () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.RolledBack, null, null, Guid.Empty, CancellationToken.None),
                  })
         {
             await act.Should().ThrowAsync<ArgumentException>();
@@ -1050,9 +1035,6 @@ public class ImportBatchStateMachineTests
 
     public static IEnumerable<object[]> PersonRecordingMoves() =>
     [
-        [ImportBatchStatus.Draft, ImportBatchStatus.Staged],
-        [ImportBatchStatus.Approved, ImportBatchStatus.Staged],
-        [ImportBatchStatus.Staged, ImportBatchStatus.Staged],
         [ImportBatchStatus.Baselining, ImportBatchStatus.Released],
         [ImportBatchStatus.Loaded, ImportBatchStatus.RolledBack],
         [ImportBatchStatus.Released, ImportBatchStatus.RolledBack],
@@ -1099,21 +1081,6 @@ public class ImportBatchStateMachineTests
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied, $"{from} to {to}");
         rig.Updates.Single().Fields[ImportBatchStore.PersonColumnFor(to)!].Should().BeEquivalentTo(new EntityReference("systemuser", OtherPerson));
-    }
-
-    [Fact]
-    public async Task Store_ARemap_RecordsTheNewStager_NotTheEarlierOne()
-    {
-        // Must fire: Approved to Staged by another person replaces sprk_stagedby, so the earlier stager is no longer the recorded one.
-        var row = Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa", approval: ApprovalRecord);
-        row["sprk_stagedby"] = new EntityReference("systemuser", Person);
-        var table = new BatchTable(row);
-
-        var result = await table.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, OtherPerson, CancellationToken.None);
-
-        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
-        table.Stored.GetAttributeValue<EntityReference>("sprk_stagedby").Id.Should().Be(OtherPerson);
-        table.Stored.Attributes.Keys.Should().NotContain("sprk_approval", "the re-map voids the approval in the same write");
     }
 
     [Theory]
@@ -1417,7 +1384,6 @@ public class ImportBatchStateMachineTests
     [InlineData(ImportBatchStatus.Validated, ImportBatchStatus.Approved, true)]
     [InlineData(ImportBatchStatus.Approved, ImportBatchStatus.Loading, true)]
     [InlineData(ImportBatchStatus.Failed, ImportBatchStatus.Loading, true)]
-    [InlineData(ImportBatchStatus.Draft, ImportBatchStatus.Staged, false)]
     [InlineData(ImportBatchStatus.Staged, ImportBatchStatus.Validated, false)]
     [InlineData(ImportBatchStatus.Loading, ImportBatchStatus.Loaded, false)]
     [InlineData(ImportBatchStatus.Loading, ImportBatchStatus.Failed, false)]
@@ -1521,18 +1487,6 @@ public class ImportBatchStateMachineTests
         result.Outcome.Should().Be(applied ? ImportBatchTransitionOutcome.Applied : ImportBatchTransitionOutcome.WrongState, fact);
         rig.Updates.Should().HaveCount(applied ? 1 : 0);
         if (applied) rig.Updates[0].Fields["sprk_approvedfallbackteam"].Should().Be(DBNull.Value, "none is written, never left out");
-    }
-
-    [Fact(DisplayName = "035: a re-map clears the approved team and keeps the chosen one and its author")]
-    public async Task Store_ARemap_KeepsTheChosenTeamAndItsAuthor()
-    {
-        var table = new BatchTable(TeamRow(ImportBatchStatus.Approved, Team(TeamA), Team(TeamA), chosenBy: OtherPerson));
-
-        (await table.Move(ImportBatchStatus.Staged)).Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
-
-        table.Stored.Contains("sprk_approvedfallbackteam").Should().BeFalse();
-        table.Stored.GetAttributeValue<EntityReference>("sprk_fallbackteam").Id.Should().Be(TeamA);
-        table.Stored.GetAttributeValue<EntityReference>("sprk_fallbackteamby").Id.Should().Be(OtherPerson);
     }
 
     private static async Task<ImportBatchSnapshot> TeamSnapshotAsync(Rig rig) =>
@@ -1720,10 +1674,10 @@ public class ImportBatchStateMachineTests
     [Fact]
     public async Task Store_ASelfMoveTheMachineAllows_IsWritten_NotSkipped()
     {
-        // Staged to Staged is a re-stage: a real move, so the status time is refreshed.
-        var rig = new Rig(Row(ImportBatchStatus.Staged));
+        // Validated to Validated is a new validation: a real move, so the status time is refreshed.
+        var rig = new Rig(Row(ImportBatchStatus.Validated));
 
-        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null, null, Person, CancellationToken.None);
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Validated, null, null, CancellationToken.None);
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
         rig.Updates.Should().ContainSingle();
@@ -2006,19 +1960,6 @@ public class ImportBatchStateMachineTests
         ["sprk_triggerpolicyhash", PolicyHash],
         ["sprk_approvedfallbackteam", DBNull.Value],
     ];
-
-    [Theory]
-    [MemberData(nameof(ApprovalColumnValues))]
-    public async Task Store_DraftToStaged_CarryingAnApprovalColumn_IsRefused_AndNothingIsWritten(string column, object value)
-    {
-        var rig = new Rig(Row(ImportBatchStatus.Draft));
-
-        var act = () => rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Staged, null,
-            new Dictionary<string, object> { [column] = value }, Person, CancellationToken.None);
-
-        await act.Should().ThrowAsync<ArgumentException>();
-        rig.Updates.Should().BeEmpty();
-    }
 
     [Theory]
     [MemberData(nameof(ApprovalColumnValues))]

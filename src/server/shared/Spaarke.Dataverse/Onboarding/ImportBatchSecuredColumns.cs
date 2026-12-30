@@ -17,7 +17,7 @@ public static class ImportBatchSecuredColumns
     /// <summary>What was approved, and the approval itself, then the policy request. Only the BFF writes them; the migration identity
     /// reads them. <c>sprk_triggerpolicyrequest</c> is one of them for its own reason: it must have the same single writer as
     /// <c>sprk_triggerpolicyrequestedby</c>, which names its author and whom four-eyes bars. <see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>
-    /// does not compare it, and a re-map does not clear it.</summary>
+    /// does not compare it, and starting a stage does not clear it.</summary>
     public static IReadOnlyList<string> Approval { get; } =
     [
         ImportBatchStore.ApprovalColumn, ImportBatchStore.ApprovedMappingVersionColumn, ImportBatchStore.ApprovedReportHashColumn,

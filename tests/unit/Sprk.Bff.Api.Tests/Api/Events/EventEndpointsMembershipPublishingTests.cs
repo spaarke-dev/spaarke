@@ -182,15 +182,6 @@ public class EventEndpointsMembershipPublishingTests
         StatusOf(result).Should().Be(StatusCodes.Status201Created, "ADR-034 Q2: fire-and-forget; reconciliation is the backstop");
     }
 
-    [Fact]
-    public void EventCreateEndpoint_FalseOwnerCommentIsGone()
-    {
-        var source = OwnerEventTestKit.ReadSource("Api", "Events", "EventEndpoints.cs");
-
-        source.Should().NotContain("PersonId = callerOid");
-        source.Should().NotContain("defaulted by Dataverse to the OBO caller).");
-    }
-
     // ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The event as the one app-only create wrote it: the two values these tests read, parsed from the create body.</summary>

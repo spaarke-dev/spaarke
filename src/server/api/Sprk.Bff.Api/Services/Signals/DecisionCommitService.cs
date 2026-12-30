@@ -282,6 +282,9 @@ public static class DecisionCommitReasons
     public const string RecordWriteFailed = "ontology.decision.record_write_failed";
     public const string ReviewInProgress = "ontology.decision.review_in_progress";
     public const string IdempotencyUnavailable = "ontology.decision.idempotency_unavailable";
+
+    /// <summary>#5004: a check of the caller's access got no answer (503). Not a missing right; the same review can be sent again.</summary>
+    public const string AccessNotChecked = "ontology.decision.access_not_checked";
     public const string ReviewChanged = "ontology.decision.review_changed";
     public const string NotResumable = "ontology.decision.not_resumable";
 
@@ -1385,7 +1388,12 @@ public sealed class DecisionCommitService
         // replay, before the Decision Record and before the follow-ups, and removed on every return path (using).
         using var accessWindow = DecisionAccessWindow.Open(http, confirmedBy, _logger, DecisionAccessWindow.IsEnabled(_configuration, _logger));
         if (await CallerMayDecideAsync(http, p.Core, p.Resolved, ct).ConfigureAwait(false) is { } denied)
-            return denied with { ReviewId = reviewId };
+        {
+            // #5004: a resumed or already recorded review has writes that landed, so "nothing was done" would be false.
+            return denied.Status == DecisionCommitStatus.Unavailable
+                ? AccessNotChecked(reviewId, nothingDone: resume is null && existingRecord is null)
+                : denied with { ReviewId = reviewId };
+        }
 
         if (finishing)
         {
@@ -1454,14 +1462,22 @@ public sealed class DecisionCommitService
                 return Refused(reviewId, DecisionCommitReasons.UnresolvedAction, $"'{step.Def.Code}' cannot be carried out here.", step.Def.Code);
 
             DecisionActionOutcome? refused;
+            var nothingDone = resume is null && existingRecord is null;
             try
             {
                 refused = await executor.PreflightAsync(Request(http, p, step, reviewId, LandedFor(step, landedInquiry)), ct).ConfigureAwait(false);
             }
+            catch (CallerCheckNotAnsweredException)
+            {
+                _logger.LogWarning("Decision commit: Dataverse did not answer the preflight rights check of {Code} for review {ReviewId}; refusing.", step.Def.Code, reviewId);
+                return AccessNotChecked(reviewId, nothingDone, step.Def.Code);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Decision commit: the preflight of {Code} faulted for review {ReviewId}; refusing.", step.Def.Code, reviewId);
-                return Unavailable(reviewId, DecisionCommitReasons.StepFailed, $"'{step.Def.Label}' could not be checked; nothing was done.");
+                return Unavailable(reviewId, DecisionCommitReasons.StepFailed, nothingDone
+                    ? $"'{step.Def.Label}' could not be checked; nothing was done."
+                    : $"'{step.Def.Label}' could not be checked right now. Try again shortly.");
             }
 
             if (refused is not null)
@@ -1579,7 +1595,9 @@ public sealed class DecisionCommitService
                     _logger.LogWarning(DecisionCommitEvents.StepFailed, outcome.Fault,
                         "Decision commit: step {Phase} ({Code}) was refused at execute time for review {ReviewId}: {ReasonCode}. Nothing was written; the review id is free.",
                         step.Phase, step.Def.Code, reviewId, outcome.ReasonCode);
-                    return RefusalResult(reviewId, step.Def.Code, outcome);
+                    return outcome.Fault is CallerCheckNotAnsweredException
+                        ? AccessNotChecked(reviewId, nothingDone: existingRecord is null, step.Def.Code)
+                        : RefusalResult(reviewId, step.Def.Code, outcome);
                 }
 
                 var failed = Failure(reviewId, step, outcome, executed, p);
@@ -2117,8 +2135,8 @@ public sealed class DecisionCommitService
     }
 
     /// <summary>FR-51: the caller must be able to WRITE each Signal's subject and APPEND TO the core record, asked as the caller
-    /// through the caller-rights probe. Null when they may; Forbidden when a right is missing (every "could not answer" from the
-    /// probe is a no); Unavailable when a table's entity set cannot be looked up.</summary>
+    /// through the caller-rights probe. Null when they may; Forbidden when a right is missing; Unavailable when a table's entity set cannot
+    /// be looked up or Dataverse did not answer a rights question (#5004).</summary>
     /// <remarks>The rule itself is <see cref="DecisionCallerRights.CheckAsync"/> (shared with the human billing decisions, ebilling-r1
     /// tasks 100 and 105); this maps its answer to the commit route's refusals, unchanged.</remarks>
     private async Task<DecisionCommitResult?> CallerMayDecideAsync(
@@ -2127,7 +2145,7 @@ public sealed class DecisionCommitService
         var refusal = await DecisionCallerRights.CheckAsync(
                 _entities,
                 _logger,
-                (set, id, operation, token) => DecisionExec.CallerHoldsAsync(_probe, http, set, id, operation, token),
+                (set, id, operation, token) => DecisionExec.CallerHoldsOrUnknownAsync(_probe, http, set, id, operation, token),
                 decisionCore,
                 resolved.Select(row => (row.SubjectEntity, row.SubjectId)),
                 ct)
@@ -2136,7 +2154,7 @@ public sealed class DecisionCommitService
         return refusal switch
         {
             DecisionCallerRefusal.None => null,
-            DecisionCallerRefusal.Unavailable => Unavailable(Guid.Empty),
+            DecisionCallerRefusal.Unavailable => AccessNotChecked(Guid.Empty, nothingDone: false),
             DecisionCallerRefusal.CoreAppendToMissing => Forbidden("You do not have permission to record a decision on this matter."),
             DecisionCallerRefusal.SubjectMissing => new DecisionCommitResult
             {
@@ -2947,6 +2965,14 @@ public sealed class DecisionCommitService
 
     private static DecisionCommitResult Refused(Guid reviewId, string reason, string detail, string? action = null) =>
         new() { Status = DecisionCommitStatus.Refused, ReviewId = reviewId, ReasonCode = reason, Detail = detail, ActionCode = action };
+
+    /// <summary>#5004: a question about the caller's access got no answer. <paramref name="nothingDone"/> only when it is true of the whole
+    /// review: a resumed or already recorded one has writes that landed.</summary>
+    private static DecisionCommitResult AccessNotChecked(Guid reviewId, bool nothingDone, string? action = null) =>
+        Unavailable(reviewId, DecisionCommitReasons.AccessNotChecked, nothingDone
+            ? "Your access could not be checked right now; nothing was done. Try again shortly."
+            : "Your access could not be checked right now. Try again shortly.") with
+        { ActionCode = action };
 
     private static DecisionCommitResult Unavailable(Guid reviewId, string? reason = null, string? detail = null) =>
         new()

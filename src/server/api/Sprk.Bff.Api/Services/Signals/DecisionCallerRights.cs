@@ -20,7 +20,8 @@ internal enum DecisionCallerRefusal
     /// <summary>The caller lacks Write on a Signal's subject.</summary>
     SubjectWriteMissing,
 
-    /// <summary>A table's entity set could not be looked up (a metadata fault, not an answer about the caller).</summary>
+    /// <summary>The check could not be made: a table's entity set could not be looked up, or Dataverse did not answer a question about the
+    /// caller's rights (#5004). A refusal, but not an answer about the caller.</summary>
     Unavailable,
 }
 
@@ -43,13 +44,14 @@ internal static class DecisionCallerRights
 
     /// <summary>FR-51: the caller must be able to WRITE each Signal's subject and APPEND TO the core record, asked as the caller
     /// through <paramref name="callerHolds"/> (the caller-rights probe). <see cref="DecisionCallerRefusal.None"/> when they may; a missing
-    /// right refuses (every "could not answer" from the probe is a no); <see cref="DecisionCallerRefusal.Unavailable"/> when a table's
-    /// entity set cannot be looked up. Each distinct subject is asked once; a Signal with no pair id has nothing beyond the core.</summary>
-    /// <param name="callerHolds">(entity set, id, operation) → whether the caller holds the operation's right on the record.</param>
+    /// right refuses; <see cref="DecisionCallerRefusal.Unavailable"/> when a table's entity set cannot be looked up or
+    /// <paramref name="callerHolds"/> has no answer (null, #5004). Each distinct subject is asked once; a Signal with no pair id has nothing beyond the core.</summary>
+    /// <param name="callerHolds">(entity set, id, operation) → whether the caller holds the operation's right on the record; null when
+    /// that was not answered.</param>
     internal static async Task<DecisionCallerRefusal> CheckAsync(
         IGenericEntityService entities,
         ILogger logger,
-        Func<string, Guid, string, CancellationToken, Task<bool>> callerHolds,
+        Func<string, Guid, string, CancellationToken, Task<bool?>> callerHolds,
         DecisionCoreRecord? decisionCore,
         IEnumerable<(string? SubjectEntity, Guid? SubjectId)> subjects,
         CancellationToken ct)
@@ -87,8 +89,8 @@ internal static class DecisionCallerRights
 
     /// <summary>
     /// <see cref="DecisionExec.CallerHoldsAsync"/> for a caller known by its bearer token rather than its request (the billing services are
-    /// handed the token by their routes). Every "could not answer" is a no. Not folded into the <c>HttpContext</c> form: that one reads the
-    /// token inside its own catch and is left byte-identical for the executors.
+    /// handed the token by their routes). Every "could not answer" is still a no here: the billing decisions have no answer yet that says
+    /// "not checked, nothing written" without their page reading it as "saved in part" (#5004, the billing part).
     /// </summary>
     internal static async Task<bool> CallerHoldsAsync(
         CallerRecordAccessProbe probe, string? bearerToken, string entitySet, Guid id, string operation, CancellationToken ct)
@@ -105,9 +107,9 @@ internal static class DecisionCallerRights
     }
 
     /// <summary>True/false: the caller holds / lacks <paramref name="operation"/> on the record. Null: the table's entity set
-    /// could not be looked up (a metadata fault, not an answer about the caller). Set names are memoised per check.</summary>
+    /// could not be looked up, or the question was not answered (a fault, not an answer about the caller). Set names are memoised per check.</summary>
     private static async Task<bool?> CallerHoldsOnAsync(
-        IGenericEntityService entities, ILogger logger, Func<string, Guid, string, CancellationToken, Task<bool>> callerHolds,
+        IGenericEntityService entities, ILogger logger, Func<string, Guid, string, CancellationToken, Task<bool?>> callerHolds,
         Dictionary<string, string?> sets, string table, Guid id, string operation, CancellationToken ct)
     {
         if (!sets.TryGetValue(table, out var set))
@@ -125,6 +127,6 @@ internal static class DecisionCallerRights
             sets[table] = set;
         }
 
-        return !string.IsNullOrEmpty(set) && await callerHolds(set, id, operation, ct).ConfigureAwait(false);
+        return string.IsNullOrEmpty(set) ? false : await callerHolds(set, id, operation, ct).ConfigureAwait(false);
     }
 }

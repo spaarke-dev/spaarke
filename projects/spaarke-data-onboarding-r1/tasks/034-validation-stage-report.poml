@@ -4,7 +4,7 @@
     <title>Validation stage and report</title>
     <phase>2 Mapping, validation and lineage</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates new C# code (stage 3–4 runner, seven check kinds, report writer) in the job; depends on 3 tasks (015, 019, 033); the report is the approval gate's evidence.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -157,7 +157,8 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>No seeding proof requested here; the gate that uses the report hash is proven in 036 and 037. Stage timing against NFR-03 (validation ≤ 1 h for Mid) is measured in 039/066, not in unit tests.</notes>
+  <notes>No seeding proof requested here; the gate that uses the report hash is proven in 036 and 037. Stage timing against NFR-03 (validation ≤ 1 h for Mid) is measured in 039/066, not in unit tests. Done 2026-12-30 in ten slices (PRs #4839, #4852, #4865, #4876, #4880, #4886, #4896, #4910, #4949, #4972, #4988; the last landed as b0f80ce5bb). Design and as-built rules: notes/034-validation-design.md. Later work that came out of it: 037 asks owners, roles, automations and confirmations again before its first write; updates by record id are 037's; the contact state in the `match` answer is a slice of its own, shape to uac-r2 first.
+rework: fix-round-2 task 034</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

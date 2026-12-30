@@ -4,7 +4,7 @@
     <title>Routing eval at ≈10, ≈15 and all tools (runs A, B, C) and description fixes</title>
     <phase>3 Email, evaluation and E2E</phase>
     <gate>Run A after 029, run B after 039, run C after 049; the owner runs the prompts in Copilot</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Evaluation and, if needed, description-only edits to tool classes</rigor-reason>
     <model-tier>sonnet</model-tier>

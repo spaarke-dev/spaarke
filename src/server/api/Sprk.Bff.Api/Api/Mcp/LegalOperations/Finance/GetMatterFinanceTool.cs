@@ -336,12 +336,25 @@ internal sealed class GetMatterFinanceTool : McpToolDefinition
         return string.Join("\n", lines);
     }
 
-    /// <summary>An alert's sentence as a result carries it: null when blank, else at most <see cref="MaxMessageChars"/> characters (clipped
-    /// with an ellipsis).</summary>
-    internal static string? MessageOf(SpendSignalDto alert) =>
-        string.IsNullOrWhiteSpace(alert.Message) ? null
-        : alert.Message.Length <= MaxMessageChars ? alert.Message
-        : alert.Message[..(MaxMessageChars - 1)] + "…";
+    /// <summary>An alert's sentence as a result carries it: null when blank, else on one line (<see cref="McpText.SingleLine"/>: its template
+    /// is stored text, and a line break in it would read as a line of the tool's own) and at most <see cref="MaxMessageChars"/> characters
+    /// (clipped with an ellipsis, never inside a surrogate pair).</summary>
+    internal static string? MessageOf(SpendSignalDto alert)
+    {
+        if (string.IsNullOrWhiteSpace(alert.Message))
+        {
+            return null;
+        }
+
+        var message = McpText.SingleLine(alert.Message);
+        if (message.Length <= MaxMessageChars)
+        {
+            return message;
+        }
+
+        var end = MaxMessageChars - 1;
+        return message[..(char.IsHighSurrogate(message[end - 1]) ? end - 1 : end)] + "…";
+    }
 
     /// <summary><c>structuredContent</c> of <c>spaarke_get_matter_finance</c>: the REST summary's figures, without its narrative or invoice rows.</summary>
     /// <param name="ActiveSignals">The caller's alerts (task 201); null, and omitted, when the alert read did not succeed (never <c>[]</c>
