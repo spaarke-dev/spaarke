@@ -56,7 +56,12 @@ public sealed record ValidationContext(
 /// <summary>What one check found, next to the rows it handed over.</summary>
 /// <param name="Content">The report section: counts and listed values.</param>
 /// <param name="Blocks">True when the batch must not become Validated, whatever the other checks say.</param>
-public sealed record ValidationCheckResult(JsonObject Content, bool Blocks);
+public sealed record ValidationCheckResult(JsonObject Content, bool Blocks)
+{
+    /// <summary>The file with the pairs a person may confirm, from the check of the duplicates; null from every other. A check writes nothing,
+    /// so the stage stores it.</summary>
+    public BinaryData? PairsFile { get; init; }
+}
 
 /// <summary>
 /// Which staged row of a table: the part it is stored in and its place there, as <c>IStagingStore</c> keeps them. Two rows of one table

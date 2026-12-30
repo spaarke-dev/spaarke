@@ -48,7 +48,7 @@ public class ValidateStageTests
         sample.Job.Tables.Updates.Should().ContainSingle(update => update.Table == OnboardingTables.Batches).Which.Fields.Keys.Should()
             .Contain(["sprk_batchstatus", "sprk_mappingversion", "sprk_reporthash", "sprk_triggerpolicy"]);
         sample.Job.Staging.Writes.TakeLast(3).Should().Equal("text file", "validation report", "report ValidationLatest");
-        sample.Job.Staging.Writes.SkipLast(3).Should().BeEmpty("no row was rejected, and an empty list has no part");
+        sample.Job.Staging.Writes.SkipLast(3).Should().Equal(["pairs file"], "no row was rejected, and an empty list has no part");
 
         ((bool)report["blocked"]!, Names(report["blockingChecks"]).Count).Should().Be((false, 0));
         Names(report["notBuilt"]).Should().Equal("environment.automations", "environment.role");

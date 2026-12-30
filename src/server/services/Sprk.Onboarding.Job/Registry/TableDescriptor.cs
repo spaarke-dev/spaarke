@@ -29,6 +29,9 @@ public sealed record TableDescriptor
     /// <summary>The columns a mapping may fill, lookups apart (those are <see cref="ParentLookups"/>). A landing column is never listed.</summary>
     public required IReadOnlyList<string> Columns { get; init; }
 
+    /// <summary>The columns of <see cref="Columns"/> that together are a row's display name.</summary>
+    public IReadOnlyList<string> NameColumns { get; init; } = [];
+
     /// <summary>The lookups a mapping may fill. The load order follows from those that <see cref="ParentLookup.OrdersTheLoad"/> (FR-08).</summary>
     public IReadOnlyList<ParentLookup> ParentLookups { get; init; } = [];
 
