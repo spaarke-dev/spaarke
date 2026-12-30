@@ -3922,3 +3922,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-29: row 162 (a user may change the decision on a renewal period until it is paid or the right has lapsed): IP's short shape agreed, answer by message; two Opus passes, full SHA to come.
 - 2026-12-29: LANDED and verified: PR 4930 12659ed492ad7a34d26d7f96d5f4c38b0c924829, PR 4931 1208b74b72b7bbb740208ac712094028a8db057c. PR 4933 (follow-up to 4931) AGREED at 91788b824cbba0de27df54faea8e45e4a3995fb2.
 - 2026-12-29: PR 4927 (#4898, sent messages name their related record; name and number follow the sender's own rights on the record) AGREED at 183e5a99730e0613c62f9137fd47c21a2330a10e; a small follow-up applies the same rule to a new thread's name.
+- 2026-12-29: PR 4933 LANDED aa535809863ba40c90ed638e10df8153f8a88c99, verified.
+- 2026-12-29: PR 4932 (#4868, a redelivered save is treated like a retry; a first try makes the same storage check just before it stores) AGREED at d80299db492be19a74bb1c9832b3f0edbbf53e4b; it goes into the same build as PR 4924.
