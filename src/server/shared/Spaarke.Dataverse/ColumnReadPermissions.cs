@@ -28,7 +28,7 @@ public interface IColumnReadPermissionSource
 }
 
 /// <summary>
-/// Which field-secured columns the connection's own identity is proven able to read. A field-secured column it may not read comes back
+/// Which field-secured columns the connection's own identity, or a named user, is proven able to read. A field-secured column it may not read comes back
 /// absent, exactly as an empty one does, so an absent value says something only of a column named here. The bulk writer asks it of the
 /// table it writes, and a load's mapping of the record its values come from.
 /// </summary>
@@ -48,23 +48,33 @@ public static class ColumnReadProof
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
         ArgumentNullException.ThrowIfNull(columns);
-        var open = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
-        if (open.Count == 0)
+        if (columns.Count == 0)
         {
-            return open;
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
         var me = await source.ReadOwnUserIdAsync(ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The connection's own Dataverse user could not be read.");
+        return await ProvenAsync(source, me, table, columns, orAdministrator, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The same for the user <paramref name="user"/>, whose own id is not read. A fault propagates: it is never taken as "proven".</summary>
+    public static async Task<IReadOnlySet<string>> ProvenAsync(
+        IColumnReadPermissionSource source, Guid user, string table, IReadOnlyCollection<string> columns, bool orAdministrator, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        ArgumentNullException.ThrowIfNull(columns);
+        var open = new HashSet<string>(columns, StringComparer.OrdinalIgnoreCase);
         foreach (var throughTeam in new[] { false, true })
         {
             if (open.Count > 0)
             {
-                open.ExceptWith(await source.ColumnsGrantingReadAsync(me, table, [.. open], throughTeam, ct).ConfigureAwait(false));
+                open.ExceptWith(await source.ColumnsGrantingReadAsync(user, table, [.. open], throughTeam, ct).ConfigureAwait(false));
             }
         }
 
-        if (open.Count > 0 && orAdministrator && await source.HoldsSystemAdministratorAsync(me, ct).ConfigureAwait(false))
+        if (open.Count > 0 && orAdministrator && await source.HoldsSystemAdministratorAsync(user, ct).ConfigureAwait(false))
         {
             open.Clear();
         }
