@@ -6,9 +6,9 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | #4858 and #4868: DONE and merged 2026-12-29. Waiting for the dev build with both, and for the owner on #4916 |
-| **Step** | #4924 = 05d57c9fa2, #4932 = 346bb9f7e7, both on master; must always be deployed together. Release coordinator and uac-r2 have both SHAs. No build has them yet |
-| **Next Action** | 1) When the Release coordinator names a dev build with 346bb9f7e7: ASK THE OWNER before the live look (two test users save one marked email to one marked record; both get their attachments), result to uac-r2. 2) Owner question open: fix #4916 (retry skips the AI profile and search indexing jobs)? Recommended yes; choices "Yes, fix it too" / "Not now". 3) C:\wt4858 and C:\wt4868 removed with the safe script (check they are gone) |
+| **Task** | #4916, owner go 2026-12-29 "Yes, fix it too". Before it: #4858 and #4868 merged (05d57c9fa2, 346bb9f7e7), always deployed together |
+| **Step** | C:\wt4916, branch work/word-add-in-4916-followup-jobs: the save job sets its processed mark only after the profile and index jobs are queued; a refused index job counts as a failure; the last try ends Failed saying the document is saved. Written, being tested (scratchpad t16.sh) |
+| **Next Action** | 1) Nearest tests, rule removals, one Opus review, full tests, size, ArchTests, PR, SHA to uac-r2, merge, tell the Release coordinator. 2) File a follow-up: an ATTACHMENT whose own profile or index job was not queued is still only logged (EnqueueAiAnalysisForAttachmentAsync). 3) When a dev build has 346bb9f7e7: ASK THE OWNER before the live look with two test users (one marked email, one marked record), result to uac-r2 |
 
 ### Decided for #4848
 - No add-in change, no package: the pane already names missing attachments after a save and when the email is reopened (issue and notes corrected).
