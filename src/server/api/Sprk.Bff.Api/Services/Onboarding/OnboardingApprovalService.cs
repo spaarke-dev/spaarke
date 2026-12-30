@@ -309,7 +309,7 @@ public class OnboardingApprovalService
         {
             _logger.LogInformation("Import batch {BatchId}: a run of it is open; not approved", batchId);
             return new OnboardingApprovalResult(OnboardingApprovalOutcome.RunOpen, OnboardingStageStartService.AlreadyRunningCode,
-                "A stage of the batch is waiting to start, or running. When it does not end, start the batch's last stage again after 15 minutes.");
+                "A stage of the batch is waiting to start, or running; approve the batch when that has ended and its validation still stands.");
         }
 
         if (runs.EndsInAFailedRun)
