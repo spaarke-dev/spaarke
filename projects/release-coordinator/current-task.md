@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing running. Build 111 `a8c6a2a492` and Console `58a80c01f2` LIVE on dev since 2026-12-29 22:54Z, watch PASSED; dev only, not promoted. mcp-r3's routing check PASSED |
-| **Next action** | **Prepare server build 112, on dev by 2027-01-05** (code-reuse needs it: 27 pages on 01-09, all before 01-31; tell it as soon as 01-05 looks likely to slip). Waits for ai-consolidation's two merged SHAs: "fix(chat): the session files cleanup job keeps one wait per timer and signal" (uac-r2 first) and the blank page text (with #4877 part 1). Steps below |
+| **Next action** | **Prepare server build 112, on dev by 2027-01-05** (code-reuse needs it: 27 pages on 01-09, all before 01-31; tell it as soon as 01-05 looks likely to slip). ai-consolidation: the cleanup job fix #4928 is merged (`38c840e049`); now only the SHA of #4935 (blank page text, client and server) is missing, coming next. After the build it deletes one marked test chat: tell it when live and that nobody is in the middle of something. Steps below |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. ebilling says when its publish test for #4841 starts and ends: no dev restart in between |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -88,7 +88,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 29. system-monitor `local_c77256be-5437-4c17-a693-ba947ce9cd45`: PC restart: the hang has eased, it now suggests waiting; nothing to decide. My two-hourly check is session-only: after a restart look at CronList.
 
 25. admin monitoring `local_734d80f5-4971-40eb-881a-328cd02b2d29`: both scripts run on dev 03:38Z on the owner's yes; nothing open. rre-601: done, can be archived.
-30. ai-consolidation `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: NEW, **build 112 waits for it**: merge #4928 now as a one-time exception to ADR-052 and move the job to the shared scheduler later (recommend yes).
+30. ai-consolidation: ADR-052 exception ANSWERED yes, #4928 merged; nothing open.
 33. code-reuse `local_3dd16224-8038-4d8d-a0bc-81c2570fc793`: #4926 merged. Page updates before the dev checks: told 01:50Z that §6 covers starting, nothing on master before.
 31. intake `local_2df7a54d-6642-484c-b142-188761c4df4e`: RQST-0032 and RQST-0033 stay at Awaiting approval as test records: nobody decides them.
 32. specialist-legal-agents `local_4b9e6f54-af11-4f41-854e-60f66968649b`: treat three "Helios" files on master as false positives of its scan (its question; not checked by me).

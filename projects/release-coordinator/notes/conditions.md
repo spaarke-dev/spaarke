@@ -142,7 +142,7 @@ Applies to every later master SHA too, whatever project asks for the build. The 
 
 ## ACME cut: one more commit it must contain (uac-r2, through provisioning, 2026-12-30)
 
-ai-consolidation's "fix(chat): the session files cleanup job keeps one wait per timer and signal". Name no cut commit before it is on master; provisioning passes on the SHA from uac-r2. The other open items are unchanged.
+ai-consolidation's "fix(chat): the session files cleanup job keeps one wait per timer and signal". Name no cut commit before it is on master; on master since 2026-12-30 as `38c840e04947832806f7b38fee070068b137a648` (#4928), condition met for any cut from there on. The other open items are unchanged.
 
 ## Customer alert e-mails (#4920, `6192bfeb0d3cddb33c3c344eade1bf4c0beaad11`, ci-self-hosting, 2026-12-30)
 
