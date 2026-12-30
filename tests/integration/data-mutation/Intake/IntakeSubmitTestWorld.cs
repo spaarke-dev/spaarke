@@ -52,6 +52,9 @@ internal sealed class IntakeSubmitTestWorld
     /// <summary>True: the row exists (filed on the request) when the create faults, as when a twin of the same click created it first.</summary>
     public bool DocumentCreateFaultLeavesRow { get; set; }
 
+    /// <summary>When set, the write of the document's file columns faults and writes nothing.</summary>
+    public Exception? DocumentUpdateFault { get; set; }
+
     public IntakeSubmitTestWorld(string? containerOfBusinessUnit = ContainerId)
     {
         Indexing
@@ -126,6 +129,11 @@ internal sealed class IntakeSubmitTestWorld
             .Callback((string id, UpdateDocumentRequest update, CancellationToken _) =>
             {
                 Steps.Add(("update-document", Bed.Dataverse.Writes.Count));
+                if (DocumentUpdateFault is { } fault)
+                {
+                    throw fault;
+                }
+
                 var row = Bed.Dataverse.Get(IntakeRunStore.DocumentEntity, Guid.Parse(id));
                 row["sprk_hasfile"] = update.HasFile ?? false;
                 Bed.Dataverse.Seed(row);

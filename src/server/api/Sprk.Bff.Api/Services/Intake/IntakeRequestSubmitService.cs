@@ -364,6 +364,18 @@ public class IntakeRequestSubmitService
                 }
 
                 level = levelNow.Value;
+
+                // A copy that an earlier attempt made keeps the level it was made with: the submission does not go on with one that is looser now.
+                var earlier = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [InheritedAccessPermission.Column], ct).ConfigureAwait(false);
+                if (earlier is not null)
+                {
+                    var made = earlier.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value ?? InheritedAccessPermission.Standard;
+                    if (InheritedAccessPermission.MostRestrictive([made, level]) != made)
+                    {
+                        _logger.LogWarning("Submit: request {RequestId}: its document {DocumentId} was copied at an earlier level; not continued", requestId, documentId);
+                        return Result(IntakeSubmitOutcome.SourceRefused, created: created);
+                    }
+                }
             }
 
             var documentRefusal = await EnsureDocumentAsync(

@@ -554,6 +554,32 @@ public sealed class IntakeDocumentSubmitTests
         NothingIsCopied(world);
     }
 
+    [Theory]
+    [InlineData(null, InheritedAccessPermission.Limited, false)]
+    [InlineData(null, null, true)]
+    [InlineData(InheritedAccessPermission.Limited, InheritedAccessPermission.Limited, true)]
+    [InlineData(InheritedAccessPermission.Limited, null, true)]
+    public async Task Submit_AfterAStop_ACopyThatIsLooserThanItsSourceIsNow_IsNotUsed(int? whenCopied, int? now, bool goesOn)
+    {
+        var world = NewWorld();
+        void Level(int? level) => world.Set(
+            IntakeRunStore.DocumentEntity, Document, InheritedAccessPermission.Column, level is { } value ? new OptionSetValue(value) : null);
+        Level(whenCopied);
+        // The copy's row is made and the attempt stops there.
+        world.Intake.DocumentUpdateFault = new TimeoutException("down");
+        (await world.SubmitDocumentAsync(Document, Card)).Outcome.Should().Be(IntakeDocumentSubmitOutcome.Unavailable);
+        world.Intake.DocumentUpdateFault = null;
+        world.Intake.DocumentCreates.Should().ContainSingle().Which.AccessPermission.Should().Be(whenCopied);
+        world.Runs.Should().BeEmpty();
+        Level(now);
+
+        var again = await world.SubmitDocumentAsync(Document, Card);
+
+        again.Outcome.Should().Be(goesOn ? IntakeDocumentSubmitOutcome.Submitted : IntakeDocumentSubmitOutcome.DocumentRefused);
+        world.Runs.Should().HaveCount(goesOn ? 1 : 0);
+        world.Intake.DocumentCreates.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task Submit_AfterAStop_AnotherDocumentWithTheSameCard_IsAskedItself_AndLeavesTheFirstRequestAlone()
     {
