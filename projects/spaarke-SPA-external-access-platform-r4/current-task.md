@@ -7,7 +7,9 @@ Session branch: `work/spa-r4-notes-1206` (notes only, no PR). Older narrative is
 - Measured, licensed user, build 110: 1,172 -> 979 calls; `EXT_SCOPE_NOT_COMPOSED` 0; no `[WF-STANDING]` warnings. CIAM partner checked too. Both on the issue.
 - Partner walk on the new portal: 2026-12-30 00:47:58Z to 00:48:58Z, 37 requests, none failed, `/me` asked once (three times in the walk of 2026-12-29 22:07:17Z to 22:12:05Z).
 - Counted: 776 -> 587 calls; `/me` 75 -> 24. 129 of the difference is the notification timer (the first walk took longer), not this change.
-- **Next action:** look at the invoice submission wizard up to but NOT including the submit; post the result on #4817; send it to the Release coordinator.
+- Portal change checked on dev and reported (#4817 comment, Release coordinator); invoice wizard fine up to the File step. Not checked: workforce account on the new portal.
+- **Next action:** none until the owner answers a question below.
+- Finding for the owner: the notification bell reads every 60 s at about 43 Dataverse calls (`POLL_INTERVAL_MS`, useNotificationFeed.ts); no change agreed.
 - **Still open on #4817:** a workforce contact without a Spaarke licence is not measured. At the first such sign-in on dev, and at the latest before a customer gets this code: count the calls and check both log texts. Any hit goes to uac-r2 before a change. The issue stays open.
 - uac-r2 rules: no further narrowing of record types without it; if the portal's `/me` answer ever decides which records or fields are asked for, it goes there first; new writers of `sprk_standinggrant` or its level go there first.
 
