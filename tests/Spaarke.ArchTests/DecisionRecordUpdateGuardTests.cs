@@ -196,6 +196,11 @@ public sealed class DecisionRecordUpdateGuardTests
             $"services.AddScoped(sp => new Sprk.Bff.Api.Services.Ip.IpReinstatementReader(\n    sp.GetRequiredService<IGenericEntityService>(),\n    {writer},\n    {ids},\n    log));");
 
         Assert.Empty(Of(writer, ids));
+        // The reader at its place in the library, written out in full.
+        static List<string> InTheLibrary(string writer, string ids) => ReinstatementReaderProblems($"new Spaarke.Rules.Data.IpReinstatementReader(e, {writer}, {ids}, log);");
+        Assert.Empty(InTheLibrary(writer, ids));
+        Assert.StartsWith("writer identity: ", Assert.Single(InTheLibrary("_ => Task.FromResult(Guid.Empty)", ids)));
+        Assert.Contains(Files.Value.Keys, f => f == RulesDataLibrary.Folder + "IpReinstatementReader.cs");
         Assert.Empty(Of("sp.GetRequiredService<DecisionRecordWriter>().WriterUserIdAsync", "RecordContainerResolver.BffApplicationIdsFrom(\n        sp.GetRequiredService<IConfiguration>())"));
 
         foreach (var other in new[]

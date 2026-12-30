@@ -64,7 +64,7 @@ public class IpWizardRunBindingGuardTests
     internal static readonly MemberSig StoredCompleterGetter = Sig(Row, "get_StoredCompleter");
     internal static readonly MemberSig CompletedByGetter = Sig(Row, "get_CompletedBy");
     internal static readonly MemberSig RowPrintMembers = Sig(Row, "PrintMembers", "System.Text.StringBuilder");
-    internal static readonly MemberSig LinksPendingAsync = Sig(FactSource, "LinksPendingAsync", "Sprk.Bff.Api.Services.Ip.IpFactRight", Ct);
+    internal static readonly MemberSig LinksPendingAsync = Sig(FactSource, "LinksPendingAsync", "Spaarke.Rules.Data.IpFactRight", Ct);
 
     /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
     /// methods may also reference it (the writer's internal use of its own lookup).</summary>

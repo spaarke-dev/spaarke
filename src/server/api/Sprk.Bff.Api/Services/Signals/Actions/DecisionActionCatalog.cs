@@ -1154,7 +1154,7 @@ public static class DecisionActionCatalog
     // ── spaarke-ip-module-r1 task 064 slice R1a: the reinstatement of a lapsed IP right, a Decision with no Signal ──
 
     /// <summary>The one reinstatement code: a right closed as lapsed is put back in an active stage after the office's decision.</summary>
-    public const string IpReinstateCode = "ip-reinstate";
+    public const string IpReinstateCode = DecisionRecordRow.IpReinstateCode;
 
     /// <summary>
     /// The reinstatement, a closed set of its own, recorded ONLY by <c>DecisionRecordWriter.BuildIpReinstateDecisionAsync</c>: not in

@@ -35,7 +35,7 @@ public sealed class IpRenewalReadRightsGuardTests
     /// <summary>The other files that read renewal rows or take a reader of them, and why they do not ask.</summary>
     private static readonly IReadOnlyDictionary<string, string> Exceptions = new Dictionary<string, string>(StringComparer.Ordinal)
     {
-        ["Services/Ip/Renewals/IpRenewalHistorySource.cs"] = "the reads themselves; their callers are listed here",
+        ["Spaarke.Rules.Data/IpRenewalHistorySource.cs"] = "the reads themselves; their callers are listed here",
         ["Services/Ip/Renewals/IpRenewalReadRights.cs"] = "the object that asks: it reads which rows a right has, and nothing else of them",
         ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "W3, background: the application's own rows",
         ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its person's entries take the question about Write, and its look has pinned callers (IpRenewalDecisionWriterCallerGuardTests)",
@@ -204,6 +204,21 @@ public sealed class IpRenewalReadRightsGuardTests
         Assert.Equal(fires ? 1 : 0, ListProblems(code, [], []).Count);
         Assert.Empty(ListProblems(code, ["Services/Ip/NewReader.cs"], []));
         Assert.Equal(fires ? 0 : 1, ListProblems(code, [], ["Services/Ip/NewReader.cs"]).Count);
+    }
+
+    [Fact(DisplayName = "IP renewal rows, control of the library Spaarke.Rules.Data: a file of it that reads the rows for a person without the question fires; the listed reader does not")]
+    public void TheLibrary_IsScanned()
+    {
+        const string read = "internal static async Task<int> OfAsync(IGenericEntityService e, Guid person, Guid right, CancellationToken ct) =>\n"
+            + "    (await IpRenewalHistorySource.ReadRowsAsync(e, [right], [IpRenewalRowColumns.PeriodColumn], ct)).Count;";
+        List<string> Of(string file) => ListProblems(
+            new Dictionary<string, string> { [RulesDataLibrary.Folder + file] = SourceScan.CodeText(read.Split('\n')) }, ForAPerson.Values.SelectMany(f => f), []);
+
+        Assert.StartsWith(RulesDataLibrary.Folder + "NewReader.cs reads renewal rows and is not listed", Assert.Single(Of("NewReader.cs")));
+        Assert.Empty(ListProblems(
+            new Dictionary<string, string> { [RulesDataLibrary.Folder + "IpRenewalHistorySource.cs"] = SourceScan.CodeText(read.Split('\n')) },
+            [], ["Spaarke.Rules.Data/IpRenewalHistorySource.cs"]));
+        Assert.Contains(SourceScan.ServerSourceFiles().Select(PathOf), f => Is(f, "Spaarke.Rules.Data/IpRenewalHistorySource.cs"));
     }
 
     [Theory(DisplayName = "IP renewal rows, order controls: no question, a question after the read, and a read through a private member fire; the question first does not")]
