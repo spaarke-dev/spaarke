@@ -3991,3 +3991,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 IP PR 4990 (lock script, follow-up slice): AGREE at 89a574ba408707681b4f96500b4dc6f85a193d6f. Rule: the IP roles are held directly or through an owner team. Mine: Set-ThreadFlagFieldSecurity.ps1 knows administrators by the root template id too (small script PR).
 - 2026-12-30 Owner, here (verbatim): "After the patent test": uac-r2 sets both IP field locks on dev (IpRightBaseDates, IpRightTypeAndParent) after the patent session has reported its check on dev build 114. Release coordinator and patent session told; both hear again before the start.
 - 2026-12-30 Messaging PR 4997 (#4986): AGREE on the code at 618b5836bc6577b4425163500bf1a81ce0356766; one notes change before the merge.
+- 2026-12-30 Onboarding PR 4988 landed b0f80ce5bb30e5f5fd27b58a0a5c2f5e6d383d62. IP test on dev build 114 started; way back to 111 closed.
+- 2026-12-30 IP test on 114: the part that needs no IP role is the test both locks wait for; administration steps follow later in the agreed order. 038b comes as a diff, then a dry run, then the owner question here.
