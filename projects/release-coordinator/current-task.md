@@ -1,14 +1,14 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-30 ~08:05Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-30 ~08:38Z. State, not history: rewrite at every checkpoint.
 > Conditions for gates and later deploys: `notes/conditions.md`. Deployed work: `notes/deploy-log.md`. How-to: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
-| **Next action** | Build 113 = `2e60f2063431f627d3dd05cd7014639db5a12f47`, server only, planned ~08:45Z. Running: full tests, server build in `C:/wtbffe-2e60f20634`. Then: AGREE of uac-r2 and rules-engine, settings by name, idle checks, IP's counts, snapshot of 112, notices, `go113.ps1`, log, LIVE notices, watch |
+| **Active** | **Build 113 is LIVE on dev** since 08:33:34Z 2026-12-30 (server `2e60f20634`; Console and pages still those of 112). Watch until 09:05Z |
+| **Next action** | Finish the watch of 113 (restamp and reconciliation job, dead letters, upload finalization, e-mail with attachment and message sent or "not proven"), log it, send the result to uac-r2. Then IP's test on 113 (needs the owner's sign-in) |
 | **Expect** | All three agreements on `2e60f20634` are in (uac-r2, rules-engine, IP; if the full tests pass). uac-r2 sets no IP lock until I report the end of the watch; it wants LIVE time and result |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -28,7 +28,7 @@ Full entry with hashes, times and results: `notes/deploy-log.md`. Passed: side p
 
 **Way back, until IP's first right:** only 111 (snapshot `C:/wtbffe-5c23b8f816/deploy/rollback/wwwroot-20261230T043056Z`), together with the Console `58a80c01f2` (`6d01420a3c3d`), IP's three pages, EventDetailSidePane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. First: uac-r2's agreement (dev down: at once, tell it after), rules-engine's and IP's counts still 0, queues empty, Compose text saved as documents and Console tabs closed, IP locks reverted if set. Nobody deletes test chats on 111. Going up again is a new question to uac-r2.
 
-## Build 113: in preparation, `2e60f20634`, server only
+## Build 113: LIVE, `2e60f20634`, server only
 
 - **Server changes on master since 112:** #4939 `771bf933dc` (ebilling), #4946 `a99d53976f` (IP, record stamps), #4949 `557da21adf` (data-onboarding), #4944 `d006c5039d` (word-add-in, #4916: tell it the build number, and every save that ends Failed with OFFICE_012 "The document is saved, but"). Also #4959 `a743357419` (mcp-r2, Copilot wording #4894: tell it build and SHA, it repeats its check). Also #4954 `4590f9232d` (IP, renewal details by rights). Also #4952 `2e60f20634` (messaging, conversation names). #4946 writes stamps for ALL stamped tables: watch the restamp and reconciliation jobs. Way back: 112, server only, open while IP has no right on dev; with an IP lock set, `-Revert` first below 112. Not in it, for build 114: spa-r4 #4963 `2eb49265ba` (portal messages without the filing reference; tell it build and time).
 - Tell mcp-r3 and intake (RQST-0034 waits for the owner) before the restart.
@@ -60,7 +60,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 112 `5c23b8f816a6f68bf5a329bcf06571a756d86d80`, since 2026-12-30 05:09:20Z, 246 settings | 111 only under the conditions above; closed once IP has a right on dev |
+| BFF | Build 113 `2e60f2063431f627d3dd05cd7014639db5a12f47`, since 2026-12-30 08:33:34Z, 246 settings | 112 server alone (snapshot in `C:/wtbffe-2e60f20634/deploy/rollback`); below that the rules for 111 |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-c6fecc13f0`, 2026-12-30 05:47:16Z | Tag `external-spa-dev-cc4de21355` |
 | Console | `79d4084b32`, 2026-12-30 05:07:42Z, `9614c3e0eeeb` | `58a80c01f2` (`6d01420a3c3d`), only together with server 111 |

@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: BFF dev build 113, `2e60f2063431f627d3dd05cd7014639db5a12f47`
+
+- **Server only.** Started 08:33:34Z, read back 08:34:21Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console, pages, settings (246, names unchanged) not touched.
+- **New since 112:** #4939 (ebilling), #4946 and #4954 (IP), #4949 (data-onboarding), #4944 (word-add-in), #4959 (mcp-r2), #4952 (messaging).
+- **Gates:** full unit tests SUCCESS and CI green on the commit; AGREE of uac-r2, rules-engine and IP; no must-be-off name present; IP counts all 0 and job types 9 and 10 at 0 (08:31Z); queues empty, no other requests in the 10 minutes before.
+- **Way back:** 112 `5c23b8f816`, server alone, queues empty where possible; snapshot `C:/wtbffe-2e60f20634/deploy/rollback/wwwroot-20261230T082944Z`. Below 112 the rules for 111 apply.
+- **Watch:** 08:33Z to 09:05Z, result follows here.
+
 ## 2026-12-30 — External portal at `c6fecc13f0` (#4947, spa-r4): LIVE on dev
 
 - **Commit:** `c6fecc13f06fc3897e0340d19c81ed7eed98fddf` (master), tag `external-spa-dev-c6fecc13f0`, run 52689144923, success. Before: `cc4de21355`. Portal only: message threads with a heading and count, open and close, newest first (owner's choice, #4236). Two architecture test jobs on the merge commit were still running.
