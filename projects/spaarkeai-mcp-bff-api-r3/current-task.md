@@ -12,7 +12,7 @@
 |-------|-------|
 | **Task** | Close-out: 039, 090 (049, 080, 019 DONE). Build 113 (`2e60f20634`) is LIVE on DEV since 2026-12-30 08:33:34Z (coordinator: no load on dev, reading is fine). Build 112 (`5c23b8f816`) from 05:09:20Z. Build 111 (`a8c6a2a492`, PR #4885) went live on DEV 2026-12-29 22:54Z. |
 | **Step** | #4242 limit merged 2026-12-30: PR 5025, `fe9f303b24`; DEV deploy requested from the release coordinator. 039 written up in `notes/deploy-dev-039.md`. Branch `task/mcp-r3-closeout-3`, notes only. |
-| **Next Action** | (1) When the coordinator says the build with `fe9f303b24` is live: the three checks under "Left to do" in `notes/deploy-dev-039.md`, then close 039 and #4242. (2) Meanwhile 090 steps that do not need DEV. (3) One PR for this branch. |
+| **Next Action** | (1) PR 5029 (#4961, branch `task/mcp-r3-poll-after-429`): merge when all checks pass and the unit-test verdict is pass, then ask the release coordinator to take it into a DEV build. (2) When the build with `fe9f303b24` (PR 5025) is live: the checks under "Left to do" in `notes/deploy-dev-039.md`, plus #4961 if its fix is in; then close 039 and #4242. (3) 090: mcp-r2 asked 2026-12-30 to confirm `Api/Mcp/**`. The 15 notes commits on `origin/work/spaarkeai-mcp-bff-api-r3` are all covered here; nothing to bring over. (4) One PR for this branch. |
 | **Build 110 checks 2026-12-29** | Wording after Save PASS. 30 MB create PASS on files (29.6 s hang-up, 5 of 5, one Finish, PRJ-000059). Copilot opened the decisions list twice unasked, once only (#4883). |
 | **Live results 2026-12-28 23:00 local** | 30 MB set (30,931,570 bytes, 5 files): draft open < 10 s, pre-fill 20.5 s, commit 33.3 s (about 5.5 s per file, one after another) against the host's ~30 s: NFR-01 MISSED; PRJ-000058 created with 4 of 5 files, second Finish replayed (no second project, warning shown). Pre-fill, 20 pages: 11.2 / 10.9 / 12.4 s, plus at most 2.4 s polling: goal 15 s MET. /healthz max 0.62 s. Usability: the progress line stays on "Filling the form" until Next is pressed. |
 | **High contrast 2026-12-28** | Checked on the built widgets in headless Edge with forced colours emulated (not in Copilot itself): create form (both steps) and confirm card readable, every control outlined, every tab stop has a visible focus mark, Next reached and pressed by keyboard. One gap: in the step list the current step differs from a later one only by bold text. |
@@ -66,13 +66,11 @@ Browser: set the viewport to 1280x900 first; at the pane's own size clicks insid
 
 ## After the checks
 - Latency under load for mcp-r2: create_record 2.9-3.7 s and pre-fill 36.5-39.3 s with four 30 MB creates at once (commit under load not measured). Sent 2026-12-30.
-- Tell the communication owner: `AttachmentDocumentAssociationRung` also matches `sprk_documentname`, capped at 25 unordered rows (promised to mcp-r2).
 - 090 wrap-up (`/test-diet`; project CLAUDE.md section 2 names the old single `Mcp.Records.cs` ledger).
 - Open issues: #4242, #4250, #4251, #4258, #4270, #4273, #4274, #4275, #4586, #4624, #4633. gh `project` scope for Board #2.
 
 ## Gotchas
 - After a tool description change Copilot can use its saved copy for one turn: open one throwaway chat before testing.
-- `origin/work/spaarkeai-mcp-bff-api-r3` holds 15 project-notes commits not on master: bring them over in 090.
 - PR 4566 is merged: new code goes on a new branch from fresh `origin/master`. This branch has master merged in as of 2026-12-24 and carries project notes only.
 - Widgets that compile UIC sources must build in a clean checkout with only the widget's own npm install.
 
