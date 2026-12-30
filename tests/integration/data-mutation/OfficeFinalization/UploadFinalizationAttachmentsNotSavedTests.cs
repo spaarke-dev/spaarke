@@ -95,6 +95,7 @@ public class UploadFinalizationAttachmentsNotSavedTests
         world.JobUpdates[^1].Status.Should().Be(Completed);
     }
 
+    // Since #4858 no two saves share a key; messages queued by an earlier build still can.
     [Fact(DisplayName = "#4848: another person's save of the same email gets its own email record after the first one failed")]
     public async Task TheSameKeyForAnotherDocument_IsNotTakenForDone()
     {
