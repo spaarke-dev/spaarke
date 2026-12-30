@@ -1,7 +1,8 @@
 import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { withBffChildWrites } from "@spaarke/ui-components/utils/adapters/bffChildWriteAdapter";
 import {
   CreateTodoWizard,
@@ -84,4 +85,4 @@ function App() {
   );
 }
 
-mountWizardPage("CreateTodoWizard", App);
+mountPageWithSignIn("CreateTodoWizard", App);

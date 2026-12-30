@@ -2,7 +2,8 @@ import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { getXrm } from "@spaarke/ui-components/utils/xrmContext";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { CreateInvoiceWizard } from "@spaarke/ui-components/components/CreateInvoiceWizard";
 
 function App() {
@@ -32,4 +33,4 @@ function App() {
   );
 }
 
-mountWizardPage("CreateInvoiceWizard", App);
+mountPageWithSignIn("CreateInvoiceWizard", App);

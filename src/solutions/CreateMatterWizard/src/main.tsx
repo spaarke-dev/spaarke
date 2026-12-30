@@ -2,7 +2,8 @@ import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { launchAssociationFromParams } from "@spaarke/ui-components/utils/launchAssociation";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { CreateMatterWizard, mapMatterHandoffSeed } from "@spaarke/ui-components/components/CreateMatterWizard";
 
 function App() {
@@ -54,4 +55,4 @@ function App() {
   );
 }
 
-mountWizardPage("CreateMatterWizard", App);
+mountPageWithSignIn("CreateMatterWizard", App);

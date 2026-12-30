@@ -18,7 +18,7 @@
  *   stored `spaarke-theme` choice through themeStorage (dark -> dark, anything else -> light), sets
  *   CSS `color-scheme`, and follows a change while the page is open. No launch parameter, Xrm
  *   theme, page attribute or luminance guess is an input (spec FR-14).
- *   The hook's own `initAuth` call coalesces onto the provider `bootstrap()` creates below.
+ *   The hook's own `initAuth` call coalesces onto the provider the `SignInGate` creates below.
  *
  * @see ADR-006 - Code Pages for standalone dialogs (not PCF)
  * @see ADR-008 - Endpoint filters for auth (Bearer token from Xrm SDK)
@@ -30,6 +30,7 @@ import { createRoot } from "react-dom/client";
 import { FluentProvider } from "@fluentui/react-components";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
 import { resolveRuntimeConfig, initAuth, getAuthProvider } from "@spaarke/auth";
+import { SignInGate } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { App } from "./App";
 import { resolveUploadLaunchParams } from "./launchParams";
 
@@ -80,40 +81,41 @@ async function bootstrap(): Promise<void> {
     window.__SPAARKE_BFF_BASE_URL__ = runtimeConfig.bffBaseUrl;
     window.__SPAARKE_MSAL_CLIENT_ID__ = runtimeConfig.msalClientId;
 
-    // 3. Initialize auth with runtime-resolved values.
+    // 3. Auth with runtime-resolved values; SignInGate runs it before the wizard mounts.
     //    Eagerly warms the MSAL token cache so resolveTenantIdSync() can read the
     //    authority's tenant / the token's tid synchronously when "Find Similar" is clicked.
     //    tenantId is the environment's tenant (sprk_TenantId) so a B2B guest signs in
     //    against it, not their home tenant (#1453); the library ignores an invalid value.
-    try {
-        await initAuth({
+    const initialise = () =>
+        initAuth({
             clientId: runtimeConfig.msalClientId,
             bffApiScope: runtimeConfig.bffOAuthScope,
             bffBaseUrl: runtimeConfig.bffBaseUrl,
             tenantId: runtimeConfig.tenantId,
         });
 
-        // Patch window globals if tenantId was empty at resolveRuntimeConfig() time.
-        // resolveRuntimeConfig() reads organizationSettings.tenantId which may be
-        // empty on first page load (Dataverse initializes it asynchronously).
-        // getAuthProvider().getTenantId() reads from the JWT — always reliable post-auth.
-        if (!runtimeConfig.tenantId) {
-            const tenantId = await getAuthProvider().getTenantId();
-            if (tenantId) {
-                // Store for any code that reads from window globals directly
-                (window as Window & { __SPAARKE_TENANT_ID__?: string }).__SPAARKE_TENANT_ID__ = tenantId;
-                console.info('[DocumentUploadWizard] Tenant ID resolved from MSAL account:', tenantId.substring(0, 8) + '...');
-            }
+    // Runs after sign-in, before the wizard mounts. Patch window globals if tenantId was empty at
+    // resolveRuntimeConfig() time: organizationSettings.tenantId may be empty on first page load
+    // (Dataverse initializes it asynchronously). getAuthProvider().getTenantId() reads from the JWT.
+    const beforeOpen = async (): Promise<void> => {
+        if (runtimeConfig.tenantId) return;
+        const tenantId = await getAuthProvider().getTenantId();
+        if (tenantId) {
+            // Store for any code that reads from window globals directly
+            (window as Window & { __SPAARKE_TENANT_ID__?: string }).__SPAARKE_TENANT_ID__ = tenantId;
+            console.info('[DocumentUploadWizard] Tenant ID resolved from MSAL account:', tenantId.substring(0, 8) + '...');
         }
-    } catch (err) {
-        console.warn("[DocumentUploadWizard] Auth init failed, proceeding without pre-warmed token:", err);
-    }
+    };
 
     // 4. Render
     const container = document.getElementById("root");
     if (!container) throw new Error("[DocumentUploadWizard] Root container #root not found in DOM.");
 
-    createRoot(container).render(<Root />);
+    createRoot(container).render(
+        <SignInGate label="DocumentUploadWizard" initialise={initialise} beforeOpen={beforeOpen}>
+            <Root />
+        </SignInGate>,
+    );
 }
 
 void bootstrap();

@@ -16,7 +16,7 @@
  */
 
 import * as React from "react";
-import { createRoot } from "react-dom/client";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { FluentProvider } from "@fluentui/react-components";
 import { resolveCodePageTheme, setupCodePageThemeListener } from "@spaarke/ui-components";
 import { parseDataParams } from "@spaarke/ui-components/utils/parseDataParams";
@@ -118,16 +118,4 @@ function App() {
 }
 
 // Mount React application to #root element
-const rootElement = document.getElementById("root");
-
-if (rootElement) {
-  // React 18 createRoot API
-  const root = createRoot(rootElement);
-  root.render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>
-  );
-} else {
-  console.error("[SummarizeFilesWizard] Root element not found");
-}
+mountPageWithSignIn("SummarizeFilesWizard", App);

@@ -1,7 +1,8 @@
 import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { CreateEventWizard, mapEventHandoffSeed } from "@spaarke/ui-components/components/CreateEventWizard";
 
 function App() {
@@ -48,4 +49,4 @@ function App() {
   );
 }
 
-mountWizardPage("CreateEventWizard", App);
+mountPageWithSignIn("CreateEventWizard", App);

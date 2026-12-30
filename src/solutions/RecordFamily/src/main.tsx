@@ -20,7 +20,7 @@
  * Not a Navigator host: `ensureNavigatorSidePane()` is deliberately NOT called — see the task notes.
  */
 import * as React from "react";
-import { createRoot } from "react-dom/client";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
 import { FamilyPage } from "./FamilyPage";
 
@@ -29,13 +29,4 @@ function App() {
   return <FamilyPage b={b} />;
 }
 
-const rootElement = document.getElementById("root");
-if (rootElement) {
-  createRoot(rootElement).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>
-  );
-} else {
-  console.error("[RecordFamily] Root element not found");
-}
+mountPageWithSignIn("RecordFamily", App);

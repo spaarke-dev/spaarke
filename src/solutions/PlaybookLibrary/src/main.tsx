@@ -38,7 +38,8 @@
 import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { PlaybookLibraryShell } from "@spaarke/ui-components/components/PlaybookLibraryShell";
 
 // ---------------------------------------------------------------------------
@@ -255,4 +256,4 @@ function App() {
   );
 }
 
-mountWizardPage("PlaybookLibrary", App);
+mountPageWithSignIn("PlaybookLibrary", App);

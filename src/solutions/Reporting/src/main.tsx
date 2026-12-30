@@ -26,6 +26,7 @@ import { resolveRuntimeConfig } from "@spaarke/auth";
 import { setRuntimeConfig } from "./config/runtimeConfig";
 import { ensureAuthInitialized } from "./services/authInit";
 import { initBodyTheme, SURFACE_BG, SURFACE_FG, SURFACE_FG3 } from "./styles/globalStyles";
+import { SignInGate } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { App } from "./App";
 
 // Apply the correct body background immediately — before any async work —
@@ -42,14 +43,7 @@ async function bootstrap(): Promise<void> {
   // 2. Store in singleton — getBffBaseUrl() / getMsalClientId() now work
   setRuntimeConfig(config);
 
-  // 3. Initialize MSAL — warm token cache, resolve tenant ID
-  try {
-    await ensureAuthInitialized();
-  } catch (err) {
-    // Auth init failure is non-fatal for rendering — authenticated API calls
-    // will fail individually and surface errors in the relevant components.
-    console.warn("[Reporting] Auth init failed, will retry on first use:", err);
-  }
+  // Sign-in happens in the SignInGate below, before the App mounts; the App still opens when the user continues without it.
 
   // 4. Render AFTER config + auth are ready
   const rootElement = document.getElementById("root");
@@ -61,7 +55,9 @@ async function bootstrap(): Promise<void> {
   const root = createRoot(rootElement);
   root.render(
     <React.StrictMode>
-      <App />
+      <SignInGate label="Reporting" pageName="Reporting" initialise={ensureAuthInitialized}>
+        <App />
+      </SignInGate>
     </React.StrictMode>
   );
 }

@@ -1,7 +1,8 @@
 import * as React from "react";
 import { FluentProvider } from "@fluentui/react-components";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { CreateReportCardWizard } from "@spaarke/ui-components/components/CreateReportCardWizard";
 
 function App() {
@@ -27,4 +28,4 @@ function App() {
   );
 }
 
-mountWizardPage("CreateReportCardWizard", App);
+mountPageWithSignIn("CreateReportCardWizard", App);

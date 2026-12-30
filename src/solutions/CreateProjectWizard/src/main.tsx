@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
-import { mountWizardPage, WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { WizardPageInitializing } from "@spaarke/ui-components/utils/mountWizardPage";
+import { mountPageWithSignIn } from "@spaarke/ui-components/components/SignIn/SignInGate";
 import { launchAssociationFromParams } from "@spaarke/ui-components/utils/launchAssociation";
 import { CreateProjectWizard, mapProjectHandoffSeed } from "@spaarke/ui-components/components/CreateProjectWizard";
 import { FluentProvider } from "@fluentui/react-components";
@@ -54,4 +55,4 @@ function App() {
   );
 }
 
-mountWizardPage("CreateProjectWizard", App);
+mountPageWithSignIn("CreateProjectWizard", App);
