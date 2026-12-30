@@ -2,7 +2,7 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-30 — Dev build 112 `5c23b8f816a6f68bf5a329bcf06571a756d86d80` with the Console and six more files: LIVE, watch running until 05:40Z
+## 2026-12-30 — Dev build 112 `5c23b8f816a6f68bf5a329bcf06571a756d86d80` with the Console and six more files: LIVE, watch PASSED
 
 - **Content since 111:** 37 merges, among them #4888 (IP), #4928 and #4935 (Compose, chat delete), #4841 (ebilling), #4924 with #4932, #4927, #4929, #4931, #4933, #4917, #4895, #4923, #4899. NOT #4939. No setting, schema or role step in the window.
 - **Checks:** full unit tests and CI success on this commit; 246 settings, no must-be-off name; schema verifies PASS; IP's deciding count 05:01Z all 0 (rights, families, renewals, held items, job types 9 and 10, rules simulations; 158 event rows, 346 Decision Records; 50 of 50 filing types); seal check PASS (uac-r2).
@@ -11,6 +11,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Files, live hash = build:** Console `9614c3e0eeeb`; `sprk_createiprightwizard` 05:10:36Z `3172d5310ec9`; `sprk_iprightactions` 05:10:54Z `dd754f16b192`; `sprk_ipadministration` 05:11:52Z `5291999de80b`; `sprk_/scripts/bff_auth.js` 05:12:12Z `732fd40a1182` (Windows line ends; equal to git without them); `sprk_eventdetailsidepane.html` 05:14:41Z `9eebbd068655`; `sprk_smarttodo` 05:14:56Z `f6ddc2b457ae`.
 - **My script's fault:** its hash function was called `H`, which PowerShell reads as `Get-History`, so its own check of the Console file before the publish did not work. The hashes above were compared afterwards and match.
 - **Passed:** side pane (05:32Z, own test Task opened, due date saved, record deleted; no engine event on dev to check the read-only Base Date). ebilling's #4841 (05:25Z to 05:29Z, Test User 1, own records): change dates, publish a rate card, publish a version, retire a version, retire a Procedure; each names the person and the time.
+- **Watch 05:09Z to 05:41Z:** one start, 580 requests, p50 17 ms, p95 2.1 s, no 5xx, no failed job, no ownership or share refusal, no dispatch error, upload queues empty. Three 15-second Dataverse timeouts at 05:11Z (also seen on earlier days). The usual census lines, sign-in notices of portal visitors and one work assignment refused because its filing is inconsistent (same kind before 112). Memory not read. No message was sent in the window, so the messaging send route was not exercised.
 - **Failed, wording only:** mcp-r2's #4917 check in Copilot Chat (05:30Z): the card shows the results, the text still sends the user to the Console. #4894 reopened, a new PR follows; no step back.
 - **Way back:** only 111, all of it together: snapshot `C:\wtbffe-5c23b8f816\deploy\rollback\wwwroot-20261230T043056Z`, Console `6d01420a3c3d`, IP's three pages, the side pane and SmartTodo from the restore points; `bff_auth.js` only for a sign-in fault. Conditions: `conditions.md` and `current-task.md`.
 

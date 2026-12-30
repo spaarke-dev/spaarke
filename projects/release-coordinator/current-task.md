@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch until 05:40Z |
-| **Next action** | Finish the watch (`gate-bff-dev.ps1`, `extra109.sh`), open one ordinary event in the side pane and save a test record, log it, then the two-hourly session check that was put off at 05:08Z. After the watch: go to specialist-legal-agents and mcp-r3; after the memory test: intake's NDA and ai-consolidation's chat delete |
+| **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
+| **Next action** | External portal `c6fecc13f0` (#4947, spa-r4) to dev once its checks are green; mcp-r3's memory test 06:00Z to 07:00Z (it asks first); the two-hourly session check put off at 05:08Z; after 07:00Z the word to specialist-legal-agents (ten reviews), intake (NDA) and then ai-consolidation (one chat delete) |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
