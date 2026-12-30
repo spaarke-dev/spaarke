@@ -1,33 +1,37 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-29
+> **Last Updated**: 2026-12-30
 > **Format**: CURRENT state only; rewritten at each checkpoint. Older detail of slice 4d and 4e: this file at commit c171998a27, and notes/015-*.md.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4910 (8516679a71, D-ON-30; uac-r2 agreed at b40deea1c0) |
-| **Active** | Task 034 (validation stage and report), FULL, slice 9 of 10 (`environment.role`, `environment.automations`): being built. Design: `notes/034-validation-design.md`; section 9 (uac-r2's rulings) wins over the sections above it. uac-r2 agreed the slice 9 design on 2026-12-29; its answers are in the shared notes folder, `onboarding-034-slice9-uac-r2-PRIVATE.md` (never in git). |
-| **Next action** | Review findings are taken in (fa8cb3eaa7). Complete run at HEAD, then push, PR, full SHA to uac-r2, merge after its AGREE. |
-| **Uncommitted** | Nothing. Local, not pushed: everything since PR #4910. |
+| **Branch** | `work/spaarke-data-onboarding-r1`; last merge to master: PR #4949 (557da21adf, slice 9 of 034; uac-r2 agreed at 7e8fa6e7e5) |
+| **Active** | Task 034 (validation stage and report), FULL, slice 10 of 10 (a person confirms a match), part 10a (BFF and shared contract). Design: `notes/034-validation-design.md`, "Slice 10"; it wins over section 6 and U2. uac-r2 agreed it on 2026-12-30; the binding text is in the shared notes folder, `uac-r2-onboarding-034-slice10-2026-12-30.md` (never in git). |
+| **Next action** | Build 10a, in the order below. |
+| **Uncommitted** | See `git status`. Local, not pushed: everything since PR #4949. |
 | **Owed** | PR #4720 (origin rules in `BulkRecordWriter`): agreed and merged (cb4f72af90). The organization's import policy and registry entry (uac-r2 reviews). A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, before any rename of the batch lookup. |
 | **Open owner questions** | Before the first load: the import identity's extra Read, its field security profile (now with the two IP dates, task 070), and CREATE only on the communication's access record. |
 
-## Slice 9, steps in order
+## Slice 10, steps in order
 
-1. DONE: answers recorded, code read, DEV looked at (read-only).
-2. DONE (cf3af440b7): the role rules are `config/onboarding-migration-role.json`; Pester 244 passed. 71 privileges, 72 with the override.
-3.-5. DONE (b032a8e949): `RoleCheck`, `AutomationCheck`, the mapping section `automations`, flow suppression in the bulk writer, `LoadWriters` with `LoadWriterCensusTests`. Job tests 2521 passed, Pester 330 passed. uac-r2 agreed on the three open points (second answer in the private note). DEV dry run of the role script: one privilege would be added, nothing written.
-6. One Opus review, read-only DEV dry run of the role script, master taken in, complete run, PR, full SHA to uac-r2, merge after its AGREE. No role changes on DEV: that step needs the owner's yes, through uac-r2, per environment.
+10a (live before a job with 10b runs anywhere):
+1. Shared, `Spaarke.Dataverse/Onboarding`: the pairs file's shape, one text form per column type, the pair hash, what can be confirmed.
+2. BFF: `OnboardingStagedReportReader` gets a second named read (the ArchTest then pins exactly two); a service that reads the pairs, shows them and confirms them; the routes `GET match-pairs` and `POST match-confirmations`.
+3. BFF: `DecisionRecordWriter` and the closed onboarding set get `onboarding.match.confirm` (`sprk_actioncode` is text: no schema step). The batch store keeps taking only the approval's code as an approval link (test).
+4. BFF: the `match` form of person-answers.
+5. Tell the ontology session about the new code before the merge. Two Opus passes, complete run, PR, full SHA to uac-r2, merge after its AGREE.
 
-Platform facts found (2026-12-29): privilege names are case-sensitive and one unknown name fails the whole question, so take names from the table metadata; the answer holds one row per role, so take the deepest. `sdkmessagefilter` uses the privilege of `sdkmessage`. Microsoft's own steps can be unmanaged while the plug-in type is managed: read name, key token and managed state from the plug-in type. There are tens of thousands of enabled steps: filter by message in the query. A step whose table is `none` or empty counts for every table.
+10b: the job writes the file, asks, uses the answer, and writes `forTheApprover`. One Opus pass, full SHA to uac-r2.
 
-After slice 9: slice 10; then 042 with 043, 4f, 037. For 037 (uac-r2): a loader for the intermediate row, the complete level walk, the regarding pair judged against the real record, own entries in OwnerRoute and the owner census, the environment checks asked again directly before the first write, the suppression in its second pass, and an optional lookup left out of an update is never written empty. New job settings for 022: `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`, the same values as the BFF's. Before the job is deployed anywhere, a BFF build with 0a8d645cbe is live there. The three fallback-team columns wait for 042 and go with 049's live step (fresh dry run to uac-r2, which asks the owner). A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there.
+After slice 10: 042 with 043, 4f, 037. For 037 (uac-r2): a loader for the intermediate row, the complete level walk, the regarding pair judged against the real record, own entries in OwnerRoute and the owner census, the environment checks asked again directly before the first write, the suppression in its second pass, and an optional lookup left out of an update is never written empty. New job settings for 022: `Onboarding__ReservedUnits__SecureRecord` and `Onboarding__ReservedUnits__DirectMessages`, the same values as the BFF's. Before the job is deployed anywhere, a BFF build with 0a8d645cbe is live there. The three fallback-team columns wait for 042 and go with 049's live step (fresh dry run to uac-r2, which asks the owner). A BFF build with #4695 goes to a stamp only after SpaarkeMaster 1.6.0.0 is imported there.
 
 ## State
 
-- **Last complete run, at b40deea1c0 (PR #4910):** ArchTests 5275, BFF 94373, job 2409 (75 skipped), Spe 431, BFF integration 428, control plane 5655, 0 failed. At a55c753eda only the job tests ran: 2412 passed.
+- **Last complete run, at b473739362 (slice 9):** ArchTests 5333, BFF 94490 (one failure, fixed in 1d5b942b7d), job 2531 (75 skipped), Spe 431, BFF integration 428, control plane 5655. CI green at 7e8fa6e7e5.
+- **Migration role on DEV:** the plan has one privilege more than the role (dry run 2026-12-29). The step needs the owner's yes through uac-r2, asked when needed, with a fresh dry run and the hash of `config/onboarding-migration-role.json`.
+- **For 037 (uac-r2, 2026-12-30):** both environment checks again just before the first write, refused on anything but "passed"; the limits of the automations' fingerprint go back to uac-r2 with the slice that does the first write; each later pass (037, 061, 062) is a line in `LoadWriters` with a proof of its sends.
 - **Owner decisions of 2026-12-28:** D-ON-28 (an import may update a record matched by name or email; rules in the 034 note, section 9, O2) and D-ON-29 (IP rights carry their renewal values; conditions in POML 070). Both agreed with uac-r2.
 - **Release:** build 109 for DEV (edbca08cb3) was agreed for our part. Back to 108 is safe while the fallback-team columns are not on DEV and no batch exists; after that the coordinator asks us first. Tell it when 049's live step is planned.
 - **Slice 3, choices to keep:** the first owner call reports under `ownerAnswers`; guests are asked about again in `UnresolvedUsersCheck`.
