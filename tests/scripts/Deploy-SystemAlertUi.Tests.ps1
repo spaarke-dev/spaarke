@@ -98,7 +98,16 @@ Describe 'Deploy-SystemAlertUi: unpublished changes on the table' {
         (Invoke-DryRun).Output | Should -Not -Match "expected $Format"
     }
 
-    # The form in the solution source is the one this script writes: its own check has to pass on it, and on nothing less.
+    It 'writes the form of the solution source' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $Target), [ref]$null, [ref]$null)
+        $ast.EndBlock.Statements | Where-Object {
+            ($_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($_.Left)" -in '$NoteText', '$AffectedText', '$EditableFields', '$ClassId', '$FormFields', '$FormSections') -or
+            ($_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -in 'New-StableGuid', 'Format-Xml', 'New-FormXml')
+        } | ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
+        ([xml](New-FormXml)).OuterXml | Should -BeExactly $SourceForm
+    }
+
+    # The script's own check has to pass on it, and on nothing less.
     It 'accepts the form of the solution source' {
         $run = Invoke-DryRun @{ FormXml = $SourceForm }
         $run.Output | Should -Match "OK +form 'System Alert'"
