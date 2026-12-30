@@ -4038,3 +4038,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 consolidation PR 5021 (063d, the delivery order of a run in the runner core): AGREE at f2ccc2e3f01f61b7121da951b732297695a24fc2, on clean ArchTests, green checks and intake's synthetic run on build 116. Pure move; the core never reads a hold.
 - 2026-12-30 task 038b on dev: uac-r2 says yes to the dry-run plan of the one IP file; provisioning-r1's yes is awaited, then uac-r2 asks the owner.
 - 2026-12-30 follow-up of uac-r2 (small, texts only): the evidence texts marked PENDING in config/secure-record-owner-role.json are to be brought up to date, also for sprk_iprenewal and sprk_ipwizardrun (in SpaarkeMaster since 1.4.0.1). Goes with the next small script PR. provisioning-r1 agrees to the merge of PR 5018 at c57f3221a1; its yes to the dev plan is separate and still to come.
+- 2026-12-30 PR 5008: spa-r4's look on dev (build 116) passed; the condition before the portal goes to customers' outside users is met.
+- 2026-12-30 task 038b on dev: uac-r2 and provisioning-r1 agree to the one-file plan from c57f3221a1; the owner is asked in this session.
