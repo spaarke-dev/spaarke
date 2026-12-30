@@ -3958,3 +3958,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30: PR 4954 landed as 4590f9232d; checked against the agreed head 5ec7d1658c.
 - 2026-12-30: rules 408b-2: design of the closing part agreed with conditions, given by message; two Opus passes, full SHA to uac-r2.
 - 2026-12-30 rules 405ap S3: read ahead at 67adcf46f26f5bbb69a1e86982133a561743b5c7, nothing required; AGREE waits for the complete run and the PR.
+- 2026-12-30 rules row 164 (finisher for stored closes): gate and conditions given; due before a rules release is used outside dev and before the closing door takes a list. 408b-2 closing design complete.
