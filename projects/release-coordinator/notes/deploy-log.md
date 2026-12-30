@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: Dev build 114, `cd08965c20ef690e28a22b07ab30aaaf20402f0c`, server and Console
+
+- **Times:** server started 14:05:14Z, read back 14:07:36Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console directly after, 14:07:56Z, live hash `18556e093d33` = the CI bundle of run 52757819961. No setting, schema, role or other page.
+- **New since 113, server:** #4963 (spa-r4), #4966 (intake), #4968 (rules-engine), #4970, #4973, #4974 (ai-consolidation), #4972 (data-onboarding), #4965 (specialist-legal-agents), #4971 (mcp-r2), #4979 (IP), #4982. **Console:** #4970, #4973, #4981.
+- **Gates:** full unit tests SUCCESS (run 52757950162, no "Failed!" in the logs), CI green on the commit; AGREE of uac-r2, rules-engine and IP; 246 settings, names unchanged, no must-be-off name; rights, renewals and families 0; columns read by the new code exist; queues empty, no user request in the 15 minutes before.
+- **Way back:** 113 `2e60f20634` (snapshot `C:/wtbffe-cd08965c20/deploy/rollback/wwwroot-20261230T135425Z`) together with the Console `79d4084b32` (`9614c3e0eeeb`, restore point of 05:07:42Z). First: Compose text saved as documents, Console tabs closed. Tell uac-r2 first if a match confirmation or a renewal row exists. Below 113 the rules for 112 and 111 apply.
+- **Watch:** 14:05Z to 14:38Z, running.
+
 ## 2026-12-30: BFF dev build 113, `2e60f2063431f627d3dd05cd7014639db5a12f47`
 
 - **Server only.** Started 08:33:34Z, read back 08:34:21Z (exact commit, healthz and healthz/dataverse 200, api/me anonymous 401, 4 critical files match). Console, pages, settings (246, names unchanged) not touched.

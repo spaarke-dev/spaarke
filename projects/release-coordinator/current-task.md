@@ -7,9 +7,9 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 113 is LIVE on dev** since 08:33:34Z 2026-12-30 (server `2e60f20634`; Console and pages still those of 112). Watch PASSED 09:05Z |
+| **Active** | **Build 114 is LIVE on dev** (server `cd08965c20` since 14:05:14Z 2026-12-30, Console same commit 14:07:56Z). Watch until 14:38Z: `gate-bff-dev.ps1 -Start 2026-12-30T14:05:00Z` and `extra109.sh`; count "OpenAI call retried"; then log it and tell mcp-r2 the end |
 | **PC restart** | DONE 13:03Z (system-monitor); dev healthy, scratch scripts and the two-hourly check (`8f2ae8da`) survived |
-| **Next action** | **Build 114 candidate `cd08965c20ef690e28a22b07ab30aaaf20402f0c`** (server and Console). AGREED on the exact SHA, if full tests and CI are green (no "Failed!"): uac-r2, rules-engine, IP. IP tests on 114 and creates nothing before LIVE. Order: server, Console directly after. Way back: 113 with Console `79d4084b32` (Compose text saved as documents, tabs closed); tell uac-r2 first if a match confirmation was used or a renewal row exists. data-onboarding: no confirmation possible yet, 113 can live with one (read, not tested). Tell after LIVE: IP, ai-consolidation (two-window drafts), spa-r4, mcp-r2, intake (before the restart), data-onboarding, uac-r2, rules-engine. Full tests run 52757950162. Then worktree `C:/wtbffe-cd08965c20`, build, snapshot, gates, notices. New columns read by the server exist on dev (checked). Also in it: IP #4979 `c9cbcc2601`, ai-consolidation #4981. Content and who to tell: mcp-r2's fix of #4959 (#4971 `8917bd47e0`; tell it LIVE and the end of the watch; if its check fails on 114 the note is removed), spa-r4 #4963 `2eb49265ba`, intake #4966 `c3f588f40f` (redline full stop; tell it before the restart) ai-consolidation #4970 `5de494e39f` , #4973 `80077f963a` and #4974 `daa5019404` (Console; #4973 and #4974 server; tell it the build), data-onboarding #4972 `9480c4d9ca` (order rule in conditions.md), specialist-legal-agents #4965 `b03fb11881` (plan call ends after 9 minutes; new warning "OpenAI call retried" is expected: count them in the watch, tell it if many or from a contract review), rules-engine #4968 (do-not-pay decisions, switches stay off) and what is merged by then |
+| **Next action** | End the watch of 114. IP tests on 114 after the owner's sign-in in its Browser pane; no dev restart while it runs. mcp-r2 repeats its Copilot check. Way back from 114 and conditions: deploy log. Snapshot of 113 is in `C:/wtbffe-cd08965c20` |
 | **Expect** | IP's message right before its first right; mcp-r2's fix SHA; intake's "ended" after the approval of RQST-0034; uac-r2 before it sets the two IP locks (only on the owner's yes) |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -61,10 +61,10 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 113 `2e60f2063431f627d3dd05cd7014639db5a12f47`, since 2026-12-30 08:33:34Z, 246 settings | 112 server alone (snapshot in `C:/wtbffe-2e60f20634/deploy/rollback`); below that the rules for 111 |
+| BFF | Build 114 `cd08965c20ef690e28a22b07ab30aaaf20402f0c`, since 2026-12-30 14:05:14Z, 246 settings | 113 with the Console of 112 (deploy log); below that the rules for 112 and 111 |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
 | External portal | `external-spa-dev-c6fecc13f0`, 2026-12-30 05:47:16Z | Tag `external-spa-dev-cc4de21355` |
-| Console | `79d4084b32`, 2026-12-30 05:07:42Z, `9614c3e0eeeb` | `58a80c01f2` (`6d01420a3c3d`), only together with server 111 |
+| Console | `cd08965c20`, 2026-12-30 14:07:56Z, `18556e093d33` | `79d4084b32` (`9614c3e0eeeb`), together with server 113 |
 | IP's three pages, `bff_auth.js`, EventDetailSidePane, SmartTodo | `5c23b8f816`, 2026-12-30 05:10Z to 05:15Z (hashes in the deploy log) | Restore points of 04:31Z, together with server 111 |
 | Ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
