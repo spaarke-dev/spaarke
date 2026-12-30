@@ -353,6 +353,7 @@ internal sealed class IpRenewalPeriodWriter
     /// After a committed create: the after-write step of <see cref="CoreAncestorRestamper"/>, for the columns the create filed the row by. The right
     /// may have moved to another family between W3's read of it and the commit, when the row was not there to be re-stamped. It takes no token and never
     /// throws: the row is created, so W3's result stands and nothing is created again. An unfinished step is the reconciliation job's.
+    /// A create whose answer was lost runs no step here: the re-send finds the row (AlreadyWritten), and the stamp reconciliation job settles its stamp.
     /// </summary>
     private async Task RestampAfterCreateAsync(Guid renewalId)
     {
