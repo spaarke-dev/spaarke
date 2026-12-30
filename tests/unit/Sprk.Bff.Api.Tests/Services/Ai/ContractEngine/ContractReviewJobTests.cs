@@ -438,10 +438,10 @@ public sealed class ContractReviewJobTests
 
     [Theory]
     [InlineData(false)]
-    [InlineData(true)] // a client may answer a cancelled token with an aborted connection: still the deadline, never a model failure
-    public async Task Job_WhosePlanCallOutlastsTheDeadline_EndsTheRunTimedOut_AndTheMessageIsNotDeliveredAgain(bool abortsInstead)
+    [InlineData(true)] // a cancel during the library's second attempt reaches us as the facade's CompletionFailed: still the deadline, never a model failure
+    public async Task Job_WhosePlanCallOutlastsTheDeadline_EndsTheRunTimedOut_AndTheMessageIsNotDeliveredAgain(bool failsInstead)
     {
-        var (rig, runId, asked) = await WaitingForThePlanAsync(abortsInstead);
+        var (rig, runId, asked) = await WaitingForThePlanAsync(failsInstead);
         var job = rig.RunJobAsync(rig.ReviewJobs.Single());
         await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -457,10 +457,12 @@ public sealed class ContractReviewJobTests
         rig.Ai.Verify(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Fact]
-    public async Task Job_StoppedByTheHostDuringThePlanCall_IsNotReportedAsTimedOut_AndTheRunStaysRunning()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Job_StoppedByTheHostDuringThePlanCall_IsNeitherTimedOutNorFailed_AndTheRunStaysRunning(bool failsInstead)
     {
-        var (rig, runId, asked) = await WaitingForThePlanAsync(abortsInstead: false);
+        var (rig, runId, asked) = await WaitingForThePlanAsync(failsInstead);
         using var host = new CancellationTokenSource();
         var job = rig.RunJobAsync(rig.ReviewJobs.Single(), host.Token);
         await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -469,10 +471,11 @@ public sealed class ContractReviewJobTests
 
         await FluentActions.Awaiting(() => job.WaitAsync(TimeSpan.FromSeconds(10))).Should().ThrowAsync<OperationCanceledException>();
         rig.StatusOf(runId).Should().Be(1, "the next delivery continues it");
+        rig.Engine.Bed.Run.Logs.AllText().Should().NotContain("the position plan failed").And.NotContain("did not finish within");
     }
 
     /// <summary>A review whose facade call never answers: it ends only when its token is cancelled.</summary>
-    private static async Task<(ContractReviewRig Rig, Guid RunId, TaskCompletionSource Asked)> WaitingForThePlanAsync(bool abortsInstead)
+    private static async Task<(ContractReviewRig Rig, Guid RunId, TaskCompletionSource Asked)> WaitingForThePlanAsync(bool failsInstead)
     {
         var rig = new ContractReviewRig();
         var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -484,9 +487,9 @@ public sealed class ContractReviewJobTests
                 {
                     await Task.Delay(Timeout.Infinite, token);
                 }
-                catch (OperationCanceledException) when (abortsInstead)
+                catch (OperationCanceledException) when (failsInstead)
                 {
-                    throw new HttpRequestException("the connection was aborted (test)");
+                    throw new AgreementAiException(AgreementAiException.CompletionFailed, "agreement-position-plan", "the call failed (test)");
                 }
 
                 throw new InvalidOperationException("unreachable");

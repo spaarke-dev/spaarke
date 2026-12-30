@@ -183,6 +183,8 @@ internal sealed class ContractReviewContinuation
         }
         catch (Exception ex)
         {
+            // The host is stopping: the library answers a cancel during its second attempt with another exception, which the facade reports as a failed call. The next delivery continues.
+            ct.ThrowIfCancellationRequested();
             var code = CodeOf(ex);
             _logger.LogWarning("Contract review {RunId}: the position plan failed ({Code}, {ExceptionType})", runId, code, ex.GetType().Name);
             return await EndFailedAsync(store, runId, code, ct).ConfigureAwait(false);
