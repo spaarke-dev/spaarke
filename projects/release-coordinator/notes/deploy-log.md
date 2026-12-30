@@ -2,6 +2,12 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30 — External portal at `c6fecc13f0` (#4947, spa-r4): LIVE on dev
+
+- **Commit:** `c6fecc13f06fc3897e0340d19c81ed7eed98fddf` (master), tag `external-spa-dev-c6fecc13f0`, run 52689144923, success. Before: `cc4de21355`. Portal only: message threads with a heading and count, open and close, newest first (owner's choice, #4236). Two architecture test jobs on the merge commit were still running.
+- **Read-back 05:47Z:** 200, last changed 05:47:16Z, `app.js` sha256 `e31ade8266786d12`…. spa-r4 checks it signed in.
+- **Rollback:** `gh workflow run deploy-external-spa.yml --ref external-spa-dev-cc4de21355 -f environment=dev`.
+
 ## 2026-12-30 — Dev build 112 `5c23b8f816a6f68bf5a329bcf06571a756d86d80` with the Console and six more files: LIVE, watch PASSED
 
 - **Content since 111:** 37 merges, among them #4888 (IP), #4928 and #4935 (Compose, chat delete), #4841 (ebilling), #4924 with #4932, #4927, #4929, #4931, #4933, #4917, #4895, #4923, #4899. NOT #4939. No setting, schema or role step in the window.

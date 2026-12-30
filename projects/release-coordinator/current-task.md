@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | **Build 112 is LIVE on dev** since 05:09:20Z 2026-12-30 (server `5c23b8f816`, Console `79d4084b32`, six more files). Watch PASSED 05:41Z |
-| **Next action** | External portal `c6fecc13f0` (#4947, spa-r4) to dev once its checks are green; mcp-r3's memory test 06:00Z to 07:00Z (it asks first); the two-hourly session check put off at 05:08Z; after 07:00Z the word to specialist-legal-agents (ten reviews), intake (NDA) and then ai-consolidation (one chat delete) |
+| **Next action** | mcp-r3's memory test 06:00Z to 07:00Z (it asks first); the two-hourly session check put off at 05:08Z; after 07:00Z the word to specialist-legal-agents (ten reviews), intake (NDA) and then ai-consolidation (one chat delete) |
 | **Expect** | mcp-r3 asks before its memory test (#4242), window offered 06:00Z to 07:00Z 2026-12-30: allow it only if no ebilling publish test, intake or contract run or deploy is going on. |
 | **Not to do** | Nothing at ACME, no cut commit yet. No build with #4841 to an environment without its nine columns (dev has them). No antivirus change. No Console or IP page from `973580ff5c` or later before its server |
 | **Background** | Two-hourly session check (this session's CronList, `17 */2 * * *`). The PC is loaded, `az` is slow: run Azure commands in parallel with timeouts. Tell system-monitor if a program hangs at start |
@@ -71,7 +71,7 @@ Imported 00:38Z, stored definitions right; NOT live in the app. The server's app
 |---|---|---|
 | BFF | Build 111 `a8c6a2a4927c437d3b1103babf5d5d74808765b4`, since 2026-12-29 22:54Z, 246 settings | 110 only under the conditions in the deploy log; fix forward first |
 | Four wizard pages (create matter, project, work assignment; summarize files) | `4b9813e656`, 2026-12-28 11:40:42Z | Restore points `-20261210T04320xZ.html` |
-| External portal | `external-spa-dev-cc4de21355`, 2026-12-30 04:19:30Z | Tag `external-spa-dev-3f9acbfe92` |
+| External portal | `external-spa-dev-c6fecc13f0`, 2026-12-30 05:47:16Z | Tag `external-spa-dev-cc4de21355` |
 | Console | `58a80c01f2`, 2026-12-29 22:52Z, `6d01420a3c3d` | Not put back (#4884) |
 | Ten pages | `edbca08cb3`, 2026-12-29 02:54Z (hashes in the deploy log) | `C:/code_files/spaarke-restore-points/dev/webresources`, files of before 02:53Z |
 | `sprk_procedurespage` | `421a7378f5`, 2026-12-25 16:12:22Z, sha `1a5f8b62…` | `sprk_procedurespage-20261224T141433Z.html` |
