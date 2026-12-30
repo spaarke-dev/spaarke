@@ -1,0 +1,32 @@
+# Job processing lock: #4300 and #984 in one PR
+
+Agreed with uac-r2 on 2026-12-30 (they review: one Opus pass, complete run, full SHA). Code: `Services/Jobs/IdempotencyService.cs`; model: `Infrastructure/Scheduling/RedisScheduledJobLease.cs`.
+
+## The lock
+- One atomic Redis take. Takeover, renewal and owner release compare the exact old value in Redis. The one-minute takeover rule stays.
+- New key name (today's key is a Redis hash; a string read on it is a type error). Take, renew, release and `IsProcessingLockHeldAsync` move together; update `SystemCacheKeys` and the tests that spell the key.
+- Old and new builds don't see each other's locks, also on a way back: say so in the PR for the release coordinator.
+- In-process lock only for hosts with Redis switched off, registered as the scheduler's lease does it, never as a fallback for a fault. Tests that play two instances (Issue1086, the relocator) share one store object.
+- Give an owner to the six callers without one, and remove that overload: CoreAncestorStampReconciliationJob, ExternalAccessReconciliationJob, GrantExpiryReminderJob, TodoAssigneeOwnerReconciliationJob, RagIndexing, InsightsIngest.
+- The already-processed marker stays fail-open; the second marker check under the lock stays. Correct the comments that say "fails open (#984)".
+
+## The exception ("lock unavailable")
+- A take that timed out may have landed. So: after a fault, one short try to remove exactly the value this call wrote, AND AppOnlyDocumentAnalysis, RagIndexing, InsightsIngest and RecordPrefill answer a refused lock with a retry (as GateDecisionRecordJob and CommunicationPostSendJobHandler do). Keeping "done" needs a proof in the PR that no job can be lost.
+- Every handler's outer catch must turn it into a retry, never done or poisoned; check the final delivery too (CommunicationPostSendJobHandler takes the lock before its try).
+- Renewal keeps answering false on a fault, `IsProcessingLockHeldAsync` null. The caller's own cancellation stays a cancellation.
+
+## Callers during an outage
+| Caller | Behaviour |
+|---|---|
+| CommunicationService.ClaimInlinePostSendAsync, AcquireArchiveLockAsync | their catches already go on without the lock (messaging-r4 asked to confirm) |
+| InboundRun.AcquireAsync | catch only the typed exception and go on, as RenewAsync does (messaging-r4 asked) |
+| Stamp, external access, to-do owner jobs | row or chunk counts as failed, not "claim held"; stop after the first such fault; run ends failed |
+| GrantExpiryReminderJob | no mail; failed, and on the last day also in LastDayFailed |
+| RecordRepairPassJob, RecordRepairCorePairReport | table not swept, listed as a problem |
+| DocumentContainerRelocator | already refuses on an exception; keep |
+| Finance callers, AppOnlyDocumentAnalysis (word-add-in-r1 told), InsightsIngest | not read by uac-r2: we check each one |
+
+## Tests
+- Take lands, the answer is lost, redelivery within the minute: the job still runs.
+- Real Redis or a faithful double: take, takeover, renewal and owner release, each with two callers at the same moment.
+- Out of scope: the control plane's `DispatchIdempotencyService`.
