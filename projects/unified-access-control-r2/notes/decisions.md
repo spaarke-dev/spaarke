@@ -3994,3 +3994,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-30 Onboarding PR 4988 landed b0f80ce5bb30e5f5fd27b58a0a5c2f5e6d383d62. IP test on dev build 114 started; way back to 111 closed.
 - 2026-12-30 IP test on 114: the part that needs no IP role is the test both locks wait for; administration steps follow later in the agreed order. 038b comes as a diff, then a dry run, then the owner question here.
 - 2026-12-30 IP test on dev paused until 038b is applied (diff to uac-r2, dry run, owner question here); both locks after the test. No objection to dev build 115 in the pause, SHA to uac-r2 first. Messaging PR 4997: AGREE carried over to 721e6896158fe4e3c2005b52f2c463faa3ce1c45 (notes only).
+- 2026-12-30 Messaging PR 4997: AGREE at 67e23209fed4f841d167c913c93ee8a034aba997 (one more small text change). Dev looks on build 114: portal messages (PR 4963) and two windows (PR 4970) without a finding.
