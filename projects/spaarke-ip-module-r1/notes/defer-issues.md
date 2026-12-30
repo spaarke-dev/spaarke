@@ -26,6 +26,7 @@
 | DEF-68 | Stamped rows that are created directly run the step after the create. **Before moving a right to another family is offered in any environment, DEV included** | IP module, own slice; the owners of the files agree | #4948 |
 | DEF-69 | Choose the first filing right of an IP family, or leave it empty. **Before moving a right to another family is offered in any environment** | IP module, own slice | #4958 |
 | DEF-70 | Stamp reconciliation job: a table that is not installed is skipped, every other fault stays a failure | IP module with uac-r2 | #4969 |
+| DEF-71 | After a conflict on a sent write the stored record decides the answer: stage change, filing type administration | IP module | #4980 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-58 | An edit through the shared update service marks an inherited inventor or ownership row as local. **Required before customers use the family push** | IP module main session | [#4661](https://github.com/spaarke-dev/spaarke/issues/4661) |
 | DEF-59 | The guard for tables that are never shown externally also scans the shared Dataverse library. **Before the IP branch goes to master** | IP module main session | [#4663](https://github.com/spaarke-dev/spaarke/issues/4663) |
@@ -939,3 +940,7 @@ One route that sets or empties it, with a server check that the right belongs to
 ## DEF-70 (#4969): stamp reconciliation job, tables that are not installed
 
 In an environment without the IP tables the job's run counts as failed, while the other tables are repaired. A confirmed missing table is skipped and named in the report. With the next change of the job, which also gets its "writes are off" line.
+
+## DEF-71 (#4980): the answer after a conflict on a sent write
+
+`IpStageChange.WriteStageAsync` and `IpAdminService.ChangeFilingTypeAsync` read the record again after a version conflict before they answer, as the family, parent, base-date and key-field routes do.
