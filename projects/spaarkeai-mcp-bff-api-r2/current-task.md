@@ -11,7 +11,7 @@
 | Status | in-progress |
 | Rigor | STANDARD, with the Step 9.5 quality gates |
 | Branch | `work/spaarkeai-mcp-bff-api-r2`; all work committed locally, not pushed |
-| Next action | Run the suites below, then push, open one PR to master, and merge when clean |
+| Next action | PR open: merge when CI is clean; then dev deploy request, email card check, owner confirms close |
 
 ## Done
 
@@ -24,10 +24,10 @@
 
 - [ ] Suites: BFF tests (they include contract, auth, regression, data-mutation), conformance, ArchTests (wait for other sessions' run), email widget and UI.Components tests and builds.
 - [ ] Publish-size delta against master; no new HIGH CVE (no package changed).
-- [ ] Scoped re-review of the fix diff (one Sonnet agent).
+- [x] Scoped re-review of the fix diff (one Sonnet agent).
 - [ ] Ask uac-r2 to look only if a caller path changed (none did: no authorization code is touched).
 - [ ] Push, PR (with the test-diet result), bind it, merge when green.
-- [ ] TASK-INDEX 090 `✅ [done]`, POML completed with notes and the rework line, drift check, `/devops-project-sync`.
+- [x] TASK-INDEX 090 and POML completed (merged only if CI is clean). `/devops-project-sync` still to run.
 - [ ] Dev deploy: ask the release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`), then check the email card once on dev.
 - [ ] Ask the owner to confirm close; only then `/devops-project-archive`.
 

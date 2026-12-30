@@ -324,3 +324,10 @@ Asked by consolidation-r1 (design `task-063-design.md` at 0c7beb6eb4, §6 Q-M1..
 - Accepted by consolidation-r1 as binding in its design note §10 (e1ef754b72). uac-r2 ruled: for TriggerSource=Intake, status readers are the request's readers only, not its documents (narrows 031's subject-reader rule for intake runs).
 
 - 2026-12-30 **D-4894** (owner, "Accept and close"): the completed-run text live on dev build 114 (#4971) is accepted. Copilot points to the card but may add that the output was not in the API response; the results stay card-only (NFR-07). No fourth wording.
+
+## D-090: project close (2026-12-30)
+- **Filing notice on a sent email.** `spaarke_send_email` returns `filingIncomplete` instead of the service's warning text, which names a server log reference. The wording claims no failure, because a sender account can have archiving switched off.
+- **#3320:** `IEventsCapability` stays; `StubEventsCapability` is its test double.
+- **Whole exceptions in shared code (#5014)** are filed, not fixed here: the code is shared with REST routes, and dropping the stack trace is a choice for one helper across all of them.
+- **User guide:** `docs/guides/SPAARKE-COPILOT-ASK-USER-GUIDE.md` is new. The old Copilot guide is retired, and D-041 left its routing advice to this task.
+- **Test diet:** 3 methods deleted, 3 files moved, 12 ambiguous ones kept.
