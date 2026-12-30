@@ -2,6 +2,13 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-30: System alerts switched on, dev only
+
+- **18:31:24Z:** `SystemAlerts__Enabled` = `true` on the dev server (owner's "Yes, dev only", 18:01Z, admin monitoring's session; uac-r2 and rules-engine: no objection). 247 setting names, that one the only new one. `AdministratorTeamId` and `AzureResourceGroupId` stay unset: nobody gets a bell or an e-mail.
+- Started 18:32:06Z, build 115 `0a3b89d1bf`, healthz and healthz/dataverse 200. First `system-alert-sweep` run successful 18:45:07Z (5 items, 7 s). 38 requests, 0 5xx, no exceptions.
+- **23 open rows at 18:51Z** by reason: Poisoned 10, MaxDeliveryCountExceeded 8, run-failed 2, none 3. Expected: they describe what lay in the dead-letter queues before, and two jobs that have failed for days.
+- **Way back:** set it to `false`, one restart; rows stay.
+
 ## 2026-12-30: Invoice main form on dev (ebilling #5002, #4003)
 
 - **18:20Z:** `Deploy-EbillingFormsViews.ps1 -FormsOnly -Tables sprk_invoice` from master `28bf259069`. Exactly three controls became read-only: matter, project, work assignment. Form xml `c67268ad5da2` to `2b3f7b46427a`, as the dry run predicted; published `sprk_invoice` only; a second run reports no change.
