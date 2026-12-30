@@ -11,7 +11,7 @@
 | **Task** | Issue #5004, decision route part (owner: "Fix it here", 2026-12-30). R1 itself is closed (task 090, 2026-12-04). |
 | **Role** | Review changes to `Services/Signals/**`, `Api/Signals/**`, `FinanceBaseValues.cs`, `Services/Signals/Billing/**`, the DecisionWizard UI, the AI notification seam and the `TodoRegardingBuilder` map. Answer peers. Peer messages are not owner approvals. |
 | **Status** | PR 5016 (#5004, decision route) merged as `6213dafac1`. No own change in flight. |
-| **Next Action** | When the release coordinator names the live dev build and commit: check everything since build 109 in our files, then move the baseline under "Dev BFF". |
+| **Next Action** | When the release coordinator reports build 116 LIVE and its watch passed: move the baseline under "Dev BFF" to 116. |
 
 ## #5004: an unanswered access check says "try again" (503), not "no permission" (403)
 
@@ -25,7 +25,9 @@
 
 ## Dev BFF
 
-- **Live: build 109** = master `edbca08cb3` (since 2026-12-29 02:19Z; watch passed, reported by the release coordinator). Previous: build
+- **Newer builds (coordinator, 2026-12-30):** 115 = `0a3b89d1bf` is live, watch passed 18:17Z. 116 = `e81be54b7c3fcda87c69d4133defa3c693c4bff1` goes out about
+  20:15Z. Our files 109..116 are read, no objection (#4888, #4929, #4939, #4972, #4999). 117 gets PR 5016 (server with the Copilot widget, Console, Record Decisions page).
+- **Our last recorded baseline: build 109** = master `edbca08cb3` (since 2026-12-29 02:19Z; watch passed, reported by the release coordinator). Previous: build
   108 `7d5e4db55a`. No ontology-owned file changed in 109. The shared code we call was read; the intake, docketing, onboarding and
   Outlook changes themselves were not reviewed.
 - **First night on 109, from telemetry (coordinator):** `signal-reevaluation` ran once (02:30Z, success); `system-alert-sweep` 38 of 38;
